@@ -2129,6 +2129,7 @@ dependencies = [
  "rustls",
  "serde",
  "sha2",
+ "socket2",
  "ssh-key",
  "sysinfo",
  "tempfile",
