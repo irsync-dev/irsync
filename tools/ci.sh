@@ -247,8 +247,10 @@ irsync_args=()
 irsync_cmd() {
     local home=$1
     shift
-    irsync_args=(env APPDATA="$home/config" LOCALAPPDATA="$home/state"
-        cargo run --locked -q -p irsync -- --identity "$home/id_ed25519" "$@")
+    # Windows paths: Git Bash leaves environment values as they are.
+    irsync_args=(env APPDATA="$(native_path "$home/config")"
+        LOCALAPPDATA="$(native_path "$home/state")"
+        cargo run --locked -q -p irsync -- --identity "$(native_path "$home/id_ed25519")" "$@")
 }
 # irsync_in HOME ARGS...: runs that command.
 irsync_in() {

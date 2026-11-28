@@ -69,9 +69,7 @@ package manager (`apt`, `brew`, `pkg`). It does not run on Windows; see
 
 The workspace builds and tests on Windows, on x86_64 and ARM64, without
 `stress` and `netstress`, the harnesses that need Unix. The Unix-only tests
-are behind `#[cfg(unix)]`. What irsync does not do on Windows yet is in
-[Known limitations](../reference/limitations.md). Leave the two harnesses
-out:
+are behind `#[cfg(unix)]`. Leave the two harnesses out:
 
 ```sh
 cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
