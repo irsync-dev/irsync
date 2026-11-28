@@ -252,28 +252,46 @@ pub(super) fn place_via_temp(
 /// Where links have a kind (see `Families::link_kinds`): the kind a link
 /// at `at` to `target` is made as now, that of what `target` names from
 /// the link's directory, and whether it names anything. A target that
-/// names nothing (yet) makes a file link. Only a stat, which may follow
-/// links on the way: nothing is opened or written there. A relative
-/// target's `..` takes the name before it away, as Windows reads a link.
+/// names nothing (yet) makes a file link.
+///
+/// Only a stat, by path, outside `Dir`, which may follow links on the
+/// way: it learns whether a directory is there, and nothing is opened or
+/// written. A target this system would read as a network or device path
+/// ([`link_target_refused`]) is never looked at: a file link, settled.
+/// A relative target's `..` takes the name before it away, as Windows
+/// reads a link; one rooted without a drive (`\x`) is read on the volume
+/// of the session root, where the link is.
+///
+/// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     use std::path::Component;
+    if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
+        return (LinkKind::File, true);
+    }
     let Ok(target) = crate::platform::bytes_to_os(target) else {
         return (LinkKind::File, true);
     };
     let target = Path::new(&target);
     let mut named = at.root.join(at.rel.parent().to_os());
-    if target.has_root() {
+    match target.components().next() {
         // Absolute: from where it says.
-        named = target.to_path_buf();
-    } else {
-        for c in target.components() {
-            match c {
-                Component::ParentDir => {
-                    named.pop();
+        Some(Component::Prefix(_)) => named = target.to_path_buf(),
+        Some(Component::RootDir) => {
+            named = match at.root.components().next() {
+                Some(Component::Prefix(p)) => Path::new(p.as_os_str()).join(target),
+                _ => target.to_path_buf(),
+            };
+        }
+        _ => {
+            for c in target.components() {
+                match c {
+                    Component::ParentDir => {
+                        named.pop();
+                    }
+                    Component::Normal(n) => named.push(n),
+                    // `.` reads from here.
+                    _ => {}
                 }
-                Component::Normal(n) => named.push(n),
-                // `.`, and a drive alone (`C:x`), read from here.
-                _ => {}
             }
         }
     }
@@ -1492,6 +1510,39 @@ mod tests {
         assert!(case.clash(&dir, b"EXISTING").is_none());
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    /// What a link's target names from its directory decides its kind; a
+    /// target that names nothing is a file link to look at again; one
+    /// Windows reads as a network path is never looked at; one rooted
+    /// without a drive is read on the root's volume.
+    #[test]
+    fn a_links_kind_is_that_of_what_its_target_names() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("sub").join("d")).unwrap();
+        std::fs::write(t.path().join("f"), b"f").unwrap();
+        let at = Beneath::new(t.path(), RelPath::new(b"sub/a").unwrap());
+        assert_eq!(link_kind(&at, b"d"), (LinkKind::Dir, true));
+        assert_eq!(link_kind(&at, b"../f"), (LinkKind::File, true));
+        assert_eq!(link_kind(&at, b"missing"), (LinkKind::File, false));
+        let abs = crate::platform::os_to_bytes(t.path().join("sub").as_os_str());
+        assert_eq!(link_kind(&at, &abs), (LinkKind::Dir, true));
+        if crate::platform::Platform::CURRENT == crate::platform::Platform::Windows {
+            // Refused, so not looked at: settled as a file link.
+            assert_eq!(
+                link_kind(&at, b"\\\\server\\share\\x"),
+                (LinkKind::File, true)
+            );
+            // `\Users\...\sub`, on the drive the root is on.
+            let full = t.path().join("sub");
+            let rooted: std::path::PathBuf = full
+                .components()
+                .skip_while(|c| matches!(c, std::path::Component::Prefix(_)))
+                .collect();
+            let rooted = crate::platform::os_to_bytes(rooted.as_os_str());
+            assert!(rooted.starts_with(b"\\"), "{rooted:?}");
+            assert_eq!(link_kind(&at, &rooted), (LinkKind::Dir, true));
+        }
     }
 
     #[test]
