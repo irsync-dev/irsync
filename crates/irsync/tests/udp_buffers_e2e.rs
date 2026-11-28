@@ -6,7 +6,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::spawn_daemon_binary_env;
+use common::{irsync_bin, irsync_bin_env, spawn_daemon_binary_env};
+use std::path::Path;
 
 const CAPPED: &str = "212992,212992";
 
@@ -41,4 +42,102 @@ fn daemon_is_silent_when_uncapped() {
     std::thread::sleep(Duration::from_millis(500));
     let log = std::fs::read_to_string(&daemon.log).unwrap();
     assert!(!log.contains("UDP buffers"), "{log}");
+}
+
+/// A daemon (its kernel capped when `server_capped`) exporting one file to
+/// a client; the client's push of it, with `client_env` and `extra` args.
+fn push(
+    server_capped: bool,
+    client_env: &[(&str, &Path)],
+    extra: &[&str],
+) -> (String, String, std::process::Output) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (server, client, data, src) = (
+        tmp.path().join("server"),
+        tmp.path().join("client"),
+        tmp.path().join("data"),
+        tmp.path().join("src"),
+    );
+    for d in [&server, &client, &data, &src] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(src.join("a.txt"), b"hello").unwrap();
+    let env: &[(&str, &str)] = if server_capped {
+        &[("IRSYNC_TEST_UDP_BUFFERS", CAPPED)]
+    } else {
+        &[]
+    };
+    let daemon = spawn_daemon_binary_env(&server, env);
+    let ok = |home: &Path, args: &[&str]| {
+        let o = irsync_bin(home, args);
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let client_id = ok(&client, &["id", "show"])
+        .lines()
+        .last()
+        .unwrap()
+        .to_string();
+    ok(
+        &server,
+        &["export", "add", &format!("data:{}", data.display())],
+    );
+    ok(&server, &["grant", "add", "data", &client_id]);
+    let host = daemon.id.to_string();
+    let to = format!("{host}:data/");
+    let from = format!("{}/", src.display());
+    let address = format!("127.0.0.1:{}", daemon.listen.port());
+    let mut args = vec!["-a", "--reconnect", "0", "--address", &address];
+    args.extend_from_slice(extra);
+    args.extend_from_slice(&[from.as_str(), to.as_str()]);
+    let o = irsync_bin_env(&client, None, client_env, &args);
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        data.join("a.txt").exists() || !o.status.success(),
+        "{stderr}"
+    );
+    (host, stderr, o)
+}
+
+#[test]
+fn client_warns_for_both_machines() {
+    let (host, stderr, o) = push(true, &[("IRSYNC_TEST_UDP_BUFFERS", Path::new(CAPPED))], &[]);
+    assert!(o.status.success(), "{stderr}");
+    let mine = "irsync: warning: the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    let theirs = format!("irsync: warning: the kernel on {host} limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n");
+    assert_eq!(stderr.matches(mine).count(), 1, "{stderr}");
+    assert_eq!(stderr.matches(theirs.as_str()).count(), 1, "{stderr}");
+}
+
+#[test]
+fn client_warns_for_the_server_alone() {
+    let (host, stderr, o) = push(true, &[], &[]);
+    assert!(o.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("the kernel on {host} limits UDP buffers")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("the kernel on this machine"), "{stderr}");
+}
+
+#[test]
+fn client_quiet_hides_warning() {
+    let (_, stderr, o) = push(
+        true,
+        &[("IRSYNC_TEST_UDP_BUFFERS", Path::new(CAPPED))],
+        &["-q"],
+    );
+    assert!(o.status.success(), "{stderr}");
+    assert!(!stderr.contains("irsync: warning:"), "{stderr}");
+}
+
+#[test]
+fn no_warning_when_uncapped() {
+    let (_, stderr, o) = push(false, &[], &[]);
+    assert!(o.status.success(), "{stderr}");
+    assert!(!stderr.contains("UDP buffers"), "{stderr}");
 }

@@ -110,6 +110,10 @@ pub struct Reporter {
     /// Events lost because this reporter lagged.
     lagged: u64,
     last_draw: Option<Instant>,
+    /// The server as typed, for its UDP buffer warning.
+    server_name: String,
+    /// Whether the UDP buffer warning was printed: [this client, the server].
+    warned_buffers: [bool; 2],
 }
 
 /// rsync's human-readable size: `123`, `456.78K`, `12.34M`, `1.23G`, `T`.
@@ -203,7 +207,15 @@ impl Reporter {
             dry_run,
             lagged: 0,
             last_draw: None,
+            server_name: "the server".to_string(),
+            warned_buffers: [false; 2],
         }
+    }
+
+    /// The server's name as typed, for the warnings about it.
+    pub fn with_server_name(mut self, name: String) -> Reporter {
+        self.server_name = name;
+        self
     }
 
     /// `-q`: print nothing on stdout, only the failures (on `errors`).
@@ -381,7 +393,31 @@ impl Reporter {
                     *self.shown.entry((p, msg)).or_default() += 1;
                 }
             }
+            Event::SocketBuffers { server, probe } => self.warn_buffers(server, &probe),
         }
+    }
+
+    /// The warning for a kernel that caps the UDP buffers, once per
+    /// machine: on stderr, or above the block on a terminal; none under `-q`.
+    fn warn_buffers(&mut self, server: bool, probe: &crate::net::udp_buffers::BufferProbe) {
+        use crate::net::udp_buffers::{warning_lines, Machine};
+        if self.quiet || std::mem::replace(&mut self.warned_buffers[usize::from(server)], true) {
+            return;
+        }
+        let machine = if server {
+            Machine::Server(&self.server_name)
+        } else {
+            Machine::ThisClient
+        };
+        for l in warning_lines(probe, machine) {
+            let line = format!("irsync: warning: {}", escape_text(&l));
+            if self.screen.is_tty() {
+                self.screen.println(&line);
+            } else {
+                let _ = writeln!(self.errors, "{line}");
+            }
+        }
+        let _ = self.errors.flush();
     }
 
     /// The finished session's `list`/`transfer`/`delete` lines, into the

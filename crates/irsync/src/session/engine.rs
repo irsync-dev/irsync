@@ -743,6 +743,16 @@ pub(super) async fn run_client_inner(
         .map_err(|_| anyhow::anyhow!("the daemon's HelloAck holds no session id"))?;
     conn_tap.set_session(&session_id);
     attempt.acked = Some(session_id);
+    if let Some(probe) = ack
+        .socket_buffers
+        .as_ref()
+        .and_then(crate::net::udp_buffers::BufferProbe::from_wire)
+    {
+        local.bus.emit(super::Event::SocketBuffers {
+            server: true,
+            probe,
+        });
+    }
     let single = client_single(direction, &local, &ack)?;
     let listing = listing_stream::open(&conn, &session_id)
         .await

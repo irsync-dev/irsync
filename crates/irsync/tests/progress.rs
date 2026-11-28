@@ -927,3 +927,44 @@ async fn an_itemized_line_escapes_the_peers_code() {
     feed(r, vec![Event::Itemized(rp("f"), ">f\x1b[2J\r+++".into())]).await;
     assert_eq!(buf.text(), ">f\\033[2J\\015+++ f\n");
 }
+
+fn capped(server: bool) -> Event {
+    use irsync::net::udp_buffers::{BufferProbe, ProbeOs};
+    Event::SocketBuffers {
+        server,
+        probe: BufferProbe {
+            recv: 212_992,
+            send: 212_992,
+            os: ProbeOs::Linux,
+        },
+    }
+}
+
+#[tokio::test]
+async fn reporter_prints_each_machine_once() {
+    let (out, errs) = (Buf::default(), Buf::default());
+    let r = reporter(&out, false, 0, false, false)
+        .with_errors(Box::new(errs.clone()))
+        .with_server_name("aragorn".into());
+    feed(r, vec![capped(true), capped(true), capped(false)]).await;
+    let text = errs.text();
+    let server = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    let client = "irsync: warning: the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    assert_eq!(text.matches(server).count(), 1, "{text}");
+    assert_eq!(text.matches(client).count(), 1, "{text}");
+    assert!(text.find(server) < text.find(client), "{text}");
+    assert!(text.contains("irsync: warning:   then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)\n"), "{text}");
+    assert!(out.text().is_empty(), "{}", out.text());
+}
+
+#[tokio::test]
+async fn reporter_quiet_prints_nothing() {
+    let (out, errs) = (Buf::default(), Buf::default());
+    let r = reporter(&out, false, 0, false, false)
+        .with_errors(Box::new(errs.clone()))
+        .with_server_name("aragorn".into())
+        .with_quiet(true);
+    feed(r, vec![capped(true), capped(false)]).await;
+    assert!(errs.text().is_empty(), "{}", errs.text());
+    assert!(out.text().is_empty(), "{}", out.text());
+}
