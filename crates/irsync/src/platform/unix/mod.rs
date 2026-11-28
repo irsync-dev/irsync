@@ -910,9 +910,10 @@ pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::Pat
 /// `$XDG_CONFIG_HOME/irsync/irsync.toml` when that is an absolute path,
 /// else `~/.config/irsync/irsync.toml`; `$XDG_STATE_HOME/irsync` likewise,
 /// else `~/.local/state/irsync` (on every Unix: `dirs` honours the
-/// variables only on Linux); the key ssh tries first, `~/.ssh/id_ed25519`.
-/// Without a home, `.` stands for it in the config path and the state
-/// (`./irsync`), and there is no key. Never `None` on Unix.
+/// variables only on Linux); the key ssh tries first, `~/.ssh/id_ed25519`;
+/// the client identity `id_ed25519` beside the config. Without a home, `.`
+/// stands for it in the config path and the state (`./irsync`), and there
+/// is no key. Never `None` on Unix.
 pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super::Locations> {
     let home = home_dir(env);
     let base = home
@@ -928,11 +929,14 @@ pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super
         .or_else(|| home.as_ref().map(|h| h.join(".local/state")))
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("irsync");
-    let config = xdg("XDG_CONFIG_HOME").unwrap_or_else(|| base.join(".config"));
+    let config = xdg("XDG_CONFIG_HOME")
+        .unwrap_or_else(|| base.join(".config"))
+        .join("irsync");
     Some(super::Locations {
-        config: config.join("irsync").join("irsync.toml"),
+        config: config.join("irsync.toml"),
         state,
         key: home.map(|h| h.join(".ssh/id_ed25519")),
+        identity: config.join("id_ed25519"),
     })
 }
 

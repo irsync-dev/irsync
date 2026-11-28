@@ -333,7 +333,8 @@ pub struct Settings {
     pub identity: PathBuf,
     /// `~/.ssh/id_ed25519`, used when `identity` is not set in the file and
     /// the key at `identity` does not exist yet; never generated. Not a file
-    /// key: `None` once the file names an identity.
+    /// key: `None` once the file names an identity. Always `None` on
+    /// Windows, where irsync does not look in `.ssh`.
     pub ssh_identity: Option<PathBuf>,
     pub state_dir: PathBuf,
     /// `[defaults]`: this machine's defaults for dialling a server.
@@ -346,7 +347,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             unsafe_config_allowed: false,
-            identity: paths::config_dir().join("id_ed25519"),
+            identity: paths::identity(),
             ssh_identity: paths::ssh_identity(),
             state_dir: paths::state_dir(),
             defaults: Defaults::default(),

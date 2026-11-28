@@ -199,11 +199,7 @@ fn id_generates_and_prints_client_then_daemon_then_both() {
     assert_eq!(lines[0], "client:");
     assert!(lines[1].starts_with("ssh-ed25519 "));
     let client = irsync::identity::parse_endpoint_id(lines[2]).unwrap();
-    assert!(home
-        .join(".config")
-        .join("irsync")
-        .join("id_ed25519")
-        .exists());
+    assert!(common::bin::client_key(&home).exists());
     // `id show --daemon` never creates the identity.
     let o = irsync(&home, &["id", "show", "--daemon"]);
     assert!(!o.status.success());
@@ -284,12 +280,14 @@ fn show_never_creates_the_daemon_identity() {
     assert!(out.contains(&format!("daemon identity: {daemon}")), "{out}");
 }
 
+/// Unix only: on Windows irsync never looks in `.ssh`, and the key it looks
+/// for in the home is the one it generates (`windows.rs` holds that).
+#[cfg(unix)]
 #[test]
 fn id_show_uses_the_ssh_key_until_an_irsync_key_exists() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
-    // The key irsync falls back to: the ssh key on Unix (`~/.ssh`), on
-    // Windows `~/.irsync`.
+    // The key irsync falls back to: the ssh key (`~/.ssh`).
     let fallback = common::bin::locations(&home).key.unwrap();
     std::fs::create_dir_all(fallback.parent().unwrap()).unwrap();
     let ssh = irsync::identity::generate_openssh(&fallback, "me@laptop").unwrap();
@@ -304,11 +302,7 @@ fn id_show_uses_the_ssh_key_until_an_irsync_key_exists() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(endpoint_of(&o), ssh.public());
     assert!(!String::from_utf8_lossy(&o.stderr).contains("generated"));
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("id_ed25519")
-        .exists());
+    assert!(!common::bin::client_key(&home).exists());
     assert!(irsync(&home, &["show"]).status.success());
     // An irsync key, once made, takes precedence.
     assert!(irsync(&home, &["id", "generate"]).status.success());
@@ -336,7 +330,7 @@ fn id_derives_the_key_line_from_the_key_not_a_pub_file() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     assert!(irsync(&home, &["id", "show"]).status.success());
-    std::fs::remove_file(home.join(".config").join("irsync").join("id_ed25519.pub")).unwrap();
+    std::fs::remove_file(common::bin::client_key(&home).with_extension("pub")).unwrap();
     let o = irsync(&home, &["id", "show"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let out = String::from_utf8(o.stdout).unwrap();
@@ -434,17 +428,15 @@ fn sync_generates_the_client_identity_on_first_run() {
     );
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
-    let key = home.join(".config").join("irsync").join("id_ed25519");
+    let key = common::bin::client_key(&home);
     assert!(
         err.contains("generated identity") && err.contains(key.to_str().unwrap()),
         "{err}"
     );
     assert!(
         key.exists()
-            && home
-                .join(".config")
-                .join("irsync")
-                .join("id_ed25519.pub")
+            && common::bin::client_key(&home)
+                .with_extension("pub")
                 .exists()
     );
 }
@@ -502,11 +494,7 @@ fn id_list_prints_the_client_and_the_daemon_when_there_is_one() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 3, "{out}");
     assert_eq!(lines[0], "client:");
-    assert!(home
-        .join(".config")
-        .join("irsync")
-        .join("id_ed25519")
-        .exists());
+    assert!(common::bin::client_key(&home).exists());
     assert!(!home
         .join(".config")
         .join("irsync")
@@ -877,9 +865,9 @@ fn id_generate_writes_the_configured_identity_and_refuses_a_second_time() {
     // The client's identity by default.
     let o = irsync(&home, &["id", "generate"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let key = cfg.join("id_ed25519");
+    let key = common::bin::client_key(&home);
     assert!(String::from_utf8_lossy(&o.stderr).contains(&format!("wrote {}", key.display())));
-    assert!(key.exists() && cfg.join("id_ed25519.pub").exists());
+    assert!(key.exists() && key.with_extension("pub").exists());
     let out = String::from_utf8(o.stdout).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");
@@ -929,9 +917,8 @@ fn id_generate_writes_the_configured_identity_and_refuses_a_second_time() {
 fn id_generate_force_replaces_an_existing_identity() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
-    let cfg = home.join(".config").join("irsync");
-    let key = cfg.join("id_ed25519");
-    let pub_key = cfg.join("id_ed25519.pub");
+    let key = common::bin::client_key(&home);
+    let pub_key = key.with_extension("pub");
     let o = irsync(&home, &["id", "generate"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let old_id = String::from_utf8(o.stdout)
@@ -1558,11 +1545,7 @@ fn a_bare_noun_changes_nothing_and_takes_no_list_arguments() {
     let o = irsync(&home, &["id", "--help"]);
     assert!(o.status.success());
     assert!(String::from_utf8_lossy(&o.stdout).contains("Usage: irsync id"));
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("id_ed25519")
-        .exists());
+    assert!(!common::bin::client_key(&home).exists());
     for args in [&["grant", "photos"][..], &["id", "--daemon"]] {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(2), "{args:?}");
@@ -2022,7 +2005,7 @@ fn id_generate_encrypts_the_key_with_the_passphrase_file() {
     let d = tempfile::tempdir().unwrap();
     let (home, pf) = passphrase_home(&d, "hunter2\nnot part of it\n");
     let pf_s = pf.to_str().unwrap();
-    let key = home.join(".config").join("irsync").join("id_ed25519");
+    let key = common::bin::client_key(&home);
     let gen = irsync(&home, &["id", "generate", "--passphrase-file", pf_s]);
     assert!(
         gen.status.success(),
@@ -2156,8 +2139,8 @@ fn id_generate_encrypts_with_daemon_out_and_force() {
 fn id_generate_with_a_bad_passphrase_file_writes_and_removes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let (home, _pf) = passphrase_home(&d, "x\n");
-    let key = home.join(".config").join("irsync").join("id_ed25519");
-    let pub_key = home.join(".config").join("irsync").join("id_ed25519.pub");
+    let key = common::bin::client_key(&home);
+    let pub_key = common::bin::client_key(&home).with_extension("pub");
     let empty = home.join("empty");
     irsync::fs::private::write(&empty, "").unwrap();
     let blank_first = home.join("blank");
@@ -2275,7 +2258,7 @@ fn rust_log_overrides_the_level_the_flags_give() {
 fn only_id_generate_with_the_file_encrypts() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
-    let key = home.join(".config").join("irsync").join("id_ed25519");
+    let key = common::bin::client_key(&home);
     // IRSYNC_PASSPHRASE alone never encrypts a new key (the helper removes
     // the variable, so build this Command by hand).
     let o = irsync_command(&home)
@@ -2298,8 +2281,8 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
     // A fresh home with no key of any kind (no ~/.ssh/id_ed25519 either).
     let (home, pf) = passphrase_home(&d, "hunter2\r\n");
     let pf_s = pf.to_str().unwrap();
-    let key = home.join(".config").join("irsync").join("id_ed25519");
-    let pub_key = home.join(".config").join("irsync").join("id_ed25519.pub");
+    let key = common::bin::client_key(&home);
+    let pub_key = common::bin::client_key(&home).with_extension("pub");
     let daemon_key = home.join(".config").join("irsync").join("daemon_ed25519");
     // Any valid endpoint id: the sync and the listing must fail on the key
     // before they dial.
@@ -2332,7 +2315,11 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
         ],
         &["--passphrase-file", pf_s, "-a", &src, &dest],
         &["--passphrase-file", pf_s, &listing],
-    ] {
+    ]
+    .into_iter()
+    // `ssh-setup` is refused before anything on Windows (`windows.rs`).
+    .filter(|a| a[0] != "ssh-setup" || irsync::platform::Platform::CURRENT.onboards_over_ssh())
+    {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr).to_string();
@@ -2364,7 +2351,7 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
     // Without the flag a missing key is still generated, unencrypted
     // (second fresh home).
     let home2 = d.path().join("home2");
-    let key2 = home2.join(".config").join("irsync").join("id_ed25519");
+    let key2 = common::bin::client_key(&home2);
     let o = irsync(&home2, &["id", "show"]);
     assert!(o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("generated identity"));

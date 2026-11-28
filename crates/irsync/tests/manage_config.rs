@@ -282,10 +282,14 @@ fn defaults_for_settings_keys() {
     };
     let sep = if cfg!(windows) { '\\' } else { '/' };
     let under_home = |name: &str| format!("~{sep}{}", dir.join(name).display());
-    assert_eq!(
-        default_of(&p("defaults.identity")),
-        Some(vec![under_home("id_ed25519")])
-    );
+    // The client key: beside the config on Unix, `%USERPROFILE%\.irsync`
+    // on Windows.
+    let client_key = if cfg!(windows) {
+        r"~\.irsync\id_ed25519".to_string()
+    } else {
+        under_home("id_ed25519")
+    };
+    assert_eq!(default_of(&p("defaults.identity")), Some(vec![client_key]));
     assert_eq!(
         default_of(&p("daemon.identity")),
         Some(vec![under_home("daemon_ed25519")])

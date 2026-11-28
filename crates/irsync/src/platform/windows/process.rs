@@ -75,29 +75,35 @@ pub async fn wait_for_exit_signal(signals: Option<ExitSignals>) {
 /// Returns when the daemon is told to stop: Ctrl-C, Ctrl-Break, or its
 /// console closing. Where Ctrl-Break or the close cannot be listened for,
 /// the others alone; at once when Ctrl-C cannot be listened for, as on
-/// Unix. The listeners are set up when this is first polled.
-pub async fn stop_signal() {
-    use tokio::signal::windows::{ctrl_break, ctrl_close};
-    let brk = async {
-        match ctrl_break() {
-            Ok(mut s) => {
-                s.recv().await;
+/// Unix. The listeners are set up by this call, before the future is first
+/// polled, so an event that arrives right after it is not lost. Called
+/// inside the runtime.
+pub fn stop_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
+    let (c, brk, close) = (ctrl_c(), ctrl_break().ok(), ctrl_close().ok());
+    async move {
+        let Ok(mut c) = c else { return };
+        let brk = async {
+            match brk {
+                Some(mut s) => {
+                    s.recv().await;
+                }
+                None => std::future::pending().await,
             }
-            Err(_) => std::future::pending().await,
-        }
-    };
-    let close = async {
-        match ctrl_close() {
-            Ok(mut s) => {
-                s.recv().await;
+        };
+        let close = async {
+            match close {
+                Some(mut s) => {
+                    s.recv().await;
+                }
+                None => std::future::pending().await,
             }
-            Err(_) => std::future::pending().await,
+        };
+        tokio::select! {
+            _ = c.recv() => {}
+            () = brk => {}
+            () = close => {}
         }
-    };
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        () = brk => {}
-        () = close => {}
     }
 }
 

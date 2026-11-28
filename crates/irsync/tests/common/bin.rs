@@ -56,6 +56,13 @@ pub fn locations(home: impl AsRef<Path>) -> irsync::platform::Locations {
     irsync::platform::default_locations(&env).expect("a home gives every location")
 }
 
+/// The client key a command from [`irsync_command`] with `home` loads or
+/// generates when the config names none: `~/.config/irsync/id_ed25519` on
+/// Unix, `%USERPROFILE%\.irsync\id_ed25519` on Windows.
+pub fn client_key(home: impl AsRef<Path>) -> PathBuf {
+    locations(home).identity
+}
+
 /// The state directory of a command from [`irsync_command`].
 pub trait StateHome {
     /// Keeps irsync's state in `dir/irsync`: `XDG_STATE_HOME` (Unix) and
@@ -117,4 +124,58 @@ pub fn stop_child(child: &mut Child) {
     }
     #[cfg(windows)]
     child.kill().unwrap();
+}
+
+/// Makes `cmd` start its program in a process group of its own, so a
+/// console event sent to that group ([`send_ctrl_break`]) reaches it and
+/// not the test. Windows turns Ctrl-C off in such a group; Ctrl-Break
+/// still arrives.
+#[cfg(windows)]
+pub fn new_process_group(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    /// `CREATE_NEW_PROCESS_GROUP` from the Windows API.
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP)
+}
+
+/// Sends Ctrl-Break to the process group `pid` leads (started with
+/// [`new_process_group`]), as pressing Ctrl-Break in its console does.
+/// The call (`GenerateConsoleCtrlEvent`) is made by a PowerShell child that
+/// shares this process's console, so the tests need no unsafe code of
+/// their own. `Err` of kind `Unsupported` when `pid` shares no console with
+/// it (this process has none: each child then gets a console of its own),
+/// so there is nothing to send the event through; any other `Err` when the
+/// sending fails.
+#[cfg(windows)]
+pub fn send_ctrl_break(pid: u32) -> std::io::Result<()> {
+    /// The PowerShell child's exit code for "no console shared with `pid`".
+    const NO_SHARED_CONSOLE: i32 = 3;
+    let script = format!(
+        "$t = (Add-Type -PassThru -Name K -Namespace IrsyncTest -MemberDefinition \
+         '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool \
+         GenerateConsoleCtrlEvent(uint e, uint g); [DllImport(\"kernel32.dll\")] public \
+         static extern uint GetConsoleProcessList(uint[] l, uint n);')[0]; \
+         $l = New-Object uint32[] 4096; $n = $t::GetConsoleProcessList($l, 4096); \
+         if ($n -eq 0 -or $n -gt 4096 -or -not ($l[0..($n - 1)] -contains [uint32]{pid})) {{ \
+         [Console]::Error.WriteLine('process {pid} shares no console with this one'); \
+         exit {NO_SHARED_CONSOLE} }}; \
+         if (-not $t::GenerateConsoleCtrlEvent(1, {pid})) {{ \
+         [Console]::Error.WriteLine([ComponentModel.Win32Exception]::new( \
+         [Runtime.InteropServices.Marshal]::GetLastWin32Error()).Message); exit 1 }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    let why = || {
+        format!(
+            "sending Ctrl-Break to {pid}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+    };
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(NO_SHARED_CONSOLE) => Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why())),
+        _ => Err(std::io::Error::other(why())),
+    }
 }

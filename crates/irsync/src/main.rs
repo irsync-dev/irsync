@@ -26,6 +26,7 @@ use irsync::index::Index;
 use irsync::location::Location;
 use irsync::manage;
 use irsync::options::{Direction, SyncOptions};
+use irsync::platform::Platform;
 use irsync::session::{EventBus, Outcome, Party, HASH_WORKERS};
 use irsync::side::Side;
 use irsync::ssh::onboard::SetupFlags;
@@ -89,6 +90,7 @@ fn main() {
         Some(Command::Id(i)) => std::process::exit(run_id(i, log, files)),
         Some(Command::Config(c)) => std::process::exit(run_config(c, log, files)),
         Some(Command::Pair(a)) => {
+            refuse_unless(Platform::CURRENT.onboards_over_ssh(), "ssh onboarding");
             let opts = SyncOptions::for_pair(&args, &a.conn);
             std::process::exit(run_pair(a, &opts, log, files))
         }
@@ -103,14 +105,17 @@ fn main() {
             recheck,
             no_dht,
             no_service,
-        }) => std::process::exit(run_ssh_setup(
-            client,
-            client_name_hex,
-            *recheck,
-            *no_dht,
-            *no_service,
-            files,
-        )),
+        }) => {
+            refuse_unless(Platform::CURRENT.onboards_over_ssh(), "ssh setup");
+            std::process::exit(run_ssh_setup(
+                client,
+                client_name_hex,
+                *recheck,
+                *no_dht,
+                *no_service,
+                files,
+            ))
+        }
         Some(Command::VerifySignature {
             signature,
             public_key,
@@ -123,6 +128,15 @@ fn main() {
             trusted_comment.as_deref(),
         )),
         None => unreachable!("try_parse_from always sets a command"),
+    }
+}
+
+/// Exits 2 (a usage error), before anything is read or written, saying
+/// that `what` is not on this platform yet, unless `available`.
+fn refuse_unless(available: bool, what: &str) {
+    if !available {
+        eprintln!("irsync: {what} is not available on Windows yet");
+        std::process::exit(2);
     }
 }
 
@@ -918,8 +932,10 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
             };
             let shutdown = tokio_util::sync::CancellationToken::new();
             let token = shutdown.clone();
+            // Listening from here on, before the daemon says it is ready.
+            let stop = irsync::platform::stop_signal();
             tokio::spawn(async move {
-                irsync::platform::stop_signal().await;
+                stop.await;
                 token.cancel();
             });
             // SIGHUP: re-read irsync.toml and apply the [daemon] settings.

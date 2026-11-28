@@ -118,6 +118,17 @@ impl Platform {
         }
     }
 
+    /// Whether irsync sets servers up over ssh here: `irsync pair` (ssh
+    /// onboarding) and its server side `irsync ssh-setup` (ssh setup, which
+    /// also makes the daemon a user service). Not on Windows yet, where
+    /// both are refused before they do anything.
+    pub const fn onboards_over_ssh(self) -> bool {
+        match self {
+            Platform::Unix => true,
+            Platform::Windows => false,
+        }
+    }
+
     /// Whether the byte `b` separates the components of a path on this kind
     /// of system: `/` on Unix; `\` and `/` on Windows. Both are ASCII, so
     /// they never occur inside a longer UTF-8 or WTF-8 sequence.
@@ -192,13 +203,19 @@ pub fn mode_of_kind(kind: Kind) -> u32 {
 /// Where irsync keeps its files by default (see `default_locations`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Locations {
-    /// The config file, `irsync.toml`; the default keys sit beside it.
+    /// The config file, `irsync.toml`; the daemon's key sits beside it.
     pub config: std::path::PathBuf,
     /// The state directory (indexes, locks, the daemon's log).
     pub state: std::path::PathBuf,
-    /// The key tried when the config's own client key does not exist yet
-    /// (never generated); `None` without a home.
+    /// The key irsync looks for in the user's home: on Unix the one ssh
+    /// tries first, used when [`Locations::identity`] does not exist yet
+    /// and never generated; on Windows the client key itself, the same
+    /// path as [`Locations::identity`]. `None` without a home.
     pub key: Option<std::path::PathBuf>,
+    /// The client key, `[defaults] identity` when the config names none:
+    /// loaded, or generated there when nothing else serves. On Unix
+    /// beside the config; on Windows [`Locations::key`].
+    pub identity: std::path::PathBuf,
 }
 
 /// This process's resource usage so far.

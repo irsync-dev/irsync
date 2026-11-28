@@ -34,11 +34,22 @@ pub fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The client key when the config names none: loaded, or generated when
+/// nothing else serves. `id_ed25519` under [`config_dir`] on Unix;
+/// `%USERPROFILE%\.irsync\id_ed25519` on Windows. Empty when the system
+/// names no folders at all (only on Windows), never `./id_ed25519`: the
+/// key commands refuse an empty path with a clear error
+/// ([`crate::identity::IdentityError::NoKeyPlace`]).
+pub fn identity() -> PathBuf {
+    locations().map(|l| l.identity).unwrap_or_default()
+}
+
 /// The key tried when the config's own client key does not exist yet:
-/// `~/.ssh/id_ed25519`, the key ssh itself tries first; on Windows
-/// `%USERPROFILE%\.irsync\id_ed25519`. `None` without a home.
+/// `~/.ssh/id_ed25519`, the key ssh itself tries first. `None` without a
+/// home, and on Windows, where the key irsync looks for in the home is
+/// [`identity`] itself.
 pub fn ssh_identity() -> Option<PathBuf> {
-    locations().and_then(|l| l.key)
+    locations().and_then(|l| l.key.filter(|k| *k != l.identity))
 }
 
 /// `$XDG_STATE_HOME/irsync` when that is an absolute path, else
@@ -95,6 +106,8 @@ mod tests {
         assert_eq!(l.config, PathBuf::from(r"C:\t\roaming\irsync\irsync.toml"));
         assert_eq!(l.state, PathBuf::from(r"C:\t\local\irsync"));
         assert_eq!(l.key, Some(PathBuf::from(r"C:\t\me\.irsync\id_ed25519")));
+        // The client key is generated there too; `.ssh` is never tried.
+        assert_eq!(l.identity, PathBuf::from(r"C:\t\me\.irsync\id_ed25519"));
         assert_eq!(
             crate::platform::home_dir(&env_of(&all)),
             Some(PathBuf::from(r"C:\t\me"))
@@ -143,6 +156,7 @@ mod tests {
                     )),
                     "{missing} {how}"
                 );
+                assert_eq!(Some(&l.identity), l.key.as_ref(), "{missing} {how}");
                 for p in [&l.config, &l.state] {
                     assert!(p.is_absolute(), "{missing} {how}: {}", p.display());
                 }
@@ -162,6 +176,7 @@ mod tests {
         assert_eq!(l.config, PathBuf::from("/h/.config/irsync/irsync.toml"));
         assert_eq!(l.state, PathBuf::from("/h/.local/state/irsync"));
         assert_eq!(l.key, Some(PathBuf::from("/h/.ssh/id_ed25519")));
+        assert_eq!(l.identity, PathBuf::from("/h/.config/irsync/id_ed25519"));
         let with_xdg = [
             ("HOME", "/h"),
             ("XDG_STATE_HOME", "/x"),
@@ -171,6 +186,7 @@ mod tests {
         assert_eq!(l.config, PathBuf::from("/c/irsync/irsync.toml"));
         assert_eq!(l.state, PathBuf::from("/x/irsync"));
         assert_eq!(l.key, Some(PathBuf::from("/h/.ssh/id_ed25519")));
+        assert_eq!(l.identity, PathBuf::from("/c/irsync/id_ed25519"));
         // A relative XDG variable is ignored, as the spec says.
         let relative = [
             ("HOME", "/h"),

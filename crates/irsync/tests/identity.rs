@@ -322,7 +322,8 @@ fn id_daemon_unlocks_encrypted_identity_from_env_without_tty() {
 fn an_ssh_key_that_does_not_unlock_is_named_in_the_error() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    // The key irsync falls back to: the ssh key on Unix, `~/.irsync` on Windows.
+    // The key irsync looks for in the home: the ssh key on Unix, on Windows
+    // `~/.irsync`, the client key itself.
     let ssh = bin::locations(&home).key.unwrap();
     std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
     PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)

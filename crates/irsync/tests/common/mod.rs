@@ -1173,6 +1173,12 @@ impl BinaryDaemon {
         assert!(status.success(), "kill -HUP failed");
     }
 
+    /// The next line the daemon prints on stdout after its startup lines,
+    /// or `None` when it prints none within `limit`.
+    pub fn next_line(&self, limit: Duration) -> Option<String> {
+        self.stdout.recv_timeout(limit).ok()
+    }
+
     /// The next `listening on:` line the daemon prints (after a reload).
     pub fn next_listen(&self) -> std::net::SocketAddr {
         loop {
@@ -1203,6 +1209,16 @@ pub fn spawn_daemon_binary_env(
     server_home: &std::path::Path,
     env: &[(&str, &str)],
 ) -> BinaryDaemon {
+    spawn_daemon_binary_with(server_home, |cmd| {
+        cmd.envs(env.iter().copied());
+    })
+}
+
+/// [`spawn_daemon_binary`] with `configure` applied to the command last.
+pub fn spawn_daemon_binary_with(
+    server_home: &std::path::Path,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> BinaryDaemon {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     let cfg = server_home.join(".config/irsync");
@@ -1214,17 +1230,16 @@ pub fn spawn_daemon_binary_env(
     )
     .unwrap();
     let log = server_home.join("daemon.stderr");
-    let child = irsync_command(server_home)
-        .args(["daemon", "-vv", "--listen", "127.0.0.1:0"])
+    let mut cmd = irsync_command(server_home);
+    cmd.args(["daemon", "-vv", "--listen", "127.0.0.1:0"])
         .state_home(server_home.join("xdg"))
         .env_remove("IRSYNC_PASSPHRASE")
         .env_remove("RUST_LOG")
-        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(std::fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
+        .stderr(std::fs::File::create(&log).unwrap());
+    configure(&mut cmd);
+    let child = cmd.spawn().unwrap();
     let mut daemon = DaemonGuard(child);
     let stdout = daemon.0.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<String>();

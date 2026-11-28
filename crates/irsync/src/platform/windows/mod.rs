@@ -1518,23 +1518,25 @@ pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::Pat
     env_or_system(env, "USERPROFILE", dirs::home_dir)
 }
 
-/// `%APPDATA%\irsync\irsync.toml`, `%LOCALAPPDATA%\irsync` and
-/// `%USERPROFILE%\.irsync\id_ed25519` (`.ssh` is never looked in); a
-/// variable that is unset or empty is replaced by the system's folder
-/// (roaming app data, local app data, the profile). `None` only when the
-/// system has no config or state folder either; no key without a home.
+/// `%APPDATA%\irsync\irsync.toml`, `%LOCALAPPDATA%\irsync` and the client
+/// key `%USERPROFILE%\.irsync\id_ed25519`, both the key looked for and the
+/// one generated (`.ssh` is never looked in: irsync's keys usually have no
+/// passphrase and do not belong beside the user's ssh keys); a variable
+/// that is unset or empty is replaced by the system's folder (roaming app
+/// data, local app data, the profile). `None` only when the system has no
+/// config or state folder either. Without a home there is no key, and the
+/// identity sits beside the config.
 pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super::Locations> {
     // Each as Windows means it ([`local_path`]), as a configured path is.
+    let config = local_path(&env_or_system(env, "APPDATA", dirs::config_dir)?.join("irsync"));
+    let key = home_dir(env).map(|h| local_path(&h.join(".irsync").join("id_ed25519")));
     Some(super::Locations {
-        config: local_path(
-            &env_or_system(env, "APPDATA", dirs::config_dir)?
-                .join("irsync")
-                .join("irsync.toml"),
-        ),
+        identity: key.clone().unwrap_or_else(|| config.join("id_ed25519")),
+        config: config.join("irsync.toml"),
         state: local_path(
             &env_or_system(env, "LOCALAPPDATA", dirs::data_local_dir)?.join("irsync"),
         ),
-        key: home_dir(env).map(|h| local_path(&h.join(".irsync").join("id_ed25519"))),
+        key,
     })
 }
 
