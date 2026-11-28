@@ -9,7 +9,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 9);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 10);
 }
 
 fn enc(m: Msg) -> Vec<u8> {
@@ -155,15 +155,35 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_9() {
-    use irsync_proto::v1::{hello, Hello, OpenAdmin};
-    // protocol_version = 1, admin = 9 (an empty OpenAdmin)
+fn hello_golden_bytes_carry_protocol_version_10() {
+    use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
+    // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
         protocol_version: irsync_proto::PROTOCOL_VERSION,
         request: Some(hello::Request::Admin(OpenAdmin {})),
+        platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x09, 0x4A, 0x00]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0A, 0x4A, 0x00, 0x50, 0x02]);
+}
+
+#[test]
+fn hello_ack_platform_golden_bytes() {
+    use irsync_proto::v1::{HelloAck, PlatformFamily};
+    // platform = 5
+    let a = HelloAck {
+        platform: PlatformFamily::Unix as i32,
+        ..Default::default()
+    };
+    assert_eq!(a.encode_to_vec(), [0x28, 0x01]);
+}
+
+#[test]
+fn a_hello_without_a_platform_decodes_as_unspecified() {
+    use irsync_proto::v1::{Hello, PlatformFamily};
+    let h = Hello::decode(&[0x08, 0x0A][..]).unwrap();
+    assert_eq!(h.platform(), PlatformFamily::Unspecified);
+    assert_eq!(h.protocol_version, 10);
 }
 
 #[test]

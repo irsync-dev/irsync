@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use super::control::{self, Ev};
+use super::family::{self, Families};
 use super::limits::{out_ceiling, LISTING_QUEUE};
 use super::listing_stream::{self, ListingSink};
 use super::single::{is_one_component, SingleFile};
@@ -47,6 +48,7 @@ use crate::location::Location;
 use crate::net::frame::{read_body, write_msg_tapped};
 use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use crate::options::{Append, DeleteMode, Direction, Preserve, SyncOptions};
+use crate::platform::Platform;
 use crate::side::Side;
 use crate::telemetry::meter::Meter;
 use crate::telemetry::{self, phase, Phase, PhaseKind, Role};
@@ -396,6 +398,8 @@ pub(super) struct Ctx {
     /// `wire` in the listing and `local` on this side.
     pub single: Option<SingleFile>,
     pub opts: RoleOpts,
+    /// The kind of system each side runs on, as the handshake stated it.
+    pub families: Families,
     pub privs: Privs,
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub hooks: SideHooks,
@@ -493,6 +497,7 @@ impl Ctx {
             times: p.times,
             owner: p.owner && self.privs.root,
             group: p.group && self.privs.can_chgrp(e.gid),
+            local: self.families.local,
         }
     }
 }
@@ -714,6 +719,11 @@ pub(super) async fn run_client_inner(
         hello_reply::Reply::Ack(ack) => ack,
         _ => bail!("the daemon's reply does not fit a session"),
     };
+    // This side is what its own Hello said it is, so the two cannot differ.
+    let here = family::platform_of(hello.platform)
+        .ok_or_else(|| anyhow::anyhow!("the Hello does not say what this side runs on"))?;
+    let families = Families::from_wire(here, ack.platform())
+        .map_err(|_| anyhow::anyhow!("the daemon did not say its platform"))?;
     let session_id: [u8; 16] = ack
         .session_id
         .as_slice()
@@ -814,6 +824,7 @@ pub(super) async fn run_client_inner(
         filters: local.filters,
         single,
         opts: RoleOpts::client(opts),
+        families,
         privs: Privs::current(),
         hooks: local.hooks,
         bus: local.bus,
@@ -1199,6 +1210,8 @@ struct Granted {
     /// The stored record of a resumed session.
     record: Option<SessionRecord>,
     resumed: bool,
+    /// What each side runs on.
+    families: Families,
 }
 
 /// The daemon's handshake: checks the request and the session root, claims
@@ -1231,6 +1244,10 @@ async fn accept_session(
         role_of(Side::Daemon, hello.direction),
         Some(export_name),
     );
+    let Ok(families) = Families::from_wire(Platform::CURRENT, hello.platform) else {
+        let msg = "the client did not say its platform".to_string();
+        return refuse(conn, send, tap, Code::BadRequest, msg).await;
+    };
     let (direction, req) = (hello.direction, &hello.req);
     // The daemon sends when the client receives.
     let sends = direction == Direction::DaemonSends;
@@ -1310,6 +1327,7 @@ async fn accept_session(
                     .as_ref()
                     .map(|s| s.wire.as_bytes().to_vec())
                     .unwrap_or_default(),
+                platform: family::wire(families.local) as i32,
             })),
         },
         tap,
@@ -1371,6 +1389,7 @@ async fn accept_session(
         key,
         record,
         resumed,
+        families,
     };
     Ok((granted, claim, listing))
 }
@@ -1399,6 +1418,7 @@ fn daemon_ctx(
         key,
         record,
         resumed,
+        families,
     } = granted;
     let remote = conn.remote_id();
     // The export's index is opened for the export root: hash and key paths
@@ -1460,6 +1480,7 @@ fn daemon_ctx(
                 .map(|r| crate::filter::Rule::from_parts(r.include, &r.pattern))
                 .collect(),
         )),
+        families,
         opts: {
             let mut o = RoleOpts::daemon(req, !sends);
             o.fsync |= export_fsync && !sends;
@@ -1980,6 +2001,10 @@ pub(super) async fn test_ctx() -> TestCtx {
         cold: Arc::default(),
         filters: Arc::new(FilterSet::new(vec![])),
         single: None,
+        families: Families {
+            local: Platform::CURRENT,
+            peer: Platform::CURRENT,
+        },
         opts: RoleOpts {
             preserve: Preserve::default(),
             checksum: false,

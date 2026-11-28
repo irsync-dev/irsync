@@ -46,6 +46,9 @@ pub struct PlanOpts {
     pub delete: bool,
     pub preserve: Preserve,
     pub append: Append,
+    /// The kind of system this side runs on (`Families::local`): whether
+    /// it has modes to compare.
+    pub local: Platform,
 }
 
 fn kind_of(e: &FileEntry) -> Option<Kind> {
@@ -61,24 +64,29 @@ fn mtime(e: &FileEntry) -> (i64, u32) {
 }
 
 /// Whether `-p` asks for the permission bits and they differ. A receiver
-/// on a system without modes (Windows, see [`Platform::has_modes`]) sets
+/// on a system without modes (`local` is Windows, see [`Platform::has_modes`]) sets
 /// none, so its own entries' mode (0) is never a difference: a second run
 /// is not a metadata update for every file.
-fn perms_differ(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> bool {
-    p.perms && Platform::CURRENT.has_modes() && src.mode & 0o7777 != dst.mode & 0o7777
+fn perms_differ(src: &FileEntry, dst: &FileEntry, p: &Preserve, local: Platform) -> bool {
+    p.perms && local.has_modes() && src.mode & 0o7777 != dst.mode & 0o7777
 }
 
 /// Whether the metadata selected by `p` differs between the two entries.
 /// Whether the attributes `p` preserves differ between `src` and `dst`.
-pub(crate) fn meta_differs(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> bool {
-    perms_differ(src, dst, p)
+pub(crate) fn meta_differs(
+    src: &FileEntry,
+    dst: &FileEntry,
+    p: &Preserve,
+    local: Platform,
+) -> bool {
+    perms_differ(src, dst, p, local)
         || (p.times && mtime(src) != mtime(dst))
         || (p.owner && src.uid != dst.uid)
         || (p.group && src.gid != dst.gid)
 }
 
-fn skip_or_meta(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> Decision {
-    if meta_differs(src, dst, p) {
+fn skip_or_meta(src: &FileEntry, dst: &FileEntry, p: &Preserve, local: Platform) -> Decision {
+    if meta_differs(src, dst, p, local) {
         Decision::MetaOnly
     } else {
         Decision::Skip
@@ -143,9 +151,9 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
     }
     let p = &opts.preserve;
     match sk {
-        Some(Kind::Directory) => skip_or_meta(se, de, p),
+        Some(Kind::Directory) => skip_or_meta(se, de, p, opts.local),
         Some(Kind::Symlink) => {
-            if se.link_target == de.link_target && !meta_differs(se, de, p) {
+            if se.link_target == de.link_target && !meta_differs(se, de, p, opts.local) {
                 Decision::Skip
             } else {
                 Decision::Symlink
@@ -158,7 +166,7 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
                 Decision::Special
             } else {
                 // Same node: mode, times and ownership are fixed in place.
-                skip_or_meta(se, de, p)
+                skip_or_meta(se, de, p, opts.local)
             }
         }
         Some(Kind::Regular) => {
@@ -173,14 +181,14 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
                 && mtime(se) == mtime(de)
                 && (!opts.checksum || hashes_equal == Some(true));
             if quick_equal {
-                skip_or_meta(se, de, p)
+                skip_or_meta(se, de, p, opts.local)
             } else if hashes_equal == Some(true) {
                 Decision::MetaOnly
             } else {
                 match opts.append {
                     Append::Off => Decision::Delta,
                     // rsync: a destination not shorter than the source is skipped.
-                    _ if se.size <= de.size => skip_or_meta(se, de, p),
+                    _ if se.size <= de.size => skip_or_meta(se, de, p, opts.local),
                     Append::Append => Decision::Append { from: de.size },
                     Append::Verify => Decision::Delta,
                 }
@@ -304,6 +312,7 @@ pub fn itemize(
     dst: Option<&PathView>,
     dir: char,
     preserve: &Preserve,
+    local: Platform,
 ) -> String {
     if *decision == Decision::Delete {
         return DELETING.to_string();
@@ -337,7 +346,7 @@ pub fn itemize(
                 ),
                 flag(regular && se.size != de.size, 's'),
                 flag(preserve.times && mtime(se) != mtime(de), 't'),
-                flag(perms_differ(se, de, preserve), 'p'),
+                flag(perms_differ(se, de, preserve, local), 'p'),
                 flag(preserve.owner && se.uid != de.uid, 'o'),
                 flag(preserve.group && se.gid != de.gid, 'g'),
                 '.',
@@ -384,6 +393,7 @@ mod tests {
                 ..Preserve::default()
             },
             append: Append::Off,
+            local: Platform::CURRENT,
         }
     }
 
@@ -393,9 +403,16 @@ mod tests {
     #[cfg(windows)]
     fn a_receiver_without_modes_sees_no_mode_difference() {
         let ((s, d), o) = (sides(), with_perms());
-        assert!(!meta_differs(&s.entry, &d.entry, &o.preserve));
+        assert!(!meta_differs(&s.entry, &d.entry, &o.preserve, o.local));
         assert_eq!(decide(Some(&s), Some(&d), &o), Decision::Skip);
-        let code = itemize(&Decision::MetaOnly, Some(&s), Some(&d), '>', &o.preserve);
+        let code = itemize(
+            &Decision::MetaOnly,
+            Some(&s),
+            Some(&d),
+            '>',
+            &o.preserve,
+            o.local,
+        );
         assert_eq!(code, ".f.........");
     }
 
@@ -405,9 +422,16 @@ mod tests {
     #[cfg(unix)]
     fn a_receiver_with_modes_sees_the_mode_difference() {
         let ((s, d), o) = (sides(), with_perms());
-        assert!(meta_differs(&s.entry, &d.entry, &o.preserve));
+        assert!(meta_differs(&s.entry, &d.entry, &o.preserve, o.local));
         assert_eq!(decide(Some(&s), Some(&d), &o), Decision::MetaOnly);
-        let code = itemize(&Decision::MetaOnly, Some(&s), Some(&d), '>', &o.preserve);
+        let code = itemize(
+            &Decision::MetaOnly,
+            Some(&s),
+            Some(&d),
+            '>',
+            &o.preserve,
+            o.local,
+        );
         assert_eq!(code, ".f...p.....");
     }
 }

@@ -54,6 +54,7 @@ fn opts() -> PlanOpts {
         delete: false,
         preserve: Preserve::default(),
         append: Append::Off,
+        local: irsync::platform::Platform::CURRENT,
     }
 }
 

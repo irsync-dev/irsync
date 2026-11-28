@@ -718,15 +718,15 @@ impl Planner {
             if dst.is_none() {
                 self.report.created += 1;
             }
-            let p = &self.popts.preserve;
-            let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p);
+            let (p, local) = (&self.popts.preserve, self.popts.local);
+            let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p, local);
             if decision == Decision::Delta && !self.ctx.opts.dry_run {
                 // Itemized by the receiver once the chunk list shows whether
                 // the content changed (a `touch` is an attribute update).
                 let meta = dst
                     .as_ref()
-                    .filter(|d| meta_differs(&src.entry, &d.entry, p))
-                    .map(|_| itemize(&Decision::MetaOnly, Some(&src), dst.as_ref(), '>', p));
+                    .filter(|d| meta_differs(&src.entry, &d.entry, p, local))
+                    .map(|_| itemize(&Decision::MetaOnly, Some(&src), dst.as_ref(), '>', p, local));
                 deferred = Some(Itemize {
                     planned: code,
                     meta,
@@ -1204,14 +1204,23 @@ pub(super) async fn replan(
         delete: false,
         preserve: o.preserve,
         append: o.append,
+        local: ctx.families.local,
     };
     let mut decision = decide(Some(&src), dst.as_ref(), &popts);
     if decision == Decision::MetaOnly && shared {
         // Applied in place, it would reach every other name of the inode.
         decision = Decision::Delta;
     }
-    let itemize = (decision != Decision::Skip)
-        .then(|| itemize(&decision, Some(&src), dst.as_ref(), '>', &popts.preserve));
+    let itemize = (decision != Decision::Skip).then(|| {
+        itemize(
+            &decision,
+            Some(&src),
+            dst.as_ref(),
+            '>',
+            &popts.preserve,
+            popts.local,
+        )
+    });
     let created = dst.is_none();
     let request = match decision {
         Decision::Skip => None,
@@ -1271,6 +1280,7 @@ async fn plan_listings(
         delete: deletes.is_some(),
         preserve: ctx.opts.preserve,
         append: ctx.opts.append,
+        local: ctx.families.local,
     };
     let meter = ctx.meter.clone();
     let mut p = Planner {

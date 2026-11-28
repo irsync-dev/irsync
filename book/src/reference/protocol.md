@@ -25,7 +25,7 @@ a change to it needs no new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `9`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `10`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -100,8 +100,9 @@ unidirectional ones.
 The client sends `Hello` on the control stream: `protocol_version`, its
 `build` (`BuildInfo`: package version, short git commit, dirty flag), its
 W3C trace context (`traceparent` and `tracestate`, empty: no trace; a
-daemon that exports traces makes its `session` span a child of it), and
-exactly one `request`:
+daemon that exports traces makes its `session` span a child of it), its
+`platform` (`PLATFORM_FAMILY_UNIX` or `PLATFORM_FAMILY_WINDOWS`: what the
+client runs on), and exactly one `request`:
 
 | Request | Meaning |
 | --- | --- |
@@ -114,7 +115,8 @@ exactly one `request`:
 The daemon answers with one `HelloReply`, which holds exactly one of
 `error` (a refusal, then close code 2), `ack` (a `HelloAck`, for a push or
 a pull), `exports` (an `ExportList`), `path_info` (a `PathInfo`) or
-`admin_ready`. A `Hello` without a request is refused with `BAD_REQUEST`.
+`admin_ready`. A `Hello` without a request, or without a `platform`, is
+refused with `BAD_REQUEST`.
 `Hello.protocol_version` and `HelloReply.error` keep their field numbers in
 every version, so a client of another version still reads why it was
 refused.
@@ -156,8 +158,9 @@ A `SyncRequest` holds:
   pull); on a push the client paces itself. Absent or 0 means no limit.
 
 A push or a pull is answered with `ack`: a `HelloAck` with the session id,
-whether the session was resumed, the daemon's `BuildInfo` and, on a
-single-file push, `single_name`. Each side logs the
+whether the session was resumed, the daemon's `BuildInfo`, the daemon's
+`platform` and, on a single-file push, `single_name`. A client treats an
+`ack` without a `platform` as a failed start. Each side logs the
 other's build at info level once the session is up.
 
 `list_exports` is answered with `exports`: the exports this key may use with
@@ -217,7 +220,7 @@ send that one, with `INTERNAL`.
 | `VERSION_MISMATCH` | Another protocol version or other chunking parameters. |
 | `BAD_SESSION` | A resume of a session the daemon does not know, that is finished, or that another key started. The client starts a fresh session at once. |
 | `INTERNAL` | The daemon failed, for example opening the export's index; or a session failed (in `Control`). |
-| `BAD_REQUEST` | A malformed request: a `Hello` without a request, rules over the limits, an admin request that cannot be read. |
+| `BAD_REQUEST` | A malformed request: a `Hello` without a request or a platform, rules over the limits, an admin request that cannot be read. |
 
 The answer for a path a key may not use is the
 same whether the path lies outside every export, inside an export without a

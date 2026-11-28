@@ -8,20 +8,36 @@ use std::io;
 use std::path::Path;
 
 /// Which metadata `apply_metadata` should set.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct ApplyOpts {
     pub perms: bool,
     pub times: bool,
     pub owner: bool,
     pub group: bool,
+    /// The kind of system this side runs on (`Families::local` of the
+    /// session).
+    pub local: Platform,
+}
+
+impl Default for ApplyOpts {
+    /// Nothing to set, on this build's platform.
+    fn default() -> ApplyOpts {
+        ApplyOpts {
+            perms: false,
+            times: false,
+            owner: false,
+            group: false,
+            local: Platform::CURRENT,
+        }
+    }
 }
 
 impl ApplyOpts {
-    /// Whether a mode is set: asked for (`-p`), and this system has modes.
+    /// Whether a mode is set: asked for (`-p`), and this side has modes.
     /// A receiver on a system without them (Windows) leaves `-p` out and
     /// places the file with its content and times alone.
     fn sets_mode(&self) -> bool {
-        self.perms && Platform::CURRENT.has_modes()
+        self.perms && self.local.has_modes()
     }
 }
 

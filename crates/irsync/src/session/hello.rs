@@ -1,6 +1,6 @@
 //! The request a sync's `Hello` carries, read out of its oneof.
 
-use irsync_proto::v1::{hello, BuildInfo, Hello, SyncRequest};
+use irsync_proto::v1::{hello, BuildInfo, Hello, PlatformFamily, SyncRequest};
 use irsync_proto::PROTOCOL_VERSION;
 
 use crate::options::Direction;
@@ -16,6 +16,8 @@ pub struct SyncHello {
     /// The client's W3C trace context; empty: no trace.
     pub traceparent: String,
     pub tracestate: String,
+    /// What the client says it runs on.
+    pub platform: PlatformFamily,
 }
 
 impl SyncHello {
@@ -34,11 +36,13 @@ impl SyncHello {
             build: Some(crate::build_info::BuildInfo::current().to_wire()),
             traceparent: String::new(),
             tracestate: String::new(),
+            platform: super::family::wire(crate::platform::Platform::CURRENT),
         }
     }
 
     /// `hello`'s push or pull; `None` for any other request.
     pub(crate) fn from_hello(hello: Hello) -> Option<SyncHello> {
+        let platform = hello.platform();
         let (direction, req) = match hello.request? {
             hello::Request::Push(r) => (Direction::ClientSends, r),
             hello::Request::Pull(r) => (Direction::DaemonSends, r),
@@ -50,6 +54,7 @@ impl SyncHello {
             build: hello.build,
             traceparent: hello.traceparent,
             tracestate: hello.tracestate,
+            platform,
         })
     }
 
@@ -61,6 +66,7 @@ impl SyncHello {
             build: self.build.clone(),
             traceparent: self.traceparent.clone(),
             tracestate: self.tracestate.clone(),
+            platform: self.platform as i32,
             request: Some(match self.direction {
                 Direction::ClientSends => hello::Request::Push(req),
                 Direction::DaemonSends => hello::Request::Pull(req),
@@ -82,6 +88,7 @@ pub fn hello(request: hello::Request) -> Hello {
         protocol_version: PROTOCOL_VERSION,
         build: Some(crate::build_info::BuildInfo::current().to_wire()),
         request: Some(request),
+        platform: super::family::wire(crate::platform::Platform::CURRENT) as i32,
         ..Hello::default()
     }
 }

@@ -507,6 +507,7 @@ mod tests {
     fn hello() -> v1::Hello {
         v1::Hello {
             protocol_version: 5,
+            platform: 2,
             build: Some(v1::BuildInfo {
                 version: "1.0".into(),
                 commit: "abc".into(),
@@ -576,6 +577,7 @@ mod tests {
                             dirty: None,
                         }),
                         single_name: b"s".to_vec(),
+                        platform: 1,
                     })),
                 }
                 .encode_to_vec(),

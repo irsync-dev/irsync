@@ -618,7 +618,7 @@ async fn handle(
         anyhow::bail!("timed out waiting for Hello");
     };
     let (mut send, recv, tap, hello) = first?;
-    if let Err((code, message)) = protocol_check(&hello) {
+    if let Err((code, message)) = protocol_check(&hello).and_then(|()| platform_check(&hello)) {
         tracing::info!(peer = %id.fmt_short(), ?code, %message, "rejecting connection");
         return reject(&conn, &mut send, &tap, code, message).await;
     }
@@ -919,6 +919,22 @@ fn protocol_check(hello: &Hello) -> Result<(), (Code, String)> {
         ));
     }
     Ok(())
+}
+
+/// Every Hello states what its client runs on (a peer of this protocol
+/// version always does); one that does not is malformed.
+fn platform_check(hello: &Hello) -> Result<(), (Code, String)> {
+    crate::session::family::Families::from_wire(
+        crate::platform::Platform::CURRENT,
+        hello.platform(),
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        (
+            Code::BadRequest,
+            "the client did not say its platform".into(),
+        )
+    })
 }
 
 /// What a push or a pull must agree on besides the protocol version: the
