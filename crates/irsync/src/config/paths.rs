@@ -36,11 +36,12 @@ pub fn config_dir() -> PathBuf {
 
 /// The client key when the config names none: loaded, or generated when
 /// nothing else serves. `id_ed25519` under [`config_dir`] on Unix;
-/// `%USERPROFILE%\.irsync\id_ed25519` on Windows.
+/// `%USERPROFILE%\.irsync\id_ed25519` on Windows. Empty when the system
+/// names no folders at all (only on Windows), never `./id_ed25519`: the
+/// key commands refuse an empty path with a clear error
+/// ([`crate::identity::IdentityError::NoKeyPlace`]).
 pub fn identity() -> PathBuf {
-    locations()
-        .map(|l| l.identity)
-        .unwrap_or_else(|| config_dir().join("id_ed25519"))
+    locations().map(|l| l.identity).unwrap_or_default()
 }
 
 /// The key tried when the config's own client key does not exist yet:

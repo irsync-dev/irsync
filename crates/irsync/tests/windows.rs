@@ -954,7 +954,16 @@ fn ctrl_break_stops_a_daemon_cleanly() {
         common::bin::new_process_group(cmd);
     });
     assert!(irsync::daemon_lock::probe(&state).is_some());
-    common::bin::send_ctrl_break(d.pid()).unwrap();
+    // No console to share is a fact about the machine (a detached test
+    // run), not a missing right, so the test skips even with `CI` set.
+    match common::bin::send_ctrl_break(d.pid()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+            eprintln!("skipping: no console to send Ctrl-Break through: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    }
     let status = wait_up_to_10s(&mut d.guard.0);
     // Exit 0, not the code of a process the console event ended.
     assert!(status.success(), "daemon exit status: {status:?}");

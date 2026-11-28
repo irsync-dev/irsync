@@ -132,19 +132,27 @@ pub async fn wait_for_exit_signal(signals: Option<ExitSignals>) {
 
 /// Returns when the daemon is told to stop: SIGTERM or SIGINT (Ctrl-C).
 /// Where SIGTERM cannot be listened for, SIGINT alone; at once when SIGINT
-/// cannot be listened for. The listeners are set up when this is first
-/// polled.
-pub async fn stop_signal() {
+/// cannot be listened for. The listeners are set up by this call, before
+/// the future is first polled, so a signal that arrives right after it is
+/// not lost. Called inside the runtime.
+pub fn stop_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
     use tokio::signal::unix::{signal, SignalKind};
-    match signal(SignalKind::terminate()) {
-        Ok(mut term) => {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
+    let (int, term) = (
+        signal(SignalKind::interrupt()),
+        signal(SignalKind::terminate()),
+    );
+    async move {
+        match (int, term) {
+            (Ok(mut int), Ok(mut term)) => {
+                tokio::select! {
+                    _ = int.recv() => {}
+                    _ = term.recv() => {}
+                }
             }
-        }
-        Err(_) => {
-            let _ = tokio::signal::ctrl_c().await;
+            (Ok(mut int), Err(_)) => {
+                int.recv().await;
+            }
+            (Err(_), _) => {}
         }
     }
 }

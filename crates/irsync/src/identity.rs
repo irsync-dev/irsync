@@ -46,6 +46,20 @@ pub enum IdentityError {
     AlreadyExists(PathBuf),
     #[error("invalid endpoint id: {0}")]
     BadEndpointId(String),
+    #[error(
+        "no place for the client key: the system names no user profile or app data          folder; name the key with --identity or `identity` under [defaults]"
+    )]
+    NoKeyPlace,
+}
+
+/// Refuses the empty path: the default client key when the system gives no
+/// folder to keep it in (see `config::paths::identity`), so that a key is
+/// never read from or written to the current directory instead.
+fn check_key_path(path: &Path) -> Result<(), IdentityError> {
+    if path.as_os_str().is_empty() {
+        return Err(IdentityError::NoKeyPlace);
+    }
+    Ok(())
 }
 
 fn secret_of(key: &PrivateKey) -> Result<SecretKey, IdentityError> {
@@ -150,6 +164,7 @@ pub fn load_identity_interactive(
     path: &Path,
     src: &PassphraseSource,
 ) -> Result<SecretKey, IdentityError> {
+    check_key_path(path)?;
     // A file that cannot be looked at is reported by the read below.
     if let Some(problem) = std::fs::metadata(path)
         .ok()
@@ -208,6 +223,7 @@ pub fn generate_openssh_with(
     comment: &str,
     passphrase: Option<&str>,
 ) -> Result<SecretKey, IdentityError> {
+    check_key_path(path)?;
     // An empty passphrase would look like protection and give none.
     if passphrase == Some("") {
         return Err(IdentityError::EmptyPassphrase);
@@ -265,6 +281,7 @@ pub fn load_or_generate(
     src: &PassphraseSource,
     comment: &str,
 ) -> Result<(SecretKey, bool), IdentityError> {
+    check_key_path(path)?;
     if path.symlink_metadata().is_ok() {
         return Ok((load_identity_interactive(path, src)?, false));
     }
@@ -375,4 +392,34 @@ pub fn parse_endpoint_id(s: &str) -> Result<EndpointId, IdentityError> {
     EndpointId::from_str(s)
         .or_else(|_| EndpointId::from_z32(s))
         .map_err(|_| IdentityError::BadEndpointId(s.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The empty path (no folder for the default client key) is refused by
+    /// every call that would read or write a key, before it touches a file.
+    #[test]
+    fn no_place_for_the_key_is_refused() {
+        let empty = Path::new("");
+        let src = PassphraseSource::default();
+        assert!(matches!(
+            load_or_generate(empty, &src, "x"),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        assert!(matches!(
+            load_client_identity(empty, None, &src, "x"),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        assert!(matches!(
+            generate_openssh(empty, "x"),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        assert!(matches!(
+            load_identity_interactive(empty, &src),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        assert!(IdentityError::NoKeyPlace.to_string().contains("--identity"));
+    }
 }

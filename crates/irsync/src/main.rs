@@ -932,8 +932,10 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
             };
             let shutdown = tokio_util::sync::CancellationToken::new();
             let token = shutdown.clone();
+            // Listening from here on, before the daemon says it is ready.
+            let stop = irsync::platform::stop_signal();
             tokio::spawn(async move {
-                irsync::platform::stop_signal().await;
+                stop.await;
                 token.cancel();
             });
             // SIGHUP: re-read irsync.toml and apply the [daemon] settings.

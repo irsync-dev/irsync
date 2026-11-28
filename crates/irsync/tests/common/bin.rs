@@ -142,26 +142,40 @@ pub fn new_process_group(cmd: &mut Command) -> &mut Command {
 /// [`new_process_group`]), as pressing Ctrl-Break in its console does.
 /// The call (`GenerateConsoleCtrlEvent`) is made by a PowerShell child that
 /// shares this process's console, so the tests need no unsafe code of
-/// their own. `Err` when there is no console to send it through.
+/// their own. `Err` of kind `Unsupported` when `pid` shares no console with
+/// it (this process has none: each child then gets a console of its own),
+/// so there is nothing to send the event through; any other `Err` when the
+/// sending fails.
 #[cfg(windows)]
 pub fn send_ctrl_break(pid: u32) -> std::io::Result<()> {
+    /// The PowerShell child's exit code for "no console shared with `pid`".
+    const NO_SHARED_CONSOLE: i32 = 3;
     let script = format!(
-        "$k = Add-Type -PassThru -Name K -Namespace IrsyncTest -MemberDefinition \
+        "$t = (Add-Type -PassThru -Name K -Namespace IrsyncTest -MemberDefinition \
          '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool \
-         GenerateConsoleCtrlEvent(uint e, uint g);'; \
-         if (-not $k::GenerateConsoleCtrlEvent(1, {pid})) {{ \
-         [Console]::Error.WriteLine([ComponentModel.Win32Exception]::new().Message); exit 1 }}"
+         GenerateConsoleCtrlEvent(uint e, uint g); [DllImport(\"kernel32.dll\")] public \
+         static extern uint GetConsoleProcessList(uint[] l, uint n);')[0]; \
+         $l = New-Object uint32[] 4096; $n = $t::GetConsoleProcessList($l, 4096); \
+         if ($n -eq 0 -or $n -gt 4096 -or -not ($l[0..($n - 1)] -contains [uint32]{pid})) {{ \
+         [Console]::Error.WriteLine('process {pid} shares no console with this one'); \
+         exit {NO_SHARED_CONSOLE} }}; \
+         if (-not $t::GenerateConsoleCtrlEvent(1, {pid})) {{ \
+         [Console]::Error.WriteLine([ComponentModel.Win32Exception]::new( \
+         [Runtime.InteropServices.Marshal]::GetLastWin32Error()).Message); exit 1 }}"
     );
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(std::process::Stdio::null())
         .output()?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
+    let why = || {
+        format!(
             "sending Ctrl-Break to {pid}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
-        )))
+        )
+    };
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(NO_SHARED_CONSOLE) => Err(std::io::Error::new(std::io::ErrorKind::Unsupported, why())),
+        _ => Err(std::io::Error::other(why())),
     }
 }
