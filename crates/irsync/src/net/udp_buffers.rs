@@ -118,6 +118,41 @@ fn probe_with(open: impl FnOnce() -> io::Result<socket2::Socket>) -> Option<Buff
     Some(BufferProbe { recv, send, os })
 }
 
+impl BufferProbe {
+    /// The probe as `HelloAck.socket_buffers` carries it.
+    pub fn to_wire(&self) -> irsync_proto::v1::SocketBuffers {
+        use irsync_proto::v1::socket_buffers::Os;
+        let os = match self.os {
+            ProbeOs::Linux => Os::Linux,
+            ProbeOs::MacOs => Os::Macos,
+            ProbeOs::FreeBsd => Os::Freebsd,
+            ProbeOs::OtherUnix => Os::OtherUnix,
+        };
+        irsync_proto::v1::SocketBuffers {
+            recv: self.recv,
+            send: self.send,
+            os: os as i32,
+        }
+    }
+
+    /// The probe a daemon sent; `None` when it names no system.
+    pub fn from_wire(w: &irsync_proto::v1::SocketBuffers) -> Option<BufferProbe> {
+        use irsync_proto::v1::socket_buffers::Os;
+        let os = match w.os() {
+            Os::Unspecified => return None,
+            Os::Linux => ProbeOs::Linux,
+            Os::Macos => ProbeOs::MacOs,
+            Os::Freebsd => ProbeOs::FreeBsd,
+            Os::OtherUnix => ProbeOs::OtherUnix,
+        };
+        Some(BufferProbe {
+            recv: w.recv,
+            send: w.send,
+            os,
+        })
+    }
+}
+
 /// Which machine a probe was taken on, as the warning names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Machine<'a> {
@@ -312,5 +347,32 @@ mod tests {
             os: ProbeOs::Linux,
         };
         assert!(warning_lines(&p, Machine::Server("aragorn")).is_empty());
+    }
+
+    #[test]
+    fn wire_round_trip() {
+        for os in [
+            ProbeOs::Linux,
+            ProbeOs::MacOs,
+            ProbeOs::FreeBsd,
+            ProbeOs::OtherUnix,
+        ] {
+            let p = BufferProbe {
+                recv: 212_992,
+                send: REQUESTED,
+                os,
+            };
+            assert_eq!(BufferProbe::from_wire(&p.to_wire()), Some(p));
+        }
+    }
+
+    #[test]
+    fn unspecified_os_reads_as_none() {
+        let w = irsync_proto::v1::SocketBuffers {
+            recv: 1,
+            send: 1,
+            os: 0,
+        };
+        assert_eq!(BufferProbe::from_wire(&w), None);
     }
 }
