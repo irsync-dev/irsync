@@ -72,10 +72,10 @@
   - `server_on_linux`: `warning_lines(&BufferProbe{recv:212992, send:212992, os:Linux}, Machine::Server("aragorn"))` equals exactly:
     ```text
     the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.
-    on a long or fast link that loses packets and slows the sync down. To fix it on aragorn:
+    on a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on aragorn:
       sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
       then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)
-    see "Tune the kernel for fast links" in the manual
+    see "Tune the kernel for long-distance links" in the manual
     ```
   - `this_client_on_linux`: the same with "on this machine" for "on aragorn" in both places, and no restart line.
   - `this_daemon_on_linux`: "on this machine", and the restart line reads `  then restart this daemon`.
@@ -152,12 +152,12 @@
 ### Task 6: The book
 
 **Files:**
-- Modify: `book/src/how-to/troubleshooting.md` (new section "Tune the kernel for fast links"; the warning's last line names it), `book/src/explanation/networking.md` (one paragraph under "QUIC" linking to it).
+- Modify: `book/src/how-to/troubleshooting.md` (new section "Tune the kernel for long-distance links"; the warning's last line names it), `book/src/explanation/networking.md` (one paragraph under "QUIC" linking to it).
 - Check: whether `troubleshooting.md` is a man page chapter in `tools/build-man.sh`; if so, run `python3 -m unittest discover -s tools/tests` and `tools/build-man.sh` into a scratch directory.
 
-- [ ] **Step 1:** Write the section: what the warning means (irsync asks for 7 MiB, a stock kernel gives 208 KiB, and on a long link that costs speed; the measured 9m47s against 3m12s from #375 as the example), the command per OS from Global Constraints, that the daemon must restart to pick it up, and how to keep it after a reboot: Linux `/etc/sysctl.d/90-irsync.conf` with the two `net.core` lines and `sudo sysctl --system`; macOS and FreeBSD `/etc/sysctl.conf` with `kern.ipc.maxsockbuf=16777216`.
+- [ ] **Step 1:** Write the section: what the warning means (irsync asks for 7 MiB, a stock kernel gives 208 KiB, and on a long link that costs speed; the measured 9m47s against 3m12s from #375 as the example), why the round trip matters more than the speed (the buffer must hold everything sent but not yet acknowledged, about rate × round trip: 20 MB/s over 143 ms is about 3 MB), the command per OS from Global Constraints, that the daemon must restart to pick it up, and how to keep it after a reboot: Linux `/etc/sysctl.d/90-irsync.conf` with the two `net.core` lines and `sudo sysctl --system`; macOS and FreeBSD `/etc/sysctl.conf` with `kern.ipc.maxsockbuf=16777216`.
 - [ ] **Step 2:** `site/build.sh` or `mdbook build book` builds without broken links.
-- [ ] **Step 3:** Commit: `Book: tune the kernel for fast links`.
+- [ ] **Step 3:** Commit: `Book: tune the kernel for long-distance links`.
 
 ### Task 7: Full checks
 

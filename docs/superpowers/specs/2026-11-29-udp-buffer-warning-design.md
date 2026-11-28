@@ -73,17 +73,17 @@ example, on Linux:
 
 ```text
 irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.
-irsync: warning: on a long or fast link that loses packets and slows the sync down. To fix it on aragorn:
+irsync: warning: on a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on aragorn:
 irsync: warning:   sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
 irsync: warning:   then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)
-irsync: warning: see "Tune the kernel for fast links" in the manual
+irsync: warning: see "Tune the kernel for long-distance links" in the manual
 ```
 
 For this client the restart line is left out. On macOS and FreeBSD the
 command is `sysctl kern.ipc.maxsockbuf=...`. A fix-size of 16 MiB leaves
 room for the kernel's bookkeeping above 7 MiB.
 
-**Docs.** A how-to section, "Tune the kernel for fast links": what the
+**Docs.** A how-to section, "Tune the kernel for long-distance links": what the
 warning means, the commands per OS, and how to keep them after a reboot
 (`/etc/sysctl.d/` on Linux, `/etc/sysctl.conf` on macOS and FreeBSD).
 `reference/protocol.md` gets the new `HelloAck` field.
