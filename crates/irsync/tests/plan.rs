@@ -54,7 +54,15 @@ fn opts() -> PlanOpts {
         delete: false,
         preserve: Preserve::default(),
         append: Append::Off,
-        local: irsync::platform::Platform::CURRENT,
+        families: irsync::session::family::Families::both(irsync::platform::Platform::CURRENT),
+    }
+}
+
+/// [`opts`] between two Unix sides, which compare mtimes to the nanosecond.
+fn unix_opts() -> PlanOpts {
+    PlanOpts {
+        families: irsync::session::family::Families::both(irsync::platform::Platform::Unix),
+        ..opts()
     }
 }
 
@@ -284,16 +292,42 @@ fn with_nsec(mut s: PathView, nsec: u32) -> PathView {
 fn nsec_only_difference_is_not_quick_check_equal() {
     let s = with_nsec(reg("a", 3, 1), 5);
     let d = with_nsec(reg("a", 3, 1), 6);
-    assert_eq!(decide(Some(&s), Some(&d), &opts()), Decision::Delta);
+    let o = unix_opts();
+    assert_eq!(decide(Some(&s), Some(&d), &o), Decision::Delta);
     let (s, d) = (with_hash(s, 1), with_hash(d, 1));
-    assert_eq!(decide(Some(&s), Some(&d), &opts()), Decision::MetaOnly);
+    assert_eq!(decide(Some(&s), Some(&d), &o), Decision::MetaOnly);
+}
+
+/// With a Windows side mtimes are compared in NTFS's steps of 100 ns: a
+/// difference below that is the same time.
+#[test]
+fn with_a_windows_side_a_difference_below_100_ns_is_none() {
+    use irsync::platform::Platform;
+    let s = with_nsec(reg("a", 3, 1), 123_456_789);
+    let d = with_nsec(reg("a", 3, 1), 123_456_700);
+    for (local, peer) in [
+        (Platform::Unix, Platform::Windows),
+        (Platform::Windows, Platform::Unix),
+        (Platform::Windows, Platform::Windows),
+    ] {
+        let o = PlanOpts {
+            families: irsync::session::family::Families { local, peer },
+            ..opts()
+        };
+        assert_eq!(
+            decide(Some(&s), Some(&d), &o),
+            Decision::Skip,
+            "{local:?} {peer:?}"
+        );
+    }
+    assert_eq!(decide(Some(&s), Some(&d), &unix_opts()), Decision::Delta);
 }
 
 #[test]
 fn update_only_nsec_newer_dst_skips() {
     let s = with_nsec(reg("a", 4, 1), 5);
     let d = with_nsec(reg("a", 3, 1), 6);
-    let mut o = opts();
+    let mut o = unix_opts();
     o.update_only = true;
     assert_eq!(decide(Some(&s), Some(&d), &o), Decision::Skip);
 }

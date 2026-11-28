@@ -50,6 +50,10 @@ pub struct Outcome {
     pub vanished: Vec<RelPath>,
     /// Vanished paths the daemon left out of `vanished`.
     pub vanished_omitted: u64,
+    /// What this side warned about, once each, without failing the
+    /// session (special files it cannot make, links of a kind it does not
+    /// copy). Logged as warnings too; the peer does not get them.
+    pub warnings: Vec<String>,
     /// What this side spent its time and bytes on.
     pub usage: Usage,
     /// Times the client dialled again after losing the connection.
@@ -84,6 +88,7 @@ impl Outcome {
         self.max_delete_reached |= o.max_delete_reached;
         self.vanished.extend(o.vanished);
         self.vanished_omitted += o.vanished_omitted;
+        self.warnings.extend(o.warnings);
         self.usage.add(&o.usage);
     }
 

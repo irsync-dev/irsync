@@ -98,6 +98,9 @@ pub struct ScanSummary {
     pub entries: u64,
     pub incomplete: bool,
     pub errors: Vec<(RelPath, String)>,
+    /// Links of a kind irsync does not copy that a sender's listing left
+    /// out (filled by the session's listing).
+    pub foreign_links: u64,
 }
 
 /// Threads a walk lists directories with. From a cold spinning disk more

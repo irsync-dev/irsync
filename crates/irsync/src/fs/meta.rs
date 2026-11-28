@@ -55,6 +55,16 @@ fn kind_of(kind: platform::Kind) -> Kind {
     }
 }
 
+/// Whether `e`, as a walk of this system listed it, is a link of a kind
+/// irsync does not copy ([`Platform::other_kind_is_a_link`]): an entry of
+/// [`platform::Kind::Other`], which a listing carries as a regular file
+/// whose mode has no kind bits.
+pub(crate) fn is_foreign_link(e: &FileEntry) -> bool {
+    Platform::CURRENT.other_kind_is_a_link()
+        && e.kind() == Kind::Regular
+        && e.mode & 0o170000 == platform::mode_of_kind(platform::Kind::Other)
+}
+
 /// The platform kind a special entry is made as; [`platform::Kind::Other`]
 /// (refused) for any kind that is not special.
 fn special_kind(kind: Kind) -> platform::Kind {

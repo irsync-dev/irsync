@@ -51,6 +51,7 @@ use crate::filter::FilterSet;
 use crate::fs::paths::RelPath;
 use crate::options::DeleteMode;
 use crate::part_file::{FileWriter, FinalizeError, Verified};
+use crate::platform::LinkKind;
 use crate::side::Side;
 use crate::telemetry::meter::Counter;
 use crate::telemetry::PhaseKind;
@@ -59,7 +60,7 @@ use file_io::{
     accept_streams, commit, copy_local_chunks, offer_bases, open_writer, sender_idx,
     settle_identical, verify, Fill, Opened, Route, Routes,
 };
-use planner::apply_metadata_beneath;
+use planner::{apply_metadata_beneath, link_kind, place_via_temp};
 use planner::{
     inflight_cap, parent_of, plan, replan, Deferred, Itemize, Linked, Planned, PlannerReport, Prior,
 };
@@ -429,6 +430,7 @@ impl Receiver {
         if let Some(map) = self.ids.as_mut() {
             map.localize(&mut entry);
         }
+        self.ctx.families.entry_in(&mut entry);
         let links_known = self.kept_links.is_some();
         let again = match replan(&self.ctx, &mut self.names, &path, &entry, links_known).await {
             Ok(a) => a,
@@ -886,6 +888,8 @@ impl Receiver {
                 if let Some(map) = self.ids.as_mut() {
                     map.localize(&mut f.entry);
                 }
+                // The mtime as this side can hold it (see `Families::entry_in`).
+                self.ctx.families.entry_in(&mut f.entry);
                 self.on_chunk_list(file_id, Arc::new(d), n).await
             }
             Ok(None) => {}
@@ -1538,6 +1542,57 @@ impl Receiver {
         }
     }
 
+    /// Where links have a kind (see `Families::link_kinds`): looks once
+    /// more at each link made as a file link because its target did not
+    /// resolve then (`relink`), now that every entry is placed. One whose
+    /// target is a directory now is made again as a directory link, under
+    /// a temporary name and renamed into place, as the planner makes links;
+    /// a link that is no longer the one made is left alone.
+    async fn second_look(&mut self, report: &mut PlannerReport) {
+        let relink = std::mem::take(&mut report.relink);
+        if relink.is_empty() {
+            return;
+        }
+        let ctx = self.ctx.clone();
+        let done = blocking(move || {
+            let mut out = Vec::new();
+            for (path, entry) in relink {
+                ctx.hooks.event("second-look", &path);
+                let at = ctx.place(&path);
+                if link_kind(&at, &entry.link_target) != (LinkKind::Dir, true) {
+                    continue;
+                }
+                let ours = at
+                    .parent()
+                    .and_then(|(dir, name)| dir.read_link(&name))
+                    .is_ok_and(|t| t == entry.link_target);
+                if !ours {
+                    continue;
+                }
+                let apply = ctx.apply_opts(&entry);
+                let made = place_via_temp(
+                    &at,
+                    |dir, tmp| dir.symlink(tmp, &entry.link_target, LinkKind::Dir),
+                    &entry,
+                    &apply,
+                );
+                out.push((path, made.err().map(|e| e.to_string())));
+            }
+            Ok(out)
+        })
+        .await
+        .unwrap_or_else(|e| vec![(RelPath::root(), Some(e.to_string()))]);
+        for (path, failed) in done {
+            match failed {
+                // Its directory's mtime moved: applied again in the directory pass.
+                None => {
+                    report.touched.insert(parent_of(&path));
+                }
+                Some(e) => self.errors.push((path, format!("symlink: {e}"))),
+            }
+        }
+    }
+
     /// Applies directory metadata deepest first, after all their contents.
     async fn directory_pass(&mut self, report: &mut PlannerReport) {
         let dirs = std::mem::take(&mut report.dirs);
@@ -1723,6 +1778,8 @@ pub(super) async fn run(
                     activity: Some(ctx.activity.clone()),
                     meter: Some(ctx.meter.clone()),
                     single: ctx.single.clone(),
+                    families: ctx.families,
+                    source: false,
                     #[cfg(feature = "test-hooks")]
                     inject: ctx.hooks.inject_listing.clone(),
                     #[cfg(feature = "test-hooks")]
@@ -1823,7 +1880,17 @@ pub(super) async fn run(
         }
     }
     if !ctx.opts.dry_run {
+        r.second_look(&mut report).await;
         r.directory_pass(&mut report).await;
+    }
+    let mut warnings = Vec::new();
+    if report.skipped_specials > 0 {
+        let w = format!(
+            "skipped {} special files: this system has none",
+            report.skipped_specials
+        );
+        tracing::warn!("{w}");
+        warnings.push(w);
     }
     let bytes_total = bytes.load(Ordering::Relaxed);
     // Every problem this side recorded: its own walk, the planner (mkdir,
@@ -1890,6 +1957,7 @@ pub(super) async fn run(
         max_delete_reached: r.max_delete_reached,
         vanished: r.vanished,
         vanished_omitted: r.vanished_omitted,
+        warnings,
         usage: Default::default(),
         reconnects: 0,
         conn: None,

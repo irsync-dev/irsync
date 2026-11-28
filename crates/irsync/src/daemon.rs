@@ -932,7 +932,7 @@ fn platform_check(hello: &Hello) -> Result<(), (Code, String)> {
     .map_err(|_| {
         (
             Code::BadRequest,
-            "the client did not say its platform".into(),
+            crate::session::family::CLIENT_PLATFORM_UNSAID.into(),
         )
     })
 }

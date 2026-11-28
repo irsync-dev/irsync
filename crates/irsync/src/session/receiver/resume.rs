@@ -118,6 +118,10 @@ impl Receiver {
             max_id,
             regular: HashSet::new(),
             kept_links: Default::default(),
+            // Not stored: what the first connection skipped or made as a
+            // file link is not looked at again.
+            skipped_specials: 0,
+            relink: Vec::new(),
         });
         self.regular = regular;
         self.peer_listing_done = true;

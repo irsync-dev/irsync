@@ -489,16 +489,24 @@ impl Ctx {
             + self.verify.stats().files_hashed.load(Relaxed)
     }
 
-    /// Which metadata to apply for `e` on this side.
+    /// Which metadata to apply for `e` on this side: what the options ask,
+    /// of what the two sides can keep (see [`Families::preserve`]).
     pub(crate) fn apply_opts(&self, e: &FileEntry) -> ApplyOpts {
-        let p = &self.opts.preserve;
-        ApplyOpts {
+        let p = self.families.preserve(self.opts.preserve);
+        let opts = ApplyOpts {
             perms: p.perms,
             times: p.times,
             owner: p.owner && self.privs.root,
             group: p.group && self.privs.can_chgrp(e.gid),
             local: self.families.local,
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Some(n) = &self.hooks.mode_or_owner_asks {
+            if opts.perms || opts.owner || opts.group {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
+        opts
     }
 }
 
@@ -694,6 +702,10 @@ pub(super) async fn run_client_inner(
     #[cfg(feature = "test-hooks")]
     if let Some(tamper) = local.hooks.tamper_hello {
         tamper(&mut hello);
+    }
+    #[cfg(feature = "test-hooks")]
+    if let Some(p) = local.hooks.local_family {
+        hello.platform = family::wire(p);
     }
     // The daemon's `session` span joins this one's trace.
     (hello.traceparent, hello.tracestate) = telemetry::inject(session);
@@ -1244,8 +1256,18 @@ async fn accept_session(
         role_of(Side::Daemon, hello.direction),
         Some(export_name),
     );
-    let Ok(families) = Families::from_wire(Platform::CURRENT, hello.platform) else {
-        let msg = "the client did not say its platform".to_string();
+    // What this side runs on (a test may make it act as the other kind).
+    #[cfg(feature = "test-hooks")]
+    let here = shared
+        .daemon_hooks
+        .lock()
+        .unwrap()
+        .local_family
+        .unwrap_or(Platform::CURRENT);
+    #[cfg(not(feature = "test-hooks"))]
+    let here = Platform::CURRENT;
+    let Ok(families) = Families::from_wire(here, hello.platform) else {
+        let msg = family::CLIENT_PLATFORM_UNSAID.to_string();
         return refuse(conn, send, tap, Code::BadRequest, msg).await;
     };
     let (direction, req) = (hello.direction, &hello.req);

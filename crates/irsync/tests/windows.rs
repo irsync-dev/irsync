@@ -660,3 +660,53 @@ async fn roots() {
         );
     }
 }
+
+/// A junction in the source (a reparse point other than a symlink) is not
+/// followed and not sent; one warning gives the count, and the session
+/// ends well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
+    use irsync::platform::testutil::junction;
+    let h = Harness::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("inside"), b"outside").unwrap();
+    fs::write(h.local.path().join("f"), b"f").unwrap();
+    junction(outside.path(), &h.local.path().join("j")).unwrap();
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 links of a kind irsync does not copy"]
+    );
+    assert_eq!(names(h.export.path()), ["f"]);
+}
+
+/// Windows to Windows: a link to a file arrives as a file symlink, a link
+/// to a directory as a directory symlink, each with its target.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_symlink_and_a_directory_symlink_arrive_as_such() {
+    use irsync::platform::testutil::symlink;
+    if !common::symlinks_available() {
+        return;
+    }
+    let h = Harness::new().await;
+    let src = h.local.path();
+    fs::create_dir(src.join("d")).unwrap();
+    fs::write(src.join("d").join("in"), b"in").unwrap();
+    fs::write(src.join("f.txt"), b"f").unwrap();
+    symlink(Path::new("d"), &src.join("dl")).unwrap();
+    symlink(Path::new("f.txt"), &src.join("fl")).unwrap();
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let dst = h.export.path();
+    let is_dir = |n: &str| common::symlink_is_dir(&dst.join(n));
+    assert_eq!(is_dir("dl"), Some(true), "dl is not a directory symlink");
+    assert_eq!(is_dir("fl"), Some(false), "fl is not a file symlink");
+    assert_eq!(fs::read(dst.join("dl").join("in")).unwrap(), b"in");
+    assert_eq!(fs::read(dst.join("fl")).unwrap(), b"f");
+}

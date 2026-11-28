@@ -160,6 +160,13 @@ pub(in crate::session) struct PlannerReport {
     /// kept. A target sent again by the re-check is placed as a new inode,
     /// so these are linked to it again (see `Receiver::on_replan`).
     pub kept_links: HashMap<RelPath, Vec<(RelPath, FileEntry)>>,
+    /// FIFOs and device nodes `-D` asked for that this side cannot make
+    /// (see `Families::specials`): skipped, and counted in one warning.
+    pub skipped_specials: u64,
+    /// Where links have a kind (see `Families::link_kinds`): the links
+    /// made as file links because their target did not resolve yet. Each
+    /// is looked at once more at the end of the session.
+    pub relink: Vec<(RelPath, FileEntry)>,
 }
 
 /// What an earlier connection of a resumed session already planned: its file
@@ -220,7 +227,7 @@ fn shares_inode(d: &PathView) -> bool {
 /// a symlink below the root, and a temporary name in it:
 /// `.irsync.<name>.tmp` (shortened to fit `NAME_MAX` when needed). Every
 /// step works from that one descriptor.
-fn place_via_temp(
+pub(super) fn place_via_temp(
     at: &Beneath,
     make: impl FnOnce(&Dir, &[u8]) -> io::Result<()>,
     entry: &FileEntry,
@@ -239,6 +246,42 @@ fn place_via_temp(
         let _ = dir.remove_file(&tmp);
     }
     res
+}
+
+/// Where links have a kind (see `Families::link_kinds`): the kind a link
+/// at `at` to `target` is made as now, that of what `target` names from
+/// the link's directory, and whether it names anything. A target that
+/// names nothing (yet) makes a file link. Only a stat, which may follow
+/// links on the way: nothing is opened or written there. A relative
+/// target's `..` takes the name before it away, as Windows reads a link.
+pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
+    use std::path::Component;
+    let Ok(target) = crate::platform::bytes_to_os(target) else {
+        return (LinkKind::File, true);
+    };
+    let target = Path::new(&target);
+    let mut named = at.root.join(at.rel.parent().to_os());
+    if target.has_root() {
+        // Absolute: from where it says.
+        named = target.to_path_buf();
+    } else {
+        for c in target.components() {
+            match c {
+                Component::ParentDir => {
+                    named.pop();
+                }
+                Component::Normal(n) => named.push(n),
+                // `.`, and a drive alone (`C:x`), read from here.
+                _ => {}
+            }
+        }
+    }
+    let named = crate::platform::native_path(&named).and_then(|p| std::fs::metadata(&*p));
+    match named {
+        Ok(m) if m.is_dir() => (LinkKind::Dir, true),
+        Ok(_) => (LinkKind::File, true),
+        Err(_) => (LinkKind::File, false),
+    }
 }
 
 /// Applies `entry`'s metadata to what is at `at`, reached without
@@ -650,6 +693,18 @@ impl Planner {
             tracing::warn!(?path, "skipping socket");
             return;
         }
+        if matches!(
+            src.entry.kind(),
+            Kind::Fifo | Kind::CharDev | Kind::BlockDev
+        ) && !self.ctx.families.specials()
+        {
+            // None can be made here: those asked for are counted, for one
+            // warning at the end, and the session goes on.
+            if crate::plan::wants_special(src.entry.kind(), &self.ctx.opts.preserve) {
+                self.report.skipped_specials += 1;
+            }
+            return;
+        }
         let mut decision = decide(Some(&src), dst.as_ref(), &self.popts);
         if let Decision::Hardlink { target } = &decision {
             decision = self.link_decision(target, &src, dst.as_ref());
@@ -718,7 +773,7 @@ impl Planner {
             if dst.is_none() {
                 self.report.created += 1;
             }
-            let (p, local) = (&self.popts.preserve, self.popts.local);
+            let (p, local) = (&self.popts.preserve, self.popts.families);
             let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p, local);
             if decision == Decision::Delta && !self.ctx.opts.dry_run {
                 // Itemized by the receiver once the chunk list shows whether
@@ -870,15 +925,28 @@ impl Planner {
                 self.touch_parent(&path);
                 drop(planning);
                 let _placing = meter.start(Activity::Place);
-                blocking(move || {
+                let kinds = self.ctx.families.link_kinds();
+                let made = entry.clone();
+                let placed = blocking(move || {
+                    // A link to what is not there yet is a file link for now.
+                    let (kind, resolved) = if kinds {
+                        link_kind(&at, &entry.link_target)
+                    } else {
+                        (LinkKind::File, true)
+                    };
                     place_via_temp(
                         &at,
-                        |dir, tmp| dir.symlink(tmp, &entry.link_target, LinkKind::File),
+                        |dir, tmp| dir.symlink(tmp, &entry.link_target, kind),
                         &entry,
                         &apply,
                     )
+                    .map(|()| resolved)
                 })
-                .await
+                .await;
+                if let Ok(false) = placed {
+                    self.report.relink.push((path.clone(), made));
+                }
+                placed.map(|_| ())
             }
             Decision::Special => {
                 self.touch_parent(&path);
@@ -1202,9 +1270,9 @@ pub(super) async fn replan(
         checksum: true,
         update_only: o.update_only,
         delete: false,
-        preserve: o.preserve,
+        preserve: ctx.families.preserve(o.preserve),
         append: o.append,
-        local: ctx.families.local,
+        families: ctx.families,
     };
     let mut decision = decide(Some(&src), dst.as_ref(), &popts);
     if decision == Decision::MetaOnly && shared {
@@ -1218,7 +1286,7 @@ pub(super) async fn replan(
             dst.as_ref(),
             '>',
             &popts.preserve,
-            popts.local,
+            popts.families,
         )
     });
     let created = dst.is_none();
@@ -1278,9 +1346,9 @@ async fn plan_listings(
         checksum: ctx.opts.checksum,
         update_only: ctx.opts.update_only,
         delete: deletes.is_some(),
-        preserve: ctx.opts.preserve,
+        preserve: ctx.families.preserve(ctx.opts.preserve),
         append: ctx.opts.append,
-        local: ctx.families.local,
+        families: ctx.families,
     };
     let meter = ctx.meter.clone();
     let mut p = Planner {
@@ -1308,7 +1376,14 @@ async fn plan_listings(
     let gap = Arc::new(Mutex::new(None));
     // Both listings are in order: the peer's listing reader refuses one
     // that is not (a protocol error), and this side's comes from its walk.
-    let joined = merge_join(views(peer, gap.clone()), views(local, gap.clone()));
+    // The sender's entries as this side keeps them (mtimes it can hold,
+    // link targets as it writes them).
+    let families = p.ctx.families;
+    let peer = views(peer, gap.clone()).map(move |mut v| {
+        families.entry_in(&mut v.entry);
+        v
+    });
+    let joined = merge_join(peer, views(local, gap.clone()));
     futures_util::pin_mut!(joined);
     if mode == Some(DeleteMode::Before) {
         // Every candidate is known only once both listings have ended.

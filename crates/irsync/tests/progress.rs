@@ -11,6 +11,7 @@ use irsync::options::Preserve;
 use irsync::plan::{itemize, Decision, PathView};
 use irsync::platform::Platform;
 use irsync::scan::ListStats;
+use irsync::session::family::Families;
 use irsync::session::reconnect::ConnState;
 use irsync::session::{Event, Outcome, Party};
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
@@ -136,7 +137,7 @@ async fn itemize_new_file_code_is_gt_f_plus() {
         None,
         '>',
         &arch(),
-        Platform::CURRENT,
+        Families::both(Platform::CURRENT),
     );
     assert_eq!(code, ">f+++++++++");
     feed(
@@ -160,7 +161,7 @@ async fn itemize_mtime_size_change_code() {
         Some(&dst),
         '>',
         &arch(),
-        Platform::CURRENT,
+        Families::both(Platform::CURRENT),
     );
     assert_eq!(code, ">f.st......");
     let buf = Buf::default();
@@ -179,7 +180,7 @@ fn itemize_codes_for_other_kinds() {
             None,
             '>',
             &arch(),
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         "cd+++++++++"
     );
@@ -191,14 +192,21 @@ fn itemize_codes_for_other_kinds() {
             None,
             '>',
             &arch(),
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         "cL+++++++++"
     );
     let h = view(Kind::Hardlink, 0, 1);
     let hl = Decision::Hardlink { target: rp("t") };
     assert_eq!(
-        itemize(&hl, Some(&h), None, '>', &arch(), Platform::CURRENT),
+        itemize(
+            &hl,
+            Some(&h),
+            None,
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         "hf+++++++++"
     );
     assert_eq!(
@@ -208,7 +216,7 @@ fn itemize_codes_for_other_kinds() {
             None,
             '>',
             &arch(),
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         "*deleting  "
     );
@@ -222,7 +230,7 @@ fn itemize_codes_for_other_kinds() {
             Some(&b),
             '<',
             &arch(),
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         "<fc........"
     );
@@ -243,7 +251,7 @@ fn itemize_code_for_a_mode_change() {
             Some(&b),
             '>',
             &arch(),
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         ".f...p....."
     );
@@ -319,7 +327,7 @@ fn itemize_letters_only_for_preserved_attributes() {
             Some(&dst),
             '>',
             &p,
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         ".f..t......"
     );
@@ -331,7 +339,7 @@ fn itemize_letters_only_for_preserved_attributes() {
             Some(&dst),
             '>',
             &none,
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         ".f........."
     );
@@ -346,7 +354,7 @@ fn itemize_letters_only_for_preserved_attributes() {
             Some(&dst),
             '>',
             &o,
-            Platform::CURRENT
+            Families::both(Platform::CURRENT)
         ),
         ".f....o...."
     );

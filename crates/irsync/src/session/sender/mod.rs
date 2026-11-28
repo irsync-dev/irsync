@@ -369,6 +369,8 @@ impl SenderRole {
                 activity: Some(self.ctx.activity.clone()),
                 meter: Some(self.ctx.meter.clone()),
                 single: self.ctx.single.clone(),
+                families: self.ctx.families,
+                source: true,
                 #[cfg(feature = "test-hooks")]
                 inject: self.ctx.hooks.inject_listing.clone(),
                 #[cfg(feature = "test-hooks")]
@@ -784,20 +786,32 @@ impl SenderRole {
                 // with the stat the file was hashed under (an `APPEND`
                 // tail's stat is the whole file's too): the file is placed
                 // with its mtime, mode and ids, never the walk's.
+                // As the listing reports it (see `Families::stat_out`).
+                let families = self.ctx.families;
+                let mut source_stat = SourceStat {
+                    size: d.size,
+                    mtime_sec: stat.mtime.0,
+                    mtime_nsec: stat.mtime.1,
+                    ctime_sec: stat.ctime.0,
+                    ctime_nsec: stat.ctime.1,
+                    inode: stat.inode,
+                    mode: stat.mode,
+                    uid: stat.uid,
+                    gid: stat.gid,
+                };
+                families.stat_out(&mut source_stat);
+                let (user, group) = if families.owners() {
+                    (
+                        self.names.user(stat.uid).to_string(),
+                        self.names.group(stat.gid).to_string(),
+                    )
+                } else {
+                    Default::default()
+                };
                 let list_stat = ListStat {
-                    stat: SourceStat {
-                        size: d.size,
-                        mtime_sec: stat.mtime.0,
-                        mtime_nsec: stat.mtime.1,
-                        ctime_sec: stat.ctime.0,
-                        ctime_nsec: stat.ctime.1,
-                        inode: stat.inode,
-                        mode: stat.mode,
-                        uid: stat.uid,
-                        gid: stat.gid,
-                    },
-                    user: self.names.user(stat.uid).to_string(),
-                    group: self.names.group(stat.gid).to_string(),
+                    stat: source_stat,
+                    user,
+                    group,
                 };
                 let parts = split(file_id, &d, list_stat, part_records(&self.ctx), with_hash);
                 self.lists.push(file_id, parts, Some(held));
@@ -1801,6 +1815,7 @@ async fn recheck(
                     tracing::info!(?path, "changed during the sync; sending it again");
                     entry.path = path.as_bytes().to_vec();
                     names.attach(&mut entry);
+                    ctx.families.entry_out(&mut entry);
                     replanned
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1876,7 +1891,8 @@ async fn check_links(
                         return Some((path, None));
                     }
                     match crate::fs::meta::lstat_beneath(&c.base, &c.key(&path)) {
-                        Ok((e, ctime)) if Freshness::of_entry(&e, ctime) == want => None,
+                        // `want` is the stat as it was sent (`Families::stat_out`).
+                        Ok((e, ctime)) if Freshness::of_entry(&sent(&c, &e), ctime) == want => None,
                         Ok((e, _)) if e.kind() == Kind::Regular => Some((path, Some(e))),
                         _ => Some((path, None)),
                     }
@@ -1897,6 +1913,7 @@ async fn check_links(
                 );
                 e.path = path.as_bytes().to_vec();
                 names.attach(&mut e);
+                ctx.families.entry_out(&mut e);
                 replanned
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -1918,6 +1935,14 @@ async fn check_links(
         }
     }
     out.send_paced(Msg::LinksChecked(LinksChecked {})).await;
+}
+
+/// `e` as this side's listing reported it to the peer (see
+/// `Families::entry_out`).
+fn sent(ctx: &Ctx, e: &irsync_proto::v1::FileEntry) -> irsync_proto::v1::FileEntry {
+    let mut e = e.clone();
+    ctx.families.entry_out(&mut e);
+    e
 }
 
 /// A path the receiver names (`PlanItem`, `CheckLink`) as a path inside
@@ -2282,10 +2307,19 @@ pub(super) async fn run(
     out.finish();
     // The receiver cannot finish before our ListingEnd, so the walk is over.
     let mut listed = crate::scan::ListStats::default();
+    let mut warnings = Vec::new();
     let mut errors = match listing {
         Listing::Running(l) => match l.await {
             Ok(summary) => {
                 listed = summary.listed;
+                if summary.foreign_links > 0 {
+                    let w = format!(
+                        "skipped {} links of a kind irsync does not copy",
+                        summary.foreign_links
+                    );
+                    tracing::warn!("{w}");
+                    warnings.push(w);
+                }
                 walk_errors(&summary)
             }
             Err(e) => vec![(RelPath::root(), format!("listing failed: {e}"))],
@@ -2319,6 +2353,7 @@ pub(super) async fn run(
         vanished: s.vanished,
         // This side knows every vanished path.
         vanished_omitted: 0,
+        warnings,
         usage: Default::default(),
         reconnects: 0,
         conn: None,
