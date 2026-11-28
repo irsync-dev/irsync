@@ -298,6 +298,15 @@ pub struct SideHooks {
     /// (crafts a hostile request the client itself would refuse).
     #[cfg(feature = "test-hooks")]
     pub tamper_hello: Option<fn(&mut crate::session::SyncHello)>,
+    /// Either role: this side acts as a system of this kind in the session
+    /// (its `Families::local`, and what its `Hello` or `HelloAck` says), not
+    /// as the one it runs on. Product code never sets it.
+    #[cfg(feature = "test-hooks")]
+    pub local_family: Option<crate::platform::Platform>,
+    /// Receiver: counts the metadata applications asked to set a mode, an
+    /// owner or a group (see `Ctx::apply_opts`).
+    #[cfg(feature = "test-hooks")]
+    pub mode_or_owner_asks: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 /// Test hook: a connection drop after a number of frames of one kind

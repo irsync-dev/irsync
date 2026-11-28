@@ -46,6 +46,7 @@ async fn list_exports(conn: &iroh::endpoint::Connection) -> Vec<String> {
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     let hello = Hello {
         protocol_version: irsync_proto::PROTOCOL_VERSION,
+        platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         request: Some(hello::Request::ListExports(ListExports {})),
         ..Default::default()
     };

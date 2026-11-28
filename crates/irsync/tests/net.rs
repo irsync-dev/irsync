@@ -30,6 +30,7 @@ async fn two_local_endpoints_exchange_hello() {
             resumed: false,
             build: None,
             single_name: vec![],
+            platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         };
         write_msg(&mut send, &ack).await.unwrap();
         send.finish().unwrap();
@@ -43,6 +44,7 @@ async fn two_local_endpoints_exchange_hello() {
 
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,
+        platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         request: Some(irsync_proto::v1::hello::Request::Probe(
             irsync_proto::v1::Probe {
                 path: b"photos/2026/oct".to_vec(),
@@ -99,6 +101,7 @@ async fn eof_returns_none() {
     let (mut send, _r1) = client.open_bi().await.unwrap();
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,
+        platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         ..Default::default()
     };
     write_msg(&mut send, &hello).await.unwrap();

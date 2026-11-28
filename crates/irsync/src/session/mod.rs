@@ -10,6 +10,7 @@
 mod control;
 pub mod engine;
 mod events;
+pub mod family;
 mod hello;
 mod hooks;
 mod key;

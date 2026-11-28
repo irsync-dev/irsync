@@ -68,6 +68,7 @@ fn hello_roundtrips() {
             traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into(),
             tracestate: "k=v".into(),
             request: Some(request),
+            platform: irsync_proto::v1::PlatformFamily::Windows as i32,
         };
         let back = Hello::decode(h.encode_to_vec().as_slice()).unwrap();
         assert_eq!(back, h);
@@ -204,7 +205,9 @@ fn control_oneof_roundtrips() {
                 link: 9,
                 special: 10,
                 total_size: 11,
+                foreign_links: 12,
             }),
+            warnings: vec!["skipped 2 special files: this system has none".into()],
         }),
         Msg::Error(Error {
             code: 6,
@@ -244,6 +247,7 @@ fn listing_frame_oneof_roundtrips() {
         Frame::End(ListingEnd {
             incomplete: true,
             count: 9,
+            foreign_links: 3,
         }),
     ];
     for f in frames {

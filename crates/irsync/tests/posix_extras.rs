@@ -345,6 +345,7 @@ fn owner_skipped_without_root() {
         times: true,
         owner: true,
         group: true,
+        local: irsync::platform::Platform::CURRENT,
     };
     apply_metadata(&dir.path().join("f"), &e, &opts).expect("ownership is skipped, not an error");
     let after = lstat_entry(dir.path(), &rel).unwrap();

@@ -85,6 +85,7 @@ const OPTS: ApplyOpts = ApplyOpts {
     times: true,
     owner: false,
     group: false,
+    local: irsync::platform::Platform::CURRENT,
 };
 
 async fn write_all(w: &mut FileWriter, data: &[u8], cl: &FileDigest, idxs: &[u32]) {

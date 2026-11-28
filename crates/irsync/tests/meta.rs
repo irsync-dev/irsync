@@ -34,6 +34,7 @@ const ALL: ApplyOpts = ApplyOpts {
     times: true,
     owner: false,
     group: false,
+    local: irsync::platform::Platform::CURRENT,
 };
 
 #[test]

@@ -160,6 +160,14 @@ pub(in crate::session) struct PlannerReport {
     /// kept. A target sent again by the re-check is placed as a new inode,
     /// so these are linked to it again (see `Receiver::on_replan`).
     pub kept_links: HashMap<RelPath, Vec<(RelPath, FileEntry)>>,
+    /// FIFOs and device nodes `-D` asked for that this side cannot make
+    /// (see `Families::specials`): skipped, and counted in one warning.
+    pub skipped_specials: u64,
+    /// Where links have a kind (see `Families::link_kinds`): the links
+    /// this session made as file links, their target not there yet or not
+    /// a directory then. Each is looked at once more at the end of the
+    /// session, when its target may have arrived or become a directory.
+    pub relink: Vec<(RelPath, FileEntry)>,
 }
 
 /// What an earlier connection of a resumed session already planned: its file
@@ -220,7 +228,7 @@ fn shares_inode(d: &PathView) -> bool {
 /// a symlink below the root, and a temporary name in it:
 /// `.irsync.<name>.tmp` (shortened to fit `NAME_MAX` when needed). Every
 /// step works from that one descriptor.
-fn place_via_temp(
+pub(super) fn place_via_temp(
     at: &Beneath,
     make: impl FnOnce(&Dir, &[u8]) -> io::Result<()>,
     entry: &FileEntry,
@@ -239,6 +247,67 @@ fn place_via_temp(
         let _ = dir.remove_file(&tmp);
     }
     res
+}
+
+/// Where links have a kind (see `Families::link_kinds`): the kind a link
+/// at `at` to `target` is made as now, that of what `target` names from
+/// the link's directory, and whether it names anything. A target that
+/// names nothing (yet) makes a file link.
+///
+/// Only a stat, by path, outside `Dir`, which may follow links on the
+/// way: it learns whether a directory is there, and nothing is opened or
+/// written. Some targets are never looked at, and count as naming
+/// nothing (a file link, whose kind no later look changes): one this
+/// system would read as a network or device path
+/// ([`link_target_refused`]), one that is no name here, and one relative
+/// to a drive (`C:x`), which Windows would read from that drive's current
+/// directory, the process's, not anything of the link's. A relative
+/// target's `..` takes the name before it away, as Windows reads a link;
+/// one rooted without a drive (`\x`) is read on the volume of the session
+/// root, where the link is.
+///
+/// [`link_target_refused`]: crate::fs::names::link_target_refused
+pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
+    use std::path::Component;
+    let not_looked_at = (LinkKind::File, false);
+    if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
+        return not_looked_at;
+    }
+    let Ok(target) = crate::platform::bytes_to_os(target) else {
+        return not_looked_at;
+    };
+    let target = Path::new(&target);
+    let mut named = at.root.join(at.rel.parent().to_os());
+    match target.components().next() {
+        // Relative to a drive's current directory (`C:x`): not looked at.
+        Some(Component::Prefix(_)) if !target.has_root() => return not_looked_at,
+        // Absolute: from where it says.
+        Some(Component::Prefix(_)) => named = target.to_path_buf(),
+        Some(Component::RootDir) => {
+            named = match at.root.components().next() {
+                Some(Component::Prefix(p)) => Path::new(p.as_os_str()).join(target),
+                _ => target.to_path_buf(),
+            };
+        }
+        _ => {
+            for c in target.components() {
+                match c {
+                    Component::ParentDir => {
+                        named.pop();
+                    }
+                    Component::Normal(n) => named.push(n),
+                    // `.` reads from here.
+                    _ => {}
+                }
+            }
+        }
+    }
+    let named = crate::platform::native_path(&named).and_then(|p| std::fs::metadata(&*p));
+    match named {
+        Ok(m) if m.is_dir() => (LinkKind::Dir, true),
+        Ok(_) => (LinkKind::File, true),
+        Err(_) => (LinkKind::File, false),
+    }
 }
 
 /// Applies `entry`'s metadata to what is at `at`, reached without
@@ -650,7 +719,31 @@ impl Planner {
             tracing::warn!(?path, "skipping socket");
             return;
         }
+        if matches!(
+            src.entry.kind(),
+            Kind::Fifo | Kind::CharDev | Kind::BlockDev
+        ) && !self.ctx.families.specials()
+        {
+            // None can be made here: those asked for are counted, for one
+            // warning at the end, and the session goes on.
+            if crate::plan::wants_special(src.entry.kind(), &self.ctx.opts.preserve) {
+                self.report.skipped_specials += 1;
+            }
+            return;
+        }
         let mut decision = decide(Some(&src), dst.as_ref(), &self.popts);
+        if decision == Decision::Skip
+            && src.entry.kind() == Kind::Symlink
+            && dst.is_some()
+            && self.ctx.families.link_kinds()
+            && !self.ctx.opts.dry_run
+            && self.link_kind_differs(&path, &src.entry.link_target).await
+        {
+            // Up to date but of the wrong kind (made before its target was
+            // a directory, on an earlier run or a lost connection): made
+            // again.
+            decision = Decision::Symlink;
+        }
         if let Decision::Hardlink { target } = &decision {
             decision = self.link_decision(target, &src, dst.as_ref());
         }
@@ -718,15 +811,15 @@ impl Planner {
             if dst.is_none() {
                 self.report.created += 1;
             }
-            let p = &self.popts.preserve;
-            let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p);
+            let (p, local) = (&self.popts.preserve, self.popts.families);
+            let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p, local);
             if decision == Decision::Delta && !self.ctx.opts.dry_run {
                 // Itemized by the receiver once the chunk list shows whether
                 // the content changed (a `touch` is an attribute update).
                 let meta = dst
                     .as_ref()
-                    .filter(|d| meta_differs(&src.entry, &d.entry, p))
-                    .map(|_| itemize(&Decision::MetaOnly, Some(&src), dst.as_ref(), '>', p));
+                    .filter(|d| meta_differs(&src.entry, &d.entry, p, local))
+                    .map(|_| itemize(&Decision::MetaOnly, Some(&src), dst.as_ref(), '>', p, local));
                 deferred = Some(Itemize {
                     planned: code,
                     meta,
@@ -870,15 +963,28 @@ impl Planner {
                 self.touch_parent(&path);
                 drop(planning);
                 let _placing = meter.start(Activity::Place);
-                blocking(move || {
+                let kinds = self.ctx.families.link_kinds();
+                let made = entry.clone();
+                let placed = blocking(move || {
+                    // A link to what is not there yet is a file link for now.
+                    let kind = if kinds {
+                        link_kind(&at, &entry.link_target).0
+                    } else {
+                        LinkKind::File
+                    };
                     place_via_temp(
                         &at,
-                        |dir, tmp| dir.symlink(tmp, &entry.link_target, LinkKind::File),
+                        |dir, tmp| dir.symlink(tmp, &entry.link_target, kind),
                         &entry,
                         &apply,
                     )
+                    .map(|()| kind)
                 })
-                .await
+                .await;
+                if kinds && matches!(placed, Ok(LinkKind::File)) {
+                    self.report.relink.push((path.clone(), made));
+                }
+                placed.map(|_| ())
             }
             Decision::Special => {
                 self.touch_parent(&path);
@@ -942,6 +1048,22 @@ impl Planner {
                 self.error(&path, e.to_string());
             }
         }
+    }
+
+    /// Where links have a kind: whether the link at `path`, which the
+    /// planner found up to date, is of another kind than what `target`
+    /// names now (one stat of each). A target that names nothing is no
+    /// difference: a file link is what it would be made as.
+    async fn link_kind_differs(&self, path: &RelPath, target: &[u8]) -> bool {
+        self.ctx.hooks.event("kind-check", path);
+        let (at, target) = (self.ctx.place(path), target.to_vec());
+        blocking(move || {
+            let (want, resolved) = link_kind(&at, &target);
+            let (dir, name) = at.parent()?;
+            Ok(resolved && dir.link_kind(&name)? != want)
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Notes a checked new name as made (see [`CaseNames`]).
@@ -1202,16 +1324,25 @@ pub(super) async fn replan(
         checksum: true,
         update_only: o.update_only,
         delete: false,
-        preserve: o.preserve,
+        preserve: ctx.families.preserve(o.preserve),
         append: o.append,
+        families: ctx.families,
     };
     let mut decision = decide(Some(&src), dst.as_ref(), &popts);
     if decision == Decision::MetaOnly && shared {
         // Applied in place, it would reach every other name of the inode.
         decision = Decision::Delta;
     }
-    let itemize = (decision != Decision::Skip)
-        .then(|| itemize(&decision, Some(&src), dst.as_ref(), '>', &popts.preserve));
+    let itemize = (decision != Decision::Skip).then(|| {
+        itemize(
+            &decision,
+            Some(&src),
+            dst.as_ref(),
+            '>',
+            &popts.preserve,
+            popts.families,
+        )
+    });
     let created = dst.is_none();
     let request = match decision {
         Decision::Skip => None,
@@ -1269,8 +1400,9 @@ async fn plan_listings(
         checksum: ctx.opts.checksum,
         update_only: ctx.opts.update_only,
         delete: deletes.is_some(),
-        preserve: ctx.opts.preserve,
+        preserve: ctx.families.preserve(ctx.opts.preserve),
         append: ctx.opts.append,
+        families: ctx.families,
     };
     let meter = ctx.meter.clone();
     let mut p = Planner {
@@ -1298,7 +1430,14 @@ async fn plan_listings(
     let gap = Arc::new(Mutex::new(None));
     // Both listings are in order: the peer's listing reader refuses one
     // that is not (a protocol error), and this side's comes from its walk.
-    let joined = merge_join(views(peer, gap.clone()), views(local, gap.clone()));
+    // The sender's entries as this side keeps them (mtimes it can hold,
+    // link targets as it writes them).
+    let families = p.ctx.families;
+    let peer = views(peer, gap.clone()).map(move |mut v| {
+        families.entry_in(&mut v.entry);
+        v
+    });
+    let joined = merge_join(peer, views(local, gap.clone()));
     futures_util::pin_mut!(joined);
     if mode == Some(DeleteMode::Before) {
         // Every candidate is known only once both listings have ended.
@@ -1378,6 +1517,40 @@ mod tests {
         assert!(case.clash(&dir, b"EXISTING").is_none());
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    /// What a link's target names from its directory decides its kind; a
+    /// target that names nothing is a file link to look at again; one
+    /// Windows reads as a network path is never looked at; one rooted
+    /// without a drive is read on the root's volume.
+    #[test]
+    fn a_links_kind_is_that_of_what_its_target_names() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("sub").join("d")).unwrap();
+        std::fs::write(t.path().join("f"), b"f").unwrap();
+        let at = Beneath::new(t.path(), RelPath::new(b"sub/a").unwrap());
+        assert_eq!(link_kind(&at, b"d"), (LinkKind::Dir, true));
+        assert_eq!(link_kind(&at, b"../f"), (LinkKind::File, true));
+        assert_eq!(link_kind(&at, b"missing"), (LinkKind::File, false));
+        let abs = crate::platform::os_to_bytes(t.path().join("sub").as_os_str());
+        assert_eq!(link_kind(&at, &abs), (LinkKind::Dir, true));
+        if crate::platform::Platform::CURRENT == crate::platform::Platform::Windows {
+            // Refused, and relative to a drive: not looked at.
+            assert_eq!(
+                link_kind(&at, b"\\\\server\\share\\x"),
+                (LinkKind::File, false)
+            );
+            assert_eq!(link_kind(&at, b"C:sub"), (LinkKind::File, false));
+            // `\Users\...\sub`, on the drive the root is on.
+            let full = t.path().join("sub");
+            let rooted: std::path::PathBuf = full
+                .components()
+                .skip_while(|c| matches!(c, std::path::Component::Prefix(_)))
+                .collect();
+            let rooted = crate::platform::os_to_bytes(rooted.as_os_str());
+            assert!(rooted.starts_with(b"\\"), "{rooted:?}");
+            assert_eq!(link_kind(&at, &rooted), (LinkKind::Dir, true));
+        }
     }
 
     #[test]

@@ -52,6 +52,7 @@ impl Session {
         let (mut send, recv) = within(conn.open_bi()).await.unwrap();
         let hello = Hello {
             protocol_version: PROTOCOL_VERSION,
+            platform: irsync_proto::v1::PlatformFamily::Unix as i32,
             request: Some(hello::Request::Admin(OpenAdmin {})),
             ..Default::default()
         };

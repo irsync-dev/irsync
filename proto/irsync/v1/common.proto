@@ -28,6 +28,15 @@ message Hello {
     Probe probe = 8;
     OpenAdmin admin = 9;
   }
+  // What the client runs on, so the daemon knows which kind of system is
+  // on the other end. Every Hello states it; one without is refused.
+  PlatformFamily platform = 10;
+}
+// The kind of system a peer runs on.
+enum PlatformFamily {
+  PLATFORM_FAMILY_UNSPECIFIED = 0; // never sent
+  PLATFORM_FAMILY_UNIX = 1;
+  PLATFORM_FAMILY_WINDOWS = 2;
 }
 // A push or a pull: the session's place and options.
 message SyncRequest {
@@ -176,6 +185,7 @@ message HelloAck {
   bool resumed = 2;
   BuildInfo build = 3; // the daemon's build, logged by the client
   bytes single_name = 4; // push: the daemon's name for the file (the wire name)
+  PlatformFamily platform = 5; // what the daemon runs on; an ack without is a failed start
 }
 // The admin session is open: AdminRequest frames may follow.
 message AdminReady {}

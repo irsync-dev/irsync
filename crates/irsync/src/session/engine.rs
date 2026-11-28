@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use super::control::{self, Ev};
+use super::family::{self, Families};
 use super::limits::{out_ceiling, LISTING_QUEUE};
 use super::listing_stream::{self, ListingSink};
 use super::single::{is_one_component, SingleFile};
@@ -47,6 +48,7 @@ use crate::location::Location;
 use crate::net::frame::{read_body, write_msg_tapped};
 use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use crate::options::{Append, DeleteMode, Direction, Preserve, SyncOptions};
+use crate::platform::Platform;
 use crate::side::Side;
 use crate::telemetry::meter::Meter;
 use crate::telemetry::{self, phase, Phase, PhaseKind, Role};
@@ -396,6 +398,8 @@ pub(super) struct Ctx {
     /// `wire` in the listing and `local` on this side.
     pub single: Option<SingleFile>,
     pub opts: RoleOpts,
+    /// The kind of system each side runs on, as the handshake stated it.
+    pub families: Families,
     pub privs: Privs,
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub hooks: SideHooks,
@@ -485,15 +489,24 @@ impl Ctx {
             + self.verify.stats().files_hashed.load(Relaxed)
     }
 
-    /// Which metadata to apply for `e` on this side.
+    /// Which metadata to apply for `e` on this side: what the options ask,
+    /// of what the two sides can keep (see [`Families::preserve`]).
     pub(crate) fn apply_opts(&self, e: &FileEntry) -> ApplyOpts {
-        let p = &self.opts.preserve;
-        ApplyOpts {
+        let p = self.families.preserve(self.opts.preserve);
+        let opts = ApplyOpts {
             perms: p.perms,
             times: p.times,
             owner: p.owner && self.privs.root,
             group: p.group && self.privs.can_chgrp(e.gid),
+            local: self.families.local,
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Some(n) = &self.hooks.mode_or_owner_asks {
+            if opts.perms || opts.owner || opts.group {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
+        opts
     }
 }
 
@@ -690,6 +703,10 @@ pub(super) async fn run_client_inner(
     if let Some(tamper) = local.hooks.tamper_hello {
         tamper(&mut hello);
     }
+    #[cfg(feature = "test-hooks")]
+    if let Some(p) = local.hooks.local_family {
+        hello.platform = family::wire(p);
+    }
     // The daemon's `session` span joins this one's trace.
     (hello.traceparent, hello.tracestate) = telemetry::inject(session);
     let key = client_session_key(conn.remote_id(), &hello, &local, opts).await?;
@@ -714,6 +731,11 @@ pub(super) async fn run_client_inner(
         hello_reply::Reply::Ack(ack) => ack,
         _ => bail!("the daemon's reply does not fit a session"),
     };
+    // This side is what its own Hello said it is, so the two cannot differ.
+    let here = family::platform_of(hello.platform)
+        .ok_or_else(|| anyhow::anyhow!("the Hello does not say what this side runs on"))?;
+    let families = Families::from_wire(here, ack.platform())
+        .map_err(|_| anyhow::anyhow!("the daemon did not say its platform"))?;
     let session_id: [u8; 16] = ack
         .session_id
         .as_slice()
@@ -814,6 +836,7 @@ pub(super) async fn run_client_inner(
         filters: local.filters,
         single,
         opts: RoleOpts::client(opts),
+        families,
         privs: Privs::current(),
         hooks: local.hooks,
         bus: local.bus,
@@ -1199,6 +1222,8 @@ struct Granted {
     /// The stored record of a resumed session.
     record: Option<SessionRecord>,
     resumed: bool,
+    /// What each side runs on.
+    families: Families,
 }
 
 /// The daemon's handshake: checks the request and the session root, claims
@@ -1231,6 +1256,20 @@ async fn accept_session(
         role_of(Side::Daemon, hello.direction),
         Some(export_name),
     );
+    // What this side runs on (a test may make it act as the other kind).
+    #[cfg(feature = "test-hooks")]
+    let here = shared
+        .daemon_hooks
+        .lock()
+        .unwrap()
+        .local_family
+        .unwrap_or(Platform::CURRENT);
+    #[cfg(not(feature = "test-hooks"))]
+    let here = Platform::CURRENT;
+    let Ok(families) = Families::from_wire(here, hello.platform) else {
+        let msg = family::CLIENT_PLATFORM_UNSAID.to_string();
+        return refuse(conn, send, tap, Code::BadRequest, msg).await;
+    };
     let (direction, req) = (hello.direction, &hello.req);
     // The daemon sends when the client receives.
     let sends = direction == Direction::DaemonSends;
@@ -1310,6 +1349,7 @@ async fn accept_session(
                     .as_ref()
                     .map(|s| s.wire.as_bytes().to_vec())
                     .unwrap_or_default(),
+                platform: family::wire(families.local) as i32,
             })),
         },
         tap,
@@ -1371,6 +1411,7 @@ async fn accept_session(
         key,
         record,
         resumed,
+        families,
     };
     Ok((granted, claim, listing))
 }
@@ -1399,6 +1440,7 @@ fn daemon_ctx(
         key,
         record,
         resumed,
+        families,
     } = granted;
     let remote = conn.remote_id();
     // The export's index is opened for the export root: hash and key paths
@@ -1460,6 +1502,7 @@ fn daemon_ctx(
                 .map(|r| crate::filter::Rule::from_parts(r.include, &r.pattern))
                 .collect(),
         )),
+        families,
         opts: {
             let mut o = RoleOpts::daemon(req, !sends);
             o.fsync |= export_fsync && !sends;
@@ -1980,6 +2023,10 @@ pub(super) async fn test_ctx() -> TestCtx {
         cold: Arc::default(),
         filters: Arc::new(FilterSet::new(vec![])),
         single: None,
+        families: Families {
+            local: Platform::CURRENT,
+            peer: Platform::CURRENT,
+        },
         opts: RoleOpts {
             preserve: Preserve::default(),
             checksum: false,

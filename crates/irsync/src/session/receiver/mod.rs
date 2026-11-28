@@ -51,6 +51,7 @@ use crate::filter::FilterSet;
 use crate::fs::paths::RelPath;
 use crate::options::DeleteMode;
 use crate::part_file::{FileWriter, FinalizeError, Verified};
+use crate::platform::LinkKind;
 use crate::side::Side;
 use crate::telemetry::meter::Counter;
 use crate::telemetry::PhaseKind;
@@ -59,7 +60,7 @@ use file_io::{
     accept_streams, commit, copy_local_chunks, offer_bases, open_writer, sender_idx,
     settle_identical, verify, Fill, Opened, Route, Routes,
 };
-use planner::apply_metadata_beneath;
+use planner::{apply_metadata_beneath, link_kind, place_via_temp};
 use planner::{
     inflight_cap, parent_of, plan, replan, Deferred, Itemize, Linked, Planned, PlannerReport, Prior,
 };
@@ -269,6 +270,9 @@ struct Receiver {
     report: Option<PlannerReport>,
     peer_listing_done: bool,
     peer_listing_incomplete: bool,
+    /// Links of a kind irsync does not copy the sender's walk left out
+    /// (`ListingEnd.foreign_links`), kept with the listing's totals.
+    peer_foreign_links: u64,
     /// This side's walk (absent when a resumed session reuses its plan).
     listing: Option<JoinHandle<crate::scan::ScanSummary>>,
     /// Problems of this side's walk, known once it ended.
@@ -429,6 +433,7 @@ impl Receiver {
         if let Some(map) = self.ids.as_mut() {
             map.localize(&mut entry);
         }
+        self.ctx.families.entry_in(&mut entry);
         let links_known = self.kept_links.is_some();
         let again = match replan(&self.ctx, &mut self.names, &path, &entry, links_known).await {
             Ok(a) => a,
@@ -537,9 +542,12 @@ impl Receiver {
             return;
         }
         self.await_own_walk().await;
-        let Some(report) = &self.report else {
+        let Some(report) = &mut self.report else {
             return;
         };
+        // Stored with the plan: a resumed session still tells of them.
+        report.listed.foreign_links = self.peer_foreign_links;
+        let report = &*report;
         let dirs = report
             .dirs
             .iter()
@@ -886,6 +894,8 @@ impl Receiver {
                 if let Some(map) = self.ids.as_mut() {
                     map.localize(&mut f.entry);
                 }
+                // The mtime as this side can hold it (see `Families::entry_in`).
+                self.ctx.families.entry_in(&mut f.entry);
                 self.on_chunk_list(file_id, Arc::new(d), n).await
             }
             Ok(None) => {}
@@ -1467,6 +1477,7 @@ impl Receiver {
                     tracing::warn!("the sender's listing is incomplete");
                 }
                 self.peer_listing_incomplete = e.incomplete;
+                self.peer_foreign_links = e.foreign_links;
                 self.peer_listing_done = true;
                 self.maybe_delete_before().await;
                 self.maybe_mark_complete().await;
@@ -1534,6 +1545,62 @@ impl Receiver {
                     self.note_placed(path, nlink, hashed);
                     self.persist.done(file_id);
                 }
+            }
+        }
+    }
+
+    /// Where links have a kind (see `Families::link_kinds`): looks once
+    /// more at each link this session made as a file link (`relink`), now
+    /// that every entry is placed. One whose
+    /// target is a directory now is made again as a directory link, under
+    /// a temporary name and renamed into place, as the planner makes links;
+    /// a link that is no longer the one made is left alone.
+    async fn second_look(&mut self, report: &mut PlannerReport) {
+        let relink = std::mem::take(&mut report.relink);
+        if relink.is_empty() {
+            return;
+        }
+        let ctx = self.ctx.clone();
+        let done = blocking(move || {
+            let mut out = Vec::new();
+            for (path, entry) in relink {
+                ctx.hooks.event("second-look", &path);
+                let at = ctx.place(&path);
+                if link_kind(&at, &entry.link_target) != (LinkKind::Dir, true) {
+                    continue;
+                }
+                let ours = match at.parent() {
+                    Ok((dir, name)) => dir
+                        .read_link(&name)
+                        .is_ok_and(|t| t == entry.link_target),
+                    Err(e) => {
+                        tracing::debug!(?path, error = %e, "second look: its directory cannot be opened");
+                        false
+                    }
+                };
+                if !ours {
+                    continue;
+                }
+                let apply = ctx.apply_opts(&entry);
+                let made = place_via_temp(
+                    &at,
+                    |dir, tmp| dir.symlink(tmp, &entry.link_target, LinkKind::Dir),
+                    &entry,
+                    &apply,
+                );
+                out.push((path, made.err().map(|e| e.to_string())));
+            }
+            Ok(out)
+        })
+        .await
+        .unwrap_or_else(|e| vec![(RelPath::root(), Some(e.to_string()))]);
+        for (path, failed) in done {
+            match failed {
+                // Its directory's mtime moved: applied again in the directory pass.
+                None => {
+                    report.touched.insert(parent_of(&path));
+                }
+                Some(e) => self.errors.push((path, format!("symlink: {e}"))),
             }
         }
     }
@@ -1613,6 +1680,7 @@ pub(super) async fn run(
         report: None,
         peer_listing_done: false,
         peer_listing_incomplete: false,
+        peer_foreign_links: 0,
         listing: None,
         walk_errors: Vec::new(),
         local_listing_incomplete: false,
@@ -1700,6 +1768,7 @@ pub(super) async fn run(
             listing_out.send_first(Frame::End(ListingEnd {
                 incomplete: false,
                 count: 0,
+                foreign_links: 0,
             }));
             listing_out.finish();
         } else {
@@ -1723,6 +1792,8 @@ pub(super) async fn run(
                     activity: Some(ctx.activity.clone()),
                     meter: Some(ctx.meter.clone()),
                     single: ctx.single.clone(),
+                    families: ctx.families,
+                    source: false,
                     #[cfg(feature = "test-hooks")]
                     inject: ctx.hooks.inject_listing.clone(),
                     #[cfg(feature = "test-hooks")]
@@ -1823,7 +1894,23 @@ pub(super) async fn run(
         }
     }
     if !ctx.opts.dry_run {
+        r.second_look(&mut report).await;
         r.directory_pass(&mut report).await;
+    }
+    // This side's warnings go to the sender's user too (`SessionDone`);
+    // the sender's own (links it left out) it tells its user itself.
+    let mut warnings = Vec::new();
+    if report.skipped_specials > 0 {
+        let w = crate::session::outcome::skipped_specials(report.skipped_specials);
+        super::outcome::log_warning(ctx.meter.side(), &w);
+        warnings.push(w);
+    }
+    let own_warnings = warnings.clone();
+    // A plan stored as complete has them already; this connection's
+    // listing, if there was one, says so too.
+    report.listed.foreign_links = report.listed.foreign_links.max(r.peer_foreign_links);
+    if let Some(w) = crate::session::outcome::skipped_links(report.listed.foreign_links) {
+        warnings.push(w);
     }
     let bytes_total = bytes.load(Ordering::Relaxed);
     // Every problem this side recorded: its own walk, the planner (mkdir,
@@ -1849,6 +1936,7 @@ pub(super) async fn run(
         deleted_omitted,
         would_delete_omitted,
         listed: Some(report.listed.to_wire()),
+        warnings: own_warnings,
     }));
     // Finished: a later run with the same key starts a new session.
     r.persist.finish().await;
@@ -1890,6 +1978,7 @@ pub(super) async fn run(
         max_delete_reached: r.max_delete_reached,
         vanished: r.vanished,
         vanished_omitted: r.vanished_omitted,
+        warnings,
         usage: Default::default(),
         reconnects: 0,
         conn: None,

@@ -381,6 +381,7 @@ mod tests {
             link: 3,
             special: 4,
             total_size: 5,
+            foreign_links: 6,
         })
     }
 
@@ -419,6 +420,7 @@ mod tests {
                 created: 5,
                 placed_size: 6,
                 listed: totals(),
+                warnings: vec!["w".into()],
             }),
             Msg::Error(v1::Error {
                 code: 4,
@@ -507,6 +509,7 @@ mod tests {
     fn hello() -> v1::Hello {
         v1::Hello {
             protocol_version: 5,
+            platform: 2,
             build: Some(v1::BuildInfo {
                 version: "1.0".into(),
                 commit: "abc".into(),
@@ -576,6 +579,7 @@ mod tests {
                             dirty: None,
                         }),
                         single_name: b"s".to_vec(),
+                        platform: 1,
                     })),
                 }
                 .encode_to_vec(),
@@ -689,6 +693,7 @@ mod tests {
             v1::listing_frame::Frame::End(v1::ListingEnd {
                 incomplete: true,
                 count: 300,
+                foreign_links: 2,
             }),
         ] {
             cases.push((

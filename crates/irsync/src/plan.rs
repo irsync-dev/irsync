@@ -6,7 +6,7 @@ use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
 use crate::fs::paths::RelPath;
 use crate::options::{Append, Preserve};
-use crate::platform::Platform;
+use crate::session::family::Families;
 
 /// One path as one listing (source or destination) shows it: its listing
 /// entry and, when known, its digest.
@@ -46,6 +46,9 @@ pub struct PlanOpts {
     pub delete: bool,
     pub preserve: Preserve,
     pub append: Append,
+    /// The kind of system each side runs on: whether this side has modes
+    /// to compare, and the grain mtimes are compared at.
+    pub families: Families,
 }
 
 fn kind_of(e: &FileEntry) -> Option<Kind> {
@@ -60,25 +63,31 @@ fn mtime(e: &FileEntry) -> (i64, u32) {
     (e.mtime_sec, e.mtime_nsec)
 }
 
+/// Whether the two entries have the same mtime at the session's grain
+/// (see [`Families::mtime_grain`]).
+fn same_mtime(a: &FileEntry, b: &FileEntry, f: Families) -> bool {
+    f.same_mtime(mtime(a), mtime(b))
+}
+
 /// Whether `-p` asks for the permission bits and they differ. A receiver
-/// on a system without modes (Windows, see [`Platform::has_modes`]) sets
-/// none, so its own entries' mode (0) is never a difference: a second run
-/// is not a metadata update for every file.
-fn perms_differ(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> bool {
-    p.perms && Platform::CURRENT.has_modes() && src.mode & 0o7777 != dst.mode & 0o7777
+/// on a system without modes (see [`Families::modes`]) sets none, so its
+/// own entries' mode (0) is never a difference: a second run is not a
+/// metadata update for every file.
+fn perms_differ(src: &FileEntry, dst: &FileEntry, p: &Preserve, f: Families) -> bool {
+    p.perms && f.modes() && src.mode & 0o7777 != dst.mode & 0o7777
 }
 
 /// Whether the metadata selected by `p` differs between the two entries.
 /// Whether the attributes `p` preserves differ between `src` and `dst`.
-pub(crate) fn meta_differs(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> bool {
-    perms_differ(src, dst, p)
-        || (p.times && mtime(src) != mtime(dst))
+pub(crate) fn meta_differs(src: &FileEntry, dst: &FileEntry, p: &Preserve, f: Families) -> bool {
+    perms_differ(src, dst, p, f)
+        || (p.times && !same_mtime(src, dst, f))
         || (p.owner && src.uid != dst.uid)
         || (p.group && src.gid != dst.gid)
 }
 
-fn skip_or_meta(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> Decision {
-    if meta_differs(src, dst, p) {
+fn skip_or_meta(src: &FileEntry, dst: &FileEntry, p: &Preserve, f: Families) -> Decision {
+    if meta_differs(src, dst, p, f) {
         Decision::MetaOnly
     } else {
         Decision::Skip
@@ -87,7 +96,7 @@ fn skip_or_meta(src: &FileEntry, dst: &FileEntry, p: &Preserve) -> Decision {
 
 /// Whether a device node or special file of `kind` is transferred at all:
 /// rsync's `--devices` covers the device nodes, `--specials` the rest.
-fn wants_special(kind: Kind, p: &Preserve) -> bool {
+pub(crate) fn wants_special(kind: Kind, p: &Preserve) -> bool {
     match kind {
         Kind::CharDev | Kind::BlockDev => p.devices,
         Kind::Fifo | Kind::Socket => p.specials,
@@ -143,9 +152,9 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
     }
     let p = &opts.preserve;
     match sk {
-        Some(Kind::Directory) => skip_or_meta(se, de, p),
+        Some(Kind::Directory) => skip_or_meta(se, de, p, opts.families),
         Some(Kind::Symlink) => {
-            if se.link_target == de.link_target && !meta_differs(se, de, p) {
+            if se.link_target == de.link_target && !meta_differs(se, de, p, opts.families) {
                 Decision::Skip
             } else {
                 Decision::Symlink
@@ -158,11 +167,11 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
                 Decision::Special
             } else {
                 // Same node: mode, times and ownership are fixed in place.
-                skip_or_meta(se, de, p)
+                skip_or_meta(se, de, p, opts.families)
             }
         }
         Some(Kind::Regular) => {
-            if opts.update_only && mtime(de) > mtime(se) {
+            if opts.update_only && opts.families.later_mtime(mtime(de), mtime(se)) {
                 return Decision::Skip;
             }
             let hashes_equal = match (&src.digest, &dst.digest) {
@@ -170,17 +179,17 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
                 _ => None,
             };
             let quick_equal = se.size == de.size
-                && mtime(se) == mtime(de)
+                && same_mtime(se, de, opts.families)
                 && (!opts.checksum || hashes_equal == Some(true));
             if quick_equal {
-                skip_or_meta(se, de, p)
+                skip_or_meta(se, de, p, opts.families)
             } else if hashes_equal == Some(true) {
                 Decision::MetaOnly
             } else {
                 match opts.append {
                     Append::Off => Decision::Delta,
                     // rsync: a destination not shorter than the source is skipped.
-                    _ if se.size <= de.size => skip_or_meta(se, de, p),
+                    _ if se.size <= de.size => skip_or_meta(se, de, p, opts.families),
                     Append::Append => Decision::Append { from: de.size },
                     Append::Verify => Decision::Delta,
                 }
@@ -304,6 +313,7 @@ pub fn itemize(
     dst: Option<&PathView>,
     dir: char,
     preserve: &Preserve,
+    families: Families,
 ) -> String {
     if *decision == Decision::Delete {
         return DELETING.to_string();
@@ -332,12 +342,12 @@ pub fn itemize(
                     regular
                         && *decision == Decision::Delta
                         && se.size == de.size
-                        && mtime(se) == mtime(de),
+                        && same_mtime(se, de, families),
                     'c',
                 ),
                 flag(regular && se.size != de.size, 's'),
-                flag(preserve.times && mtime(se) != mtime(de), 't'),
-                flag(perms_differ(se, de, preserve), 'p'),
+                flag(preserve.times && !same_mtime(se, de, families), 't'),
+                flag(perms_differ(se, de, preserve, families), 'p'),
                 flag(preserve.owner && se.uid != de.uid, 'o'),
                 flag(preserve.group && se.gid != de.gid, 'g'),
                 '.',
@@ -355,6 +365,7 @@ pub fn itemize(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Platform;
 
     /// A file the same in size and time on both sides, the sender's with
     /// mode 0644, the receiver's with 0 (what a Windows file has).
@@ -384,6 +395,7 @@ mod tests {
                 ..Preserve::default()
             },
             append: Append::Off,
+            families: Families::both(Platform::CURRENT),
         }
     }
 
@@ -393,9 +405,16 @@ mod tests {
     #[cfg(windows)]
     fn a_receiver_without_modes_sees_no_mode_difference() {
         let ((s, d), o) = (sides(), with_perms());
-        assert!(!meta_differs(&s.entry, &d.entry, &o.preserve));
+        assert!(!meta_differs(&s.entry, &d.entry, &o.preserve, o.families));
         assert_eq!(decide(Some(&s), Some(&d), &o), Decision::Skip);
-        let code = itemize(&Decision::MetaOnly, Some(&s), Some(&d), '>', &o.preserve);
+        let code = itemize(
+            &Decision::MetaOnly,
+            Some(&s),
+            Some(&d),
+            '>',
+            &o.preserve,
+            o.families,
+        );
         assert_eq!(code, ".f.........");
     }
 
@@ -405,9 +424,16 @@ mod tests {
     #[cfg(unix)]
     fn a_receiver_with_modes_sees_the_mode_difference() {
         let ((s, d), o) = (sides(), with_perms());
-        assert!(meta_differs(&s.entry, &d.entry, &o.preserve));
+        assert!(meta_differs(&s.entry, &d.entry, &o.preserve, o.families));
         assert_eq!(decide(Some(&s), Some(&d), &o), Decision::MetaOnly);
-        let code = itemize(&Decision::MetaOnly, Some(&s), Some(&d), '>', &o.preserve);
+        let code = itemize(
+            &Decision::MetaOnly,
+            Some(&s),
+            Some(&d),
+            '>',
+            &o.preserve,
+            o.families,
+        );
         assert_eq!(code, ".f...p.....");
     }
 }

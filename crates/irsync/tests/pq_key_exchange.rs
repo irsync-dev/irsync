@@ -62,6 +62,7 @@ async fn a_requiring_daemon_closes_a_client_without_the_hybrid() {
 async fn hello_is_answered(conn: &iroh::endpoint::Connection) -> bool {
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,
+        platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         request: Some(hello::Request::ListExports(ListExports {})),
         ..Hello::default()
     };

@@ -105,6 +105,19 @@ impl Platform {
         }
     }
 
+    /// Whether a name of no kind irsync knows ([`Kind::Other`]) is a link
+    /// of a kind irsync does not copy: on Windows a reparse point other
+    /// than a symlink (a junction, a mounted folder, a cloud placeholder).
+    /// A sender leaves those out of its listing and counts them. On Unix
+    /// such a name (none of the POSIX kinds) is listed as a regular file,
+    /// as it always was.
+    pub const fn other_kind_is_a_link(self) -> bool {
+        match self {
+            Platform::Unix => false,
+            Platform::Windows => true,
+        }
+    }
+
     /// Whether the byte `b` separates the components of a path on this kind
     /// of system: `/` on Unix; `\` and `/` on Windows. Both are ASCII, so
     /// they never occur inside a longer UTF-8 or WTF-8 sequence.

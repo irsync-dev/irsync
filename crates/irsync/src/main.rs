@@ -295,6 +295,13 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
                     outcome.vanished_omitted
                 );
             }
+            // What a session warned about without failing it, from either
+            // side; a warning, so `-q` leaves it out.
+            if !opts.quiet {
+                for w in &outcome.warnings {
+                    eprintln!("irsync: warning: {}", escape_text(w));
+                }
+            }
             // Those the reporter printed as they happened are not repeated.
             for (path, msg) in &outcome.errors {
                 if !reporter.as_mut().is_some_and(|r| r.take_shown(path, msg)) {

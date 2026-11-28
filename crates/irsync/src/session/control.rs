@@ -508,6 +508,13 @@ pub(super) struct ListingSpec {
     /// A single-file session: list only the root and this one file (under
     /// its wire name), never walk the root.
     pub single: Option<SingleFile>,
+    /// The kind of system each side runs on: every entry goes to the peer
+    /// as `Families::entry_out` has it.
+    pub families: super::family::Families,
+    /// The sender's walk: links of a kind irsync does not copy (see
+    /// `fs::meta::is_foreign_link`) are left out and counted in the
+    /// summary. A receiver lists them, so `--delete` can remove them.
+    pub source: bool,
     /// Test hook: extra entries to list right after an entry.
     #[cfg(feature = "test-hooks")]
     pub inject: Option<super::ListingHook>,
@@ -576,6 +583,8 @@ pub(super) fn spawn_listing(
             })
         };
         let mut count = 0u64;
+        // Links of a kind irsync does not copy, left out.
+        let mut foreign = 0u64;
         // Entries sent, injected ones included.
         let mut sent = 0u64;
         let mut stats = crate::scan::ListStats::default();
@@ -626,6 +635,14 @@ pub(super) fn spawn_listing(
                 }
             };
             if is_own_temp(&item.path) || under_skip(&item.path) {
+                continue;
+            }
+            if spec.source
+                && !item.path.as_bytes().is_empty()
+                && crate::fs::meta::is_foreign_link(&item.entry)
+            {
+                tracing::info!(path = ?item.path, "skipping a link of a kind irsync does not copy");
+                foreign += 1;
                 continue;
             }
             if !spec.recursive
@@ -701,7 +718,9 @@ pub(super) fn spawn_listing(
                         .insert(path, crate::hasher::Freshness::of(&item));
                 }
             }
-            send(Frame::Entry(wire_entry(entry.clone())));
+            let mut out_entry = entry.clone();
+            spec.families.entry_out(&mut out_entry);
+            send(Frame::Entry(wire_entry(out_entry)));
             sent += 1;
             #[cfg(feature = "test-hooks")]
             if let Some(inject) = &spec.inject {
@@ -737,6 +756,7 @@ pub(super) fn spawn_listing(
             incomplete: true,
             ..ScanSummary::default()
         });
+        stats.foreign_links = foreign;
         summary.listed = stats;
         if let Some(b) = &spec.bus {
             b.emit(crate::session::Event::Total {
@@ -754,6 +774,7 @@ pub(super) fn spawn_listing(
         send(Frame::End(ListingEnd {
             incomplete: summary.incomplete,
             count: sent,
+            foreign_links: foreign,
         }));
         listing.finish();
         summary

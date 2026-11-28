@@ -307,6 +307,29 @@ fn file_identity_and_times() {
     assert_eq!(fstat(&f).unwrap(), d.stat(b"one").unwrap());
 }
 
+/// A link says which kind it was made as, whatever its target is now; a
+/// name that is no symlink (a junction, a file) is an error.
+#[test]
+fn a_link_tells_the_kind_it_was_made_as() {
+    if !testutil::symlinks_available() {
+        return;
+    }
+    let t = Tree::new();
+    let d = t.dir();
+    d.symlink(b"f", b"..\\outside\\sub", LinkKind::File)
+        .unwrap();
+    d.symlink(b"d", b"..\\outside\\keep", LinkKind::Dir)
+        .unwrap();
+    d.symlink(b"none", b"missing", LinkKind::Dir).unwrap();
+    assert_eq!(d.link_kind(b"f").unwrap(), LinkKind::File);
+    assert_eq!(d.link_kind(b"d").unwrap(), LinkKind::Dir);
+    assert_eq!(d.link_kind(b"none").unwrap(), LinkKind::Dir);
+    testutil::junction(&t.outside, &t.root.join("j")).unwrap();
+    assert!(d.link_kind(b"j").is_err());
+    d.create_dir(b"plain", 0o777).unwrap();
+    assert!(d.link_kind(b"plain").is_err());
+}
+
 #[test]
 fn symlinks_keep_their_exact_target() {
     if !testutil::symlinks_available() {

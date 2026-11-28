@@ -35,6 +35,7 @@ fn hello(path: &[u8], dir: Direction) -> SyncHello {
 fn listing_hello() -> Hello {
     Hello {
         protocol_version: PROTOCOL_VERSION,
+        platform: irsync_proto::v1::PlatformFamily::Unix as i32,
         request: Some(wire_hello::Request::ListExports(ListExports {})),
         ..Default::default()
     }
@@ -447,6 +448,42 @@ async fn hello_without_preserve_flags_rejected() {
         let mut h = hello(b"rw", dir);
         h.req.preserve = None;
         expect_err(exchange(Access::ReadWrite, h).await, Code::VersionMismatch);
+    }
+}
+
+/// Every Hello says what its client runs on; the daemon refuses one that
+/// does not, whatever it asks for.
+#[tokio::test]
+async fn a_hello_without_a_platform_is_refused() {
+    for dir in [Direction::ClientSends, Direction::DaemonSends] {
+        let mut h: Hello = hello(b"rw", dir).into();
+        h.platform = 0;
+        let (code, message) = reply(exchange(Access::ReadWrite, h).await);
+        assert_eq!(code, Code::BadRequest as i32);
+        assert_eq!(message, "the client did not say its platform");
+    }
+    let mut h = listing_hello();
+    h.platform = 0;
+    let (code, _) = reply(exchange(Access::ReadWrite, h).await);
+    assert_eq!(code, Code::BadRequest as i32);
+}
+
+/// The ack says what the daemon runs on, and a Hello of the other
+/// family is served as well as one of its own.
+#[tokio::test]
+async fn the_ack_says_the_daemons_platform() {
+    use irsync_proto::v1::PlatformFamily;
+    let here = match irsync::platform::Platform::CURRENT {
+        irsync::platform::Platform::Unix => PlatformFamily::Unix,
+        irsync::platform::Platform::Windows => PlatformFamily::Windows,
+    };
+    for client in [PlatformFamily::Unix, PlatformFamily::Windows] {
+        let mut h: Hello = hello(b"rw", Direction::DaemonSends).into();
+        h.platform = client as i32;
+        match exchange(Access::ReadWrite, h).await {
+            Ok(HelloAckOrError::Ack(a)) => assert_eq!(a.platform(), here),
+            _ => panic!("expected HelloAck"),
+        }
     }
 }
 

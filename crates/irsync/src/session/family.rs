@@ -1,0 +1,402 @@
+//! Which kind of system each side of a session runs on, and what a session
+//! does about it. Both sides state their kind in the handshake
+//! (`Hello.platform`, `HelloAck.platform`); the rules below decide, from
+//! the two, which metadata is applied, compared and sent. Every caller
+//! asks these rules; none tests a platform itself. All adapting is done
+//! by the Windows side, and nothing changes between two Unix sides.
+
+use irsync_proto::v1::{file_entry::Kind, FileEntry, PlatformFamily, SourceStat};
+
+use crate::options::Preserve;
+use crate::platform::Platform;
+
+/// A peer that did not say what it runs on, or said something this build
+/// does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownFamily;
+
+/// What a daemon answers a `Hello` without a platform.
+pub(crate) const CLIENT_PLATFORM_UNSAID: &str = "the client did not say its platform";
+
+/// The earliest time a file on NTFS can be given, as `(sec, nsec)` since
+/// the Unix epoch: 1601-01-01 and one step of 100 ns. Step 0 itself is
+/// what the call that sets a time reads as "leave it alone".
+pub const NTFS_MIN: (i64, u32) = (-11_644_473_600, 100);
+
+/// The latest time NTFS holds: `i64::MAX` steps of 100 ns after 1601.
+pub const NTFS_MAX: (i64, u32) = (910_692_730_085, 477_580_700);
+
+/// `mtime` as NTFS can hold it: cut to steps of 100 ns, and moved into
+/// the range NTFS has.
+pub fn clamp_to_ntfs(mtime: (i64, u32)) -> (i64, u32) {
+    let cut = (mtime.0, mtime.1 - mtime.1 % 100);
+    cut.clamp(NTFS_MIN, NTFS_MAX)
+}
+
+/// The two sides of a session. Decisions about which metadata a session
+/// applies or sends read `local` from here, not from `Platform::CURRENT`,
+/// so a test can pretend to be the other platform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Families {
+    pub local: Platform,
+    pub peer: Platform,
+}
+
+impl Families {
+    /// The families of a session whose peer said `peer`. An unspecified or
+    /// unknown value is an error: peers of the same protocol version
+    /// always say.
+    pub fn from_wire(local: Platform, peer: PlatformFamily) -> Result<Families, UnknownFamily> {
+        let peer = platform_of(peer).ok_or(UnknownFamily)?;
+        Ok(Families { local, peer })
+    }
+
+    /// Both sides of kind `p`.
+    pub fn both(p: Platform) -> Families {
+        Families { local: p, peer: p }
+    }
+
+    /// Whether the two sides run on different kinds of system.
+    pub fn mixed(self) -> bool {
+        self.local != self.peer
+    }
+
+    /// Whether owners and groups may be applied or sent at all in this
+    /// session: only between two Unix sides. Windows has none to send, and
+    /// a Unix receiver running as root would make every file root's.
+    pub fn owners(self) -> bool {
+        self.local == Platform::Unix && self.peer == Platform::Unix
+    }
+
+    /// Whether this side applies and compares permission modes (`-p`):
+    /// not on Windows, which has none.
+    pub fn modes(self) -> bool {
+        self.local.has_modes()
+    }
+
+    /// Whether this side makes FIFOs and device nodes (`-D`): not on
+    /// Windows, which has none. They are skipped there, with one warning.
+    pub fn specials(self) -> bool {
+        self.local == Platform::Unix
+    }
+
+    /// Whether a link made on this side must say if it points at a file
+    /// or a directory (Windows), which the protocol does not carry.
+    pub fn link_kinds(self) -> bool {
+        self.local == Platform::Windows
+    }
+
+    /// The permission bits a Windows sender reports for an entry of `kind`.
+    pub fn sent_mode(kind: Kind) -> u32 {
+        match kind {
+            Kind::Directory => 0o755,
+            Kind::Symlink => 0o777,
+            _ => 0o644,
+        }
+    }
+
+    /// The grain at which this session compares and stores mtimes, in
+    /// nanoseconds: NTFS keeps steps of 100 ns, so with a Windows side a
+    /// time that differs below that is the same time.
+    pub fn mtime_grain(self) -> u32 {
+        if self.local == Platform::Windows || self.peer == Platform::Windows {
+            100
+        } else {
+            1
+        }
+    }
+
+    /// Whether `a` is later than `b` at [`Families::mtime_grain`] (what
+    /// `--update` asks of a destination).
+    pub fn later_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
+        let g = self.mtime_grain();
+        (a.0, a.1 / g) > (b.0, b.1 / g)
+    }
+
+    /// Whether `a` and `b` are the same time at [`Families::mtime_grain`].
+    pub fn same_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
+        let g = self.mtime_grain();
+        a.0 == b.0 && a.1 / g == b.1 / g
+    }
+
+    /// A peer's mtime as this side keeps it: on Windows, as NTFS can hold
+    /// it ([`clamp_to_ntfs`]); elsewhere as it came.
+    pub fn mtime_in(self, mtime: (i64, u32)) -> (i64, u32) {
+        match self.local {
+            Platform::Windows => clamp_to_ntfs(mtime),
+            Platform::Unix => mtime,
+        }
+    }
+
+    /// A symlink target as the local side must write it, from the peer's:
+    /// a Windows side turns a relative Unix target's `/` into `\`.
+    pub fn target_in(self, target: &[u8]) -> Vec<u8> {
+        if self.mixed() && self.local == Platform::Windows && relative_on(self.peer, target) {
+            swap(target, b'/', b'\\')
+        } else {
+            target.to_vec()
+        }
+    }
+
+    /// A symlink target as the peer must get it, from the local one: a
+    /// Windows side turns a relative target's `\` into `/` for Unix.
+    pub fn target_out(self, target: &[u8]) -> Vec<u8> {
+        if self.mixed() && self.local == Platform::Windows && relative_on(self.local, target) {
+            swap(target, b'\\', b'/')
+        } else {
+            target.to_vec()
+        }
+    }
+
+    /// What of `p` this session can keep: modes, owners and special files
+    /// only where the rules above allow them. The receiver plans and
+    /// applies with this, whatever `-p`, `-o`, `-g` and `-D` asked.
+    pub fn preserve(self, p: Preserve) -> Preserve {
+        Preserve {
+            perms: p.perms && self.modes(),
+            owner: p.owner && self.owners(),
+            group: p.group && self.owners(),
+            devices: p.devices && self.specials(),
+            specials: p.specials && self.specials(),
+            ..p
+        }
+    }
+
+    /// A peer's listing entry as this side keeps it: its mtime as this
+    /// side can hold it, a symlink's target as this side writes it.
+    pub fn entry_in(self, e: &mut FileEntry) {
+        (e.mtime_sec, e.mtime_nsec) = self.mtime_in((e.mtime_sec, e.mtime_nsec));
+        if e.kind() == Kind::Symlink {
+            e.link_target = self.target_in(&e.link_target);
+        }
+    }
+
+    /// A listing entry of this side as the peer gets it. A Windows side
+    /// reports the fixed modes ([`Families::sent_mode`]) and no sparse
+    /// files; no owner or group is sent unless both sides are Unix; a
+    /// symlink's target goes as the peer writes it.
+    pub fn entry_out(self, e: &mut FileEntry) {
+        if !self.modes() {
+            e.mode = (e.mode & KIND_BITS) | Families::sent_mode(e.kind());
+            e.sparse = false;
+        }
+        if !self.owners() {
+            (e.uid, e.gid) = (0, 0);
+            e.user.clear();
+            e.group.clear();
+        }
+        if e.kind() == Kind::Symlink {
+            e.link_target = self.target_out(&e.link_target);
+        }
+    }
+
+    /// The stat a regular file was hashed under as the peer gets it with
+    /// the chunk list, as [`Families::entry_out`] reports the entry.
+    pub fn stat_out(self, s: &mut SourceStat) {
+        if !self.modes() {
+            s.mode = (s.mode & KIND_BITS) | Families::sent_mode(Kind::Regular);
+        }
+        if !self.owners() {
+            (s.uid, s.gid) = (0, 0);
+        }
+    }
+}
+
+/// The kind bits of a whole `st_mode` (`S_IFMT`).
+const KIND_BITS: u32 = 0o170000;
+
+/// Whether `target` is relative as a system of kind `p` reads it: on Unix
+/// it does not start with `/`; on Windows not with `\`, `/` or a drive
+/// letter and `:`.
+fn relative_on(p: Platform, target: &[u8]) -> bool {
+    match p {
+        Platform::Unix => !target.starts_with(b"/"),
+        Platform::Windows => {
+            let drive = target.len() >= 2 && target[0].is_ascii_alphabetic() && target[1] == b':';
+            !(target.starts_with(b"\\") || target.starts_with(b"/") || drive)
+        }
+    }
+}
+
+/// `bytes` with every `from` turned into `to`.
+fn swap(bytes: &[u8], from: u8, to: u8) -> Vec<u8> {
+    bytes
+        .iter()
+        .map(|&b| if b == from { to } else { b })
+        .collect()
+}
+
+/// The platform a wire value names; `None` for an unspecified one.
+pub fn platform_of(f: PlatformFamily) -> Option<Platform> {
+    match f {
+        PlatformFamily::Unix => Some(Platform::Unix),
+        PlatformFamily::Windows => Some(Platform::Windows),
+        PlatformFamily::Unspecified => None,
+    }
+}
+
+/// What a side of kind `p` says on the wire.
+pub fn wire(p: Platform) -> PlatformFamily {
+    match p {
+        Platform::Unix => PlatformFamily::Unix,
+        Platform::Windows => PlatformFamily::Windows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_family_is_refused() {
+        for local in [Platform::Unix, Platform::Windows] {
+            assert_eq!(
+                Families::from_wire(local, PlatformFamily::Unspecified),
+                Err(UnknownFamily)
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_only_when_the_two_differ() {
+        let f = |l, p| Families::from_wire(l, p).unwrap();
+        assert!(!f(Platform::Unix, PlatformFamily::Unix).mixed());
+        assert!(!f(Platform::Windows, PlatformFamily::Windows).mixed());
+        assert!(f(Platform::Unix, PlatformFamily::Windows).mixed());
+        assert!(f(Platform::Windows, PlatformFamily::Unix).mixed());
+    }
+
+    #[test]
+    fn platform_of_inverts_wire() {
+        for p in [Platform::Unix, Platform::Windows] {
+            assert_eq!(platform_of(wire(p)), Some(p));
+        }
+        assert_eq!(platform_of(PlatformFamily::Unspecified), None);
+    }
+
+    const U: Platform = Platform::Unix;
+    const W: Platform = Platform::Windows;
+
+    fn of(local: Platform, peer: Platform) -> Families {
+        Families { local, peer }
+    }
+
+    #[test]
+    fn owners_only_between_two_unix_sides() {
+        assert!(of(U, U).owners());
+        assert!(!of(U, W).owners());
+        assert!(!of(W, U).owners());
+        assert!(!of(W, W).owners());
+        // Modes and special files follow this side alone.
+        assert!(of(U, W).modes() && of(U, W).specials());
+        assert!(!of(W, U).modes() && !of(W, W).specials());
+    }
+
+    #[test]
+    fn grain() {
+        assert_eq!(of(U, U).mtime_grain(), 1);
+        for f in [of(U, W), of(W, U), of(W, W)] {
+            assert_eq!(f.mtime_grain(), 100, "{f:?}");
+        }
+        assert!(of(U, W).same_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(!of(U, U).same_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(!of(U, W).same_mtime((5, 123_456_799), (5, 123_456_800)));
+        assert!(of(U, U).later_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(!of(U, W).later_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(of(W, U).later_mtime((6, 0), (5, 999_999_999)));
+    }
+
+    #[test]
+    fn targets() {
+        let wu = of(W, U);
+        assert_eq!(wu.target_in(b"../a/b"), b"..\\a\\b");
+        assert_eq!(wu.target_in(b"/abs/x"), b"/abs/x");
+        assert_eq!(wu.target_out(b"..\\a\\b"), b"../a/b");
+        assert_eq!(wu.target_out(b"C:\\x"), b"C:\\x");
+        assert_eq!(wu.target_out(b"\\x\\y"), b"\\x\\y");
+        assert_eq!(wu.target_out(b"/x\\y"), b"/x\\y");
+        for f in [of(U, W), of(U, U), of(W, W)] {
+            for t in [&b"../a/b"[..], b"..\\a\\b", b"/abs/x", b"C:\\x"] {
+                assert_eq!(f.target_in(t), t, "{f:?}");
+                assert_eq!(f.target_out(t), t, "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn clamp() {
+        assert_eq!(clamp_to_ntfs((-20_000_000_000, 0)), NTFS_MIN);
+        assert_eq!(clamp_to_ntfs((0, 123_456_789)), (0, 123_456_700));
+        assert_eq!(clamp_to_ntfs(NTFS_MIN), NTFS_MIN);
+        assert_eq!(clamp_to_ntfs((i64::MAX, 999_999_999)), NTFS_MAX);
+        // Only a Windows side takes in times as NTFS holds them.
+        assert_eq!(of(W, U).mtime_in((-20_000_000_000, 7)), NTFS_MIN);
+        assert_eq!(
+            of(U, W).mtime_in((-20_000_000_000, 7)),
+            (-20_000_000_000, 7)
+        );
+    }
+
+    #[test]
+    fn a_windows_sender_reports_fixed_modes_and_no_owner() {
+        use irsync_proto::v1::file_entry::Kind;
+        assert_eq!(Families::sent_mode(Kind::Regular), 0o644);
+        assert_eq!(Families::sent_mode(Kind::Directory), 0o755);
+        assert_eq!(Families::sent_mode(Kind::Symlink), 0o777);
+        let entry = |kind: Kind, mode: u32| FileEntry {
+            kind: kind as i32,
+            mode,
+            uid: 1234,
+            gid: 99,
+            sparse: true,
+            user: "u".into(),
+            group: "g".into(),
+            link_target: b"..\\t".to_vec(),
+            ..FileEntry::default()
+        };
+        let mut e = entry(Kind::Directory, 0o040700);
+        of(W, U).entry_out(&mut e);
+        assert_eq!((e.mode, e.uid, e.gid, e.sparse), (0o040755, 0, 0, false));
+        assert_eq!((e.user.as_str(), e.group.as_str()), ("", ""));
+        let mut l = entry(Kind::Symlink, 0o120000);
+        of(W, U).entry_out(&mut l);
+        assert_eq!((l.mode, l.link_target.as_slice()), (0o120777, &b"../t"[..]));
+        // Unix to Unix: nothing changes.
+        let mut same = entry(Kind::Regular, 0o100600);
+        of(U, U).entry_out(&mut same);
+        assert_eq!(same, entry(Kind::Regular, 0o100600));
+        // Unix to Windows: the owner is not sent; the rest is.
+        let mut to_w = entry(Kind::Regular, 0o100600);
+        of(U, W).entry_out(&mut to_w);
+        assert_eq!((to_w.mode, to_w.uid, to_w.gid), (0o100600, 0, 0));
+        assert!(to_w.sparse);
+    }
+
+    #[test]
+    fn preserve_keeps_what_the_two_sides_can_hold() {
+        use crate::options::Preserve;
+        let all = Preserve {
+            perms: true,
+            owner: true,
+            group: true,
+            devices: true,
+            specials: true,
+            times: true,
+            ..Preserve::default()
+        };
+        assert_eq!(of(U, U).preserve(all), all);
+        let mixed = of(U, W).preserve(all);
+        assert!(!mixed.owner && !mixed.group);
+        assert!(mixed.perms && mixed.devices && mixed.specials && mixed.times);
+        let windows = of(W, W).preserve(all);
+        assert!(!windows.perms && !windows.owner && !windows.group);
+        assert!(!windows.devices && !windows.specials && windows.times);
+    }
+
+    #[test]
+    fn the_wire_value_names_the_platform_back() {
+        for p in [Platform::Unix, Platform::Windows] {
+            assert_eq!(Families::from_wire(p, wire(p)).unwrap().peer, p);
+        }
+    }
+}

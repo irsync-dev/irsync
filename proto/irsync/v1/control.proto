@@ -33,6 +33,9 @@ message ListingFrame {
 message ListingEnd {
   bool incomplete = 1;
   uint64 count = 2;
+  // Links of a kind irsync does not copy (on Windows a junction, a mounted
+  // folder, a cloud placeholder) that the sender's walk left out.
+  uint64 foreign_links = 3;
 }
 // receiver -> sender: send this file, under this id.
 message PlanItem {
@@ -233,6 +236,7 @@ message ListTotals {
   uint64 link = 3;
   uint64 special = 4;
   uint64 total_size = 5; // summed size of the regular files
+  uint64 foreign_links = 6; // links the sender's walk left out (see ListingEnd)
 }
 // receiver -> sender: the session is over; its last frame on the control
 // stream.
@@ -253,6 +257,9 @@ message SessionDone {
   // connection of the session. A sender that resumed from the receiver's
   // stored plan listed nothing itself and reports these.
   ListTotals listed = 11;
+  // What the receiver warned about without failing the session, once each
+  // (special files it cannot make), for the sender's user to see.
+  repeated string warnings = 12;
 }
 // receiver -> sender: one rsync `-i` line, for a client that pushes with
 // `-i` (`>` = received).

@@ -9,7 +9,9 @@ use irsync::cli::progress::{escape_path, human, Reporter};
 use irsync::fs::paths::RelPath;
 use irsync::options::Preserve;
 use irsync::plan::{itemize, Decision, PathView};
+use irsync::platform::Platform;
 use irsync::scan::ListStats;
+use irsync::session::family::Families;
 use irsync::session::reconnect::ConnState;
 use irsync::session::{Event, Outcome, Party};
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
@@ -135,6 +137,7 @@ async fn itemize_new_file_code_is_gt_f_plus() {
         None,
         '>',
         &arch(),
+        Families::both(Platform::CURRENT),
     );
     assert_eq!(code, ">f+++++++++");
     feed(
@@ -152,7 +155,14 @@ async fn itemize_new_file_code_is_gt_f_plus() {
 async fn itemize_mtime_size_change_code() {
     let src = view(Kind::Regular, 20, 200);
     let dst = view(Kind::Regular, 10, 100);
-    let code = itemize(&Decision::Delta, Some(&src), Some(&dst), '>', &arch());
+    let code = itemize(
+        &Decision::Delta,
+        Some(&src),
+        Some(&dst),
+        '>',
+        &arch(),
+        Families::both(Platform::CURRENT),
+    );
     assert_eq!(code, ">f.st......");
     let buf = Buf::default();
     let r = reporter(&buf, false, 0, false, true);
@@ -164,26 +174,64 @@ async fn itemize_mtime_size_change_code() {
 fn itemize_codes_for_other_kinds() {
     let d = view(Kind::Directory, 0, 1);
     assert_eq!(
-        itemize(&Decision::Mkdir, Some(&d), None, '>', &arch()),
+        itemize(
+            &Decision::Mkdir,
+            Some(&d),
+            None,
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         "cd+++++++++"
     );
     let l = view(Kind::Symlink, 0, 1);
     assert_eq!(
-        itemize(&Decision::Symlink, Some(&l), None, '>', &arch()),
+        itemize(
+            &Decision::Symlink,
+            Some(&l),
+            None,
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         "cL+++++++++"
     );
     let h = view(Kind::Hardlink, 0, 1);
     let hl = Decision::Hardlink { target: rp("t") };
-    assert_eq!(itemize(&hl, Some(&h), None, '>', &arch()), "hf+++++++++");
     assert_eq!(
-        itemize(&Decision::Delete, None, None, '>', &arch()),
+        itemize(
+            &hl,
+            Some(&h),
+            None,
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
+        "hf+++++++++"
+    );
+    assert_eq!(
+        itemize(
+            &Decision::Delete,
+            None,
+            None,
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         "*deleting  "
     );
     // Push: `<`; checksum-only difference: `c`.
     let a = view(Kind::Regular, 5, 1);
     let b = view(Kind::Regular, 5, 1);
     assert_eq!(
-        itemize(&Decision::Delta, Some(&a), Some(&b), '<', &arch()),
+        itemize(
+            &Decision::Delta,
+            Some(&a),
+            Some(&b),
+            '<',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         "<fc........"
     );
 }
@@ -197,7 +245,14 @@ fn itemize_code_for_a_mode_change() {
     let mut b = view(Kind::Regular, 5, 1);
     b.entry.mode = 0o600;
     assert_eq!(
-        itemize(&Decision::MetaOnly, Some(&a), Some(&b), '>', &arch()),
+        itemize(
+            &Decision::MetaOnly,
+            Some(&a),
+            Some(&b),
+            '>',
+            &arch(),
+            Families::both(Platform::CURRENT)
+        ),
         ".f...p....."
     );
 }
@@ -219,6 +274,7 @@ async fn stats_block_has_rsync_headings() {
             link: 1,
             special: 0,
             total_size: 10_000,
+            foreign_links: 0,
         },
         ..Outcome::default()
     };
@@ -266,12 +322,26 @@ fn itemize_letters_only_for_preserved_attributes() {
         ..Preserve::default()
     };
     assert_eq!(
-        itemize(&Decision::MetaOnly, Some(&src), Some(&dst), '>', &p),
+        itemize(
+            &Decision::MetaOnly,
+            Some(&src),
+            Some(&dst),
+            '>',
+            &p,
+            Families::both(Platform::CURRENT)
+        ),
         ".f..t......"
     );
     let none = Preserve::default();
     assert_eq!(
-        itemize(&Decision::MetaOnly, Some(&src), Some(&dst), '>', &none),
+        itemize(
+            &Decision::MetaOnly,
+            Some(&src),
+            Some(&dst),
+            '>',
+            &none,
+            Families::both(Platform::CURRENT)
+        ),
         ".f........."
     );
     let o = Preserve {
@@ -279,7 +349,14 @@ fn itemize_letters_only_for_preserved_attributes() {
         ..Preserve::default()
     };
     assert_eq!(
-        itemize(&Decision::MetaOnly, Some(&src), Some(&dst), '>', &o),
+        itemize(
+            &Decision::MetaOnly,
+            Some(&src),
+            Some(&dst),
+            '>',
+            &o,
+            Families::both(Platform::CURRENT)
+        ),
         ".f....o...."
     );
 }

@@ -9,7 +9,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 9);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 10);
 }
 
 fn enc(m: Msg) -> Vec<u8> {
@@ -75,9 +75,38 @@ fn listing_frame_golden_bytes() {
         frame: Some(Frame::End(ListingEnd {
             incomplete: true,
             count: 5,
+            foreign_links: 0,
         })),
     };
     assert_eq!(f.encode_to_vec(), [0x1A, 0x04, 0x08, 0x01, 0x10, 0x05]);
+    // foreign_links = 3
+    let f = ListingFrame {
+        frame: Some(Frame::End(ListingEnd {
+            incomplete: false,
+            count: 1,
+            foreign_links: 2,
+        })),
+    };
+    assert_eq!(f.encode_to_vec(), [0x1A, 0x04, 0x10, 0x01, 0x18, 0x02]);
+}
+
+#[test]
+fn session_done_warnings_and_foreign_links_golden_bytes() {
+    use irsync_proto::v1::{ListTotals, SessionDone};
+    // done = the field below; listed = 11 holding foreign_links = 6;
+    // warnings = 12, a repeated string
+    let d = SessionDone {
+        listed: Some(ListTotals {
+            foreign_links: 1,
+            ..ListTotals::default()
+        }),
+        warnings: vec!["w".into()],
+        ..SessionDone::default()
+    };
+    assert_eq!(
+        d.encode_to_vec(),
+        [0x5A, 0x02, 0x30, 0x01, 0x62, 0x01, b'w']
+    );
 }
 
 #[test]
@@ -155,15 +184,35 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_9() {
-    use irsync_proto::v1::{hello, Hello, OpenAdmin};
-    // protocol_version = 1, admin = 9 (an empty OpenAdmin)
+fn hello_golden_bytes_carry_protocol_version_10() {
+    use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
+    // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
         protocol_version: irsync_proto::PROTOCOL_VERSION,
         request: Some(hello::Request::Admin(OpenAdmin {})),
+        platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x09, 0x4A, 0x00]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0A, 0x4A, 0x00, 0x50, 0x02]);
+}
+
+#[test]
+fn hello_ack_platform_golden_bytes() {
+    use irsync_proto::v1::{HelloAck, PlatformFamily};
+    // platform = 5
+    let a = HelloAck {
+        platform: PlatformFamily::Unix as i32,
+        ..Default::default()
+    };
+    assert_eq!(a.encode_to_vec(), [0x28, 0x01]);
+}
+
+#[test]
+fn a_hello_without_a_platform_decodes_as_unspecified() {
+    use irsync_proto::v1::{Hello, PlatformFamily};
+    let h = Hello::decode(&[0x08, 0x0A][..]).unwrap();
+    assert_eq!(h.platform(), PlatformFamily::Unspecified);
+    assert_eq!(h.protocol_version, 10);
 }
 
 #[test]

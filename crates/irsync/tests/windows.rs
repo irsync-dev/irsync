@@ -660,3 +660,168 @@ async fn roots() {
         );
     }
 }
+
+/// A junction in the source (a reparse point other than a symlink) is not
+/// followed and not sent; one warning gives the count, and the session
+/// ends well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
+    use irsync::platform::testutil::junction;
+    let h = Harness::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("inside"), b"outside").unwrap();
+    fs::write(h.local.path().join("f"), b"f").unwrap();
+    junction(outside.path(), &h.local.path().join("j")).unwrap();
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 link of a kind irsync does not copy"]
+    );
+    assert_eq!(names(h.export.path()), ["f"]);
+}
+
+/// The same junction in a daemon's export, pulled: the daemon's walk
+/// leaves it out, and its count reaches the client's outcome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_junction_a_daemon_leaves_out_is_reported_to_the_client() {
+    use irsync::platform::testutil::junction;
+    let h = Harness::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(h.export.path().join("f"), b"f").unwrap();
+    junction(outside.path(), &h.export.path().join("j")).unwrap();
+    let out = within60(h.run(&archive_opts(), Flow::Pull))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 link of a kind irsync does not copy"]
+    );
+    assert_eq!(names(h.local.path()), ["f"]);
+}
+
+/// Through the binary: a pull from a daemon whose export holds a junction
+/// prints the daemon's warning once on the client's stderr, and `-q`
+/// leaves it out. The exit status stays 0.
+#[test]
+fn the_client_prints_a_daemons_warning_once_and_q_leaves_it_out() {
+    use irsync::platform::testutil::junction;
+    let dir = tempfile::tempdir().unwrap();
+    let (server, client) = (dir.path().join("server"), dir.path().join("client"));
+    let (export, outside, work) = (
+        dir.path().join("export"),
+        dir.path().join("outside"),
+        dir.path().join("work"),
+    );
+    for d in [&server, &client, &export, &outside, &work] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(export.join("f"), b"f").unwrap();
+    junction(&outside, &export.join("j")).unwrap();
+    let daemon = common::spawn_daemon_binary(&server);
+    let ok = |home: &Path, args: &[&str]| {
+        let o = common::irsync_bin(home, args);
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let client_id = ok(&client, &["id", "show"])
+        .lines()
+        .last()
+        .unwrap()
+        .to_string();
+    ok(
+        &server,
+        &["export", "add", &format!("m:{}", export.display())],
+    );
+    ok(&server, &["grant", "add", "m", &client_id]);
+    let address = format!("127.0.0.1:{}", daemon.listen.port());
+    let remote = format!("{}:m/", daemon.id);
+    let warning = "irsync: warning: skipped 1 link of a kind irsync does not copy";
+    for (quiet, dest) in [(false, "a"), (true, "b")] {
+        let dest = work.join(dest);
+        let dest = format!("{}/", dest.display());
+        let mut args = vec!["--address", &address, "-a"];
+        if quiet {
+            args.push("-q");
+        }
+        args.extend([remote.as_str(), dest.as_str()]);
+        let o = common::irsync_bin(&client, &args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{err}");
+        let times = err.lines().filter(|l| *l == warning).count();
+        assert_eq!(times, usize::from(!quiet), "-q {quiet}: {err}");
+    }
+    drop(daemon);
+}
+
+/// Windows to Windows: a link to a file arrives as a file symlink, a link
+/// to a directory as a directory symlink, each with its target.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_symlink_and_a_directory_symlink_arrive_as_such() {
+    use irsync::platform::testutil::symlink;
+    if !common::symlinks_available() {
+        return;
+    }
+    let h = Harness::new().await;
+    let src = h.local.path();
+    fs::create_dir(src.join("d")).unwrap();
+    fs::write(src.join("d").join("in"), b"in").unwrap();
+    fs::write(src.join("f.txt"), b"f").unwrap();
+    symlink(Path::new("d"), &src.join("dl")).unwrap();
+    symlink(Path::new("f.txt"), &src.join("fl")).unwrap();
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let dst = h.export.path();
+    let is_dir = |n: &str| common::symlink_is_dir(&dst.join(n));
+    assert_eq!(is_dir("dl"), Some(true), "dl is not a directory symlink");
+    assert_eq!(is_dir("fl"), Some(false), "fl is not a file symlink");
+    assert_eq!(fs::read(dst.join("dl").join("in")).unwrap(), b"in");
+    assert_eq!(fs::read(dst.join("fl")).unwrap(), b"f");
+}
+
+/// A directory link to a network path, the same at the destination as in
+/// the source: the target is one irsync never looks at, so the link is up
+/// to date and left alone, with no error, on every run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_up_to_date_link_to_a_network_path_is_left_alone() {
+    use irsync::platform::{Dir, LinkKind};
+    if !common::symlinks_available() {
+        return;
+    }
+    let h = Harness::new().await;
+    let target = br"\\server\share\x";
+    for root in [h.local.path(), h.export.path()] {
+        Dir::open_root(root)
+            .unwrap()
+            .symlink(b"a", target, LinkKind::Dir)
+            .unwrap();
+    }
+    // No times: the two links differ in nothing else.
+    for run in 0..2 {
+        let out = within60(h.run(&opts_without_a("-rl"), Flow::Push))
+            .await
+            .expect("session");
+        assert!(out.errors.is_empty(), "run {run}: {:?}", out.errors);
+    }
+    let dst = Dir::open_root(h.export.path()).unwrap();
+    assert_eq!(dst.read_link(b"a").unwrap(), target);
+    assert_eq!(
+        common::symlink_is_dir(&h.export.path().join("a")),
+        Some(true)
+    );
+}
+
+/// `irsync` with `flags` alone (no `-a`).
+fn opts_without_a(flags: &str) -> SyncOptions {
+    SyncOptions::from_args(&Args::try_parse_from(["irsync", flags, "src/", "host:m/"]).unwrap())
+}

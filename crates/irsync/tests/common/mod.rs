@@ -65,6 +65,23 @@ pub fn remove_link(link: &std::path::Path) -> std::io::Result<()> {
     std::fs::remove_file(link)
 }
 
+/// The kind of the symlink at `p` as Windows made it: `Some(true)` for a
+/// directory link, `Some(false)` for a file link, `None` if `p` is no
+/// symlink.
+#[cfg(windows)]
+pub fn symlink_is_dir(p: &std::path::Path) -> Option<bool> {
+    use std::os::windows::fs::FileTypeExt;
+    let t = std::fs::symlink_metadata(p).ok()?.file_type();
+    (t.is_symlink_dir() || t.is_symlink_file()).then(|| t.is_symlink_dir())
+}
+
+/// Makes `link` a file symlink to `target`, whatever `target` is: the
+/// kind a link made before its target was a directory has.
+#[cfg(windows)]
+pub fn file_symlink(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
 /// Opens `p` for reading and writing as another program would, sharing
 /// what `share` says (1 read, 2 write, 4 delete).
 #[cfg(windows)]
