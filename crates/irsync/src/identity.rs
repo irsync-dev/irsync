@@ -47,7 +47,7 @@ pub enum IdentityError {
     #[error("invalid endpoint id: {0}")]
     BadEndpointId(String),
     #[error(
-        "no place for the client key: the system names no user profile or app data          folder; name the key with --identity or `identity` under [defaults]"
+        "no place for the client key: the system names no user profile or app data folder; name the key with --identity or `identity` under [defaults]"
     )]
     NoKeyPlace,
 }
