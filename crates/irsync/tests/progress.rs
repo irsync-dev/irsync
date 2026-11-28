@@ -953,7 +953,12 @@ async fn reporter_prints_each_machine_once() {
     assert_eq!(text.matches(server).count(), 1, "{text}");
     assert_eq!(text.matches(client).count(), 1, "{text}");
     assert!(text.find(server) < text.find(client), "{text}");
-    assert!(text.contains("irsync: warning:   then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)\n"), "{text}");
+    assert!(
+        text.contains(
+            "irsync: warning:   then restart the daemon there: systemctl --user restart irsync\n"
+        ),
+        "{text}"
+    );
     assert!(out.text().is_empty(), "{}", out.text());
 }
 

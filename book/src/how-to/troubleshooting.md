@@ -235,7 +235,7 @@ A sync starts with a warning like this, about the client, the server or both:
 irsync: warning: the kernel on myserver limits UDP buffers to 208 KiB; irsync asks for 7 MiB.
 irsync: warning: On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on myserver:
 irsync: warning:   sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
-irsync: warning:   then restart the daemon (irsync pair myserver, or systemctl --user restart irsync)
+irsync: warning:   then restart the daemon there: systemctl --user restart irsync
 irsync: warning: see "Tune the kernel for long-distance links" in the manual
 ```
 
@@ -265,8 +265,20 @@ sudo sysctl -w kern.ipc.maxsockbuf=16777216
 
 A socket keeps the size it got when it was made. A sync makes new ones each
 time, but a daemon makes its own when it starts, so restart the daemon after
-raising its limit: `irsync pair myserver` from the client, or
-`systemctl --user restart irsync` on the server (Linux).
+raising its limit. On Linux, under the user service `irsync pair` set up:
+
+```sh
+systemctl --user restart irsync
+```
+
+Anywhere, SIGHUP does it too: the daemon reloads and binds new sockets.
+
+```sh
+kill -HUP $(pgrep -f 'irsync daemon')
+```
+
+`irsync pair` is no fix here: it leaves a running daemon of the same version
+alone.
 
 `sysctl -w` lasts until the next reboot. To keep the setting, write it to a
 file. On Linux, put these two lines in `/etc/sysctl.d/90-irsync.conf` and

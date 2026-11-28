@@ -195,14 +195,18 @@ pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
             _ => format!("  sudo sysctl -w kern.ipc.maxsockbuf={FIX}"),
         },
     ];
+    // A daemon's sockets keep the size they got at startup. `irsync pair`
+    // leaves a running daemon of the same build alone, so it is no fix; a
+    // restart or SIGHUP (which binds new sockets) is.
     match m {
-        Machine::Server(name) if p.os == ProbeOs::Linux => lines.push(format!(
-            "  then restart the daemon (irsync pair {name}, or systemctl --user restart irsync)"
-        )),
-        Machine::Server(name) => {
-            lines.push(format!("  then restart the daemon (irsync pair {name})"))
+        Machine::Server(_) if p.os == ProbeOs::Linux => {
+            lines.push("  then restart the daemon there: systemctl --user restart irsync".to_string())
         }
-        Machine::ThisDaemon => lines.push("  then restart this daemon".to_string()),
+        Machine::Server(_) => lines.push(
+            "  then restart the daemon there, or send it SIGHUP: kill -HUP $(pgrep -f 'irsync daemon')"
+                .to_string(),
+        ),
+        Machine::ThisDaemon => lines.push("  then restart this daemon, or send it SIGHUP".to_string()),
         Machine::ThisClient => {}
     }
     lines.push("see \"Tune the kernel for long-distance links\" in the manual".to_string());
@@ -285,7 +289,7 @@ mod tests {
                 "the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.",
                 "On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on aragorn:",
                 "  sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216",
-                "  then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)",
+                "  then restart the daemon there: systemctl --user restart irsync",
                 "see \"Tune the kernel for long-distance links\" in the manual",
             ]
         );
@@ -311,7 +315,7 @@ mod tests {
             lines[0],
             "the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB."
         );
-        assert_eq!(lines[3], "  then restart this daemon");
+        assert_eq!(lines[3], "  then restart this daemon, or send it SIGHUP");
         assert_eq!(lines.len(), 5);
     }
 
@@ -320,7 +324,7 @@ mod tests {
         for os in [ProbeOs::MacOs, ProbeOs::FreeBsd] {
             let lines = warning_lines(&capped_on(os), Machine::Server("aragorn"));
             assert_eq!(lines[2], "  sudo sysctl -w kern.ipc.maxsockbuf=16777216");
-            assert_eq!(lines[3], "  then restart the daemon (irsync pair aragorn)");
+            assert_eq!(lines[3], "  then restart the daemon there, or send it SIGHUP: kill -HUP $(pgrep -f 'irsync daemon')");
         }
     }
 
