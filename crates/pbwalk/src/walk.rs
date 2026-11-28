@@ -381,6 +381,7 @@ mod tests {
             link: 3,
             special: 4,
             total_size: 5,
+            foreign_links: 6,
         })
     }
 
@@ -419,6 +420,7 @@ mod tests {
                 created: 5,
                 placed_size: 6,
                 listed: totals(),
+                warnings: vec!["w".into()],
             }),
             Msg::Error(v1::Error {
                 code: 4,
@@ -691,6 +693,7 @@ mod tests {
             v1::listing_frame::Frame::End(v1::ListingEnd {
                 incomplete: true,
                 count: 300,
+                foreign_links: 2,
             }),
         ] {
             cases.push((

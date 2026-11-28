@@ -164,8 +164,9 @@ pub(in crate::session) struct PlannerReport {
     /// (see `Families::specials`): skipped, and counted in one warning.
     pub skipped_specials: u64,
     /// Where links have a kind (see `Families::link_kinds`): the links
-    /// made as file links because their target did not resolve yet. Each
-    /// is looked at once more at the end of the session.
+    /// this session made as file links, their target not there yet or not
+    /// a directory then. Each is looked at once more at the end of the
+    /// session, when its target may have arrived or become a directory.
     pub relink: Vec<(RelPath, FileEntry)>,
 }
 
@@ -706,6 +707,18 @@ impl Planner {
             return;
         }
         let mut decision = decide(Some(&src), dst.as_ref(), &self.popts);
+        if decision == Decision::Skip
+            && src.entry.kind() == Kind::Symlink
+            && dst.is_some()
+            && self.ctx.families.link_kinds()
+            && !self.ctx.opts.dry_run
+            && self.link_kind_differs(&path, &src.entry.link_target).await
+        {
+            // Up to date but of the wrong kind (made before its target was
+            // a directory, on an earlier run or a lost connection): made
+            // again.
+            decision = Decision::Symlink;
+        }
         if let Decision::Hardlink { target } = &decision {
             decision = self.link_decision(target, &src, dst.as_ref());
         }
@@ -929,10 +942,10 @@ impl Planner {
                 let made = entry.clone();
                 let placed = blocking(move || {
                     // A link to what is not there yet is a file link for now.
-                    let (kind, resolved) = if kinds {
-                        link_kind(&at, &entry.link_target)
+                    let kind = if kinds {
+                        link_kind(&at, &entry.link_target).0
                     } else {
-                        (LinkKind::File, true)
+                        LinkKind::File
                     };
                     place_via_temp(
                         &at,
@@ -940,10 +953,10 @@ impl Planner {
                         &entry,
                         &apply,
                     )
-                    .map(|()| resolved)
+                    .map(|()| kind)
                 })
                 .await;
-                if let Ok(false) = placed {
+                if kinds && matches!(placed, Ok(LinkKind::File)) {
                     self.report.relink.push((path.clone(), made));
                 }
                 placed.map(|_| ())
@@ -1010,6 +1023,22 @@ impl Planner {
                 self.error(&path, e.to_string());
             }
         }
+    }
+
+    /// Where links have a kind: whether the link at `path`, which the
+    /// planner found up to date, is of another kind than what `target`
+    /// names now (one stat of each). A target that names nothing is no
+    /// difference: a file link is what it would be made as.
+    async fn link_kind_differs(&self, path: &RelPath, target: &[u8]) -> bool {
+        self.ctx.hooks.event("kind-check", path);
+        let (at, target) = (self.ctx.place(path), target.to_vec());
+        blocking(move || {
+            let (want, resolved) = link_kind(&at, &target);
+            let (dir, name) = at.parent()?;
+            Ok(resolved && dir.link_kind(&name)? != want)
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Notes a checked new name as made (see [`CaseNames`]).

@@ -205,7 +205,9 @@ fn control_oneof_roundtrips() {
                 link: 9,
                 special: 10,
                 total_size: 11,
+                foreign_links: 12,
             }),
+            warnings: vec!["skipped 2 special files: this system has none".into()],
         }),
         Msg::Error(Error {
             code: 6,
@@ -245,6 +247,7 @@ fn listing_frame_oneof_roundtrips() {
         Frame::End(ListingEnd {
             incomplete: true,
             count: 9,
+            foreign_links: 3,
         }),
     ];
     for f in frames {

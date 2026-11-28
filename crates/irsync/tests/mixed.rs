@@ -303,3 +303,121 @@ async fn symlinks_are_translated_and_looked_at_again() {
     let codes = itemized(&mut bus);
     assert!(!codes.iter().any(|(p, _)| p == "a"), "{codes:?}");
 }
+
+/// Two FIFOs in what a client pushes (crafted: Windows has none to list)
+/// to a daemon acting as Windows: the daemon skips them, and its one
+/// warning reaches the client's outcome, which the CLI prints.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_to_a_windows_daemon_reports_the_special_files_it_skipped() {
+    let h = Harness::new().await;
+    std::fs::write(h.local.path().join("z"), b"z").unwrap();
+    let log = EventLog::default();
+    let mut local = sides(&h, Platform::Windows, Platform::Unix, &log);
+    local.hooks.inject_listing = Some(Arc::new(|e: &FileEntry| {
+        if !e.path.is_empty() {
+            return Vec::new();
+        }
+        let fifo = |path: &[u8]| FileEntry {
+            path: path.to_vec(),
+            kind: Kind::Fifo as i32,
+            mode: 0o010644,
+            ..FileEntry::default()
+        };
+        vec![fifo(b"f1"), fifo(b"f2")]
+    }));
+    let out = within60(h.run_side(&opts("-a"), Flow::Push, local))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert_eq!(
+        out.warnings,
+        ["skipped 2 special files: this system has none"]
+    );
+}
+
+/// A daemon acting as Windows whose walk left a link of a kind irsync does
+/// not copy out (its count driven through the listing's end here; a real
+/// junction is in `tests/windows.rs`): the pulling client's outcome holds
+/// the one warning, in the singular.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pull_from_a_windows_daemon_reports_the_links_it_left_out() {
+    let h = Harness::new().await;
+    std::fs::write(h.export.path().join("f"), b"f").unwrap();
+    h.daemon.hooks.lock().unwrap().tamper_listing = Some(Arc::new(|frame| {
+        let mut frame = frame;
+        if let Frame::End(e) = &mut frame {
+            e.foreign_links = 1;
+        }
+        vec![frame]
+    }));
+    let log = EventLog::default();
+    let local = sides(&h, Platform::Windows, Platform::Unix, &log);
+    // No `-p`: the client acts as Unix on whatever disk this is.
+    let out = within60(h.run_side(&opts("-rt"), Flow::Pull, local))
+        .await
+        .expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 link of a kind irsync does not copy"]
+    );
+}
+
+/// A link to a directory that is a file link at the destination (made
+/// before its target was a directory, by a run that ended there) is up to
+/// date in every other way: the next run looks at its kind and makes it a
+/// directory link. Where the local side really is Windows the kind shows;
+/// elsewhere links have none, and only the look itself is seen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_link_to_a_directory_is_made_a_directory_link_on_the_next_run() {
+    if !common::symlinks_available() {
+        return;
+    }
+    let h = Harness::new().await;
+    std::fs::create_dir(h.export.path().join("d")).unwrap();
+    irsync::platform::testutil::symlink(Path::new("d"), &h.export.path().join("a")).unwrap();
+    // No times: a link remade by hand differs in nothing else.
+    let o = opts("-rl");
+    let log = EventLog::default();
+    let first = within60(h.run_side(
+        &o,
+        Flow::Pull,
+        sides(&h, Platform::Unix, Platform::Windows, &log),
+    ))
+    .await
+    .expect("first session");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let link = h.local.path().join("a");
+    #[cfg(windows)]
+    {
+        assert_eq!(common::symlink_is_dir(&link), Some(true));
+        common::remove_link(&link).unwrap();
+        common::file_symlink(Path::new("d"), &link).unwrap();
+        assert_eq!(common::symlink_is_dir(&link), Some(false));
+    }
+    let log = EventLog::default();
+    let second = within60(h.run_side(
+        &o,
+        Flow::Pull,
+        sides(&h, Platform::Unix, Platform::Windows, &log),
+    ))
+    .await
+    .expect("second session");
+    assert!(second.errors.is_empty(), "{:?}", second.errors);
+    assert!(
+        log.lock().unwrap().iter().any(|e| e == "kind-check:a"),
+        "{:?}",
+        log.lock().unwrap()
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        common::symlink_is_dir(&link),
+        Some(true),
+        "still a file link"
+    );
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}

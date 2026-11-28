@@ -50,9 +50,10 @@ pub struct Outcome {
     pub vanished: Vec<RelPath>,
     /// Vanished paths the daemon left out of `vanished`.
     pub vanished_omitted: u64,
-    /// What this side warned about, once each, without failing the
-    /// session (special files it cannot make, links of a kind it does not
-    /// copy). Logged as warnings too; the peer does not get them.
+    /// What the session warned about, once each, without failing it
+    /// (special files the receiver cannot make, links of a kind the sender
+    /// does not copy): both sides' warnings, on both sides. The client
+    /// prints them, unless `-q`.
     pub warnings: Vec<String>,
     /// What this side spent its time and bytes on.
     pub usage: Usage,
@@ -66,6 +67,34 @@ pub struct Outcome {
     /// Per-file records the role still held when it finished (should be 0).
     #[cfg(feature = "test-hooks")]
     pub retained_files: usize,
+}
+
+/// The warning for `n` FIFOs and device nodes a side could not make.
+pub(crate) fn skipped_specials(n: u64) -> String {
+    match n {
+        1 => "skipped 1 special file: this system has none".to_string(),
+        n => format!("skipped {n} special files: this system has none"),
+    }
+}
+
+/// The warning for `n` links of a kind irsync does not copy that a
+/// sender's walk left out; none for none.
+pub(crate) fn skipped_links(n: u64) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("skipped 1 link of a kind irsync does not copy".to_string()),
+        n => Some(format!("skipped {n} links of a kind irsync does not copy")),
+    }
+}
+
+/// Logs one of a session's warnings. The client prints its outcome's
+/// warnings itself (unless `-q`), so its log has them at `info`; a daemon,
+/// whose log is all its operator sees, has them as warnings.
+pub(crate) fn log_warning(side: crate::side::Side, w: &str) {
+    match side {
+        crate::side::Side::Daemon => tracing::warn!("{w}"),
+        crate::side::Side::Client => tracing::info!("{w}"),
+    }
 }
 
 impl Outcome {

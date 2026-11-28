@@ -75,6 +75,13 @@ pub fn symlink_is_dir(p: &std::path::Path) -> Option<bool> {
     (t.is_symlink_dir() || t.is_symlink_file()).then(|| t.is_symlink_dir())
 }
 
+/// Makes `link` a file symlink to `target`, whatever `target` is: the
+/// kind a link made before its target was a directory has.
+#[cfg(windows)]
+pub fn file_symlink(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
 /// Opens `p` for reading and writing as another program would, sharing
 /// what `share` says (1 read, 2 write, 4 delete).
 #[cfg(windows)]

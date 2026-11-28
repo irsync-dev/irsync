@@ -171,9 +171,7 @@ pub fn decide(src: Option<&PathView>, dst: Option<&PathView>, opts: &PlanOpts) -
             }
         }
         Some(Kind::Regular) => {
-            let g = opts.families.mtime_grain();
-            let at_grain = |e: &FileEntry| (e.mtime_sec, e.mtime_nsec / g);
-            if opts.update_only && at_grain(de) > at_grain(se) {
+            if opts.update_only && opts.families.later_mtime(mtime(de), mtime(se)) {
                 return Decision::Skip;
             }
             let hashes_equal = match (&src.digest, &dst.digest) {

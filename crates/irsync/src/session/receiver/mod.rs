@@ -270,6 +270,9 @@ struct Receiver {
     report: Option<PlannerReport>,
     peer_listing_done: bool,
     peer_listing_incomplete: bool,
+    /// Links of a kind irsync does not copy the sender's walk left out
+    /// (`ListingEnd.foreign_links`), kept with the listing's totals.
+    peer_foreign_links: u64,
     /// This side's walk (absent when a resumed session reuses its plan).
     listing: Option<JoinHandle<crate::scan::ScanSummary>>,
     /// Problems of this side's walk, known once it ended.
@@ -539,9 +542,12 @@ impl Receiver {
             return;
         }
         self.await_own_walk().await;
-        let Some(report) = &self.report else {
+        let Some(report) = &mut self.report else {
             return;
         };
+        // Stored with the plan: a resumed session still tells of them.
+        report.listed.foreign_links = self.peer_foreign_links;
+        let report = &*report;
         let dirs = report
             .dirs
             .iter()
@@ -1471,6 +1477,7 @@ impl Receiver {
                     tracing::warn!("the sender's listing is incomplete");
                 }
                 self.peer_listing_incomplete = e.incomplete;
+                self.peer_foreign_links = e.foreign_links;
                 self.peer_listing_done = true;
                 self.maybe_delete_before().await;
                 self.maybe_mark_complete().await;
@@ -1543,8 +1550,8 @@ impl Receiver {
     }
 
     /// Where links have a kind (see `Families::link_kinds`): looks once
-    /// more at each link made as a file link because its target did not
-    /// resolve then (`relink`), now that every entry is placed. One whose
+    /// more at each link this session made as a file link (`relink`), now
+    /// that every entry is placed. One whose
     /// target is a directory now is made again as a directory link, under
     /// a temporary name and renamed into place, as the planner makes links;
     /// a link that is no longer the one made is left alone.
@@ -1562,10 +1569,15 @@ impl Receiver {
                 if link_kind(&at, &entry.link_target) != (LinkKind::Dir, true) {
                     continue;
                 }
-                let ours = at
-                    .parent()
-                    .and_then(|(dir, name)| dir.read_link(&name))
-                    .is_ok_and(|t| t == entry.link_target);
+                let ours = match at.parent() {
+                    Ok((dir, name)) => dir
+                        .read_link(&name)
+                        .is_ok_and(|t| t == entry.link_target),
+                    Err(e) => {
+                        tracing::debug!(?path, error = %e, "second look: its directory cannot be opened");
+                        false
+                    }
+                };
                 if !ours {
                     continue;
                 }
@@ -1668,6 +1680,7 @@ pub(super) async fn run(
         report: None,
         peer_listing_done: false,
         peer_listing_incomplete: false,
+        peer_foreign_links: 0,
         listing: None,
         walk_errors: Vec::new(),
         local_listing_incomplete: false,
@@ -1755,6 +1768,7 @@ pub(super) async fn run(
             listing_out.send_first(Frame::End(ListingEnd {
                 incomplete: false,
                 count: 0,
+                foreign_links: 0,
             }));
             listing_out.finish();
         } else {
@@ -1883,13 +1897,19 @@ pub(super) async fn run(
         r.second_look(&mut report).await;
         r.directory_pass(&mut report).await;
     }
+    // This side's warnings go to the sender's user too (`SessionDone`);
+    // the sender's own (links it left out) it tells its user itself.
     let mut warnings = Vec::new();
     if report.skipped_specials > 0 {
-        let w = format!(
-            "skipped {} special files: this system has none",
-            report.skipped_specials
-        );
-        tracing::warn!("{w}");
+        let w = crate::session::outcome::skipped_specials(report.skipped_specials);
+        super::outcome::log_warning(ctx.meter.side(), &w);
+        warnings.push(w);
+    }
+    let own_warnings = warnings.clone();
+    // A plan stored as complete has them already; this connection's
+    // listing, if there was one, says so too.
+    report.listed.foreign_links = report.listed.foreign_links.max(r.peer_foreign_links);
+    if let Some(w) = crate::session::outcome::skipped_links(report.listed.foreign_links) {
         warnings.push(w);
     }
     let bytes_total = bytes.load(Ordering::Relaxed);
@@ -1916,6 +1936,7 @@ pub(super) async fn run(
         deleted_omitted,
         would_delete_omitted,
         listed: Some(report.listed.to_wire()),
+        warnings: own_warnings,
     }));
     // Finished: a later run with the same key starts a new session.
     r.persist.finish().await;

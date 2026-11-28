@@ -42,6 +42,9 @@ pub struct ListStats {
     pub special: u64,
     /// Sum of the sizes of the regular files.
     pub total_size: u64,
+    /// Links of a kind irsync does not copy that a sender's walk left out
+    /// (see `fs::meta::is_foreign_link`); not among the entries.
+    pub foreign_links: u64,
 }
 
 impl ListStats {
@@ -64,6 +67,7 @@ impl ListStats {
         self.link += o.link;
         self.special += o.special;
         self.total_size += o.total_size;
+        self.foreign_links += o.foreign_links;
     }
 
     pub fn files(&self) -> u64 {
@@ -77,6 +81,7 @@ impl ListStats {
             link: self.link,
             special: self.special,
             total_size: self.total_size,
+            foreign_links: self.foreign_links,
         }
     }
 
@@ -87,6 +92,7 @@ impl ListStats {
             link: t.link,
             special: t.special,
             total_size: t.total_size,
+            foreign_links: t.foreign_links,
         }
     }
 }
@@ -98,9 +104,6 @@ pub struct ScanSummary {
     pub entries: u64,
     pub incomplete: bool,
     pub errors: Vec<(RelPath, String)>,
-    /// Links of a kind irsync does not copy that a sender's listing left
-    /// out (filled by the session's listing).
-    pub foreign_links: u64,
 }
 
 /// Threads a walk lists directories with. From a cold spinning disk more

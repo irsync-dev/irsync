@@ -262,6 +262,8 @@ struct SenderRole {
     /// What the receiver counted in our listing (`SessionDone`): reported
     /// when this connection resumed its stored plan and listed nothing.
     peer_listed: Option<crate::scan::ListStats>,
+    /// What the receiver warned about (`SessionDone.warnings`).
+    peer_warnings: Vec<String>,
     /// Files in flight (no final ack yet, not given up). Leave through
     /// [`SenderRole::remove_file`].
     files: HashMap<u64, SFile>,
@@ -1522,6 +1524,7 @@ impl SenderRole {
         }
         self.created = d.created;
         self.peer_listed = d.listed.as_ref().map(crate::scan::ListStats::from_wire);
+        self.peer_warnings = d.warnings.clone();
         // The receiver knows what it placed: a file whose content was
         // already there is acknowledged DONE but settled in place, a
         // metadata-only update rather than a transfer.
@@ -2117,6 +2120,7 @@ pub(super) async fn run(
         placed_size: 0,
         created: 0,
         peer_listed: None,
+        peer_warnings: Vec::new(),
         tasks: SendTasks::default(),
         errors: Vec::new(),
         persist,
@@ -2312,14 +2316,6 @@ pub(super) async fn run(
         Listing::Running(l) => match l.await {
             Ok(summary) => {
                 listed = summary.listed;
-                if summary.foreign_links > 0 {
-                    let w = format!(
-                        "skipped {} links of a kind irsync does not copy",
-                        summary.foreign_links
-                    );
-                    tracing::warn!("{w}");
-                    warnings.push(w);
-                }
                 walk_errors(&summary)
             }
             Err(e) => vec![(RelPath::root(), format!("listing failed: {e}"))],
@@ -2332,6 +2328,13 @@ pub(super) async fn run(
         }
     };
     errors.append(&mut s.errors);
+    // The links this side's walk left out (on a resumed plan, as the
+    // receiver stored them), then what the receiver warned about.
+    if let Some(w) = crate::session::outcome::skipped_links(listed.foreign_links) {
+        super::outcome::log_warning(ctx.meter.side(), &w);
+        warnings.push(w);
+    }
+    warnings.append(&mut s.peer_warnings);
     Ok(Outcome {
         session_id: ctx.session_id,
         resumed: ctx.resumed,
@@ -2479,6 +2482,7 @@ mod tests {
             placed_size: 0,
             created: 0,
             peer_listed: None,
+            peer_warnings: Vec::new(),
             tasks: SendTasks::default(),
             errors: Vec::new(),
             persist: Persister::start(&ctx).await,

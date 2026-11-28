@@ -106,6 +106,13 @@ impl Families {
         }
     }
 
+    /// Whether `a` is later than `b` at [`Families::mtime_grain`] (what
+    /// `--update` asks of a destination).
+    pub fn later_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
+        let g = self.mtime_grain();
+        (a.0, a.1 / g) > (b.0, b.1 / g)
+    }
+
     /// Whether `a` and `b` are the same time at [`Families::mtime_grain`].
     pub fn same_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
         let g = self.mtime_grain();
@@ -294,6 +301,9 @@ mod tests {
         assert!(of(U, W).same_mtime((5, 123_456_789), (5, 123_456_700)));
         assert!(!of(U, U).same_mtime((5, 123_456_789), (5, 123_456_700)));
         assert!(!of(U, W).same_mtime((5, 123_456_799), (5, 123_456_800)));
+        assert!(of(U, U).later_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(!of(U, W).later_mtime((5, 123_456_789), (5, 123_456_700)));
+        assert!(of(W, U).later_mtime((6, 0), (5, 999_999_999)));
     }
 
     #[test]

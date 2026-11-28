@@ -364,6 +364,16 @@ impl Dir {
         symlinkat(target, &self.0, name).map_err(errno_of)
     }
 
+    /// The kind the symlink `name` was made as: always [`LinkKind::File`],
+    /// as Unix links have no kind. Anything that is not a symlink is an
+    /// error.
+    pub fn link_kind(&self, name: &[u8]) -> io::Result<LinkKind> {
+        match self.stat(name)?.kind {
+            Kind::Symlink => Ok(LinkKind::File),
+            _ => Err(io::Error::other("not a symlink")),
+        }
+    }
+
     /// Sets the modification time of `name`, a link's own, never its
     /// target's; the access time is set to the same.
     pub fn set_mtime(&self, name: &[u8], mtime: (i64, u32)) -> io::Result<()> {

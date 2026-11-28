@@ -274,6 +274,7 @@ async fn stats_block_has_rsync_headings() {
             link: 1,
             special: 0,
             total_size: 10_000,
+            foreign_links: 0,
         },
         ..Outcome::default()
     };

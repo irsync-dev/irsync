@@ -773,6 +773,24 @@ impl Dir {
         Ok(())
     }
 
+    /// The kind the symlink `name` was made as: a directory symlink is a
+    /// directory to Windows, whatever it points at. Read from the link
+    /// itself, never followed; anything that is not a symlink is an error
+    /// ([`Cause::Other`]).
+    pub fn link_kind(&self, name: &[u8]) -> io::Result<LinkKind> {
+        let name = one_name(name)?;
+        let h = self.open_existing(&name, 0)?;
+        let (attributes, tag) = attribute_tag(h.as_handle())?;
+        if kind_of(attributes, tag) != Kind::Symlink {
+            return Err(io::Error::other("not a symlink"));
+        }
+        Ok(if is_dir(attributes) {
+            LinkKind::Dir
+        } else {
+            LinkKind::File
+        })
+    }
+
     /// Sets the modification time of `name`, a link's own, never its
     /// target's, in NTFS's steps of 100 ns (the rest is cut off). The
     /// other times stay: in `FILE_BASIC_INFORMATION` a time of 0 means

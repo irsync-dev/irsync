@@ -756,8 +756,8 @@ pub(super) fn spawn_listing(
             incomplete: true,
             ..ScanSummary::default()
         });
+        stats.foreign_links = foreign;
         summary.listed = stats;
-        summary.foreign_links = foreign;
         if let Some(b) = &spec.bus {
             b.emit(crate::session::Event::Total {
                 party: crate::session::Party::Local,
@@ -774,6 +774,7 @@ pub(super) fn spawn_listing(
         send(Frame::End(ListingEnd {
             incomplete: summary.incomplete,
             count: sent,
+            foreign_links: foreign,
         }));
         listing.finish();
         summary

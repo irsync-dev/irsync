@@ -75,9 +75,38 @@ fn listing_frame_golden_bytes() {
         frame: Some(Frame::End(ListingEnd {
             incomplete: true,
             count: 5,
+            foreign_links: 0,
         })),
     };
     assert_eq!(f.encode_to_vec(), [0x1A, 0x04, 0x08, 0x01, 0x10, 0x05]);
+    // foreign_links = 3
+    let f = ListingFrame {
+        frame: Some(Frame::End(ListingEnd {
+            incomplete: false,
+            count: 1,
+            foreign_links: 2,
+        })),
+    };
+    assert_eq!(f.encode_to_vec(), [0x1A, 0x04, 0x10, 0x01, 0x18, 0x02]);
+}
+
+#[test]
+fn session_done_warnings_and_foreign_links_golden_bytes() {
+    use irsync_proto::v1::{ListTotals, SessionDone};
+    // done = the field below; listed = 11 holding foreign_links = 6;
+    // warnings = 12, a repeated string
+    let d = SessionDone {
+        listed: Some(ListTotals {
+            foreign_links: 1,
+            ..ListTotals::default()
+        }),
+        warnings: vec!["w".into()],
+        ..SessionDone::default()
+    };
+    assert_eq!(
+        d.encode_to_vec(),
+        [0x5A, 0x02, 0x30, 0x01, 0x62, 0x01, b'w']
+    );
 }
 
 #[test]
