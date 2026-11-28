@@ -256,24 +256,31 @@ pub(super) fn place_via_temp(
 ///
 /// Only a stat, by path, outside `Dir`, which may follow links on the
 /// way: it learns whether a directory is there, and nothing is opened or
-/// written. A target this system would read as a network or device path
-/// ([`link_target_refused`]) is never looked at: a file link, settled.
-/// A relative target's `..` takes the name before it away, as Windows
-/// reads a link; one rooted without a drive (`\x`) is read on the volume
-/// of the session root, where the link is.
+/// written. Some targets are never looked at, and count as naming
+/// nothing (a file link, whose kind no later look changes): one this
+/// system would read as a network or device path
+/// ([`link_target_refused`]), one that is no name here, and one relative
+/// to a drive (`C:x`), which Windows would read from that drive's current
+/// directory, the process's, not anything of the link's. A relative
+/// target's `..` takes the name before it away, as Windows reads a link;
+/// one rooted without a drive (`\x`) is read on the volume of the session
+/// root, where the link is.
 ///
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     use std::path::Component;
+    let not_looked_at = (LinkKind::File, false);
     if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
-        return (LinkKind::File, true);
+        return not_looked_at;
     }
     let Ok(target) = crate::platform::bytes_to_os(target) else {
-        return (LinkKind::File, true);
+        return not_looked_at;
     };
     let target = Path::new(&target);
     let mut named = at.root.join(at.rel.parent().to_os());
     match target.components().next() {
+        // Relative to a drive's current directory (`C:x`): not looked at.
+        Some(Component::Prefix(_)) if !target.has_root() => return not_looked_at,
         // Absolute: from where it says.
         Some(Component::Prefix(_)) => named = target.to_path_buf(),
         Some(Component::RootDir) => {
@@ -1528,11 +1535,12 @@ mod tests {
         let abs = crate::platform::os_to_bytes(t.path().join("sub").as_os_str());
         assert_eq!(link_kind(&at, &abs), (LinkKind::Dir, true));
         if crate::platform::Platform::CURRENT == crate::platform::Platform::Windows {
-            // Refused, so not looked at: settled as a file link.
+            // Refused, and relative to a drive: not looked at.
             assert_eq!(
                 link_kind(&at, b"\\\\server\\share\\x"),
-                (LinkKind::File, true)
+                (LinkKind::File, false)
             );
+            assert_eq!(link_kind(&at, b"C:sub"), (LinkKind::File, false));
             // `\Users\...\sub`, on the drive the root is on.
             let full = t.path().join("sub");
             let rooted: std::path::PathBuf = full

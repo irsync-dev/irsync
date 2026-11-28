@@ -377,7 +377,10 @@ async fn a_file_link_to_a_directory_is_made_a_directory_link_on_the_next_run() {
     let h = Harness::new().await;
     std::fs::create_dir(h.export.path().join("d")).unwrap();
     irsync::platform::testutil::symlink(Path::new("d"), &h.export.path().join("a")).unwrap();
-    // No times: a link remade by hand differs in nothing else.
+    // No times: a link remade by hand differs in nothing else. On a Unix
+    // host acting as Windows, `Dir::link_kind` always says File (Unix links
+    // have no kind), so this directory link is made again on every run
+    // there; harmless, as `link_kinds()` is true for real only on Windows.
     let o = opts("-rl");
     let log = EventLog::default();
     let first = within60(h.run_side(

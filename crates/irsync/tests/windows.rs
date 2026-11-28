@@ -788,3 +788,40 @@ async fn a_file_symlink_and_a_directory_symlink_arrive_as_such() {
     assert_eq!(fs::read(dst.join("dl").join("in")).unwrap(), b"in");
     assert_eq!(fs::read(dst.join("fl")).unwrap(), b"f");
 }
+
+/// A directory link to a network path, the same at the destination as in
+/// the source: the target is one irsync never looks at, so the link is up
+/// to date and left alone, with no error, on every run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_up_to_date_link_to_a_network_path_is_left_alone() {
+    use irsync::platform::{Dir, LinkKind};
+    if !common::symlinks_available() {
+        return;
+    }
+    let h = Harness::new().await;
+    let target = br"\\server\share\x";
+    for root in [h.local.path(), h.export.path()] {
+        Dir::open_root(root)
+            .unwrap()
+            .symlink(b"a", target, LinkKind::Dir)
+            .unwrap();
+    }
+    // No times: the two links differ in nothing else.
+    for run in 0..2 {
+        let out = within60(h.run(&opts_without_a("-rl"), Flow::Push))
+            .await
+            .expect("session");
+        assert!(out.errors.is_empty(), "run {run}: {:?}", out.errors);
+    }
+    let dst = Dir::open_root(h.export.path()).unwrap();
+    assert_eq!(dst.read_link(b"a").unwrap(), target);
+    assert_eq!(
+        common::symlink_is_dir(&h.export.path().join("a")),
+        Some(true)
+    );
+}
+
+/// `irsync` with `flags` alone (no `-a`).
+fn opts_without_a(flags: &str) -> SyncOptions {
+    SyncOptions::from_args(&Args::try_parse_from(["irsync", flags, "src/", "host:m/"]).unwrap())
+}
