@@ -38,7 +38,14 @@ fn settings_defaults_when_empty() {
     } else {
         Path::new(".config/irsync").to_path_buf()
     };
-    assert!(s.identity.ends_with(dir.join("id_ed25519")));
+    // The client key beside it on Unix; in `%USERPROFILE%\.irsync` on
+    // Windows, which does not keep it with the config.
+    let client = if cfg!(windows) {
+        Path::new(".irsync").to_path_buf()
+    } else {
+        dir.clone()
+    };
+    assert!(s.identity.ends_with(client.join("id_ed25519")));
     assert!(s.daemon.identity.ends_with(dir.join("daemon_ed25519")));
     assert_eq!(s.daemon.idle_timeout, Duration::from_secs(30 * 60));
     assert_eq!(

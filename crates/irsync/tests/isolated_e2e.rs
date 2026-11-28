@@ -131,9 +131,9 @@ struct Daemon {
 }
 
 fn start_daemon(tmp: &Path) -> Daemon {
-    // The client generates its own identity under HOME on first use;
+    // The client generates its own identity in its home on first use;
     // `irsync id show` creates it early and prints its EndpointId (the last line).
-    let key = tmp.join("home/.config/irsync/id_ed25519");
+    let key = bin::client_key(tmp.join("home"));
     let config_path = tmp.join("irsync.toml");
     let o = run_client(
         &["id", "show", "--config", config_path.to_str().unwrap()],

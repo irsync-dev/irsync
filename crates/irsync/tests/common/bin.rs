@@ -56,6 +56,13 @@ pub fn locations(home: impl AsRef<Path>) -> irsync::platform::Locations {
     irsync::platform::default_locations(&env).expect("a home gives every location")
 }
 
+/// The client key a command from [`irsync_command`] with `home` loads or
+/// generates when the config names none: `~/.config/irsync/id_ed25519` on
+/// Unix, `%USERPROFILE%\.irsync\id_ed25519` on Windows.
+pub fn client_key(home: impl AsRef<Path>) -> PathBuf {
+    locations(home).identity
+}
+
 /// The state directory of a command from [`irsync_command`].
 pub trait StateHome {
     /// Keeps irsync's state in `dir/irsync`: `XDG_STATE_HOME` (Unix) and
@@ -117,4 +124,44 @@ pub fn stop_child(child: &mut Child) {
     }
     #[cfg(windows)]
     child.kill().unwrap();
+}
+
+/// Makes `cmd` start its program in a process group of its own, so a
+/// console event sent to that group ([`send_ctrl_break`]) reaches it and
+/// not the test. Windows turns Ctrl-C off in such a group; Ctrl-Break
+/// still arrives.
+#[cfg(windows)]
+pub fn new_process_group(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    /// `CREATE_NEW_PROCESS_GROUP` from the Windows API.
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP)
+}
+
+/// Sends Ctrl-Break to the process group `pid` leads (started with
+/// [`new_process_group`]), as pressing Ctrl-Break in its console does.
+/// The call (`GenerateConsoleCtrlEvent`) is made by a PowerShell child that
+/// shares this process's console, so the tests need no unsafe code of
+/// their own. `Err` when there is no console to send it through.
+#[cfg(windows)]
+pub fn send_ctrl_break(pid: u32) -> std::io::Result<()> {
+    let script = format!(
+        "$k = Add-Type -PassThru -Name K -Namespace IrsyncTest -MemberDefinition \
+         '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool \
+         GenerateConsoleCtrlEvent(uint e, uint g);'; \
+         if (-not $k::GenerateConsoleCtrlEvent(1, {pid})) {{ \
+         [Console]::Error.WriteLine([ComponentModel.Win32Exception]::new().Message); exit 1 }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "sending Ctrl-Break to {pid}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
 }

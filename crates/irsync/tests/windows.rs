@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, Flow, Harness, StateHome};
 use irsync::cli::Args;
 use irsync::options::SyncOptions;
 use irsync_proto::v1::FileEntry;
@@ -824,4 +824,273 @@ async fn an_up_to_date_link_to_a_network_path_is_left_alone() {
 /// `irsync` with `flags` alone (no `-a`).
 fn opts_without_a(flags: &str) -> SyncOptions {
     SyncOptions::from_args(&Args::try_parse_from(["irsync", flags, "src/", "host:m/"]).unwrap())
+}
+
+// ---------------------------------------------------------------------------
+// The process: where its files go, what it refuses, how it stops.
+
+/// `irsync ARGS` with `home`'s locations; stdout, failing the test with
+/// stderr when the command fails.
+fn bin_ok(home: &Path, args: &[&str]) -> String {
+    let o = common::irsync_bin(home, args);
+    assert!(
+        o.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout).unwrap()
+}
+
+/// Every file below `dir` with its contents.
+fn files_below(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(files_below(&p));
+        } else {
+            out.push((p.clone(), fs::read(&p).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The client key is generated in `%USERPROFILE%\.irsync`, the default
+/// `identity` says so, and an ssh key in `%USERPROFILE%\.ssh` is neither
+/// used nor changed. Nothing is written beside the config.
+#[test]
+fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let ssh = home.join(".ssh");
+    fs::create_dir_all(&ssh).unwrap();
+    let ssh_key = irsync::identity::generate_openssh(&ssh.join("id_ed25519"), "me@pc").unwrap();
+    let before = files_below(&ssh);
+    let o = common::irsync_bin(&home, &["id", "show"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    let key = std::path::absolute(home.join(".irsync").join("id_ed25519")).unwrap();
+    assert!(
+        err.contains(&format!("generated identity {}", key.display())),
+        "{err}"
+    );
+    assert!(key.is_file() && key.with_extension("pub").is_file());
+    let shown = String::from_utf8(o.stdout).unwrap();
+    let id = irsync::identity::parse_endpoint_id(shown.lines().last().unwrap()).unwrap();
+    assert_ne!(id, ssh_key.public(), "the ssh key was used");
+    assert_eq!(
+        id,
+        irsync::identity::load_secret_key(&key, None)
+            .unwrap()
+            .public()
+    );
+    // The same key the next time; `.ssh` exactly as it was; no key beside
+    // the config.
+    assert_eq!(bin_ok(&home, &["id", "show"]), shown);
+    assert_eq!(files_below(&ssh), before);
+    assert!(!home
+        .join(".config")
+        .join("irsync")
+        .join("id_ed25519")
+        .exists());
+    assert_eq!(
+        bin_ok(&home, &["config", "get", "defaults.identity"]).trim(),
+        r"~\.irsync\id_ed25519"
+    );
+    assert_eq!(common::bin::locations(&home).identity, key);
+}
+
+/// `irsync pair` and `irsync ssh-setup` stop at once with a usage error
+/// (exit 2) that says so, before they read or write anything.
+#[test]
+fn ssh_commands_are_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let client = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
+    for (args, what) in [
+        (vec!["pair", "box"], "ssh onboarding"),
+        (vec!["pair", "me@box.example"], "ssh onboarding"),
+        (
+            vec!["ssh-setup", "--client", &client, "--client-name-hex", "6c"],
+            "ssh setup",
+        ),
+    ] {
+        let o = common::irsync_bin(&home, &args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            format!("irsync: {what} is not available on Windows yet\n"),
+            "{args:?}"
+        );
+        assert!(o.stdout.is_empty(), "{args:?}");
+        assert!(!home.exists(), "{args:?} wrote below the home");
+    }
+}
+
+/// Waits up to 10 s for `child` to end.
+fn wait_up_to_10s(child: &mut std::process::Child) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            return s;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon did not stop within 10 s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Ctrl-Break, sent to the daemon's console as pressing it does, stops the
+/// daemon through its clean shutdown: exit 0 and the lock released, as
+/// SIGTERM does on Unix (`daemon_lock.rs`).
+#[test]
+fn ctrl_break_stops_a_daemon_cleanly() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("xdg").join("irsync");
+    let mut d = common::spawn_daemon_binary_with(home.path(), |cmd| {
+        common::bin::new_process_group(cmd);
+    });
+    assert!(irsync::daemon_lock::probe(&state).is_some());
+    common::bin::send_ctrl_break(d.pid()).unwrap();
+    let status = wait_up_to_10s(&mut d.guard.0);
+    // Exit 0, not the code of a process the console event ended.
+    assert!(status.success(), "daemon exit status: {status:?}");
+    assert!(irsync::daemon_lock::probe(&state).is_none());
+}
+
+/// A pull killed in the middle of a file leaves its part file, which no
+/// handle holds; the next run completes the file and leaves no part file.
+#[test]
+fn an_interrupted_sync_leaves_a_part_file_the_next_run_deals_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, client) = (dir.path().join("server"), dir.path().join("client"));
+    let (export, dest) = (dir.path().join("export"), dir.path().join("dest"));
+    for d in [&server, &client, &export, &dest] {
+        fs::create_dir_all(d).unwrap();
+    }
+    // 4 MiB in which no chunk repeats, sent at 1 MiB/s: about 4 s to kill
+    // the pull in.
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let data: Vec<u8> = (0..4 << 20)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    fs::write(export.join("big.bin"), &data).unwrap();
+    let daemon = common::spawn_daemon_binary(&server);
+    let client_id = bin_ok(&client, &["id", "show"])
+        .lines()
+        .last()
+        .unwrap()
+        .to_string();
+    bin_ok(
+        &server,
+        &["export", "add", &format!("m:{}", export.display())],
+    );
+    bin_ok(&server, &["grant", "add", "m", &client_id]);
+    let address = format!("127.0.0.1:{}", daemon.listen.port());
+    let remote = format!("{}:m/", daemon.id);
+    let to = format!("{}/", dest.display());
+    let part = dest.join(".irsync.big.bin.part");
+    let mut child = common::irsync_command(&client)
+        .args(["--address", &address, "-a", "--bwlimit", "1M", &remote, &to])
+        .state_home(client.join("xdg"))
+        .env("IRSYNC_RSH", "false")
+        .env_remove("IRSYNC_PASSPHRASE")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !part.metadata().is_ok_and(|m| m.len() > 0) {
+        if let Some(s) = child.try_wait().unwrap() {
+            panic!("the pull ended ({s:?}) before its part file had data");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no part file within 30 s"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!dest.join("big.bin").exists(), "the file arrived whole");
+    // Nothing holds it: it opens with no sharing at all.
+    drop(common::open_sharing(&part, 0));
+    let o = common::irsync_bin(&client, &["--address", &address, "-a", &remote, &to]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(fs::read(dest.join("big.bin")).unwrap(), data);
+    assert_eq!(names(&dest), ["big.bin"]);
+    drop(daemon);
+}
+
+/// A second daemon on the same state is refused while the first runs, and
+/// starts once the first is gone, even when that one ended with no chance
+/// to clean up (as when its console is closed).
+#[test]
+fn a_second_daemon_on_the_same_state_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("xdg").join("irsync");
+    let mut first = common::spawn_daemon_binary(home.path());
+    let o = common::irsync_bin(home.path(), &["daemon", "--listen", "127.0.0.1:0"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains(&format!("pid {}", first.pid())),
+        "stderr: {err}"
+    );
+    // Ended at once (`TerminateProcess`): the system lets go of the lock.
+    first.guard.0.kill().unwrap();
+    first.guard.0.wait().unwrap();
+    assert!(irsync::daemon_lock::probe(&state).is_none());
+    let second = common::spawn_daemon_binary(home.path());
+    assert_eq!(
+        irsync::daemon_lock::probe(&state).map(|i| i.pid),
+        Some(second.pid())
+    );
+}
+
+/// Windows has no SIGHUP: a change to the `[daemon]` settings waits for a
+/// restart. Here `debug_addr`, added while the daemon runs, opens no port
+/// until the daemon starts again. No help text tells the user to send a
+/// signal to reload.
+#[test]
+fn the_daemon_does_not_reload() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home
+        .path()
+        .join(".config")
+        .join("irsync")
+        .join("irsync.toml");
+    // The config ends in the `[daemon]` table.
+    let add_debug_port = || {
+        let mut text = fs::read_to_string(&config).unwrap();
+        text.push_str("debug_addr = \"127.0.0.1:0\"\n");
+        irsync::fs::private::write(&config, text).unwrap();
+    };
+    let d = common::spawn_daemon_binary(home.path());
+    add_debug_port();
+    assert_eq!(d.next_line(Duration::from_secs(3)), None);
+    let log = fs::read_to_string(&d.log).unwrap();
+    assert!(!log.contains("reload"), "{log}");
+    d.stop();
+    // Started again (the start writes the config anew), it reads the change.
+    let d = common::spawn_daemon_binary_with(home.path(), |_| add_debug_port());
+    let line = d
+        .next_line(Duration::from_secs(15))
+        .expect("a debug port line");
+    assert!(line.starts_with("debug port: 127.0.0.1:"), "{line}");
+    drop(d);
+    for args in [&["--help"][..], &["daemon", "--help"]] {
+        let help = bin_ok(home.path(), args);
+        assert!(!help.contains("SIGHUP"), "{args:?}: {help}");
+        assert!(!help.contains("reload"), "{args:?}: {help}");
+    }
 }

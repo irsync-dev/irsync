@@ -13,6 +13,20 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// The help of `--debug-addr`: the port stays open until what ends the wait
+/// (`platform::wait_for_exit_signal`), SIGINT or SIGHUP on Unix, Ctrl-C or
+/// Ctrl-Break on Windows.
+const DEBUG_ADDR_HELP: &str = match crate::platform::Platform::CURRENT {
+    crate::platform::Platform::Unix => {
+        "Serve metrics and span timings over HTTP at `IP:PORT` (a bare port means \
+         127.0.0.1); the port stays open after the sync until SIGINT or SIGHUP"
+    }
+    crate::platform::Platform::Windows => {
+        "Serve metrics and span timings over HTTP at `IP:PORT` (a bare port means \
+         127.0.0.1); the port stays open after the sync until Ctrl-C or Ctrl-Break"
+    }
+};
+
 /// Exactly one side must be remote; several sources only for local -> remote.
 pub fn validate(src: &[Location], dest: &Location) -> Result<Direction, UsageError> {
     if src.is_empty() {
@@ -1225,10 +1239,8 @@ pub struct SyncArgs {
     /// transfer with --append's skip rule).
     #[arg(long)]
     pub append_verify: bool,
-    /// Serve metrics and span timings over HTTP at `IP:PORT` (a bare port
-    /// means 127.0.0.1); the port stays open after the sync until SIGINT
-    /// or SIGHUP.
-    #[arg(long, value_name = "ADDR", value_parser = parse_debug_addr)]
+    // The help is `DEBUG_ADDR_HELP`: what ends the wait differs by platform.
+    #[arg(long, value_name = "ADDR", value_parser = parse_debug_addr, help = DEBUG_ADDR_HELP)]
     pub debug_addr: Option<SocketAddr>,
     /// Close the debug port when the sync ends instead of waiting.
     #[arg(long, requires = "debug_addr")]
