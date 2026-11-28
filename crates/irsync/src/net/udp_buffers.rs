@@ -86,7 +86,11 @@ fn probe_override() -> Option<BufferProbe> {
             (r.trim().parse().ok()?, w.trim().parse().ok()?)
         }
     };
-    Some(BufferProbe { recv, send, os: ProbeOs::Linux })
+    Some(BufferProbe {
+        recv,
+        send,
+        os: ProbeOs::Linux,
+    })
 }
 
 fn open_socket() -> io::Result<socket2::Socket> {
@@ -114,6 +118,71 @@ fn probe_with(open: impl FnOnce() -> io::Result<socket2::Socket>) -> Option<Buff
     Some(BufferProbe { recv, send, os })
 }
 
+/// Which machine a probe was taken on, as the warning names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Machine<'a> {
+    /// The client printing the warning.
+    ThisClient,
+    /// The daemon a client synced with, by the name typed.
+    Server(&'a str),
+    /// The daemon logging its own probe.
+    ThisDaemon,
+}
+
+/// The limit to suggest: 16 MiB leaves room for the kernel's bookkeeping
+/// above [`REQUESTED`].
+const FIX: u64 = 16 << 20;
+
+/// The warning for a capped probe, one line each, without the
+/// `irsync: warning: ` prefix; empty when the kernel granted enough.
+pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
+    if !p.capped() {
+        return Vec::new();
+    }
+    let on = match m {
+        Machine::Server(name) => name.to_string(),
+        Machine::ThisClient | Machine::ThisDaemon => "this machine".to_string(),
+    };
+    let mut lines = vec![
+        format!(
+            "the kernel on {on} limits UDP buffers to {}; irsync asks for {}.",
+            size(p.recv.min(p.send)),
+            size(REQUESTED)
+        ),
+        format!(
+            "On a link with a long round trip, such as across an ocean, that loses \
+             packets and slows the sync down. To fix it on {on}:"
+        ),
+        match p.os {
+            ProbeOs::Linux => {
+                format!("  sudo sysctl -w net.core.rmem_max={FIX} net.core.wmem_max={FIX}")
+            }
+            _ => format!("  sudo sysctl -w kern.ipc.maxsockbuf={FIX}"),
+        },
+    ];
+    match m {
+        Machine::Server(name) if p.os == ProbeOs::Linux => lines.push(format!(
+            "  then restart the daemon (irsync pair {name}, or systemctl --user restart irsync)"
+        )),
+        Machine::Server(name) => {
+            lines.push(format!("  then restart the daemon (irsync pair {name})"))
+        }
+        Machine::ThisDaemon => lines.push("  then restart this daemon".to_string()),
+        Machine::ThisClient => {}
+    }
+    lines.push("see \"Tune the kernel for long-distance links\" in the manual".to_string());
+    lines
+}
+
+/// `n` bytes in KiB below 1 MiB and in MiB from there, rounded down.
+fn size(n: u64) -> String {
+    if n < 1 << 20 {
+        format!("{} KiB", n >> 10)
+    } else {
+        format!("{} MiB", n >> 20)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,11 +202,23 @@ mod tests {
 
     #[test]
     fn capped_below_requested() {
-        let p = BufferProbe { recv: 212_992, send: REQUESTED, os: ProbeOs::Linux };
+        let p = BufferProbe {
+            recv: 212_992,
+            send: REQUESTED,
+            os: ProbeOs::Linux,
+        };
         assert!(p.capped());
-        let p = BufferProbe { recv: REQUESTED, send: 212_992, os: ProbeOs::Linux };
+        let p = BufferProbe {
+            recv: REQUESTED,
+            send: 212_992,
+            os: ProbeOs::Linux,
+        };
         assert!(p.capped());
-        let p = BufferProbe { recv: REQUESTED, send: REQUESTED, os: ProbeOs::Linux };
+        let p = BufferProbe {
+            recv: REQUESTED,
+            send: REQUESTED,
+            os: ProbeOs::Linux,
+        };
         assert!(!p.capped());
     }
 
@@ -151,5 +232,85 @@ mod tests {
     fn real_probe_reads_something() {
         let p = probe_with(open_socket).expect("a UDP socket opens");
         assert!(p.recv > 0 && p.send > 0, "{p:?}");
+    }
+
+    fn capped_on(os: ProbeOs) -> BufferProbe {
+        BufferProbe {
+            recv: 212_992,
+            send: 212_992,
+            os,
+        }
+    }
+
+    #[test]
+    fn server_on_linux() {
+        assert_eq!(
+            warning_lines(&capped_on(ProbeOs::Linux), Machine::Server("aragorn")),
+            [
+                "the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.",
+                "On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on aragorn:",
+                "  sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216",
+                "  then restart the daemon (irsync pair aragorn, or systemctl --user restart irsync)",
+                "see \"Tune the kernel for long-distance links\" in the manual",
+            ]
+        );
+    }
+
+    #[test]
+    fn this_client_on_linux() {
+        assert_eq!(
+            warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisClient),
+            [
+                "the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB.",
+                "On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on this machine:",
+                "  sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216",
+                "see \"Tune the kernel for long-distance links\" in the manual",
+            ]
+        );
+    }
+
+    #[test]
+    fn this_daemon_on_linux() {
+        let lines = warning_lines(&capped_on(ProbeOs::Linux), Machine::ThisDaemon);
+        assert_eq!(
+            lines[0],
+            "the kernel on this machine limits UDP buffers to 208 KiB; irsync asks for 7 MiB."
+        );
+        assert_eq!(lines[3], "  then restart this daemon");
+        assert_eq!(lines.len(), 5);
+    }
+
+    #[test]
+    fn server_on_macos_and_freebsd() {
+        for os in [ProbeOs::MacOs, ProbeOs::FreeBsd] {
+            let lines = warning_lines(&capped_on(os), Machine::Server("aragorn"));
+            assert_eq!(lines[2], "  sudo sysctl -w kern.ipc.maxsockbuf=16777216");
+            assert_eq!(lines[3], "  then restart the daemon (irsync pair aragorn)");
+        }
+    }
+
+    #[test]
+    fn size_is_the_smaller_and_rounds_down() {
+        let p = BufferProbe {
+            recv: 3 << 20 | 5,
+            send: REQUESTED,
+            os: ProbeOs::Linux,
+        };
+        let lines = warning_lines(&p, Machine::ThisClient);
+        assert!(
+            lines[0].contains("limits UDP buffers to 3 MiB;"),
+            "{}",
+            lines[0]
+        );
+    }
+
+    #[test]
+    fn no_lines_when_not_capped() {
+        let p = BufferProbe {
+            recv: REQUESTED,
+            send: REQUESTED,
+            os: ProbeOs::Linux,
+        };
+        assert!(warning_lines(&p, Machine::Server("aragorn")).is_empty());
     }
 }
