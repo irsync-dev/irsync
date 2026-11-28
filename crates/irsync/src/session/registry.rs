@@ -111,6 +111,9 @@ pub struct DaemonSessions {
     /// in an export's index; zero is no limit.
     /// Shared, so a reload reaches the sessions already running.
     pub max_dormant_sessions: Arc<std::sync::atomic::AtomicU32>,
+    /// What the kernel granted this daemon's UDP sockets, probed when they
+    /// were bound; every `HelloAck` carries it.
+    pub socket_buffers: Option<crate::net::udp_buffers::BufferProbe>,
     #[cfg(feature = "test-hooks")]
     pub fault: Option<Arc<FaultInjector>>,
     /// `NeedChunks` re-requests sent by daemon receivers (test hook).

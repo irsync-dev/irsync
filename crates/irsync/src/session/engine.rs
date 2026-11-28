@@ -1350,7 +1350,7 @@ async fn accept_session(
                     .map(|s| s.wire.as_bytes().to_vec())
                     .unwrap_or_default(),
                 platform: family::wire(families.local) as i32,
-                socket_buffers: None,
+                socket_buffers: shared.socket_buffers.as_ref().map(|p| p.to_wire()),
             })),
         },
         tap,
