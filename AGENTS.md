@@ -155,17 +155,18 @@ the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
 `release-build` (after a change to the release build or packaging; Linux
 only).
 
-On Windows, CI builds and tests only `filegen`, `fileset` and `irsync-glob`.
-`irsync` and `irsync-proto` build there too, tests included (the Unix-only
-tests are behind `#[cfg(unix)]`), but nothing runs those tests on Windows
-yet. The everyday run is:
+On Windows, CI builds and tests the workspace without `stress` and
+`netstress`, the harnesses that need Unix. The Unix-only tests are behind
+`#[cfg(unix)]`. The everyday run is:
 
 ```sh
-cargo test -q -p filegen -p fileset -p irsync-glob --no-fail-fast
+cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
 ```
 
-and the full run is `tools/ci.sh check` in Git Bash, which covers those three
-crates and ends with a smoke run of `filegen` and `fileset` together. It needs
+and the full run is `tools/ci.sh check` in Git Bash, which covers the same
+crates and ends with a smoke run: `filegen` makes a tree, `fileset` records
+it, and `irsync` pulls it from a daemon on loopback into a copy that
+`fileset` checks against the tree's manifest. It needs
 cargo-nextest, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;

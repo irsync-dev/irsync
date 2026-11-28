@@ -159,7 +159,7 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(set(res["needs"]), set(j) - {"ci-result"} - NON_BLOCKING)
 
     def test_windows_job_reports_but_does_not_block(self):
-        # filegen, fileset and irsync-glob on Windows, x86_64 and ARM64. It
+        # The workspace on Windows, x86_64 and ARM64. It
         # shows on every pull request that changes code, but a failure does
         # not stop a merge: "CI result" does not need it.
         j = jobs(self.ci)

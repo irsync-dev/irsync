@@ -9,13 +9,13 @@
 #   check          formatting, the dev-setup and man page tests, clippy
 #                  with and without OpenTelemetry, every test including
 #                  the slow ones, and the doc tests. On Windows (Git Bash)
-#                  it covers filegen, fileset and irsync-glob only, the
-#                  crates whose tests run there: formatting, one clippy run, their
-#                  tests and doc tests, then a smoke run of filegen and
-#                  fileset together. It needs only cargo-nextest; the Python
-#                  tests and the fuzz target formatting are
-#                  left out; the fuzz lock check runs. With no job, only
-#                  check runs on Windows.
+#                  it covers the workspace without the stress and netstress
+#                  harnesses, which need Unix: formatting, one clippy run,
+#                  the tests and doc tests, then a smoke run of filegen,
+#                  fileset and irsync together. It needs only
+#                  cargo-nextest; the Python tests and the fuzz target
+#                  formatting are left out; the fuzz lock check runs. With
+#                  no job, only check runs on Windows.
 #   deny           the dependency check (cargo deny, see deny.toml), for
 #                  the platforms irsync is built for
 #   deny-license-check
@@ -63,9 +63,9 @@ os=$(uname -s)
 case $os in
     MINGW* | MSYS* | CYGWIN*) os=Windows ;;
 esac
-# The crates check builds and tests on Windows. irsync and irsync-proto
-# build there too, but their tests do not run there yet.
-windows_packages=(filegen fileset irsync-glob)
+# What check builds and tests on Windows: the workspace without the stress
+# harnesses, which drive the fault layer and other Unix-only tools.
+windows_scope=(--workspace --exclude stress --exclude netstress)
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
@@ -82,7 +82,7 @@ if [ -z "$jobs" ]; then
     jobs=$all_jobs
     if [ "$os" = Windows ]; then
         jobs="check"
-        echo "ci.sh: on Windows only check runs, for filegen, fileset and irsync-glob"
+        echo "ci.sh: on Windows only check runs"
     elif [ "$os" = FreeBSD ]; then
         jobs="workflows shell-scripts deny deny-license-check check freebsd-build"
         echo "ci.sh: leaving out fuzz-build and release-build, which run on Linux only"
@@ -184,13 +184,30 @@ needs_freebsd_build() {
 }
 
 smoke_dir=
+smoke_daemon=
 
-# Removes the smoke run's directory. On Windows filegen makes names that Git
+# Stops the smoke run's daemon. Git Bash's kill reaches only its own
+# processes, not cargo or the irsync it started, so on Windows taskkill
+# ends cargo's whole tree, through the Windows id Git Bash keeps in /proc.
+# shellcheck disable=SC2317 # only a trap calls it; some versions call that unreachable
+stop_smoke_daemon() {
+    [ -n "$smoke_daemon" ] || return 0
+    if [ -r "/proc/$smoke_daemon/winpid" ]; then
+        taskkill //T //F //PID "$(< "/proc/$smoke_daemon/winpid")" >/dev/null 2>&1 || true
+    fi
+    kill "$smoke_daemon" 2>/dev/null || true
+    wait "$smoke_daemon" 2>/dev/null || true
+    smoke_daemon=
+}
+
+# Removes the smoke run's directory, after its daemon is stopped. On Windows
+# filegen makes names that Git
 # Bash's rm cannot open (unpaired surrogates, NUL), so PowerShell removes what
 # rm leaves, using the extended-length form of the path. A failure here
 # must not fail a check that has passed.
 # shellcheck disable=SC2317 # only a trap calls it; some versions call that unreachable
 remove_smoke_dir() {
+    stop_smoke_daemon
     [ -n "$smoke_dir" ] || return 0
     if ! rm -rf "$smoke_dir" 2>/dev/null && [ "$os" = Windows ]; then
         # shellcheck disable=SC2016 # $env: is PowerShell's, not the shell's
@@ -219,11 +236,78 @@ smoke_tools() {
     # update exits 0 unless --fail-on-warnings is given, so 0 is required.
     run cargo run --locked -q -p fileset -- update --quiet "$smoke_dir/tree"
     run cargo run --locked -q -p fileset -- check --quiet "$smoke_dir/tree"
+    smoke_irsync
+}
+
+# irsync_cmd HOME ARGS...: sets irsync_args to the command that runs the
+# built irsync with its config, state and client key under HOME, so the
+# smoke run never reads or writes the real profile. APPDATA and
+# LOCALAPPDATA, not USERPROFILE, which cargo needs.
+irsync_args=()
+irsync_cmd() {
+    local home=$1
+    shift
+    irsync_args=(env APPDATA="$home/config" LOCALAPPDATA="$home/state"
+        cargo run --locked -q -p irsync -- --identity "$home/id_ed25519" "$@")
+}
+# irsync_in HOME ARGS...: runs that command.
+irsync_in() {
+    irsync_cmd "$@"
+    "${irsync_args[@]}"
+}
+
+# A path for inside an argument, as Windows programs take it (C:/...): Git
+# Bash turns a whole argument that starts with / into one, not m:/tmp/x.
+native_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# The smoke run's third part: an irsync daemon on loopback exports
+# filegen's tree, a client pulls it into a copy, and fileset checks the
+# copy against the tree's manifest. irsync has no local copy, so it takes a
+# daemon; its config turns off everything that would reach the network.
+smoke_irsync() {
+    local server=$smoke_dir/server client=$smoke_dir/client copy=$smoke_dir/copy
+    local client_id daemon_id addr alive i=0
+    mkdir -p "$server/config/irsync" "$client"
+    printf '[daemon]\nrelay = "disabled"\nportmap = false\ndht = false\ndns = false\nmdns = false\n' \
+        >"$server/config/irsync/irsync.toml"
+    client_id=$(run irsync_in "$client" id show | sed -n '$p')
+    run irsync_in "$server" export add "m:$(native_path "$smoke_dir/tree")"
+    run irsync_in "$server" grant add m "$client_id"
+    printf '\n== irsync daemon in %s\n' "$server"
+    # exec, so the background job is cargo itself: on Windows its id in
+    # /proc then leads stop_smoke_daemon to cargo and the daemon below it.
+    irsync_cmd "$server" daemon --listen 127.0.0.1:0
+    (exec "${irsync_args[@]}") >"$server/daemon.out" 2>"$server/daemon.err" &
+    smoke_daemon=$!
+    # Its id and address, from the lines it prints at start.
+    while :; do
+        alive=1
+        kill -0 "$smoke_daemon" 2>/dev/null || alive=0
+        addr=$(sed -n 's/^listening on: //p' "$server/daemon.out")
+        [ -z "$addr" ] || break
+        if [ "$alive" = 0 ] || [ "$i" -ge 600 ]; then
+            echo "ci.sh: the smoke run's irsync daemon did not start:" >&2
+            sed -n p "$server/daemon.out" "$server/daemon.err" >&2
+            return 1
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+    daemon_id=$(sed -n 's/^endpoint id: //p' "$server/daemon.out")
+    run irsync_in "$client" -q --address "$addr" -a "$daemon_id:m/" "$copy/"
+    run cargo run --locked -q -p fileset -- check --quiet --manifest "$smoke_dir/tree/.fileset.sqlite" "$copy"
+    stop_smoke_daemon
 }
 
 job_check() {
     # ${target_args[@]+...} below: bash 3.2 on macOS calls an empty array unset.
-    local target_args=() profile=ci scope=(--workspace) p
+    local target_args=() profile=ci scope=(--workspace)
     if [ -n "${CARGO_BUILD_TARGET:-}" ]; then
         target_args=(--target "$CARGO_BUILD_TARGET")
     fi
@@ -233,17 +317,12 @@ job_check() {
     if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$os" = Darwin ]; then
         profile=ci-macos
     fi
-    # Only windows_packages, by name instead of --workspace.
     if [ "$os" = Windows ]; then
-        scope=()
-        for p in "${windows_packages[@]}"; do
-            scope+=(-p "$p")
-        done
-    else
-        # Re-runs the build script, which bakes in the git commit; a test
-        # compares the two. A fresh checkout does not need it, a used one does.
-        touch crates/irsync/build.rs
+        scope=("${windows_scope[@]}")
     fi
+    # Re-runs the build script, which bakes in the git commit; a test
+    # compares the two. A fresh checkout does not need it, a used one does.
+    touch crates/irsync/build.rs
 
     run cargo fmt --all --check
     if [ "$os" != Windows ]; then
@@ -260,8 +339,10 @@ job_check() {
         MAN_TESTS_REQUIRED=1 run python3 -m unittest discover -s tools/tests
     fi
     run cargo clippy --locked "${scope[@]}" --all-targets --all-features ${target_args[@]+"${target_args[@]}"} -- -D warnings
+    # Keeps the build without the otel feature compiling. Not on Windows,
+    # whose runners are slow: what the feature turns off is the same code on
+    # every system, and the other runs check it.
     if [ "$os" != Windows ]; then
-        # Keeps the build without the otel feature compiling.
         run cargo clippy --locked "${scope[@]}" --all-targets --no-default-features ${target_args[@]+"${target_args[@]}"} -- -D warnings
     fi
     # nextest runs each test in its own process, tests from all files side

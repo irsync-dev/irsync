@@ -67,16 +67,14 @@ package manager (`apt`, `brew`, `pkg`). It does not run on Windows; see
 
 ## Windows
 
-`filegen`, `fileset` and `irsync-glob` build and test on Windows, on x86_64
-and ARM64. `irsync` and `irsync-proto` build there too, tests included (the
-Unix-only tests are behind `#[cfg(unix)]`), but nothing runs their tests on
-Windows yet, and irsync does not support Windows yet
-([Known limitations](../reference/limitations.md)). The other crates are not
-built there, so `cargo build --workspace` is not the way. Name the three
-crates:
+The workspace builds and tests on Windows, on x86_64 and ARM64, without
+`stress` and `netstress`, the harnesses that need Unix. The Unix-only tests
+are behind `#[cfg(unix)]`. What irsync does not do on Windows yet is in
+[Known limitations](../reference/limitations.md). Leave the two harnesses
+out:
 
 ```sh
-cargo test -q -p filegen -p fileset -p irsync-glob --no-fail-fast
+cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
 ```
 
 What you need:
@@ -115,16 +113,18 @@ tools/ci.sh check
 ```
 
 On Windows it runs `cargo fmt --all --check`, the fuzz lock check, one clippy
-run, nextest and the doc tests for the three crates, and then a smoke run:
-`filegen` fills and changes a tree, and `fileset` records it and checks it. A
-bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that on Windows only `check`
-runs, for those three crates.
+run, nextest and the doc tests for those crates, and then a smoke run:
+`filegen` fills and changes a tree, and `fileset` records it and checks it.
+Then an `irsync` daemon on loopback exports the tree, `irsync` pulls it into
+a copy, and `fileset` checks the copy against the tree's manifest. The
+daemon and the client keep their config, state and keys in the smoke run's
+temporary directory. A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
+on Windows only `check` runs.
 
 ## Continuous integration
 
 The workflow in [`ci.yml`](../../../.github/workflows/ci.yml) runs on GitHub for every push to
-`main` and every pull request, on Linux and macOS, and on Windows for the
-three crates. The workflow installs
+`main` and every pull request, on Linux, macOS and Windows. The workflow installs
 the tools; the checks themselves are in [`ci.sh`](../../../tools/ci.sh), one job there per job
 in the workflow, so the same script runs them on your machine:
 
@@ -152,7 +152,7 @@ build would.
 
 The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 `windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `C:\t`.
-It covers `filegen`, `fileset` and `irsync-glob`, as above. It reports on
+It covers the workspace without `stress` and `netstress`, as above. It reports on
 pull requests and pushes, but `CI result` does not need it, so a failure there
 does not block a merge. A release run leaves it out.
 
@@ -252,6 +252,7 @@ links. It finds code that does not compile there, such as a mistake behind
 `#[cfg(windows)]`, in a few minutes instead of a CI round. It runs
 nothing, so CI still runs the tests. The list of platforms, and the crates
 each one checks, is [`typecheck-targets`](../../../tools/typecheck-targets); on Windows that is
-`filegen`, `fileset` and `irsync-glob`, the crates that build there.
+`filegen`, `fileset` and `irsync-glob`; the `windows` job checks irsync
+there with clippy.
 [`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. A run of every job leaves
 `typecheck` out.

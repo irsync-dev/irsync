@@ -11,6 +11,13 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 # Print a failing test's output when it fails and again at the end.
 failure-output = "immediate-final"
 
+# The one test that skips even with `CI` set, when the run has no console
+# to send Ctrl-Break through. Its output, shown also when it passes, says
+# in the log whether it ran or skipped.
+[[profile.ci.overrides]]
+filter = "test(=ctrl_break_stops_a_daemon_cleanly)"
+success-output = "immediate"
+
 [profile.ci-macos]
 inherits = "ci"
 # The macOS runners are slow and have 3 cores, and the tests keep them busy

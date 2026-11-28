@@ -67,17 +67,16 @@ tools/ci.sh check
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.
 
-On Windows, CI builds and tests only `filegen`, `fileset` and `irsync-glob`,
-so name them:
+On Windows, CI builds and tests the workspace without `stress` and
+`netstress`, the harnesses that need Unix, so leave them out:
 
 ```sh
-cargo test -q -p filegen -p fileset -p irsync-glob --no-fail-fast
+cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
 ```
 
 There, `tools/ci.sh check` in Git Bash is the full regression
-([Windows](setup.md#windows)). `irsync` and `irsync-proto` build on
-Windows too, tests included (the Unix-only tests are behind `#[cfg(unix)]`),
-but nothing runs those tests there yet.
+([Windows](setup.md#windows)). The Unix-only tests are behind
+`#[cfg(unix)]`.
 
 The syncs through the fault layer in [`netsim.rs`](../../../crates/irsync/tests/netsim.rs) are
 not ignored, though they need minutes of network time: they run client
