@@ -20,7 +20,7 @@ use irsync_proto::v1::{FileEntry, Range, RangeSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,74 @@ const PERSIST_EVERY: Duration = Duration::from_secs(2);
 /// most bytes): each comes back in a request, and a file has at most one
 /// chunk in flight per data stream anyway.
 pub const MAX_HELD_CHUNKS: usize = 16;
+
+/// Memory, across all writers in the process, for the bytes of chunks
+/// whose pieces are arriving: a chunk kept here is checked in memory once
+/// complete, instead of being read back from the `.part`. About 128 chunks
+/// of the average size, one per data stream; a chunk that finds none left
+/// is read back as before.
+const PIECE_MEMORY: usize = 32 * 1024 * 1024;
+
+/// What [`PIECE_MEMORY`] has left. Shared by the writers that use it.
+#[derive(Debug)]
+pub struct PieceBudget {
+    free: AtomicUsize,
+}
+
+impl PieceBudget {
+    pub fn new(bytes: usize) -> Arc<PieceBudget> {
+        Arc::new(PieceBudget {
+            free: AtomicUsize::new(bytes),
+        })
+    }
+
+    /// The process's budget, which writers use unless told otherwise.
+    fn process() -> Arc<PieceBudget> {
+        static BUDGET: std::sync::OnceLock<Arc<PieceBudget>> = std::sync::OnceLock::new();
+        BUDGET
+            .get_or_init(|| PieceBudget::new(PIECE_MEMORY))
+            .clone()
+    }
+
+    /// Bytes not taken.
+    pub fn available(&self) -> usize {
+        self.free.load(Ordering::Relaxed)
+    }
+
+    /// `n` bytes, given back when the result drops; none if fewer are left.
+    fn take(self: &Arc<Self>, n: usize) -> Option<Gathered> {
+        let mut free = self.free.load(Ordering::Acquire);
+        loop {
+            let left = free.checked_sub(n)?;
+            match self
+                .free
+                .compare_exchange_weak(free, left, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => break,
+                Err(now) => free = now,
+            }
+        }
+        Some(Gathered {
+            bytes: Vec::with_capacity(n),
+            taken: n,
+            budget: self.clone(),
+        })
+    }
+}
+
+/// The bytes of one chunk as its pieces arrived in this writer, from its
+/// first byte on, in memory taken from a [`PieceBudget`].
+struct Gathered {
+    bytes: Vec<u8>,
+    taken: usize,
+    budget: Arc<PieceBudget>,
+}
+
+impl Drop for Gathered {
+    fn drop(&mut self) {
+        self.budget.free.fetch_add(self.taken, Ordering::AcqRel);
+    }
+}
 
 /// How long `open` waits for another holder of the `.part` lock (typically
 /// this session's own previous connection, still finalizing) to let go.
@@ -108,6 +176,11 @@ pub struct FileWriter {
     held: std::collections::BTreeMap<u32, u32>,
     /// `held` changed since the record was last written.
     held_dirty: bool,
+    /// Of the chunks in `held`, those whose pieces all arrived in this
+    /// writer, kept to be checked in memory (see `complete_held`).
+    gathered: std::collections::HashMap<u32, Gathered>,
+    /// Where `gathered` takes its memory from.
+    piece_budget: Arc<PieceBudget>,
     /// Whether the index holds a partial record for this file (this writer
     /// wrote or adopted one). Without one, finalizing writes none: a `.part`
     /// left by a crash meanwhile is adopted by re-chunking it.
@@ -729,6 +802,8 @@ impl FileWriter {
             received: 0,
             held: Default::default(),
             held_dirty: false,
+            gathered: Default::default(),
+            piece_budget: PieceBudget::process(),
             recorded: false,
             sparse: false,
             hole_from: 0,
@@ -823,6 +898,13 @@ impl FileWriter {
     /// its name with its size and mtime but not its content.
     pub fn set_sync(&mut self, sync: bool) {
         self.sync = sync;
+    }
+
+    /// Take the memory for chunks arriving in pieces from `budget` instead
+    /// of the process's (test hook).
+    #[cfg(feature = "test-hooks")]
+    pub fn set_piece_budget(&mut self, budget: Arc<PieceBudget>) {
+        self.piece_budget = budget;
     }
 
     /// Bytes written into the `.part` so far (test hook).
@@ -1109,8 +1191,10 @@ impl FileWriter {
     /// so that a connection that drops before the chunk is whole leaves
     /// them for a later request to continue from. `at` is 0 (the chunk
     /// starts afresh) or the bytes already held. [`FileWriter::complete_held`]
-    /// verifies the chunk once all of it is written. Not in place, where
-    /// only verified bytes may reach the file.
+    /// verifies the chunk once all of it is written. A chunk started afresh
+    /// here is also kept in memory, while the process's budget for that
+    /// lasts, to be verified there. Not in place, where only verified bytes
+    /// may reach the file.
     pub async fn write_piece(&mut self, idx: u32, at: u32, data: &[u8]) -> io::Result<()> {
         let c = *self.chunks.get(idx as usize).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "chunk index out of range")
@@ -1155,6 +1239,7 @@ impl FileWriter {
                 m.add(Counter::DiskWrite, data.len() as u64);
             }
         }
+        self.gather(idx, at, c.len, data);
         self.received += data.len() as u64;
         self.activity.fetch_add(1, Ordering::Relaxed);
         if !self.held_dirty && self.chunks_since_persist == 0 {
@@ -1168,9 +1253,31 @@ impl FileWriter {
         Ok(())
     }
 
+    /// Keeps `data`, the piece of chunk `idx` (`len` bytes) from its byte
+    /// `at` on that was just written, with the chunk's earlier pieces: a
+    /// chunk starting afresh takes memory for all of it, if there is some.
+    fn gather(&mut self, idx: u32, at: u32, len: u32, data: &[u8]) {
+        if at == 0 {
+            self.gathered.remove(&idx);
+            if let Some(g) = self.piece_budget.take(len as usize) {
+                self.gathered.insert(idx, g);
+            }
+        }
+        match self.gathered.get_mut(&idx) {
+            Some(g) if g.bytes.len() == at as usize => g.bytes.extend_from_slice(data),
+            Some(_) => {
+                self.gathered.remove(&idx);
+            }
+            None => {}
+        }
+    }
+
     /// Verifies chunk `idx`, all of whose bytes [`FileWriter::write_piece`]
-    /// wrote, by reading it back from the `.part`. A chunk that does not
-    /// match is no longer held: it is asked for whole again.
+    /// wrote: in memory when all its pieces arrived in this writer and were
+    /// kept, like a whole chunk, otherwise by reading it back from the
+    /// `.part` (a chunk continued from an earlier writer, or one there was
+    /// no memory for). A chunk that does not match is no longer held: it is
+    /// asked for whole again.
     pub async fn complete_held(&mut self, idx: u32) -> io::Result<()> {
         let c = *self.chunks.get(idx as usize).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "chunk index out of range")
@@ -1181,14 +1288,26 @@ impl FileWriter {
         if self.held_bytes(idx) != c.len {
             return Err(invalid(format!("chunk {idx} is not all written")));
         }
-        let (file, meter) = (self.held()?, self.meter.clone());
-        let (data, ok) = tokio::task::spawn_blocking(move || {
-            let data = {
-                let _timed = meter.as_deref().map(|m| m.start(Activity::Read));
-                read_chunk(&file, &c)?
+        let kept = self
+            .gathered
+            .remove(&idx)
+            .filter(|g| g.bytes.len() == c.len as usize);
+        let source = match kept {
+            Some(g) => Ok(g),
+            None => Err(self.held()?),
+        };
+        let meter = self.meter.clone();
+        // `_kept` holds the chunk's memory until it is folded in below.
+        let (data, _kept, ok) = tokio::task::spawn_blocking(move || {
+            let (data, kept) = match source {
+                Ok(mut g) => (std::mem::take(&mut g.bytes), Some(g)),
+                Err(file) => {
+                    let _timed = meter.as_deref().map(|m| m.start(Activity::Read));
+                    (read_chunk(&file, &c)?, None)
+                }
             };
             let ok = verify(meter.as_deref(), &c, &data);
-            Ok::<_, io::Error>((data, ok))
+            Ok::<_, io::Error>((data, kept, ok))
         })
         .await
         .map_err(io::Error::other)??;
@@ -1213,6 +1332,7 @@ impl FileWriter {
         if self.held.remove(&idx).is_some() {
             self.held_dirty = true;
         }
+        self.gathered.remove(&idx);
         if !self.verified[idx as usize] {
             self.verified[idx as usize] = true;
             self.tree.add(c.offset, data);
