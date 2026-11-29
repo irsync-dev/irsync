@@ -222,7 +222,7 @@ class CiWorkflowTests(unittest.TestCase):
         steps = jobs(self.ci)["workflows"]["steps"]
         install = [s for s in steps if step_uses(s, "taiki-e/install-action")]
         self.assertEqual(len(install), 1)
-        self.assertRegex(install[0]["with"]["tool"], r"^zizmor@\d+\.\d+\.\d+$")
+        self.assertRegex(install[0]["with"]["tool"], r"^zizmor@\d+\.\d+\.\d+,uv@\d+\.\d+\.\d+$")
         # Never cargo-binstall, which install-action would hand the GitHub
         # token, nor a build from source.
         self.assertEqual(install[0]["with"]["fallback"], "none")
@@ -255,10 +255,10 @@ class CiWorkflowTests(unittest.TestCase):
         # The sign-release.sh tests with the real minisign fail without it
         # when CI is set, as on GitHub. Every job that runs
         # .github/scripts/tests must install it first: itself with apt, or
-        # through install-packaging-tools.sh.
-        with open(os.path.join(ROOT, ".github", "scripts", "install-packaging-tools.sh")) as f:
+        # through install-packaging-tools.sh (its program is the .py).
+        with open(os.path.join(ROOT, ".github", "scripts", "install-packaging-tools.py")) as f:
             packaging_tools = f.read()
-        self.assertRegex(packaging_tools, r"apt-get install [^\n]*\bminisign\b")
+        self.assertRegex(packaging_tools, r'"apt-get", "install",[^)]*"minisign"')
 
         def installs(run):
             return (re.search(r"apt-get install [^\n]*\bminisign\b", run) is not None
@@ -336,6 +336,41 @@ class CiWorkflowTests(unittest.TestCase):
             self.assertRegex(read(name), r"\buv@[0-9.]+", name)
         pin = re.compile(r"taiki-e/install-action@([0-9a-f]{40}) # (v[0-9.]+)")
         self.assertEqual(set(pin.findall(setup)), set(pin.findall(read("ci.yml"))))
+
+    def test_jobs_install_uv_before_its_programs(self):
+        # A stand-in foo.sh needs uv for its foo.py (#389). Every job that
+        # runs one installs uv in an earlier step. release.yml is dist's;
+        # test_uv_pins_agree and release-yml.sh cover it.
+        shebang = "#!/usr/bin/env -S uv run --script\n"
+        # Where a command runs it, not where a message names it.
+        path = re.compile(r"(?:^|[;&|(]|\b(?:if|then|do|else|!)\s)\s*((?:[\w.-]+/)*[\w-]+\.sh)\b",
+                          re.M)
+
+        def uv_program(sh):
+            py = os.path.join(ROOT, sh[:-3] + ".py")
+            if not os.path.isfile(py):
+                return False
+            with open(py, encoding="utf-8") as f:
+                return f.readline() == shebang
+
+        def installs_uv(step):
+            return step_uses(step, "taiki-e/install-action") and "uv@" in str(step.get("with"))
+
+        checked = []
+        for name, wf in load_workflows().items():
+            if name == "release.yml":
+                continue
+            for job_id, job in jobs(wf).items():
+                steps = job.get("steps") or []
+                for i, step in enumerate(steps):
+                    for sh in path.findall(str(step.get("run", ""))):
+                        sh = sh.removeprefix("irsync/")
+                        if uv_program(sh):
+                            checked.append((name, job_id))
+                            self.assertTrue(any(installs_uv(s) for s in steps[:i]),
+                                            f"{name} job {job_id} runs {sh} before installing uv")
+        self.assertIn(("release-gate.yml", "release"), checked)
+        self.assertIn(("ci.yml", "ci-result"), checked)
 
     def test_nextest_pins_agree(self):
         # ci.yml pins cargo-nextest in more than one job; tools/dev-setup.sh

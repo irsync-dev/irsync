@@ -68,6 +68,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
       - name: Check that release-X.Y may move now
         id: check
         run: .github/scripts/prepare-check.sh "$VERSION" "$FIXED" >> "$GITHUB_OUTPUT"
@@ -98,6 +105,13 @@ jobs:
           ref: main
           ssh-key: ${{ secrets.RELEASE_BRANCH_KEY }}
           fetch-depth: 0
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
 
       # The approval can take hours. Check again, right before the push,
       # that no release of the line got under way meanwhile.

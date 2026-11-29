@@ -39,15 +39,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the packaging tools
-        run: .github/scripts/install-packaging-tools.sh
-
-      # uv runs the packaging programs (packaging/*.py behind the .sh, #389).
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
         uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: uv@0.13.8
           fallback: none
+
+      - name: Install the packaging tools
+        run: .github/scripts/install-packaging-tools.sh
 
       # The installers stay plain /bin/sh, so they are tested under dash
       # (Debian's and Ubuntu's sh) and bash (macOS's sh, in its POSIX mode).
@@ -76,6 +76,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
 
       - name: Install dist
         run: |

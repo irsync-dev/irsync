@@ -58,6 +58,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -265,11 +271,12 @@ jobs:
           echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
       # zizmor finds security problems in the workflows. install-action
       # checks the download against the SHA-256 it keeps for the version.
-      # No fallback: cargo-binstall would be handed the GitHub token.
-      - name: Install zizmor
+      # No fallback: cargo-binstall would be handed the GitHub token. uv
+      # runs the Python programs the workflow rule tests run (#389).
+      - name: Install zizmor and uv
         uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          tool: zizmor@1.32.0
+          tool: zizmor@1.32.0,uv@0.13.8
           fallback: none
       - name: Workflow rule tests, actionlint and zizmor
         run: tools/ci.sh workflows
@@ -407,6 +414,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: .github/scripts/ci-result.sh "$NEEDS"

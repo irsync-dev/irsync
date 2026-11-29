@@ -163,11 +163,19 @@ pin in every program at once. A program may import a module beside it, a
 `.py` file without that first line: `breadth.py` and `sweep.py` share
 [`crates/stress/tools/runs.py`](../../../crates/stress/tools/runs.py).
 
-Two kinds of script stay shell: the installers
+Three kinds of script stay shell: the installers
 ([`site/install.sh`](../../../site/install.sh) and the one in
 [`packaging/installer`](../../../packaging/installer)), which run on
-machines that may have no uv, and are tested under both dash and bash; and
-the small fake programs the tests put on `PATH`.
+machines that may have no uv, and are tested under both dash and bash; the
+scripts that install uv itself, such as
+[`.github/scripts/freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh);
+and the small fake programs the tests put on `PATH`.
+
+The release programs in [`.github/scripts`](../../../.github/scripts) share
+[`releaselib.py`](../../../.github/scripts/releaselib.py): the checks of
+tags and versions, the calls to `gh`, and the `::error::` lines. A
+workflow job that runs one of them installs uv first, at the version in
+`ci.yml`.
 
 ## Continuous integration
 

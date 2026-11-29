@@ -67,6 +67,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
       - name: Check the version, the branch and the tags
         id: start
         run: .github/scripts/release-start-check.sh "$VERSION" >> "$GITHUB_OUTPUT"
@@ -112,6 +119,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
 
       # The tests ran on $GITHUB_SHA. release.yml runs on pinned/$TAG, so it
       # builds exactly that commit, even if the source branch moves on.

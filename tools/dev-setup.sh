@@ -703,8 +703,8 @@ else
 fi
 
 if [ "$os" = Linux ]; then
-    # nfpm at the version CI installs (.github/scripts/install-packaging-tools.sh).
-    nfpm_pin=$(sed -n 's/^NFPM_VERSION=\([0-9.]*\)$/\1/p' "$root/.github/scripts/install-packaging-tools.sh")
+    # nfpm at the version CI installs (.github/scripts/install-packaging-tools.py).
+    nfpm_pin=$(sed -n 's/^NFPM_VERSION = "\([0-9.]*\)"$/\1/p' "$root/.github/scripts/install-packaging-tools.py")
     nfpm_install="go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${nfpm_pin:+v}${nfpm_pin:-latest}"
     nfpm_v=$(tool_version "nfpm --version")
     if ! have nfpm; then
