@@ -176,6 +176,100 @@ The line tables do not change the code, so counts from this build match
 the normal release build. `-k` needs an strace built with stack-trace
 support (`strace -k -e trace=openat true` prints stacks if it has it).
 
+## Compare with rsync and tar|nc over a real link
+
+[`bench-link.sh`](../../../tools/bench-link.sh) times a push between two
+machines: irsync against rsync over ssh and `tar | nc`, on the same tree to
+the same place. It keeps the runs of a session together, so numbers taken
+days apart can still be compared. Run it on the client. The server must
+already be paired (`irsync pair myserver`), and ssh must reach it.
+
+A session belongs to one environment. Settle the kernel settings and other
+system settings first, then start a session:
+
+```sh
+tools/bench-link.sh init ~/bench/usr myserver bench-dest
+```
+
+The destination is on the server; a relative path like `bench-dest` is
+under your home directory there. `init` saves the source, the server and
+the destination, and takes a
+snapshot of both machines: the kernel, the network buffer limits
+(`net.core.rmem_max` and the like) and the network card with its MTU.
+Then record the baselines you want, as many runs of each as you like:
+
+```sh
+tools/bench-link.sh rsync -n 3
+tools/bench-link.sh tar_nc -n 3
+```
+
+Now change irsync, its flags or the server's config, and run it again as
+often as you need. Give each try a label:
+
+```sh
+cargo build --release -p irsync
+tools/bench-link.sh irsync -n 3 --pair --label "bigger send window"
+tools/bench-link.sh irsync -n 3 --label "with --fsync" -- --fsync
+```
+
+`--pair` installs the new build on the server and restarts its daemon.
+Without it, `irsync` stops when the server runs another build. Flags after
+`--` go to irsync. The default label is the commit and the flags.
+
+Every command takes the snapshot again first. When anything in it changed,
+for example a sysctl on either machine, the command stops and names the
+change. The baselines no longer fit then, so start a new session with
+`init`. The command also stops when the source tree changed.
+
+Each run empties the destination first. It keeps the directory itself,
+because a deleted export directory breaks irsync's automatic export
+([#374](https://github.com/irsync-dev/irsync/issues/374)). After the run, the
+script checks that the destination has as many entries and bytes as the
+source. A run that did not copy everything is kept in the results, but
+left out of the medians. For each run it records:
+
+- the wall time;
+- the CPU time used on each machine, from `/proc/stat`. That is all of the
+  machine's CPU time, so the kernel's network work, ssh's encryption and
+  the irsync daemon all count. Keep both machines quiet while it runs;
+- the bytes the client's network card sent and received;
+- the UDP packets each machine dropped for lack of buffer space
+  (`RcvbufErrors` and `SndbufErrors` in `/proc/net/snmp` and
+  `/proc/net/snmp6`).
+
+CPU time, bytes and drops need Linux. On other systems those columns show
+`-`.
+
+`tools/bench-link.sh show` prints the session as Markdown, ready to paste
+into an issue: the snapshot, then the median of each method and label, and
+its time divided by the medians of rsync and `tar | nc`. `sessions` lists
+the sessions, and `show SESSION` prints an older one. Sessions are kept in
+`~/.local/state/irsync-bench-link` (`IRSYNC_BENCH_DIR` names another
+place), with each run's output in the session's `logs` directory.
+
+`tar_nc` listens with `nc` on port 5201 on the server; `init --port N`
+picks another. The port must be open between the two machines.
+
+### Measured so far
+
+**2026-11-28, San Jose to Europe** (143 ms round trip; a copy of `/usr`,
+77k entries, 2.5 GB). Measured by hand before the script existed, in
+[#375](https://github.com/irsync-dev/irsync/issues/375):
+
+| `rmem_max` / `wmem_max` | rsync over ssh | `tar \| nc` | irsync | UDP drops on the server |
+| --- | --- | --- | --- | --- |
+| 208 KB (the default) | 3m03s | 1m19s | 8m54s | about 22,600 |
+| 208 KB, again | | | 9m47s | about 22,400 |
+| 16 MB | | | 3m12s | about 11,400 |
+
+The last two rows differ only in the limit, each with a freshly started
+daemon. With the default limit the kernel gave irsync's sockets 208 KB
+instead of the 7 MiB they ask for, which made irsync about three times
+slower than rsync. irsync now warns when that happens; see
+[Tune the kernel for long-distance links](../how-to/troubleshooting.md#tune-the-kernel-for-long-distance-links).
+The drops that remain at 16 MB are
+[#381](https://github.com/irsync-dev/irsync/issues/381).
+
 ## Known costs
 
 - **SQLite re-preparing a statement.** A statement whose plan depends on a
