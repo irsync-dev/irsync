@@ -233,6 +233,15 @@ cargo test -p netstress -- --include-ignored
   first anyway: a macOS-only failure is cheaper to find here. The `windows`
   job (`windows-latest` and `windows-11-arm`) blocks a merge like the others:
   `CI result` needs it. A release run leaves it out.
+- **Every call into the operating system goes in
+  `crates/irsync/src/platform/`**, behind `Dir` and the module's other
+  functions: `crates/irsync/tests/platform_rule.rs` fails when another file
+  names `nix`, `libc`, `std::os::unix`, `std::os::windows`, `std::os::fd`,
+  `windows_sys` or `winapi_util`. Test a change there in
+  `platform/dir_tests.rs`, which runs on every platform. The attack
+  tests (`dir_tests.rs` and the `attack` module of `tests/containment.rs`)
+  must still pass on Linux, macOS and Windows. See "The platform module" in
+  `book/src/contributing/testing.md`.
 - **GNU rsync 3.1 or newer must be on `PATH`.** Without it,
   `crates/irsync/tests/rsync_compare.rs` passes without checking anything.
   macOS ships an older rsync: `brew install rsync`.
