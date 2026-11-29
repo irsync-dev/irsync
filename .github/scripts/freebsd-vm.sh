@@ -27,10 +27,12 @@ if [ "$(id -u)" -eq 0 ]; then
     start=$(pwd)
 
     # bash: tools/ci.sh. git: the build bakes in the commit. python3: the
-    # dev-setup tests. rsync: the comparison test. hs-pandoc: the man pages
-    # (mandoc, which checks them, is part of FreeBSD). If the build asks
-    # for another package, add it here.
-    pkg install -y bash curl git hs-pandoc python3 rsync rustup-init
+    # dev-setup tests. uv: the Python programs (tools/*.py). python315: the
+    # Python they pin (`requires-python` in them), which uv cannot download
+    # on FreeBSD; move it with the pin. rsync: the comparison test.
+    # hs-pandoc: the man pages (mandoc, which checks them, is part of
+    # FreeBSD). If the build asks for another package, add it here.
+    pkg install -y bash curl git hs-pandoc python3 python315 rsync rustup-init uv
 
     # Lets the ordinary user mount a folder read-only with nullfs, for the
     # test of a redb manifest on a read-only mount (crates/fileset/tests/cli.rs).
@@ -82,6 +84,7 @@ rustc --version
 cargo install --locked "cargo-nextest@$NEXTEST_VERSION"
 
 rsync --version | head -1
+uv --version
 
 # Temp files in a folder of this user's own, as on macOS. On FreeBSD a new
 # file takes its folder's group, and /tmp belongs to wheel, which this user

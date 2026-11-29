@@ -441,13 +441,13 @@ echo "$sha" > "$HOME/expected-hash"
                                           "x86_64-apple-darwin", "x86_64-unknown-linux-musl"])
 
     def test_missing_uv_is_required(self):
-        r, out = self.check(uv=None)
+        r, out = self.check(uv=None, uname=LINUX)
         self.assertEqual(r.returncode, 1, out)
         self.assertRegex(out, rf"missing +uv {re.escape(uv_pin())} or newer, for the Python programs.*"
                               r"\(required\)\n +tools/dev-setup\.sh\n")
 
     def test_old_uv_is_required_and_named(self):
-        r, out = self.check(uv="echo 'uv 0.1.0'")
+        r, out = self.check(uv="echo 'uv 0.1.0'", uname=LINUX)
         self.assertEqual(r.returncode, 1, out)
         self.assertRegex(out, r"missing +uv \S+ or newer, have 0\.1\.0.*\(required\)\n +uv self update")
 
