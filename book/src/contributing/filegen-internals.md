@@ -170,8 +170,8 @@ filegen run --seed 1 --steps 1 --dry-run --out-dir ~/fg \
 
 [irsync-stress](stress.md) and [irsync-netstress](netstress.md) pass the
 same keys through with `--filegen-set`. To raise a whole column you need one
-cell per row, so [`matrix.sh`](../../../crates/stress/tools/matrix.sh) has a small shell function, `col`, that
-writes them all. `col hardlink 10` expands to
+cell per row, so [`matrix.py`](../../../crates/stress/tools/matrix.py) has a small function, `col`, that
+writes them all. `col("hardlink", 10)` gives
 `--filegen-set weights.create_file.hardlink=10`, and the same for the other
 21 rows. Each campaign row there is a few of these.
 

@@ -1,12 +1,4 @@
 #!/bin/sh
-# Open an irsync protocol capture in stock Wireshark, nothing configured
-# permanently. Usage: open-capture.sh FILE.pcapng
-set -eu
-[ $# -eq 1 ] || { echo "usage: $0 FILE.pcapng" >&2; exit 2; }
-here=$(cd "$(dirname "$0")" && pwd)
-proto="$here/../../proto"
-proto=$(cd "$proto" && pwd)
-exec wireshark \
-    -o protobuf.default_type:irsync.capture.v1.Record \
-    -o "uat:protobuf_search_paths:\"$proto\",\"TRUE\"" \
-    "$1"
+# Runs tools/wireshark/open-capture.py under uv; the program and its usage are there.
+command -v uv >/dev/null 2>&1 || { echo "open-capture.sh: needs uv: https://docs.astral.sh/uv/ (tools/dev-setup.sh)" >&2; exit 127; }
+exec uv run --quiet --script "$(dirname "$0")/open-capture.py" "$@"

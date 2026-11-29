@@ -159,7 +159,9 @@ three files:
 them to this: every `.py` file that starts with that line has both
 stand-ins, exactly as the test writes them, every program pins the same
 Python, and each one answers `--help`. To move to a newer Python, change the
-pin in every program at once.
+pin in every program at once. A program may import a module beside it, a
+`.py` file without that first line: `breadth.py` and `sweep.py` share
+[`crates/stress/tools/runs.py`](../../../crates/stress/tools/runs.py).
 
 Two kinds of script stay shell: the installers
 ([`site/install.sh`](../../../site/install.sh) and the one in
