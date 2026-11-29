@@ -1,11 +1,4 @@
-#!/bin/bash
-# Compare a finished irsync-stress root's destination tree with the source
-# manifest on every field fileset records (--paranoid: also uid, gid, nlink,
-# xattr), which the harness's own per-iteration check leaves out. For
-# breadth.sh's CHECK hook, or by hand on any run root.
-#
-#   paranoid-check.sh <ROOT>
-set -u
-root=${1:?usage: paranoid-check.sh <ROOT>}
-BIN=${BIN:-$(cd "$(dirname "$0")/../../.." && pwd)/target/release}
-exec "$BIN/fileset" check -q --paranoid --manifest "$root/SRC/data/.fileset.sqlite" "$root/DST/data"
+#!/bin/sh
+# Runs crates/stress/tools/paranoid-check.py under uv; the program and its usage are there.
+command -v uv >/dev/null 2>&1 || { echo "paranoid-check.sh: needs uv: https://docs.astral.sh/uv/ (tools/dev-setup.sh)" >&2; exit 127; }
+exec uv run --quiet --script "$(dirname "$0")/paranoid-check.py" "$@"
