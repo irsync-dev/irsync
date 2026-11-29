@@ -118,6 +118,10 @@ fn the_default_schedule_is_bounded_to_about_a_second() {
     assert!(w.windows(2).all(|p| p[0] <= p[1]), "waits grow: {w:?}");
 }
 
+/// Held by a test while it fills the descriptor table: one at a time.
+#[cfg(unix)]
+static EXHAUSTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Fills the descriptor table (under a soft limit lowered to at most 256)
 /// and returns the files holding it full.
 #[cfg(unix)]
@@ -153,6 +157,7 @@ async fn a_writer_opens_its_part_once_descriptors_free_up() {
     let mut w = FileWriter::open(&root, &rel, &cl, None, index).unwrap();
     let first = cl.chunks[0].len as usize;
 
+    let _turn = EXHAUSTING.lock().await;
     let held = exhaust_descriptors();
     let writer = tokio::spawn(async move {
         let r = w.write_chunk(0, &data[..first]).await;
@@ -166,4 +171,31 @@ async fn a_writer_opens_its_part_once_descriptors_free_up() {
     r.unwrap_or_else(|e| panic!("the write did not outlast the exhaustion: {e}"));
     assert!(w.is_open());
     assert!(root.join(".irsync.f.bin.part").exists());
+}
+
+/// The writer opens the file's directory when it opens: that open, too,
+/// waits out a full descriptor table rather than failing the file.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_writer_opens_its_directory_once_descriptors_free_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let state = tmp.path().join("state");
+    std::fs::create_dir_all(root.join("dir")).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let index = Index::open(&state, &root).unwrap().into_handle();
+    let cl = digest_bytes(&[7u8; 100_000]);
+
+    let _turn = EXHAUSTING.lock().await;
+    let held = exhaust_descriptors();
+    let opener = tokio::task::spawn_blocking(move || {
+        let rel = RelPath::new(b"dir/f.bin").unwrap();
+        FileWriter::open(&root, &rel, &cl, None, index).map(drop)
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    drop(held);
+    opener
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("the open did not outlast the exhaustion: {e}"));
 }

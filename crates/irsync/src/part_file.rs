@@ -472,11 +472,13 @@ fn open_part_in_dir(
 /// `place` with its directory held open, made first when it is missing:
 /// the planner has nearly always made it, and `create_dir_all` on an
 /// existing directory costs a failing mkdir and a stat per file.
+/// A momentary descriptor shortage is waited out (see `fs::transient`).
 fn held_made(place: &Beneath) -> io::Result<At> {
-    match place.at() {
+    let at = || crate::fs::transient::retry(|| place.at());
+    match at() {
         Err(e) if cause(&e) == Cause::NotThere => {
             place.make_parent()?;
-            place.at()
+            at()
         }
         r => r,
     }

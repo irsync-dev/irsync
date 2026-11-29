@@ -107,13 +107,16 @@ Two numbers bound how much a session has going at once.
 
 - **Files in flight**: at most 4,096 per session, counted from the
   `PlanItem` to the acknowledgement (`MAX_INFLIGHT` in
-  [`planner.rs`](../../../crates/irsync/src/session/receiver/planner.rs)). A file in flight may hold two
-  descriptors, its `.part` and its old version, so the window shrinks to
-  (soft open-file limit − 256) / 2 when that is smaller. At startup `irsync`
-  raises its soft limit to the hard limit (on macOS to at most 10,240), so the
-  window is the full 4,096 wherever the hard limit is at least 8,448. A fresh
+  [`planner.rs`](../../../crates/irsync/src/session/receiver/planner.rs)). A file in flight may hold three
+  descriptors: its `.part`, its old version, and its directory, held from
+  the moment it is opened until it is in place. With `--partial-dir` it is
+  four, since the `.part` lies in a directory of its own. So the window
+  shrinks to (soft open-file limit − 256) / 3, or / 4, when that is smaller.
+  At startup `irsync` raises its soft limit to the hard limit (on macOS to at
+  most 10,240, a window of 3,328), so the window is the full 4,096 wherever
+  the hard limit is at least 12,544 (16,640 with `--partial-dir`). A fresh
   file's `.part` is opened by its first write, so files waiting for the
-  sender's data hold no descriptor.
+  sender's data hold only their directory.
 - **Data streams**: the sender keeps at most `--parallel` QUIC streams open at
   once, across all files of the session, 128 by default (`DEFAULT_PARALLEL` in
   [`data_stream.rs`](../../../crates/irsync/src/data_stream.rs)). A daemon that sends always uses 128. A run of

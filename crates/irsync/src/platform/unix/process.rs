@@ -9,8 +9,9 @@ use nix::sys::resource::{getrlimit, getrusage, rlim_t, setrlimit, Resource, Usag
 use crate::platform::Usage;
 
 // ---------------------------------------------------------------------------
-// Limits: the open-file limit (`RLIMIT_NOFILE`). The receiver holds a
-// descriptor per file in flight (two for a `DELTA`), so the soft limit is
+// Limits: the open-file limit (`RLIMIT_NOFILE`). The receiver holds a few
+// descriptors per file in flight (its directory, its `.part`, for a `DELTA`
+// the old file; see `fds_per_inflight` in the planner), so the soft limit is
 // raised at startup and the in-flight window is sized from what remains.
 
 /// `OPEN_MAX` from macOS's `<sys/syslimits.h>`: the soft `RLIMIT_NOFILE`

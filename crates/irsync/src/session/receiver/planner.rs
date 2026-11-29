@@ -86,9 +86,17 @@ pub(in crate::session) struct Itemize {
 /// acknowledged) per session; the planner waits for a slot before the next.
 pub(in crate::session) const MAX_INFLIGHT: usize = 4096;
 
-/// Descriptors a file in flight may hold: its `.part` and, for a `DELTA`
-/// or `APPEND`, the old file.
-const FDS_PER_INFLIGHT: usize = 2;
+/// Descriptors a file in flight may hold: its `.part`, for a `DELTA` or
+/// `APPEND` the old file, and the directory its writer holds, from the
+/// writer's open to the file's placing: one, or with a partial dir two
+/// (the `.part`'s and the destination's).
+fn fds_per_inflight(partial_dir: bool) -> usize {
+    if partial_dir {
+        4
+    } else {
+        3
+    }
+}
 
 /// Open files the in-flight window leaves to everything else: the
 /// connection, the index and its journal, logs, hasher workers, local
@@ -96,12 +104,13 @@ const FDS_PER_INFLIGHT: usize = 2;
 const NOFILE_RESERVE: usize = 256;
 
 /// The in-flight window the process's soft open-file limit allows
-/// ([`MAX_INFLIGHT`] at most, one at least).
-fn inflight_for_limit(soft: u64) -> usize {
+/// ([`MAX_INFLIGHT`] at most, one at least), with or without a partial
+/// dir (see [`fds_per_inflight`]).
+fn inflight_for_limit(soft: u64, partial_dir: bool) -> usize {
     let spare = usize::try_from(soft)
         .unwrap_or(usize::MAX)
         .saturating_sub(NOFILE_RESERVE);
-    (spare / FDS_PER_INFLIGHT).clamp(1, MAX_INFLIGHT)
+    (spare / fds_per_inflight(partial_dir)).clamp(1, MAX_INFLIGHT)
 }
 
 /// [`MAX_INFLIGHT`] (or a test's smaller cap), reduced to what the
@@ -114,8 +123,12 @@ pub(super) fn inflight_cap(ctx: &Ctx) -> usize {
         let _ = ctx;
         MAX_INFLIGHT
     };
-    cap.min(inflight_for_limit(crate::platform::handle_limit()))
-        .max(1)
+    let partial_dir = ctx.opts.partial_dir.is_some();
+    cap.min(inflight_for_limit(
+        crate::platform::handle_limit(),
+        partial_dir,
+    ))
+    .max(1)
 }
 
 /// A hard link (`-H`) the planner decided on: placed by the receiver after
@@ -1556,15 +1569,23 @@ mod tests {
     #[test]
     fn inflight_cap_fits_the_open_file_limit() {
         // A generous limit allows the whole window.
-        assert_eq!(inflight_for_limit(524_288), MAX_INFLIGHT);
-        // The common soft limit of 1024: two descriptors per file in flight
-        // (the `.part` and the old file) plus the reserve must fit, and
-        // most of the limit should still go to files.
-        let cap = inflight_for_limit(1024);
-        assert!(cap * FDS_PER_INFLIGHT + NOFILE_RESERVE <= 1024, "{cap}");
-        assert!(cap >= 256, "{cap}");
+        assert_eq!(inflight_for_limit(524_288, false), MAX_INFLIGHT);
+        // The common soft limit of 1024: what a file in flight holds (its
+        // `.part`, the old file, and the directory the writer holds, or two
+        // with a partial dir) plus the reserve must fit, and most of the
+        // limit should still go to files.
+        for held_dirs in [1, 2] {
+            let per_file = 2 + held_dirs;
+            let cap = inflight_for_limit(1024, held_dirs == 2);
+            assert_eq!(fds_per_inflight(held_dirs == 2), per_file);
+            assert!(
+                cap * per_file + NOFILE_RESERVE <= 1024,
+                "{cap} x {per_file}"
+            );
+            assert!(cap >= 192, "{cap}");
+        }
         // Never zero, however small the limit.
-        assert_eq!(inflight_for_limit(0), 1);
+        assert_eq!(inflight_for_limit(0, true), 1);
     }
 
     /// The entry's directory was swapped for a link out of the tree after
