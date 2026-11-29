@@ -148,14 +148,15 @@ checks something macOS-specific belongs in none of these files.
 
 ## The platform module
 
-Every call irsync makes into the operating system is in
+Every platform-specific call irsync makes is in
 [`crates/irsync/src/platform/`](../../../crates/irsync/src/platform): [`mod.rs`](../../../crates/irsync/src/platform/mod.rs) holds the interface and
 the types both systems share, [`unix/`](../../../crates/irsync/src/platform/unix) the Unix code and [`windows/`](../../../crates/irsync/src/platform/windows) the
 Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsync/tests/platform_rule.rs) fails when any other
 file of the crate, in `src/` or `tests/`, names `nix`, `libc`,
 `std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
 `winapi_util`; the shared test helpers in `tests/common` are the
-exception. The crate denies `unsafe` code outside this module. `Platform`
+exception. The crate denies `unsafe` code outside this module, except one SQLite call
+for tests in `index.rs`. `Platform`
 in `mod.rs` answers what the rest of the code asks about the system it runs
 on, such as whether names fold case (`folds_case`).
 
@@ -187,7 +188,8 @@ Its tests:
   so it cannot pass without meeting the attack, and nothing outside may be
   read, written or removed. They are in `dir_tests.rs` (`Dir` itself), in
   the `attack` module of [`containment.rs`](../../../crates/irsync/tests/containment.rs) (reads, writes, renames, deletes and
-  the cleanup of temporary files below a root) and in the receiver's planner.
+  the cleanup of temporary files below a root) and in the receiver's planner
+  (`session/receiver/planner.rs`).
 - [`mixed.rs`](../../../crates/irsync/tests/mixed.rs) runs sessions between a Unix side and a Windows side in
   one process: the test hook `SideHooks::local_family` makes the client or
   the daemon act as the other kind of system, so these run on every

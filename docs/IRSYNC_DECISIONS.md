@@ -1093,7 +1093,8 @@ left:
 - The special-files warning is not repeated when a session whose plan was
   complete resumes; the next run shows it.
 - `process_cpu_seconds_total` and `process_max_resident_memory_bytes` are 0
-  on Windows: `sysinfo` gives neither figure there.
+  on Windows: `sysinfo` gives the sum of user and kernel time and the
+  current memory there, but not the split or the peak.
 
 ### 2.4 Out of scope for v1 (by design)
 

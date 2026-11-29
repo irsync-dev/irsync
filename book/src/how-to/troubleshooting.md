@@ -271,7 +271,7 @@ raising its limit. On Linux, under the user service `irsync pair` set up:
 systemctl --user restart irsync
 ```
 
-Anywhere, SIGHUP does it too: the daemon reloads and binds new sockets.
+On Unix, SIGHUP does it too: the daemon reloads and binds new sockets.
 
 ```sh
 kill -HUP $(pgrep -f 'irsync daemon')

@@ -59,7 +59,9 @@ macOS in both directions. What is different there:
   brought in. It does not check the version when it starts.
 - **No release files yet.** Build irsync from source with `cargo`, which on
   Windows needs the MSVC build tools (Visual Studio Build Tools with the C++
-  tools and a Windows SDK).
+  tools and a Windows SDK). "Windows" in [Set up a development
+  checkout](../contributing/setup.md#windows) says how, and warns about paths over 260
+  characters.
 - **Local NTFS only.** Each root, the source, the destination or an export,
   must be on an NTFS volume of this machine: a fixed or removable disk, or a
   RAM disk. Any other root is refused at the start with `ROOT is not on a
@@ -68,9 +70,8 @@ macOS in both directions. What is different there:
   Information` and `$RECYCLE.BIN` are left out: never synced, never
   deleted.
 - **No ssh onboarding.** `irsync pair` stops at once with exit code 2 and
-  `irsync: ssh onboarding is not available on Windows yet`. Its server side
-  is refused the same way, so `pair` cannot set up a Windows server either.
-  Install irsync on both machines and set the server up by hand.
+  `irsync: ssh onboarding is not available on Windows yet`. So `pair` cannot
+  set up a Windows server either. Install irsync on both machines and set the server up by hand.
 - **No reload.** The daemon does not re-read its `[daemon]` settings while
   it runs: Windows has no SIGHUP. Restart the daemon to apply them.
   Exports, grants and clients still apply from the next connection, as on
@@ -97,11 +98,11 @@ macOS in both directions. What is different there:
   that from a local drive. Its kind is checked on every run.
 - **Names Windows cannot hold fail.** A name with `< > : " | ? * \` or a
   control character fails with `holds a character Windows does not allow`;
-  bytes that are no name on Windows fail with `not a valid name on this
+  a name that is not valid text on Windows fails with `not a valid name on this
   system`. Only that entry fails. Names Windows allows but that are awkward,
   such as `CON` or one that ends in a dot or a space, are made as they are.
   Paths longer than 260 characters work.
-- **Names that differ only by case clash.** NTFS folders ignore case. A new
+- **Names that differ only by case clash.** By default, NTFS folders ignore case. A new
   name that differs only by case from one already in its folder fails with
   `differs only by case from NAME`, and the one there stays as it is. This
   also holds for a file renamed by case only, such as `readme` to `README`:
@@ -109,8 +110,9 @@ macOS in both directions. What is different there:
   once with `--delete-before`, which removes the old name first, or rename
   it by hand.
 - **Files in use.** When another program holds a file so that it cannot be
-  replaced or removed, irsync tries again for about a second, then fails
-  that file with `in use by another program`. Read-only files are replaced
+  replaced or removed, or a source file is held open with no sharing for
+  reading, irsync tries again for about a second, then fails that file with
+  `in use by another program`. Read-only files are replaced
   and deleted like any other.
 - **Junctions and other reparse points are skipped.** In a source, a
   junction, a mounted folder, a OneDrive file, a deduplicated file on
@@ -124,9 +126,10 @@ macOS in both directions. What is different there:
   or passphrase file that other users can read, and the daemon refuses to
   run as root. On Windows neither is checked, and `unsafe_config_allowed`
   changes nothing. The files irsync makes in your profile get the access
-  the profile folder passes on, which is usually yours alone. A daemon run
-  as administrator (elevated) starts like any other. Keep the config and
-  the keys in your profile, and do not run the daemon elevated.
+  the profile folder passes on, which is usually only you and the machine's
+  administrators. A daemon run as administrator (elevated) starts like any
+  other. Keep the config and the keys in your profile, and do not run the
+  daemon elevated.
 - **Short names without `~`.** A daemon matches a request that names a
   folder by its long name to an export whose path uses an 8.3 short name,
   such as `C:\Users\RUNNER~1`. It does this only for short names with a
@@ -137,9 +140,9 @@ macOS in both directions. What is different there:
 
 ## Between Unix and Windows
 
-Each side says in the handshake whether it runs on Unix or on Windows. That
-field came with protocol version 10, so an irsync from before it cannot talk
-to one with it: update the client and the daemon together. What a Windows
+Each side says in the handshake whether it runs on Unix or on Windows. An
+irsync without Windows support cannot talk to this one: update the client
+and the daemon together. What a Windows
 side does with each thing a sync carries:
 
 | Carried | Windows receives | Windows sends |

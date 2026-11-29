@@ -334,7 +334,7 @@ These have no rsync counterpart.
 | `--no-dns` | Do not look the daemon up through n0's DNS service for this run. |
 | `--no-mdns` | Do not look the daemon up with mDNS on the local network for this run. |
 | `--address ADDR` | Dial the daemon at `ip:port`, `[ipv6]:port` or `host:port` directly; repeatable. Turns the relay, DNS, DHT, mDNS and the port mapper off, and binds the client to the local address it dials from (see [Keep to one path](../how-to/direct-and-relay.md#keep-to-one-path)). The daemon's `EndpointId` is still required and still checked. |
-| `--config PATH` | The config file. Default: `~/.config/irsync/irsync.toml`. |
+| `--config PATH` | The config file. Default: `~/.config/irsync/irsync.toml`; on Windows `%APPDATA%\irsync\irsync.toml`. |
 | `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519` when it exists, else `~/.ssh/id_ed25519` when it exists, else a key generated at `~/.config/irsync/id_ed25519`. On Windows the default is `%USERPROFILE%\.irsync\id_ed25519`, looked for and generated there; `.ssh` is never used. A named file is the whole answer: when it is missing, a key is generated there. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted key from the first line of this file. Without it, `IRSYNC_PASSPHRASE` is used, else a prompt when stdin is a terminal. |
 | `--no-resume` | Start a fresh plan instead of resuming a dormant session. Partial files are still picked up. |

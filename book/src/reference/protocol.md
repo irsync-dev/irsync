@@ -121,13 +121,13 @@ a pull), `exports` (an `ExportList`), `path_info` (a `PathInfo`) or
 refused with `BAD_REQUEST`.
 
 `platform` came with `PROTOCOL_VERSION` 10. Each side reads the other's to
-apply the rules for a session with a Windows side, and all adapting is done
-by the Windows side: between two Unix sides nothing changes. A Windows side
+apply the rules for a session with a Windows side, and nearly all adapting is
+done by the Windows side: between two Unix sides nothing changes. A Windows side
 sends no owner or group (`uid` and `gid` are 0, the names empty) and fixed
 permission bits (`0644` for a file, `0755` for a directory, `0777` for a
 symlink), and reports no file as sparse. To a Unix peer it sends a relative
-symlink target with `/` between its components. A Unix side sends neither owner nor group
-to a Windows peer. With a Windows side, both compare mtimes in steps of
+symlink target with `/` between its components. A Unix side sends neither
+owner nor group to a Windows peer. With a Windows side, both compare mtimes in steps of
 100 ns. What a user sees of this is in
 [Known limitations](limitations.md#between-unix-and-windows).
 `Hello.protocol_version` and `HelloReply.error` keep their field numbers in
