@@ -88,8 +88,8 @@ macOS in both directions. What is different there:
   The repair at the end of a session that resumed after a dropped
   connection is not tested yet.
 - **Links to network paths are not made.** A symlink whose target Windows
-  would read as a network or device path, such as `\server\share`,
-  `//server` or `\?\C:\x`, fails with `a link to a network or device path
+  would read as a network or device path, such as `\\server\share`,
+  `//server` or `\\?\C:\x`, fails with `a link to a network or device path
   is not created on Windows`. A link to a path relative to a drive's
   current folder (`C:x`) is made as a file link, and irsync never looks up
   what it points at. A target on a drive letter (`Z:\x`) is looked up like
@@ -113,11 +113,13 @@ macOS in both directions. What is different there:
   that file with `in use by another program`. Read-only files are replaced
   and deleted like any other.
 - **Junctions and other reparse points are skipped.** In a source, a
-  junction, a mounted folder, a file that OneDrive keeps online, a
-  deduplicated file on Windows Server and any other reparse point that is
-  not a symlink is neither followed nor sent. One warning gives the count:
-  `skipped N links of a kind irsync does not copy`. So a OneDrive folder
-  with files kept online cannot be copied in full.
+  junction, a mounted folder, a OneDrive file, a deduplicated file on
+  Windows Server and any other reparse point that is not a symlink is
+  neither followed nor sent. One warning gives the count:
+  `skipped N links of a kind irsync does not copy`. With Files On-Demand
+  on, OneDrive may keep its files as reparse points even once they are
+  downloaded, so irsync may skip most of such a folder. Look at the count.
+  To copy it in full, turn Files On-Demand off for it first.
 - **Two checks are not made yet.** On Unix, irsync refuses a config file, key
   or passphrase file that other users can read, and the daemon refuses to
   run as root. On Windows neither is checked, and `unsafe_config_allowed`
@@ -151,6 +153,14 @@ side does with each thing a sync carries:
 | FIFOs and devices (`-D`) | Skipped, with one warning. | None exist. |
 | Sparse files (`-S`) | The content arrives, but the file is not made sparse. | Never reported as sparse. |
 
+- **From Windows to Unix, `-p` sets fixed permissions.** Windows has no
+  Unix permissions to send, so with `-p` (or `-a`, which includes it) every
+  file is set to `0644` and every directory to `0755`, on every run, also
+  files that did not change. That takes the execute bit off scripts and
+  programs. Without `-p` (sync with `-rlt` instead of `-a`), files that did
+  not change keep their permissions; a file irsync writes gets the mode of
+  a new file under your umask, usually `0644`. Either way, set the execute
+  bit again on the Unix side after the sync where you need it.
 - **Owners and groups are never carried** between Unix and Windows, whatever
   `-o` and `-g` say. Windows has none to send, and a Unix receiver running
   as root would make every file root's.
