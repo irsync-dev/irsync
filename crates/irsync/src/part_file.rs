@@ -654,7 +654,7 @@ impl FileWriter {
     ) -> io::Result<FileWriter> {
         let chunks = native_chunks(expected)?;
         let (dest, _) = paths(root, rel, None)?;
-        let dest_at = dest.at()?;
+        let dest_at = crate::fs::transient::retry(|| dest.at())?;
         let (file, now) = open_locked_part(&dest_at, &activity)?;
         let hashed = crate::platform::file_metadata(old.file)?;
         if FileId::of(&now) != FileId::of(&hashed) {

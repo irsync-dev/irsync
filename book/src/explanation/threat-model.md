@@ -115,10 +115,12 @@ client's session, or exhaust the daemon.
   swapped for a symlink after it was listed, for example by a second
   session of the same client, makes the operation fail. It does not lead out
   of the export. The same holds for a `--partial-dir` that is a symlink.
-  A file being received is opened that way once: its later steps use the
-  directory opened for it. If that directory is moved elsewhere during that
-  one file's transfer, the file goes with it. Moving it needs write access
-  to both places, and the window is one file's transfer.
+  The file's directory is opened that way once: the later steps for that
+  file use the directory opened for it. If that directory is moved
+  elsewhere, the file goes with it. Moving it needs write access to both
+  places. The window starts when the receiver opens the writer for the file,
+  which can be well before its data arrives, and ends when the file is in
+  place.
 - The walk that lists a tree checks every entry through its directory in
   the same way. A session root that has become a symlink is not walked.
 - Deleting is done relative to a directory that was opened without following

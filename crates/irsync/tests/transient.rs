@@ -199,3 +199,37 @@ async fn a_writer_opens_its_directory_once_descriptors_free_up() {
         .unwrap()
         .unwrap_or_else(|e| panic!("the open did not outlast the exhaustion: {e}"));
 }
+
+/// An `--inplace` writer opens the file's directory when it opens: that
+/// open, too, waits out a full descriptor table rather than failing the file.
+#[tokio::test]
+#[cfg(unix)]
+async fn an_inplace_writer_opens_its_directory_once_descriptors_free_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let state = tmp.path().join("state");
+    std::fs::create_dir_all(root.join("dir")).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let data = vec![7u8; 100_000];
+    std::fs::write(root.join("dir/f.bin"), &data).unwrap();
+    let old = std::fs::File::open(root.join("dir/f.bin")).unwrap();
+    let cl = digest_bytes(&data);
+    let index = Index::open(&state, &root).unwrap().into_handle();
+
+    let _turn = EXHAUSTING.lock().await;
+    let held = exhaust_descriptors();
+    let opener = tokio::task::spawn_blocking(move || {
+        let rel = RelPath::new(b"dir/f.bin").unwrap();
+        let src = irsync::part_file::CloneSource {
+            file: &old,
+            digest: &cl,
+        };
+        FileWriter::open_inplace(&root, &rel, &cl, index, Default::default(), None, src).map(drop)
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    drop(held);
+    opener
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("the open did not outlast the exhaustion: {e}"));
+}
