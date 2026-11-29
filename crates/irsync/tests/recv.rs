@@ -31,6 +31,11 @@ fn chunk_list(data: &[u8]) -> FileDigest {
     digest_bytes(data)
 }
 
+/// `s` as the receiver gets a piece: its own bytes.
+fn bytes(s: &[u8]) -> prost::bytes::Bytes {
+    prost::bytes::Bytes::copy_from_slice(s)
+}
+
 fn piece<'a>(data: &'a [u8], cl: &FileDigest, idx: usize) -> &'a [u8] {
     let c = &cl.chunks[idx];
     &data[c.offset as usize..c.offset as usize + c.len as usize]
@@ -238,8 +243,8 @@ async fn pieces_of_an_unfinished_chunk_carry_over_to_the_next_writer() {
     let cut = 20_000;
     {
         let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-        w.write_piece(0, 0, &first[..cut / 2]).await.unwrap();
-        w.write_piece(0, (cut / 2) as u32, &first[cut / 2..cut])
+        w.write_piece(0, 0, bytes(&first[..cut / 2])).await.unwrap();
+        w.write_piece(0, (cut / 2) as u32, bytes(&first[cut / 2..cut]))
             .await
             .unwrap();
         assert_eq!(w.held_bytes(0), cut as u32);
@@ -257,7 +262,9 @@ async fn pieces_of_an_unfinished_chunk_carry_over_to_the_next_writer() {
         w.held_of(&all(&cl)),
         std::collections::BTreeMap::from([(0, cut as u32)])
     );
-    w.write_piece(0, cut as u32, &first[cut..]).await.unwrap();
+    w.write_piece(0, cut as u32, bytes(&first[cut..]))
+        .await
+        .unwrap();
     w.complete_held(0).await.unwrap();
     assert_eq!(w.held_bytes(0), 0);
     assert!(!w.missing_chunks().contains(&0));
@@ -277,14 +284,14 @@ async fn a_chunk_whose_held_bytes_were_damaged_is_asked_for_whole() {
     let first = piece(&data, &cl, 0);
     {
         let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-        w.write_piece(0, 0, &first[..1000]).await.unwrap();
+        w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
     }
-    let mut bytes = fs::read(part_path(&e.root)).unwrap();
-    bytes[10] ^= 0xFF;
-    fs::write(part_path(&e.root), &bytes).unwrap();
+    let mut on_disk = fs::read(part_path(&e.root)).unwrap();
+    on_disk[10] ^= 0xFF;
+    fs::write(part_path(&e.root), &on_disk).unwrap();
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
     assert_eq!(w.held_bytes(0), 1000);
-    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
     let err = w.complete_held(0).await.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert_eq!(w.held_bytes(0), 0);
@@ -315,8 +322,8 @@ async fn a_chunk_whose_pieces_all_arrived_here_is_checked_in_memory() {
     let cl = chunk_list(&data);
     let first = piece(&data, &cl, 0);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-    w.write_piece(0, 0, &first[..1000]).await.unwrap();
-    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
+    w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
     damage_part(&e.root, 10);
     w.complete_held(0).await.unwrap();
     assert!(!w.missing_chunks().contains(&0));
@@ -337,8 +344,8 @@ async fn a_chunk_without_memory_for_its_pieces_is_read_back() {
     let first = piece(&data, &cl, 0);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
     w.set_piece_budget(PieceBudget::new(0));
-    w.write_piece(0, 0, &first[..1000]).await.unwrap();
-    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
+    w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
     damage_part(&e.root, 10);
     let err = w.complete_held(0).await.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -358,16 +365,16 @@ async fn memory_for_pieces_is_given_back() {
     w.set_piece_budget(budget.clone());
     for idx in 0..2u32 {
         let p = piece(&data, &cl, idx as usize);
-        w.write_piece(idx, 0, &p[..100]).await.unwrap();
+        w.write_piece(idx, 0, bytes(&p[..100])).await.unwrap();
         assert_eq!(budget.available(), largest - p.len());
-        w.write_piece(idx, 100, &p[100..]).await.unwrap();
+        w.write_piece(idx, 100, bytes(&p[100..])).await.unwrap();
         // The next chunk gets the memory back only if this one returned it.
         damage_part(&e.root, cl.chunks[idx as usize].offset + 5);
         w.complete_held(idx).await.unwrap();
         assert_eq!(budget.available(), largest);
     }
     let p = piece(&data, &cl, 2);
-    w.write_piece(2, 0, &p[..100]).await.unwrap();
+    w.write_piece(2, 0, bytes(&p[..100])).await.unwrap();
     assert_eq!(budget.available(), largest - p.len());
     drop(w);
     assert_eq!(budget.available(), largest);
@@ -383,23 +390,45 @@ async fn a_chunk_continued_from_an_earlier_writer_is_read_back() {
     let first = piece(&data, &cl, 0);
     {
         let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-        w.write_piece(0, 0, &first[..1000]).await.unwrap();
+        w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
     }
     damage_part(&e.root, 10);
     let budget = PieceBudget::new(1 << 20);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
     w.set_piece_budget(budget.clone());
-    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
     assert_eq!(budget.available(), 1 << 20);
     let err = w.complete_held(0).await.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     // Started afresh: kept in memory again, and checked there.
-    w.write_piece(0, 0, &first[..500]).await.unwrap();
-    w.write_piece(0, 0, &first[..1000]).await.unwrap();
+    w.write_piece(0, 0, bytes(&first[..500])).await.unwrap();
+    w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
     assert_eq!(budget.available(), (1 << 20) - first.len());
-    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
     w.complete_held(0).await.unwrap();
     assert_eq!(budget.available(), 1 << 20);
+}
+
+/// Every chunk of a file in small pieces that cross BLAKE3's 1 KiB leaves:
+/// each is checked, and the whole-file hash folded, piece by piece.
+#[tokio::test]
+async fn a_file_in_small_odd_pieces_is_placed_whole() {
+    let e = env();
+    let data = content(59);
+    let cl = chunk_list(&data);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    for idx in all(&cl) {
+        let p = piece(&data, &cl, idx as usize);
+        for (k, part) in p.chunks(4097).enumerate() {
+            w.write_piece(idx, (k * 4097) as u32, bytes(part))
+                .await
+                .unwrap();
+        }
+        w.complete_held(idx).await.unwrap();
+    }
+    assert!(w.missing_chunks().is_empty());
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+    assert_eq!(fs::read(final_path(&e.root)).unwrap(), data);
 }
 
 /// A piece must continue the bytes held, or start the chunk afresh.
@@ -410,20 +439,23 @@ async fn a_piece_that_does_not_continue_the_chunk_is_rejected() {
     let cl = chunk_list(&data);
     let first = piece(&data, &cl, 0);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-    w.write_piece(0, 0, &first[..100]).await.unwrap();
-    let err = w.write_piece(0, 50, &first[50..150]).await.unwrap_err();
+    w.write_piece(0, 0, bytes(&first[..100])).await.unwrap();
+    let err = w
+        .write_piece(0, 50, bytes(&first[50..150]))
+        .await
+        .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     // Past the end of the chunk.
     let len = first.len() as u32;
     let err = w
-        .write_piece(0, 100, &vec![0; len as usize])
+        .write_piece(0, 100, bytes(&vec![0; len as usize]))
         .await
         .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     // Not all of it written yet.
     assert!(w.complete_held(0).await.is_err());
     // From the start again: the held count starts over.
-    w.write_piece(0, 0, &first[..10]).await.unwrap();
+    w.write_piece(0, 0, bytes(&first[..10])).await.unwrap();
     assert_eq!(w.held_bytes(0), 10);
 }
 

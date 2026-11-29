@@ -1424,7 +1424,7 @@ async fn read_range(
                 };
                 if kept {
                     let was_open = w.is_open();
-                    let res = w.write_piece(idx, at, &piece).await;
+                    let res = w.write_piece(idx, at, piece.clone()).await;
                     if !was_open && w.is_open() {
                         ctx.hooks.event("open", &route.path);
                     }
