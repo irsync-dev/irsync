@@ -8,6 +8,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
 use nix::fcntl::{openat, readlinkat, renameat, AtFlags, OFlag, AT_FDCWD};
+#[cfg(target_os = "linux")]
+use nix::fcntl::{openat2, OpenHow, ResolveFlag};
 use nix::libc;
 use nix::sys::stat::{fchmodat, fstatat, mkdirat, utimensat, FchmodatFlags, FileStat, Mode};
 use nix::sys::stat::{SFlag, UtimensatFlags};
@@ -246,6 +248,51 @@ impl Dir {
                 }
             }
             Err(e) => Err(errno_of(e)),
+        }
+    }
+
+    /// Opens the directory `rel` (several components, no leading slash)
+    /// below this one in a single `openat2`, which refuses any symlink on
+    /// the way, the last component included, and anything that leads out
+    /// of this directory. A symlink or a way out is [`Cause::LinkRefused`];
+    /// a missing component is [`Cause::NotThere`], a file where a directory
+    /// should be [`Cause::NotADirectory`], as with [`Dir::open_dir`].
+    ///
+    /// `None` when the system has no `openat2` (or a filter refuses it):
+    /// the answer is remembered, and the caller walks component by
+    /// component instead.
+    #[cfg(target_os = "linux")]
+    pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        const UNKNOWN: u8 = 0;
+        const YES: u8 = 1;
+        const NO: u8 = 2;
+        static AVAILABLE: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+        if AVAILABLE.load(Ordering::Relaxed) == NO {
+            return None;
+        }
+        let how = OpenHow::new().flags(dir_flags()).resolve(
+            ResolveFlag::RESOLVE_BENEATH
+                | ResolveFlag::RESOLVE_NO_SYMLINKS
+                | ResolveFlag::RESOLVE_NO_MAGICLINKS,
+        );
+        match openat2(&self.0, OsStr::from_bytes(rel), how) {
+            Ok(fd) => {
+                AVAILABLE.store(YES, Ordering::Relaxed);
+                Some(Ok(Dir(fd)))
+            }
+            Err(nix::Error::ENOSYS | nix::Error::EPERM) => {
+                if AVAILABLE.swap(NO, Ordering::Relaxed) != NO {
+                    tracing::debug!(
+                        "openat2 is not available: walking paths component by component"
+                    );
+                }
+                None
+            }
+            // A way out of the directory (`..`, an absolute link) is a refusal.
+            Err(nix::Error::EXDEV) => Some(Err(io::Error::from_raw_os_error(libc::ELOOP))),
+            Err(e) => Some(Err(errno_of(e))),
         }
     }
 

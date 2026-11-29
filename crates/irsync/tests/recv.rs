@@ -450,14 +450,16 @@ async fn partial_dir_and_copy_local() {
 }
 
 #[tokio::test]
-async fn missing_directory_is_created_at_the_first_write() {
+async fn missing_directory_is_created_when_the_writer_opens() {
     let e = env();
     let data = content(43);
     let cl = chunk_list(&data);
     let rel = RelPath::new(b"new/sub/f.bin").unwrap();
     let mut w = FileWriter::open(&e.root, &rel, &cl, None, e.index.clone()).unwrap();
-    // Nothing is created until the `.part` is opened.
-    assert!(!e.root.join("new").exists());
+    // The writer holds the file's directory from the start, so it is made
+    // then; the `.part` waits for the first write.
+    assert!(e.root.join("new/sub").is_dir());
+    assert!(!e.root.join("new/sub/.irsync.f.bin.part").exists());
     write_all(&mut w, &data, &cl, &all(&cl)).await;
     assert!(e.root.join("new/sub/.irsync.f.bin.part").exists());
     w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
@@ -1282,16 +1284,18 @@ async fn a_directory_swapped_for_a_link_gets_no_part_file() {
     assert!(names_in(outside.path()).is_empty());
 }
 
-/// The swap comes after the data is written: the file is not renamed into
-/// the directory the link leads to, and a file of that name there stays.
+/// The directory is moved away after the data is written, and a link out
+/// of the tree put at its name. The file is placed in the directory it was
+/// written for, now under its new name, and nothing goes where the link
+/// leads: the writer holds the directory it reached without a symlink and
+/// works from it (see "Symlinks in the destination" in the threat model).
 /// Windows refuses to rename a directory that holds an open file, so there
 /// the `.part` is kept in a partial dir elsewhere below the root, and the
-/// destination's directory is free to be swapped.
+/// destination's directory is free to be moved.
 #[tokio::test]
-async fn a_directory_swapped_for_a_link_gets_no_placed_file() {
+async fn a_directory_moved_mid_file_keeps_the_file_in_it() {
     let e = env();
     let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("f.bin"), b"keep").unwrap();
     let data = content(83);
     let cl = chunk_list(&data);
     #[cfg(unix)]
@@ -1302,9 +1306,9 @@ async fn a_directory_swapped_for_a_link_gets_no_placed_file() {
     write_all(&mut w, &data, &cl, &all(&cl)).await;
     fs::rename(e.root.join("dir"), e.root.join("moved")).unwrap();
     symlink(outside.path(), &e.root.join("dir")).unwrap();
-    assert!(w.finalize(&entry(data.len() as u64), &OPTS).await.is_err());
-    assert_eq!(names_in(outside.path()), ["f.bin"]);
-    assert_eq!(fs::read(outside.path().join("f.bin")).unwrap(), b"keep");
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+    assert_eq!(fs::read(e.root.join("moved/f.bin")).unwrap(), data);
+    assert!(names_in(outside.path()).is_empty());
 }
 
 /// A relative partial dir is a path below the root like any other: a link
