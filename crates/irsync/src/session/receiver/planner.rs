@@ -1588,6 +1588,17 @@ mod tests {
         assert_eq!(inflight_for_limit(0, true), 1);
     }
 
+    /// Windows has no open-file limit to read, so its fixed handle window
+    /// must allow the whole in-flight window, also with a partial dir.
+    #[test]
+    #[cfg(windows)]
+    fn the_windows_handle_window_allows_the_whole_window() {
+        for partial_dir in [false, true] {
+            let cap = inflight_for_limit(crate::platform::handle_limit(), partial_dir);
+            assert_eq!(cap, MAX_INFLIGHT, "partial_dir={partial_dir}");
+        }
+    }
+
     /// The entry's directory was swapped for a link out of the tree after
     /// the listing named it. Nothing is made, changed or replaced out
     /// there: no directory, no symlink, no FIFO, no mode. Unix only: it

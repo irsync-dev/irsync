@@ -1270,6 +1270,9 @@ fn names_in(dir: &Path) -> Vec<std::ffi::OsString> {
 /// The file's directory is swapped for a link out of the tree after the
 /// writer was opened (a second session of the same peer can do that).
 /// Nothing is created out there: not the `.part`, not a directory.
+/// On Windows the writer holds the directory open, so removing it leaves
+/// the writer a directory being deleted, and the create in it fails with
+/// error 303 rather than on the link.
 #[tokio::test]
 async fn a_directory_swapped_for_a_link_gets_no_part_file() {
     let e = env();
@@ -1280,7 +1283,9 @@ async fn a_directory_swapped_for_a_link_gets_no_part_file() {
     fs::remove_dir(e.root.join("dir")).unwrap();
     symlink(outside.path(), &e.root.join("dir")).unwrap();
     let err = w.write_chunk(0, piece(&data, &cl, 0)).await.unwrap_err();
-    assert!(format!("{err:?}").contains("symlink"), "{err:?}");
+    let err = format!("{err:?}");
+    let being_deleted = cfg!(windows) && err.contains("code: 303");
+    assert!(err.contains("symlink") || being_deleted, "{err}");
     assert!(names_in(outside.path()).is_empty());
 }
 
