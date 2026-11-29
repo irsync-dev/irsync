@@ -119,6 +119,8 @@ need() {
 
 needs_check() {
     need cargo-nextest cargo nextest --version
+    # Runs the Python programs (tools/*.py) and the stand-ins that start them.
+    need uv uv --version
     # The rest is for the Python and rsync tests, which Windows does not run.
     if [ "$os" = Windows ]; then
         return
@@ -215,6 +217,16 @@ remove_smoke_dir() {
             '$b = [string][char]92; Remove-Item -LiteralPath ($b + $b + "?" + $b + $env:SMOKE_DIR) -Recurse -Force' >/dev/null 2>&1 || true
     fi
     return 0
+}
+
+# Each Python program's .cmd stand-in, as cmd.exe runs it: it must find uv,
+# and uv the Python the program pins (#389). The Python tests, which check
+# the programs themselves, do not run on Windows.
+smoke_cmd_stand_ins() {
+    local f
+    for f in $(git ls-files '*.cmd'); do
+        run cmd //c "${f//\//\\}" --help
+    done
 }
 
 # A short run of filegen and fileset together, on a tree filegen builds: each
@@ -339,7 +351,7 @@ job_check() {
         # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so no
         # cargo command runs them. A missing pandoc or mandoc fails here instead
         # of skipping the man page tests.
-        MAN_TESTS_REQUIRED=1 run python3 -m unittest discover -s tools/tests
+        MAN_TESTS_REQUIRED=1 UV_TESTS_REQUIRED=1 run python3 -m unittest discover -s tools/tests
     fi
     run cargo clippy --locked "${scope[@]}" --all-targets --all-features ${target_args[@]+"${target_args[@]}"} -- -D warnings
     # Keeps the build without the otel feature compiling. Not on Windows,
@@ -357,6 +369,7 @@ job_check() {
     run cargo test --locked "${scope[@]}" --all-features --doc ${target_args[@]+"${target_args[@]}"}
     if [ "$os" = Windows ]; then
         smoke_tools
+        smoke_cmd_stand_ins
     fi
 }
 

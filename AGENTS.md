@@ -96,11 +96,21 @@ A test and the release gate both refuse a version without its section
 ## Setup
 
 `tools/dev-setup.sh` installs the Rust tooling (rustup, toolchain, the
-nightly in `fuzz/rust-toolchain.toml`, cargo-nextest, cargo-deny,
+nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
 cargo-fuzz, zizmor, dist, mdbook), actionlint and shellcheck, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
 reports. It does not run on Windows; see "Windows" in
 `book/src/contributing/setup.md`.
+
+## Scripts
+
+New scripts are Python, run by uv: `foo.py` (shebang
+`#!/usr/bin/env -S uv run --script` and an inline script block pinning the
+same Python as the others), plus the stand-ins `foo.sh` and `foo.cmd` that
+run it. `tools/tests/test_uv_programs.py` holds them to that; "The
+scripts" in `book/src/contributing/setup.md` describes it. Moving the
+existing shell scripts is #389. The installers (`site/install.sh`,
+`packaging/installer/`) stay plain `/bin/sh`.
 
 ## Tests
 
@@ -167,7 +177,7 @@ and the full run is `tools/ci.sh check` in Git Bash, which covers the same
 crates and ends with a smoke run: `filegen` makes a tree, `fileset` records
 it, and `irsync` pulls it from a daemon on loopback into a copy that
 `fileset` checks against the tree's manifest. It needs
-cargo-nextest, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
+cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;
 Developer Mode lets them run. Keep the checkout path and `CARGO_TARGET_DIR`

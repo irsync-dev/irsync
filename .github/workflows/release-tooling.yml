@@ -14,6 +14,7 @@ on:
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
       - 'site/install.sh'
+      - 'site/tools/test_install.py'
   pull_request:
     paths:
       - 'packaging/**'
@@ -22,6 +23,7 @@ on:
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
       - 'site/install.sh'
+      - 'site/tools/test_install.py'
 
 permissions:
   contents: read
@@ -38,14 +40,22 @@ jobs:
       - name: Install the packaging tools
         run: .github/scripts/install-packaging-tools.sh
 
-      - name: Test the packaging scripts
-        run: PACKAGING_TESTS_REQUIRED=1 python3 -m unittest discover -s packaging/tests
+      # The installers stay plain /bin/sh, so they are tested under dash
+      # (Debian's and Ubuntu's sh) and bash (macOS's sh, in its POSIX mode).
+      - name: Test the packaging scripts, the installer under dash
+        run: PACKAGING_TESTS_REQUIRED=1 INSTALLER_TEST_SHELL=dash python3 -m unittest discover -s packaging/tests
+
+      - name: Test the installer under bash
+        run: INSTALLER_TEST_SHELL=bash python3 -m unittest discover -s packaging/tests -p 'test_installer.py'
 
       - name: Test the release scripts
         run: python3 -m unittest discover -s .github/scripts/tests
 
-      - name: Test the install script
-        run: python3 -m unittest discover -s site/tools -p 'test_install.py'
+      - name: Test the install script under dash
+        run: INSTALLER_TEST_SHELL=dash python3 -m unittest discover -s site/tools -p 'test_install.py'
+
+      - name: Test the install script under bash
+        run: INSTALLER_TEST_SHELL=bash python3 -m unittest discover -s site/tools -p 'test_install.py'
 
   dist:
     name: release.yml is up to date
