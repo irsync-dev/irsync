@@ -476,6 +476,97 @@ cross-referenced from commit messages and review notes.
   rsync comparison), `tests/single_place.rs`, and the two resume tests in
   `tests/netsim.rs`.
 
+### 1.14 Windows
+
+Design: `superpowers/specs/2026-11-23-windows-irsync-port-design.md`; plan:
+`superpowers/plans/2026-11-23-windows-irsync-port.md`. Where the two differ
+from what is below, this is what shipped. The book lists what a user sees
+in its limitations page.
+
+- **R49 — Containment on Windows is handle-relative native calls**
+  (2026-11-23). Every operation below a root goes through `Dir`, a
+  directory held open, by a single name, and never follows a link
+  (`crates/irsync/src/platform/`). On Unix that is the `openat` family. On
+  Windows a `Dir` is a handle from `NtCreateFile` relative to its parent's
+  handle, opened so that no reparse point is followed and checked to be a
+  directory and not a reparse point; rename, delete and hard link act on
+  handles. A handle keeps pointing at its directory whatever happens to
+  the name, so the Unix safety reasoning holds unchanged, and a directory
+  swapped for a junction mid-sync cannot redirect a write, delete or read.
+  The standard library's `remove_dir_all` uses the same calls on Windows
+  for the same race. Not chosen: path-based access with directories held
+  open so they cannot be renamed (its guarantee rests on reading Windows'
+  sharing rules right, and it stops other programs from renaming
+  directories while a sync runs); the `cap-std` crate (a large dependency
+  tree on the security-critical path, and the guarantee out of our hands);
+  separate platform crates (the filesystem layer is built on irsync's own
+  types, which would have to move). The unsafe calls are in
+  `platform/windows/native.rs`, one small function each; Miri cannot check
+  them, so the attack tests (a directory swapped for a junction while
+  operations run below it) cover them on real NTFS in CI. The design
+  allowed only local NTFS: a root on anything else (a network share, a
+  mapped drive, ReFS, FAT) is refused at the start, because the handle
+  calls, reparse points, file ids and rename options are NTFS's. Cost if
+  wrong: the Windows half of `platform/` is rewritten; the rest of the
+  crate only sees `Dir`.
+- **R50 — Each side says its platform, and the Windows side adapts**
+  (2026-11-28). `Hello.platform` and `HelloAck.platform` say `unix` or
+  `windows`. The design made the field optional, a missing one meaning
+  Unix, and kept `PROTOCOL_VERSION` at 5. What shipped: the version went
+  from 9 to 10 with the field (it is 11 now), and a `Hello` without a
+  platform is refused with `BAD_REQUEST`, an ack without one is a failed
+  start. Both sides of a session always run the same protocol version, so
+  a peer that leaves the field out is broken, not old, and there is no
+  older client to make room for. Every decision a session takes about the
+  two families is one function of `session/family.rs` (owners, modes,
+  special files, the mtime grain, sent modes, link targets); callers ask it
+  and test no platform themselves, and a test can make one side act as the
+  other family (`SideHooks::local_family`, `tests/mixed.rs`). All adapting
+  is done by the Windows side: a Windows sender reports modes `0644`,
+  `0755` and `0777`, no sparse files, and relative link targets with `/`;
+  a Windows receiver ignores modes and special files and keeps mtimes in
+  NTFS's steps of 100 ns (clamped to NTFS's range, which the design did
+  not say). Between two Unix sides nothing changes. Cost if wrong: a
+  protocol bump.
+- **R51 — Owners and groups are carried only between two Unix sides**
+  (2026-11-28). With a Windows side, in either direction, and between two
+  Windows sides, no owner or group is sent or applied, whatever `-o` and
+  `-g` say. Windows has none to send, and a Unix receiver running as root
+  would make every file root's. The design also had a refusal for an older
+  Unix client asking a Windows daemon for `-o`; with R50 that client cannot
+  exist, so there is no code for it. Cost if wrong: owners mapped onto
+  Windows rights, a later step of the port.
+- **R52 — On Windows the client key is `%USERPROFILE%\.irsync\id_ed25519`,
+  and `.ssh` is never used** (2026-11-28). On Unix irsync falls back to
+  `~/.ssh/id_ed25519` when its own key is missing, as ssh tries it first.
+  On Windows its key is looked for and generated in `.irsync` in the
+  profile, and `.ssh` is neither read nor written: irsync's keys usually
+  have no passphrase and do not belong beside the user's ssh keys. The
+  config is in `%APPDATA%\irsync`, with the daemon's key beside it, and the
+  state in `%LOCALAPPDATA%\irsync`. `identity` and `--identity` still name
+  another file. Cost if wrong: one more place looked in.
+- **R53 — No reload on Windows in this step** (2026-11-28). Unix reloads
+  the daemon's `[daemon]` settings on SIGHUP. Windows has no such signal,
+  and a control channel to ask a running daemon belongs with the Windows
+  service, a later step. The daemon there is restarted to apply a change;
+  exports, grants and clients still apply from the next connection, as on
+  Unix. Ctrl-C, Ctrl-Break and closing the console stop it cleanly.
+  `tests/windows.rs` (`the_daemon_does_not_reload`) holds it to that. Cost
+  if wrong: none beyond a restart.
+- **R54 — A Windows link has a kind, and some targets are never looked
+  up** (2026-11-28). Windows makes a file link or a directory link, and the
+  protocol does not carry which. A link gets the kind its target has when
+  it is made, and a file link when there is none yet. Links made as file
+  links are looked at again at the end of the session, and every later run
+  remakes an up-to-date link of the wrong kind (the design had only the
+  first). A target Windows would read as a network or device path
+  (`\\server`, `\\?\`, `\??\`) is never made into a link, since following it
+  would make this system open that path; a target relative to a drive's
+  current folder (`C:x`) is made but never looked up. A target on a mapped
+  network drive letter cannot be told from a local one and is looked up.
+  Open: the repair at the end of a resumed session has no test. Cost if
+  wrong: a link's kind carried in the protocol, a later step.
+
 ---
 
 ## 2. Open Points
@@ -991,6 +1082,18 @@ left:
 
 **Tests / platform**
 - chown paths are untested (need root); macOS compiled only in CI.
+
+**Windows** (the book's limitations page names each)
+- Who can read the config, key and passphrase files is not checked, and a
+  daemon run elevated is not refused: the Unix checks have no Windows
+  counterpart yet (NTFS security descriptors, a later step).
+- An export path with an 8.3 short name without `~` (set by hand) is not
+  matched to a request in the long spelling, and the request is refused
+  (#395). Safe, but wrong.
+- The special-files warning is not repeated when a session whose plan was
+  complete resumes; the next run shows it.
+- `process_cpu_seconds_total` and `process_max_resident_memory_bytes` are 0
+  on Windows: `sysinfo` gives neither figure there.
 
 ### 2.4 Out of scope for v1 (by design)
 
