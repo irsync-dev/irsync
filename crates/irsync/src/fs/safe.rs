@@ -213,12 +213,20 @@ pub(crate) fn open_parent_beneath(base: &Path, rel: &RelPath) -> io::Result<(Dir
 /// is an error, never a place to go on from. New directories get `mode`
 /// (less the umask).
 pub fn create_dir_all_beneath(root: &Path, dir: &RelPath, mode: u32) -> io::Result<Dir> {
-    // Most of the time everything is there already.
-    match open_dir_beneath(root, dir) {
-        Err(e) if platform::cause(&e) == Cause::NotThere => {}
-        r => return r,
-    }
+    #[cfg(feature = "test-hooks")]
+    WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut d = Dir::open_root(root)?;
+    // Most of the time everything is there already: where one call opens
+    // the whole way, try that first. Elsewhere the walk below finds it on
+    // its own, so there is no first try that would walk twice.
+    #[cfg(target_os = "linux")]
+    if !tests_force_walk() && !dir.as_bytes().is_empty() {
+        match d.open_beneath(dir.as_bytes()) {
+            Some(Err(e)) if platform::cause(&e) == Cause::NotThere => {}
+            Some(r) => return r.map_err(|e| refused(e, refused_in(dir))),
+            None => {}
+        }
+    }
     for c in dir.components() {
         let next = match d.open_dir(c) {
             Err(e) if platform::cause(&e) == Cause::NotThere => match d.create_dir(c, mode) {
@@ -546,6 +554,32 @@ mod tests {
         let (p, n) = split_last(&r(b"c")).unwrap();
         assert_eq!((p.as_bytes(), &n[..]), (&b""[..], &b"c"[..]));
     }
+
+    /// The fast tests below compare `openat2` with the walk; this makes
+    /// sure the fast side really is `openat2` here, not the walk again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_is_used_here() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("a")).unwrap();
+        let root = Dir::open_root(d.path()).unwrap();
+        assert!(matches!(root.open_beneath(b"a"), Some(Ok(_))));
+    }
+
+    /// A way out of the root is refused like a symlink.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openat2_refuses_a_way_out() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("a")).unwrap();
+        let root = Dir::open_root(&d.path().join("a")).unwrap();
+        let e = root
+            .open_beneath(b"../a")
+            .expect("openat2 is there")
+            .unwrap_err();
+        assert_eq!(platform::cause(&e), Cause::LinkRefused, "{e}");
+    }
+
     #[cfg(target_os = "linux")]
     fn rel(s: &str) -> RelPath {
         RelPath::new(s.as_bytes()).unwrap()

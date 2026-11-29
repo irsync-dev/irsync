@@ -263,7 +263,6 @@ impl Dir {
     /// component instead.
     #[cfg(target_os = "linux")]
     pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
-        use std::os::unix::ffi::OsStrExt;
         use std::sync::atomic::{AtomicU8, Ordering};
         const UNKNOWN: u8 = 0;
         const YES: u8 = 1;

@@ -72,3 +72,11 @@ async fn walks_once_with_partial_dir() {
     let pd = PartialDir::new(Path::new(".p"));
     assert_eq!(walks_to_receive(Some(&pd), &["a/b", ".p/a/b"]).await, 2);
 }
+
+/// With the partial dir's directory still missing, the first file walks to
+/// it, makes it, walks to it again, and then to the destination's.
+#[tokio::test]
+async fn a_missing_partial_dir_walks_four_times() {
+    let pd = PartialDir::new(Path::new(".p"));
+    assert_eq!(walks_to_receive(Some(&pd), &["a/b"]).await, 4);
+}

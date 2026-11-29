@@ -485,7 +485,8 @@ fn held_made(place: &Beneath) -> io::Result<At> {
 }
 
 /// The directories of the destination and of its `.part`, each walked to
-/// once, for the whole file (one directory when they are the same).
+/// once, for the whole file (one directory when they are the same). A
+/// missing one is made here, when the writer opens, not at the first write.
 fn hold_dirs(dest: &Beneath, part: &Beneath) -> io::Result<(At, At)> {
     let part_at = held_made(part)?;
     let dest_at = if dest.shares_parent(part) {
@@ -759,7 +760,8 @@ impl FileWriter {
     }
 
     /// The `.part`, opened and locked now if the open was deferred: created
-    /// (with its directory), sized, and from here on a descriptor held
+    /// (in the directory held since the writer opened), sized, and from here
+    /// on a descriptor held
     /// until the file is placed. Waits for a busy lock like `open` does.
     async fn ensure_open(&mut self) -> io::Result<Arc<File>> {
         if let Some(f) = &self.file {
@@ -1555,7 +1557,7 @@ fn verify(meter: Option<&Meter>, c: &ChunkRecord, data: &[u8]) -> bool {
     *blake3::hash(data).as_bytes() == c.hash
 }
 
-/// Opens and locks the `.part` at `part` (creating its directory) and
+/// Opens and locks the `.part` at `part` (in its held directory) and
 /// sizes it to `size`; also returns its metadata from before that: its
 /// length then (another writer may have left bytes there meanwhile, and
 /// below that length nothing is known to be a hole), which file it is and
