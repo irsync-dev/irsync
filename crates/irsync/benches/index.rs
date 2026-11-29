@@ -11,7 +11,8 @@
 //! `TREE` is `short` (`dNN/fNNNNN`), `long` (the 783-byte paths of
 //! `tests/blocking_pool.rs`) or `paths:FILE` (the first `N` relative paths
 //! listed in `FILE`, one a line). `CASES` is a comma-separated subset of
-//! `writer,lookup,sync` (default: all). Every file holds 8 bytes: one chunk.
+//! `writer,lookup,rewrite,sync` (default: all); `rewrite` writes the
+//! same entries again into the index that holds them. Every file holds 8 bytes: one chunk.
 //! Each run prints one line of `key=value` fields.
 
 #![deny(unsafe_code)]
@@ -36,12 +37,14 @@ fn main() {
         .filter(|a| !a.starts_with('-'))
         .collect();
     let [tree, n, reps, rest @ ..] = args.as_slice() else {
-        eprintln!("usage: index TREE N REPS [writer,lookup,sync]");
+        eprintln!("usage: index TREE N REPS [writer,lookup,rewrite,sync]");
         std::process::exit(2);
     };
     let n: usize = n.parse().expect("N");
     let reps: usize = reps.parse().expect("REPS");
-    let cases = rest.first().map_or("writer,lookup,sync", String::as_str);
+    let cases = rest
+        .first()
+        .map_or("writer,lookup,rewrite,sync", String::as_str);
     let paths = tree_paths(tree, n);
     let label = tree.split('/').next_back().unwrap_or(tree);
 
@@ -49,7 +52,7 @@ fn main() {
     write_tree(src.path(), &paths);
     let entries: Vec<NewEntry> = paths.iter().map(|p| new_entry(src.path(), p)).collect();
     for rep in 0..reps {
-        if cases.contains("writer") || cases.contains("lookup") {
+        if cases.contains("writer") || cases.contains("lookup") || cases.contains("rewrite") {
             let state = tempfile::tempdir().unwrap();
             let ix = Index::open(state.path(), src.path()).unwrap().into_handle();
             let t = Instant::now();
@@ -69,6 +72,22 @@ fn main() {
             }
             if cases.contains("lookup") {
                 lookups(&ix, &entries, label, rep);
+            }
+            if cases.contains("rewrite") {
+                // The same entries again, into the index that holds them: a
+                // sync into a destination indexed before.
+                let t = Instant::now();
+                for e in &entries {
+                    ix.queue_entry(e.clone());
+                }
+                ix.flush();
+                let again = t.elapsed();
+                println!(
+                    "case=rewrite tree={label} n={} rep={rep} secs={:.3} us_per_file={:.1}",
+                    paths.len(),
+                    again.as_secs_f64(),
+                    again.as_secs_f64() * 1e6 / paths.len() as f64,
+                );
             }
         }
         if cases.contains("sync") {
