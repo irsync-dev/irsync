@@ -330,11 +330,14 @@ prepare_tar_nc() {
     # shellcheck disable=SC2016 # expanded by the server's shell
     there '
         cd "$1" || exit 1
-        if nc -h 2>&1 | grep -q -e "-p port" && ! nc -h 2>&1 | grep -qi openbsd; then
-            listen="nc -l -p $2"
-        else
-            listen="nc -l $2"
-        fi
+        # A traditional netcat wants -p for the port to listen on; the
+        # OpenBSD one and ncat take it as is.
+        help=$(nc -h 2>&1 || true)
+        case $help in
+            *OpenBSD* | *Ncat* | *ncat*) listen="nc -l $2" ;;
+            *"-p port"*) listen="nc -l -p $2" ;;
+            *) listen="nc -l $2" ;;
+        esac
         { $listen | tar xf -; } &
         sleep 1
         echo ready
@@ -353,12 +356,12 @@ prepare_tar_nc() {
 
 push_tar_nc() {
     # Close the connection once tar is done, whichever netcat this is.
-    local send=(nc)
-    if nc -h 2>&1 | grep -q -e ' -N'; then
-        send=(nc -N)
-    elif nc -h 2>&1 | grep -q -e ' -q'; then
-        send=(nc -q 0)
-    fi
+    local send=(nc) help
+    help=$(nc -h 2>&1 || true)
+    case $help in
+        *" -N"*) send=(nc -N) ;;
+        *" -q"*) send=(nc -q 0) ;;
+    esac
     tar cf - -C "$source" . | "${send[@]}" "$server_ip" "$port"
     wait "$nc_pid"
     cat "$nc_out"

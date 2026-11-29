@@ -124,7 +124,9 @@ class BenchLinkTests(unittest.TestCase):
         self.assertEqual(rows[-1]["version"], "irsync 9.9.9 (test)")
         with open(self.log) as f:
             calls = f.read().splitlines()
-        self.assertEqual(calls[-1], f"-a --fsync {self.src}/ myserver:{self.dest}/")
+        # The script resolves SOURCE (on macOS, /var is /private/var).
+        src = os.path.realpath(self.src)
+        self.assertEqual(calls[-1], f"-a --fsync {src}/ myserver:{self.dest}/")
         out = self.run_script("show").stdout
         self.assertIn("| rsync | rsync | 2 |", out)
         self.assertIn("| irsync | first | 1 |", out)
