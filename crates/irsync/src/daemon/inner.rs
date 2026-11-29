@@ -315,6 +315,71 @@ pub(crate) fn real_place(base: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> 
     Ok(None)
 }
 
+/// Each export of `exports` (name, configured path) whose configured path
+/// names a directory by an 8.3 short name (`C:\Users\RUNNER~1\…`, as
+/// `%TEMP%` is on some machines), with those names in their long form
+/// ([`long_names`]); the others are left out. A request resolved to its
+/// real place ([`real_place`]) spells every name long, so it is matched
+/// against this spelling of the export too: a short name and its long
+/// name are one directory entry, not two spellings of a path. Only short
+/// names are expanded: an export configured in another case than the
+/// disk's keeps that case, and is still served only in its own spelling.
+/// On Unix there are no short names: always empty.
+pub(crate) fn long_spellings(exports: &[(String, PathBuf)]) -> Vec<(String, PathBuf)> {
+    use crate::platform::Platform;
+    if Platform::CURRENT != Platform::Windows {
+        return Vec::new();
+    }
+    exports
+        .iter()
+        .filter(|(_, path)| !on_a_share(path))
+        .filter_map(|(name, path)| {
+            let long = long_names(path);
+            (long != *path).then(|| (name.clone(), long))
+        })
+        .collect()
+}
+
+/// `path` with each name that is an 8.3 short name of an existing entry
+/// replaced by that entry's long name, the rest as written. A name is
+/// taken as a short name when the entry it opens has another name, not
+/// only another case (from `canonicalize`), and that name in the same
+/// directory is the very same entry (the same identity, links not
+/// followed): so a link, whose resolved name is its target's, is kept.
+/// Every short name Windows makes holds a `~`; other names are kept with
+/// nothing looked up. A name that cannot be looked up is kept.
+fn long_names(path: &Path) -> PathBuf {
+    use crate::platform::{lstat, native_path, os_to_bytes};
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        let Component::Normal(name) = c else {
+            out.push(c.as_os_str());
+            continue;
+        };
+        let typed = out.join(name);
+        let long = os_to_bytes(name)
+            .contains(&b'~')
+            .then(|| {
+                native_path(&typed)
+                    .and_then(|p| std::fs::canonicalize(&*p))
+                    .ok()
+            })
+            .flatten()
+            .and_then(|real| real.file_name().map(|n| out.join(n)))
+            .filter(|long| {
+                let n = long.file_name().map(os_to_bytes).unwrap_or_default();
+                !same_ignoring_case(&n, &os_to_bytes(name))
+                    && matches!(
+                        (lstat(long), lstat(&typed)),
+                        (Ok(a), Ok(b)) if (a.dev, a.ino) == (b.dev, b.ino)
+                    )
+            });
+        out = long.unwrap_or(typed);
+    }
+    out
+}
+
 /// For an automatic export (one made for, or matched by, a request by
 /// absolute path): the name of another export of `others` (name,
 /// configured path) at, above, or on the way to `base` joined with `rel`,
