@@ -105,6 +105,9 @@ fn main() {
             recheck,
             no_dht,
             no_service,
+            export_hex,
+            all_exports,
+            admin,
         }) => {
             refuse_unless(Platform::CURRENT.onboards_over_ssh(), "ssh setup");
             std::process::exit(run_ssh_setup(
@@ -113,6 +116,7 @@ fn main() {
                 *recheck,
                 *no_dht,
                 *no_service,
+                (export_hex, all_exports.as_deref(), *admin),
                 files,
             ))
         }
@@ -554,6 +558,11 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                         .map_err(anyhow::Error::msg)?
                         .ssh_install,
                 no_service: a.no_service,
+                limited: irsync::ssh::setup::Limited::from_flags(
+                    &a.export,
+                    a.all_exports.as_deref(),
+                    a.admin,
+                )?,
             };
             let host = &t.host;
             let o = irsync::ssh::onboard::onboard(
@@ -1122,6 +1131,7 @@ fn run_ssh_setup(
     recheck: bool,
     no_dht: bool,
     no_service: bool,
+    (export_hex, all_exports, admin): (&[String], Option<&str>, bool),
     files: &FilesArgs,
 ) -> i32 {
     // The client stops when its probe sees root; this holds when it did not.
@@ -1150,7 +1160,16 @@ fn run_ssh_setup(
             }
             let name =
                 irsync::ssh::client::decode_name(client_name_hex).context("--client-name-hex")?;
-            irsync::ssh::setup::run(&file_paths(files), id, &name, recheck, no_dht, no_service)
+            let limited = irsync::ssh::client::decode_limited(export_hex, all_exports, admin)?;
+            irsync::ssh::setup::run(
+                &file_paths(files),
+                id,
+                &name,
+                recheck,
+                no_dht,
+                no_service,
+                limited.as_ref(),
+            )
         });
     match result {
         Ok(report) => {

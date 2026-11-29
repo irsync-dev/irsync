@@ -8,7 +8,7 @@ use iroh::EndpointId;
 use super::client::{client_host_name, ensure_installed, probe, run_setup, Install, Rsh};
 use super::payload::Contents;
 use super::service::ServiceOutcome;
-use super::setup::{Created, DaemonOutcome, Dht, GrantOutcome, SetupReport};
+use super::setup::{Created, DaemonOutcome, Dht, GrantOutcome, Limited, SetupReport};
 use crate::build_info::LONG_VERSION;
 use crate::config::names::valid_name;
 use crate::config::paths::Paths;
@@ -146,10 +146,12 @@ pub struct Onboarded {
     pub client: EndpointId,
     /// This client's host name, the name the server saved it under.
     pub client_name: String,
+    /// The access asked for in place of full power, if any.
+    pub limited: Option<Limited>,
 }
 
 /// What an onboarding run is asked to do beyond the defaults.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SetupFlags {
     /// `name` is a saved host being checked, so `ssh-setup` must not add
     /// back a removed grant.
@@ -160,6 +162,9 @@ pub struct SetupFlags {
     pub no_install: bool,
     /// Start the daemon in the background, not as a user service.
     pub no_service: bool,
+    /// Grant only this, not full power (`--export`, `--all-exports`,
+    /// `--admin`).
+    pub limited: Option<Limited>,
 }
 
 /// Sets up `dest` (an ssh destination) for `client`: probe, install this
@@ -196,7 +201,7 @@ pub fn onboard(
     let install = ensure_installed(rsh, dest, &p, flags.no_install)?;
     // The setup is run by the irsync that was just put there, so a setup
     // that fails cannot leave the server without that install: say so.
-    let report = run_setup(rsh, dest, client, &client_name, flags).map_err(|e| {
+    let report = run_setup(rsh, dest, client, &client_name, &flags).map_err(|e| {
         if install == Install::Current {
             e
         } else {
@@ -266,6 +271,7 @@ pub fn onboard(
         client,
         client_name,
         report,
+        limited: flags.limited,
     })
 }
 
@@ -358,6 +364,26 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
         GrantOutcome::AllPathsOff => out.push(format!(
             "  allow_all_paths is off on {dest}: only exports granted to this client are reachable"
         )),
+        GrantOutcome::Limited { ref lowered } => {
+            let want = o.limited.as_ref();
+            out.push(format!(
+                "  granted this client ({}, {}) only {}",
+                o.client_name,
+                short(&o.client),
+                want.map(Limited::describe).unwrap_or_default()
+            ));
+            for (right, old) in lowered {
+                let new = want
+                    .and_then(|l| l.rights().into_iter().find(|(r, _)| r == right))
+                    .and_then(|(_, a)| a)
+                    .map_or("none", |a| a.as_str());
+                out.push(format!(
+                    "  lowered this client's {} on {dest} from {} to {new}",
+                    right.key(),
+                    old.as_str()
+                ));
+            }
+        }
     }
     if r.dht == Dht::TurnedOff {
         out.push(format!(
@@ -746,7 +772,47 @@ mod tests {
             os,
             client: id(1),
             client_name: "myclient".into(),
+            limited: None,
         }
+    }
+
+    /// A limited grant says what was granted, and each right it lowered.
+    #[test]
+    fn limited_grant_says_what_it_granted_and_lowered() {
+        use crate::authz::Access;
+        use crate::config::clients::Right;
+        let mut o = onboarded(Install::Current, DaemonOutcome::Running, Some("linux"));
+        o.limited = Limited::from_flags(&["photos=rw".into()], Some("ro"), None).unwrap();
+        o.report.grant = GrantOutcome::Limited {
+            lowered: vec![
+                (Right::AllExports, Access::ReadWrite),
+                (Right::AllPaths, Access::ReadWrite),
+                (Right::Admin, Access::ReadWrite),
+            ],
+        };
+        let s = summary(&o);
+        let at = |want: &str| {
+            s.iter()
+                .position(|l| l == want)
+                .unwrap_or_else(|| panic!("{want:?} not in {s:#?}"))
+        };
+        let granted = at(&format!(
+            "  granted this client (myclient, {}) only photos=rw all_exports=ro",
+            short(&o.client)
+        ));
+        assert_eq!(
+            at("  lowered this client's all_exports on myserver from rw to ro"),
+            granted + 1
+        );
+        assert_eq!(
+            at("  lowered this client's all_paths on myserver from rw to none"),
+            granted + 2
+        );
+        assert_eq!(
+            at("  lowered this client's admin on myserver from rw to none"),
+            granted + 3
+        );
+        assert!(!s.iter().any(|l| l.contains("any path")), "{s:#?}");
     }
 
     /// A check that never found the daemon says what the daemon reported,

@@ -10,6 +10,7 @@ use iroh::EndpointId;
 use super::onboard::SetupFlags;
 use super::payload::{Contents, Packed, Staged};
 use super::release;
+use super::setup::Limited;
 use super::setup::SetupReport;
 use crate::build_info::{BuildInfo, LONG_VERSION};
 use crate::config::names::short_host_name;
@@ -452,7 +453,7 @@ pub fn decode_name(hex: &str) -> Result<String> {
 /// The `ssh-setup` command line for the server. `client_name` is whatever
 /// this machine is called, so it goes as hex: the login shell there may be
 /// sh, fish or tcsh, and none of them may read any of it as syntax.
-pub fn setup_command(client: EndpointId, client_name: &str, flags: SetupFlags) -> String {
+pub fn setup_command(client: EndpointId, client_name: &str, flags: &SetupFlags) -> String {
     let mut cmd = format!(
         "\"$HOME/{REMOTE_BIN}\" ssh-setup --client {client} --client-name-hex {}",
         encode_name(client_name)
@@ -466,7 +467,45 @@ pub fn setup_command(client: EndpointId, client_name: &str, flags: SetupFlags) -
     if flags.no_service {
         cmd.push_str(" --no-service");
     }
+    if let Some(l) = &flags.limited {
+        // Export names, like the client's name, may hold anything a shell reads.
+        for (name, access) in &l.exports {
+            cmd.push_str(&format!(
+                " --export-hex {}={}",
+                encode_name(name),
+                access.as_str()
+            ));
+        }
+        if let Some(a) = l.all_exports {
+            cmd.push_str(&format!(" --all-exports {}", a.as_str()));
+        }
+        if l.admin {
+            cmd.push_str(" --admin");
+        }
+    }
     cmd
+}
+
+/// The [`Limited`] access that [`setup_command`] wrote as `--export-hex`,
+/// `--all-exports` and `--admin`; `None` when none is given.
+pub fn decode_limited(
+    export_hex: &[String],
+    all_exports: Option<&str>,
+    admin: bool,
+) -> Result<Option<Limited>> {
+    let exports = export_hex
+        .iter()
+        .map(|e| {
+            let (hex, access) = e
+                .split_once('=')
+                .ok_or_else(|| anyhow!("--export-hex {e:?} is not HEX=rw|ro"))?;
+            Ok(format!(
+                "{}={access}",
+                decode_name(hex).context("--export-hex")?
+            ))
+        })
+        .collect::<Result<Vec<String>>>()?;
+    Limited::from_flags(&exports, all_exports, admin.then_some(true))
 }
 
 /// Run `ssh-setup` on the server and parse what it reports; `recheck`
@@ -478,7 +517,7 @@ pub(crate) fn run_setup(
     dest: &str,
     client: EndpointId,
     client_name: &str,
-    flags: SetupFlags,
+    flags: &SetupFlags,
 ) -> Result<SetupReport> {
     let cmd = setup_command(client, client_name, flags);
     let out = rsh

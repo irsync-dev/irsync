@@ -488,6 +488,16 @@ pub enum Command {
         /// Start the daemon in the background, not as a user service.
         #[arg(long)]
         no_service: bool,
+        /// Grant only what these flags say, never `all_paths`: the export
+        /// (its name as hex digits of its UTF-8 bytes) with `=rw` or `=ro`.
+        #[arg(long, value_name = "HEX=rw|ro")]
+        export_hex: Vec<String>,
+        /// Grant only what these flags say: `all_exports` at this level.
+        #[arg(long, value_name = "rw|ro")]
+        all_exports: Option<String>,
+        /// Grant only what these flags say, and `admin = "rw"`.
+        #[arg(long)]
+        admin: bool,
     },
     /// Checks a minisign signature of FILE against the irsync release keys
     /// (or the keys given). Used by install.sh. Exit 0 is a good signature,
@@ -942,6 +952,20 @@ pub struct PairArgs {
     /// your own way.
     #[arg(long)]
     pub no_service: bool,
+    /// Give this client only the export NAME on the server, read-write or
+    /// read-only; repeat for more. With it, or --all-exports or --admin,
+    /// the client gets no `all_paths`, and `admin` only with
+    /// --admin=true. The export must exist on the server.
+    #[arg(long, value_name = "NAME=rw|ro")]
+    pub export: Vec<String>,
+    /// Give this client every export on the server (`all_exports`),
+    /// read-write or read-only, and no `all_paths`.
+    #[arg(long, value_name = "rw|ro", value_parser = ["rw", "ro"])]
+    pub all_exports: Option<String>,
+    /// With --export or --all-exports: give this client `admin = "rw"`
+    /// too (off unless given). --admin=true alone: admin and no paths.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub admin: Option<bool>,
     /// How the check at the end reaches the daemon, as for a sync.
     #[command(flatten)]
     pub conn: ConnArgs,

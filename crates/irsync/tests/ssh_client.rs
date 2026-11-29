@@ -665,19 +665,65 @@ fn client_name_travels_as_hex() {
         no_dht: true,
         no_install: true,
         no_service: true,
+        limited: None,
     };
-    let cmd = setup_command(id, nasty, all);
+    let cmd = setup_command(id, nasty, &all);
     let fixed = format!("\"$HOME/{REMOTE_BIN}\" ssh-setup --client {id} --client-name-hex ");
     let rest = cmd.strip_prefix(&fixed).unwrap_or_else(|| panic!("{cmd}"));
     let (hex, flags) = rest.split_once(' ').unwrap();
     assert_eq!(flags, "--recheck --no-dht --no-service");
     assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()), "{hex}");
     assert_eq!(decode_name(hex).unwrap(), nasty);
-    assert!(setup_command(id, "myclient", SetupFlags::default()).ends_with(" 6d79636c69656e74"));
+    assert!(setup_command(id, "myclient", &SetupFlags::default()).ends_with(" 6d79636c69656e74"));
     // Not hex, half a byte, not UTF-8.
     for bad in ["zz", "abc", "ff", ""] {
         assert!(decode_name(bad).is_err(), "{bad:?}");
     }
+}
+
+/// Export names go into the same shell command as hex digits, and come
+/// back as the access asked for.
+#[test]
+fn limited_access_travels_as_hex() {
+    use irsync::ssh::client::decode_limited;
+    use irsync::ssh::setup::Limited;
+    let id = iroh::SecretKey::from_bytes(&[1; 32]).public();
+    let nasty = "x'; touch \"$HOME/pwned\"; echo `id`=";
+    let limited = Limited::from_flags(
+        &[format!("{nasty}=ro"), "photos=rw".into()],
+        Some("rw"),
+        Some(true),
+    )
+    .unwrap()
+    .unwrap();
+    let flags = SetupFlags {
+        limited: Some(limited.clone()),
+        ..SetupFlags::default()
+    };
+    let cmd = setup_command(id, "myclient", &flags);
+    let rest = cmd
+        .split_once(" 6d79636c69656e74 ")
+        .unwrap_or_else(|| panic!("{cmd}"))
+        .1;
+    let words: Vec<&str> = rest.split(' ').collect();
+    assert_eq!(words.len(), 7, "{cmd}");
+    assert_eq!(&words[4..], ["--all-exports", "rw", "--admin"], "{cmd}");
+    assert!(!rest.contains(['\'', '"', '`', ';']), "{cmd}");
+    let hexes: Vec<String> = words
+        .chunks(2)
+        .take(2)
+        .map(|w| {
+            assert_eq!(w[0], "--export-hex", "{cmd}");
+            w[1].to_string()
+        })
+        .collect();
+    assert_eq!(
+        decode_limited(&hexes, Some("rw"), true).unwrap(),
+        Some(limited)
+    );
+    assert_eq!(decode_limited(&[], None, false).unwrap(), None);
+    assert!(decode_limited(&["zz=rw".into()], None, false).is_err());
+    assert!(decode_limited(&["70686f746f73".into()], None, false).is_err());
 }
 
 /// The short host name of this machine; a test build takes it from

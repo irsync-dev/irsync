@@ -89,7 +89,8 @@ admin = "rw"
 ```
 
 The `admin` right lets this client change the server later with
-[`irsync remote`](remote-admin.md).
+[`irsync remote`](remote-admin.md). To give a client less, see
+[Set up a client that may only sync](#set-up-a-client-that-may-only-sync).
 
 The name is a label. The daemon decides access by the `EndpointId` the name
 stands for, never by what a client calls itself. A client the server already
@@ -131,7 +132,9 @@ irsync pair myserver
 ```
 
 For a saved server it runs the same setup again. It never adds back an
-`all_paths` you removed on the server.
+`all_paths` you removed on the server. With `--export`, `--all-exports`
+or `--admin`, it sets the client's access to exactly what you ask for
+instead.
 
 A sync never does this for you. When the daemon does not answer within
 15 seconds, the sync stops and says `myserver did not answer`. It names what
@@ -165,12 +168,58 @@ irsync pair --rsh "ssh -p 2222" myserver
 
 ssh is used only by `pair`, never for the data.
 
-## Share only named directories
+## Set up a client that may only sync
 
-By default `pair` lets the client reach any path your account on the
-server can (`all_paths = "rw"`, see [Rights on a client](../reference/configuration.md#rights-on-a-client)).
-If the client should not reach every path, set this on the server before you
-pair:
+By default `pair` gives the client full power over the server: it can
+reach any path your account there can (`all_paths = "rw"`, see
+[Rights on a client](../reference/configuration.md#rights-on-a-client)), and
+change the server's settings (`admin = "rw"`). That suits your own laptop.
+For a machine that should only sync, such as a family member's laptop that
+backs up one folder, or a backup machine that only pulls, name what it may
+use:
+
+```sh
+irsync pair --export photos=rw --export docs=ro myserver
+```
+
+The client then gets read-write access to the export `photos`, read-only
+access to `docs`, and nothing else: no `all_paths` and no `admin`.
+Repeat `--export` for each export. Each one must exist on the server
+already; `pair` stops before it changes anything there if one does not,
+and names the exports the server has. Add one on the server with
+`irsync export add photos:~/Photos`.
+
+To give the client every export at once, use `--all-exports rw` or
+`--all-exports ro` (the `all_exports` right). Automatic exports, the ones
+the daemon makes for a client with `all_paths`, are not among them.
+
+With any of these, the client gets `admin` only when you pass
+`--admin=true` (or just `--admin`). `--admin=true` alone sets up a
+client that manages the server with [`irsync remote`](remote-admin.md)
+and reaches no path. Keep in mind that `admin = "rw"` is as strong as
+`all_paths`: such a client can add an export for any directory and grant
+itself access to it. See the
+[threat model](../explanation/threat-model.md).
+
+`pair` prints what it granted:
+
+```text
+irsync:   granted this client (myclient, 3f1c2a9b0d) only photos=rw docs=ro
+```
+
+The setup sets the client's rights to exactly what you asked for, also when
+you pair a client again that had more. Then it says what it lowered:
+
+```text
+irsync:   lowered this client's all_paths on myserver from rw to none
+irsync:   lowered this client's admin on myserver from rw to none
+```
+
+Grants on exports you did not name are left as they are. These options work
+also when `daemon.allow_all_paths` is off on the server.
+
+Another way is to turn `all_paths` off for every client. Set this on the
+server before you pair:
 
 ```sh
 irsync config set daemon.allow_all_paths false
