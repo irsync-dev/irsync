@@ -296,3 +296,64 @@ async fn a_pushed_name_that_reaches_a_granted_export_adds_no_export() {
     assert_eq!(s.exports().len(), 2, "{:?}", s.exports());
     s.stop().await;
 }
+
+/// An export configured with an 8.3 short name in its path (as `%TEMP%`
+/// is on some machines: `C:\Users\RUNNER~1\…`) is the same directory as
+/// its long spelling: a request in the long spelling, or in another case,
+/// is served under that export's rules, as is the configured short
+/// spelling itself. The other way round too: an export configured long,
+/// asked for by its short name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_name_and_its_long_spelling_are_one_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let long = tmp.path().join("a long directory name");
+    std::fs::create_dir_all(long.join("ro")).unwrap();
+    let Some(short) = common::short_name(&long) else {
+        eprintln!("skipping: this volume makes no 8.3 short names");
+        return;
+    };
+    for (configured, asked) in [
+        (short.join("ro"), long.join("ro")),
+        (short.join("ro"), long.join("RO")),
+        (short.join("ro"), short.join("RO")),
+        (short.join("ro"), short.join("ro")),
+        (long.join("ro"), short.join("ro")),
+        (long.join("ro"), short.join("Ro")),
+    ] {
+        let s = setup(configured.clone()).await;
+        for path in [asked.clone(), asked.join("new")] {
+            let e = s
+                .ask(&path, Direction::ClientSends)
+                .await
+                .expect_err(&format!(
+                    "{configured:?} {path:?}: a push into the read-only export"
+                ));
+            assert_eq!(
+                e.code,
+                Code::ReadOnly as i32,
+                "{configured:?} {path:?}: {}",
+                e.message
+            );
+        }
+        s.ask(&asked, Direction::DaemonSends)
+            .await
+            .unwrap_or_else(|e| panic!("{configured:?} {asked:?}: {}", e.message));
+        assert_eq!(
+            s.exports(),
+            ["ro"],
+            "{configured:?} {asked:?}: an export was added"
+        );
+        assert!(listed(&long.join("ro")).is_empty());
+        s.stop().await;
+    }
+    // Only the short name is made long: configured in another case than
+    // the disk's (`Ro`), the export is still not the disk's spelling.
+    let s = setup(short.join("Ro")).await;
+    refused_naming(
+        s.ask(&long.join("ro"), Direction::ClientSends).await,
+        "ro",
+        "the disk's spelling of a short-named export in another case",
+    );
+    assert_eq!(s.exports(), ["ro"], "an export was added");
+    s.stop().await;
+}

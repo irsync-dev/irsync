@@ -16,9 +16,22 @@ const SESSIONS: usize = 2;
 const FILES: usize = 20_000;
 const DIRS: usize = 20;
 
+/// On Windows the pulls are dry runs. Placing 40,000 files there costs
+/// several minutes on a CI runner (making the tree alone takes over a
+/// minute), but the hang does not need them placed: it comes while the
+/// listing backs up, before the first file would arrive, and a dry run
+/// still lists every entry and plans each one with a blocking call. With
+/// the walks on the pool, the dry runs hang as the real pulls do (seen on
+/// Windows with `spawn_thread` put back on `spawn_blocking`); without, they
+/// take seconds.
+const DRY_RUN: bool = cfg!(windows);
+
 /// A leaf directory three 240-byte names deep: the listing of a session
 /// (about 800 bytes an entry, 16 MB) outgrows the QUIC stream window and
-/// the queues before it, so the walk has to wait for the peer.
+/// the queues before it, so the walk has to wait for the peer. Fewer
+/// entries do not do it, also not with longer paths: with the walks put
+/// back on the pool, 7,000 entries a session finished, and deeper paths
+/// only made each entry slower.
 fn leaf(d: usize) -> std::path::PathBuf {
     (0..3).map(|level| format!("{level}{d:_>239}")).collect()
 }
@@ -43,7 +56,8 @@ fn concurrent_pulls_finish_when_their_walks_could_fill_the_blocking_pool() {
                 }
             }
         }
-        let opts = archive_opts();
+        let mut opts = archive_opts();
+        opts.dry_run = DRY_RUN;
         let pulls = (0..SESSIONS).map(|s| {
             let dst = h.local.path().join(format!("p{s}"));
             let state = h.client_state.path().join(format!("p{s}"));
@@ -77,8 +91,13 @@ fn concurrent_pulls_finish_when_their_walks_could_fill_the_blocking_pool() {
             let n: usize = (0..DIRS)
                 .map(|d| fs::read_dir(dst.join(leaf(d))).map_or(0, |r| r.count()))
                 .sum();
-            if n != FILES {
-                return Err(format!("{} holds {n} of {FILES} files", dst.display()));
+            // A dry run lists every file and places none.
+            let (listed, placed) = (out.listed.reg, if DRY_RUN { 0 } else { FILES });
+            if listed != FILES as u64 || n != placed {
+                return Err(format!(
+                    "{}: {listed} of {FILES} files listed, {n} placed",
+                    dst.display()
+                ));
             }
         }
         Ok(())

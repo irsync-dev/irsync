@@ -20,10 +20,6 @@ WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 PIN = re.compile(r"^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")
 USES = re.compile(r"^\s*(- )?uses:\s*(\S+)")
 
-# Jobs in ci.yml that report on a pull request but that "CI result" does not
-# wait for.
-NON_BLOCKING = {"windows"}
-
 # release.yml is written by dist, which pins from [dist.github-action-commits]
 # in dist-workspace.toml but cannot add the version comment. The version is
 # kept next to the SHA there instead.
@@ -156,12 +152,11 @@ class CiWorkflowTests(unittest.TestCase):
         res = j["ci-result"]
         self.assertEqual(res["name"], "CI result")
         self.assertEqual(res["if"], "always()")
-        self.assertEqual(set(res["needs"]), set(j) - {"ci-result"} - NON_BLOCKING)
+        self.assertEqual(set(res["needs"]), set(j) - {"ci-result"})
 
-    def test_windows_job_reports_but_does_not_block(self):
-        # filegen, fileset and irsync-glob on Windows, x86_64 and ARM64. It
-        # shows on every pull request that changes code, but a failure does
-        # not stop a merge: "CI result" does not need it.
+    def test_windows_job_blocks_a_merge(self):
+        # The workspace on Windows, x86_64 and ARM64, on every pull request
+        # that changes code. "CI result" needs it, so a failure stops a merge.
         j = jobs(self.ci)
         self.assertIn("windows", j)
         win = j["windows"]
@@ -181,7 +176,7 @@ class CiWorkflowTests(unittest.TestCase):
         nextest = [s for s in win["steps"] if step_uses(s, "taiki-e/install-action")]
         self.assertEqual(len(nextest), 1)
         self.assertEqual(nextest[0]["with"]["fallback"], "none")
-        self.assertNotIn("windows", j["ci-result"]["needs"])
+        self.assertIn("windows", j["ci-result"]["needs"])
 
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)

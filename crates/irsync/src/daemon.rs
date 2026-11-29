@@ -1037,18 +1037,32 @@ async fn serve_all_paths(
     // If such an export holds it, the request is served through that export
     // under its rules, as if the peer had typed the real spelling. It
     // cannot widen access: the peer gets what that spelling gives it.
+    // An export's configured path may name a directory by its 8.3 short
+    // name (`C:\Users\RUNNER~1\…`), which the real path spells long: the
+    // real path is then matched against that export with its short names
+    // made long, and given back below the export's configured path, the
+    // spelling the session opens.
     let base = abs.clone();
-    let real = tokio::task::spawn_blocking(move || inner::real_place(&base))
-        .await
-        .unwrap_or_else(|e| Err(io::Error::other(e.to_string())));
+    let granted: Vec<(String, PathBuf)> = usable
+        .iter()
+        .map(|(n, e)| (n.clone(), e.path.clone()))
+        .collect();
+    let real = tokio::task::spawn_blocking(move || {
+        inner::real_place(&base).map(|r| (r, inner::long_spellings(&granted)))
+    })
+    .await
+    .unwrap_or_else(|e| Err(io::Error::other(e.to_string())));
     match real {
-        Ok(Some((real, missing))) => {
+        Ok((Some((real, missing)), roots)) => {
             let real = real.join(missing);
             if containing(&real, &snap.exports, &grants, None).is_some() {
                 return Ok((snap.clone(), real));
             }
+            if let Some(configured) = below_long_spelling(&real, snap, &grants, roots) {
+                return Ok((snap.clone(), configured));
+            }
         }
-        Ok(None) => {}
+        Ok((None, _)) => {}
         Err(e) => check_answer(t.path, id, Err(e))?,
     }
     // Before `auto_export_dir`, which makes a missing push target. The reply is
@@ -1089,6 +1103,32 @@ async fn serve_all_paths(
     })
     .await
     .unwrap_or_else(|e| Err((Code::Internal, format!("adding the export failed: {e}"))))
+}
+
+/// `real`, a request resolved to its real place, below the configured path
+/// of the export that holds it when exports are taken with their short
+/// names made long (`long`, from [`inner::long_spellings`]): the same
+/// directory, in the export's own spelling. `None` when no export the key
+/// may use holds it.
+fn below_long_spelling(
+    real: &Path,
+    snap: &Snapshot,
+    grants: &Permissions,
+    long: Vec<(String, PathBuf)>,
+) -> Option<PathBuf> {
+    let at_real: BTreeMap<String, Export> = long
+        .into_iter()
+        .filter_map(|(name, path)| {
+            let e = snap.exports.get(&name)?;
+            Some((name, Export { path, ..e.clone() }))
+        })
+        .collect();
+    let r = containing(real, &at_real, grants, None)?;
+    let mut configured = snap.exports.get(r.name)?.path.clone();
+    for c in r.rel.components() {
+        configured.push(crate::platform::bytes_to_os(c).ok()?);
+    }
+    Some(configured)
 }
 
 /// The blocking part of [`serve_all_paths`] for `abs`, the resolved form

@@ -11,9 +11,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CI = os.path.join(ROOT, "tools", "ci.sh")
 
 # Real programs tools/ci.sh runs, before a job and in check; cargo and rustup are fakes.
-UTILS = ["bash", "env", "dirname", "uname", "awk", "sed", "mkdir", "mktemp", "rm", "tr", "sh"]
+UTILS = ["bash", "env", "dirname", "uname", "awk", "sed", "mkdir", "mktemp", "rm", "tr", "sh", "sleep"]
 # What uname prints in Git Bash, which ci.sh takes for Windows.
 WINDOWS = "echo MINGW64_NT-10.0-26100"
+# The fakes check needs on Windows: touch, which the PATH of UTILS lacks.
+WINDOWS_FAKES = {"touch": ""}
+# What the fake cargo prints for the smoke run's irsync daemon and client id.
+DAEMON_ID = "d" * 64
+DAEMON_ADDR = "127.0.0.1:9"
+CLIENT_ID = "c" * 64
 # The pinned nightly, whatever its date, on a Linux machine.
 RUSTUP = """case "$*" in
   *-vV) printf 'rustc 1.0.0-nightly\\nhost: x86_64-unknown-linux-gnu\\n' ;;
@@ -144,44 +150,53 @@ class CiScriptTests(unittest.TestCase):
         """Runs ci.sh with a fake cargo that succeeds and logs each call as
         one line. Returns the result and the logged calls, cargo's and the
         other fakes' (`python3 ...`), in order. With fail, a
-        substring of a cargo call's arguments: that call exits 1."""
+        substring of a cargo call's arguments: that call exits 1. An
+        `irsync daemon` prints its id and address as the real one does at
+        start, and `irsync id show` prints a client id."""
         log = os.path.join(tempfile.mkdtemp(prefix="ci-check-log-"), "calls")
         self.addCleanup(shutil.rmtree, os.path.dirname(log), ignore_errors=True)
         logging = {n: f'echo "{n} $*" >> {log}; exit 0' for n in (fakes or ())}
         stop = f'case "$*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
-        r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}exit 0', uname=uname, fakes=logging)
+        prints = ('case "$*" in '
+                  f'*" daemon "*) printf "endpoint id: {DAEMON_ID}\\nlistening on: {DAEMON_ADDR}\\n" ;; '
+                  f'*" id show") echo {CLIENT_ID} ;; '
+                  'esac; ')
+        r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}{prints}exit 0', uname=uname, fakes=logging)
         calls = []
         if os.path.exists(log):
             with open(log) as f:
                 calls = f.read().splitlines()
         return r, calls
 
-    def test_windows_check_runs_the_three_crates(self):
+    def test_windows_check_runs_the_workspace_without_the_harnesses(self):
         # No python3, pandoc, mandoc or rsync on the path: check needs none.
-        r, calls = self.run_check(["check"], WINDOWS)
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
-        pkgs = "-p filegen -p fileset -p irsync-glob"
-        self.assertEqual(calls[1:6], [
+        scope = "--workspace --exclude stress --exclude netstress"
+        self.assertEqual(calls[1:7], [
+            # irsync's build script bakes in the commit, as elsewhere.
+            "touch crates/irsync/build.rs",
             "cargo fmt --all --check",
             # tools/sync-fuzz-lock.sh --check: its one cargo call; the fake
             # exits 0 with no output, which the script takes as a good lock.
             "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml",
-            f"cargo clippy --locked {pkgs} --all-targets --all-features -- -D warnings",
-            f"cargo nextest run --locked {pkgs} --all-features --profile ci --run-ignored all",
-            f"cargo test --locked {pkgs} --all-features --doc",
+            f"cargo clippy --locked {scope} --all-targets --all-features -- -D warnings",
+            f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all",
+            f"cargo test --locked {scope} --all-features --doc",
         ])
-        self.assertFalse([c for c in calls if "--workspace" in c], calls)
-        # One clippy only: these crates have no OpenTelemetry feature.
+        # Before the smoke run, no crate by name.
+        self.assertFalse([c for c in calls[:7] if " -p " in c], calls)
+        # One clippy only: the build without OpenTelemetry is checked elsewhere.
         self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), 1)
 
     def test_windows_check_ends_with_the_smoke_run(self):
-        r, calls = self.run_check(["check"], WINDOWS)
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[6:]
-        self.assertEqual(len(smoke), 6, smoke)
+        smoke = calls[7:]
+        self.assertEqual(len(smoke), 12, smoke)
         for c in smoke:
-            self.assertRegex(c, r"^cargo run --locked -q -p (filegen|fileset) -- ")
+            self.assertRegex(c, r"^cargo run --locked -q -p (filegen|fileset|irsync) -- ")
         # filegen starts fresh from a seed, then resumes from the state file
         # it left in the output directory.
         self.assertRegex(smoke[0], r"^cargo run --locked -q -p filegen -- run --seed 1 --steps \d+ ")
@@ -193,19 +208,35 @@ class CiScriptTests(unittest.TestCase):
         first = smoke[0].split()
         out = first[first.index("--out-dir") + 1]
         tree = first[-1]
-        self.assertEqual(os.path.dirname(out), os.path.dirname(tree))
+        top = os.path.dirname(tree)
+        self.assertEqual(os.path.dirname(out), top)
         self.assertNotEqual(out, tree)
         self.assertIn(f"--resume {out}/filegen-1.state.yaml ", smoke[3])
         for c in (smoke[1], smoke[2], smoke[4], smoke[5], smoke[3]):
             self.assertTrue(c.endswith(" " + tree), c)
+        # Then irsync, which has no local copy: a daemon exports the tree,
+        # a client pulls it into a copy beside it, each with its key in a
+        # home of its own there.
+        client, server = f"{top}/client", f"{top}/server"
+        irsync = "cargo run --locked -q -p irsync -- --identity"
+        copy = f"{top}/copy"
+        self.assertEqual(smoke[6:11], [
+            f"{irsync} {client}/id_ed25519 id show",
+            f"{irsync} {server}/id_ed25519 export add m:{tree}",
+            f"{irsync} {server}/id_ed25519 grant add m {CLIENT_ID}",
+            f"{irsync} {server}/id_ed25519 daemon --listen 127.0.0.1:0",
+            f"{irsync} {client}/id_ed25519 -q --address {DAEMON_ADDR} -a {DAEMON_ID}:m/ {copy}/",
+        ])
+        # fileset checks the copy against the tree's manifest.
+        self.assertEqual(smoke[11],
+                         f"cargo run --locked -q -p fileset -- check --quiet --manifest {tree}/.fileset.sqlite {copy}")
         # The temporary directory is gone.
-        self.assertFalse(os.path.exists(os.path.dirname(tree)))
+        self.assertFalse(os.path.exists(top))
 
     def test_bare_run_on_windows_is_check_only(self):
-        r, calls = self.run_check([], WINDOWS)
+        r, calls = self.run_check([], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("ci.sh: on Windows only check runs, for filegen, fileset and irsync-glob",
-                      r.stdout)
+        self.assertIn("ci.sh: on Windows only check runs\n", r.stdout)
         self.assertIn("==== check", r.stdout)
         self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("==== ")], ["==== check"])
         self.assertFalse([c for c in calls if c.startswith("cargo deny")], calls)
@@ -240,7 +271,7 @@ class CiScriptTests(unittest.TestCase):
         ])
 
     def test_a_failing_smoke_step_fails_the_check(self):
-        r, calls = self.run_check(["check"], WINDOWS, fail="-p fileset -- update ")
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")
         self.assertNotEqual(r.returncode, 0)
         # The calls stop at the failing update: no check after it.
         self.assertIn("-p fileset -- update ", calls[-1])
@@ -249,6 +280,16 @@ class CiScriptTests(unittest.TestCase):
         # The temporary directory is gone all the same.
         tree = calls[-1].split()[-1]
         self.assertTrue(tree.endswith("/tree"), tree)
+        self.assertFalse(os.path.exists(os.path.dirname(tree)))
+
+    def test_a_daemon_that_does_not_start_fails_the_check(self):
+        # The daemon exits before it prints where it listens.
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail=" daemon --listen ")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ci.sh: the smoke run's irsync daemon did not start", r.stderr)
+        self.assertIn(" daemon --listen ", calls[-1])
+        self.assertNotIn("passed", r.stdout)
+        tree = [c for c in calls if " -p filegen -- run --seed " in c][0].split()[-1]
         self.assertFalse(os.path.exists(os.path.dirname(tree)))
 
     def test_job_builds_then_packs(self):

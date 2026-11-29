@@ -314,8 +314,10 @@ mod attack {
     /// Tries of the operation per test at the least, each racing the
     /// swapping thread.
     const MIN_TRIES: usize = 500;
-    /// A test that has not met the link by then fails.
-    const LIMIT: Duration = Duration::from_secs(20);
+    /// A test that has not met the link by then fails. Longer on Windows,
+    /// where each try is slower and a busy test run can hold off the
+    /// swapping thread's renames for many seconds.
+    const LIMIT: Duration = Duration::from_secs(if cfg!(windows) { 90 } else { 20 });
 
     /// What the tries of an operation came to.
     #[derive(Debug, Default)]
