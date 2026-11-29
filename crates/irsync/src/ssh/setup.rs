@@ -25,7 +25,7 @@ use crate::config::paths::Paths;
 use crate::config::settings::Relay;
 use crate::daemon_lock::{probe, LockInfo};
 use crate::identity::{load_or_generate, parse_endpoint_id, IdentityError, PassphraseSource};
-use crate::manage;
+use crate::manage::{self, ClientSpec};
 use irsync_proto::config as pb;
 
 use super::service::{self, ServiceOutcome};
@@ -57,6 +57,103 @@ pub enum GrantOutcome {
     /// A recheck found no `all_paths = "rw"` or no `admin = "rw"` for the
     /// client and did not set it: the owner lowered or removed it.
     Missing,
+    /// The client now holds exactly the [`Limited`] access asked for.
+    /// `lowered`: the rights it held before that are lower or gone now,
+    /// with what they were.
+    Limited {
+        lowered: Vec<(Right, Access)>,
+    },
+}
+
+/// The access `ssh-setup` gives a client in place of full power: the
+/// exports named, the `all_exports` level, and `admin` only when asked;
+/// never `all_paths`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Limited {
+    /// The exports granted, by name, each once.
+    pub exports: Vec<(String, Access)>,
+    pub all_exports: Option<Access>,
+    /// `admin = "rw"`.
+    pub admin: bool,
+}
+
+impl Limited {
+    /// What `irsync pair` asks for with `--export NAME=rw|ro`,
+    /// `--all-exports rw|ro` and `--admin[=BOOL]`; `None` when none of
+    /// them is given (full power, as without them).
+    pub fn from_flags(
+        exports: &[String],
+        all_exports: Option<&str>,
+        admin: Option<bool>,
+    ) -> anyhow::Result<Option<Limited>> {
+        if exports.is_empty() && all_exports.is_none() && admin.is_none() {
+            return Ok(None);
+        }
+        let mut l = Limited {
+            admin: admin.unwrap_or(false),
+            ..Limited::default()
+        };
+        for e in exports {
+            let (name, access) = parse_export(e).with_context(|| format!("--export {e:?}"))?;
+            if l.exports.iter().any(|(n, _)| *n == name) {
+                bail!("--export names {name:?} more than once");
+            }
+            l.exports.push((name, access));
+        }
+        if let Some(a) = all_exports {
+            l.all_exports = Some(
+                Access::parse(a)
+                    .with_context(|| format!("--all-exports must be rw or ro, not {a:?}"))?,
+            );
+        }
+        if l == Limited::default() {
+            bail!(
+                "--admin=false alone would grant this client nothing: \
+                 add --export NAME=rw|ro or --all-exports rw|ro"
+            );
+        }
+        Ok(Some(l))
+    }
+
+    /// The three rights of the client, as `client set` sets them.
+    pub fn rights(&self) -> [(Right, Option<Access>); 3] {
+        [
+            (Right::AllExports, self.all_exports),
+            (Right::AllPaths, None),
+            (Right::Admin, self.admin.then_some(Access::ReadWrite)),
+        ]
+    }
+
+    /// What is granted, as the summary says it: `photos=rw docs=ro
+    /// all_exports=ro admin=rw`.
+    pub fn describe(&self) -> String {
+        let mut words: Vec<String> = self
+            .exports
+            .iter()
+            .map(|(n, a)| format!("{n}={}", a.as_str()))
+            .collect();
+        if let Some(a) = self.all_exports {
+            words.push(format!("all_exports={}", a.as_str()));
+        }
+        if self.admin {
+            words.push("admin=rw".into());
+        }
+        words.join(" ")
+    }
+}
+
+/// `NAME=rw` or `NAME=ro`, split at the last `=`.
+pub fn parse_export(s: &str) -> anyhow::Result<(String, Access)> {
+    let (name, access) = s.rsplit_once('=').context("not NAME=rw or NAME=ro")?;
+    let access = Access::parse(access)
+        .with_context(|| format!("the access must be rw or ro, not {access:?}"))?;
+    if name.is_empty() {
+        bail!("no export name before the =");
+    }
+    if name == "all" {
+        bail!("\"all\" is not an export: use --all-exports rw|ro");
+    }
+    Ok((name.to_string(), access))
 }
 
 /// Whether the daemon publishes its addresses in the mainline DHT.
@@ -128,17 +225,27 @@ impl SetupReport {
                     GrantOutcome::Already => "already",
                     GrantOutcome::AllPathsOff => "all_paths_off",
                     GrantOutcome::Missing => "missing",
-                }
-            ),
-            format!(
-                "dht={}",
-                match self.dht {
-                    Dht::On => "on",
-                    Dht::Off => "off",
-                    Dht::TurnedOff => "turned_off",
+                    GrantOutcome::Limited { .. } => "limited",
                 }
             ),
         ];
+        if let GrantOutcome::Limited { lowered } = &self.grant {
+            if !lowered.is_empty() {
+                let words: Vec<String> = lowered
+                    .iter()
+                    .map(|(r, a)| format!("{}:{}", r.key(), a.as_str()))
+                    .collect();
+                lines.push(format!("grant_lowered={}", words.join(",")));
+            }
+        }
+        lines.extend([format!(
+            "dht={}",
+            match self.dht {
+                Dht::On => "on",
+                Dht::Off => "off",
+                Dht::TurnedOff => "turned_off",
+            }
+        )]);
         match &self.daemon {
             DaemonOutcome::Running => lines.push("daemon=running".into()),
             DaemonOutcome::Reloaded => lines.push("daemon=reloaded".into()),
@@ -218,6 +325,15 @@ impl SetupReport {
             "already" => GrantOutcome::Already,
             "all_paths_off" => GrantOutcome::AllPathsOff,
             "missing" => GrantOutcome::Missing,
+            "limited" => GrantOutcome::Limited {
+                lowered: match fields.get("grant_lowered") {
+                    None => Vec::new(),
+                    Some(v) => v
+                        .split(',')
+                        .map(|w| parse_lowered(w).ok_or_else(|| bad("grant_lowered", w)))
+                        .collect::<Result<_, String>>()?,
+                },
+            },
             v => return Err(bad("grant", v)),
         };
         let dht = match get("dht")?.as_str() {
@@ -276,6 +392,15 @@ impl SetupReport {
             },
         })
     }
+}
+
+/// One `right:access` of `grant_lowered`.
+fn parse_lowered(w: &str) -> Option<(Right, Access)> {
+    let (key, access) = w.split_once(':')?;
+    let right = crate::config::clients::RIGHTS
+        .into_iter()
+        .find(|r| r.key() == key)?;
+    Some((right, Access::parse(access)?))
 }
 
 /// Whether `name` may stand for `client` in the server config `msg` (the
@@ -340,14 +465,7 @@ pub fn grant_client(
     name: &str,
 ) -> anyhow::Result<bool> {
     check_client_name(msg, path, client, name)?;
-    let clients = Config::from_message(msg, path)?.clients;
-    let saved_name = match clients.name_of(&client) {
-        Some(a) => a.to_string(),
-        None => {
-            manage::clients::client_add(msg, name, client)?;
-            name.to_string()
-        }
-    };
+    let saved_name = save_client(msg, path, client, name)?;
     let c = msg
         .clients
         .iter()
@@ -365,6 +483,100 @@ pub fn grant_client(
     Ok(true)
 }
 
+/// The name `client` has in `[clients]`; when it has none, it is saved
+/// there as `name` first.
+fn save_client(
+    msg: &mut pb::Config,
+    path: &Path,
+    client: EndpointId,
+    name: &str,
+) -> anyhow::Result<String> {
+    let clients = Config::from_message(msg, path)?.clients;
+    Ok(match clients.name_of(&client) {
+        Some(a) => a.to_string(),
+        None => {
+            manage::clients::client_add(msg, name, client)?;
+            name.to_string()
+        }
+    })
+}
+
+/// Refuses an export of `want` that the server config `msg` (the file
+/// at `path`) does not have, naming the ones it has.
+pub fn check_exports(msg: &pb::Config, path: &Path, want: &Limited) -> anyhow::Result<()> {
+    let exports = Config::from_message(msg, path)?.exports.exports;
+    for (name, _) in &want.exports {
+        if !exports.contains_key(name) {
+            let have: Vec<&str> = exports
+                .iter()
+                .filter(|(_, e)| !e.auto)
+                .map(|(n, _)| n.as_str())
+                .collect();
+            let have = if have.is_empty() {
+                "it has none".to_string()
+            } else {
+                format!("it has: {}", have.join(", "))
+            };
+            bail!(
+                "this server has no export {name:?} ({have}); add it there first \
+                 with `irsync export add {name}:PATH`"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Saves `client` as `[clients.name]` (unless it has a name there
+/// already) and gives it exactly `want`: its exports, the `all_exports`
+/// level and `admin` when asked, and no `all_paths`. Grants on exports
+/// `want` does not name are left as they are. Returns the rights it held
+/// that are lower or gone now, with what they were. Refused, before
+/// anything is changed, by [`check_client_name`] and [`check_exports`].
+pub fn grant_limited(
+    msg: &mut pb::Config,
+    path: &Path,
+    client: EndpointId,
+    name: &str,
+    want: &Limited,
+) -> anyhow::Result<Vec<(Right, Access)>> {
+    check_client_name(msg, path, client, name)?;
+    check_exports(msg, path, want)?;
+    let saved_name = save_client(msg, path, client, name)?;
+    let c = msg
+        .clients
+        .iter()
+        .find(|c| c.name == saved_name)
+        .context("the client entry just found is gone")?;
+    let rights = want.rights();
+    let lowered = rights
+        .iter()
+        .filter_map(|&(right, new)| {
+            let old = right.get(c)?;
+            let raised = old == Access::ReadOnly && new == Some(Access::ReadWrite);
+            (Some(old) != new && !raised).then_some((right, old))
+        })
+        .collect();
+    manage::clients::client_set(msg, &saved_name, &rights)?;
+    let config = Config::from_message(msg, path)?;
+    let spec = ClientSpec::Name(saved_name.clone());
+    let resolve = |s: &str| config.clients.get(s).map(|c| c.client_id);
+    let id = client.to_string();
+    for (export, access) in &want.exports {
+        // A grant it holds already is left in its place.
+        let e = &config.exports.exports[export];
+        let (this, other) = match access {
+            Access::ReadWrite => (&e.rw, &e.ro),
+            Access::ReadOnly => (&e.ro, &e.rw),
+        };
+        let held = |l: &Vec<String>| l.iter().any(|w| *w == saved_name || *w == id);
+        if held(this) && !held(other) {
+            continue;
+        }
+        manage::grants::grant_add(msg, export, &spec, *access == Access::ReadOnly, &resolve)?;
+    }
+    Ok(lowered)
+}
+
 /// Does every server-side step for `client`: identity, grant, daemon.
 /// `client_name`: the client's host name, the name it is saved and granted
 /// under; refused, before anything is changed, when it cannot be a name
@@ -375,6 +587,10 @@ pub fn grant_client(
 /// reported as [`GrantOutcome::Missing`] instead.
 /// With `no_dht`, `[daemon] dht` is set to `false` when it is on;
 /// without it the setting is left as it is.
+/// With `limited`, the client gets exactly that access instead
+/// ([`grant_limited`]), whatever `allow_all_paths` and `recheck` say:
+/// it was asked for by name.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     paths: &Paths,
     client: EndpointId,
@@ -382,12 +598,18 @@ pub fn run(
     recheck: bool,
     no_dht: bool,
     no_service: bool,
+    limited: Option<&Limited>,
 ) -> anyhow::Result<SetupReport> {
     let Config { settings, .. } = Config::load(paths)?;
 
     // Before anything is changed: with `allow_all_paths` off nothing is
-    // granted and the client is not named.
-    if settings.daemon.allow_all_paths {
+    // granted and the client is not named, unless it asked for exports.
+    if let Some(want) = limited {
+        let msg = manage::lock_config(&paths.config)?.load()?;
+        check_client_name(&msg, &paths.config, client, client_name)
+            .and_then(|()| check_exports(&msg, &paths.config, want))
+            .with_context(|| format!("in {}", paths.config.display()))?;
+    } else if settings.daemon.allow_all_paths {
         let msg = manage::lock_config(&paths.config)?.load()?;
         check_client_name(&msg, &paths.config, client, client_name)
             .with_context(|| format!("in {}", paths.config.display()))?;
@@ -418,7 +640,20 @@ pub fn run(
     let log = state.join("daemon.log");
     let exe = std::env::current_exe().context("finding this executable")?;
     // 2. The grant.
-    let grant = if settings.daemon.allow_all_paths {
+    let grant = if let Some(want) = limited {
+        let mut lock = manage::lock_config(&paths.config)?;
+        let mut msg = lock.load()?;
+        let before = msg.clone();
+        // Checked again on the locked message: it may have changed.
+        let lowered = grant_limited(&mut msg, &paths.config, client, client_name, want)
+            .with_context(|| format!("in {}", paths.config.display()))?;
+        if msg == before {
+            GrantOutcome::Already
+        } else {
+            lock.save(&mut msg)?;
+            GrantOutcome::Limited { lowered }
+        }
+    } else if settings.daemon.allow_all_paths {
         let mut lock = manage::lock_config(&paths.config)?;
         let mut msg = lock.load()?;
         let before = msg.clone();
@@ -758,6 +993,85 @@ mod tests {
         r.service = ServiceOutcome::Failed("first\nsecond".into());
         let text = r.to_lines();
         assert!(text.contains("\nservice_error=first second\n"), "{text}");
+    }
+
+    #[test]
+    fn report_round_trips_a_limited_grant() {
+        for lowered in [
+            vec![],
+            vec![
+                (Right::AllPaths, Access::ReadWrite),
+                (Right::AllExports, Access::ReadWrite),
+                (Right::Admin, Access::ReadOnly),
+            ],
+        ] {
+            let mut r = report();
+            r.grant = GrantOutcome::Limited { lowered };
+            assert_eq!(SetupReport::parse(&r.to_lines()).unwrap(), r);
+        }
+        let text = report()
+            .to_lines()
+            .replace("grant=already", "grant=limited\ngrant_lowered=all_paths:xx");
+        assert!(SetupReport::parse(&text).is_err(), "{text}");
+    }
+
+    fn flags(
+        exports: &[&str],
+        all: Option<&str>,
+        admin: Option<bool>,
+    ) -> anyhow::Result<Option<Limited>> {
+        let exports: Vec<String> = exports.iter().map(|s| s.to_string()).collect();
+        Limited::from_flags(&exports, all, admin)
+    }
+
+    #[test]
+    fn no_flag_is_full_power() {
+        assert_eq!(flags(&[], None, None).unwrap(), None);
+    }
+
+    #[test]
+    fn flags_say_what_is_granted() {
+        let l = flags(&["photos=rw", "a=b=ro"], Some("ro"), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            l.exports,
+            vec![
+                ("photos".to_string(), Access::ReadWrite),
+                ("a=b".to_string(), Access::ReadOnly)
+            ]
+        );
+        assert_eq!(l.all_exports, Some(Access::ReadOnly));
+        assert!(!l.admin, "admin is off unless asked for");
+        assert_eq!(l.describe(), "photos=rw a=b=ro all_exports=ro");
+        assert_eq!(
+            l.rights(),
+            [
+                (Right::AllExports, Some(Access::ReadOnly)),
+                (Right::AllPaths, None),
+                (Right::Admin, None),
+            ]
+        );
+        // Admin alone: a client that manages the server and syncs nothing.
+        let l = flags(&[], None, Some(true)).unwrap().unwrap();
+        assert_eq!(l.describe(), "admin=rw");
+        assert_eq!(l.rights()[2], (Right::Admin, Some(Access::ReadWrite)));
+    }
+
+    #[test]
+    fn bad_flags_are_refused() {
+        for (exports, all, admin, want) in [
+            (&["photos"][..], None, None, "not NAME=rw"),
+            (&["photos=rx"][..], None, None, "must be rw or ro"),
+            (&["=rw"][..], None, None, "no export name"),
+            (&["all=ro"][..], None, None, "--all-exports"),
+            (&["a=rw", "a=ro"][..], None, None, "more than once"),
+            (&[][..], Some("yes"), None, "must be rw or ro"),
+            (&[][..], None, Some(false), "nothing"),
+        ] {
+            let e = format!("{:#}", flags(exports, all, admin).unwrap_err());
+            assert!(e.contains(want), "{exports:?} {all:?} {admin:?}: {e}");
+        }
     }
 
     #[test]

@@ -97,8 +97,8 @@ know stops too, and tells you to run `irsync pair`.
 
 [Pair with a server over ssh](../how-to/pair.md) covers the options: pairing
 again after you update irsync, keeping the daemon out of the public DHT with
-`--server-no-dht`, another ssh command with `--rsh`, and limiting the client to
-named exports.
+`--server-no-dht`, another ssh command with `--rsh`, and setting up a client that may only
+sync named exports with `--export`.
 
 ### Run it again
 

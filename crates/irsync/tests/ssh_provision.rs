@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use common::irsync_bin;
 use iroh::{EndpointId, SecretKey};
 use irsync::authz::Access;
+use irsync::config::clients::Right;
 use irsync::config::file::Config;
 use irsync::config::reader;
 use irsync::config::writer::write;
@@ -307,6 +308,124 @@ fn recheck_does_not_regrant() {
     let r = fresh.setup_with(&client, &["--recheck"]);
     assert_eq!(r.identity, Created::Generated);
     assert_eq!(r.grant, GrantOutcome::Added);
+}
+
+/// A home whose config has the exports `photos` and `docs`.
+fn home_with_exports(extra_daemon: &str) -> Home {
+    let home = Home::new(extra_daemon);
+    let mut text = std::fs::read_to_string(home.config()).unwrap();
+    for name in ["photos", "docs"] {
+        let dir = home.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        text.push_str(&format!(
+            "\n[exports.{name}]\npath = {:?}\n",
+            dir.display().to_string()
+        ));
+    }
+    irsync::fs::private::write(home.config(), text).unwrap();
+    home
+}
+
+/// The rights and grants of client `myclient` in `home`'s config.
+fn rights_and_grants(home: &Home) -> (Vec<String>, Vec<String>) {
+    let doc = read_config(home);
+    let c = doc["clients"]["myclient"].as_table().unwrap();
+    let mut rights: Vec<String> = ["all_exports", "all_paths", "admin"]
+        .iter()
+        .filter_map(|k| c.get(*k).map(|v| format!("{k}={}", v.as_str().unwrap())))
+        .collect();
+    rights.sort();
+    let mut grants = Vec::new();
+    for (name, e) in doc["exports"].as_table().unwrap() {
+        for access in ["rw", "ro"] {
+            for who in e
+                .get(access)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                grants.push(format!("{name}:{access}:{}", who.as_str().unwrap()));
+            }
+        }
+    }
+    grants.sort();
+    (rights, grants)
+}
+
+fn hex_export(name: &str, access: &str) -> String {
+    format!("{}={access}", hex(name))
+}
+
+/// `--export-hex` gives the client those exports and nothing else: no
+/// `all_paths`, no `admin`. A second run changes nothing.
+#[test]
+fn limited_setup_grants_only_the_exports_asked_for() {
+    let home = home_with_exports("");
+    let client = client_id();
+    let (p, d) = (hex_export("photos", "rw"), hex_export("docs", "ro"));
+    let args = ["--export-hex", &p, "--export-hex", &d];
+    let r = home.setup_with(&client, &args);
+    assert_eq!(r.grant, GrantOutcome::Limited { lowered: vec![] });
+    let (rights, grants) = rights_and_grants(&home);
+    assert!(rights.is_empty(), "{rights:?}");
+    assert_eq!(grants, ["docs:ro:myclient", "photos:rw:myclient"]);
+    let bytes = std::fs::read(home.config()).unwrap();
+    assert_eq!(home.setup_with(&client, &args).grant, GrantOutcome::Already);
+    assert_eq!(std::fs::read(home.config()).unwrap(), bytes);
+}
+
+/// `--all-exports` and `--admin` set those rights, and work with
+/// `allow_all_paths` off: the client asked for no path.
+#[test]
+fn limited_setup_sets_all_exports_and_admin_with_all_paths_off() {
+    let home = home_with_exports("allow_all_paths = false\n");
+    let r = home.setup_with(&client_id(), &["--all-exports", "ro", "--admin"]);
+    assert_eq!(r.grant, GrantOutcome::Limited { lowered: vec![] });
+    let (rights, grants) = rights_and_grants(&home);
+    assert_eq!(rights, ["admin=rw", "all_exports=ro"]);
+    assert!(grants.is_empty(), "{grants:?}");
+}
+
+/// A client set up with full power, set up again with less, has exactly
+/// what was asked for, and the report names what was lowered.
+#[test]
+fn limited_setup_lowers_full_power() {
+    let home = home_with_exports("");
+    let client = client_id();
+    assert_eq!(home.setup(&client).grant, GrantOutcome::Added);
+    let p = hex_export("photos", "ro");
+    // A recheck does not stand in the way: the access was asked for by name.
+    let r = home.setup_with(&client, &["--recheck", "--export-hex", &p]);
+    assert_eq!(
+        r.grant,
+        GrantOutcome::Limited {
+            lowered: vec![
+                (Right::AllPaths, Access::ReadWrite),
+                (Right::Admin, Access::ReadWrite),
+            ]
+        }
+    );
+    let (rights, grants) = rights_and_grants(&home);
+    assert!(rights.is_empty(), "{rights:?}");
+    assert_eq!(grants, ["photos:ro:myclient"]);
+}
+
+/// An export the server does not have stops the setup before anything is
+/// changed, and the error names the exports it has.
+#[test]
+fn limited_setup_refuses_a_missing_export() {
+    let home = home_with_exports("");
+    let bytes = std::fs::read(home.config()).unwrap();
+    let m = hex_export("music", "rw");
+    let out = home.try_setup(&client_id(), "myclient", &["--export-hex", &m]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("no export \"music\" (it has: docs, photos)"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), bytes);
+    assert!(probe(&home.state()).is_none(), "no daemon was started");
 }
 
 /// A child holding `daemon.lock` with a made-up record, as a daemon would.

@@ -159,7 +159,9 @@ is left alone. With no service manager, a foreign service file or
 
 For a saved server, `pair` checks it again: it updates irsync, starts the
 daemon if it has stopped and updates the server's `endpoint_id` if it
-changed. It never adds back `all_paths` removed on the server. A sync
+changed. It never adds back `all_paths` removed on the server; with `--export`,
+`--all-exports` or `--admin` it sets the client's rights to what they ask
+for. A sync
 to a server `pair` saved dials once and waits at most 15 seconds for the
 daemon to answer. It retries only when `dial_retries` is set, by
 `--dial-retries N`, in the server's table or in `[defaults]`: then it tries N
@@ -181,6 +183,9 @@ but refuses the client fails `pair` at once.
 | `--no-ssh-install` | Copy nothing to the server: use the irsync already at `~/.local/bin/irsync` there, and stop if it is missing or another version. Default: `ssh_install` in the config file, else install. |
 | `--server-no-dht` | Turn the server's DHT publishing off (`[daemon] dht = false`); a running daemon re-reads its settings. Without it the server's setting is left alone, and new servers publish. |
 | `--no-service` | Do not make the daemon a user service: start it in the background, until the server reboots. For a daemon you run your own way. |
+| `--export NAME=rw`, `--export NAME=ro` | Give the client only this export, read-write or read-only; repeat for more. The export must exist on the server. With this, `--all-exports` or `--admin`, the client gets no `all_paths`, and `admin` only with `--admin`. The book's page on pairing over ssh shows examples. |
+| `--all-exports rw`, `--all-exports ro` | Give the client every export on the server (`all_exports`), and no `all_paths`. |
+| `--admin[=BOOL]` | With `--export` or `--all-exports`: give the client `admin = "rw"` too (default: false). `--admin=true` alone: admin and no paths. `admin = "rw"` is as strong as `all_paths`. |
 | `--relay`, `--no-dht`, `--no-dns`, `--no-mdns`, `--address ADDR`, `--pq-key-exchange`, `--dial-retries N`, `--idle-timeout DUR` | How the check at the end reaches the daemon, as for a sync. They are not saved. `--no-dht` is about this machine's lookups; `--server-no-dht` about the server's publishing. |
 
 ## rsync-compatible flags

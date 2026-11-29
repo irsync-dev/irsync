@@ -736,6 +736,78 @@ fn all_paths_off_still_saves_name() {
     assert!(cfg.contains("[servers.myserver]"), "{cfg}");
 }
 
+/// `pair --export` sets up a client that may sync that export and
+/// nothing else: no `all_paths`, no `admin`.
+#[test]
+fn pair_with_an_export_grants_only_that_export() {
+    let w = World::new();
+    let (dest, other) = (w.server.path().join("dest"), w.server.path().join("other"));
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    w.server_config(
+        "",
+        &format!(
+            "[exports.dest]\npath = {:?}\n[exports.other]\npath = {:?}\n",
+            dest.display(),
+            other.display()
+        ),
+    );
+    let err = ok(&w.irsync_pair(&["myserver", "--export", "dest=rw"]));
+    assert!(err.contains("only dest=rw"), "{err}");
+    let id = client_id(w.client.path());
+    assert!(!all_paths_granted(&w, &id), "{}", w.server_toml());
+    let t: toml::Table = w.server_toml().parse().unwrap();
+    let c = t["clients"]["myclient"].as_table().unwrap();
+    assert!(
+        !c.contains_key("admin") && !c.contains_key("all_paths"),
+        "{c:?}"
+    );
+
+    ok(&w.irsync(&["-a", &w.src_arg(), "myserver:dest"]));
+    same_tree(w.src.path(), &dest);
+    let o = w.irsync(&["-a", &w.src_arg(), "myserver:other"]);
+    assert!(
+        !o.status.success(),
+        "a push to an export not granted worked"
+    );
+    let outside = w.server.path().join("outside");
+    let o = w.irsync(&[
+        "-a",
+        &w.src_arg(),
+        &format!("myserver:{}", outside.display()),
+    ]);
+    assert!(
+        !o.status.success(),
+        "a push to a path outside every export worked"
+    );
+    assert!(!outside.exists());
+}
+
+/// An export the server does not have stops `pair` before the server's
+/// config is changed.
+#[test]
+fn pair_with_a_missing_export_changes_nothing_there() {
+    let w = World::new();
+    w.server_config("", "");
+    let before = w.server_toml();
+    let o = w.irsync_pair(&["myserver", "--export", "photos=ro"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("no export \"photos\" (it has none)"), "{err}");
+    assert_eq!(w.server_toml(), before);
+}
+
+/// `--admin=false` alone would grant nothing: refused before any ssh.
+#[test]
+fn pair_with_only_admin_false_runs_no_ssh() {
+    let w = World::new();
+    let o = w.irsync_pair(&["myserver", "--admin=false"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    assert!(err.contains("would grant this client nothing"), "{err}");
+    assert_eq!(w.ssh_calls(), 0);
+}
+
 #[test]
 fn other_platform_changes_nothing() {
     let mut w = World::new();
