@@ -1,7 +1,8 @@
 # Configuration
 
 One file holds everything: `~/.config/irsync/irsync.toml`, or
-`$XDG_CONFIG_HOME/irsync/irsync.toml` when that is set. It is optional; a
+`$XDG_CONFIG_HOME/irsync/irsync.toml` when that is set; on Windows
+`%APPDATA%\irsync\irsync.toml`. It is optional; a
 missing file is the same as an empty one, and every key has a default except
 where noted. The [management commands](management.md) edit it for you and keep
 its comments and the order of its servers, clients and exports (they rewrite the rest in
@@ -15,7 +16,8 @@ tables are errors that name the file, the line and the key.
 
 - A **duration** is `N[s|m|h|d]`, such as `90s`, `30m`, `1h` or `7d`; a
   number without a unit, as a string or as a TOML integer, is seconds.
-- A **path** may start with `~`, which stands for the home directory.
+- A **path** may start with `~`, which stands for the home directory
+  (`%USERPROFILE%` on Windows).
 - An **`EndpointId`** is hex or z-base-32, as iroh prints it.
 - An **address** is `ip:port`, `[ipv6]:port` or `host:port`.
 
@@ -141,6 +143,9 @@ daemon refuses connections until it is closed again.
 Only regular files are checked. A passphrase read from a pipe, such as
 `--passphrase-file <(pass show irsync)`, is used as it is.
 
+On Windows none of these checks is made yet, and `unsafe_config_allowed`
+changes nothing; see [Known limitations](limitations.md#windows).
+
 ## Identity and state
 
 | Key | Default | Meaning |
@@ -156,6 +161,12 @@ generated there. An encrypted key needs a passphrase, from
 `--passphrase-file`, `IRSYNC_PASSPHRASE` or a prompt on a terminal. To make
 an encrypted key, run `irsync id generate --passphrase-file PATH`. Only
 file-based Ed25519 keys work.
+
+On Windows the default client key is `%USERPROFILE%\.irsync\id_ed25519`,
+both the one looked for and the one generated, and `.ssh` is never looked in.
+The other defaults on this page are in `%APPDATA%\irsync` instead of
+`~/.config/irsync` and in `%LOCALAPPDATA%\irsync` instead of
+`~/.local/state/irsync`; see [Files and state](files-and-state.md#on-windows).
 
 The client and the daemon use different keys, so both can run in one account
 on one machine and reach each other.
@@ -267,7 +278,8 @@ file without it is read as version 2. Any other version is an error.
 `[daemon]` configures `irsync daemon`. On SIGHUP the daemon re-reads this
 table and rebinds. Changes to `debug_addr`, to `[telemetry]` and to the
 top-level `state_dir` take effect at the next start; the reload logs each at
-`warn`.
+`warn`. Windows has no SIGHUP: there a change to this table takes effect when
+the daemon is restarted.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -285,7 +297,7 @@ top-level `state_dir` take effect at the next start; the reload logs each at
 | `pq_key_exchange` | `prefer` | `require`: close the connection of a client that does not offer the post-quantum key exchange, for every export. The client is told to upgrade. See [Post-quantum key exchange](#post-quantum-key-exchange). |
 | `debug_addr` | off | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. |
 | `allow_all_paths` | `true` | Honour every client's `all_paths`. `false`: the daemon ignores `all_paths` and makes no automatic exports, so clients reach only the exports granted to them. |
-| `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). |
+| `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). Not checked on Windows, where an elevated daemon starts like any other. |
 
 ## Telemetry
 

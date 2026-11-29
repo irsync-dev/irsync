@@ -9,6 +9,8 @@ All under `~/.config/irsync/`, or `$XDG_CONFIG_HOME/irsync/` when that is
 set, all optional. There is no lookup under `/etc`; a daemon run system-wide
 is given `--config` (see
 [Run the daemon](../how-to/run-the-daemon.md#run-it-as-its-own-account)).
+On Windows the config directory is `%APPDATA%\irsync`; see
+[On Windows](#on-windows).
 
 | File | Holds |
 | --- | --- |
@@ -19,7 +21,8 @@ is given `--config` (see
 
 Generated private keys are written with mode 0600, in OpenSSH format. irsync
 refuses a key that other users can read or write; see
-[File permissions](configuration.md#file-permissions).
+[File permissions](configuration.md#file-permissions). On Windows there are
+no modes and nothing is checked; see [Known limitations](limitations.md#windows).
 The `.pub` file beside each holds the public key line. `irsync id show` prints the
 `EndpointId` of either key, under a `client:` or `daemon:` label; see
 [the `id` commands](management.md#id).
@@ -36,8 +39,8 @@ that is set.
 
 irsync reads `XDG_CONFIG_HOME` and `XDG_STATE_HOME` only when they hold an
 absolute path, as the XDG rules say, and only on Linux, macOS and the other
-Unix systems. On Windows the config directory is `%APPDATA%\irsync` and the
-state directory `%LOCALAPPDATA%\irsync`. The client and the daemon use the same layout.
+Unix systems. On Windows the state directory is `%LOCALAPPDATA%\irsync`. The
+client and the daemon use the same layout.
 
 | Path | Holds |
 | --- | --- |
@@ -67,6 +70,26 @@ at the cost of hashing files again and of losing the sessions that could have
 resumed. To remove only what nobody is coming back for, see
 [Clean up state](../how-to/clean-up.md).
 
+## On Windows
+
+| File | Location |
+| --- | --- |
+| `irsync.toml` | `%APPDATA%\irsync\irsync.toml` |
+| The daemon's key | `%APPDATA%\irsync\daemon_ed25519` |
+| The client's key | `%USERPROFILE%\.irsync\id_ed25519` |
+| The state directory | `%LOCALAPPDATA%\irsync` |
+
+irsync on Windows never looks in `.ssh` and never writes there. Its keys
+usually have no passphrase, and they do not belong beside your ssh keys. The
+client's key is looked for at `%USERPROFILE%\.irsync\id_ed25519` and
+generated there when it is missing; `[defaults] identity` and `--identity`
+still name another file. In a configured path, `~` stands for
+`%USERPROFILE%`. When an environment variable is unset or empty, irsync
+takes the folder Windows names for it.
+
+The modes on this page are Unix ones. On Windows a file irsync makes, a
+`.part` file included, gets the access its folder passes on.
+
 ## On a server paired over ssh
 
 `irsync pair` (see [Your first sync](../tutorial/first-sync.md#the-quick-way-over-ssh))
@@ -80,7 +103,7 @@ Over ssh it then runs `irsync
 ssh-setup`, a hidden command that grants the client, makes the daemon's key
 when it is missing and starts the daemon, as a user service when it can: `~/.config/systemd/user/irsync.service` on Linux or `~/Library/LaunchAgents/org.irsync.daemon.plist` on macOS, each marked "Written by irsync pair". The server's config, keys and state
 are the usual ones above; a daemon it starts in the background writes `daemon.log` in the
-state directory.
+state directory. `pair` cannot set up a Windows server yet.
 
 ## In the synced trees
 

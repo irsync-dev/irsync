@@ -144,6 +144,10 @@ sync, push, pull or listing never does. `HOST` is an ssh destination, such as
 It prints what it did and ends with `paired with myserver; syncs go over
 iroh, not ssh`. The account you log in to must not be root.
 
+On Windows `pair` is not available yet: it stops at once with exit code 2
+and `irsync: ssh onboarding is not available on Windows yet`. It cannot set
+up a Windows server from another machine either.
+
 A release build downloads the release files on this machine, for every server
 platform. If that fails and the server has the same OS and CPU, it installs
 this machine's own files instead. The server needs no internet access.
@@ -331,11 +335,11 @@ These have no rsync counterpart.
 | `--no-mdns` | Do not look the daemon up with mDNS on the local network for this run. |
 | `--address ADDR` | Dial the daemon at `ip:port`, `[ipv6]:port` or `host:port` directly; repeatable. Turns the relay, DNS, DHT, mDNS and the port mapper off, and binds the client to the local address it dials from (see [Keep to one path](../how-to/direct-and-relay.md#keep-to-one-path)). The daemon's `EndpointId` is still required and still checked. |
 | `--config PATH` | The config file. Default: `~/.config/irsync/irsync.toml`. |
-| `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519` when it exists, else `~/.ssh/id_ed25519` when it exists, else a key generated at `~/.config/irsync/id_ed25519`. A named file is the whole answer: when it is missing, a key is generated there. |
+| `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519` when it exists, else `~/.ssh/id_ed25519` when it exists, else a key generated at `~/.config/irsync/id_ed25519`. On Windows the default is `%USERPROFILE%\.irsync\id_ed25519`, looked for and generated there; `.ssh` is never used. A named file is the whole answer: when it is missing, a key is generated there. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted key from the first line of this file. Without it, `IRSYNC_PASSPHRASE` is used, else a prompt when stdin is a terminal. |
 | `--no-resume` | Start a fresh plan instead of resuming a dormant session. Partial files are still picked up. |
 | `--no-rename-detection` | Do not fill files from other files on the receiving side that hold the same content or parts of it, so a moved or copied file is transferred again. A changed file still reuses its own old version. |
-| `--debug-addr ADDR` | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. The port stays open after the sync until SIGINT or SIGHUP. |
+| `--debug-addr ADDR` | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. The port stays open after the sync until SIGINT or SIGHUP; on Windows until Ctrl-C or Ctrl-Break. |
 | `--debug-port-no-wait` | With `--debug-addr`, close the port when the sync ends instead of waiting. |
 
 The connection settings resolve in this order: the flag, then the server's
@@ -445,12 +449,16 @@ warning level, counted like the sync's `-v`: `-vv` gives info, `-vvv` debug,
 and `RUST_LOG` overrides all of them. When stdout is a terminal, the daemon
 first prints a banner with its version, relay and discovery settings.
 
+On Windows, Ctrl-C, Ctrl-Break or closing its console window stops the
+daemon. It has no SIGHUP there and does not reload: restart it to apply a
+change to the `[daemon]` settings.
+
 | Flag | Meaning |
 | --- | --- |
 | `--config PATH` | The config file. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted daemon key from the first line of this file. |
 | `--listen ADDR` | Bind this socket (`ip:port`, `[ipv6]:port` or `host:port`; port 0 lets the system pick) instead of the config's `listen` list. Repeatable, at most one IPv4 and one IPv6. |
-| `--run-as-root-i-know-what-i-am-doing` | Start even as root. Without it, or [`allow_root = true`](configuration.md#daemon) under `[daemon]`, the daemon refuses to run as root: it has not had a security audit, and as root any client with write access can create setuid files and device nodes. |
+| `--run-as-root-i-know-what-i-am-doing` | Start even as root. Without it, or [`allow_root = true`](configuration.md#daemon) under `[daemon]`, the daemon refuses to run as root: it has not had a security audit, and as root any client with write access can create setuid files and device nodes. On Windows it is not checked: an elevated daemon starts like any other. |
 | `-v`, `--verbose` | Nothing extra; `-vv` and up log more. See [Flags every command takes](#flags-every-command-takes). |
 | `-q`, `--quiet` | Log errors only. |
 

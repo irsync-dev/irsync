@@ -2,8 +2,9 @@
 
 `irsync daemon` runs in the foreground and never puts itself in the
 background. Let a service manager start it, restart it and collect its logs:
-systemd on Linux, launchd on macOS. Its flags are in
-[Command line](../reference/command-line.md#irsync-daemon).
+systemd on Linux, launchd on macOS. On Windows irsync has no service of its
+own yet; see [Known limitations](../reference/limitations.md#windows). Its
+flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
 ## What it prints
 
@@ -303,6 +304,10 @@ and flushes its telemetry. SIGTERM is what `systemctl stop` and launchd send
 to stop a job. A session cut off this way resumes like any dropped
 connection. SIGHUP does not stop the daemon; it
 [reloads the settings](change-exports.md#reload-the-daemon-settings).
+
+On Windows, Ctrl-C, Ctrl-Break or closing the daemon's console window stops
+it cleanly. There is no SIGHUP and no reload: restart the daemon to apply
+changed `[daemon]` settings.
 
 ## See also
 

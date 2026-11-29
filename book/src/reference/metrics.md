@@ -59,8 +59,8 @@ column.
 | `irsync_sessions_active` | count | | Sessions the daemon is serving. |
 | `irsync_streams_open` | count | | Open data streams. |
 | `irsync_hash_queue_depth` | count | | Hash jobs waiting for a worker. |
-| `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. |
-| `process_max_resident_memory_bytes` | bytes | | Peak resident set size. |
+| `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. Always 0 on Windows. |
+| `process_max_resident_memory_bytes` | bytes | | Peak resident set size. Always 0 on Windows. |
 | `process_open_fds` | count | | Open file descriptors. |
 
 ## Busy time and peer wait

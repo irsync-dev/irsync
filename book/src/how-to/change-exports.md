@@ -2,7 +2,8 @@
 
 A running daemon picks up most changes without a restart. Exports, grants and
 clients apply from the next connection. The `[daemon]` settings apply when you
-send it SIGHUP. Only a few settings wait for the next start.
+send it SIGHUP. Only a few settings wait for the next start. On Windows the
+daemon has no reload: restart it to apply the `[daemon]` settings.
 
 Run the commands on the daemon's machine, as the daemon's account and with the
 daemon's `--config` (see [Run the daemon](run-the-daemon.md#run-it-as-its-own-account)).
@@ -76,7 +77,8 @@ exports inside it, is in
    ```
 
    Under the systemd unit from [Run the daemon](run-the-daemon.md#under-systemd),
-   `systemctl reload irsync` does the same.
+   `systemctl reload irsync` does the same. On Windows there is no SIGHUP:
+   stop the daemon and start it again instead.
 
 The daemon re-reads the config file and applies `listen`, `relay`,
 `dht`, `dns`, `mdns`, `congestion`, `pq_key_exchange`, `portmap`,
