@@ -59,9 +59,12 @@ Three claims together, none leading:
 
 ## Capabilities and Constraints
 
-- Linux and macOS. Not Windows yet. No extended attributes, ACLs, `-X`,
-  `-A` or `-z`. Both ends must run irsync: it is not a drop-in rsync
-  replacement. The current list is `book/src/reference/limitations.md`.
+- Linux, macOS and Windows, and syncs between them. On Windows: local NTFS
+  only, no ssh onboarding (`irsync pair`), and no release build or installer
+  yet; build it from source. A sync between Unix and Windows never carries
+  owners or groups. No extended attributes, ACLs, `-X`, `-A` or `-z`. Both
+  ends must run irsync: it is not a drop-in rsync replacement. The current
+  list is `book/src/reference/limitations.md`.
 - Release channels: stable, beta, alpha. There is no stable release yet;
   the first will be v0.1.0.
 - The landing page shows the current versions from git at build time; it
