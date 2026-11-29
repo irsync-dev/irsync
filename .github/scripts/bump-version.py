@@ -1,0 +1,167 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""Prepares a release commit: sets VERSION (for example 1.2.3 or
+1.2.3-beta.1, without a "v") in Cargo.toml ([workspace.package]) and in
+packaging/dist/dist.toml, updates Cargo.lock and fuzz/Cargo.lock to match, and
+commits the four files as "Release vVERSION" on a new branch, bump-vVERSION.
+The release notes are not its work: when CHANGELOG.md has no section for the
+version yet, it says so at the end.
+
+Run bump-version.sh on the branch the bump goes to (bump-branch.sh has the
+rule): main for a pre-release or X.Y.0 while main is on the line X.Y,
+otherwise release-X.Y. It reads main's version from origin/main, so fetch
+first. That branch only takes changes through a pull request, so the program
+does not push and does not tag: open the pull request and merge it once "CI
+result" passes. After a bump on main, release-prepare.yml creates or rebases
+release-X.Y onto main. Then start the release gate on release-X.Y. The gate
+ends at a draft release; sign-release.sh signs it, and with --publish
+publishes it, which creates the tag. The program prints those commands at the
+end.
+
+Run it anywhere in the repo, with no uncommitted changes to tracked files.
+"""
+import os
+import re
+import subprocess
+import sys
+import tomllib
+
+import releaselib as rl
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def sibling(name, *args, **kw):
+    """Runs the program name beside this one, with the same Python."""
+    return subprocess.run([sys.executable, os.path.join(HERE, name), *args], **kw)
+
+
+def out(*cmd):
+    """cmd's stdout, as $(cmd) gives it; stops with its exit if it fails, as
+    set -e does."""
+    code, text = rl.run(*cmd)
+    if code:
+        sys.exit(code)
+    return text
+
+
+def set_version(version, path, table):
+    """Replaces the `version = "..."` line inside the given table of the file,
+    leaving everything else (comments, layout, other tables) as it is."""
+    with open(path) as f:
+        text = f.read()
+    # The table header, then its lines up to the next header.
+    pattern = (r'(^\[' + re.escape(table) + r'\][ \t]*\n(?:(?!\[).*\n)*?)'
+               r'version = "[^"]*"[ \t]*$')
+    text, n = re.subn(pattern, lambda m: m.group(1) + f'version = "{version}"',
+                      text, count=1, flags=re.M)
+    if n != 1:
+        sys.exit(f"error: no version line in [{table}] of {path}")
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def run(argv):
+    if len(argv) != 1:
+        raise rl.Usage
+    version = argv[0]
+    tag = f"v{version}"
+
+    os.chdir(out("git", "rev-parse", "--show-toplevel"))
+
+    # Same rules as the release gate, so a version that passes here passes there.
+    rl.check_release_tag(tag)
+
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--"]).returncode:
+        print("error: there are uncommitted changes. Commit or stash them first.", file=sys.stderr)
+        return 1
+
+    if sibling("check-release-tag.py", "--versions", tag, stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL).returncode == 0:
+        print(f"error: the version is already {version}.", file=sys.stderr)
+        return 1
+
+    # The branch the bump goes to; the version is already valid here.
+    r = subprocess.run(["git", "show", "origin/main:Cargo.toml"], stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, text=True)
+    if r.returncode:
+        print("error: can't read Cargo.toml on origin/main. Run: git fetch origin",
+              file=sys.stderr)
+        return 1
+    main_version = tomllib.loads(r.stdout)["workspace"]["package"]["version"]
+    b = sibling("bump-branch.py", version, main_version, stdout=subprocess.PIPE, text=True)
+    if b.returncode:
+        return b.returncode
+    base = b.stdout.rstrip("\n")
+    release_branch = rl.release_branch(version)
+    current = out("git", "branch", "--show-current")
+    if current != base:
+        print(f"error: the version bump for {version} goes to {base} (main is at {main_version}), "
+              f"but you are on {current or 'a detached HEAD'}.", file=sys.stderr)
+        print(f"Run: git switch {base} && git pull --ff-only", file=sys.stderr)
+        return 1
+
+    branch = f"bump-{tag}"
+    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                      stdout=subprocess.DEVNULL).returncode == 0:
+        print(f"error: the branch {branch} already exists.", file=sys.stderr)
+        return 1
+
+    set_version(version, "Cargo.toml", "workspace.package")
+    set_version(version, "packaging/dist/dist.toml", "package")
+
+    # Make sure the right keys changed: this is the gate's own check.
+    code = sibling("check-release-tag.py", "--versions", tag, stdout=subprocess.DEVNULL).returncode
+    if code:
+        return code
+
+    # Write the new version into Cargo.lock without touching any other package.
+    rl.must("cargo", "update", "--workspace", "--quiet")
+    meta = ["cargo", "metadata", "--locked", "--format-version", "1"]
+    code = subprocess.run(meta, stdout=subprocess.DEVNULL).returncode
+    if code:
+        return code
+    # The fuzz targets are a project of their own, outside the workspace, with
+    # a lock file of their own. It records the workspace crates' versions too,
+    # and CI builds it with --locked. --workspace here takes in the crates it
+    # uses by path, and nothing from crates.io.
+    rl.must("cargo", "update", "--manifest-path", "fuzz/Cargo.toml", "--workspace", "--quiet")
+    code = subprocess.run(["cargo", "metadata", "--manifest-path", "fuzz/Cargo.toml", "--locked",
+                           "--format-version", "1"], stdout=subprocess.DEVNULL).returncode
+    if code:
+        return code
+
+    rl.must("git", "switch", "--quiet", "-c", branch)
+    rl.must("git", "commit", "--quiet", "-m", f"Release {tag}", "--", "Cargo.toml", "Cargo.lock",
+            "fuzz/Cargo.lock", "packaging/dist/dist.toml")
+    rl.must("git", "log", "--oneline", "-1")
+
+    # The gate refuses a release without its notes, and so does a test in CI.
+    notes = ""
+    if sibling("changelog-section.py", version, stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL).returncode:
+        notes = (f"  # write the release notes in CHANGELOG.md, under the heading '## {tag}'\n"
+                 "  # (AGENTS.md, Release notes, says how), then:\n"
+                 f"  git commit -m 'Release notes for {tag}' -- CHANGELOG.md\n")
+    prepare = ""
+    if base == "main":
+        prepare = (f"  # create or rebase {release_branch} onto main:\n"
+                   f"  gh workflow run release-prepare.yml --ref main -f version={version}\n")
+
+    print(f"""
+Next:
+{notes}  git push -u origin {branch}
+  gh pr create --fill --base {base}
+  # once "CI result" passes:
+  gh pr merge --merge
+{prepare}  gh workflow run release-gate.yml --ref {release_branch} -f version={version}
+  # once the gate has made the draft: sign it, check it on GitHub, then publish:
+  .github/scripts/sign-release.sh {version}
+  .github/scripts/sign-release.sh --publish {version}""")
+
+
+if __name__ == "__main__":
+    rl.main(run, "bump-version.sh VERSION   (for example 1.2.3 or 1.2.3-beta.1)", __doc__)

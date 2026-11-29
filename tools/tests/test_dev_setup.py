@@ -325,7 +325,7 @@ exit 0""")
         files = ["tools/dev-setup.sh", "tools/typecheck-targets", "rust-toolchain.toml", "fuzz/rust-toolchain.toml",
                  "Cargo.toml", "dist-workspace.toml",
                  ".github/workflows/site.yml", ".github/workflows/ci.yml",
-                 ".github/scripts/install-packaging-tools.sh"]
+                 ".github/scripts/install-packaging-tools.py"]
         for f in files:
             os.makedirs(os.path.dirname(os.path.join(repo, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(repo, f))
@@ -717,8 +717,8 @@ esac"""
 
     @unittest.skipUnless(os.uname().sysname == "Linux", "the packaging tools are checked on Linux only")
     def test_nfpm_is_held_to_the_ci_version(self):
-        with open(os.path.join(ROOT, ".github", "scripts", "install-packaging-tools.sh")) as f:
-            pin = re.search(r"^NFPM_VERSION=(\S+)$", f.read(), re.M).group(1)
+        with open(os.path.join(ROOT, ".github", "scripts", "install-packaging-tools.py")) as f:
+            pin = re.search(r'^NFPM_VERSION = "(\S+)"$', f.read(), re.M).group(1)
         install = rf" {{15}}go install github\.com/goreleaser/nfpm/v2/cmd/nfpm@v{re.escape(pin)}\n"
         r, out = self.check()
         self.assertRegex(out, rf"missing  nfpm {re.escape(pin)}, for the packaging tests \(optional\)\n" + install)
