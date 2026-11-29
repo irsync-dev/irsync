@@ -10,8 +10,10 @@ use crate::platform::Usage;
 // more handles than the receiver's window needs. The window is fixed.
 
 /// What [`handle_limit`] reports: the in-flight window is sized from it as
-/// on Unix (two handles per file in flight, a reserve for the rest).
-const HANDLE_WINDOW: u64 = 8192;
+/// on Unix (up to four handles per file in flight, a reserve of 256 for the
+/// rest). Enough for the whole window of 4096 files, as on Linux, also with
+/// a partial dir.
+const HANDLE_WINDOW: u64 = 4 * 4096 + 256;
 
 /// Nothing to raise on Windows: the fixed [`HANDLE_WINDOW`].
 pub fn raise_handle_limit() -> io::Result<u64> {
