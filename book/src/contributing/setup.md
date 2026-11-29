@@ -21,7 +21,7 @@ The workspace holds irsync itself and the tools that test it: `fileset`
 [`dev-setup.sh`](../../../tools/dev-setup.sh) sets most of this up and checks the rest. It installs
 rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
-nightly the fuzz targets build with, and cargo-nextest, cargo-deny,
+nightly the fuzz targets build with, uv, and cargo-nextest, cargo-deny,
 cargo-fuzz, zizmor, dist, actionlint, shellcheck and mdbook. The nightly
 is a large download, and only fuzzing and Miri need it. Those eight tools
 are downloaded from their release pages and checked against SHA-256s kept
@@ -38,6 +38,14 @@ It works on Linux, macOS and FreeBSD, and names the package for each one's
 package manager (`apt`, `brew`, `pkg`). It does not run on Windows; see
 [Windows](#windows).
 
+- **uv**, which runs the repository's Python programs and fetches the Python
+  they pin (see [The scripts](#the-scripts)). [`dev-setup.sh`](../../../tools/dev-setup.sh)
+  downloads it at CI's version and checks it against a SHA-256 kept in the
+  script. A newer uv you already have will do; `uv self update` updates
+  one you installed with uv's own installer. `tools/ci.sh check` stops
+  without it. uv has no build of itself or of Python for FreeBSD: there,
+  install both with `pkg` (`sudo pkg install uv python315`), and uv uses
+  that Python.
 - **Rust.** [`rust-toolchain.toml`](../../../rust-toolchain.toml) pins an exact Rust version, which rustup
   picks up; CI and releases use the same file. To move to a newer Rust, change
   the version there and run the full regression.
@@ -85,10 +93,11 @@ What you need:
 - **Git Bash,** which comes with Git for Windows, to run [`ci.sh`](../../../tools/ci.sh). The
   repository's [`.gitattributes`](../../../.gitattributes) keeps the shell scripts with LF line
   endings in the working tree, which bash needs.
-- **cargo-nextest,** which `tools/ci.sh check` runs. Install it by hand
-  (`cargo install --locked cargo-nextest`, or a release download).
-  [`dev-setup.sh`](../../../tools/dev-setup.sh) does not run on Windows. `tools/ci.sh check` there needs
-  no Python, pandoc, mandoc or rsync.
+- **cargo-nextest and uv,** which `tools/ci.sh check` runs. Install them by
+  hand: cargo-nextest with `cargo install --locked cargo-nextest` or a
+  release download, uv with `winget install astral-sh.uv` or uv's own
+  installer. [`dev-setup.sh`](../../../tools/dev-setup.sh) does not run on Windows. `tools/ci.sh check` there needs
+  no Python (uv fetches the one the scripts pin), pandoc, mandoc or rsync.
 - **Developer Mode,** for the symlink tests. Making a symlink needs Developer
   Mode, an elevated process or the symlink privilege. Without it, a test that
   needs a symlink prints a line that starts `skipping:` and passes. With the
@@ -116,8 +125,47 @@ run, nextest and the doc tests for those crates, and then a smoke run:
 Then an `irsync` daemon on loopback exports the tree, `irsync` pulls it into
 a copy, and `fileset` checks the copy against the tree's manifest. The
 daemon and the client keep their config, state and keys in the smoke run's
-temporary directory. A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
+temporary directory. Last, it runs each Python program's `.cmd` stand-in
+with `--help`. A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
 on Windows only `check` runs.
+
+## The scripts
+
+The repository's scripts are moving from shell to Python
+([#389](https://github.com/irsync-dev/irsync/issues/389)), so that they
+behave the same on Linux, macOS, FreeBSD and Windows. Each program `foo` is
+three files:
+
+- `foo.py`, the program. It starts with `#!/usr/bin/env -S uv run --script`
+  and an inline script block that pins Python, the same in every program:
+
+  ```python
+  # /// script
+  # requires-python = "==3.15.*"
+  # dependencies = []
+  # ///
+  ```
+
+  uv reads the block, fetches that Python if it is not there yet, and runs
+  the program with it. Third-party packages go into `dependencies`.
+- `foo.sh`, a short stand-in that runs `foo.py` under uv, so the command
+  people type stays as it was, for example `tools/bench-link.sh`.
+- `foo.cmd`, the same stand-in for Windows' `cmd.exe`. It is not
+  PowerShell, because Windows' execution policy often blocks `.ps1` files.
+  [`.gitattributes`](../../../.gitattributes) gives `.cmd` files CRLF line
+  endings, which `cmd.exe` needs.
+
+[`test_uv_programs.py`](../../../tools/tests/test_uv_programs.py) holds
+them to this: every `.py` file that starts with that line has both
+stand-ins, exactly as the test writes them, every program pins the same
+Python, and each one answers `--help`. To move to a newer Python, change the
+pin in every program at once.
+
+Two kinds of script stay shell: the installers
+([`site/install.sh`](../../../site/install.sh) and the one in
+[`packaging/installer`](../../../packaging/installer)), which run on
+machines that may have no uv, and are tested under both dash and bash; and
+the small fake programs the tests put on `PATH`.
 
 ## Continuous integration
 

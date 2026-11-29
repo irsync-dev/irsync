@@ -155,13 +155,19 @@ class CiScriptTests(unittest.TestCase):
         start, and `irsync id show` prints a client id."""
         log = os.path.join(tempfile.mkdtemp(prefix="ci-check-log-"), "calls")
         self.addCleanup(shutil.rmtree, os.path.dirname(log), ignore_errors=True)
-        logging = {n: f'echo "{n} $*" >> {log}; exit 0' for n in (fakes or ())}
+        # printf, not echo: dash's echo reads the backslash in tools\bench-link.cmd.
+        logging = {n: f"printf '%s\\n' \"{n} $*\" >> {log}; exit 0" for n in (*(fakes or ()), "cmd")}
+        # Not logged: uv only has to be there, and git lists the .cmd
+        # stand-ins that the Windows check runs (cmd, logged).
+        quiet = {"uv": 'echo "uv 0.13.8"',
+                 "git": 'case "$*" in "ls-files"*) echo tools/bench-link.cmd ;; esac'}
         stop = f'case "$*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
         prints = ('case "$*" in '
                   f'*" daemon "*) printf "endpoint id: {DAEMON_ID}\\nlistening on: {DAEMON_ADDR}\\n" ;; '
                   f'*" id show") echo {CLIENT_ID} ;; '
                   'esac; ')
-        r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}{prints}exit 0', uname=uname, fakes=logging)
+        r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}{prints}exit 0', uname=uname,
+                          fakes={**quiet, **logging})
         calls = []
         if os.path.exists(log):
             with open(log) as f:
@@ -193,7 +199,9 @@ class CiScriptTests(unittest.TestCase):
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[7:]
+        smoke = calls[7:19]
+        # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
+        self.assertEqual(calls[19:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 12, smoke)
         for c in smoke:
             self.assertRegex(c, r"^cargo run --locked -q --all-features -p (filegen|fileset|irsync) -- ")
@@ -232,6 +240,13 @@ class CiScriptTests(unittest.TestCase):
                          f"cargo run --locked -q --all-features -p fileset -- check --quiet --manifest {tree}/.fileset.sqlite {copy}")
         # The temporary directory is gone.
         self.assertFalse(os.path.exists(top))
+
+    def test_check_needs_uv(self):
+        # uv runs the Python programs: check stops before anything else without it.
+        r = self.run_with(["check"], 'echo "cargo $*"; exit 0', uname=WINDOWS)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ci.sh: uv not found; tools/dev-setup.sh installs it or says how", r.stderr)
+        self.assertNotIn("cargo fmt", r.stdout)
 
     def test_bare_run_on_windows_is_check_only(self):
         r, calls = self.run_check([], WINDOWS, WINDOWS_FAKES)

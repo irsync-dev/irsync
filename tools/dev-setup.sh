@@ -596,6 +596,60 @@ else
     bad "Python 3.11 or newer${py_v:+, have $py_v}" "$(hint python3)"
 fi
 
+# uv runs the Python programs (foo.py, started by foo.sh or foo.cmd, #389)
+# and fetches the Python they pin. tools/ci.sh check stops without it. Any
+# uv at CI's version (uv@VERSION in ci.yml) or newer will do. An older or
+# missing one is replaced by the release binary, checked against the hash
+# below and put next to the cargo tools; uv has none for FreeBSD, which gets
+# the package's hint. It is never compiled. To move to a new version, change
+# it in ci.yml and here, and take the hashes from the .sha256 file next to
+# each archive on the release page; tools/tests/test_dev_setup.py holds the
+# two together.
+uv_pin=$(sed -n 's/.*[ ,:]uv@\([0-9.]*\).*/\1/p' "$root/.github/workflows/ci.yml" | sed -n 1p)
+uv_hashes_for=0.13.8
+uv_sha256() {
+    case $1 in
+        x86_64-unknown-linux-musl) echo 61fb26dabc4f0cf1d050fc6c67d40e43e4fae2994af21ebc1e050b233bf2b5ed ;;
+        aarch64-unknown-linux-musl) echo 0c6f8593fcf1eadfc60e663b685c408267559d7c5d61c689bbb9f3a7e369ba32 ;;
+        x86_64-apple-darwin) echo a04c2ffeac28b2003a2c13caf538ab425fcd7def3e4a41571f4a8fb370a66af3 ;;
+        aarch64-apple-darwin) echo 6b71028a6b904f2ae3340ef52e595512de807d06c0a20eaef2f692581b246558 ;;
+    esac
+}
+uv_for="for the Python programs (tools/*.py)"
+uv_ok() { [ -n "$1" ] && version_ge "$1" "$uv_pin"; }
+uv_v=$(tool_version "uv --version")
+uv_fetched=false
+if ! uv_ok "$uv_v" && ! $check_only; then
+    if uv_ok "$(version_in_cargo_bin uv --version)"; then
+        uv_fetched=true
+    else
+        uv_target=$(tool_target)
+        uv_want=""
+        if [ -n "$uv_target" ] && [ "$uv_hashes_for" = "$uv_pin" ]; then
+            uv_want=$(uv_sha256 "$uv_target")
+        fi
+        if [ -n "$uv_want" ] && fetch_tool uv "$uv_pin" "$uv_target" \
+            "https://github.com/astral-sh/uv/releases/download/$uv_pin/uv-$uv_target.tar.gz" \
+            "$uv_want" "uv-$uv_target/uv"; then
+            uv_fetched=true
+        fi
+    fi
+    uv_v=$(tool_version "uv --version")
+fi
+if uv_ok "$uv_v"; then
+    ok "uv $uv_v"
+elif $uv_fetched && [ -z "$uv_v" ]; then
+    bad "uv $uv_pin, $uv_for; it is in $cargo_bin" "add $cargo_bin to PATH"
+elif $uv_fetched; then
+    bad "uv $uv_pin or newer, have $uv_v, $uv_for; $uv_pin is in $cargo_bin" "put $cargo_bin first in PATH"
+elif [ "$os" = FreeBSD ]; then
+    bad "uv $uv_pin or newer${uv_v:+, have $uv_v}, $uv_for" "sudo pkg install uv"
+elif [ -n "$uv_v" ]; then
+    bad "uv $uv_pin or newer, have $uv_v, $uv_for" "uv self update, or tools/dev-setup.sh"
+else
+    bad "uv $uv_pin or newer, $uv_for" "tools/dev-setup.sh"
+fi
+
 # The workflow rule tests (tools/ci.sh workflows) read YAML.
 if have python3 && python3 -c 'import yaml' >/dev/null 2>&1; then
     ok "PyYAML"

@@ -1,5 +1,7 @@
-"""Tests for tools/bench-link.sh, run against this machine: a fake ssh runs
-the server's commands here, and a fake irsync copies with cp."""
+"""Tests for tools/bench-link.py, through tools/bench-link.sh and uv, run
+against this machine: a fake ssh runs the server's commands here, and a fake
+irsync copies with cp."""
+import json
 import os
 import shutil
 import socket
@@ -41,6 +43,22 @@ if [ -n "${FAKE_IRSYNC_PARTIAL:-}" ]; then rm "$dest/a/f1"; fi
 """
 
 
+def uv_dirs():
+    """uv's cache and Python directories, as this user has them: the tests give
+    the script a HOME of its own, and uv should not fetch Python again there."""
+    env = {}
+    for var, cmd in (("UV_CACHE_DIR", ["uv", "cache", "dir"]),
+                     ("UV_PYTHON_INSTALL_DIR", ["uv", "python", "dir"])):
+        if shutil.which("uv"):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                env[var] = r.stdout.strip()
+    return env
+
+
+UV_DIRS = uv_dirs()
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -69,7 +87,7 @@ class BenchLinkTests(unittest.TestCase):
         self.write_exe(self.irsync, IRSYNC)
         self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"],
                         HOME=self.home, LOG=self.log,
-                        IRSYNC_BENCH_DIR=os.path.join(self.tmp, "state"))
+                        IRSYNC_BENCH_DIR=os.path.join(self.tmp, "state"), **UV_DIRS)
         self.env.pop("XDG_STATE_HOME", None)
         self.env.pop("BENCH_LINK_PROC", None)
 
@@ -197,10 +215,10 @@ class BenchLinkTests(unittest.TestCase):
         state = os.path.join(self.tmp, "state")
         with open(os.path.join(state, "current")) as f:
             session = f.read().strip()
-        with open(os.path.join(state, session, "session")) as f:
-            text = f.read()
+        with open(os.path.join(state, session, "session.json")) as f:
+            saved = json.load(f)
         # The fake ssh runs in this test's working directory, its "home".
-        self.assertIn(f"dest='{os.getcwd()}/bench/dest'", text)
+        self.assertEqual(saved["dest"], f"{os.getcwd()}/bench/dest")
 
     def test_sessions_lists_them_and_marks_the_current(self):
         self.init()

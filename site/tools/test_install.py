@@ -11,6 +11,14 @@ SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
 BASE = "https://github.com/irsync-dev/irsync/releases/download"
 ROOT = Path(__file__).resolve().parent.parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "minisign"
+# The shell that runs install.sh: INSTALLER_TEST_SHELL=bash or dash, else sh.
+# CI runs these tests under both (#389).
+SHELL_PATH = shutil.which(os.environ.get("INSTALLER_TEST_SHELL", "sh"))
+
+
+def tool_path(tool):
+    """Where a tool linked into a bare PATH comes from; sh is the shell under test."""
+    return SHELL_PATH if tool == "sh" else shutil.which(tool)
 
 
 class InstallTest(unittest.TestCase):
@@ -25,7 +33,7 @@ class InstallTest(unittest.TestCase):
                 "IRSYNC_INSTALL_DRY_RUN": "1",
             }
             return subprocess.run(
-                ["sh", str(SCRIPT), *args], env=env, capture_output=True, text=True
+                [SHELL_PATH, str(SCRIPT), *args], env=env, capture_output=True, text=True
             )
 
     def picked(self, tags, *args):
@@ -106,7 +114,7 @@ class SignatureTest(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         for tool in self.TOOLS:
-            (self.bin / tool).symlink_to(shutil.which(tool))
+            (self.bin / tool).symlink_to(tool_path(tool))
         self.test_key = (FIXTURES / "test.pub").read_text().splitlines()[1]
 
     def add_minisign(self):
@@ -310,7 +318,7 @@ class ShellTest(unittest.TestCase):
             for n in range(1, len(lines)):
                 part = "\n".join(lines[:n]) + "\n"
                 r = subprocess.run(
-                    ["sh", "-s", "--", "--no-modify-path"],
+                    [SHELL_PATH, "-s", "--", "--no-modify-path"],
                     input=part, env=env, capture_output=True, text=True,
                 )
                 # A syntax error on stderr is fine; installing anything is not.
@@ -318,7 +326,7 @@ class ShellTest(unittest.TestCase):
                 self.assertNotIn("installing", r.stderr, f"cut after line {n}")
 
     def test_posix_sh(self):
-        subprocess.run(["sh", "-n", str(SCRIPT)], check=True)
+        subprocess.run([SHELL_PATH, "-n", str(SCRIPT)], check=True)
         dash = shutil.which("dash")
         if dash:
             subprocess.run([dash, "-n", str(SCRIPT)], check=True)
@@ -353,7 +361,7 @@ class FetchFlagsTest(unittest.TestCase):
             bindir = Path(tmp) / "bin"
             bindir.mkdir()
             for tool in TOOLS:
-                (bindir / tool).symlink_to(shutil.which(tool))
+                (bindir / tool).symlink_to(tool_path(tool))
             fake = bindir / fetcher
             fake.write_text(FAKE_FETCHER)
             fake.chmod(0o755)

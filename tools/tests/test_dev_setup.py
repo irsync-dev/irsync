@@ -27,8 +27,15 @@ def typecheck_targets():
 TARGETS = "\\n".join(dict.fromkeys(["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
                                      *typecheck_targets()]))
 
+def uv_pin():
+    """The uv version CI installs, which tools/dev-setup.sh holds to."""
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        return re.search(r"[ ,:]uv@([0-9.]+)", f.read()).group(1)
+
+
 GOOD = {
     "cc": "echo cc",
+    "uv": f"echo 'uv {uv_pin()} (0000000 2026-11-12)'",
     "git": 'if [ "$1" = -C ]; then echo .githooks; else echo "git version 2.50.0"; fi',
     "rsync": "echo 'rsync  version 3.4.1  protocol version 32'",
     "python3": "echo 'Python 3.12.3'",
@@ -416,6 +423,79 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
         self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 8)
+
+    # uv (#389): required, any version at CI's or newer, downloaded and
+    # checked like the tools above, never compiled.
+
+    def uv_hashes(self):
+        with open(SCRIPT) as f:
+            script = f.read()
+        body = re.search(r"^uv_sha256\(\) \{\n(.*?)^\}", script, re.M | re.S).group(1)
+        return (re.search(r"^uv_hashes_for=(\S+)$", script, re.M).group(1),
+                dict(re.findall(r"^ +(\S+)\) echo ([0-9a-f]{64}) ;;$", body, re.M)))
+
+    def test_uv_hashes_are_for_the_pin(self):
+        version, hashes = self.uv_hashes()
+        self.assertEqual(version, uv_pin())
+        self.assertEqual(sorted(hashes), ["aarch64-apple-darwin", "aarch64-unknown-linux-musl",
+                                          "x86_64-apple-darwin", "x86_64-unknown-linux-musl"])
+
+    def test_missing_uv_is_required(self):
+        r, out = self.check(uv=None)
+        self.assertEqual(r.returncode, 1, out)
+        self.assertRegex(out, rf"missing +uv {re.escape(uv_pin())} or newer, for the Python programs.*"
+                              r"\(required\)\n +tools/dev-setup\.sh\n")
+
+    def test_old_uv_is_required_and_named(self):
+        r, out = self.check(uv="echo 'uv 0.1.0'")
+        self.assertEqual(r.returncode, 1, out)
+        self.assertRegex(out, r"missing +uv \S+ or newer, have 0\.1\.0.*\(required\)\n +uv self update")
+
+    def test_newer_uv_will_do(self):
+        r, out = self.check(uv="echo 'uv 99.0.0 (abc 2030-01-01)'")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertRegex(out, r"ok +uv 99\.0\.0\n")
+
+    def test_uv_on_freebsd_names_the_package(self):
+        r, out = self.check(uv=None, uname=FREEBSD)
+        self.assertRegex(out, r"missing +uv .*\(required\)\n +sudo pkg install uv\n")
+
+    def uv_download(self, sha=None):
+        """A curl that "downloads" uv as the real archive is packed, and a
+        sha256sum that prints sha, or the hash the script expects."""
+        version, hashes = self.uv_hashes()
+        sha = sha or hashes["x86_64-unknown-linux-musl"]
+        curl = f"""out=; url=
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+case $url in
+  *astral-sh/uv/releases/download/{version}/uv-x86_64-unknown-linux-musl.tar.gz) ;;
+  *) exit 22 ;;
+esac
+d=$(mktemp -d)
+mkdir "$d/uv-x86_64-unknown-linux-musl"
+printf '#!/bin/sh\\necho "uv {version} (fake)"\\n' > "$d/uv-x86_64-unknown-linux-musl/uv"
+chmod +x "$d/uv-x86_64-unknown-linux-musl/uv"
+tar -czf "$out" -C "$d" uv-x86_64-unknown-linux-musl
+rm -rf "$d"
+"""
+        return {"curl": curl, "sha256sum": f'echo "{sha}  $1"'}
+
+    def test_setup_downloads_uv(self):
+        out, calls = self.setup(uname=LINUX, uv=None, **self.uv_download())
+        self.assertRegex(out, rf"running +download uv {re.escape(uv_pin())} \(x86_64-unknown-linux-musl\)")
+        self.assertRegex(out, rf"ok +uv {re.escape(uv_pin())}\n")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", "uv")))
+        self.assertNotIn("install --locked uv", calls)
+
+    def test_setup_refuses_a_tampered_uv(self):
+        out, calls = self.setup(uname=LINUX, uv=None, **self.uv_download(sha="0" * 64))
+        self.assertRegex(out, r"refused +uv download: SHA-256 is 0{64}, expected")
+        self.assertRegex(out, r"missing +uv .*\(required\)")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", "uv")))
+        self.assertNotIn("install --locked uv", calls)
 
     def test_setup_on_a_mac_takes_the_universal_nextest(self):
         out, calls = self.setup(uname=MAC, **self.good_downloads())
