@@ -10,6 +10,7 @@ on:
     paths:
       - 'packaging/**'
       - 'dist-workspace.toml'
+      - '.github/build-setup.yml'
       - '.github/workflows/release*.yml'
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
@@ -19,6 +20,7 @@ on:
     paths:
       - 'packaging/**'
       - 'dist-workspace.toml'
+      - '.github/build-setup.yml'
       - '.github/workflows/release*.yml'
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
@@ -39,6 +41,13 @@ jobs:
 
       - name: Install the packaging tools
         run: .github/scripts/install-packaging-tools.sh
+
+      # uv runs the packaging programs (packaging/*.py behind the .sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
 
       # The installers stay plain /bin/sh, so they are tested under dash
       # (Debian's and Ubuntu's sh) and bash (macOS's sh, in its POSIX mode).

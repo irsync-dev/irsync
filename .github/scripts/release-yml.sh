@@ -75,6 +75,34 @@ awk -v line="          $cleanup" '
     }' "$workflow" >"$tmp/manifest"
 cp "$tmp/manifest" "$workflow"
 
+# uv, for the build scripts (packaging/dist/build.sh and
+# packaging/installer/build-installer.sh run their .py under uv, #389).
+# dist puts the steps of .github/build-setup.yml (github-build-setup) into
+# build-local-artifacts only; build-global-artifacts, which builds the
+# installer, gets the same steps here, as dist wrote them.
+first=$(sed -n 's/^- name: \(.*\)$/\1/p' .github/build-setup.yml | sed -n 1p)
+awk -v first="      - name: \"$first\"" '
+    $0 == first { on = 1; print; next }
+    on && /^      - / { exit }
+    on && /^  [A-Za-z0-9_-]+:$/ { exit }
+    on { print }' "$workflow" >"$tmp/setup"
+if [ ! -s "$tmp/setup" ]; then
+    echo "release-yml.sh: no '$first' step from .github/build-setup.yml in what dist wrote; did dist change its template?" >&2
+    exit 1
+fi
+awk -v setup="$tmp/setup" '
+    /^  [A-Za-z0-9_-]+:$/ { job = $1 }
+    job == "build-global-artifacts:" && $0 == "      - id: cargo-dist" && !done {
+        while ((getline line < setup) > 0) print line
+        done = 1
+    }
+    { print }
+    END { if (!done) exit 1 }' "$workflow" >"$tmp/global" || {
+    echo "release-yml.sh: no '- id: cargo-dist' step in build-global-artifacts; did dist change its template?" >&2
+    exit 1
+}
+cp "$tmp/global" "$workflow"
+
 cp "$workflow" "$tmp/generated"
 restore
 if [ "$mode" = write ]; then

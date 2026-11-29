@@ -16,7 +16,7 @@ someone promotes.
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
 | [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
-| [`build.sh`](../../../site/build.sh), [`serve.sh`](../../../site/serve.sh), [`deploy.sh`](../../../site/deploy.sh) | Build, serve locally and deploy. Not deployed. |
+| [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
 | [`book/`](../../../book) | The mdbook: [`book.toml`](../../../book/book.toml), the pages in [`book/src/`](../../../book/src), theme overrides in [`book/theme/`](../../../book/theme) ([`irsync.css`](../../../book/theme/irsync.css); [`picker.js`](../../../book/theme/picker.js), which trims the theme picker; [`home-link.js`](../../../book/theme/home-link.js), which links the title to the landing page; [`a11y.js`](../../../book/theme/a11y.js), which adds the skip link; [`theme/favicon.svg`](../../../book/theme/favicon.svg), the same icon as the landing page's). |
@@ -286,7 +286,7 @@ and falls back to the next faces in each stack. The empty
 [`fonts.css`](../../../book/theme/fonts/fonts.css) keeps mdbook from copying its own web fonts,
 and the build removes that stylesheet and its link from every book page.
 To use another weight or style, add its `@font-face` rule, the file to
-the copy list in [`build.sh`](../../../site/build.sh), and, for the landing page, a preload
+the copy list in [`build.py`](../../../site/build.py), and, for the landing page, a preload
 link if it shows on the first screen.
 
 ### Addresses without `.html`
@@ -582,7 +582,7 @@ promotion replaces it.
 
 ### Deploying from a developer machine
 
-For when GitHub Actions is not available. [`deploy.sh`](../../../site/deploy.sh) runs the same
+For when GitHub Actions is not available. [`deploy.py`](../../../site/deploy.py) runs the same
 checks and deploys. It uses `wrangler` through `npx` at the version pinned
 at its top, and takes the credentials from `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`, or from `wrangler login`. A token limited to one
@@ -668,7 +668,7 @@ headline and lede at 1280×640. Change a source when the mark or those words
 change.
 
 GitHub takes only PNG or JPG, so
-[`github-images.sh`](../../../site/tools/github-images.sh) draws the sources with headless
+[`github-images.py`](../../../site/tools/github-images.py) draws the sources with headless
 Chrome into `avatar.png` and `social-preview.png` next to them:
 
 ```sh

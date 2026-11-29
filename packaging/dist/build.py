@@ -1,0 +1,100 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""Build script for the generic `irsync` dist package (see dist.toml).
+
+cargo dist runs this, through build.sh, from packaging/dist with
+CARGO_DIST_TARGET set to the target triple. It builds the `irsync` and
+`fileset` crates from the repo root, copies both binaries here (where dist
+picks up a generic package's binaries), builds the man pages, and refuses to
+hand over a broken binary.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+
+PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(PKG_DIR))
+
+
+class Fail(Exception):
+    pass
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, **kw)
+    if r.returncode:
+        # The tool has said what went wrong; pass its exit on.
+        sys.exit(r.returncode)
+
+
+def build(target):
+    with open(os.path.join(PKG_DIR, "dist.toml"), "rb") as f:
+        version = str(tomllib.load(f).get("package", {}).get("version", ""))
+    if not version:
+        raise Fail(f"no version found in {os.path.join(PKG_DIR, 'dist.toml')}")
+
+    run(["rustup", "target", "add", target])
+
+    # dist sets CC=gcc and CXX=g++ for a generic build. cc-rs, which compiles
+    # the C code in our dependencies (bundled SQLite, aws-lc), takes a plain CC
+    # for every target, so for musl it would compile with glibc headers and
+    # the link would fail. Without them cc-rs picks the compiler for the
+    # target (musl-gcc from musl-tools), just as in CI.
+    env = {k: v for k, v in os.environ.items() if k not in ("CC", "CXX")}
+
+    # Run from the repo root, a real git checkout, so irsync's build.rs bakes
+    # in the commit. Default features only: never netsim or test-hooks.
+    run(["cargo", "build", "--locked", "--profile", "dist", "--target", target,
+         "-p", "irsync", "-p", "fileset"], cwd=REPO_ROOT, env=env)
+
+    out = os.path.join(REPO_ROOT, "target", target, "dist")
+    for b in ("irsync", "fileset"):
+        shutil.copy(os.path.join(out, b), os.path.join(PKG_DIR, b))
+
+    # The man pages come from the book (tools/build-man.sh), into man/ here.
+    # include = ["packaging/dist/man"] in dist-workspace.toml puts that
+    # directory in the tarball.
+    shutil.rmtree(os.path.join(PKG_DIR, "man"), ignore_errors=True)
+    run([os.path.join(REPO_ROOT, "tools", "build-man.sh"), os.path.join(PKG_DIR, "man")])
+
+    if target.endswith("-linux-musl"):
+        for b in ("irsync", "fileset"):
+            info = subprocess.run(["file", "-L", b], cwd=PKG_DIR, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+            if "statically linked" not in info and "static-pie linked" not in info:
+                raise Fail(f"{b} is not statically linked: {info}")
+
+    # Every release runner builds for its own platform, so the binary runs here.
+    reported = subprocess.run([os.path.join(PKG_DIR, "irsync"), "--version"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    if "unknown" in reported:
+        raise Fail(f"irsync --version reports an unknown build: {reported}")
+    if version not in reported:
+        raise Fail(f"irsync --version ({reported}) does not contain {version}")
+    print(f"build.sh: built {reported}")
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="build.sh", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.parse_args(argv)
+    target = os.environ.get("CARGO_DIST_TARGET")
+    if not target:
+        print("build.sh: CARGO_DIST_TARGET must be set (dist sets it)", file=sys.stderr)
+        return 1
+    try:
+        build(target)
+    except (Fail, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError) as e:
+        print(f"build.sh: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

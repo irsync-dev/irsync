@@ -1,0 +1,88 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""Turn the Linux release archives into .deb and .rpm packages, with nfpm
+(packaging/nfpm.yaml).
+
+ARCHIVES holds irsync-<arch>-unknown-linux-musl.tar.xz for x86_64 and
+aarch64. OUT gets irsync_VERSION_<arch>.deb and irsync-VERSION-1.<arch>.rpm.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Rust triple arch, deb arch, rpm arch.
+ARCHES = [("x86_64", "amd64", "x86_64"), ("aarch64", "arm64", "aarch64")]
+PAGES = ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"]
+
+
+def fail(msg):
+    print(f"build-packages.sh: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def find_binary_dir(top):
+    """The directory under top that holds irsync: the archive has one top-level
+    directory, and none is all right too."""
+    for dirpath, _, names in sorted(os.walk(top)):
+        if "irsync" in names and os.path.isfile(os.path.join(dirpath, "irsync")):
+            return dirpath
+    return None
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="build-packages.sh", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("archives", metavar="ARCHIVES")
+    p.add_argument("version", metavar="VERSION")
+    p.add_argument("out", metavar="OUT")
+    a = p.parse_args(argv)
+    os.makedirs(a.out, exist_ok=True)
+    out = os.path.abspath(a.out)
+    with tempfile.TemporaryDirectory() as work:
+        for triple_arch, deb_arch, rpm_arch in ARCHES:
+            archive = os.path.join(a.archives, f"irsync-{triple_arch}-unknown-linux-musl.tar.xz")
+            if not os.path.isfile(archive):
+                fail(f"missing {archive}")
+            d = os.path.join(work, triple_arch)
+            os.makedirs(d)
+            with tarfile.open(archive) as tar:
+                tar.extractall(d, filter="data")
+            bin_dir = find_binary_dir(d)
+            if bin_dir is None or not os.path.isfile(os.path.join(bin_dir, "fileset")):
+                fail(f"{archive}: irsync and fileset not found")
+            # The man pages sit next to the binaries. Compress them here, without
+            # a name or timestamp (gzip -n), so the same input gives the same bytes.
+            man_dir = os.path.join(d, "man-gz")
+            for page in PAGES:
+                src = os.path.join(bin_dir, "man", page)
+                if not os.path.isfile(src):
+                    fail(f"{archive}: man/{page} not found")
+                os.makedirs(os.path.join(man_dir, os.path.dirname(page)), exist_ok=True)
+                with open(os.path.join(man_dir, page + ".gz"), "wb") as f:
+                    subprocess.run(["gzip", "-9n", "-c", src], stdout=f, check=True)
+            env = dict(os.environ, IRSYNC_VERSION=a.version, IRSYNC_ARCH=deb_arch,
+                       IRSYNC_BIN_DIR=bin_dir, IRSYNC_MAN_DIR=man_dir)
+            config = os.path.join(HERE, "nfpm.yaml")
+            for packager, release, target in [
+                    ("deb", "", f"irsync_{a.version}_{deb_arch}.deb"),
+                    ("rpm", "1", f"irsync-{a.version}-1.{rpm_arch}.rpm")]:
+                subprocess.run(["nfpm", "package", "--config", config, "--packager", packager,
+                                "--target", os.path.join(out, target)],
+                               env=dict(env, IRSYNC_RELEASE=release), check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except subprocess.CalledProcessError as e:
+        print(f"build-packages.sh: {e.cmd[0]} failed with exit {e.returncode}", file=sys.stderr)
+        sys.exit(1)

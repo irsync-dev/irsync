@@ -70,6 +70,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      # uv runs site/build.py, behind site/build.sh (#389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
       - name: Install mdbook
         run: |
           set -euo pipefail
@@ -84,7 +90,7 @@ jobs:
       - name: Install minisign (the install script tests need it)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
       - name: Site tool tests
-        run: python3 -m unittest discover -s site/tools -p 'test_*.py'
+        run: UV_TESTS_REQUIRED=1 python3 -m unittest discover -s site/tools -p 'test_*.py'
       - name: Build
         run: |
           site/build.sh
