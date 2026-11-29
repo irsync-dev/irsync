@@ -6,6 +6,7 @@
 use std::io;
 
 use irsync_proto::capture::v1::{stream_event, Direction};
+use irsync_proto::DATA_PIECE;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::tap::{StreamTap, WireMsg};
@@ -13,8 +14,12 @@ use super::tap::{StreamTap, WireMsg};
 /// Largest frame body accepted by [`read_msg`] (16 MiB).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
-/// Initial body buffer size; larger bodies grow as their bytes actually arrive.
-const INITIAL_BODY_CAPACITY: usize = 64 * 1024;
+/// Initial body buffer size; larger bodies grow as their bytes actually
+/// arrive. A data frame (a [`DATA_PIECE`] and its few bytes of framing)
+/// fits, so it gets a buffer of its own size: doubled to 128 KiB, it would
+/// come fresh from the kernel for every frame (above musl's `mmap`
+/// threshold).
+const INITIAL_BODY_CAPACITY: usize = DATA_PIECE + 1024;
 
 /// Appends the frame length prefix for a body of `len` bytes: a protobuf
 /// varint (at most 4 bytes up to [`MAX_FRAME`]).
@@ -130,10 +135,15 @@ where
 {
     match read_body(r).await? {
         None => Ok(None),
-        Some(body) => M::decode(body.as_slice())
-            .map(Some)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+        Some(body) => decode(body).map(Some),
     }
+}
+
+/// Decodes `body` as `M`. A `bytes` field generated as `Bytes` (a data
+/// piece) is a view of `body`, not a copy of it.
+fn decode<M: prost::Message + Default>(body: Vec<u8>) -> io::Result<M> {
+    M::decode(prost::bytes::Bytes::from(body))
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// [`write_msg`], reporting `m` to `tap` as sent (and a failed write as a reset).
@@ -180,9 +190,10 @@ where
 {
     let res = match read_body_max(r, max).await {
         Ok(None) => Ok(None),
-        Ok(Some(body)) => M::decode(body.as_slice())
-            .map(|m| Some((body.len(), m)))
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+        Ok(Some(body)) => {
+            let len = body.len();
+            decode(body).map(|m| Some((len, m)))
+        }
         Err(e) => Err(e),
     };
     if !tap.is_on() {
@@ -226,6 +237,38 @@ mod tests {
         w.write_all(bytes).await.unwrap();
         drop(w);
         read_body(&mut r).await
+    }
+
+    /// A data frame (a `DATA_PIECE` and a few bytes) is read into a buffer
+    /// of its own size: one that grew to 128 KiB instead would come fresh
+    /// from the kernel for every frame (above musl's `mmap` threshold), and
+    /// cost page faults and an `munmap` each.
+    #[tokio::test]
+    async fn a_data_frame_is_read_into_a_buffer_of_its_size() {
+        let m = irsync_proto::v1::DataChunk {
+            data: vec![7u8; irsync_proto::DATA_PIECE].into(),
+            ops: vec![],
+        };
+        let (mut w, mut r) = tokio::io::duplex(1 << 20);
+        let writer = tokio::spawn(async move { write_msg(&mut w, &m).await.unwrap() });
+        let body = read_body(&mut r).await.unwrap().unwrap();
+        writer.await.unwrap();
+        assert!(body.len() > irsync_proto::DATA_PIECE);
+        assert_eq!(body.capacity(), body.len());
+    }
+
+    /// A data piece is decoded as a view of the frame it came in.
+    #[test]
+    fn a_data_piece_is_decoded_without_a_copy() {
+        let m = irsync_proto::v1::DataChunk {
+            data: vec![7u8; 1000].into(),
+            ops: vec![],
+        };
+        let body = m.encode_to_vec();
+        let frame = body.as_ptr_range();
+        let d: irsync_proto::v1::DataChunk = decode(body).unwrap();
+        assert_eq!(d, m);
+        assert!(frame.contains(&d.data.as_ptr()));
     }
 
     #[tokio::test]

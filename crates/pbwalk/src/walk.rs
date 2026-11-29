@@ -654,7 +654,7 @@ mod tests {
             (
                 "irsync.v1.DataChunk",
                 v1::DataChunk {
-                    data: vec![0xaa; 300],
+                    data: vec![0xaa; 300].into(),
                     ops: vec![
                         v1::DeltaOp {
                             op: Some(delta_op::Op::Literal(b"lit".to_vec())),

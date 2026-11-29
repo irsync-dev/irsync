@@ -275,13 +275,13 @@ fn data_header_roundtrips() {
         hd
     );
     let c = DataChunk {
-        data: vec![0xab; 1 << 20],
+        data: vec![0xab; 1 << 20].into(),
         ops: vec![],
     };
     assert_eq!(DataChunk::decode(c.encode_to_vec().as_slice()).unwrap(), c);
     use irsync_proto::v1::{delta_op::Op, CopyOld, DeltaOp};
     let d = DataChunk {
-        data: vec![],
+        data: Default::default(),
         ops: vec![
             DeltaOp {
                 op: Some(Op::Literal(vec![1, 2, 3])),

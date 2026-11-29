@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn data_chunk_keeps_no_content() {
         let mut r = record_with(Msg::DataChunk(DataChunk {
-            data: vec![1; 4096],
+            data: vec![1; 4096].into(),
             ..Default::default()
         }));
         scrub(&mut r);
@@ -255,7 +255,7 @@ mod tests {
             op: Some(delta_op::Op::Copy(CopyOld { offset: 3, len: 9 })),
         };
         let mut r = record_with(Msg::DataChunk(DataChunk {
-            data: vec![],
+            data: Default::default(),
             ops: vec![lit(b"abc"), copy.clone(), lit(b"hello")],
         }));
         scrub(&mut r);
