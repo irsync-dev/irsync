@@ -196,11 +196,11 @@ class CiScriptTests(unittest.TestCase):
         smoke = calls[7:]
         self.assertEqual(len(smoke), 12, smoke)
         for c in smoke:
-            self.assertRegex(c, r"^cargo run --locked -q -p (filegen|fileset|irsync) -- ")
+            self.assertRegex(c, r"^cargo run --locked -q --all-features -p (filegen|fileset|irsync) -- ")
         # filegen starts fresh from a seed, then resumes from the state file
         # it left in the output directory.
-        self.assertRegex(smoke[0], r"^cargo run --locked -q -p filegen -- run --seed 1 --steps \d+ ")
-        self.assertRegex(smoke[3], r"^cargo run --locked -q -p filegen -- run --resume \S+ --steps \d+ ")
+        self.assertRegex(smoke[0], r"^cargo run --locked -q --all-features -p filegen -- run --seed 1 --steps \d+ ")
+        self.assertRegex(smoke[3], r"^cargo run --locked -q --all-features -p filegen -- run --resume \S+ --steps \d+ ")
         # fileset: init, check, then update and check again.
         verbs = [c.split(" -- ")[1].split()[0] for c in (smoke[1], smoke[2], smoke[4], smoke[5])]
         self.assertEqual(verbs, ["init", "check", "update", "check"])
@@ -218,7 +218,7 @@ class CiScriptTests(unittest.TestCase):
         # a client pulls it into a copy beside it, each with its key in a
         # home of its own there.
         client, server = f"{top}/client", f"{top}/server"
-        irsync = "cargo run --locked -q -p irsync -- --identity"
+        irsync = "cargo run --locked -q --all-features -p irsync -- --identity"
         copy = f"{top}/copy"
         self.assertEqual(smoke[6:11], [
             f"{irsync} {client}/id_ed25519 id show",
@@ -229,7 +229,7 @@ class CiScriptTests(unittest.TestCase):
         ])
         # fileset checks the copy against the tree's manifest.
         self.assertEqual(smoke[11],
-                         f"cargo run --locked -q -p fileset -- check --quiet --manifest {tree}/.fileset.sqlite {copy}")
+                         f"cargo run --locked -q --all-features -p fileset -- check --quiet --manifest {tree}/.fileset.sqlite {copy}")
         # The temporary directory is gone.
         self.assertFalse(os.path.exists(top))
 
