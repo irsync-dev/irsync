@@ -1,7 +1,7 @@
 use irsync::fs::meta::ApplyOpts;
 use irsync::fs::paths::RelPath;
 use irsync::index::{Index, IndexHandle};
-use irsync::part_file::{FileWriter, FinalizeError};
+use irsync::part_file::{FileWriter, FinalizeError, PieceBudget};
 #[cfg(unix)]
 use irsync::platform::mode_of;
 use irsync::platform::mtime_of;
@@ -291,6 +291,115 @@ async fn a_chunk_whose_held_bytes_were_damaged_is_asked_for_whole() {
     assert!(w.missing_chunks().contains(&0));
     w.write_chunk(0, first).await.unwrap();
     assert!(!w.missing_chunks().contains(&0));
+}
+
+/// Damages byte `at` of the `.part` behind the writer's back.
+fn damage_part(root: &Path, at: u64) {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(part_path(root))
+        .unwrap();
+    let mut b = [0u8];
+    irsync::platform::read_exact_at(&f, &mut b, at).unwrap();
+    irsync::platform::write_all_at(&f, &[b[0] ^ 0xFF], at).unwrap();
+}
+
+/// Pieces that all arrived in this writer are checked as received, in
+/// memory, like a whole chunk: the chunk is not read back from the `.part`,
+/// so a byte changed on disk behind the writer's back is not noticed.
+#[tokio::test]
+async fn a_chunk_whose_pieces_all_arrived_here_is_checked_in_memory() {
+    let e = env();
+    let data = content(41);
+    let cl = chunk_list(&data);
+    let first = piece(&data, &cl, 0);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    w.write_piece(0, 0, &first[..1000]).await.unwrap();
+    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    damage_part(&e.root, 10);
+    w.complete_held(0).await.unwrap();
+    assert!(!w.missing_chunks().contains(&0));
+    let rest: Vec<u32> = (1..cl.chunks.len() as u32).collect();
+    write_all(&mut w, &data, &cl, &rest).await;
+    // The whole-file hash is folded from the bytes received.
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+}
+
+/// Without memory to keep a chunk's pieces in, the chunk is read back from
+/// the `.part` and checked there, as a chunk continued from an earlier
+/// writer is.
+#[tokio::test]
+async fn a_chunk_without_memory_for_its_pieces_is_read_back() {
+    let e = env();
+    let data = content(43);
+    let cl = chunk_list(&data);
+    let first = piece(&data, &cl, 0);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    w.set_piece_budget(PieceBudget::new(0));
+    w.write_piece(0, 0, &first[..1000]).await.unwrap();
+    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    damage_part(&e.root, 10);
+    let err = w.complete_held(0).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(w.missing_chunks().contains(&0));
+}
+
+/// The memory a chunk's pieces took is given back once the chunk is
+/// checked, and when the writer goes.
+#[tokio::test]
+async fn memory_for_pieces_is_given_back() {
+    let e = env();
+    let data = content(47);
+    let cl = chunk_list(&data);
+    let largest = cl.chunks.iter().map(|c| c.len as usize).max().unwrap();
+    let budget = PieceBudget::new(largest);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    w.set_piece_budget(budget.clone());
+    for idx in 0..2u32 {
+        let p = piece(&data, &cl, idx as usize);
+        w.write_piece(idx, 0, &p[..100]).await.unwrap();
+        assert_eq!(budget.available(), largest - p.len());
+        w.write_piece(idx, 100, &p[100..]).await.unwrap();
+        // The next chunk gets the memory back only if this one returned it.
+        damage_part(&e.root, cl.chunks[idx as usize].offset + 5);
+        w.complete_held(idx).await.unwrap();
+        assert_eq!(budget.available(), largest);
+    }
+    let p = piece(&data, &cl, 2);
+    w.write_piece(2, 0, &p[..100]).await.unwrap();
+    assert_eq!(budget.available(), largest - p.len());
+    drop(w);
+    assert_eq!(budget.available(), largest);
+}
+
+/// A chunk started afresh drops what its earlier pieces kept, and a chunk
+/// continued from an earlier writer is read back even with memory to spare.
+#[tokio::test]
+async fn a_chunk_continued_from_an_earlier_writer_is_read_back() {
+    let e = env();
+    let data = content(53);
+    let cl = chunk_list(&data);
+    let first = piece(&data, &cl, 0);
+    {
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        w.write_piece(0, 0, &first[..1000]).await.unwrap();
+    }
+    damage_part(&e.root, 10);
+    let budget = PieceBudget::new(1 << 20);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    w.set_piece_budget(budget.clone());
+    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    assert_eq!(budget.available(), 1 << 20);
+    let err = w.complete_held(0).await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    // Started afresh: kept in memory again, and checked there.
+    w.write_piece(0, 0, &first[..500]).await.unwrap();
+    w.write_piece(0, 0, &first[..1000]).await.unwrap();
+    assert_eq!(budget.available(), (1 << 20) - first.len());
+    w.write_piece(0, 1000, &first[1000..]).await.unwrap();
+    w.complete_held(0).await.unwrap();
+    assert_eq!(budget.available(), 1 << 20);
 }
 
 /// A piece must continue the bytes held, or start the chunk afresh.
