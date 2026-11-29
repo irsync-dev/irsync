@@ -6,7 +6,8 @@
   and resumes. See [Configuration](configuration.md#daemon).
 - **Only file-based Ed25519 keys.** Hardware keys and ssh-agent keys cannot be
   used. Of the keys under `~/.ssh`, only `id_ed25519` is tried, unless
-  `[defaults] identity` in the config file or `--identity` names another. See
+  `[defaults] identity` in the config file or `--identity` names another. On
+  Windows `.ssh` is never looked in. See
   [Configuration](configuration.md#identity-and-state).
 - **Relays are slow.** The throughput target, filling a 1 Gbit/s link, applies
   to direct connections. Relays are a fallback and are much slower. When one
@@ -22,7 +23,8 @@
   `irsync --delete a.iso photos/ myserver:T/`, the `photos/` session deletes
   the `T/a.iso` that was just copied. rsync merges the sources into one list
   and does not. The same happens with `a/ b/`.
-- **Linux and macOS only**, on x86_64 and aarch64, as client and as daemon.
+- **Linux, macOS and Windows**, on x86_64 and aarch64, as client and as
+  daemon. Windows has limits of its own; see [Windows](#windows).
 - **No extended attributes or ACLs.** `irsync` copies neither; see
   [rsync options irsync does not have](#rsync-options-irsync-does-not-have).
 
@@ -46,3 +48,134 @@ only those an rsync user is likely to reach for.
 | `-L`, `--copy-links` | Symlinks are copied as symlinks with `-l`, or skipped. |
 | `--partial` | Partial files are kept and resumed without a flag; `--partial-dir` moves them. `-P` is accepted, as `--progress`. |
 | `--size-only`, `--ignore-existing`, `--existing`, `--remove-source-files`, `--chmod` | Not available. |
+
+## Windows
+
+`irsync` runs on Windows as client and as daemon, and syncs with Linux and
+macOS in both directions. What is different there:
+
+- **Windows 10 version 1809 or later,** or Windows Server 2019 or later, on
+  x86_64 or ARM64. irsync replaces and deletes files in ways that version
+  brought in. It does not check the version when it starts.
+- **No release files yet.** Build irsync from source with `cargo`, which on
+  Windows needs the MSVC build tools (Visual Studio Build Tools with the C++
+  tools and a Windows SDK). "Windows" in [Set up a development
+  checkout](../contributing/setup.md#windows) says how, and warns about paths over 260
+  characters.
+- **Local NTFS only.** Each root, the source, the destination or an export,
+  must be on an NTFS volume of this machine: a fixed or removable disk, or a
+  RAM disk. Any other root is refused at the start with `ROOT is not on a
+  local NTFS volume`. That leaves out network shares, mapped network
+  drives, ReFS, FAT and exFAT. At the top of a volume, `System Volume
+  Information` and `$RECYCLE.BIN` are left out: never synced, never
+  deleted.
+- **No ssh onboarding.** `irsync pair` stops at once with exit code 2 and
+  `irsync: ssh onboarding is not available on Windows yet`. So `pair` cannot
+  set up a Windows server either. Install irsync on both machines and set the server up by hand.
+- **No reload.** The daemon does not re-read its `[daemon]` settings while
+  it runs: Windows has no SIGHUP. Restart the daemon to apply them.
+  Exports, grants and clients still apply from the next connection, as on
+  Unix. Ctrl-C, Ctrl-Break and closing the daemon's console window stop it
+  cleanly. There is no Windows service yet.
+- **Symlinks need the right to make them:** Developer Mode, an elevated
+  process, or the privilege to create symbolic links. Without it, each
+  symlink fails by itself and the rest of the sync goes on.
+- **A symlink has a kind on Windows,** file or directory, and the protocol
+  does not carry it. A link gets the kind of what its target is when the
+  link is made, and is a file link when its target is not there yet. At the
+  end of the session, links whose target was missing are looked at again
+  and made again as directory links where the target is now a directory.
+  Each later run checks the kind too and fixes a link of the wrong kind.
+  The repair at the end of a session that resumed after a dropped
+  connection is not tested yet.
+- **Links to network paths are not made.** A symlink whose target Windows
+  would read as a network or device path, such as `\\server\share`,
+  `//server` or `\\?\C:\x`, fails with `a link to a network or device path
+  is not created on Windows`. A link to a path relative to a drive's
+  current folder (`C:x`) is made as a file link, and irsync never looks up
+  what it points at. A target on a drive letter (`Z:\x`) is looked up like
+  any other, also when `Z:` is a mapped network drive: irsync cannot tell
+  that from a local drive. Its kind is checked on every run.
+- **Names Windows cannot hold fail.** A name with `< > : " | ? * \` or a
+  control character fails with `holds a character Windows does not allow`;
+  a name that is not valid text on Windows fails with `not a valid name on this
+  system`. Only that entry fails. Names Windows allows but that are awkward,
+  such as `CON` or one that ends in a dot or a space, are made as they are.
+  Paths longer than 260 characters work.
+- **Names that differ only by case clash.** By default, NTFS folders ignore case. A new
+  name that differs only by case from one already in its folder fails with
+  `differs only by case from NAME`, and the one there stays as it is. This
+  also holds for a file renamed by case only, such as `readme` to `README`:
+  with `--delete` the old name stays, and every run reports the clash. Sync
+  once with `--delete-before`, which removes the old name first, or rename
+  it by hand.
+- **Files in use.** When another program holds a file so that it cannot be
+  replaced or removed, or a source file is held open with no sharing for
+  reading, irsync tries again for about a second, then fails that file with
+  `in use by another program`. Read-only files are replaced
+  and deleted like any other.
+- **Junctions and other reparse points are skipped.** In a source, a
+  junction, a mounted folder, a OneDrive file, a deduplicated file on
+  Windows Server and any other reparse point that is not a symlink is
+  neither followed nor sent. One warning gives the count:
+  `skipped N links of a kind irsync does not copy`. With Files On-Demand
+  on, OneDrive may keep its files as reparse points even once they are
+  downloaded, so irsync may skip most of such a folder. Look at the count.
+  To copy it in full, turn Files On-Demand off for it first.
+- **Two checks are not made yet.** On Unix, irsync refuses a config file, key
+  or passphrase file that other users can read, and the daemon refuses to
+  run as root. On Windows neither is checked, and `unsafe_config_allowed`
+  changes nothing. The files irsync makes in your profile get the access
+  the profile folder passes on, which is usually only you and the machine's
+  administrators. A daemon run as administrator (elevated) starts like any
+  other. Keep the config and the keys in your profile, and do not run the
+  daemon elevated.
+- **Short names without `~`.** A daemon matches a request that names a
+  folder by its long name to an export whose path uses an 8.3 short name,
+  such as `C:\Users\RUNNER~1`. It does this only for short names with a
+  `~`, as every short name Windows makes has. A short name set by hand
+  without one is not matched, and such a request is refused.
+- **No CPU time or peak memory.** `process_cpu_seconds_total` and
+  `process_max_resident_memory_bytes` are always 0 on Windows.
+
+## Between Unix and Windows
+
+Each side says in the handshake whether it runs on Unix or on Windows. An
+irsync without Windows support cannot talk to this one: update the client
+and the daemon together. What a Windows
+side does with each thing a sync carries:
+
+| Carried | Windows receives | Windows sends |
+| --- | --- | --- |
+| Content and size | As on Unix. | As on Unix. |
+| Modification time (`-t`) | Kept in steps of 100 ns, the finest NTFS holds. A time before 1601, or after the last NTFS can hold, is moved to the nearest it can. | As stored. |
+| Permissions (`-p`) | Ignored. | `0644` for a file, `0755` for a directory, `0777` for a symlink. |
+| Owner and group (`-o`, `-g`) | Never carried. | Never carried. |
+| Symlinks (`-l`) | Made where the user may (see [Windows](#windows)). | Sent with their target. |
+| Hard links (`-H`) | Kept. | Found by file id and volume. |
+| FIFOs and devices (`-D`) | Skipped, with one warning. | None exist. |
+| Sparse files (`-S`) | The content arrives, but the file is not made sparse. | Never reported as sparse. |
+
+- **From Windows to Unix, `-p` sets fixed permissions.** Windows has no
+  Unix permissions to send, so with `-p` (or `-a`, which includes it) every
+  file is set to `0644` and every directory to `0755`, on every run, also
+  files that did not change. That takes the execute bit off scripts and
+  programs. Without `-p` (sync with `-rlt` instead of `-a`), files that did
+  not change keep their permissions; a file irsync writes gets the mode of
+  a new file under your umask, usually `0644`. Either way, set the execute
+  bit again on the Unix side after the sync where you need it.
+- **Owners and groups are never carried** between Unix and Windows, whatever
+  `-o` and `-g` say. Windows has none to send, and a Unix receiver running
+  as root would make every file root's.
+- **Times are compared in steps of 100 ns** whenever one side is Windows, so
+  a file is not sent again because NTFS dropped the last digits of its time.
+- **Symlink targets.** A relative target has its `/` turned into `\` on the
+  way to Windows, and its `\` into `/` on the way back. An absolute target
+  is kept as it is.
+- **Special files.** The skipped FIFOs and devices do not make the session
+  fail. The warning, `skipped N special files: this system has none`, comes
+  once per session. When a session whose plan was complete resumes after a
+  dropped connection, the new connection does not repeat it; the next run
+  shows it again.
+
+The same rules hold between two Windows machines.

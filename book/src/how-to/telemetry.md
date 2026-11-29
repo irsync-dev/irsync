@@ -57,9 +57,9 @@ had nothing to do. What each activity covers is in
    ```
 
    After the sync the client prints `irsync: debug port open at ADDR; Ctrl-C
-   to exit` and keeps the port open until SIGINT or SIGHUP, so that you can
-   fetch the final numbers. `--debug-port-no-wait` closes the port when the
-   sync ends instead.
+   to exit` and keeps the port open until SIGINT or SIGHUP (Ctrl-C or
+   Ctrl-Break on Windows), so that you can fetch the final numbers.
+   `--debug-port-no-wait` closes the port when the sync ends instead.
 
    On the daemon, set `debug_addr` and restart the daemon:
 

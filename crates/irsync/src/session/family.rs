@@ -2,8 +2,8 @@
 //! does about it. Both sides state their kind in the handshake
 //! (`Hello.platform`, `HelloAck.platform`); the rules below decide, from
 //! the two, which metadata is applied, compared and sent. Every caller
-//! asks these rules; none tests a platform itself. All adapting is done
-//! by the Windows side, and nothing changes between two Unix sides.
+//! asks these rules; none tests a platform itself. Nearly all adapting is
+//! done by the Windows side, and nothing changes between two Unix sides.
 
 use irsync_proto::v1::{file_entry::Kind, FileEntry, PlatformFamily, SourceStat};
 

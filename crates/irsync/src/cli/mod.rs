@@ -921,9 +921,9 @@ pub struct FilesArgs {
     pub passphrase_file: Option<PathBuf>,
     /// The client's private key, for every command that uses it: a sync,
     /// a listing, pair, remote, id and show (default: `[defaults]
-    /// identity`, else id_ed25519 in the config directory, else
-    /// ~/.ssh/id_ed25519; generated if missing). id generate writes the
-    /// new client key here.
+    /// identity`; else on Unix id_ed25519 in the config directory, else
+    /// ~/.ssh/id_ed25519; on Windows %USERPROFILE%\.irsync\id_ed25519;
+    /// generated if missing). id generate writes the new client key here.
     #[arg(long, global = true, value_name = "FILE")]
     pub identity: Option<PathBuf>,
 }
