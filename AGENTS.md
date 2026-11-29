@@ -221,8 +221,8 @@ cargo test -p netstress -- --include-ignored
   Windows) for every push to `main` and every pull request. Its jobs run
   `tools/ci.sh`, so change a check there, not in the workflow. Run it locally
   first anyway: a macOS-only failure is cheaper to find here. The `windows`
-  job (`windows-latest` and `windows-11-arm`) reports and does not block: it
-  is not among the jobs `CI result` needs, and a release run leaves it out.
+  job (`windows-latest` and `windows-11-arm`) blocks a merge like the others:
+  `CI result` needs it. A release run leaves it out.
 - **GNU rsync 3.1 or newer must be on `PATH`.** Without it,
   `crates/irsync/tests/rsync_compare.rs` passes without checking anything.
   macOS ships an older rsync: `brew install rsync`.

@@ -132,9 +132,9 @@ jobs:
       - name: Format, clippy and tests
         run: tools/ci.sh check
 
-  # The workspace on Windows, without the stress harnesses. Reports on every
-  # pull request and does not block: `CI result` does not need it. A release run
-  # (inputs.plan is set) leaves it out, so it can never hold up a release.
+  # The workspace on Windows, without the stress harnesses. `CI result` needs
+  # it, so a failure blocks a merge. A release run (inputs.plan is set) leaves
+  # it out, like release-build.
   windows:
     name: ${{ matrix.os }}
     needs: changes
@@ -390,7 +390,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, check, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review]
+    needs: [changes, check, windows, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review]
     runs-on: ubuntu-latest
     permissions:
       contents: read

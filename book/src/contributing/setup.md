@@ -150,9 +150,9 @@ build would.
 
 The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 `windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `C:\t`.
-It covers the workspace without `stress` and `netstress`, as above. It reports on
-pull requests and pushes, but `CI result` does not need it, so a failure there
-does not block a merge. A release run leaves it out.
+It covers the workspace without `stress` and `netstress`, as above. `CI result`
+needs it, so a failure there blocks a merge, as on Linux and macOS. A release
+run leaves it out.
 
 The `release-build` job runs the release build itself for the two
 Linux targets (x86_64 and arm64 musl): `dist build`, which runs
