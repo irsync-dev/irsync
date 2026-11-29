@@ -450,6 +450,15 @@ async fn push_delta_never_reports_the_whole_file_matched() {
         new[9_000_000..9_000_100].fill(0);
         fs::write(h.dst(Flow::Push).join("big.bin"), &old).unwrap();
         fs::write(h.src(Flow::Push).join("big.bin"), &new).unwrap();
+        // The same size: only the time tells the two apart, and two files
+        // written one after the other can get the same one (on Windows the
+        // clock moves in steps of about 15 ms). Then the old one is up to
+        // date and nothing is sent.
+        common::set_modified(
+            &h.dst(Flow::Push).join("big.bin"),
+            std::time::SystemTime::now() - Duration::from_secs(3600),
+        )
+        .unwrap();
         let (out, events) = run(&h, &opts(&[]), Flow::Push).await;
         assert!(out.bytes_transferred < 4_000_000, "a delta: {out:?}");
         let matched: Vec<u64> = events
@@ -986,16 +995,31 @@ async fn a_restarted_client_that_resumes_counts_what_is_already_settled() {
             };
             let now = std::time::Instant::now();
             let mut live = Live::new(source, DeleteMode::Off, now);
+            // The second run lists again, and the source's total comes only
+            // at the end of its walk (the peer's `ListingEnd` on a pull),
+            // which on a busy machine can be after the first data: until
+            // then the percent has no total, and its numerator is capped at
+            // the walk's bytes so far. So the percent is read at the first
+            // data once the total is known.
+            let mut data = false;
             let mut at_first_data = None;
-            for e in &events {
-                if matches!(e, Event::FileBytes(..)) && at_first_data.is_none() {
+            for e in events.iter().map(Some).chain([None]) {
+                let total_known = match source {
+                    Party::Local => live.local.done,
+                    Party::Peer => live.peer.done,
+                };
+                data |= matches!(e, Some(Event::FileBytes(..)));
+                if data && total_known && at_first_data.is_none() {
                     at_first_data = Some(live.transfer_fraction().0);
                 }
-                live.apply(e, now);
+                if let Some(e) = e {
+                    live.apply(e, now);
+                }
             }
-            // The second run lists again: the files the first one placed
-            // count from the start, the up-to-date one once it is planned.
-            let start = at_first_data.unwrap_or_else(|| panic!("{flow:?}: no data sent"));
+            // The files the first run placed count from the start, the
+            // up-to-date one once it is planned.
+            let start = at_first_data
+                .unwrap_or_else(|| panic!("{flow:?}: no data sent, or no total: {events:?}"));
             assert!(
                 start >= done,
                 "{flow:?}: the percent starts at {start} bytes, with {done} placed"
