@@ -306,33 +306,46 @@ fn write_entry(
           uid = excluded.uid, gid = excluded.gid, nlink = excluded.nlink,
           rdev = excluded.rdev, link_target = excluded.link_target,
           sparse = excluded.sparse, whole_hash = excluded.whole_hash,
-          has_digest = excluded.has_digest
-        RETURNING id";
-    let id: i64 = conn.prepare_cached(upsert)?.query_row(
-        params![
-            p,
-            entry.kind,
-            entry.size as i64,
-            entry.mtime_sec,
-            entry.mtime_nsec,
-            ctime.0,
-            ctime.1,
-            entry.inode as i64,
-            entry.dev as i64,
-            entry.mode,
-            entry.uid,
-            entry.gid,
-            entry.nlink,
-            entry.rdev as i64,
-            entry.link_target,
-            entry.sparse,
-            whole,
-            digest.is_some(),
-        ],
-        |r| r.get(0),
-    )?;
-    conn.prepare_cached("DELETE FROM chunks WHERE entry_id = ?1")?
-        .execute([id])?;
+          has_digest = excluded.has_digest";
+    // Looked up first: a path not indexed yet has no chunk rows to delete,
+    // and the delete is the costly part (below).
+    let known: Option<i64> = conn
+        .prepare_cached("SELECT id FROM entries WHERE path = ?1")?
+        .query_row([p], |r| r.get(0))
+        .optional()?;
+    conn.prepare_cached(upsert)?.execute(params![
+        p,
+        entry.kind,
+        entry.size as i64,
+        entry.mtime_sec,
+        entry.mtime_nsec,
+        ctime.0,
+        ctime.1,
+        entry.inode as i64,
+        entry.dev as i64,
+        entry.mode,
+        entry.uid,
+        entry.gid,
+        entry.nlink,
+        entry.rdev as i64,
+        entry.link_target,
+        entry.sparse,
+        whole,
+        digest.is_some(),
+    ])?;
+    // Neither `RETURNING id` nor a delete that finds nothing: SQLite does
+    // each in a temporary table with a page cache of its own (the delete
+    // because of the foreign key on `chunks`), set up and torn down for
+    // every entry. On musl that cache (about 88 KiB) came fresh from the
+    // kernel and went back each time: most of what writing an entry cost.
+    let id = match known {
+        Some(id) => {
+            conn.prepare_cached("DELETE FROM chunks WHERE entry_id = ?1")?
+                .execute([id])?;
+            id
+        }
+        None => conn.last_insert_rowid(),
+    };
     if let Some(d) = digest {
         let mut st = conn.prepare_cached(
             "INSERT INTO chunks (entry_id, idx, offset, len, hash) VALUES (?1,?2,?3,?4,?5)",
