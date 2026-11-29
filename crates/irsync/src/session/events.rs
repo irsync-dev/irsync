@@ -121,6 +121,13 @@ pub enum Event {
     Hardlinked(RelPath, RelPath),
     /// This file failed; the message is the one the [`Outcome`] records.
     Failed(RelPath, String),
+    /// What a kernel granted irsync's UDP sockets: the daemon's (`server`,
+    /// from each `HelloAck`) or this client's (once per run). The reporter
+    /// warns once per machine when it is less than irsync asks for.
+    SocketBuffers {
+        server: bool,
+        probe: crate::net::udp_buffers::BufferProbe,
+    },
 }
 
 /// The channel events travel on. Sending never blocks; with nobody

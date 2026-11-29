@@ -263,15 +263,25 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
             };
             // With a block, log lines print above it.
             log.attach(screen.multi());
-            let source = match args.sync_args().operands().direction {
+            let ops = args.sync_args().operands();
+            let source = match ops.direction {
                 Direction::DaemonSends => Party::Peer,
                 Direction::ClientSends => Party::Local,
+            };
+            let remote = match ops.direction {
+                Direction::ClientSends => Some(&ops.dest),
+                Direction::DaemonSends => ops.srcs.first(),
+            };
+            let server = match remote {
+                Some(Location::Remote { host, .. }) => host.clone(),
+                _ => "the server".to_string(),
             };
             let r =
                 Reporter::with_screen(screen, opts.verbose, opts.stats, opts.itemize, opts.dry_run)
                     .with_quiet(opts.quiet)
                     .with_delete_mode(opts.delete)
-                    .with_source(source);
+                    .with_source(source)
+                    .with_server_name(server);
             tokio::spawn(r.run(bus.subscribe(), None))
         };
         let start = Instant::now();

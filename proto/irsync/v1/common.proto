@@ -186,6 +186,22 @@ message HelloAck {
   BuildInfo build = 3; // the daemon's build, logged by the client
   bytes single_name = 4; // push: the daemon's name for the file (the wire name)
   PlatformFamily platform = 5; // what the daemon runs on; an ack without is a failed start
+  SocketBuffers socket_buffers = 6; // absent: the daemon did not probe (Windows)
+}
+// What the daemon's kernel granted a UDP socket that asked for 7 MiB each
+// way, probed at startup: what its real sockets get. The client warns when
+// either is below 7 MiB.
+message SocketBuffers {
+  uint64 recv = 1; // bytes
+  uint64 send = 2; // bytes
+  Os os = 3; // which commands raise the limit there
+  enum Os {
+    OS_UNSPECIFIED = 0; // never sent
+    OS_LINUX = 1;
+    OS_MACOS = 2;
+    OS_FREEBSD = 3;
+    OS_OTHER_UNIX = 4;
+  }
 }
 // The admin session is open: AdminRequest frames may follow.
 message AdminReady {}

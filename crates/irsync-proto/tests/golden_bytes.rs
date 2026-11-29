@@ -9,7 +9,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 10);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 11);
 }
 
 fn enc(m: Msg) -> Vec<u8> {
@@ -184,7 +184,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_10() {
+fn hello_golden_bytes_carry_protocol_version_11() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -193,7 +193,7 @@ fn hello_golden_bytes_carry_protocol_version_10() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0A, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0B, 0x4A, 0x00, 0x50, 0x02]);
 }
 
 #[test]
@@ -205,6 +205,24 @@ fn hello_ack_platform_golden_bytes() {
         ..Default::default()
     };
     assert_eq!(a.encode_to_vec(), [0x28, 0x01]);
+}
+
+#[test]
+fn hello_ack_socket_buffers_golden_bytes() {
+    use irsync_proto::v1::{socket_buffers::Os, HelloAck, SocketBuffers};
+    // socket_buffers = 6 (recv = 1, send = 2, os = 3)
+    let a = HelloAck {
+        socket_buffers: Some(SocketBuffers {
+            recv: 1,
+            send: 2,
+            os: Os::Linux as i32,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        a.encode_to_vec(),
+        [0x32, 0x06, 0x08, 0x01, 0x10, 0x02, 0x18, 0x01]
+    );
 }
 
 #[test]

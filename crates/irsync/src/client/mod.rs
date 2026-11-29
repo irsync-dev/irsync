@@ -107,6 +107,13 @@ pub async fn sync(
     };
 
     let conn = connect(host, opts, say).await?;
+    // This machine's sockets were just bound: what did its kernel grant them?
+    if let Some(probe) = crate::net::udp_buffers::probe() {
+        bus.emit(Event::SocketBuffers {
+            server: false,
+            probe,
+        });
+    }
     let filters = match FilterSet::from_rules(&conn.opts.filters).context("reading filter rules") {
         Ok(f) => Arc::new(f),
         Err(e) => {

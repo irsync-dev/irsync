@@ -31,6 +31,7 @@ async fn two_local_endpoints_exchange_hello() {
             build: None,
             single_name: vec![],
             platform: irsync_proto::v1::PlatformFamily::Unix as i32,
+            socket_buffers: None,
         };
         write_msg(&mut send, &ack).await.unwrap();
         send.finish().unwrap();

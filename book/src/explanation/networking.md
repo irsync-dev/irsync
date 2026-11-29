@@ -115,6 +115,11 @@ sets its transport parameters in `transport_config` in
 flow-control windows, the stream limits, the congestion controller and how
 often the peer acknowledges.
 
+Each UDP socket asks the kernel for a 7 MiB buffer each way. Many kernels
+give less, and on a link with a long round trip the receiver then drops
+packets. irsync warns when that happens, on either side; see
+[Tune the kernel for long-distance links](../how-to/troubleshooting.md#tune-the-kernel-for-long-distance-links).
+
 ## TLS 1.3 inside QUIC
 
 QUIC has a handshake of its own (RFC 9000, section 7), and that handshake

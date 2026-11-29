@@ -7,6 +7,7 @@ pub mod frame;
 #[cfg(feature = "netsim")]
 pub mod netsim;
 pub mod tap;
+pub mod udp_buffers;
 
 pub use answer::{finish_answer, ANSWER_WAIT};
 #[cfg(feature = "test-hooks")]

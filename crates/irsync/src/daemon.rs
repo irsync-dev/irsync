@@ -233,6 +233,7 @@ impl Daemon {
             hosting: Mutex::new(DaemonSessions {
                 idle_timeout: Some(settings.daemon.idle_timeout),
                 max_dormant_sessions: Arc::new(settings.daemon.max_dormant_sessions_per_key.into()),
+                socket_buffers: probe_socket_buffers(),
                 #[cfg(feature = "test-hooks")]
                 fault: Some(Arc::default()),
                 ..DaemonSessions::default()
@@ -398,6 +399,12 @@ impl Daemon {
             ..r.pass.clone()
         };
         let endpoint = endpoint_from_settings(&settings, &pass).await?;
+        // The new endpoint's sockets took their size now, from today's limits.
+        self.shared
+            .hosting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .socket_buffers = probe_socket_buffers();
         if endpoint.id() != self.endpoint.id() {
             tracing::warn!(
                 old = %self.endpoint.id(),
@@ -1201,6 +1208,17 @@ async fn reject(
     };
     write_msg_tapped(send, &refusal, tap).await?;
     finish_answer(conn, send, tap, 2, b"rejected").await
+}
+
+/// Probes what the kernel grants a UDP socket, as the endpoint's sockets
+/// just got, and logs the warning when that is less than irsync asks for.
+fn probe_socket_buffers() -> Option<crate::net::udp_buffers::BufferProbe> {
+    use crate::net::udp_buffers::{probe, warning_lines, Machine};
+    let p = probe()?;
+    for line in warning_lines(&p, Machine::ThisDaemon) {
+        tracing::warn!("{line}");
+    }
+    Some(p)
 }
 
 fn load_or_generate_identity(path: &Path, pass: &PassphraseSource) -> Result<SecretKey> {

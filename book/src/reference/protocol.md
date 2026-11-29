@@ -25,7 +25,7 @@ a change to it needs no new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `10`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `11`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -164,6 +164,13 @@ whether the session was resumed, the daemon's `BuildInfo`, the daemon's
 `platform` and, on a single-file push, `single_name`. A client treats an
 `ack` without a `platform` as a failed start. Each side logs the
 other's build at info level once the session is up.
+
+The `ack` also carries `socket_buffers`: the UDP receive and send buffer
+sizes, in bytes, that the daemon's kernel granted a socket asking for 7 MiB
+each way, probed once at startup, and the daemon's `os`, which says which
+command raises the limit there. The client warns when either size is below
+7 MiB (see [Tune the kernel for long-distance links](../how-to/troubleshooting.md#tune-the-kernel-for-long-distance-links)). A daemon that did not probe
+(Windows) sends none.
 
 `list_exports` is answered with `exports`: the exports this key may use with
 their paths and effective access, sorted by name. The daemon then closes the

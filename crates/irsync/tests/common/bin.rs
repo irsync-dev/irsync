@@ -34,7 +34,12 @@ pub fn irsync_command(home: impl AsRef<Path>) -> Command {
         .env("XDG_STATE_HOME", &state)
         .env("USERPROFILE", &home)
         .env("APPDATA", home.join(".config"))
-        .env("LOCALAPPDATA", &state);
+        .env("LOCALAPPDATA", &state)
+        // Builds with test-hooks read this instead of probing: most test
+        // machines keep the kernel's small default UDP buffer, and its
+        // warning would land in every test's stderr. A test of the warning
+        // sets its own value.
+        .env("IRSYNC_TEST_UDP_BUFFERS", "uncapped");
     cmd
 }
 

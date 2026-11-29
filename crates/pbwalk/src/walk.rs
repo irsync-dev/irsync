@@ -580,6 +580,11 @@ mod tests {
                         }),
                         single_name: b"s".to_vec(),
                         platform: 1,
+                        socket_buffers: Some(v1::SocketBuffers {
+                            recv: 1,
+                            send: 2,
+                            os: 1,
+                        }),
                     })),
                 }
                 .encode_to_vec(),

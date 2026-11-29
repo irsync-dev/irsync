@@ -226,3 +226,68 @@ path.
 hole punching fails. When the connection has to stay on a relay, run
 [your own relay](direct-and-relay.md#use-your-own-relay) close to both
 machines.
+
+## Tune the kernel for long-distance links
+
+A sync starts with a warning like this, about the client, the server or both:
+
+```text
+irsync: warning: the kernel on myserver limits UDP buffers to 208 KiB; irsync asks for 7 MiB.
+irsync: warning: On a link with a long round trip, such as across an ocean, that loses packets and slows the sync down. To fix it on myserver:
+irsync: warning:   sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
+irsync: warning:   then restart the daemon there: systemctl --user restart irsync
+irsync: warning: see "Tune the kernel for long-distance links" in the manual
+```
+
+The daemon logs the same at startup, about its own machine.
+
+**Cause.** irsync sends over UDP. Each of its sockets asks the kernel for a
+7 MiB buffer, but the kernel gives no more than its limit, and Linux's
+default limit is 208 KiB. The buffer has to hold everything sent but not yet
+acknowledged. That is about the transfer rate times the round trip: 20 MB/s
+over a 143 ms round trip is about 3 MB. So the round trip matters more than
+the speed. With a small buffer, the receiver drops packets, and the sync
+slows down to make up for them. On one link from California to Europe, a
+2.5 GB push took 9 minutes 47 seconds with the default limit and 3 minutes
+12 seconds with the limit raised.
+
+**Fix.** Raise the limit on the machine the warning names. On Linux:
+
+```sh
+sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
+```
+
+On macOS and FreeBSD:
+
+```sh
+sudo sysctl -w kern.ipc.maxsockbuf=16777216
+```
+
+A socket keeps the size it got when it was made. A sync makes new ones each
+time, but a daemon makes its own when it starts, so restart the daemon after
+raising its limit. On Linux, under the user service `irsync pair` set up:
+
+```sh
+systemctl --user restart irsync
+```
+
+Anywhere, SIGHUP does it too: the daemon reloads and binds new sockets.
+
+```sh
+kill -HUP $(pgrep -f 'irsync daemon')
+```
+
+`irsync pair` is no fix here: it leaves a running daemon of the same version
+alone.
+
+`sysctl -w` lasts until the next reboot. To keep the setting, write it to a
+file. On Linux, put these two lines in `/etc/sysctl.d/90-irsync.conf` and
+run `sudo sysctl --system`:
+
+```text
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+```
+
+On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
+`/etc/sysctl.conf`.
