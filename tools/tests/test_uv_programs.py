@@ -77,6 +77,19 @@ class UvProgramsTests(unittest.TestCase):
             pins[py] = pin[0]
         self.assertEqual(len(set(pins.values())), 1, pins)
 
+    def test_the_freebsd_vm_installs_the_pinned_python(self):
+        # uv cannot download a Python on FreeBSD, so the VM installs the
+        # pinned one as a package: python3XX for ==3.XX.* (#410).
+        with open(os.path.join(ROOT, self.programs[0]), encoding="utf-8") as f:
+            pin = [line for line in script_block(f.read()) if line.startswith("requires-python")]
+        minor = re.search(r'"==3\.(\d+)\.\*"', pin[0]).group(1)
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            pkg = [line.split() for line in f if line.strip().startswith("pkg install")]
+        self.assertEqual(len(pkg), 1, pkg)
+        self.assertIn(f"python3{minor}", pkg[0])
+        self.assertIn("uv", pkg[0])
+        self.assertEqual([p for p in pkg[0] if re.fullmatch(r"python3\d+", p)], [f"python3{minor}"])
+
     def test_cmd_files_keep_crlf(self):
         with open(os.path.join(ROOT, ".gitattributes")) as f:
             self.assertIn("*.cmd text eol=crlf\n", f.read())
