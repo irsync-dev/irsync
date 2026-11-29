@@ -221,21 +221,22 @@ remove_smoke_dir() {
 # tool's own tests stop at the other's edge. fileset must take the tree
 # filegen leaves, also after filegen changes it again. The tree and filegen's
 # output directory are beside each other in a temporary directory, removed on
-# exit.
+# exit. Every `cargo run` here takes --all-features, as the tests before it
+# did, so it reuses their build instead of building each tool again.
 smoke_tools() {
     smoke_dir=$(mktemp -d)
     trap remove_smoke_dir EXIT
     mkdir "$smoke_dir/tree" "$smoke_dir/out"
     printf '\n== smoke run of filegen and fileset in %s\n' "$smoke_dir"
-    run cargo run --locked -q -p filegen -- run --seed 1 --steps 300 --quiet \
+    run cargo run --locked -q --all-features -p filegen -- run --seed 1 --steps 300 --quiet \
         --out-dir "$smoke_dir/out" "$smoke_dir/tree"
-    run cargo run --locked -q -p fileset -- init --quiet "$smoke_dir/tree"
-    run cargo run --locked -q -p fileset -- check --quiet "$smoke_dir/tree"
-    run cargo run --locked -q -p filegen -- run --resume "$smoke_dir/out/filegen-1.state.yaml" \
+    run cargo run --locked -q --all-features -p fileset -- init --quiet "$smoke_dir/tree"
+    run cargo run --locked -q --all-features -p fileset -- check --quiet "$smoke_dir/tree"
+    run cargo run --locked -q --all-features -p filegen -- run --resume "$smoke_dir/out/filegen-1.state.yaml" \
         --steps 100 --quiet "$smoke_dir/tree"
     # update exits 0 unless --fail-on-warnings is given, so 0 is required.
-    run cargo run --locked -q -p fileset -- update --quiet "$smoke_dir/tree"
-    run cargo run --locked -q -p fileset -- check --quiet "$smoke_dir/tree"
+    run cargo run --locked -q --all-features -p fileset -- update --quiet "$smoke_dir/tree"
+    run cargo run --locked -q --all-features -p fileset -- check --quiet "$smoke_dir/tree"
     smoke_irsync
 }
 
@@ -250,7 +251,7 @@ irsync_cmd() {
     # Windows paths: Git Bash leaves environment values as they are.
     irsync_args=(env APPDATA="$(native_path "$home/config")"
         LOCALAPPDATA="$(native_path "$home/state")"
-        cargo run --locked -q -p irsync -- --identity "$(native_path "$home/id_ed25519")" "$@")
+        cargo run --locked -q --all-features -p irsync -- --identity "$(native_path "$home/id_ed25519")" "$@")
 }
 # irsync_in HOME ARGS...: runs that command.
 irsync_in() {
@@ -303,7 +304,7 @@ smoke_irsync() {
     done
     daemon_id=$(sed -n 's/^endpoint id: //p' "$server/daemon.out")
     run irsync_in "$client" -q --address "$addr" -a "$daemon_id:m/" "$copy/"
-    run cargo run --locked -q -p fileset -- check --quiet --manifest "$smoke_dir/tree/.fileset.sqlite" "$copy"
+    run cargo run --locked -q --all-features -p fileset -- check --quiet --manifest "$smoke_dir/tree/.fileset.sqlite" "$copy"
     stop_smoke_daemon
 }
 
