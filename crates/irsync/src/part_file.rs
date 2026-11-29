@@ -9,7 +9,7 @@
 
 use crate::fs::meta::{apply_metadata_fd_owned, fstat_entry_with_ctime, ApplyOpts};
 use crate::fs::paths::RelPath;
-use crate::fs::safe::{require_regular, Beneath};
+use crate::fs::safe::{require_regular, At, Beneath};
 use crate::fs::temp_name::{is_temp_name, temp_name};
 use crate::index::{IndexHandle, Partial};
 use crate::platform::{cause, Cause, Create, Open, Stat};
@@ -74,8 +74,15 @@ pub struct FileWriter {
     rel: RelPath,
     dest: Beneath,
     part: Beneath,
+    /// `dest` and `part` with their directories held open: walked to once,
+    /// when the writer opens, and worked in from then on (one directory
+    /// when they share it). `dest` and `part` stay to make a missing
+    /// directory and for messages.
+    dest_at: At,
+    part_at: At,
     /// The `.part`, locked. Absent until the first write when nothing was
-    /// there to adopt: a file waiting for its data holds no descriptor.
+    /// there to adopt: a file waiting for its data holds no descriptor
+    /// for it (only its directory's, in `part_at`).
     file: Option<Arc<File>>,
     /// Which file `file` is, as read when it was opened.
     held_id: FileId,
@@ -273,7 +280,7 @@ pub const PART_BUSY: &str = "part file busy";
 /// it may hold content whose final mode is stricter than the default.
 /// `finalize` sets the final mode. No symlink is followed at the `.part`
 /// name or on the way to it, and a FIFO there cannot block the open.
-fn open_rw(part: &Beneath) -> io::Result<File> {
+fn open_rw(part: &At) -> io::Result<File> {
     part.open(part_open(true, true, Create::IfMissing, 0o600))
 }
 
@@ -298,10 +305,10 @@ fn make_owner_writable(file: &File) -> io::Result<()> {
 /// A previous `finalize` may have applied a read-only mode to the `.part`
 /// before failing: open it with whatever access the mode still allows
 /// (never following a symlink) and restore owner read/write on that fd.
-fn restore_owner_rw(part: &Beneath) -> io::Result<()> {
+fn restore_owner_rw(part: &At) -> io::Result<()> {
     let open = |read: bool| part.open(part_open(read, !read, Create::No, 0));
     let f = open(true).or_else(|_| open(false))?;
-    require_regular(&f, &part.path())?;
+    require_regular(&f, part.path())?;
     make_owner_writable(&f)
 }
 
@@ -309,7 +316,7 @@ fn restore_owner_rw(part: &Beneath) -> io::Result<()> {
 /// ([`open_locked_part`] checks that it is a regular file). The file is ours (`.irsync.<name>.part`): if a
 /// read-only mode left by a failed finalize is in the way, restore owner
 /// read/write through a descriptor and retry once.
-fn open_part(part: &Beneath) -> io::Result<File> {
+fn open_part(part: &At) -> io::Result<File> {
     let file = match open_rw(part) {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             if restore_owner_rw(part).is_err() {
@@ -324,7 +331,7 @@ fn open_part(part: &Beneath) -> io::Result<File> {
 
 /// Whether anything is at the `.part` name (a regular file to adopt, or
 /// something `open_part` will refuse).
-fn part_exists(part: &Beneath) -> io::Result<bool> {
+fn part_exists(part: &At) -> io::Result<bool> {
     match part.lstat() {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -358,7 +365,7 @@ impl FileId {
 
 /// Fails unless the `.part` path still names the file we hold open (`held`),
 /// so a rename by path can only move the file that was verified.
-fn still_same_file(held: FileId, part: &Beneath) -> io::Result<()> {
+fn still_same_file(held: FileId, part: &At) -> io::Result<()> {
     if FileId::of_regular(&part.lstat()?) != Some(held) {
         return Err(io::Error::other(format!(
             "{} was replaced while it was written; not placing it",
@@ -392,7 +399,7 @@ fn digest_held(file: &File, activity: &AtomicU64) -> io::Result<FileDigest> {
 }
 
 /// Whether `part` still names the file held open (`held`).
-fn names_file(held: FileId, part: &Beneath) -> io::Result<bool> {
+fn names_file(held: FileId, part: &At) -> io::Result<bool> {
     Ok(match part.lstat() {
         Ok(now) => FileId::of_regular(&now) == Some(held),
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
@@ -406,7 +413,7 @@ fn names_file(held: FileId, part: &Beneath) -> io::Result<bool> {
 /// (a finalize renames its `.part` away; then a fresh one is opened).
 /// Returns the file's metadata too, read once the lock is held: until then
 /// another writer may still have been growing it.
-fn open_locked_part(part: &Beneath, activity: &AtomicU64) -> io::Result<(File, Stat)> {
+fn open_locked_part(part: &At, activity: &AtomicU64) -> io::Result<(File, Stat)> {
     let start = Instant::now();
     loop {
         // A momentary descriptor shortage is waited out rather than failing
@@ -436,25 +443,55 @@ fn open_locked_part(part: &Beneath, activity: &AtomicU64) -> io::Result<(File, S
             Err(std::fs::TryLockError::Error(e)) => {
                 // macOS refuses to lock a FIFO (ENOTSUP): report what is
                 // there, as the check above does where the lock succeeds.
-                require_regular(&file, &part.path())?;
+                require_regular(&file, part.path())?;
                 return Err(e);
             }
         }
     }
 }
 
-/// [`open_locked_part`], creating the `.part`'s directory only when the
-/// open finds it missing: the planner has nearly always made it, and
-/// `create_dir_all` on an existing directory costs a failing mkdir and a
-/// stat per file.
-fn open_part_in_dir(part: &Beneath, activity: &AtomicU64) -> io::Result<(File, Stat)> {
-    match open_locked_part(part, activity) {
+/// [`open_locked_part`] in the held directory `at` of `part`. Should the
+/// open find that directory gone (removed since it was opened), it is
+/// made again from the root, never through a symlink, and the open goes
+/// on there: the directory then held comes back with the file.
+fn open_part_in_dir(
+    part: &Beneath,
+    at: &At,
+    activity: &AtomicU64,
+) -> io::Result<(File, Stat, Option<At>)> {
+    match open_locked_part(at, activity) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            part.make_parent()?;
-            open_locked_part(part, activity)
+            let at = held_made(part)?;
+            let (file, meta) = open_locked_part(&at, activity)?;
+            Ok((file, meta, Some(at)))
+        }
+        r => r.map(|(file, meta)| (file, meta, None)),
+    }
+}
+
+/// `place` with its directory held open, made first when it is missing:
+/// the planner has nearly always made it, and `create_dir_all` on an
+/// existing directory costs a failing mkdir and a stat per file.
+fn held_made(place: &Beneath) -> io::Result<At> {
+    match place.at() {
+        Err(e) if cause(&e) == Cause::NotThere => {
+            place.make_parent()?;
+            place.at()
         }
         r => r,
     }
+}
+
+/// The directories of the destination and of its `.part`, each walked to
+/// once, for the whole file (one directory when they are the same).
+fn hold_dirs(dest: &Beneath, part: &Beneath) -> io::Result<(At, At)> {
+    let part_at = held_made(part)?;
+    let dest_at = if dest.shares_parent(part) {
+        dest.at_in(&part_at)?
+    } else {
+        held_made(dest)?
+    };
+    Ok((dest_at, part_at))
 }
 
 fn read_chunk(file: &File, c: &ChunkRecord) -> io::Result<Vec<u8>> {
@@ -539,12 +576,13 @@ impl FileWriter {
     ) -> io::Result<FileWriter> {
         let chunks = native_chunks(expected)?;
         let (dest, part) = paths(root, rel, partial_dir)?;
+        let (dest_at, part_at) = hold_dirs(&dest, &part)?;
         // Nothing to adopt and nothing to clone: the `.part` is opened by
         // the first write (or by `finalize`), so a file waiting for the
-        // sender's stream holds no descriptor.
-        if clone.is_none() && !part_exists(&part)? {
+        // sender's stream holds no descriptor but its directory's.
+        if clone.is_none() && !part_exists(&part_at)? {
             let mut w = Self::new(
-                rel, dest, part, None, expected, chunks, index, activity, meter,
+                rel, dest, part, dest_at, part_at, None, expected, chunks, index, activity, meter,
             );
             w.hole_from = 0;
             return Ok(w);
@@ -552,7 +590,7 @@ impl FileWriter {
         // One writer per `.part`: a second (another session on the same
         // destination) could otherwise interleave unverified bytes with ours
         // between our re-hash and rename. Held until the file is closed.
-        let (file, meta) = open_part_in_dir(&part, &activity)?;
+        let (file, meta, moved) = open_part_in_dir(&part, &part_at, &activity)?;
         let mut hole_from = meta.size;
         let mut cloned = false;
         if let Some(c) = &clone {
@@ -565,6 +603,8 @@ impl FileWriter {
             rel,
             dest,
             part,
+            dest_at,
+            part_at,
             Some(Arc::new(file)),
             expected,
             chunks,
@@ -572,6 +612,9 @@ impl FileWriter {
             activity,
             meter,
         );
+        if let Some(at) = moved {
+            w.hold_part_dir(at)?;
+        }
         w.hole_from = hole_from;
         w.held_id = FileId::of(&meta);
         w.held_owner = (meta.uid, meta.gid);
@@ -609,7 +652,8 @@ impl FileWriter {
     ) -> io::Result<FileWriter> {
         let chunks = native_chunks(expected)?;
         let (dest, _) = paths(root, rel, None)?;
-        let (file, now) = open_locked_part(&dest, &activity)?;
+        let dest_at = dest.at()?;
+        let (file, now) = open_locked_part(&dest_at, &activity)?;
         let hashed = crate::platform::file_metadata(old.file)?;
         if FileId::of(&now) != FileId::of(&hashed) {
             return Err(invalid("destination is no longer the file that was hashed"));
@@ -619,6 +663,8 @@ impl FileWriter {
             rel,
             dest.clone(),
             dest,
+            dest_at.clone(),
+            dest_at,
             Some(Arc::new(file)),
             expected,
             chunks,
@@ -650,6 +696,8 @@ impl FileWriter {
         rel: &RelPath,
         dest: Beneath,
         part: Beneath,
+        dest_at: At,
+        part_at: At,
         file: Option<Arc<File>>,
         expected: &FileDigest,
         chunks: Vec<ChunkRecord>,
@@ -661,6 +709,8 @@ impl FileWriter {
             rel: rel.clone(),
             dest,
             part,
+            dest_at,
+            part_at,
             file,
             held_id: FileId::default(),
             held_owner: (0, 0),
@@ -713,22 +763,37 @@ impl FileWriter {
         if let Some(f) = &self.file {
             return Ok(f.clone());
         }
-        let (part, size, activity) = (self.part.clone(), self.size, self.activity.clone());
-        let (file, meta) =
-            tokio::task::spawn_blocking(move || open_sized_part(&part, size, &activity))
+        let (part, at) = (self.part.clone(), self.part_at.clone());
+        let (size, activity) = (self.size, self.activity.clone());
+        let opened =
+            tokio::task::spawn_blocking(move || open_sized_part(&part, &at, size, &activity))
                 .await
                 .map_err(io::Error::other)??;
-        Ok(self.opened(file, &meta))
+        self.opened(opened)
     }
 
-    /// Holds the `.part` [`open_sized_part`] opened, `meta` as it was then.
-    fn opened(&mut self, file: File, meta: &Stat) -> Arc<File> {
+    /// Holds the `.part` [`open_sized_part`] opened, its metadata as it
+    /// was then, and the directory it was opened in when that changed.
+    fn opened(&mut self, (file, meta, moved): (File, Stat, Option<At>)) -> io::Result<Arc<File>> {
+        if let Some(at) = moved {
+            self.hold_part_dir(at)?;
+        }
         self.hole_from = meta.size;
-        self.held_id = FileId::of(meta);
+        self.held_id = FileId::of(&meta);
         self.held_owner = (meta.uid, meta.gid);
         let file = Arc::new(file);
         self.file = Some(file.clone());
-        file
+        Ok(file)
+    }
+
+    /// Works in `at` from now on for the `.part`, and for the destination
+    /// too when it shares the `.part`'s directory.
+    fn hold_part_dir(&mut self, at: At) -> io::Result<()> {
+        if self.dest.shares_parent(&self.part) {
+            self.dest_at = self.dest.at_in(&at)?;
+        }
+        self.part_at = at;
+        Ok(())
     }
 
     /// The `.part` started as a clone of the old file.
@@ -948,7 +1013,8 @@ impl FileWriter {
         #[cfg(not(feature = "test-hooks"))]
         let inject = false;
         let (held, hole_from, sparse) = (self.file.clone(), self.hole_from, self.sparse);
-        let (part, size, activity) = (self.part.clone(), self.size, self.activity.clone());
+        let (part, at) = (self.part.clone(), self.part_at.clone());
+        let (size, activity) = (self.size, self.activity.clone());
         let (opened, data, hole, res) = tokio::task::spawn_blocking(move || {
             let data = match src {
                 Source::Bytes(data) => data,
@@ -972,11 +1038,11 @@ impl FileWriter {
             let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
             let opened = match held {
                 Some(_) => None,
-                None => Some(open_sized_part(&part, size, &activity)?),
+                None => Some(open_sized_part(&part, &at, size, &activity)?),
             };
             let (file, hole_from) = match (&held, &opened) {
                 (Some(f), _) => (&**f, hole_from),
-                (None, Some((f, meta))) => (f, meta.size),
+                (None, Some((f, meta, _))) => (f, meta.size),
                 (None, None) => unreachable!("opened above"),
             };
             // A hole (`set_len` past the opened length) already reads as
@@ -993,8 +1059,8 @@ impl FileWriter {
         })
         .await
         .map_err(io::Error::other)??;
-        if let Some((file, meta)) = opened {
-            self.opened(file, &meta);
+        if let Some(opened) = opened {
+            self.opened(opened)?;
         }
         if let Err(e) = res {
             if let Err(pe) = self.persist().await {
@@ -1339,8 +1405,8 @@ impl Verified {
         let meter = w.meter.clone();
         let _timed = meter.as_deref().map(|m| m.start(Activity::Place));
         let (part, dest, inplace, rel, held_id, held_owner) = (
-            w.part.clone(),
-            w.dest.clone(),
+            w.part_at.clone(),
+            w.dest_at.clone(),
             w.inplace,
             w.rel.clone(),
             w.held_id,
@@ -1437,7 +1503,7 @@ impl Verified {
         }
         w.done = true;
         let (part, held_id, index, rel, recorded) = (
-            w.part.clone(),
+            w.part_at.clone(),
             w.held_id,
             w.index.clone(),
             w.rel.clone(),
@@ -1492,10 +1558,15 @@ fn verify(meter: Option<&Meter>, c: &ChunkRecord, data: &[u8]) -> bool {
 /// length then (another writer may have left bytes there meanwhile, and
 /// below that length nothing is known to be a hole), which file it is and
 /// its owner.
-fn open_sized_part(part: &Beneath, size: u64, activity: &AtomicU64) -> io::Result<(File, Stat)> {
-    let (file, meta) = open_part_in_dir(part, activity)?;
+fn open_sized_part(
+    part: &Beneath,
+    at: &At,
+    size: u64,
+    activity: &AtomicU64,
+) -> io::Result<(File, Stat, Option<At>)> {
+    let (file, meta, moved) = open_part_in_dir(part, at, activity)?;
     file.set_len(size)?;
-    Ok((file, meta))
+    Ok((file, meta, moved))
 }
 
 /// A file [`Verified::commit`] put at its name.

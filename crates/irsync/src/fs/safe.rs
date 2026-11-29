@@ -5,7 +5,8 @@
 
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::fs::paths::RelPath;
 use crate::platform::{self, Cause, Dir, Kind, Open, Stat};
@@ -303,6 +304,79 @@ impl Beneath {
         let (from_dir, from_name) = self.parent()?;
         let (to_dir, to_name) = to.parent()?;
         from_dir.rename(&from_name, &to_dir, &to_name)
+    }
+
+    /// The place with its directory opened now, once (one walk), for
+    /// many operations to come.
+    pub fn at(&self) -> io::Result<At> {
+        let (dir, name) = self.parent()?;
+        Ok(At {
+            dir: Arc::new(dir),
+            name,
+            shown: self.path(),
+        })
+    }
+
+    /// Whether `other` lies in the same directory as this place.
+    pub fn shares_parent(&self, other: &Beneath) -> bool {
+        let parent = |b: &Beneath| split_last(&b.rel).ok().map(|(p, _)| p);
+        self.root == other.root && parent(self) == parent(other)
+    }
+
+    /// The place in the directory `held` already holds open: no walk.
+    /// The caller makes sure it is this place's directory (see
+    /// [`Beneath::shares_parent`]).
+    pub fn at_in(&self, held: &At) -> io::Result<At> {
+        let (_, name) = split_last(&self.rel)?;
+        Ok(At {
+            dir: held.dir.clone(),
+            name,
+            shown: self.path(),
+        })
+    }
+}
+
+/// A place whose directory is held open: a [`Beneath`] after its one
+/// walk (see [`Beneath::at`]). Everything done here goes on from that
+/// directory, by the final name, never following a symlink at it.
+///
+/// The directory is the one the walk reached without a symlink. Moved
+/// elsewhere later, it is still the one worked in, so what is done here
+/// stays in it; a symlink put at its old name is never followed.
+#[derive(Debug, Clone)]
+pub struct At {
+    dir: Arc<Dir>,
+    name: Vec<u8>,
+    shown: PathBuf,
+}
+
+impl At {
+    /// The place as it was named when its directory was opened, for
+    /// messages and logs only.
+    pub fn path(&self) -> &Path {
+        &self.shown
+    }
+
+    /// `lstat` of the place.
+    pub fn lstat(&self) -> io::Result<Stat> {
+        self.dir.stat(&self.name)
+    }
+
+    /// Opens the place as `how` says (never following a symlink there).
+    pub fn open(&self, how: Open) -> io::Result<File> {
+        self.dir
+            .open_file(&self.name, how)
+            .map_err(|e| nofollow_error(e, &self.shown))
+    }
+
+    /// Removes the file at the place.
+    pub fn unlink(&self) -> io::Result<()> {
+        self.dir.remove_file(&self.name)
+    }
+
+    /// Renames what is at the place to `to`.
+    pub fn rename_to(&self, to: &At) -> io::Result<()> {
+        self.dir.rename(&self.name, &to.dir, &to.name)
     }
 }
 
