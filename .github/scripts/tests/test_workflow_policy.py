@@ -22,8 +22,9 @@ USES = re.compile(r"^\s*(- )?uses:\s*(\S+)")
 
 # release.yml is written by dist, which pins from [dist.github-action-commits]
 # in dist-workspace.toml but cannot add the version comment. The version is
-# kept next to the SHA there instead.
-DIST_PIN = re.compile(r"^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+# kept next to the SHA there instead, or, for the steps of
+# .github/build-setup.yml, in that file. dist quotes those.
+DIST_PIN = re.compile(r'^\s*(- )?uses: ("?)[\w.-]+/[\w./-]+@[0-9a-f]{40}\2$')
 
 # Actions dist 0.34.0 writes into release.yml that its config cannot pin.
 # Empty unless dist turns out unable to pin one; then name the limitation.
@@ -320,6 +321,21 @@ class CiWorkflowTests(unittest.TestCase):
         # Every release target is one of the platforms deny.toml checks.
         released = set(dist_config()["dist"]["targets"])
         self.assertLessEqual(released, set(narrow["graph"]["targets"]))
+
+    def test_uv_pins_agree(self):
+        # Every job that installs uv takes the one in ci.yml, which
+        # tools/dev-setup.sh reads. .github/build-setup.yml, dist's steps for
+        # the release build, loses its version comment in release.yml, so its
+        # install-action pin is checked against ci.yml's here.
+        texts = [read(n) for n in workflow_files()]
+        with open(os.path.join(ROOT, ".github", "build-setup.yml")) as f:
+            setup = f.read()
+        versions = [v for t in texts + [setup] for v in re.findall(r"\buv@([0-9.]+)", t)]
+        self.assertEqual(len(set(versions)), 1, versions)
+        for name in ("site.yml", "packages.yml", "release-tooling.yml", "release.yml"):
+            self.assertRegex(read(name), r"\buv@[0-9.]+", name)
+        pin = re.compile(r"taiki-e/install-action@([0-9a-f]{40}) # (v[0-9.]+)")
+        self.assertEqual(set(pin.findall(setup)), set(pin.findall(read("ci.yml"))))
 
     def test_nextest_pins_agree(self):
         # ci.yml pins cargo-nextest in more than one job; tools/dev-setup.sh

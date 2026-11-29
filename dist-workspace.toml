@@ -36,6 +36,11 @@ github-attestations = true
 github-attestations-phase = "host"
 # Don't run the release workflow on pull requests; PR CI stays as it was
 pr-run-mode = "skip"
+# Steps for the build jobs: uv, which runs packaging/dist/build.py and
+# packaging/installer/build-installer.py (#389). dist adds them to
+# build-local-artifacts; .github/scripts/release-yml.sh adds them to
+# build-global-artifacts too. The path is from .github/workflows.
+github-build-setup = "../build-setup.yml"
 # release.yml only starts via workflow_dispatch. .github/workflows/release-gate.yml
 # launches it after the full test suite passed on the tagged commit. Never
 # launch release.yml by hand.

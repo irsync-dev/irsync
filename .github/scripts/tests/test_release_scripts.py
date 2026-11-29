@@ -1398,6 +1398,7 @@ class ReleaseYmlTests(unittest.TestCase):
         os.makedirs(os.path.join(self.repo, ".github", "workflows"))
         self.write_repo("dist-workspace.toml", self.CONFIG)
         self.write_repo(".github/workflows/release.yml", self.OLD)
+        self.write_repo(".github/build-setup.yml", "# uv\n- name: Install uv\n  uses: o/r@x\n")
         bindir = os.path.join(self.repo, "fakebin")
         os.mkdir(bindir)
         # The fake dist insists that allow-dirty is gone, as dist needs it to be.
@@ -1417,8 +1418,14 @@ class ReleaseYmlTests(unittest.TestCase):
         with open(os.path.join(self.repo, name)) as f:
             return f.read()
 
-    def run_script(self, mode, create_lines=1, cleanup_lines=1):
-        workflow = "jobs:\n" + self.CLEANUP * cleanup_lines + self.CREATE * create_lines + "done\n"
+    # What dist writes for .github/build-setup.yml, in build-local-artifacts.
+    SETUP = '      - name: "Install uv"\n        uses: "o/r@x"\n'
+    LOCAL = "  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
+    GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
+
+    def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL):
+        workflow = ("jobs:\n" + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
+                    + self.CREATE * create_lines + "done\n")
         env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ["PATH"],
                    FAKE_WORKFLOW=workflow)
         return subprocess.run([RELEASE_YML, mode], cwd=self.repo, env=env,
@@ -1428,7 +1435,8 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
         self.assertEqual(self.read_repo(".github/workflows/release.yml"), self.OLD)
 
-    WRITTEN = "jobs:\n" + CLEANUP + COPY + DRAFT + "done\n"
+    WRITTEN = ("jobs:\n" + LOCAL + GLOBAL.replace("      - id:", SETUP + "      - id:")
+               + "  host:\n" + CLEANUP + COPY + DRAFT + "done\n")
 
     def test_write_adds_draft_before_artifacts(self):
         r = self.run_script("write")
@@ -1436,6 +1444,20 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertEqual(self.read_repo(".github/workflows/release.yml"),
                          self.WRITTEN)
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
+
+    def test_no_setup_step_fails(self):
+        # dist did not put .github/build-setup.yml's step in, so there is
+        # nothing to copy to build-global-artifacts.
+        r = self.run_script("write", local="  build-local-artifacts:\n    steps:\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("'Install uv'", r.stderr)
+        self.assert_untouched()
+
+    def test_no_global_build_step_fails(self):
+        r = self.run_script("write", global_="  build-global-artifacts:\n    steps:\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("build-global-artifacts", r.stderr)
+        self.assert_untouched()
 
     def test_no_create_line_fails(self):
         r = self.run_script("write", create_lines=0)

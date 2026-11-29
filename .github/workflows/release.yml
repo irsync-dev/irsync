@@ -130,6 +130,11 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Install uv"
+        uses: "taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519"
+        with:
+          "fallback": "none"
+          "tool": "uv@0.13.8"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
@@ -195,6 +200,11 @@ jobs:
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
+      - name: "Install uv"
+        uses: "taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519"
+        with:
+          "fallback": "none"
+          "tool": "uv@0.13.8"
       - id: cargo-dist
         shell: bash
         run: |

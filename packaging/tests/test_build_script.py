@@ -1,4 +1,5 @@
-"""Tests for packaging/dist/build.sh, with fake cargo and rustup on PATH."""
+"""Tests for packaging/dist/build.sh (build.py run by uv), with fake cargo and
+rustup on PATH."""
 import os
 import re
 import shutil
@@ -57,6 +58,7 @@ class BuildScriptTests(unittest.TestCase):
         os.makedirs(pkg)
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(BUILD, pkg)
+        shutil.copy(BUILD[:-3] + ".py", pkg)
         shutil.copy(os.path.join(os.path.dirname(BUILD), "dist.toml"), pkg)
         # The fake irsync reports the version in dist.toml, whatever it is:
         # build.sh compares the two.

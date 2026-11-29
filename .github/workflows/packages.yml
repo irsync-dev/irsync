@@ -69,6 +69,13 @@ jobs:
       - name: Install the packaging tools
         run: .github/scripts/install-packaging-tools.sh
 
+      # uv runs the packaging programs (packaging/*.py behind the .sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
       - name: Test the packaging scripts
         run: PACKAGING_TESTS_REQUIRED=1 python3 -m unittest discover -s packaging/tests
 

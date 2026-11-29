@@ -374,10 +374,15 @@ the file is up to date; CI runs it.
 
 The installer is not dist's. [`dist-workspace.toml`](../../../dist-workspace.toml) lists
 `irsync-installer.sh` under `extra-artifacts`, and dist builds it with
-[`build-installer.sh`](../../../packaging/installer/build-installer.sh), which fills in the version and the
+[`build-installer.py`](../../../packaging/installer/build-installer.py), which fills in the version and the
 checksums of the three tarballs. The man pages get into the tarballs through
-[`build.sh`](../../../packaging/dist/build.sh), which runs [`build-man.sh`](../../../tools/build-man.sh). The build
+[`build.py`](../../../packaging/dist/build.py), which runs [`build-man.sh`](../../../tools/build-man.sh). The build
 runners need pandoc, which [`dist-workspace.toml`](../../../dist-workspace.toml) lists as a dependency.
+They also need uv, which runs both programs: the steps in
+[`.github/build-setup.yml`](../../../.github/build-setup.yml) install it. dist adds those
+steps to the `build-local-artifacts` job only (`github-build-setup`), so
+`release-yml.sh write` adds them to `build-global-artifacts`, where the
+installer is built.
 This needed no change to [`release.yml`](../../../.github/workflows/release.yml): the workflow
 reads the runners' packages and the extra artifact from `dist plan` when it
 runs.

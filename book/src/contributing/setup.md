@@ -206,7 +206,7 @@ run leaves it out.
 
 The `release-build` job runs the release build itself for the two
 Linux targets (x86_64 and arm64 musl): `dist build`, which runs
-[`build.sh`](../../../packaging/dist/build.sh), on the same runners as a release. It checks that [`release.yml`](../../../.github/workflows/release.yml) is what
+[`build.py`](../../../packaging/dist/build.py), on the same runners as a release. It checks that [`release.yml`](../../../.github/workflows/release.yml) is what
 `.github/scripts/release-yml.sh write` makes, that each tarball holds the three man pages, and
 that our installer, run on the tarball with a temporary home, installs a
 working `irsync` and pages that `man` finds. A change that
