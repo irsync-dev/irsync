@@ -806,12 +806,12 @@ dependencies = [
 
 [[package]]
 name = "ctrlc"
-version = "3.5.2"
+version = "3.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0b1fab2ae45819af2d0731d60f2afe17227ebb1a1538a236da84c93e9a60162"
+checksum = "11247e6c4f83c2b15748f4873805483deaa2bbc855e773817c07a9f987f55c62"
 dependencies = [
  "dispatch2",
- "nix 0.31.4",
+ "nix",
  "windows-sys 0.61.2",
 ]
 
@@ -924,7 +924,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1253,7 +1253,7 @@ dependencies = [
  "indicatif",
  "jiff",
  "libc",
- "nix 0.32.0",
+ "nix",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "rand_xoshiro 0.8.2",
@@ -2268,7 +2268,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "n0-watcher",
- "nix 0.32.0",
+ "nix",
  "noq-proto",
  "noq-udp",
  "opentelemetry",
@@ -2995,7 +2995,7 @@ dependencies = [
  "filegen",
  "irsync",
  "jiff",
- "nix 0.32.0",
+ "nix",
  "rand 0.10.4",
  "serde",
  "stress",
@@ -3047,18 +3047,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77a5d83df9f36fe23f0c3648c6bbb8b0298bb5f1939c8f2704431371f4b84d43"
 dependencies = [
  "smallvec",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
 ]
 
 [[package]]
@@ -4733,7 +4721,7 @@ dependencies = [
  "filegen",
  "jiff",
  "libc",
- "nix 0.32.0",
+ "nix",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "serde",
