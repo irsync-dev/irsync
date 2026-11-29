@@ -297,24 +297,6 @@ async fn a_pushed_name_that_reaches_a_granted_export_adds_no_export() {
     s.stop().await;
 }
 
-/// The 8.3 short name Windows gave the directory `dir` (`LONGDI~1`), from
-/// `cmd`'s `%~s`; `None` when the volume makes none (then the name is
-/// the same).
-fn short_name(dir: &Path) -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("cmd")
-        .raw_arg(format!(
-            r#"/d /c for %I in ("{}") do @echo %~sI"#,
-            dir.display()
-        ))
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "cmd: {out:?}");
-    let short = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
-    assert!(short.is_dir(), "{short:?}");
-    (short.file_name() != dir.file_name()).then_some(short)
-}
-
 /// An export configured with an 8.3 short name in its path (as `%TEMP%`
 /// is on some machines: `C:\Users\RUNNER~1\…`) is the same directory as
 /// its long spelling: a request in the long spelling, or in another case,
@@ -326,7 +308,7 @@ async fn a_short_name_and_its_long_spelling_are_one_export() {
     let tmp = tempfile::tempdir().unwrap();
     let long = tmp.path().join("a long directory name");
     std::fs::create_dir_all(long.join("ro")).unwrap();
-    let Some(short) = short_name(&long) else {
+    let Some(short) = common::short_name(&long) else {
         eprintln!("skipping: this volume makes no 8.3 short names");
         return;
     };

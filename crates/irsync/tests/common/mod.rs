@@ -961,6 +961,25 @@ pub fn real_uid() -> u32 {
     uid
 }
 
+/// The path of the directory `dir` with each name in its 8.3 short form
+/// (`LONGDI~1`), from `cmd`'s `%~s`; `None` when the volume made no short
+/// name for `dir` itself (then the name is the same).
+#[cfg(windows)]
+pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            r#"/d /c for %I in ("{}") do @echo %~sI"#,
+            dir.display()
+        ))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "cmd: {out:?}");
+    let short = std::path::PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    assert!(short.is_dir(), "{short:?}");
+    (short.file_name() != dir.file_name()).then_some(short)
+}
+
 /// Sets the modification time of `p`, a file or a directory, a final link
 /// followed. On Unix through `p` opened for reading (`futimens`); Windows
 /// sets a time only through a handle opened to write attributes.
