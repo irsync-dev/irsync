@@ -1,12 +1,12 @@
-//! `irsync remote SERVER COMMAND`: the client side of the admin service.
+//! `irsync remote SERVER COMMAND`: the command line of the admin service.
 //!
-//! Each call dials the server, sends an admin Hello and then one change and
-//! a commit, or one read, and prints what the same command prints on the
-//! server. It never sets a server up: the server must be saved or named by
-//! its EndpointId, and its daemon must be running.
+//! Each call plans one change and a commit, or one read, from the command
+//! line, asks the server ([`irsync::client::admin`]) and prints what the
+//! same command prints on the server. It never sets a server up: the
+//! server must be saved or named by its EndpointId, and its daemon must be
+//! running.
 
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{bail, Context};
 use irsync::authz::Access;
@@ -17,26 +17,13 @@ use irsync::config::file::Config;
 use irsync::config::servers::Servers;
 use irsync::fs::paths::escape_text;
 use irsync::manage::{self, ClientSpec};
-use irsync::net::frame::{read_body, write_msg_tapped};
-use irsync::net::tap::{ConnTap, StreamKind, StreamTap};
-use irsync::session::engine::{read_hello_reply, SessionRefused};
 use irsync_proto::config as pb;
 use irsync_proto::v1::{
-    admin_reply, admin_request, change::Op, error::Code, hello, hello_reply, read, AdminReply,
-    AdminRequest, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, Commit, ExportAdd,
-    ExportRemove, ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, OpenAdmin, Read,
-    ReadConfig, ReadIndexing, ReadView, StartIndex, View,
+    change::Op, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, ExportAdd, ExportRemove,
+    ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, View,
 };
-use irsync_proto::PROTOCOL_VERSION;
-use prost::Message;
 
-use irsync::client::Connected;
-
-/// How long [`converse`] waits for each answer of the server.
-const REPLY_WAIT: Duration = Duration::from_secs(60);
-
-/// How often `remote index NAME` asks the server how its run stands.
-const POLL: Duration = Duration::from_secs(1);
+pub use irsync::client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
 /// The wait of `remote index NAME` was interrupted (Ctrl-C); the run goes
 /// on on the server.
@@ -50,31 +37,6 @@ impl std::fmt::Display for Interrupted {
 }
 
 impl std::error::Error for Interrupted {}
-
-/// What one call asks the server.
-pub enum RemoteRequest {
-    /// One change, then a commit.
-    Change(Change),
-    /// The exports, the clients and the daemon's facts.
-    View,
-    /// `config get KEY`, or with an empty key `config list`.
-    Config(String),
-    /// Start indexing an export, then wait until the run ends.
-    StartIndex(String),
-    /// The indexing runs.
-    Indexing,
-}
-
-/// What the server answered.
-pub enum RemoteOutcome {
-    /// The change was applied: the lines the local command prints to stderr.
-    Applied(Vec<String>),
-    View(View),
-    Config(Vec<String>),
-    /// The run asked for, as it ended.
-    Indexed(IndexRun),
-    Indexing(Vec<IndexRun>),
-}
 
 /// How [`print`] shows the answer.
 pub enum Shape {
@@ -247,260 +209,6 @@ fn client_id_of(id: &str) -> anyhow::Result<iroh::EndpointId> {
             .map_or_else(anyhow::Error::from, |_| anyhow::anyhow!("not an ID"))
             .context(format!("ID {id:?}"))),
     }
-}
-
-/// Sends `req` to the server of `c` and returns its answer. A refusal, a
-/// NACK or a failure is the error.
-pub async fn run_remote(c: &Connected, req: RemoteRequest) -> anyhow::Result<RemoteOutcome> {
-    let server = c.name.clone().unwrap_or_else(|| c.target.id.to_string());
-    let client = c.endpoint.id();
-    let conn = irsync::client::dial(c).await?;
-    let answer = converse(&conn, &server, req).await;
-    let answer = answer.map_err(|e| {
-        irsync::session::reconnect::explain(e, Some(&conn), &format!("{server}:"), &client)
-    });
-    conn.close(0u32.into(), b"done");
-    answer
-}
-
-async fn converse(
-    conn: &iroh::endpoint::Connection,
-    server: &str,
-    req: RemoteRequest,
-) -> anyhow::Result<RemoteOutcome> {
-    let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
-    let tap = ConnTap::of(conn).stream(StreamKind::Control, u64::from(send.id()));
-    let hello = irsync::session::hello(hello::Request::Admin(OpenAdmin {}));
-    let read_of = |what| admin_request::Msg::Read(Read { what: Some(what) });
-    let (expect, requests) = match req {
-        RemoteRequest::Change(change) => (
-            Expect::Ack,
-            vec![
-                admin_request::Msg::Change(change),
-                admin_request::Msg::Commit(Commit {}),
-            ],
-        ),
-        RemoteRequest::View => (Expect::View, vec![read_of(read::What::View(ReadView {}))]),
-        RemoteRequest::Config(key) => (
-            Expect::Config,
-            vec![read_of(read::What::Config(ReadConfig { key }))],
-        ),
-        RemoteRequest::StartIndex(export) => (
-            Expect::IndexStarted,
-            vec![admin_request::Msg::StartIndex(StartIndex { export })],
-        ),
-        RemoteRequest::Indexing => (
-            Expect::Indexing,
-            vec![read_of(read::What::Indexing(ReadIndexing {}))],
-        ),
-    };
-    // A wait polls on the same stream: it stays open for writing.
-    let keep_open = matches!(expect, Expect::IndexStarted);
-    // A daemon that refuses answers without waiting for the requests, and
-    // may be gone when they are written: the answer, not the write, says why.
-    let sent = async {
-        write_msg_tapped(&mut send, &hello, &tap).await?;
-        for msg in requests {
-            write_msg_tapped(&mut send, &AdminRequest { msg: Some(msg) }, &tap).await?;
-        }
-        if !keep_open {
-            send.finish()?;
-            tap.finished();
-        }
-        Ok::<(), anyhow::Error>(())
-    }
-    .await;
-    let Ok(read) = tokio::time::timeout(REPLY_WAIT, read_answer(&mut recv, &tap)).await else {
-        bail!(
-            "{server} did not answer within {} seconds",
-            REPLY_WAIT.as_secs()
-        );
-    };
-    let body = match read {
-        Ok(Some(body)) => body,
-        Err(e) if e.is::<SessionRefused>() => {
-            return Err(refusal(server, e.downcast().expect("checked above")));
-        }
-        read => {
-            sent.context("sending the request")?;
-            match read {
-                Err(e) => return Err(e).context("reading the reply"),
-                _ => bail!("the server closed the stream without an answer"),
-            }
-        }
-    };
-    Ok(match decode_reply(server, &body, &expect, &tap)? {
-        admin_reply::Msg::Ack(ack) => RemoteOutcome::Applied(ack.results),
-        admin_reply::Msg::View(v) => RemoteOutcome::View(v),
-        admin_reply::Msg::Config(t) => RemoteOutcome::Config(t.lines),
-        admin_reply::Msg::Indexing(i) => RemoteOutcome::Indexing(i.runs),
-        admin_reply::Msg::IndexStarted(s) => {
-            let mine = s
-                .run
-                .with_context(|| format!("{server} did not say which run it started"))?;
-            let done = wait_for(server, &mut send, &mut recv, &tap, mine).await;
-            let _ = send.finish();
-            tap.finished();
-            RemoteOutcome::Indexed(done?)
-        }
-        _ => bail!("{server} sent an answer that does not fit the request"),
-    })
-}
-
-/// Asks every [`POLL`] how the run `mine` stands, until it has ended
-/// (see [`wait_over`]); the run as it ended.
-async fn wait_for(
-    server: &str,
-    send: &mut iroh::endpoint::SendStream,
-    recv: &mut iroh::endpoint::RecvStream,
-    tap: &StreamTap,
-    mine: IndexRun,
-) -> anyhow::Result<IndexRun> {
-    if mine.ended_at > 0 {
-        return Ok(mine);
-    }
-    loop {
-        tokio::time::sleep(POLL).await;
-        let ask = admin_request::Msg::Read(Read {
-            what: Some(read::What::Indexing(ReadIndexing {})),
-        });
-        write_msg_tapped(send, &AdminRequest { msg: Some(ask) }, tap)
-            .await
-            .context("asking how the run stands")?;
-        let Ok(body) = tokio::time::timeout(REPLY_WAIT, read_body(recv)).await else {
-            bail!(
-                "{server} did not answer within {} seconds",
-                REPLY_WAIT.as_secs()
-            );
-        };
-        let Some(body) = body.context("reading the reply")? else {
-            bail!("the server closed the stream without an answer");
-        };
-        let admin_reply::Msg::Indexing(i) = decode_reply(server, &body, &Expect::Indexing, tap)?
-        else {
-            bail!("{server} sent an answer that does not fit the request");
-        };
-        match wait_over(&mine, &i.runs) {
-            Wait::On => {}
-            Wait::Ended(done) => return Ok(done),
-            Wait::Lost => bail!(
-                "the run ended and another started before its end was seen, \
-                 so how it ended is not known; see irsync remote {server} index"
-            ),
-        }
-    }
-}
-
-/// How the wait for a run stands.
-#[derive(Debug, PartialEq)]
-enum Wait {
-    /// The run goes on.
-    On,
-    /// The run, as it ended.
-    Ended(IndexRun),
-    /// The server no longer lists the run: it ended and a newer run of its
-    /// folder replaced it between two polls.
-    Lost,
-}
-
-/// Whether the wait for the run `mine` is over, from the runs the server
-/// listed, found by its number.
-fn wait_over(mine: &IndexRun, runs: &[IndexRun]) -> Wait {
-    match runs.iter().find(|r| r.run == mine.run) {
-        Some(r) if r.ended_at > 0 => Wait::Ended(r.clone()),
-        Some(_) => Wait::On,
-        None => Wait::Lost,
-    }
-}
-
-/// Which reply a request wants.
-enum Expect {
-    Ack,
-    View,
-    Config,
-    IndexStarted,
-    Indexing,
-}
-
-/// The answer to the request: the daemon's reply to Hello, which must open
-/// the admin session, then the body of its first `AdminReply`; `None` when
-/// the stream ends before it. A refusal of the Hello is a [`SessionRefused`].
-async fn read_answer(
-    recv: &mut iroh::endpoint::RecvStream,
-    tap: &StreamTap,
-) -> anyhow::Result<Option<Vec<u8>>> {
-    match read_hello_reply(recv, tap, None).await? {
-        hello_reply::Reply::AdminReady(_) => {}
-        _ => bail!("the reply to Hello does not open an admin session"),
-    }
-    Ok(read_body(recv).await?)
-}
-
-/// The reply `body` to a request that wants `expect`. A NACK or a refusal
-/// is the error. The reply is reported to `tap` as received.
-fn decode_reply(
-    server: &str,
-    body: &[u8],
-    expect: &Expect,
-    tap: &StreamTap,
-) -> anyhow::Result<admin_reply::Msg> {
-    let msg = match AdminReply::decode(body) {
-        Ok(AdminReply { msg: Some(msg) }) => {
-            tap.received(
-                &AdminReply {
-                    msg: Some(msg.clone()),
-                },
-                body.len(),
-            );
-            msg
-        }
-        _ => {
-            tap.reset("malformed reply");
-            bail!("malformed reply from {server}")
-        }
-    };
-    use admin_reply::Msg as M;
-    match (msg, expect) {
-        (M::Nack(n), Expect::Ack) => bail!("{}", n.reason),
-        (M::Refused(e), _) => Err(refusal(
-            server,
-            SessionRefused {
-                code: e.code(),
-                message: e.message,
-            },
-        )),
-        (m @ M::Ack(_), Expect::Ack)
-        | (m @ M::View(_), Expect::View)
-        | (m @ M::Config(_), Expect::Config)
-        | (m @ M::IndexStarted(_), Expect::IndexStarted)
-        | (m @ M::Indexing(_), Expect::Indexing) => Ok(m),
-        _ => bail!("{server} sent an answer that does not fit the request"),
-    }
-}
-
-/// The error for a refusal: the plain words for the two the user can act on,
-/// the daemon's own text otherwise.
-fn refusal(server: &str, e: SessionRefused) -> anyhow::Error {
-    match e.code {
-        Code::Unauthorized => anyhow::anyhow!(
-            "{server} does not let this client manage it \
-             (it needs admin = \"rw\" or \"ro\" in its [clients] entry)"
-        ),
-        Code::VersionMismatch => match daemon_version(&e.message) {
-            Some(n) if n < PROTOCOL_VERSION => {
-                anyhow::anyhow!("{server} runs an older irsync: update it there")
-            }
-            _ => e.into(),
-        },
-        _ => anyhow::anyhow!("{}", e.message),
-    }
-}
-
-/// N of "daemon speaks N" in a version refusal.
-fn daemon_version(message: &str) -> Option<u32> {
-    let rest = message.split("daemon speaks ").nth(1)?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
 }
 
 /// A [`pb::Config`] with what `v` holds, so the printers of the local
@@ -759,96 +467,6 @@ mod tests {
             index_line(&at_start),
             "photos: /srv/photos: incomplete, 4 file(s), 3 hashed (30 bytes) (index_at_start)"
         );
-    }
-
-    #[test]
-    fn the_wait_follows_the_run_by_its_number() {
-        let mine = IndexRun {
-            run: 7,
-            ..run("/srv/photos")
-        };
-        // The same run, still going: wait on.
-        assert_eq!(wait_over(&mine, &[run("/srv/a"), mine.clone()]), Wait::On);
-        // The same run, ended: its last state.
-        let ended = IndexRun {
-            ended_at: 150,
-            hashed: 4,
-            ..mine.clone()
-        };
-        assert_eq!(
-            wait_over(&mine, std::slice::from_ref(&ended)),
-            Wait::Ended(ended)
-        );
-        // Another run of the path, started in the same second: ours ended
-        // and was replaced before it was seen, so how it ended is unknown.
-        let later = IndexRun {
-            run: 8,
-            started_by: "other".into(),
-            ..run("/srv/photos")
-        };
-        assert_eq!(wait_over(&mine, &[later]), Wait::Lost);
-        assert_eq!(wait_over(&mine, &[]), Wait::Lost);
-    }
-
-    fn version_error(n: u32) -> SessionRefused {
-        SessionRefused {
-            code: Code::VersionMismatch,
-            message: format!("protocol version {PROTOCOL_VERSION} unsupported (daemon speaks {n})"),
-        }
-    }
-
-    #[test]
-    fn an_older_daemon_is_told_to_update() {
-        let e = refusal("myserver", version_error(PROTOCOL_VERSION - 1));
-        assert_eq!(
-            e.to_string(),
-            "myserver runs an older irsync: update it there"
-        );
-    }
-
-    /// A refusal inside the admin session is read as one, for every request.
-    #[test]
-    fn a_refused_request_decodes_to_its_refusal() {
-        for expect in [
-            Expect::Ack,
-            Expect::View,
-            Expect::Config,
-            Expect::IndexStarted,
-            Expect::Indexing,
-        ] {
-            let body = AdminReply {
-                msg: Some(admin_reply::Msg::Refused(irsync_proto::v1::Error {
-                    code: Code::Unauthorized as i32,
-                    message: "not allowed".into(),
-                })),
-            }
-            .encode_to_vec();
-            let Err(e) = decode_reply("myserver", &body, &expect, &StreamTap::off()) else {
-                panic!("a refusal decoded as an answer");
-            };
-            assert!(
-                e.to_string()
-                    .starts_with("myserver does not let this client manage it"),
-                "{e:#}"
-            );
-        }
-    }
-
-    #[test]
-    fn another_version_mismatch_keeps_the_usual_message() {
-        let e = refusal("myserver", version_error(PROTOCOL_VERSION + 1));
-        assert!(e.downcast_ref::<SessionRefused>().is_some(), "{e:#}");
-    }
-
-    #[test]
-    fn a_plain_refusal_has_no_hint_of_the_server() {
-        let e = SessionRefused {
-            code: Code::Unauthorized,
-            message: "not allowed".to_string(),
-        };
-        assert!(refusal("myserver", e)
-            .to_string()
-            .starts_with("myserver does not let this client manage it"));
     }
 
     #[test]

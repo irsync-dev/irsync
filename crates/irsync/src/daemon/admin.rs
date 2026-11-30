@@ -155,6 +155,11 @@ pub(super) async fn serve_admin(
                     "request too large (at most {} KiB)",
                     ADMIN_MAX_REQUEST / 1024
                 );
+                // The rest of the request is not wanted. Unread, it fills
+                // the stream's window, and a client still writing it would
+                // never get to read the refusal; stopped, its write fails
+                // at once and it reads the refusal instead.
+                let _ = recv.stop(2u32.into());
                 return close_refused(&conn, &mut send, &tap, Code::BadRequest, &message).await;
             }
             Ok(Err(e)) => {
