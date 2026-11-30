@@ -249,6 +249,15 @@ async fn endpoint_for(side: EndpointSide) -> Endpoint {
     loopback_endpoint().await
 }
 
+/// An offline endpoint to stand in for a server, and the address to dial
+/// it at: on the [`with_netsim`] switchboard when inside one, else on
+/// loopback.
+pub async fn server_endpoint() -> (Endpoint, EndpointAddr) {
+    let ep = endpoint_for(EndpointSide::Daemon).await;
+    let addr = dial_addr(&ep);
+    (ep, addr)
+}
+
 /// Which end an endpoint is, for [`endpoint_for`].
 #[derive(Clone, Copy)]
 enum EndpointSide {

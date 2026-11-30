@@ -11,6 +11,7 @@ use common::{client_endpoint, spawn_daemon_full, within, DaemonHandle};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::Endpoint;
 use irsync::authz::{FileAuthorizer, LOCK_WAIT};
+use irsync::client::admin::{converse, RemoteRequest, REPLY_WAIT};
 use irsync::config::paths::Paths;
 use irsync::daemon::{ADMIN_MAX_CHANGES, ADMIN_MAX_PENDING, ADMIN_MAX_REQUEST};
 use irsync::net::frame::{read_msg, write_msg};
@@ -421,6 +422,86 @@ async fn an_oversized_request_ends_the_session() {
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file changed");
     drop(s);
     stop(d).await;
+}
+
+/// A change over `ADMIN_MAX_REQUEST` and larger than the stream's window,
+/// sent as `irsync remote` sends it, all before it reads: the client is
+/// told the request is too large. The daemon stops the stream, so the
+/// client's write fails at once and it reads the refusal (#299).
+#[tokio::test]
+async fn a_change_larger_than_the_window_is_told_too_large() {
+    common::with_stream_window(16 * 1024, async {
+        let (_tmp, dir) = temp_dir();
+        let client = client_endpoint().await;
+        let (d, path) = spawn_from_file(&dir, &laptop(client.id(), "admin = \"rw\"\n")).await;
+        let before = std::fs::read(&path).unwrap();
+        let conn = within(client.connect(d.addr.clone(), ALPN)).await.unwrap();
+        let long = dir.join("x".repeat(4 * ADMIN_MAX_REQUEST));
+        let req = RemoteRequest::Change(Change {
+            op: Some(export_add("big", &long)),
+        });
+        let Err(e) = within(converse(&conn, "myserver", req)).await else {
+            panic!("an oversized change was applied");
+        };
+        assert_eq!(e.to_string(), "request too large (at most 64 KiB)", "{e:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the file changed");
+        conn.close(0u32.into(), b"done");
+        stop(d).await;
+    })
+    .await;
+}
+
+/// On tokio's paused clock: a server that takes the connection but reads
+/// nothing, sent a request larger than the stream's window. `irsync
+/// remote` gives up once `REPLY_WAIT` has passed, counted from the start,
+/// instead of waiting for ever to finish sending (#299).
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_server_that_reads_nothing_times_out() {
+    use irsync::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
+        let (server, addr) = common::server_endpoint().await;
+        let client = client_endpoint().await;
+        // Takes the connection and holds it, but never the stream.
+        let hold = tokio::spawn(async move {
+            let conn = server.accept().await.unwrap().await.unwrap();
+            conn.closed().await;
+        });
+        let conn = within(client.connect(addr, ALPN)).await.unwrap();
+        // Over the 8 MiB the stream may carry unread.
+        let long = format!("big:/{}", "x".repeat(9 * 1024 * 1024));
+        let req = RemoteRequest::Change(Change {
+            op: Some(Op::ExportAdd(ExportAdd {
+                target: long,
+                read_only: false,
+                index_at_start: false,
+            })),
+        });
+        let start = tokio::time::Instant::now();
+        let r = tokio::time::timeout(REPLY_WAIT * 3, converse(&conn, "myserver", req))
+            .await
+            .expect("irsync remote kept waiting on a server that reads nothing");
+        let Err(e) = r else {
+            panic!("a server that reads nothing answered");
+        };
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "myserver did not answer within {} seconds",
+                REPLY_WAIT.as_secs()
+            ),
+            "{e:#}"
+        );
+        let waited = start.elapsed();
+        assert!(waited >= REPLY_WAIT, "gave up after {waited:?}");
+        assert!(
+            waited < REPLY_WAIT + Duration::from_secs(5),
+            "gave up after {waited:?}"
+        );
+        conn.close(0u32.into(), b"done");
+        hold.abort();
+    })
+    .await;
 }
 
 /// Two admins commit at the same time, each its own export: both are

@@ -3,6 +3,7 @@
 //! ([`list_exports`]). The command line, logging and exit codes stay in
 //! the binary.
 
+pub mod admin;
 mod connect;
 mod plan;
 
