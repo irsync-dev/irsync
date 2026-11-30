@@ -1,0 +1,917 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""Runs the CI checks, on GitHub and on your machine.
+
+usage: tools/ci.sh [JOB...]
+
+.github/workflows/ci.yml runs this script, one job per name below, so a
+local run and CI run the same commands.
+
+  check          formatting, the dev-setup and man page tests, clippy
+                 with and without OpenTelemetry, every test including
+                 the slow ones, and the doc tests. On Windows (Git Bash)
+                 it covers the workspace without the stress and netstress
+                 harnesses, which need Unix: formatting, one clippy run,
+                 the tests and doc tests, then a smoke run of filegen,
+                 fileset and irsync together. It needs only
+                 cargo-nextest; the Python tests and the fuzz target
+                 formatting are left out; the fuzz lock check runs. With
+                 no job, only check runs on Windows.
+  deny           the dependency check (cargo deny, see deny.toml), for
+                 the platforms irsync is built for
+  deny-license-check
+                 the license check for every platform's dependencies
+                 (deny-license-check.toml); on GitHub it blocks a
+                 release, not a pull request
+  workflows      the workflow rule tests, actionlint and zizmor
+  shell-scripts  shellcheck on every shell script in the repository
+  release-build  the release build for this machine's Linux musl target,
+                 dist's global build, and our installer run on the result
+  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 only
+  fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
+                 seeds (fuzz/seeds), with the nightly in
+                 fuzz/rust-toolchain.toml
+  fuzz           runs each fuzz target for FUZZ_SECONDS; only when named
+  miri           the tests of the crates in MIRI_PACKAGES under Miri, which
+                 catches undefined behaviour, with the nightly in
+                 fuzz/rust-toolchain.toml; slow, so only when named
+  typecheck      clippy for every platform in tools/typecheck-targets, from
+                 this machine (tools/typecheck-target.sh): finds code that
+                 does not compile there before CI does; only when named
+
+With no job it runs all of them but fuzz, miri and typecheck, the quick
+ones first.
+fuzz-build and release-build run on Linux only, freebsd-build on FreeBSD
+only; a run of everything leaves each out elsewhere.
+
+tools/dev-setup.sh installs or names the tools this needs. Two things only
+GitHub does: the macOS and arm64 runs, and the dependency review of a pull
+request.
+
+Environment:
+  CARGO_BUILD_TARGET  check builds and tests for this target (CI sets it
+                      for the musl runs of a release)
+  CI_RELEASE_TARGET   release-build builds this target instead of
+                      $(uname -m)-unknown-linux-musl
+  FUZZ_SECONDS        how long fuzz runs each target (default 60)
+"""
+import filecmp
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check", "fuzz-build",
+            "release-build"]
+# Every job a name may ask for: ALL_JOBS, then those that run only on their
+# own system or only when named.
+JOBS = [*ALL_JOBS, "freebsd-build", "fuzz", "miri", "typecheck"]
+
+# What check builds and tests on Windows: the workspace without the stress
+# harnesses, which drive the fault layer and other Unix-only tools.
+WINDOWS_SCOPE = ["--workspace", "--exclude", "stress", "--exclude", "netstress"]
+
+# True when this Python is a Windows program. Git Bash turns an argument
+# such as //c into /c for a Windows program it starts; this Python starts
+# cmd and taskkill itself, so on Windows they take a single slash. A run
+# that fakes Windows with a fake uname (the tests) keeps the double slash
+# that the shell script wrote.
+NATIVE_WINDOWS = sys.platform == "win32"
+SWITCH = "/" if NATIVE_WINDOWS else "//"
+
+# What Miri runs: for each line, `cargo miri test -p` with that line's
+# arguments. Miri interprets the tests and stops at undefined behaviour,
+# such as a read out of bounds or of uninitialised memory, that a normal
+# test run can miss. It is about a hundred times slower than a normal run,
+# and it stops the whole test binary at the first system call it cannot
+# make (opening a file, for one). So this is the code that needs neither:
+#   irsync-glob             the wildcard matcher
+#   irsync-proto            the wire messages and the chunker
+#   irsync --test sub_chunk the delta codec (irsync::delta) on its own
+#   fileset --lib -- ...    fileset's comparison, escaping and wildcards
+#   fileset --lib wtf8::    its name conversion for Windows, which is plain
+#                           code and is tested on every platform
+#   irsync --lib wtf8::     irsync's own copy of that conversion
+# A test here that is too slow under Miri is marked
+# #[cfg_attr(miri, ignore = "reason")]: those that chunk megabytes, and
+# the delta tests on hundreds of KiB. With them, this takes about three
+# minutes after the first build.
+# Left out: the rest of irsync and fileset, stress, filegen and netstress.
+# Their tests open files, sockets, processes and threads through the
+# operating system, which Miri cannot do. The unsafe blocks in them are
+# such system calls, which Miri cannot check either.
+MIRI_PACKAGES = [
+    "irsync-glob",
+    "irsync-proto",
+    "irsync --test sub_chunk",
+    "fileset --lib -- compare:: escape:: glob::",
+    "fileset --lib wtf8::",
+    "irsync --lib wtf8::",
+]
+
+# Set in main: the system, as uname names it (Windows for Git Bash), and the
+# nightly the fuzz targets and Miri use.
+os_name = ""
+nightly = ""
+# Whether a tool a job needs is missing.
+missing = False
+# What runs when the script ends, however it ends: the smoke run's clean-up.
+at_exit = []
+
+
+class Failed(Exception):
+    """A command failed and the run stops with code, as set -e did."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def err(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def outside_uv():
+    """The environment the script was started in. uv runs this program in an
+    environment of its own and puts that environment's bin directory, with a
+    python3 in it, first on PATH. The jobs run the system's python3 (the
+    workflow tests need its PyYAML), so that entry and VIRTUAL_ENV go."""
+    venv = os.environ.pop("VIRTUAL_ENV", None)
+    if not venv:
+        return
+    bins = {os.path.normcase(os.path.join(venv, d)) for d in ("bin", "Scripts")}
+    path = os.environ.get("PATH", "").split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join(p for p in path if os.path.normcase(p) not in bins)
+
+
+def uname(flag):
+    """uname -s or -m. The tests fake other systems with a fake uname on
+    PATH, so it runs when it is there; cmd.exe on Windows has none."""
+    if shutil.which("uname"):
+        r = subprocess.run(["uname", flag], stdout=subprocess.PIPE, text=True)
+        if r.returncode:
+            raise Failed(r.returncode)
+        return r.stdout.rstrip("\n")
+    return platform.system() if flag == "-s" else platform.machine()
+
+
+def code_of(rc):
+    """An exit code as the shell reports it: 128+N for a signal N."""
+    return 128 - rc if rc < 0 else rc
+
+
+def call(cmd, **kw):
+    """Runs a command and returns its exit code; 127 for one not found, as
+    the shell does."""
+    try:
+        return code_of(subprocess.run(cmd, **kw).returncode)
+    except FileNotFoundError:
+        err(f"ci.sh: {cmd[0]}: command not found")
+        return 127
+    except PermissionError:
+        err(f"ci.sh: {cmd[0]}: permission denied")
+        return 126
+
+
+def show(words):
+    print("\n== " + " ".join(words), flush=True)
+
+
+def run(cmd, check=True, **kw):
+    """Prints a command, then runs it. A failure stops the run, unless check
+    is False: then it returns the exit code."""
+    show(cmd)
+    rc = call(cmd, **kw)
+    if rc and check:
+        raise Failed(rc)
+    return rc
+
+
+def run_quiet(cmd):
+    """The same, without the command's own output."""
+    run(cmd, stdout=subprocess.DEVNULL)
+
+
+def output(cmd, **kw):
+    """A command's output, as $(...) gives it: without the newlines at the
+    end. A failure stops the run."""
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, **kw)
+    except FileNotFoundError:
+        err(f"ci.sh: {cmd[0]}: command not found")
+        raise Failed(127)
+    if r.returncode:
+        raise Failed(code_of(r.returncode))
+    return r.stdout.rstrip("\n")
+
+
+def stand_in(path):
+    """A Python program's stand-in, path being the .sh one. A Windows
+    Python cannot start a shell script, so there it is the .cmd one, with
+    backslashes, which cmd.exe needs."""
+    if NATIVE_WINDOWS:
+        return path[:-3].replace("/", "\\") + ".cmd"
+    return path
+
+
+def need(name, cmd):
+    """The command succeeds if the tool is there."""
+    global missing
+    try:
+        ok = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        ok = False
+    if not ok:
+        err(f"ci.sh: {name} not found; tools/dev-setup.sh installs it or says how")
+        missing = True
+
+
+def need_nightly():
+    need(f"Rust {nightly} (fuzz/rust-toolchain.toml)", ["rustup", "run", nightly, "rustc", "--version"])
+
+
+def needs_check():
+    need("cargo-nextest", ["cargo", "nextest", "--version"])
+    # Runs the Python programs (tools/*.py) and the stand-ins that start them.
+    need("uv", ["uv", "--version"])
+    # The rest is for the Python and rsync tests, which Windows does not run.
+    if os_name == "Windows":
+        return
+    need("rsync", ["rsync", "--version"])
+    need("python3", ["python3", "--version"])
+    need("pandoc", ["pandoc", "--version"])
+    # Presence only: it reads an empty file and succeeds.
+    need("mandoc", ["mandoc", "-T", "ascii", "/dev/null"])
+
+
+def needs_deny():
+    need("cargo-deny", ["cargo", "deny", "--version"])
+
+
+def needs_deny_license_check():
+    needs_deny()
+
+
+def needs_workflows():
+    need("PyYAML (the Python yaml module)", ["python3", "-c", "import yaml"])
+    need("actionlint", ["actionlint", "-version"])
+    need("zizmor", ["zizmor", "--version"])
+
+
+def needs_shell_scripts():
+    need("shellcheck", ["shellcheck", "--version"])
+
+
+def needs_fuzz_build():
+    need("cargo-fuzz", ["cargo", "fuzz", "--version"])
+    need_nightly()
+
+
+def needs_fuzz():
+    needs_fuzz_build()
+
+
+def needs_miri():
+    need_nightly()
+    need("Miri", ["cargo", f"+{nightly}", "miri", "--version"])
+
+
+def typecheck_lines():
+    """The lines of tools/typecheck-targets, without comments, as
+    (TARGET, [CRATE, ...])."""
+    with open("tools/typecheck-targets") as f:
+        words = [line.split("#")[0].split() for line in f]
+    return [(w[0], w[1:]) for w in words if w]
+
+
+def needs_typecheck():
+    global missing
+    try:
+        r = subprocess.run(["rustup", "target", "list", "--installed"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+        installed = r.stdout.splitlines() if r.returncode == 0 else []
+    except OSError:
+        installed = []
+    for t, _ in typecheck_lines():
+        if t not in installed:
+            err(f"ci.sh: Rust target {t} not installed; tools/dev-setup.sh installs it")
+            missing = True
+
+
+def needs_release_build():
+    global missing
+    if os_name != "Linux":
+        err("ci.sh: release-build runs on Linux only")
+        missing = True
+        return
+    need("dist (cargo-dist)", ["dist", "--version"])
+    need("musl-gcc", ["musl-gcc", "--version"])
+    need("pandoc", ["pandoc", "--version"])
+    if not shutil.which("man"):
+        err("ci.sh: man not found; tools/dev-setup.sh installs it or says how")
+        missing = True
+    need("mandoc", ["mandoc", "-T", "ascii", "/dev/null"])
+    need("groff", ["groff", "--version"])
+
+
+def needs_freebsd_build():
+    global missing
+    # FreeBSD calls x86_64 amd64.
+    if os_name != "FreeBSD" or uname("-m") != "amd64":
+        err("ci.sh: freebsd-build runs on FreeBSD x86_64 only")
+        missing = True
+        return
+    need("pandoc", ["pandoc", "--version"])
+
+
+class Smoke:
+    """The smoke run's temporary directory and daemon."""
+    dir = None
+    daemon = None
+
+
+def stop_smoke_daemon():
+    """Stops the smoke run's daemon. On Windows, taskkill ends cargo's
+    whole tree, cargo and the irsync it started: ending cargo alone would
+    leave the daemon running."""
+    p = Smoke.daemon
+    if p is None:
+        return
+    if NATIVE_WINDOWS:
+        subprocess.run(["taskkill", f"{SWITCH}T", f"{SWITCH}F", f"{SWITCH}PID", str(p.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        p.terminate()
+    except OSError:
+        pass
+    p.wait()
+    Smoke.daemon = None
+
+
+def remove_smoke_dir():
+    """Removes the smoke run's directory, after its daemon is stopped. On
+    Windows filegen makes names that the usual calls cannot open (unpaired
+    surrogates, NUL), so PowerShell removes what is left, using the
+    extended-length form of the path. A failure here must not fail a check
+    that has passed."""
+    try:
+        stop_smoke_daemon()
+    except OSError:
+        pass
+    if not Smoke.dir:
+        return
+    shutil.rmtree(Smoke.dir, ignore_errors=True)
+    if os.path.exists(Smoke.dir) and os_name == "Windows":
+        # $env: is PowerShell's.
+        script = ('$b = [string][char]92; Remove-Item -LiteralPath ($b + $b + "?" + $b + '
+                  '$env:SMOKE_DIR) -Recurse -Force')
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                           env=dict(os.environ, SMOKE_DIR=os.path.abspath(Smoke.dir)),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def smoke_cmd_stand_ins():
+    """Each Python program's .cmd stand-in, as cmd.exe runs it: it must find
+    uv, and uv the Python the program pins (#389). The Python tests, which
+    check the programs themselves, do not run on Windows."""
+    for f in output(["git", "ls-files", "*.cmd"]).split():
+        run(["cmd", f"{SWITCH}c", f.replace("/", "\\"), "--help"])
+
+
+def smoke_tools():
+    """A short run of filegen and fileset together, on a tree filegen
+    builds: each tool's own tests stop at the other's edge. fileset must take
+    the tree filegen leaves, also after filegen changes it again. The tree
+    and filegen's output directory are beside each other in a temporary
+    directory, removed on exit. Every `cargo run` here takes --all-features, as
+    the tests before it did, so it reuses their build instead of building
+    each tool again."""
+    d = Smoke.dir = tempfile.mkdtemp()
+    at_exit.append(remove_smoke_dir)
+    os.mkdir(f"{d}/tree")
+    os.mkdir(f"{d}/out")
+    print(f"\n== smoke run of filegen and fileset in {d}", flush=True)
+    cargo = ["cargo", "run", "--locked", "-q", "--all-features", "-p"]
+    run([*cargo, "filegen", "--", "run", "--seed", "1", "--steps", "300", "--quiet",
+         "--out-dir", f"{d}/out", f"{d}/tree"])
+    run([*cargo, "fileset", "--", "init", "--quiet", f"{d}/tree"])
+    run([*cargo, "fileset", "--", "check", "--quiet", f"{d}/tree"])
+    run([*cargo, "filegen", "--", "run", "--resume", f"{d}/out/filegen-1.state.yaml",
+         "--steps", "100", "--quiet", f"{d}/tree"])
+    # update exits 0 unless --fail-on-warnings is given, so 0 is required.
+    run([*cargo, "fileset", "--", "update", "--quiet", f"{d}/tree"])
+    run([*cargo, "fileset", "--", "check", "--quiet", f"{d}/tree"])
+    smoke_irsync()
+
+
+def native_path(path):
+    """A path for inside an argument, as Windows programs take it (C:/...).
+    A Windows Python's paths are Windows paths already; this writes them with
+    forward slashes, as cygpath -m did."""
+    return path.replace("\\", "/") if NATIVE_WINDOWS else path
+
+
+def irsync_cmd(home, *args):
+    """The command that runs the built irsync with its config, state and
+    client key under home, so the smoke run never reads or writes the real
+    profile, and its environment. APPDATA and LOCALAPPDATA, not
+    USERPROFILE, which cargo needs."""
+    env = dict(os.environ, APPDATA=native_path(f"{home}/config"),
+               LOCALAPPDATA=native_path(f"{home}/state"))
+    cmd = ["cargo", "run", "--locked", "-q", "--all-features", "-p", "irsync", "--",
+           "--identity", native_path(f"{home}/id_ed25519"), *args]
+    return cmd, env
+
+
+def irsync_in(home, *args):
+    """Prints, then runs that command."""
+    cmd, env = irsync_cmd(home, *args)
+    show(["irsync_in", home, *args])
+    rc = call(cmd, env=env)
+    if rc:
+        raise Failed(rc)
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def lines_after(text, prefix):
+    """What follows prefix on each line that starts with it."""
+    return "\n".join(l[len(prefix):] for l in text.splitlines() if l.startswith(prefix))
+
+
+def smoke_irsync():
+    """The smoke run's third part: an irsync daemon on loopback exports
+    filegen's tree, a client pulls it into a copy, and fileset checks the
+    copy against the tree's manifest. irsync has no local copy, so it takes
+    a daemon; its config turns off everything that would reach the
+    network."""
+    d = Smoke.dir
+    server, client, copy = f"{d}/server", f"{d}/client", f"{d}/copy"
+    os.makedirs(f"{server}/config/irsync", exist_ok=True)
+    os.makedirs(client, exist_ok=True)
+    with open(f"{server}/config/irsync/irsync.toml", "w", newline="\n") as f:
+        f.write('[daemon]\nrelay = "disabled"\nportmap = false\ndht = false\ndns = false\nmdns = false\n')
+    # Its last line; the line that names the command goes with the rest.
+    cmd, env = irsync_cmd(client, "id", "show")
+    lines = output(cmd, env=env).split("\n")
+    client_id = lines[-1]
+    irsync_in(server, "export", "add", "m:" + native_path(f"{d}/tree"))
+    irsync_in(server, "grant", "add", "m", client_id)
+    print(f"\n== irsync daemon in {server}", flush=True)
+    cmd, env = irsync_cmd(server, "daemon", "--listen", "127.0.0.1:0")
+    with open(f"{server}/daemon.out", "w") as out, open(f"{server}/daemon.err", "w") as errf:
+        Smoke.daemon = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                        stderr=errf)
+    # Its id and address, from the lines it prints at start.
+    i = 0
+    while True:
+        alive = Smoke.daemon.poll() is None
+        addr = lines_after(read(f"{server}/daemon.out"), "listening on: ")
+        if addr:
+            break
+        if not alive or i >= 600:
+            err("ci.sh: the smoke run's irsync daemon did not start:")
+            sys.stderr.write(read(f"{server}/daemon.out") + read(f"{server}/daemon.err"))
+            sys.stderr.flush()
+            raise Failed(1)
+        i += 1
+        time.sleep(0.1)
+    daemon_id = lines_after(read(f"{server}/daemon.out"), "endpoint id: ")
+    irsync_in(client, "-q", "--address", addr, "-a", f"{daemon_id}:m/", f"{copy}/")
+    run(["cargo", "run", "--locked", "-q", "--all-features", "-p", "fileset", "--", "check",
+         "--quiet", "--manifest", f"{d}/tree/.fileset.sqlite", copy])
+    stop_smoke_daemon()
+
+
+def touch(path):
+    """touch, which the tests fake; a Windows cmd.exe has none."""
+    if shutil.which("touch"):
+        rc = call(["touch", path])
+        if rc:
+            raise Failed(rc)
+    else:
+        os.utime(path)
+
+
+def job_check():
+    target_args = []
+    if os.environ.get("CARGO_BUILD_TARGET"):
+        target_args = ["--target", os.environ["CARGO_BUILD_TARGET"]]
+    # GitHub's macOS runners are slow, so there the ci-macos profile leaves
+    # out slow tests that Linux covers (.config/nextest.toml). A Mac of your
+    # own runs them all.
+    profile = "ci"
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Darwin":
+        profile = "ci-macos"
+    scope = WINDOWS_SCOPE if os_name == "Windows" else ["--workspace"]
+    # Re-runs the build script, which bakes in the git commit; a test
+    # compares the two. A fresh checkout does not need it, a used one does.
+    touch("crates/irsync/build.rs")
+
+    run(["cargo", "fmt", "--all", "--check"])
+    if os_name != "Windows":
+        # The fuzz targets are outside the workspace, so cargo fmt skips them.
+        targets = sorted(f for f in os.listdir("fuzz/fuzz_targets") if f.endswith(".rs"))
+        run(["rustfmt", "--edition", "2021", "--check", *(f"fuzz/fuzz_targets/{t}" for t in targets)])
+    # fuzz/Cargo.lock follows Cargo.lock. Here and not only in fuzz-build,
+    # which needs a nightly and runs on Linux only.
+    run([stand_in("tools/sync-fuzz-lock.sh"), "--check"])
+    if os_name != "Windows":
+        # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so
+        # no cargo command runs them. A missing pandoc or mandoc fails here
+        # instead of skipping the man page tests.
+        run(["python3", "-m", "unittest", "discover", "-s", "tools/tests"],
+            env=dict(os.environ, MAN_TESTS_REQUIRED="1", UV_TESTS_REQUIRED="1"))
+    run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
+         "--", "-D", "warnings"])
+    # Keeps the build without the otel feature compiling. Not on Windows,
+    # whose runners are slow: what the feature turns off is the same code on
+    # every system, and the other runs check it.
+    if os_name != "Windows":
+        run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--no-default-features",
+             *target_args, "--", "-D", "warnings"])
+    # nextest runs each test in its own process, tests from all files side
+    # by side, and kills a hung test (see .config/nextest.toml).
+    # --run-ignored all adds the slow netstress tests.
+    run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
+         "--run-ignored", "all", *target_args])
+    # nextest does not run doc tests.
+    run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
+    if os_name == "Windows":
+        smoke_tools()
+        smoke_cmd_stand_ins()
+
+
+def job_deny():
+    """Known vulnerabilities, unmaintained or yanked crates, licenses,
+    sources and duplicate crate versions, as set in deny.toml, for the
+    platforms irsync is built for. An exception in deny.toml that no longer
+    matches anything fails too, so it gets removed."""
+    run(["cargo", "deny", "--locked", "check", "-D", "advisory-not-detected", "-D", "unmatched-skip",
+         "-D", "unnecessary-skip"])
+
+
+def job_deny_license_check():
+    """The licenses of every crate in Cargo.lock, whatever platform it is
+    built for."""
+    run(["cargo", "deny", "--locked", "--config", "deny-license-check.toml", "check", "licenses"])
+
+
+def job_workflows():
+    """The workflow rules, including the supply chain policy in
+    .github/scripts/tests/test_workflow_policy.py, then actionlint and
+    zizmor, which looks for security problems. zizmor reads the findings to
+    ignore, each with its reason, from .github/zizmor.yml. --offline: no
+    GitHub API calls, so no token is needed and a run here and on GitHub
+    finds the same."""
+    run(["python3", "-m", "unittest", "discover", "-s", ".github/scripts/tests"])
+    # actionlint's own shellcheck run is off: it would also lint the
+    # generated release.yml.
+    run(["actionlint", "-shellcheck=", "-pyflakes="])
+    run(["zizmor", "--offline", ".github/workflows"])
+
+
+# A first line that names sh, bash or dash.
+SHEBANG = re.compile(rb"^#!.*[/ ](ba|da)?sh( |$)")
+
+
+def first_line(path):
+    """A file's first line, without its newline and without NUL bytes."""
+    try:
+        with open(path, "rb") as f:
+            return f.readline().rstrip(b"\n").replace(b"\0", b"")
+    except OSError:
+        return b""
+
+
+def job_shell_scripts():
+    """Every tracked shell script: the ones named *.sh, and any other file
+    whose first line starts sh, bash or dash (the git hooks, test fixtures,
+    the installer template). A deliberate exception is turned off on its own
+    line, with the reason next to it."""
+    listed = subprocess.run(["git", "ls-files", "-z"], stdout=subprocess.PIPE).stdout
+    files = []
+    for name in (os.fsdecode(n) for n in listed.split(b"\0") if n):
+        if name.endswith(".sh"):
+            files.append(name)
+        elif os.path.isfile(name) and not os.path.islink(name) and SHEBANG.search(first_line(name)):
+            files.append(name)
+    run(["shellcheck", *files])
+
+
+def fuzz_targets():
+    """The fuzz targets: fuzz/fuzz_targets/NAME.rs, with its seeds in
+    fuzz/seeds/NAME."""
+    return sorted(f[:-3] for f in os.listdir("fuzz/fuzz_targets") if f.endswith(".rs"))
+
+
+def fuzz_target_triple():
+    """The target the fuzz targets build for. cargo-fuzz picks the one it
+    was itself built for, and its release binary for Linux is a musl build,
+    which the address sanitizer does not support."""
+    return lines_after(output(["rustup", "run", nightly, "rustc", "-vV"]), "host: ")
+
+
+def job_fuzz_build():
+    """Every fuzz target builds, and none fails on its seeds: a target that
+    no longer compiles, or a fixed crash that is back, fails here."""
+    triple = fuzz_target_triple()
+    # cargo fuzz has no --locked and would quietly update a stale
+    # fuzz/Cargo.lock; this fails on one instead.
+    run_quiet(["cargo", f"+{nightly}", "metadata", "--locked", "--format-version", "1",
+               "--manifest-path", "fuzz/Cargo.toml"])
+    run(["cargo", f"+{nightly}", "fuzz", "build", "--target", triple])
+    for t in fuzz_targets():
+        run(["cargo", f"+{nightly}", "fuzz", "run", "--target", triple, t, f"fuzz/seeds/{t}", "--",
+             "-runs=0"])
+
+
+def job_fuzz():
+    """Each fuzz target for FUZZ_SECONDS. The corpus libFuzzer grows is kept
+    in fuzz/corpus/NAME (the nightly workflow caches it); the seeds are read,
+    never written. A failing input lands in fuzz/artifacts/NAME. Every target
+    runs, also after one has failed."""
+    secs = os.environ.get("FUZZ_SECONDS") or "60"
+    triple = fuzz_target_triple()
+    failed = ""
+    for t in fuzz_targets():
+        os.makedirs(f"fuzz/corpus/{t}", exist_ok=True)
+        if run(["cargo", f"+{nightly}", "fuzz", "run", "--target", triple, t, f"fuzz/corpus/{t}",
+                f"fuzz/seeds/{t}", "--", f"-max_total_time={secs}", "-timeout=10",
+                "-rss_limit_mb=2048"], check=False):
+            failed += f" {t}"
+    if failed:
+        err(f"ci.sh: fuzz targets failed:{failed}; the inputs are in fuzz/artifacts/")
+        raise Failed(1)
+
+
+def job_miri():
+    """The tests of each entry in MIRI_PACKAGES under Miri, with the nightly
+    in fuzz/rust-toolchain.toml. Every entry runs, also after one has
+    failed."""
+    failed = ""
+    for p in MIRI_PACKAGES:
+        # An entry is a package and its arguments.
+        if run(["cargo", f"+{nightly}", "miri", "test", "--locked", "-p", *p.split()], check=False):
+            failed += f" '{p}'"
+    if failed:
+        err(f"ci.sh: Miri failed for:{failed}")
+        raise Failed(1)
+
+
+def job_typecheck():
+    """Clippy for each platform in tools/typecheck-targets, with the crates
+    its line names, through tools/typecheck-target.sh, which needs no C
+    compiler for the platform. Every platform runs, also after one has
+    failed. It runs nothing, so CI still has to run the tests there."""
+    failed = ""
+    for target, crates in typecheck_lines():
+        args = [w for c in crates for w in ("-p", c)]
+        if run([stand_in("tools/typecheck-target.sh"), target, *args, "--all-targets",
+                "--all-features"], check=False, stdin=subprocess.DEVNULL):
+            failed += f" {target}"
+    if failed:
+        err(f"ci.sh: typecheck failed for:{failed}")
+        raise Failed(1)
+
+
+def tar_list(target):
+    """The names in a release tarball, printed, as a set of lines."""
+    contents = output(["tar", "-tJf", f"target/distrib/irsync-{target}.tar.xz"])
+    print(contents, flush=True)
+    return set(contents.split("\n"))
+
+
+def job_release_build():
+    """The release build itself (dist and packaging/dist/build.sh), so a
+    broken release build shows up before a tag is pushed."""
+    target = os.environ.get("CI_RELEASE_TARGET") or f"{uname('-m')}-unknown-linux-musl"
+    # release.yml must be what release-yml.sh makes from dist-workspace.toml.
+    run([".github/scripts/release-yml.sh", "check"])
+    run(["dist", "build", "--artifacts=local", f"--target={target}"])
+    print("\n== the tarball holds both binaries and the man pages", flush=True)
+    contents = tar_list(target)
+    man = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
+    for name in ["irsync", "fileset", *man]:
+        if f"irsync-{target}/{name}" not in contents:
+            err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
+            raise Failed(1)
+
+    # The pages as this runner's pandoc built them: its version differs
+    # from runner to runner, and tools/ci.sh check does not run on all of
+    # them for a pull request. The same checks as tools/tests.
+    print("\n== the pages in the tarball are clean for mandoc and groff", flush=True)
+    pages = tempfile.mkdtemp()
+    rc = call(["tar", "-xJf", f"target/distrib/irsync-{target}.tar.xz", "-C", pages])
+    if rc:
+        raise Failed(rc)
+    for page in man:
+        page = f"{pages}/irsync-{target}/{page}"
+        if call(["mandoc", "-T", "lint", "-W", "warning", page]):
+            err(f"ci.sh: mandoc warns about {page}")
+            shutil.rmtree(pages, ignore_errors=True)
+            raise Failed(1)
+        r = subprocess.run(["groff", "-k", "-t", "-man", "-Tutf8", "-ww", "-z", page],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           errors="replace")
+        warnings = [l for l in r.stdout.rstrip("\n").split("\n")
+                    if l and "cannot adjust line" not in l]
+        if warnings:
+            err("\n".join(warnings[:20]))
+            err(f"ci.sh: groff warns about {page}")
+            shutil.rmtree(pages, ignore_errors=True)
+            raise Failed(1)
+    shutil.rmtree(pages, ignore_errors=True)
+
+    print("\n== our installer installs from the tarball", flush=True)
+    tmp = tempfile.mkdtemp()
+    # The release has all three checksums; here only the target was built,
+    # so stand-ins fill in the others. dist's global build (the release's
+    # build-global-artifacts job) writes the installer, the formula, the
+    # source tarball and sha256.sum; with the stand-ins they are not the
+    # release's, so they go too.
+    standins = []
+    for t in ("aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"):
+        path = f"target/distrib/irsync-{t}.tar.xz.sha256"
+        if not os.path.isfile(path):
+            with open(path, "w", newline="\n") as f:
+                f.write(f"{0:064d}  irsync-{t}.tar.xz\n")
+            standins.append(path)
+    global_ = ["irsync-installer.sh", "target/distrib/irsync-installer.sh",
+               "target/distrib/irsync.rb", "target/distrib/source.tar.gz",
+               "target/distrib/source.tar.gz.sha256", "target/distrib/sha256.sum"]
+
+    def remove(paths):
+        for p in paths:
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+
+    def clean_up():
+        shutil.rmtree(tmp, ignore_errors=True)
+        remove([*standins, *global_])
+
+    remove(global_)
+    if call(["packaging/installer/build-installer.sh", "target/distrib", f"{tmp}/irsync-installer.sh"]):
+        clean_up()
+        raise Failed(1)
+    # dist runs the same generator, as an extra artifact. The copy it puts
+    # in target/distrib must be the one we built.
+    try:
+        run(["dist", "build", "--artifacts=global"])
+    except Failed:
+        clean_up()
+        raise Failed(1)
+    try:
+        same = filecmp.cmp("target/distrib/irsync-installer.sh", f"{tmp}/irsync-installer.sh",
+                           shallow=False)
+    except OSError:
+        same = False
+    if not same:
+        err("ci.sh: dist's global build did not produce our irsync-installer.sh")
+        clean_up()
+        raise Failed(1)
+    remove([*standins, *global_])
+    os.mkdir(f"{tmp}/home")
+    env = dict(os.environ, HOME=f"{tmp}/home",
+               IRSYNC_INSTALLER_ARCHIVE_DIR=f"{os.getcwd()}/target/distrib")
+    if call(["sh", f"{tmp}/irsync-installer.sh"], env=env):
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Failed(1)
+    version = ""
+    with open("packaging/dist/dist.toml") as f:
+        for line in f:
+            if line.startswith('version = "'):
+                version = line.split('"')[1]
+                break
+    try:
+        r = subprocess.run([f"{tmp}/home/.local/bin/irsync", "--version"], stdout=subprocess.PIPE,
+                           text=True)
+        reports = r.returncode == 0 and version in r.stdout
+    except OSError:
+        reports = False
+    if not version or not reports:
+        err(f"ci.sh: the installed irsync does not report version '{version}'")
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Failed(1)
+    # man finds the pages through the bin directory on PATH (the sibling
+    # ../share/man), as it does for a user. Each page must be under the temp
+    # home, so a system page cannot satisfy the check.
+    env = {k: v for k, v in os.environ.items() if k != "MANPATH"}
+    env.update(HOME=f"{tmp}/home", PATH=f"{tmp}/home/.local/bin:{os.environ.get('PATH', '')}")
+    for page in ("irsync", "fileset", "irsync.toml"):
+        r = subprocess.run(["man", "-w", page], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)
+        found = r.stdout.rstrip("\n") if r.returncode == 0 else ""
+        if not found.startswith(f"{tmp}/home/"):
+            err(f"ci.sh: man -w {page} does not find the installed page: '{found}'")
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise Failed(1)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def job_freebsd_build():
+    """The FreeBSD tarball. dist cannot build on FreeBSD yet, so this runs
+    the release build script itself and packs its two binaries the way dist
+    would. GitHub runs it in the hand-started FreeBSD workflow
+    (freebsd.yml)."""
+    target = "x86_64-unknown-freebsd"
+    run(["env", "CARGO_DIST_TARGET=x86_64-unknown-freebsd", "packaging/dist/build.sh"])
+    run(["packaging/tarball.sh", "x86_64-unknown-freebsd", "packaging/dist", "target/distrib"])
+    print("\n== the tarball holds both binaries and the man pages", flush=True)
+    contents = tar_list(target)
+    for name in ("irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
+                 "man/man5/irsync.toml.5"):
+        if f"irsync-{target}/{name}" not in contents:
+            err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
+            raise Failed(1)
+
+
+def main(argv):
+    global os_name, nightly
+    outside_uv()
+    os.chdir(ROOT)
+    os_name = uname("-s")
+    # Git Bash, MSYS2 and Cygwin name their Windows version, e.g.
+    # MINGW64_NT-10.0-26100.
+    if os_name.startswith(("MINGW", "MSYS", "CYGWIN")):
+        os_name = "Windows"
+
+    # The jobs as one string, as the shell script kept them: named ones each
+    # after a space.
+    jobs = ""
+    for arg in argv:
+        if arg in ("-h", "--help"):
+            print(__doc__.strip("\n"))
+            return 0
+        if arg in JOBS:
+            jobs += f" {arg}"
+        else:
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build fuzz miri typecheck)")
+            return 2
+    if not jobs:
+        jobs = " ".join(ALL_JOBS)
+        if os_name == "Windows":
+            jobs = "check"
+            print("ci.sh: on Windows only check runs", flush=True)
+        elif os_name == "FreeBSD":
+            jobs = "workflows shell-scripts deny deny-license-check check freebsd-build"
+            print("ci.sh: leaving out fuzz-build and release-build, which run on Linux only", flush=True)
+        elif os_name != "Linux":
+            jobs = "workflows shell-scripts deny deny-license-check check"
+            print("ci.sh: leaving out fuzz-build and release-build, which run on Linux only", flush=True)
+
+    # The nightly the fuzz targets and Miri use: the one pin in the repository.
+    with open("fuzz/rust-toolchain.toml") as f:
+        m = re.search(r'^channel = "(.*)"$', f.read(), re.M)
+    nightly = m.group(1) if m else ""
+
+    # Find every missing tool before the first job starts, not minutes in.
+    for job in jobs.split():
+        globals()["needs_" + job.replace("-", "_")]()
+    if missing:
+        return 1
+
+    for job in jobs.split():
+        print(f"\n==== {job}", flush=True)
+        globals()["job_" + job.replace("-", "_")]()
+    print(f"\nci.sh: passed:{jobs}", flush=True)
+    return 0
+
+
+def run_main(argv):
+    """main, with the clean-up at the end whatever happens, as a trap on
+    EXIT did."""
+    try:
+        return main(argv)
+    except Failed as e:
+        return e.code
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        for f in reversed(at_exit):
+            f()
+
+
+if __name__ == "__main__":
+    sys.exit(run_main(sys.argv[1:]))

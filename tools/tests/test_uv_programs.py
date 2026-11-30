@@ -1,5 +1,8 @@
 """The programs that run under uv: each foo.py has its foo.sh and foo.cmd
-stand-ins, all pin the same Python, and each answers --help (#389)."""
+stand-ins, all pin the same Python, and each answers --help (#389).
+
+tools/dev-setup.py has a bootstrap instead: tools/dev-setup.sh gets uv and
+then runs it. It has no .cmd, as dev-setup does not run on Windows."""
 import os
 import re
 import shutil
@@ -8,6 +11,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHEBANG = "#!/usr/bin/env -S uv run --script\n"
+# The programs started by a bootstrap of their own, not the stand-ins.
+BOOTSTRAPS = {"tools/dev-setup.py": "tools/dev-setup.sh"}
 
 
 def uv_programs():
@@ -57,6 +62,8 @@ class UvProgramsTests(unittest.TestCase):
 
     def test_each_has_its_stand_ins(self):
         for py in self.programs:
+            if py in BOOTSTRAPS:
+                continue
             sh = os.path.join(ROOT, py[:-3] + ".sh")
             cmd = os.path.join(ROOT, py[:-3] + ".cmd")
             with open(sh) as f:
@@ -65,6 +72,15 @@ class UvProgramsTests(unittest.TestCase):
                 self.assertEqual(f.read(), expected_cmd(py), cmd)
             for path in (py, sh):
                 self.assertTrue(os.access(os.path.join(ROOT, path), os.X_OK), path)
+
+    def test_bootstraps_run_their_program_under_uv(self):
+        for py, sh in BOOTSTRAPS.items():
+            self.assertIn(py, self.programs)
+            self.assertTrue(os.access(os.path.join(ROOT, sh), os.X_OK), sh)
+            self.assertTrue(os.access(os.path.join(ROOT, py), os.X_OK), py)
+            self.assertFalse(os.path.exists(os.path.join(ROOT, py[:-3] + ".cmd")), py)
+            with open(os.path.join(ROOT, sh)) as f:
+                self.assertRegex(f.read(), rf'(?m)^ *exec "\$uv" run --quiet --script "\$root/{re.escape(py)}"', sh)
 
     def test_all_pin_the_same_python(self):
         pins = {}
@@ -97,7 +113,10 @@ class UvProgramsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
     def test_each_answers_help(self):
         for py in self.programs:
-            r = subprocess.run([os.path.join(ROOT, py[:-3] + ".sh"), "--help"],
+            # A bootstrap answers --help itself; ask the program.
+            run = (["uv", "run", "--quiet", "--script", os.path.join(ROOT, py)] if py in BOOTSTRAPS
+                   else [os.path.join(ROOT, py[:-3] + ".sh")])
+            r = subprocess.run([*run, "--help"],
                                capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 0, f"{py}: {r.stderr}")
             self.assertIn("usage:", r.stdout, py)

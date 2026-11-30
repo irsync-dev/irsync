@@ -1,0 +1,910 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""Sets up a development machine for this repo: everything after uv.
+
+tools/dev-setup.sh is stage 1: it gets uv, at CI's version or newer, and
+then runs this program with the same option. It passes
+DEV_SETUP_UV_FETCHED=true when the uv is the one in ~/.cargo/bin (see
+below), so the uv line here can say whether PATH leads to it.
+
+Installs what it can without root: rustup itself, the toolchain from
+rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
+targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
+from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny, cargo-fuzz,
+zizmor, dist, actionlint, shellcheck and mdbook. Those eight are downloaded
+from their release pages and checked against SHA-256s kept here; cargo
+builds one of the crates only where it has no binary for the machine, or
+the hashes here are for another version than CI's (actionlint and
+shellcheck are not crates; where there is no binary, the program names
+what to install). They are held to the versions CI uses: another version
+is replaced. Points git at the repo's hooks. Checks the rest, which comes
+from the system package manager, and says which package to install (apt,
+brew, or pkg on FreeBSD). Safe to run again. With all of it in place,
+tools/ci.sh runs the CI checks here.
+
+--check changes nothing; it only reports. The exit status is 1 when
+something required is missing, else 0. Missing optional tools, and ones at
+another version than CI's, only warn.
+"""
+import argparse
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+# rustup and cargo install into $CARGO_HOME/bin, ~/.cargo/bin by default.
+CARGO_BIN = os.path.join(os.environ.get("CARGO_HOME") or os.path.join(os.environ.get("HOME", ""), ".cargo"),
+                         "bin")
+
+# The tools below are downloaded as release binaries and checked against
+# these hashes. To move one to a new version: change the pin where it lives
+# (see the *_pin lines in main), change its version here, and replace its
+# hash lines. tools/tests/test_dev_setup.py holds the pin and the version
+# here together; when they differ, the tool is compiled instead.
+
+# The version the hashes below are for.
+TOOL_HASHES_FOR = {
+    "cargo-nextest": "0.9.151",
+    "cargo-deny": "0.20.2",
+    "cargo-fuzz": "0.13.2",
+    "zizmor": "1.32.0",
+    "cargo-dist": "0.34.0",
+    "mdbook": "0.5.2",
+}
+# The SHA-256 of a tool's release archive for a target; a pair that is not
+# here has none. nextest, deny and dist publish a .sha256 file next to each
+# archive. mdbook publishes none: download its archives and hash them.
+# cargo-fuzz publishes none either; GitHub shows each asset's SHA-256 on
+# the release page. It has binaries for x86_64 Linux and Intel Macs only.
+# zizmor's are on its release page too; on Linux they are glibc builds, which
+# tool_archive picks for the musl target.
+TOOL_SHA256 = {
+    "cargo-nextest:x86_64-unknown-linux-musl": "6b284d6fde9670dfb6ee10ea9d9abbc85f95643d3f592472d420d82e257b3a6c",
+    "cargo-nextest:aarch64-unknown-linux-musl": "a9ee2d53cf0711d879f068c0ff814b6fe3af3f9be8799f8ab484e47571087160",
+    # One universal archive for both Macs.
+    "cargo-nextest:x86_64-apple-darwin": "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd",
+    "cargo-nextest:aarch64-apple-darwin": "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd",
+    "cargo-nextest:x86_64-unknown-freebsd": "a353c1c6a4488b2be2c3c584852b18caa6830b5fa2ccdc0349e3971418b01d86",
+    "cargo-deny:x86_64-unknown-linux-musl": "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
+    "cargo-deny:aarch64-unknown-linux-musl": "995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d",
+    "cargo-deny:x86_64-apple-darwin": "248da7f581724e470071990c088ffc55c811981715f4cbdb258621fb79f8b7a6",
+    "cargo-deny:aarch64-apple-darwin": "fe67d82a10d8597a3549364cb733a3f9cc1bfff9031b7ae46384a9f2a72090c3",
+    "cargo-fuzz:x86_64-unknown-linux-musl": "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c",
+    "cargo-fuzz:x86_64-apple-darwin": "27f1565e4d71b61ba57213e86feeb1a7adde0f6072b0bea6ffc6a1466f2e7853",
+    "zizmor:x86_64-unknown-linux-musl": "bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
+    "zizmor:aarch64-unknown-linux-musl": "cb152b207f815116d7fa1c1ee4614f61578803351395052908095e79adfd9fd0",
+    "zizmor:x86_64-apple-darwin": "6983143c719ada6845a69cc4dd2bacc215f971662fecd8bbd2678388e5ce5969",
+    "zizmor:aarch64-apple-darwin": "6efed18c4539a663fd3c851a2be9533fd8456c4e646d9416206da059154a0d3c",
+    "cargo-dist:x86_64-unknown-linux-musl": "f274b9889e93333a52cdcab86b93ab04b875b8ef4eebc7f8589514e0aff827e6",
+    "cargo-dist:aarch64-unknown-linux-musl": "aac7d48901f5283b53e136dd0498782c88a3350dfa4a5e88f4c3e0ba7e486eea",
+    "cargo-dist:x86_64-apple-darwin": "6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773",
+    "cargo-dist:aarch64-apple-darwin": "d1eec30e63eed23e5a5bd48fe96eae314799811bffca254ec1d2264638ba1890",
+    "mdbook:x86_64-unknown-linux-musl": "8e9d802bbecea34380aabfc65bec4fdba23c07453ef2c7e06fa34c282082e2c4",
+    "mdbook:aarch64-unknown-linux-musl": "fb229bfdc68dd6c93692e64c502a67a8d3d2fc35c37c61fc72768843e6476add",
+    "mdbook:x86_64-apple-darwin": "17cc64478ec279a73881420e850bd8f9d460552e56b50159ff465bc97eb90d6c",
+    "mdbook:aarch64-apple-darwin": "da2f55653e96e3f6e1c53e2e13e91cc0cfbce8ab971c2e0de792c0f1f8d24222",
+}
+
+# actionlint, for tools/ci.sh workflows. Not a crate: the release binary is
+# downloaded, checked against the SHA-256 below and put next to the cargo
+# tools. To move to a new version, change it in the workflows and replace
+# these lines from actionlint_VERSION_checksums.txt on the release page;
+# tools/tests/test_dev_setup.py holds the two together.
+ACTIONLINT_PIN = "1.7.7"
+ACTIONLINT_SHA256 = {
+    "linux_amd64": "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757",
+    "linux_arm64": "401942f9c24ed71e4fe71b76c7d638f66d8633575c4016efd2977ce7c28317d0",
+    "darwin_amd64": "28e5de5a05fc558474f638323d736d822fff183d2d492f0aecb2b73cc44584f5",
+    "darwin_arm64": "2693315b9093aeacb4ebd91a993fea54fc215057bf0da2659056b4bc033873db",
+    "freebsd_amd64": "f6eec0e5efd17183a954f0d88280885b7a58f39808050cdfcd7f068fc1734bc8",
+}
+
+# For tools/ci.sh shell-scripts: shellcheck. Like actionlint, the release
+# binary is downloaded, checked against the SHA-256 below and put next to the
+# cargo tools; there is none for FreeBSD, which gets the package's hint. To
+# move to a new version, change it in ci.yml and take these lines from the
+# release page (each .tar.gz's sha256); tools/tests/test_dev_setup.py holds
+# the two together.
+SHELLCHECK_PIN = "0.11.0"
+SHELLCHECK_SHA256 = {
+    "linux.x86_64": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
+    "linux.aarch64": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
+    "darwin.x86_64": "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
+    "darwin.aarch64": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
+}
+
+check_only = False
+failed = False
+# The directory a download is unpacked in. It goes away when the program
+# ends, also when it is stopped half way (see main).
+fetch_dir = ""
+
+
+# ---------------------------------------------------------------- Helpers
+
+def output(args, stderr=None, merge=False):
+    """Runs args and returns (exit status, stdout as text), like $(...):
+    trailing newlines go. A program that is not there exits 127, as in the
+    shell. stderr=subprocess.DEVNULL drops its errors (2>/dev/null); merge
+    takes them into the output (2>&1)."""
+    try:
+        r = subprocess.run(args, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                           stderr=subprocess.STDOUT if merge else stderr)
+    except FileNotFoundError:
+        return 127, ""
+    except PermissionError:
+        return 126, ""
+    return r.returncode, r.stdout.decode(errors="replace").rstrip("\n")
+
+
+def status(args, quiet=False):
+    """The exit status of args, its output dropped when quiet."""
+    sink = subprocess.DEVNULL if quiet else None
+    try:
+        return subprocess.run(args, stdout=sink, stderr=sink).returncode
+    except FileNotFoundError:
+        if not quiet:
+            print(f"{args[0]}: command not found", file=sys.stderr)
+        return 127
+    except PermissionError:
+        if not quiet:
+            print(f"{args[0]}: permission denied", file=sys.stderr)
+        return 126
+
+
+def uname(flag):
+    """uname -s or -m. The tests put a fake uname on PATH; where there is no
+    uname at all, Python's own answer."""
+    if shutil.which("uname"):
+        return output(["uname", flag])[1]
+    return platform.system() if flag == "-s" else platform.machine()
+
+
+def ok(what):
+    print(f"  ok       {what}")
+
+
+# warn and bad take what is missing and, optionally, the command that
+# installs it. The command gets a line of its own, easy to copy.
+def fix(cmd):
+    if cmd:
+        print(f"               {cmd}")
+
+
+def warn(what, cmd=""):
+    print(f"  missing  {what} (optional)")
+    fix(cmd)
+
+
+def bad(what, cmd=""):
+    global failed
+    print(f"  missing  {what} (required)")
+    fix(cmd)
+    failed = True
+
+
+def step(what):
+    print(what)
+
+
+def run(*args, fatal=True):
+    """Says what it runs, and runs it. A failure ends the program with its
+    status, unless fatal is false: then it returns the status."""
+    print("  running  " + " ".join(args))
+    rc = status(list(args))
+    if rc and fatal:
+        sys.exit(rc)
+    return rc
+
+
+def awk_num(s):
+    """awk's s + 0: the leading number of s, else 0."""
+    m = re.match(r"\s*[+-]?\d+", s)
+    return int(m.group(0)) if m else 0
+
+
+def version_ge(a, b):
+    """True if version a >= b (dotted numbers)."""
+    x, y = a.split("."), b.split(".")
+    for i in range(max(len(x), len(y))):
+        p = awk_num(x[i]) if i < len(x) else 0
+        q = awk_num(y[i]) if i < len(y) else 0
+        if p > q:
+            return True
+        if p < q:
+            return False
+    return True
+
+
+def field(text, n):
+    """awk '{print $n}': field n of each line, one line each."""
+    return "\n".join((line.split() + [""] * n)[n - 1] for line in text.split("\n")) if text else ""
+
+
+def sed_p(text, pattern):
+    r"""sed -n 's/PATTERN/\1/p': for each line PATTERN matches, the line with
+    the match replaced by its first group."""
+    out = []
+    for line in text.split("\n"):
+        m = re.search(pattern, line)
+        if m:
+            out.append(line[:m.start()] + m.group(1) + line[m.end():])
+    return out
+
+
+def pin_in(path, pattern):
+    """The first sed_p match in ROOT/path, or ""; like sed ... | sed -n 1p."""
+    found = sed_p(read(path), pattern)
+    return found[0] if found else ""
+
+
+def pins_in(path, pattern):
+    """Every sed_p match in ROOT/path, one per line."""
+    return "\n".join(sed_p(read(path), pattern))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return f.read().rstrip("\n")
+
+
+def have(name):
+    return shutil.which(name) is not None
+
+
+# The command that installs a system tool, for the "missing" message.
+def hint(tool):
+    if OS == "Darwin":
+        return {"cc": "xcode-select --install", "git": "xcode-select --install",
+                "python3": "brew install python", "node": "brew install node"}.get(tool, f"brew install {tool}")
+    if OS == "FreeBSD":
+        return {"cc": "sudo pkg install llvm", "node": "sudo pkg install node npm",
+                "pandoc": "sudo pkg install hs-pandoc",
+                "shellcheck": "sudo pkg install hs-ShellCheck"}.get(tool, f"sudo pkg install {tool}")
+    return {"cc": "sudo apt install build-essential", "musl-gcc": "sudo apt install musl-tools",
+            "xz": "sudo apt install xz-utils", "node": "sudo apt install nodejs npm",
+            "apt-ftparchive": "sudo apt install apt-utils", "createrepo_c": "sudo apt install createrepo-c",
+            "rpmsign": "sudo apt install rpm", "gpg": "sudo apt install gnupg",
+            "dpkg-deb": "sudo apt install dpkg"}.get(tool, f"sudo apt install {tool}")
+
+
+def first_version(text):
+    """The first x.y.z in the first line of text, or nothing."""
+    line = text.split("\n")[0]
+    m = re.search(r"[^0-9]*([0-9]+\.[0-9]+\.[0-9]+).*", line)
+    return line[:m.start()] + m.group(1) if m else ""
+
+
+def tool_version(cmd):
+    """The first x.y.z in the first line a version command prints, or nothing."""
+    return first_version(output(cmd.split(), stderr=subprocess.DEVNULL)[1])
+
+
+def version_in_cargo_bin(program, *args):
+    """The same for a program in CARGO_BIN, whatever PATH finds."""
+    return first_version(output([os.path.join(CARGO_BIN, program), *args], stderr=subprocess.DEVNULL)[1])
+
+
+def sha256_of(path):
+    # sha256 is FreeBSD's own; -q prints only the digest.
+    if have("sha256sum"):
+        args = ["sha256sum", path]
+    elif have("shasum"):
+        args = ["shasum", "-a", "256", path]
+    else:
+        args = ["sha256", "-q", path]
+    rc, out = output(args)
+    if rc:
+        sys.exit(rc)
+    return field(out, 1)
+
+
+def install_member(d, member):
+    """Puts d/x/MEMBER into CARGO_BIN under its base name, like mv -f."""
+    dest = os.path.join(CARGO_BIN, os.path.basename(member))
+    src = os.path.join(d, "x", member)
+    try:
+        os.replace(src, dest)
+    except OSError:
+        # Another file system: copy next to it first, then rename.
+        tmp = dest + ".dev-setup"
+        try:
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+        except OSError as e:
+            print(f"mv: {e}", file=sys.stderr)
+            return False
+    return True
+
+
+def fetch_tool(name, version, plat, url, want, member):
+    """Downloads url, checks it against want (its SHA-256) and puts member (a
+    path inside the archive, .tar.gz or .tar.xz) into CARGO_BIN under its
+    base name. Nothing else from the archive lands there. Says what it
+    downloads, and why when it fails or refuses a download with another
+    hash. tools/dev-setup.sh has the same for uv.
+    Returns 0 installed, 1 could not download or unpack, 2 refused."""
+    global fetch_dir
+
+    def fetch_failed(why):
+        print(f"  failed   {name} download: {why}")
+
+    if not have("curl") or not have("tar"):
+        fetch_failed("it needs curl and tar")
+        return 1
+    if not have("sha256sum") and not have("shasum") and not have("sha256"):
+        fetch_failed("there is no sha256sum, shasum or sha256 to check it with")
+        return 1
+    try:
+        fetch_dir = tempfile.mkdtemp()
+    except OSError:
+        return 1
+    d = fetch_dir
+    rc = 0
+    print(f"  running  download {name} {version} ({plat})")
+    archive = os.path.join(d, "archive")
+    if status(["curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", archive, url]) == 0:
+        got = sha256_of(archive)
+        if got != want:
+            print(f"  refused  {name} download: SHA-256 is {got}, expected {want}")
+            rc = 2
+        else:
+            try:
+                os.makedirs(os.path.join(d, "x"), exist_ok=True)
+                os.makedirs(CARGO_BIN, exist_ok=True)
+                made = True
+            except OSError as e:
+                print(f"mkdir: {e}", file=sys.stderr)
+                made = False
+            # tar finds out by itself whether it is gzip or xz.
+            if not (made and status(["tar", "-xf", archive, "-C", os.path.join(d, "x"), member]) == 0
+                    and install_member(d, member)):
+                # GNU tar runs xz as a program.
+                xz = "; is xz installed?" if url.endswith(".tar.xz") and not have("xz") else ""
+                fetch_failed(f"could not unpack it into {CARGO_BIN}{xz}")
+                rc = 1
+    else:
+        fetch_failed(f"could not fetch {url}")
+        rc = 1
+    shutil.rmtree(d, ignore_errors=True)
+    fetch_dir = ""
+    return rc
+
+
+def tool_target():
+    """The Rust target whose release binaries run here, or nothing. Linux
+    takes the static musl builds, so the host's libc does not matter.
+    tools/dev-setup.sh has the same, for uv."""
+    return {
+        "Linux:x86_64": "x86_64-unknown-linux-musl",
+        "Linux:aarch64": "aarch64-unknown-linux-musl",
+        "Linux:arm64": "aarch64-unknown-linux-musl",
+        "Darwin:x86_64": "x86_64-apple-darwin",
+        "Darwin:arm64": "aarch64-apple-darwin",
+        "FreeBSD:amd64": "x86_64-unknown-freebsd",
+        "FreeBSD:x86_64": "x86_64-unknown-freebsd",
+    }.get(f"{OS}:{uname('-m')}", "")
+
+
+def tool_archive(crate, v, t):
+    """The URL of a tool's release archive and the path of the binary in it."""
+    if crate == "cargo-nextest":
+        if t.endswith("-apple-darwin"):
+            t = "universal-apple-darwin"
+        return (f"https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{v}/"
+                f"cargo-nextest-{v}-{t}.tar.gz", "cargo-nextest")
+    if crate == "cargo-deny":
+        return (f"https://github.com/EmbarkStudios/cargo-deny/releases/download/{v}/cargo-deny-{v}-{t}.tar.gz",
+                f"cargo-deny-{v}-{t}/cargo-deny")
+    if crate == "cargo-fuzz":
+        return (f"https://github.com/rust-fuzz/cargo-fuzz/releases/download/{v}/cargo-fuzz-{v}-{t}.tar.gz",
+                "cargo-fuzz")
+    if crate == "zizmor":
+        t = t.replace("-linux-musl", "-linux-gnu", 1)
+        return f"https://github.com/zizmorcore/zizmor/releases/download/v{v}/zizmor-{t}.tar.gz", "zizmor"
+    if crate == "cargo-dist":
+        return (f"https://github.com/axodotdev/cargo-dist/releases/download/v{v}/cargo-dist-{t}.tar.xz",
+                f"cargo-dist-{t}/dist")
+    if crate == "mdbook":
+        return f"https://github.com/rust-lang/mdBook/releases/download/v{v}/mdbook-v{v}-{t}.tar.gz", "mdbook"
+    raise ValueError(crate)
+
+
+def cargo_tool(crate, pin, cmd, why, rust_ready):
+    """A tool at the version CI pins.
+
+    A missing tool is installed at the pinned version, and so is one at
+    another version: it is replaced. The release binary is downloaded where
+    there is one for this machine. A download that fails or is refused is
+    reported; it is never made up for by compiling. Only where there is no
+    binary, or the hashes above are for another version, cargo builds it. A
+    build that fails is reported, and the program goes on."""
+    if not pin:
+        warn(f"{crate}: no pinned version found, skipped")
+        return
+    fetched = False
+    # --force: cargo will not replace a binary it did not install itself.
+    compile_cmd = ["cargo", "install", "--locked", crate, "--version", pin, "--force"]
+    fix_cmd = " ".join(compile_cmd)
+    target = tool_target()
+    for_v = TOOL_HASHES_FOR.get(crate, "")
+    want = TOOL_SHA256.get(f"{crate}:{target}", "") if target else ""
+    have_v = tool_version(cmd)
+    if want and for_v != pin:
+        if have_v != pin and not check_only:
+            if rust_ready:
+                print(f"  note     {crate}: the hashes are for {for_v}, CI uses {pin}; compiling")
+            else:
+                print(f"  note     {crate}: the hashes are for {for_v}, CI uses {pin}; "
+                      "cargo has to build it, and Rust is not ready")
+        want = ""
+    if want:
+        fix_cmd = "tools/dev-setup.sh"
+    if have_v != pin and not check_only:
+        if want:
+            url, member = tool_archive(crate, pin, target)
+            binary = os.path.basename(member)
+            if crate in ("cargo-nextest", "cargo-deny", "cargo-fuzz"):
+                there_v = version_in_cargo_bin(binary, crate.removeprefix("cargo-"), "--version")
+            else:
+                there_v = version_in_cargo_bin(binary, "--version")
+            # Already downloaded, but PATH does not lead to it: say so below,
+            # do not download it again.
+            if there_v == pin or fetch_tool(crate, pin, target, url, want, member) == 0:
+                fetched = True
+        elif rust_ready:
+            run(*compile_cmd, fatal=False)
+        have_v = tool_version(cmd)
+    if have_v == pin:
+        ok(f"{crate} {have_v}")
+    elif fetched and not have_v:
+        warn(f"{crate} {pin}, {why}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
+    elif fetched:
+        # Another copy comes first on PATH.
+        warn(f"{crate} {pin}, have {have_v}, {why}; {pin} is in {CARGO_BIN}", f"put {CARGO_BIN} first in PATH")
+    elif not have_v:
+        warn(f"{crate} {pin}, {why}", fix_cmd)
+    else:
+        warn(f"{crate} {pin}, have {have_v}, {why}", fix_cmd)
+
+
+def pinned_tool(name, pin, have_v, fetched, why, how):
+    """The report for actionlint and shellcheck, held to pin exactly."""
+    if have_v == pin:
+        ok(f"{name} {have_v}")
+    elif fetched and not have_v:
+        warn(f"{name} {pin}, {why}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
+    elif fetched:
+        warn(f"{name} {pin}, have {have_v}, {why}; {pin} is in {CARGO_BIN}", f"put {CARGO_BIN} first in PATH")
+    elif not have_v:
+        warn(f"{name} {pin}, {why}", how)
+    else:
+        warn(f"{name} {pin}, have {have_v}, {why}", how)
+
+
+def install_actionlint():
+    """Returns False if it cannot install; the caller reports."""
+    cpu = {"x86_64": "amd64", "amd64": "amd64",  # FreeBSD says amd64
+           "aarch64": "arm64", "arm64": "arm64"}.get(uname("-m"))
+    if cpu is None:
+        return False
+    plat = f"{OS.lower()}_{cpu}"
+    want = ACTIONLINT_SHA256.get(plat)
+    if not want:
+        return False
+    return fetch_tool("actionlint", ACTIONLINT_PIN, plat,
+                      f"https://github.com/rhysd/actionlint/releases/download/v{ACTIONLINT_PIN}/"
+                      f"actionlint_{ACTIONLINT_PIN}_{plat}.tar.gz", want, "actionlint") == 0
+
+
+def shellcheck_plat():
+    cpu = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(uname("-m"))
+    return f"{OS.lower()}.{cpu}" if cpu else ""
+
+
+def install_shellcheck():
+    """Returns False if it cannot install; the caller reports."""
+    plat = shellcheck_plat()
+    want = SHELLCHECK_SHA256.get(plat)
+    if not want:
+        return False
+    return fetch_tool("shellcheck", SHELLCHECK_PIN, plat,
+                      f"https://github.com/koalaman/shellcheck/releases/download/v{SHELLCHECK_PIN}/"
+                      f"shellcheck-v{SHELLCHECK_PIN}.{plat}.tar.gz", want,
+                      f"shellcheck-v{SHELLCHECK_PIN}/shellcheck") == 0
+
+
+def shellcheck_version(program):
+    """It prints its version on the second line: "version: 0.11.0"."""
+    out = output([program, "--version"], stderr=subprocess.DEVNULL)[1]
+    return "\n".join(sed_p(out, r"^version: *([0-9][0-9.]*).*"))
+
+
+def tar_xz_ok():
+    """True if tar writes and reads .tar.xz."""
+    try:
+        d = tempfile.mkdtemp()
+    except OSError:
+        return False
+    try:
+        with open(os.path.join(d, "f"), "w") as f:
+            f.write("x\n")
+        t = os.path.join(d, "t.tar.xz")
+        return (status(["tar", "-cJf", t, "-C", d, "f"], quiet=True) == 0
+                and status(["tar", "-tJf", t], quiet=True) == 0)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- Main
+
+def rust():
+    """rustup, the toolchains and targets. Returns (rust_ready)."""
+    step("Rust (rustup, and tools from their release pages)")
+
+    # rustup is in CARGO_BIN, but PATH does not lead to it. The program goes
+    # on with it; the shell that started it will not find it, nor the tools.
+    rustup_hidden = False
+    if not have("rustup") and os.access(os.path.join(CARGO_BIN, "rustup"), os.X_OK):
+        os.environ["PATH"] = CARGO_BIN + os.pathsep + os.environ.get("PATH", "")
+        rustup_hidden = True
+    if rustup_hidden:
+        bad(f"rustup on PATH; it is in {CARGO_BIN}, with the tools below", f"add {CARGO_BIN} to PATH")
+    elif have("rustup"):
+        ok("rustup")
+    elif check_only:
+        bad("rustup", "tools/dev-setup.sh")
+    else:
+        if not have("curl"):
+            bad("curl, to download rustup", hint("curl"))
+            sys.exit(1)
+        # The official installer. It adds ~/.cargo/bin to the shell profile.
+        curl = subprocess.Popen(["curl", "--proto", "=https", "--tlsv1.2", "-sSf", "https://sh.rustup.rs"],
+                                stdout=subprocess.PIPE)
+        sh = subprocess.Popen(["sh", "-s", "--", "-y", "--default-toolchain", "none"], stdin=curl.stdout)
+        curl.stdout.close()
+        sh_rc, curl_rc = sh.wait(), curl.wait()
+        # As with pipefail: the pipe fails when either does.
+        if sh_rc or curl_rc:
+            sys.exit(sh_rc or curl_rc)
+        os.environ["PATH"] = CARGO_BIN + os.pathsep + os.environ.get("PATH", "")
+        ok("rustup (installed; open a new shell to have it on PATH)")
+
+    rust_ready = False
+    channel = ""
+    if have("rustup"):
+        channel = pins_in("rust-toolchain.toml", r'^channel *= *"(.*)"')
+        need = pins_in("Cargo.toml", r'^rust-version *= *"(.*)"')
+
+        def toolchain_ok():
+            if status(["rustup", "run", channel, "rustc", "--version"], quiet=True):
+                return False
+            for component in ("rustfmt", "clippy"):
+                rc, out = output(["rustup", "component", "list", "--installed", "--toolchain", channel],
+                                 stderr=subprocess.DEVNULL)
+                if rc or not any(line.startswith(component) for line in out.split("\n")):
+                    return False
+            return True
+
+        def rustc_version():
+            return field(output(["rustup", "run", channel, "rustc", "--version"])[1], 2)
+
+        if not toolchain_ok() and not check_only:
+            run("rustup", "toolchain", "install", channel, "--profile", "minimal",
+                "--component", "rustfmt", "--component", "clippy")
+        if toolchain_ok():
+            have_v = rustc_version()
+            if not version_ge(have_v, need) and not check_only:
+                run("rustup", "update", channel)
+                have_v = rustc_version()
+            if version_ge(have_v, need):
+                label = f"Rust {have_v}" if channel == have_v else f"Rust {channel} {have_v}"
+                ok(f"{label} with rustfmt and clippy (needs {need})")
+                rust_ready = True
+            else:
+                bad(f"Rust {need} or newer, have {have_v}", f"rustup update {channel}")
+        else:
+            bad(f"Rust {channel} toolchain with rustfmt and clippy",
+                f"rustup toolchain install {channel} --profile minimal --component rustfmt --component clippy")
+
+    def installed_targets():
+        return output(["rustup", "target", "list", "--installed", "--toolchain", channel])
+
+    if rust_ready and OS == "Linux":
+        # The release builds (dist build, CI's release-build job) are static musl.
+        musl = f"{uname('-m')}-unknown-linux-musl"
+
+        def musl_installed():
+            rc, out = installed_targets()
+            return rc == 0 and musl in out.split("\n")
+
+        if not musl_installed() and not check_only:
+            run("rustup", "target", "add", "--toolchain", channel, musl)
+        if musl_installed():
+            ok(f"target {musl}")
+        else:
+            warn(f"target {musl}, for release builds", f"rustup target add --toolchain {channel} {musl}")
+
+    # The targets tools/ci.sh typecheck checks, from tools/typecheck-targets.
+    if rust_ready:
+        def missing_targets():
+            """The listed targets that are not installed."""
+            installed = installed_targets()[1].split("\n")
+            listed = [line.split()[0] for line in
+                      (re.sub(r"#.*", "", line) for line in read("tools/typecheck-targets").split("\n"))
+                      if line.split()]
+            return [t for t in listed if t not in installed]
+
+        targets = missing_targets()
+        if targets and not check_only:
+            run("rustup", "target", "add", "--toolchain", channel, *targets, fatal=False)
+            targets = missing_targets()
+        if not targets:
+            ok("targets for tools/ci.sh typecheck")
+        else:
+            warn(f"targets {' '.join(targets)}, for tools/ci.sh typecheck",
+                 f"rustup target add --toolchain {channel} {' '.join(targets)}")
+
+    # The nightly the fuzz targets build with: the one nightly pin.
+    if have("rustup"):
+        nightly = pins_in("fuzz/rust-toolchain.toml", r'^channel = "(.*)"')
+        nightly_install = ["rustup", "toolchain", "install", nightly, "--profile", "minimal",
+                           "--component", "rust-src", "--component", "miri", "--component", "llvm-tools-preview"]
+
+        def nightly_ok():
+            return status(["rustup", "run", nightly, "rustc", "--version"], quiet=True) == 0
+
+        if not nightly_ok() and not check_only:
+            run(*nightly_install, fatal=False)
+        if nightly_ok():
+            ok(f"Rust {nightly} (fuzz/rust-toolchain.toml)")
+        else:
+            warn(f"Rust {nightly}, for tools/ci.sh fuzz-build", " ".join(nightly_install))
+    return rust_ready
+
+
+def release_tools(rust_ready):
+    """The tools from their release pages, held to CI's versions."""
+    ci = ".github/workflows/ci.yml"
+    nextest_pin = pin_in(ci, r".*cargo-nextest@([0-9.]*).*")
+    dist_pin = pins_in("dist-workspace.toml", r'^cargo-dist-version *= *"(.*)"')
+    mdbook_pin = pin_in(".github/workflows/site.yml", r"^ *MDBOOK_VERSION: *([0-9.]*).*")
+    deny_pin = pin_in(ci, r".*cargo-deny@([0-9.]*).*")
+    fuzz_pin = pin_in(ci, r".*cargo-fuzz@([0-9.]*).*")
+    zizmor_pin = pin_in(ci, r".*zizmor@([0-9.]*).*")
+    cargo_tool("cargo-nextest", nextest_pin, "cargo nextest --version", "for tools/ci.sh check", rust_ready)
+    cargo_tool("cargo-deny", deny_pin, "cargo deny --version", "for tools/ci.sh deny", rust_ready)
+    cargo_tool("cargo-fuzz", fuzz_pin, "cargo fuzz --version", "for tools/ci.sh fuzz-build", rust_ready)
+    cargo_tool("zizmor", zizmor_pin, "zizmor --version", "for tools/ci.sh workflows", rust_ready)
+    cargo_tool("cargo-dist", dist_pin, "dist --version", "for release builds and tools/ci.sh release-build",
+               rust_ready)
+    cargo_tool("mdbook", mdbook_pin, "mdbook --version", "to build the book and site", rust_ready)
+
+    actionlint_v = tool_version("actionlint -version")
+    actionlint_fetched = False
+    if actionlint_v != ACTIONLINT_PIN and not check_only:
+        # As for the cargo tools: not again when it is there and PATH hides it.
+        if version_in_cargo_bin("actionlint", "-version") == ACTIONLINT_PIN or install_actionlint():
+            actionlint_fetched = True
+        actionlint_v = tool_version("actionlint -version")
+    pinned_tool("actionlint", ACTIONLINT_PIN, actionlint_v, actionlint_fetched, "for tools/ci.sh workflows",
+                "tools/dev-setup.sh")
+
+    # Where there is no release binary to download, the package manager.
+    shellcheck_how = "tools/dev-setup.sh" if SHELLCHECK_SHA256.get(shellcheck_plat()) else hint("shellcheck")
+    shellcheck_v = shellcheck_version("shellcheck")
+    shellcheck_fetched = False
+    if shellcheck_v != SHELLCHECK_PIN and not check_only:
+        # As for the cargo tools: not again when it is there and PATH hides it.
+        if shellcheck_version(os.path.join(CARGO_BIN, "shellcheck")) == SHELLCHECK_PIN or install_shellcheck():
+            shellcheck_fetched = True
+        shellcheck_v = shellcheck_version("shellcheck")
+    pinned_tool("shellcheck", SHELLCHECK_PIN, shellcheck_v, shellcheck_fetched, "for tools/ci.sh shell-scripts",
+                shellcheck_how)
+
+
+def system_tools():
+    step("System tools (install these with your package manager)")
+
+    if have("cc"):
+        ok("C compiler (cc)")
+    else:
+        bad("C compiler (cc)", hint("cc"))
+    if have("git"):
+        ok("git")
+    else:
+        bad("git", hint("git"))
+
+    # GNU rsync 3.1+, for the comparison test. macOS ships 2.6.9 or openrsync.
+    rsync_v = ""
+    if have("rsync"):
+        out = output(["rsync", "--version"], stderr=subprocess.DEVNULL)[1].split("\n")[0]
+        rsync_v = "\n".join(sed_p(out, r"^rsync *version ([0-9.]*).*"))
+    if rsync_v and version_ge(rsync_v, "3.1"):
+        ok(f"GNU rsync {rsync_v}")
+    else:
+        bad(f"GNU rsync 3.1 or newer{f', have {rsync_v}' if rsync_v else ''}", hint("rsync"))
+
+    # pandoc and mandoc build and check the man pages (tools/build-man.sh).
+    # tools/ci.sh check stops without them.
+    if have("pandoc"):
+        ok("pandoc")
+    else:
+        bad("pandoc, for the man pages", hint("pandoc"))
+    if have("mandoc"):
+        ok("mandoc")
+    else:
+        bad("mandoc, for the man pages", hint("mandoc"))
+
+    # Python 3.11+ (tomllib), for the release, packaging and site scripts:
+    # the system's python3, not the one uv runs this program with.
+    py_v = ""
+    if have("python3"):
+        py_v = field(output(["python3", "--version"], merge=True)[1], 2)
+    if py_v and version_ge(py_v, "3.11"):
+        ok(f"Python {py_v}")
+    else:
+        bad(f"Python 3.11 or newer{f', have {py_v}' if py_v else ''}", hint("python3"))
+
+    # uv runs the Python programs (foo.py, started by foo.sh or foo.cmd,
+    # #389), this one too, and fetches the Python they pin. tools/ci.sh
+    # check stops without it. tools/dev-setup.sh, stage 1, has found or
+    # fetched one at CI's version (uv@VERSION in ci.yml) or newer; it keeps
+    # the hashes. Here it is only reported, as the other tools are.
+    uv_pin = pin_in(".github/workflows/ci.yml", r".*[ ,:]uv@([0-9.]*).*")
+    uv_for = "for the Python programs (tools/*.py)"
+    uv_v = tool_version("uv --version")
+    uv_fetched = os.environ.get("DEV_SETUP_UV_FETCHED") == "true"
+    if uv_v and version_ge(uv_v, uv_pin):
+        ok(f"uv {uv_v}")
+    elif uv_fetched and not uv_v:
+        bad(f"uv {uv_pin}, {uv_for}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
+    elif uv_fetched:
+        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}; {uv_pin} is in {CARGO_BIN}",
+            f"put {CARGO_BIN} first in PATH")
+    elif OS == "FreeBSD":
+        bad(f"uv {uv_pin} or newer{f', have {uv_v}' if uv_v else ''}, {uv_for}", "sudo pkg install uv")
+    elif uv_v:
+        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}", "uv self update, or tools/dev-setup.sh")
+    else:
+        bad(f"uv {uv_pin} or newer, {uv_for}", "tools/dev-setup.sh")
+
+    # The workflow rule tests (tools/ci.sh workflows) read YAML.
+    if have("python3") and status(["python3", "-c", "import yaml"], quiet=True) == 0:
+        ok("PyYAML")
+    elif OS == "Darwin":
+        warn("PyYAML, for tools/ci.sh workflows", "python3 -m pip install pyyaml")
+    elif OS == "FreeBSD":
+        # The package is named after the Python it is for: py311-pyyaml.
+        parts = (py_v or "3.11").split("\n")[0].split(".") + ["", ""]
+        warn("PyYAML, for tools/ci.sh workflows", f"sudo pkg install py{parts[0]}{parts[1]}-pyyaml")
+    else:
+        warn("PyYAML, for tools/ci.sh workflows", "sudo apt install python3-yaml")
+
+    # curl, and a tar that writes and reads .tar.xz, for the tests of the
+    # release download (crates/irsync/tests/ssh_release.rs). GNU tar needs the
+    # xz program for that; macOS's tar has xz built in.
+    if have("curl"):
+        ok("curl")
+    else:
+        bad("curl", hint("curl"))
+    if not have("tar"):
+        bad("tar", hint("tar"))
+    elif tar_xz_ok():
+        ok("tar with xz")
+    else:
+        bad("xz, so tar can write and read .tar.xz", hint("xz"))
+
+    if OS == "Linux":
+        if have("musl-gcc"):
+            ok("musl-gcc")
+        else:
+            warn("musl-gcc, for release builds and tools/ci.sh release-build", hint("musl-gcc"))
+    if have("node") and have("npx"):
+        ok("node and npx")
+    else:
+        warn("node and npx, for site/build.sh, site/serve.sh and site/deploy.sh", hint("node"))
+
+    # minisign signs releases (.github/scripts/sign-release.sh) and makes the
+    # signature test files. 0.10 is the first to hash the file before signing
+    # by default; irsync refuses the older format. It prints "minisign 0.11",
+    # with two numbers or three.
+    minisign_v = ""
+    if have("minisign"):
+        out = output(["minisign", "-v"], stderr=subprocess.DEVNULL)[1].split("\n")[0]
+        minisign_v = "\n".join(sed_p(out, r"^minisign *([0-9][0-9.]*).*"))
+    if minisign_v and version_ge(minisign_v, "0.10"):
+        ok(f"minisign {minisign_v}")
+    else:
+        warn(f"minisign 0.10 or newer{f', have {minisign_v}' if minisign_v else ''}, to sign releases",
+             hint("minisign"))
+
+    if OS == "Linux":
+        # nfpm at the version CI installs (.github/scripts/install-packaging-tools.py).
+        nfpm_pin = pins_in(".github/scripts/install-packaging-tools.py", r'^NFPM_VERSION = "([0-9.]*)"$')
+        nfpm_install = f"go install github.com/goreleaser/nfpm/v2/cmd/nfpm@{'v' + nfpm_pin if nfpm_pin else 'latest'}"
+        nfpm_v = tool_version("nfpm --version")
+        if not have("nfpm"):
+            warn(f"nfpm{' ' + nfpm_pin if nfpm_pin else ''}, for the packaging tests", nfpm_install)
+        elif not nfpm_v or not nfpm_pin or nfpm_v == nfpm_pin:
+            # A build that does not print its version is taken as it is.
+            ok(f"nfpm{' ' + nfpm_v if nfpm_v else ''}")
+        else:
+            warn(f"nfpm {nfpm_pin}, have {nfpm_v}, for the packaging tests", nfpm_install)
+        for t in ["apt-ftparchive", "createrepo_c", "rpm", "rpmsign", "gpg", "dpkg-deb"]:
+            if have(t):
+                ok(t)
+            else:
+                warn(f"{t}, for the packaging tests", hint(t))
+
+
+def checkout():
+    step("This checkout")
+    hooks = output(["git", "-C", ROOT, "config", "core.hooksPath"], stderr=subprocess.DEVNULL)[1]
+    if hooks != ".githooks" and have("git") and not check_only:
+        run("git", "-C", ROOT, "config", "core.hooksPath", ".githooks")
+        hooks = ".githooks"
+    if hooks == ".githooks":
+        ok("git hooks from .githooks (formatting checked on push)")
+    else:
+        warn("git hooks", "git config core.hooksPath .githooks")
+
+
+def leave_uv_environment():
+    """uv runs this program in an environment of its own and puts its bin,
+    with a python3 in it, first on PATH. The checks are of the system's
+    tools, the system's python3 among them (it needs PyYAML), so take it off
+    again."""
+    venv = os.environ.pop("VIRTUAL_ENV", None)
+    if venv:
+        venv_bin = os.path.join(venv, "bin")
+        path = os.environ.get("PATH", "").split(os.pathsep)
+        os.environ["PATH"] = os.pathsep.join(p for p in path if os.path.normpath(p) != os.path.normpath(venv_bin))
+
+
+def main():
+    global check_only, OS
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true", help="change nothing; only report")
+    check_only = parser.parse_args().check
+    sys.stdout.reconfigure(line_buffering=True)
+    leave_uv_environment()
+
+    OS = uname("-s")
+    rust_ready = rust()
+    release_tools(rust_ready)
+    system_tools()
+    checkout()
+
+    if not failed:
+        print("Ready.")
+    else:
+        print("Something required is missing; see above.")
+    return 1 if failed else 0
+
+
+def stop(code):
+    def handler(signum, frame):
+        sys.exit(code)
+    return handler
+
+
+OS = ""
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, stop(130))
+    signal.signal(signal.SIGTERM, stop(143))
+    try:
+        sys.exit(main())
+    finally:
+        if fetch_dir:
+            shutil.rmtree(fetch_dir, ignore_errors=True)

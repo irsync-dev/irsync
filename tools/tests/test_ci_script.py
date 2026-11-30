@@ -1,7 +1,7 @@
 """Tests for tools/ci.sh: the freebsd-build, fuzz, workflows, miri, check and typecheck jobs."""
+import ast
 import os
 import platform
-import re
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +9,37 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CI = os.path.join(ROOT, "tools", "ci.sh")
+# The program tools/ci.sh runs under uv (#389).
+CI_PY = os.path.join(ROOT, "tools", "ci.py")
+
+
+def ci_program():
+    """tools/ci.py, parsed."""
+    with open(CI_PY) as f:
+        return ast.parse(f.read())
+
+
+def ci_constant(name):
+    """The value of a top-level NAME = literal in tools/ci.py."""
+    for node in ci_program().body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no {name} in tools/ci.py")
+
+
+def ci_job_runs(job):
+    """The commands job_NAME in tools/ci.py hands run(), in order, each as
+    its words: a literal as it is, anything else as its source."""
+    fn = "job_" + job.replace("-", "_")
+    for node in ci_program().body:
+        if isinstance(node, ast.FunctionDef) and node.name == fn:
+            calls = [c for c in ast.walk(node) if isinstance(c, ast.Call)
+                     and getattr(c.func, "id", None) in ("run", "run_quiet")
+                     and c.args and isinstance(c.args[0], ast.List)]
+            calls.sort(key=lambda c: (c.lineno, c.col_offset))
+            return [[e.value if isinstance(e, ast.Constant) else ast.unparse(e) for e in c.args[0].elts]
+                    for c in calls]
+    raise AssertionError(f"no {fn} in tools/ci.py")
 
 # Real programs tools/ci.sh runs, before a job and in check; cargo and rustup are fakes.
 UTILS = ["bash", "env", "dirname", "uname", "awk", "sed", "mkdir", "mktemp", "rm", "tr", "sh", "sleep"]
@@ -161,9 +192,8 @@ class CiScriptTests(unittest.TestCase):
 
     def test_miri_only_when_named(self):
         # Slow: never part of a run of every job.
-        with open(CI) as f:
-            all_jobs = re.search(r'^all_jobs="(.*)"$', f.read(), re.M).group(1)
-        self.assertNotIn("miri", all_jobs.split())
+        self.assertIn("check", ci_constant("ALL_JOBS"))
+        self.assertNotIn("miri", ci_constant("ALL_JOBS"))
 
     def run_check(self, args, uname, fakes=None, fail=None):
         """Runs ci.sh with a fake cargo that succeeds and logs each call as
@@ -260,10 +290,11 @@ class CiScriptTests(unittest.TestCase):
         self.assertFalse(os.path.exists(top))
 
     def test_check_needs_uv(self):
-        # uv runs the Python programs: check stops before anything else without it.
+        # uv runs tools/ci.py and the other Python programs: without it the
+        # stand-in stops before anything else, as a stand-in does (#389).
         r = self.run_with(["check"], 'echo "cargo $*"; exit 0', uname=WINDOWS, fakes={"uv": None})
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("ci.sh: uv not found; tools/dev-setup.sh installs it or says how", r.stderr)
+        self.assertEqual(r.returncode, 127, r.stderr)
+        self.assertIn("ci.sh: needs uv: https://docs.astral.sh/uv/ (tools/dev-setup.sh)", r.stderr)
         self.assertNotIn("cargo fmt", r.stdout)
 
     def test_bare_run_on_windows_is_check_only(self):
@@ -326,12 +357,9 @@ class CiScriptTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.dirname(tree)))
 
     def test_job_builds_then_packs(self):
-        with open(CI) as f:
-            body = re.search(r"^job_freebsd_build\(\) \{\n(.*?)^\}", f.read(), re.M | re.S)
-        self.assertIsNotNone(body)
-        lines = [l.strip() for l in body.group(1).splitlines()]
-        build = lines.index("run env CARGO_DIST_TARGET=x86_64-unknown-freebsd packaging/dist/build.sh")
-        pack = lines.index("run packaging/tarball.sh x86_64-unknown-freebsd packaging/dist target/distrib")
+        runs = ci_job_runs("freebsd-build")
+        build = runs.index(["env", "CARGO_DIST_TARGET=x86_64-unknown-freebsd", "packaging/dist/build.sh"])
+        pack = runs.index(["packaging/tarball.sh", "x86_64-unknown-freebsd", "packaging/dist", "target/distrib"])
         self.assertLess(build, pack)
 
     def typecheck_lines(self):
@@ -366,9 +394,8 @@ esac"""
 
     def test_typecheck_only_when_named(self):
         # Eight clippy runs: never part of a run of every job.
-        with open(CI) as f:
-            all_jobs = re.search(r'^all_jobs="(.*)"$', f.read(), re.M).group(1)
-        self.assertNotIn("typecheck", all_jobs.split())
+        self.assertIn("check", ci_constant("ALL_JOBS"))
+        self.assertNotIn("typecheck", ci_constant("ALL_JOBS"))
 
     def test_typecheck_covers_every_platform(self):
         targets = [t for t, _ in self.typecheck_lines()]

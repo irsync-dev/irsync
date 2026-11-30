@@ -1,4 +1,9 @@
-"""Tests for tools/dev-setup.sh --check, against fake tools on a bare PATH."""
+"""Tests for tools/dev-setup.sh --check, against fake tools on a bare PATH.
+
+tools/dev-setup.sh is stage 1: it gets uv and runs tools/dev-setup.py, the
+core, with it. The fake uv here answers --version itself and passes the
+rest on to the real uv, with the cache and the Python it fetched through
+UV_ENV, as HOME is the test's own. A test without uv checks stage 1 alone."""
 import os
 import re
 import shutil
@@ -8,6 +13,23 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "tools", "dev-setup.sh")
+# The core, which keeps the pins and hashes of every tool but uv.
+CORE = os.path.join(ROOT, "tools", "dev-setup.py")
+
+REAL_UV = shutil.which("uv")
+UV_ENV = {}
+if REAL_UV:
+    for var, cmd in (("UV_CACHE_DIR", ["cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["python", "dir"])):
+        UV_ENV[var] = os.environ.get(var) or subprocess.run(
+            [REAL_UV, *cmd], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def fake_uv(line):
+    """A uv that prints line for --version and runs the real uv otherwise."""
+    return f"""case "$1" in
+  --version) echo '{line}' ;;
+  *) exec "{REAL_UV}" "$@" ;;
+esac"""
 
 # Real programs the script itself runs; everything else on PATH is a fake.
 UTILS = ["bash", "env", "sh", "dirname", "uname", "sed", "grep", "awk", "head",
@@ -35,7 +57,9 @@ def uv_pin():
 
 GOOD = {
     "cc": "echo cc",
-    "uv": f"echo 'uv {uv_pin()} (0000000 2026-11-12)'",
+    "uv": fake_uv(f"uv {uv_pin()} (0000000 2026-11-12)"),
+    # The Python the programs pin, which stage 1 asks pkg for on FreeBSD.
+    "python3.15": "echo 'Python 3.15.0'",
     "git": 'if [ "$1" = -C ]; then echo .githooks; else echo "git version 2.50.0"; fi',
     "rsync": "echo 'rsync  version 3.4.1  protocol version 32'",
     "python3": "echo 'Python 3.12.3'",
@@ -87,7 +111,13 @@ class DevSetupCheckTests(unittest.TestCase):
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(path, 0o755)
 
+    def needs_uv(self, tools):
+        """Skips the test where it would run the core without a uv to run it."""
+        if tools.get("uv", GOOD["uv"]) is not None and not REAL_UV and not os.environ.get("UV_TESTS_REQUIRED"):
+            self.skipTest("needs uv")
+
     def check(self, **tools):
+        self.needs_uv(tools)
         for name, body in {**GOOD, **tools}.items():
             if body is None:
                 p = os.path.join(self.bin, name)
@@ -95,7 +125,7 @@ class DevSetupCheckTests(unittest.TestCase):
                     os.remove(p)
             else:
                 self.fake(name, body)
-        env = {"PATH": self.bin, "HOME": self.tmp}
+        env = {"PATH": self.bin, "HOME": self.tmp, **UV_ENV}
         r = subprocess.run([SCRIPT, "--check"], env=env, capture_output=True, text=True)
         self.assertNotIn("curl called", r.stderr)
         return r, r.stdout + r.stderr
@@ -215,8 +245,8 @@ class DevSetupCheckTests(unittest.TestCase):
             self.assertRegex(out, rf"ok +minisign {re.escape(version)}\n", line)
 
     def shellcheck_pin(self):
-        with open(SCRIPT) as f:
-            return re.search(r"^shellcheck_pin=(\S+)$", f.read(), re.M).group(1)
+        with open(CORE) as f:
+            return re.search(r'^SHELLCHECK_PIN = "(\S+)"$', f.read(), re.M).group(1)
 
     def fake_shellcheck(self, version):
         # It prints its version on the second line.
@@ -243,9 +273,9 @@ class DevSetupCheckTests(unittest.TestCase):
         self.assertRegex(out, r"missing +shellcheck \S+, have 0\.9\.0, .*\(optional\)\n +tools/dev-setup\.sh\n")
 
     def test_shellcheck_pin_matches_ci(self):
-        with open(SCRIPT) as f:
+        with open(CORE) as f:
             script = f.read()
-        x86_64 = re.search(r"linux\.x86_64\) echo ([0-9a-f]{64}) ;;", script).group(1)
+        x86_64 = re.search(r'"linux\.x86_64": "([0-9a-f]{64})",', script).group(1)
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
             text = f.read()
         self.assertIn(f"SHELLCHECK_VERSION: {self.shellcheck_pin()}\n", text)
@@ -277,13 +307,13 @@ class DevSetupCheckTests(unittest.TestCase):
         self.assertRegex(out, r"missing +actionlint \S+, have 0\.0\.1.*\(optional\)")
 
     def actionlint_pin(self):
-        with open(SCRIPT) as f:
-            return re.search(r"^actionlint_pin=(\S+)$", f.read(), re.M).group(1)
+        with open(CORE) as f:
+            return re.search(r'^ACTIONLINT_PIN = "(\S+)"$', f.read(), re.M).group(1)
 
     def test_actionlint_pin_matches_the_workflows(self):
-        with open(SCRIPT) as f:
+        with open(CORE) as f:
             script = f.read()
-        amd64 = re.search(r"linux_amd64\) echo ([0-9a-f]{64}) ;;", script).group(1)
+        amd64 = re.search(r'"linux_amd64": "([0-9a-f]{64})",', script).group(1)
         for wf in ["ci.yml", "release-tooling.yml"]:
             with open(os.path.join(ROOT, ".github", "workflows", wf)) as f:
                 text = f.read()
@@ -296,6 +326,7 @@ class DevSetupCheckTests(unittest.TestCase):
         Like cargo, the fake runs cargo-NAME for the subcommand NAME when
         that is on PATH. ~/.cargo/bin is on PATH, ahead of the fakes.
         """
+        self.needs_uv(tools)
         log = os.path.join(self.tmp, "cargo.log")
         for name, body in {**GOOD, **tools}.items():
             self.fake(name, body)
@@ -311,7 +342,7 @@ exit 0""")
             path = os.path.join(self.tmp, ".cargo", "bin") + ":" + path
         self.scratch = os.path.join(self.tmp, "scratch")
         os.makedirs(self.scratch, exist_ok=True)
-        r = subprocess.run([script], env={"PATH": path, "HOME": self.tmp, "TMPDIR": self.scratch},
+        r = subprocess.run([script], env={"PATH": path, "HOME": self.tmp, "TMPDIR": self.scratch, **UV_ENV},
                            capture_output=True, text=True)
         calls = ""
         if os.path.exists(log):
@@ -322,7 +353,7 @@ exit 0""")
     def setup_in_copy(self, nextest, **tools):
         """Runs a copy of the script in a tree whose ci.yml pins another nextest."""
         repo = os.path.join(self.tmp, "repo")
-        files = ["tools/dev-setup.sh", "tools/typecheck-targets", "rust-toolchain.toml", "fuzz/rust-toolchain.toml",
+        files = ["tools/dev-setup.sh", "tools/dev-setup.py", "tools/typecheck-targets", "rust-toolchain.toml", "fuzz/rust-toolchain.toml",
                  "Cargo.toml", "dist-workspace.toml",
                  ".github/workflows/site.yml", ".github/workflows/ci.yml",
                  ".github/scripts/install-packaging-tools.py"]
@@ -337,31 +368,30 @@ exit 0""")
         return self.setup(script=os.path.join(repo, "tools", "dev-setup.sh"), **tools)
 
     def pins(self):
-        """Crate name to the version the script's hashes are for."""
-        with open(SCRIPT) as f:
-            body = re.search(r"^tool_hashes_for\(\) \{\n(.*?)^\}", f.read(), re.M | re.S)
-        self.assertIsNotNone(body, "tool_hashes_for not found")
-        return dict(re.findall(r"^ +(\S+)\) echo (\S+) ;;$", body.group(1), re.M))
+        """Crate name to the version the core's hashes are for."""
+        with open(CORE) as f:
+            body = re.search(r"^TOOL_HASHES_FOR = \{\n(.*?)^\}", f.read(), re.M | re.S)
+        self.assertIsNotNone(body, "TOOL_HASHES_FOR not found")
+        return dict(re.findall(r'^ +"(\S+)": "(\S+)",$', body.group(1), re.M))
 
     def good_downloads(self):
         """A curl that "downloads" each tool as a script printing the pinned
         version, packed the way the real archive is, and a sha256sum that
-        prints the hash the script expects for it."""
-        with open(SCRIPT) as f:
+        prints the hash the core expects for it."""
+        with open(CORE) as f:
             script = f.read()
         arms = []
-        for keys, sha in re.findall(r"^ +(\S+:\S+(?: \| \S+:\S+)*)\) echo ([0-9a-f]{64}) ;;$", script, re.M):
-            for key in keys.split(" | "):
-                crate, target = key.split(":")
-                if crate == "cargo-nextest" and target.endswith("apple-darwin"):
-                    target = "universal-apple-darwin"
-                # zizmor has glibc builds only; they run on any Linux with it.
-                if crate == "zizmor":
-                    target = target.replace("-linux-musl", "-linux-gnu")
-                arms.append(f'*{URL_KEY[crate]}*{target}*) name={crate}; pin={self.pins()[crate]}; sha={sha} ;;')
-        for plat, sha in re.findall(r"^ +(\w+_\w+)\) echo ([0-9a-f]{64}) ;;$", script, re.M):
+        for key, sha in re.findall(r'^ +"(\S+:\S+)": "([0-9a-f]{64})",$', script, re.M):
+            crate, target = key.split(":")
+            if crate == "cargo-nextest" and target.endswith("apple-darwin"):
+                target = "universal-apple-darwin"
+            # zizmor has glibc builds only; they run on any Linux with it.
+            if crate == "zizmor":
+                target = target.replace("-linux-musl", "-linux-gnu")
+            arms.append(f'*{URL_KEY[crate]}*{target}*) name={crate}; pin={self.pins()[crate]}; sha={sha} ;;')
+        for plat, sha in re.findall(r'^ +"(\w+_\w+)": "([0-9a-f]{64})",$', script, re.M):
             arms.append(f'*actionlint*{plat}*) name=actionlint; pin={self.actionlint_pin()}; sha={sha} ;;')
-        for plat, sha in re.findall(r"^ +(\w+\.\w+)\) echo ([0-9a-f]{64}) ;;$", script, re.M):
+        for plat, sha in re.findall(r'^ +"(\w+\.\w+)": "([0-9a-f]{64})",$', script, re.M):
             arms.append(f'*shellcheck*{plat}*) name=shellcheck; pin={self.shellcheck_pin()}; sha={sha} ;;')
         curl = """out=; url=
 while [ $# -gt 0 ]; do
@@ -452,7 +482,7 @@ echo "$sha" > "$HOME/expected-hash"
         self.assertRegex(out, r"missing +uv \S+ or newer, have 0\.1\.0.*\(required\)\n +uv self update")
 
     def test_newer_uv_will_do(self):
-        r, out = self.check(uv="echo 'uv 99.0.0 (abc 2030-01-01)'")
+        r, out = self.check(uv=fake_uv("uv 99.0.0 (abc 2030-01-01)"))
         self.assertEqual(r.returncode, 0, out)
         self.assertRegex(out, r"ok +uv 99\.0\.0\n")
 
@@ -465,6 +495,8 @@ echo "$sha" > "$HOME/expected-hash"
         sha256sum that prints sha, or the hash the script expects."""
         version, hashes = self.uv_hashes()
         sha = sha or hashes["x86_64-unknown-linux-musl"]
+        # It runs the core, so it passes that on to the real uv.
+        uv_script = fake_uv(f"uv {version} (fake)")
         curl = f"""out=; url=
 while [ $# -gt 0 ]; do
   case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
@@ -476,7 +508,10 @@ case $url in
 esac
 d=$(mktemp -d)
 mkdir "$d/uv-x86_64-unknown-linux-musl"
-printf '#!/bin/sh\\necho "uv {version} (fake)"\\n' > "$d/uv-x86_64-unknown-linux-musl/uv"
+cat > "$d/uv-x86_64-unknown-linux-musl/uv" <<'EOF'
+#!/bin/sh
+{uv_script}
+EOF
 chmod +x "$d/uv-x86_64-unknown-linux-musl/uv"
 tar -czf "$out" -C "$d" uv-x86_64-unknown-linux-musl
 rm -rf "$d"
@@ -601,7 +636,8 @@ rm -rf "$d"
     def test_setup_leaves_no_temporary_directory_when_stopped(self):
         out, calls = self.setup(uname=LINUX, curl="kill -TERM $PPID; exit 1")
         self.assertNotIn("download cargo-deny", out)  # it stopped at the first download
-        self.assertEqual(os.listdir(self.scratch), [])
+        # uv, which runs the core, leaves a lock file of its own there.
+        self.assertEqual([f for f in os.listdir(self.scratch) if not re.fullmatch(r"uv-[0-9a-f]+\.lock", f)], [])
 
     def test_setup_goes_on_when_cargo_cannot_build_a_tool(self):
         out, calls = self.setup(uname=RISCV, curl="exit 99", cargo='[ "$1" = install ] && exit 1')
@@ -627,8 +663,8 @@ esac"""
         self.assertRegex(out, r"missing +mdbook \S+, have 0\.0\.1, .*\n +put \S+/\.cargo/bin first in PATH\n")
 
     def test_site_workflow_checks_mdbook_against_the_same_hash(self):
-        with open(SCRIPT) as f:
-            want = re.search(r"mdbook:x86_64-unknown-linux-musl\) echo ([0-9a-f]{64}) ;;", f.read()).group(1)
+        with open(CORE) as f:
+            want = re.search(r'"mdbook:x86_64-unknown-linux-musl": "([0-9a-f]{64})",', f.read()).group(1)
         with open(os.path.join(ROOT, ".github", "workflows", "site.yml")) as f:
             text = f.read()
         self.assertIn(f"MDBOOK_SHA256: {want}\n", text)
@@ -666,6 +702,14 @@ esac"""
 
     def test_setup_refuses_a_tampered_actionlint_on_freebsd(self):
         self.refuses_a_tampered_actionlint(FREEBSD, "freebsd_amd64")
+
+    def test_freebsd_needs_the_pinned_python_from_pkg(self):
+        # uv cannot fetch Python for FreeBSD, so stage 1 stops without it.
+        r, out = self.check(uname=FREEBSD, **{"python3.15": None})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing  Python 3.15, which uv runs tools/dev-setup.py with (required)\n"
+                      "               sudo pkg install python315\n", out)
+        self.assertNotIn("Ready.", out)
 
     def test_freebsd_names_pkg_packages(self):
         r, out = self.check(
