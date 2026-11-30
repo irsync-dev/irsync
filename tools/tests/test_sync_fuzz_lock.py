@@ -1,4 +1,6 @@
-"""Tests for tools/sync-fuzz-lock.sh, on made-up lock files with a fake cargo."""
+"""Tests for tools/sync-fuzz-lock.sh, on made-up lock files with a fake cargo.
+
+The program runs under uv, so the tests need uv."""
 import os
 import shutil
 import subprocess
@@ -43,6 +45,11 @@ FUZZ = lock(("irsync", "0.1.0", None), ("irsync-fuzz", "0.0.0", None),
             ("libfuzzer-sys", "0.4.13", REGISTRY))
 
 
+# What uv needs to find its cache and the Python it fetched.
+UV_ENV = {k: v for k, v in os.environ.items() if k == "HOME" or k.startswith(("UV_", "XDG_"))}
+
+
+@unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class SyncFuzzLockTests(unittest.TestCase):
     def run_with(self, args, main=MAIN, fuzz=FUZZ, env=None):
         """Runs a copy of the script in a made-up repository."""
@@ -52,6 +59,7 @@ class SyncFuzzLockTests(unittest.TestCase):
             os.mkdir(os.path.join(self.root, d))
         script = os.path.join(self.root, "tools", "sync-fuzz-lock.sh")
         shutil.copy(SCRIPT, script)
+        shutil.copy(SCRIPT[:-3] + ".py", script[:-3] + ".py")
         for path, text in (("Cargo.lock", main), ("fuzz/Cargo.lock", fuzz)):
             with open(os.path.join(self.root, path), "w") as f:
                 f.write(text)
@@ -63,7 +71,8 @@ class SyncFuzzLockTests(unittest.TestCase):
         # Started somewhere else: the script finds the repository itself.
         return subprocess.run(
             [script, *args], capture_output=True, text=True, cwd=tempfile.gettempdir(),
-            env={"PATH": path, "LOG": os.path.join(self.root, "cargo.log"), **(env or {})})
+            env={**UV_ENV, "PATH": path, "LOG": os.path.join(self.root, "cargo.log"),
+                 **(env or {})})
 
     def read(self, path):
         with open(os.path.join(self.root, path)) as f:

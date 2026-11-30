@@ -376,7 +376,7 @@ The installer is not dist's. [`dist-workspace.toml`](../../../dist-workspace.tom
 `irsync-installer.sh` under `extra-artifacts`, and dist builds it with
 [`build-installer.py`](../../../packaging/installer/build-installer.py), which fills in the version and the
 checksums of the three tarballs. The man pages get into the tarballs through
-[`build.py`](../../../packaging/dist/build.py), which runs [`build-man.sh`](../../../tools/build-man.sh). The build
+[`build.py`](../../../packaging/dist/build.py), which runs [`build-man.py`](../../../tools/build-man.py). The build
 runners need pandoc, which [`dist-workspace.toml`](../../../dist-workspace.toml) lists as a dependency.
 They also need uv, which runs both programs: the steps in
 [`.github/build-setup.yml`](../../../.github/build-setup.yml) install it. dist adds those

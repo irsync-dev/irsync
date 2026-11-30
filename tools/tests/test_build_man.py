@@ -17,6 +17,7 @@ TOOLS = ["pandoc", "mandoc"]
 # Everything the script reads, relative to the repository root.
 INPUTS = [
     "tools/build-man.sh",
+    "tools/build-man.py",
     "packaging/man",
     "packaging/dist/dist.toml",
     "book/src/reference/command-line.md",
