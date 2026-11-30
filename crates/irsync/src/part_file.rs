@@ -17,6 +17,7 @@ use crate::telemetry::meter::{Activity, Counter, Meter};
 use crate::tree_hash::TreeHash;
 use irsync_proto::chunk::{digest_reader, ChunkRecord, FileDigest};
 use irsync_proto::v1::{FileEntry, Range, RangeSet};
+use prost::bytes::Bytes;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -86,7 +87,8 @@ impl PieceBudget {
             }
         }
         Some(Gathered {
-            bytes: Vec::with_capacity(n),
+            pieces: Vec::new(),
+            len: 0,
             taken: n,
             budget: self.clone(),
         })
@@ -96,9 +98,28 @@ impl PieceBudget {
 /// The bytes of one chunk as its pieces arrived in this writer, from its
 /// first byte on, in memory taken from a [`PieceBudget`].
 struct Gathered {
-    bytes: Vec<u8>,
+    /// The pieces, each a view of the frame it came in.
+    pieces: Vec<Bytes>,
+    /// Their bytes.
+    len: usize,
     taken: usize,
     budget: Arc<PieceBudget>,
+}
+
+/// A held chunk's bytes to check: the pieces kept as they came, or the
+/// chunk read back from the `.part`.
+enum Held {
+    Kept(Gathered),
+    Read(Vec<u8>),
+}
+
+impl Held {
+    fn parts(&self) -> Vec<&[u8]> {
+        match self {
+            Held::Kept(g) => g.pieces.iter().map(|p| &p[..]).collect(),
+            Held::Read(data) => vec![data],
+        }
+    }
 }
 
 impl Drop for Gathered {
@@ -1164,7 +1185,7 @@ impl FileWriter {
             }
         }
         let received = if remote { data.len() as u64 } else { 0 };
-        self.note_verified(idx, c, &data, received).await
+        self.note_verified(idx, c, &[&data], received).await
     }
 
     /// Bytes of chunk `idx` that pieces put in the `.part`, not verified
@@ -1195,7 +1216,7 @@ impl FileWriter {
     /// here is also kept in memory, while the process's budget for that
     /// lasts, to be verified there. Not in place, where only verified bytes
     /// may reach the file.
-    pub async fn write_piece(&mut self, idx: u32, at: u32, data: &[u8]) -> io::Result<()> {
+    pub async fn write_piece(&mut self, idx: u32, at: u32, data: Bytes) -> io::Result<()> {
         let c = *self.chunks.get(idx as usize).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "chunk index out of range")
         })?;
@@ -1217,7 +1238,7 @@ impl FileWriter {
         // As for a whole chunk: zeros above `hole_from` already read as zeros.
         let hole = self.sparse && offset >= self.hole_from && data.iter().all(|&b| b == 0);
         if !hole {
-            let (meter, bytes) = (self.meter.clone(), data.to_vec());
+            let (meter, bytes) = (self.meter.clone(), data.clone());
             #[cfg(feature = "test-hooks")]
             let inject = self.fail_at == Some(idx);
             #[cfg(not(feature = "test-hooks"))]
@@ -1239,13 +1260,14 @@ impl FileWriter {
                 m.add(Counter::DiskWrite, data.len() as u64);
             }
         }
+        let n = data.len() as u32;
         self.gather(idx, at, c.len, data);
-        self.received += data.len() as u64;
+        self.received += u64::from(n);
         self.activity.fetch_add(1, Ordering::Relaxed);
         if !self.held_dirty && self.chunks_since_persist == 0 {
             self.last_persist = tokio::time::Instant::now();
         }
-        self.held.insert(idx, at + data.len() as u32);
+        self.held.insert(idx, at + n);
         self.held_dirty = true;
         if self.last_persist.elapsed() >= PERSIST_EVERY {
             self.persist().await?;
@@ -1256,7 +1278,7 @@ impl FileWriter {
     /// Keeps `data`, the piece of chunk `idx` (`len` bytes) from its byte
     /// `at` on that was just written, with the chunk's earlier pieces: a
     /// chunk starting afresh takes memory for all of it, if there is some.
-    fn gather(&mut self, idx: u32, at: u32, len: u32, data: &[u8]) {
+    fn gather(&mut self, idx: u32, at: u32, len: u32, data: Bytes) {
         if at == 0 {
             self.gathered.remove(&idx);
             if let Some(g) = self.piece_budget.take(len as usize) {
@@ -1264,7 +1286,10 @@ impl FileWriter {
             }
         }
         match self.gathered.get_mut(&idx) {
-            Some(g) if g.bytes.len() == at as usize => g.bytes.extend_from_slice(data),
+            Some(g) if g.len == at as usize => {
+                g.len += data.len();
+                g.pieces.push(data);
+            }
             Some(_) => {
                 self.gathered.remove(&idx);
             }
@@ -1291,23 +1316,22 @@ impl FileWriter {
         let kept = self
             .gathered
             .remove(&idx)
-            .filter(|g| g.bytes.len() == c.len as usize);
+            .filter(|g| g.len == c.len as usize);
         let source = match kept {
             Some(g) => Ok(g),
             None => Err(self.held()?),
         };
         let meter = self.meter.clone();
-        // `_kept` holds the chunk's memory until it is folded in below.
-        let (data, _kept, ok) = tokio::task::spawn_blocking(move || {
-            let (data, kept) = match source {
-                Ok(mut g) => (std::mem::take(&mut g.bytes), Some(g)),
+        let (bytes, ok) = tokio::task::spawn_blocking(move || {
+            let bytes = match source {
+                Ok(g) => Held::Kept(g),
                 Err(file) => {
                     let _timed = meter.as_deref().map(|m| m.start(Activity::Read));
-                    (read_chunk(&file, &c)?, None)
+                    Held::Read(read_chunk(&file, &c)?)
                 }
             };
-            let ok = verify(meter.as_deref(), &c, &data);
-            Ok::<_, io::Error>((data, kept, ok))
+            let ok = verify_parts(meter.as_deref(), &c, &bytes.parts());
+            Ok::<_, io::Error>((bytes, ok))
         })
         .await
         .map_err(io::Error::other)??;
@@ -1316,7 +1340,8 @@ impl FileWriter {
         if !ok {
             return Err(invalid(format!("chunk {idx} does not match its hash")));
         }
-        self.note_verified(idx, c, &data, 0).await
+        // The kept pieces' memory is given back once they are folded in.
+        self.note_verified(idx, c, &bytes.parts(), 0).await
     }
 
     /// Chunk `idx` (`c`) is verified on disk with `data`, `received` of
@@ -1325,7 +1350,7 @@ impl FileWriter {
         &mut self,
         idx: u32,
         c: ChunkRecord,
-        data: &[u8],
+        parts: &[&[u8]],
         received: u64,
     ) -> io::Result<()> {
         self.activity.fetch_add(1, Ordering::Relaxed);
@@ -1335,7 +1360,12 @@ impl FileWriter {
         self.gathered.remove(&idx);
         if !self.verified[idx as usize] {
             self.verified[idx as usize] = true;
-            self.tree.add(c.offset, data);
+            // The tree takes any cut of the bytes: each part at its offset.
+            let mut offset = c.offset;
+            for part in parts {
+                self.tree.add(offset, part);
+                offset += part.len() as u64;
+            }
             if self.chunks_since_persist == 0 && !self.held_dirty {
                 self.last_persist = tokio::time::Instant::now();
             }
@@ -1670,11 +1700,23 @@ enum Source {
 
 /// Whether `data` is chunk `c`, the hashing timed on `meter`.
 fn verify(meter: Option<&Meter>, c: &ChunkRecord, data: &[u8]) -> bool {
+    verify_parts(meter, c, &[data])
+}
+
+/// [`verify`] for a chunk in parts, in order.
+fn verify_parts(meter: Option<&Meter>, c: &ChunkRecord, parts: &[&[u8]]) -> bool {
     let _hashing = meter.map(|m| m.start(Activity::Hash));
     if let Some(m) = meter {
-        m.add(Counter::BytesHashed, data.len() as u64);
+        m.add(
+            Counter::BytesHashed,
+            parts.iter().map(|p| p.len() as u64).sum(),
+        );
     }
-    *blake3::hash(data).as_bytes() == c.hash
+    let mut hasher = blake3::Hasher::new();
+    for part in parts {
+        hasher.update(part);
+    }
+    *hasher.finalize().as_bytes() == c.hash
 }
 
 /// Opens and locks the `.part` at `part` (in its held directory) and

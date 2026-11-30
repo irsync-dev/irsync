@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn data_bytes_never_print() {
         let d = DataChunk {
-            data: vec![b'x'; 1000],
+            data: vec![b'x'; 1000].into(),
             ..Default::default()
         };
         let s = render(&dyn_of(&d));

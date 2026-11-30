@@ -24,6 +24,9 @@ fn main() {
         .expect("write descriptor set");
     prost_build::Config::new()
         .btree_map(["."])
+        // A data piece: decoded as a view of its frame, not a copy, and
+        // handed on to the write and the chunk check as it is.
+        .bytes([".irsync.v1.DataChunk.data"])
         .compile_fds(fds)
         .expect("generate prost code");
     println!("cargo:rerun-if-changed={}", root.display());

@@ -423,7 +423,7 @@ mod tests {
                 }],
             }),
             msg: Some(Msg::DataChunk(v1::DataChunk {
-                data: Vec::new(),
+                data: Default::default(),
                 ops: Vec::new(),
             })),
             ..Default::default()

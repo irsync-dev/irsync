@@ -38,7 +38,7 @@ fn receive(server: iroh::endpoint::Connection, total: u64) -> tokio::task::JoinH
                     let h: DataStreamHeader = read_msg(&mut s).await.unwrap().unwrap();
                     let mut chunks = Vec::new();
                     while let Some(c) = read_msg::<DataChunk, _>(&mut s).await.unwrap() {
-                        chunks.push(c.data);
+                        chunks.push(c.data.to_vec());
                     }
                     let _ = tx.send((h, chunks));
                 });

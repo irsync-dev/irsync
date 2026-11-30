@@ -702,7 +702,7 @@ async fn payload(
         let n = encoded_len(&ops);
         if n * 4 < data.len() * 3 {
             let frame = DataChunk {
-                data: Vec::new(),
+                data: Default::default(),
                 ops: ops.iter().map(Op::to_wire).collect(),
             };
             vec![(frame, n as u64)]
@@ -715,26 +715,23 @@ async fn payload(
 }
 
 /// A chunk's bytes (or the rest of them) as frames of at most
-/// [`DATA_PIECE`] bytes, each with its length.
+/// [`DATA_PIECE`] bytes, each with its length: views of `data`, not copies.
 fn pieces(data: Vec<u8>) -> Vec<(DataChunk, u64)> {
-    if data.len() <= DATA_PIECE {
-        let n = data.len() as u64;
-        return vec![(
-            DataChunk {
-                data,
-                ops: Vec::new(),
-            },
-            n,
-        )];
+    let data = prost::bytes::Bytes::from(data);
+    if data.is_empty() {
+        return vec![(DataChunk::default(), 0)];
     }
-    data.chunks(DATA_PIECE)
-        .map(|p| {
+    (0..data.len())
+        .step_by(DATA_PIECE)
+        .map(|at| {
+            let p = data.slice(at..data.len().min(at + DATA_PIECE));
+            let n = p.len() as u64;
             (
                 DataChunk {
-                    data: p.to_vec(),
+                    data: p,
                     ops: Vec::new(),
                 },
-                p.len() as u64,
+                n,
             )
         })
         .collect()

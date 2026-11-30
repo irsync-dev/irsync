@@ -493,7 +493,7 @@ mod tests {
             quic_stream_id: 2,
             connection: 1,
             msg: Some(Msg::DataChunk(DataChunk {
-                data: secret.clone(),
+                data: secret.clone().into(),
                 ops: vec![],
             })),
             ..Default::default()
