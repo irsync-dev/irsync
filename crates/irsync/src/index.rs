@@ -306,40 +306,89 @@ fn write_entry(
           uid = excluded.uid, gid = excluded.gid, nlink = excluded.nlink,
           rdev = excluded.rdev, link_target = excluded.link_target,
           sparse = excluded.sparse, whole_hash = excluded.whole_hash,
-          has_digest = excluded.has_digest
-        RETURNING id";
-    let id: i64 = conn.prepare_cached(upsert)?.query_row(
-        params![
-            p,
-            entry.kind,
-            entry.size as i64,
-            entry.mtime_sec,
-            entry.mtime_nsec,
-            ctime.0,
-            ctime.1,
-            entry.inode as i64,
-            entry.dev as i64,
-            entry.mode,
-            entry.uid,
-            entry.gid,
-            entry.nlink,
-            entry.rdev as i64,
-            entry.link_target,
-            entry.sparse,
-            whole,
-            digest.is_some(),
-        ],
-        |r| r.get(0),
-    )?;
-    conn.prepare_cached("DELETE FROM chunks WHERE entry_id = ?1")?
-        .execute([id])?;
-    if let Some(d) = digest {
-        let mut st = conn.prepare_cached(
-            "INSERT INTO chunks (entry_id, idx, offset, len, hash) VALUES (?1,?2,?3,?4,?5)",
-        )?;
-        for (i, c) in d.chunks.iter().enumerate() {
-            st.execute(params![id, i as i64, c.offset as i64, c.len, &c.hash[..]])?;
+          has_digest = excluded.has_digest";
+    // Looked up first: a path not indexed yet has no chunk rows to delete,
+    // and the delete is the costly part (below).
+    let known: Option<i64> = conn
+        .prepare_cached("SELECT id FROM entries WHERE path = ?1")?
+        .query_row([p], |r| r.get(0))
+        .optional()?;
+    conn.prepare_cached(upsert)?.execute(params![
+        p,
+        entry.kind,
+        entry.size as i64,
+        entry.mtime_sec,
+        entry.mtime_nsec,
+        ctime.0,
+        ctime.1,
+        entry.inode as i64,
+        entry.dev as i64,
+        entry.mode,
+        entry.uid,
+        entry.gid,
+        entry.nlink,
+        entry.rdev as i64,
+        entry.link_target,
+        entry.sparse,
+        whole,
+        digest.is_some(),
+    ])?;
+    // Not `RETURNING id`: SQLite gathers what that returns in a temporary
+    // table with a page cache of its own, set up and torn down for every
+    // entry (see [`put_chunks`]).
+    let chunks = digest.map_or(&[][..], |d| &d.chunks[..]);
+    match known {
+        Some(id) => put_chunks(conn, id, chunks),
+        None => {
+            let id = conn.last_insert_rowid();
+            let mut st = conn.prepare_cached(
+                "INSERT INTO chunks (entry_id, idx, offset, len, hash) VALUES (?1,?2,?3,?4,?5)",
+            )?;
+            for (i, c) in chunks.iter().enumerate() {
+                st.execute(params![id, i as i64, c.offset as i64, c.len, &c.hash[..]])?;
+            }
+            Ok(())
         }
+    }
+}
+
+/// Makes the chunk rows of entry `id` (already indexed) `chunks`, row by
+/// row: those that differ are written, those past the new last one deleted.
+/// Not one `DELETE ... WHERE entry_id = ?`: with the foreign key on
+/// `chunks`, SQLite deletes several rows by way of a temporary table with
+/// a page cache of its own, set up and torn down for every entry. On musl
+/// that cache (about 88 KiB) came fresh from the kernel and went back each
+/// time: most of what writing an entry cost. A file written again with the
+/// same content writes no chunk row at all.
+fn put_chunks(conn: &Connection, id: i64, chunks: &[ChunkRecord]) -> Result<()> {
+    let old: Vec<(i64, i64, i64, Vec<u8>)> = conn
+        .prepare_cached(
+            "SELECT idx, offset, len, hash FROM chunks WHERE entry_id = ?1 ORDER BY idx",
+        )?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // In index order, so row `i` is chunk `i` (the rows are 0..n).
+    let same = |i: usize, c: &ChunkRecord| {
+        old.get(i).is_some_and(|(idx, offset, len, hash)| {
+            *idx == i as i64
+                && *offset == c.offset as i64
+                && *len == i64::from(c.len)
+                && hash[..] == c.hash[..]
+        })
+    };
+    let mut put = conn.prepare_cached(
+        "INSERT INTO chunks (entry_id, idx, offset, len, hash) VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT (entry_id, idx) DO UPDATE SET
+           offset = excluded.offset, len = excluded.len, hash = excluded.hash",
+    )?;
+    for (i, c) in chunks.iter().enumerate() {
+        if !same(i, c) {
+            put.execute(params![id, i as i64, c.offset as i64, c.len, &c.hash[..]])?;
+        }
+    }
+    let mut del = conn.prepare_cached("DELETE FROM chunks WHERE entry_id = ?1 AND idx = ?2")?;
+    for (idx, ..) in old.iter().filter(|o| o.0 >= chunks.len() as i64) {
+        del.execute(params![id, idx])?;
     }
     Ok(())
 }
@@ -476,25 +525,32 @@ fn apply(conn: &Connection, w: &Write) -> Result<()> {
 /// The statements of [`Index::remove_entry`].
 fn remove_entry(conn: &Connection, path: &RelPath) -> Result<()> {
     let p = path.as_bytes();
-    conn.prepare_cached(
-        "DELETE FROM chunks WHERE entry_id = (SELECT id FROM entries WHERE path = ?1)",
-    )?
-    .execute([p])?;
-    conn.prepare_cached("DELETE FROM entries WHERE path = ?1")?
-        .execute([p])?;
+    let id: Option<i64> = conn
+        .prepare_cached("SELECT id FROM entries WHERE path = ?1")?
+        .query_row([p], |r| r.get(0))
+        .optional()?;
+    if let Some(id) = id {
+        // Row by row, as in [`put_chunks`].
+        put_chunks(conn, id, &[])?;
+        conn.prepare_cached("DELETE FROM entries WHERE id = ?1")?
+            .execute([id])?;
+    }
     Ok(())
 }
 
 /// The statements of [`Index::remove_entry_if`].
 fn remove_entry_if(conn: &Connection, path: &RelPath, inode: u64, size: u64) -> Result<()> {
     let args = params![path.as_bytes(), inode as i64, size as i64];
-    conn.prepare_cached(
-        "DELETE FROM chunks WHERE entry_id =
-           (SELECT id FROM entries WHERE path = ?1 AND inode = ?2 AND size = ?3)",
-    )?
-    .execute(args)?;
-    conn.prepare_cached("DELETE FROM entries WHERE path = ?1 AND inode = ?2 AND size = ?3")?
-        .execute(args)?;
+    let id: Option<i64> = conn
+        .prepare_cached("SELECT id FROM entries WHERE path = ?1 AND inode = ?2 AND size = ?3")?
+        .query_row(args, |r| r.get(0))
+        .optional()?;
+    if let Some(id) = id {
+        // Row by row, as in [`put_chunks`].
+        put_chunks(conn, id, &[])?;
+        conn.prepare_cached("DELETE FROM entries WHERE id = ?1")?
+            .execute([id])?;
+    }
     Ok(())
 }
 

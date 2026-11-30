@@ -821,6 +821,61 @@ fn a_path_written_again_keeps_its_id_and_replaces_its_chunks() {
     assert_eq!(ix.entry_identities().unwrap().len(), 2);
 }
 
+/// A path written again whose chunks partly changed, grew or shrank holds
+/// exactly its new chunks afterwards; a file written again without a digest
+/// holds none.
+#[test]
+fn a_path_written_again_holds_exactly_its_new_chunks() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let mut ix = Index::open(d.path(), &root).unwrap();
+    // Pseudo-random bytes, so content-defined chunking cuts several chunks.
+    let bytes = |seed: u64, n: usize| {
+        let mut x = seed | 1;
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        out.truncate(n);
+        out
+    };
+    let base = bytes(3, 1 << 21);
+    let mut changed = base.clone();
+    changed[1 << 20] ^= 0xFF;
+    let shorter = base[..1 << 20].to_vec();
+    let mut longer = base.clone();
+    longer.extend(bytes(5, 1 << 20));
+    let held = |ix: &Index, path: &str| ix.get_entry(&rp(path)).unwrap().unwrap().digest;
+    let holders = |ix: &Index, h: &[u8; 32]| ix.reader().find_chunks(h, None, 9).unwrap().len();
+    let mut last: Option<irsync_proto::chunk::FileDigest> = None;
+    for data in [&base, &changed, &shorter, &longer, &base] {
+        let dg = digest_bytes(data);
+        assert!(dg.chunks.len() > 2);
+        let mut e = entry("a", Some(dg.hash));
+        e.size = dg.size;
+        ix.put_entry(&rp("a"), &e, (1, 2), Some(&dg)).unwrap();
+        assert_eq!(held(&ix, "a"), Some(dg.clone()));
+        if let Some(old) = &last {
+            for c in &old.chunks {
+                let want = usize::from(dg.chunks.iter().any(|n| n.hash == c.hash));
+                assert_eq!(holders(&ix, &c.hash), want);
+            }
+        }
+        last = Some(dg);
+    }
+    let mut e = entry("a", None);
+    e.size = 0;
+    ix.put_entry(&rp("a"), &e, (1, 2), None).unwrap();
+    assert_eq!(held(&ix, "a"), None);
+    for c in &last.unwrap().chunks {
+        assert_eq!(holders(&ix, &c.hash), 0);
+    }
+}
+
 /// A key's oldest sessions go when it has more than the limit. A session a
 /// connection holds, another key's sessions, and rows that name no key
 /// are left alone.
