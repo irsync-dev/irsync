@@ -131,7 +131,7 @@ on Windows only `check` runs.
 
 ## The scripts
 
-The repository's scripts are moving from shell to Python
+The repository's scripts are Python programs run by uv
 ([#389](https://github.com/irsync-dev/irsync/issues/389)), so that they
 behave the same on Linux, macOS, FreeBSD and Windows. Each program `foo` is
 three files:
@@ -167,9 +167,24 @@ Three kinds of script stay shell: the installers
 ([`site/install.sh`](../../../site/install.sh) and the one in
 [`packaging/installer`](../../../packaging/installer)), which run on
 machines that may have no uv, and are tested under both dash and bash; the
-scripts that install uv itself, such as
-[`.github/scripts/freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh);
-and the small fake programs the tests put on `PATH`.
+scripts that install uv itself; and the small fake programs the tests put
+on `PATH`, such as the stand-in compiler in
+[`tools/typecheck-stubs`](../../../tools/typecheck-stubs).
+
+Two scripts install uv:
+[`.github/scripts/freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh),
+which stays shell, and [`tools/dev-setup.sh`](../../../tools/dev-setup.sh).
+`dev-setup.sh` is the first stage only: it finds or fetches uv (on
+FreeBSD, it asks for uv and Python from `pkg`), then hands over to
+[`tools/dev-setup.py`](../../../tools/dev-setup.py), which checks and
+installs the rest. It is the one program without the standard stand-ins,
+and it has no `.cmd`, because it does not run on Windows.
+
+[`tools/ci.sh`](../../../tools/ci.sh) is a stand-in too: the jobs are the
+`job_*` functions in [`tools/ci.py`](../../../tools/ci.py). uv puts its
+own Python first on `PATH` while a program runs; `ci.py` and
+`dev-setup.py` take it out again, so the `python3` they run is the
+system's, with PyYAML.
 
 The release programs in [`.github/scripts`](../../../.github/scripts) share
 [`releaselib.py`](../../../.github/scripts/releaselib.py): the checks of

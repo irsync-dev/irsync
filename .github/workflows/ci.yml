@@ -295,6 +295,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
       # The runner image has a shellcheck of its own; this pins the version
       # so a new image can't bring new warnings.
       - name: Install shellcheck
@@ -325,7 +331,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the dependencies
         run: tools/ci.sh deny
 
@@ -342,6 +348,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
       # The fuzz targets build with this nightly only; RUSTUP_TOOLCHAIN
       # makes every step below use it instead of the stable one.
       - name: Install Rust (the nightly in fuzz/rust-toolchain.toml)
@@ -382,7 +394,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the licenses for every platform
         run: tools/ci.sh deny-license-check
 

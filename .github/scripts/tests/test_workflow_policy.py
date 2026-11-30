@@ -4,6 +4,7 @@ Each test reads the files in .github/ (and dist-workspace.toml) and fails
 when a rule from docs/superpowers/specs/2026-11-14-supply-chain-security-design.md
 is broken.
 """
+import ast
 import os
 import re
 import unittest
@@ -193,32 +194,36 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(steps[0]["if"], "github.event_name == 'pull_request'")
 
     def ci_script_runs(self, job, command):
-        """ci.yml runs `tools/ci.sh JOB`, and that job runs `command`."""
+        """ci.yml runs `tools/ci.sh JOB`, and that job runs `command`, the
+        Python list of its words, and fails when it fails: job_JOB in
+        tools/ci.py, the program tools/ci.sh runs, hands it to run()
+        without check=False."""
         runs = [s.get("run", "").strip() for j in jobs(self.ci).values()
                 for s in j.get("steps", [])]
         self.assertIn(f"tools/ci.sh {job}", runs)
-        with open(os.path.join(ROOT, "tools", "ci.sh")) as f:
-            script = f.read()
-        fn = "job_" + job.replace("-", "_")
-        body = re.search(rf"^{fn}\(\) \{{\n(.*?)^\}}", script, re.M | re.S)
-        self.assertIsNotNone(body, f"no {fn} in tools/ci.sh")
-        self.assertRegex(body.group(1), rf"(?m)^ +run {re.escape(command)}$")
+        want = ast.dump(ast.parse(command, mode="eval").body)
+        calls = ci_job_calls(job)
+        self.assertIn(want, [ast.dump(c.args[0]) for c in calls], f"job_{job} in tools/ci.py")
+        for c in calls:
+            if ast.dump(c.args[0]) == want:
+                self.assertFalse([k for k in c.keywords if k.arg == "check"], ast.unparse(c))
 
     def test_workflow_checks_in_ci(self):
         # The rules in this file and actionlint must run on every pull request
         # that touches a workflow, inside a job "CI result" needs. The
         # commands are in tools/ci.sh, which ci.yml runs.
-        self.ci_script_runs("workflows", "python3 -m unittest discover -s .github/scripts/tests")
-        self.ci_script_runs("workflows", "actionlint -shellcheck= -pyflakes=")
-        self.ci_script_runs("release-build", ".github/scripts/release-yml.sh check")
+        self.ci_script_runs("workflows",
+                            '["python3", "-m", "unittest", "discover", "-s", ".github/scripts/tests"]')
+        self.ci_script_runs("workflows", '["actionlint", "-shellcheck=", "-pyflakes="]')
+        self.ci_script_runs("release-build", '[".github/scripts/release-yml.sh", "check"]')
         # dist's side of our installer, which build-global-artifacts runs.
-        self.ci_script_runs("release-build", "dist build --artifacts=global || { clean_up; exit 1; }")
+        self.ci_script_runs("release-build", '["dist", "build", "--artifacts=global"]')
 
     def test_zizmor_in_ci(self):
         # zizmor, a linter for the security of GitHub workflows, runs next
         # to actionlint, at a pinned version. tools/dev-setup.sh reads the
         # pin from here.
-        self.ci_script_runs("workflows", "zizmor --offline .github/workflows")
+        self.ci_script_runs("workflows", '["zizmor", "--offline", ".github/workflows"]')
         steps = jobs(self.ci)["workflows"]["steps"]
         install = [s for s in steps if step_uses(s, "taiki-e/install-action")]
         self.assertEqual(len(install), 1)
@@ -246,7 +251,7 @@ class CiWorkflowTests(unittest.TestCase):
     def test_shellcheck_in_ci_on_every_change(self):
         # site/install.sh is a shell script, and a site-only pull request
         # skips the jobs that wait for `changes`; this one must not.
-        self.ci_script_runs("shell-scripts", 'shellcheck "${files[@]}"')
+        self.ci_script_runs("shell-scripts", '["shellcheck", *files]')
         job = jobs(self.ci)["shellcheck"]
         self.assertNotIn("needs", job)
         self.assertNotIn("if", job)
@@ -280,11 +285,11 @@ class CiWorkflowTests(unittest.TestCase):
     def test_deny_job_present(self):
         self.ci_script_runs(
             "deny",
-            "cargo deny --locked check -D advisory-not-detected -D unmatched-skip -D unnecessary-skip")
+            '["cargo", "deny", "--locked", "check", "-D", "advisory-not-detected", '
+            '"-D", "unmatched-skip", "-D", "unnecessary-skip"]')
 
     def test_stale_advisory_exception_fails(self):
-        with open(os.path.join(ROOT, "tools", "ci.sh")) as f:
-            self.assertIn("-D advisory-not-detected", f.read())
+        self.assertIn("-D advisory-not-detected", ci_job_words("deny"))
 
     def test_duplicate_crate_versions_fail(self):
         # A second version of a crate fails unless deny.toml lists it under
@@ -295,15 +300,14 @@ class CiWorkflowTests(unittest.TestCase):
         for entry in bans.get("skip", []):
             self.assertTrue(entry.get("reason", "").strip(),
                             f"skip entry {entry.get('crate')} has no reason")
-        with open(os.path.join(ROOT, "tools", "ci.sh")) as f:
-            script = f.read()
-        self.assertIn("-D unmatched-skip", script)
-        self.assertIn("-D unnecessary-skip", script)
+        words = ci_job_words("deny")
+        self.assertIn("-D unmatched-skip", words)
+        self.assertIn("-D unnecessary-skip", words)
 
     def test_deny_license_check_blocks_only_a_release(self):
         self.ci_script_runs(
             "deny-license-check",
-            "cargo deny --locked --config deny-license-check.toml check licenses")
+            '["cargo", "deny", "--locked", "--config", "deny-license-check.toml", "check", "licenses"]')
         job = jobs(self.ci)["deny-license-check"]
         # A failed job with continue-on-error counts as passed for "CI
         # result"; a release run (inputs.plan is set) turns that off.
@@ -399,7 +403,7 @@ class CiWorkflowTests(unittest.TestCase):
     def test_fuzz_build_job(self):
         # Every fuzz target must build and pass its seeds on a pull request
         # that touches code. The nightly comes from fuzz/rust-toolchain.toml.
-        self.ci_script_runs("fuzz-build", 'cargo "+$nightly" fuzz build --target "$triple"')
+        self.ci_script_runs("fuzz-build", '["cargo", f"+{nightly}", "fuzz", "build", "--target", triple]')
         job = jobs(self.ci)["fuzz-build"]
         self.assertEqual(job["needs"], "changes")
         self.assertEqual(job["if"], "needs.changes.outputs.code == 'true'")
@@ -504,6 +508,28 @@ class CiWorkflowTests(unittest.TestCase):
 def dist_config():
     with open(os.path.join(ROOT, "dist-workspace.toml"), "rb") as f:
         return tomllib.load(f)
+
+
+def ci_job_calls(job):
+    """The calls of run() and run_quiet() with a list of words in job_JOB
+    of tools/ci.py, the program tools/ci.sh runs."""
+    with open(os.path.join(ROOT, "tools", "ci.py")) as f:
+        program = ast.parse(f.read())
+    fn = "job_" + job.replace("-", "_")
+    for node in program.body:
+        if isinstance(node, ast.FunctionDef) and node.name == fn:
+            return [c for c in ast.walk(node) if isinstance(c, ast.Call)
+                    and getattr(c.func, "id", None) in ("run", "run_quiet")
+                    and c.args and isinstance(c.args[0], ast.List)]
+    raise AssertionError(f"no {fn} in tools/ci.py")
+
+
+def ci_job_words(job):
+    """The commands of job_JOB in tools/ci.py, each as one line of its
+    literal words, for a check that two words follow each other."""
+    return "\n".join(" ".join(e.value for e in c.args[0].elts
+                              if isinstance(e, ast.Constant) and isinstance(e.value, str))
+                     for c in ci_job_calls(job))
 
 
 def step_uses(step, action):

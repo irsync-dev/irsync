@@ -99,7 +99,8 @@ A test and the release gate both refuse a version without its section
 nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
 cargo-fuzz, zizmor, dist, mdbook), actionlint and shellcheck, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
-reports. It does not run on Windows; see "Windows" in
+reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
+which does the rest. It does not run on Windows; see "Windows" in
 `book/src/contributing/setup.md`.
 
 ## Scripts
@@ -108,9 +109,11 @@ New scripts are Python, run by uv: `foo.py` (shebang
 `#!/usr/bin/env -S uv run --script` and an inline script block pinning the
 same Python as the others), plus the stand-ins `foo.sh` and `foo.cmd` that
 run it. `tools/tests/test_uv_programs.py` holds them to that; "The
-scripts" in `book/src/contributing/setup.md` describes it. Moving the
-existing shell scripts is #389. The installers (`site/install.sh`,
-`packaging/installer/`) stay plain `/bin/sh`.
+scripts" in `book/src/contributing/setup.md` describes it. Shell stays
+only where uv may be missing: the installers (`site/install.sh`,
+`packaging/installer/`, plain `/bin/sh`), `.github/scripts/freebsd-vm.sh`
+and the first stage of `tools/dev-setup.sh` (both install uv), and the
+fake programs the tests use.
 
 ## Tests
 
@@ -229,7 +232,7 @@ cargo test -p netstress -- --include-ignored
 
 - **CI runs on GitHub** (`.github/workflows/ci.yml`, Linux, macOS and
   Windows) for every push to `main` and every pull request. Its jobs run
-  `tools/ci.sh`, so change a check there, not in the workflow. Run it locally
+  `tools/ci.sh` (its jobs are in `tools/ci.py`), so change a check there, not in the workflow. Run it locally
   first anyway: a macOS-only failure is cheaper to find here. The `windows`
   job (`windows-latest` and `windows-11-arm`) blocks a merge like the others:
   `CI result` needs it. A release run leaves it out.
