@@ -18,7 +18,7 @@ import subprocess
 
 import releaselib as rl
 
-# The inputs of tools/build-man.sh. Keep this list and the one there together.
+# The inputs of tools/build-man.py (PAGES there). Keep the two lists together.
 MAN_INPUTS = ["book/src/reference/command-line.md", "book/src/reference/management.md",
               "book/src/reference/remote-addresses.md",
               "book/src/reference/files-and-state.md", "book/src/reference/limitations.md",

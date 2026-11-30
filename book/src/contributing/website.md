@@ -199,7 +199,7 @@ one that is missing, that climbs above the top of the repository, or that
 has a `.` or `..` in it. Links between pages, code spans and fenced blocks
 are left alone. On GitHub the same links work as they are.
 
-The chapters the man pages are built from (see [`build-man.sh`](../../../tools/build-man.sh))
+The chapters the man pages are built from (see [`build-man.py`](../../../tools/build-man.py))
 name files without links: a man page cannot follow them.
 
 Once mdbook has built all of them, [`switcher.py`](../../../site/tools/switcher.py) adds the

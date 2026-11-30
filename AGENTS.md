@@ -116,7 +116,7 @@ existing shell scripts is #389. The installers (`site/install.sh`,
 
 A change that touches only Markdown files, `book/` or `site/` needs no
 tests, clippy or fmt; CI skips them too. The exception is what the man
-pages are built from: the book chapters named in `tools/build-man.sh` and
+pages are built from: the book chapters named in `tools/build-man.py` and
 `packaging/man/`. Run `python3 -m unittest discover -s tools/tests` for those;
 they need pandoc and mandoc. `tools/build-man.sh OUTDIR` builds the three
 pages into `OUTDIR` to look at. The site workflow

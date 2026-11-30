@@ -20,6 +20,20 @@ WINDOWS_FAKES = {"touch": ""}
 DAEMON_ID = "d" * 64
 DAEMON_ADDR = "127.0.0.1:9"
 CLIENT_ID = "c" * 64
+# A uv that says it is CI's version and runs everything else with the real
+# one: tools/sync-fuzz-lock.sh and tools/typecheck-target.sh are Python
+# programs that run under uv (#389). The real uv finds its cache and the
+# Python it fetched through UV_ENV, as HOME is the test's own.
+REAL_UV = shutil.which("uv")
+UV_ENV = {}
+if REAL_UV:
+    for var, cmd in (("UV_CACHE_DIR", ["cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["python", "dir"])):
+        UV_ENV[var] = os.environ.get(var) or subprocess.run(
+            [REAL_UV, *cmd], capture_output=True, text=True, check=True).stdout.strip()
+FAKE_UV = f"""case "$1" in
+  --version) echo "uv 0.13.8" ;;
+  *) exec "{REAL_UV}" "$@" ;;
+esac"""
 # The pinned nightly, whatever its date, on a Linux machine.
 RUSTUP = """case "$*" in
   *-vV) printf 'rustc 1.0.0-nightly\\nhost: x86_64-unknown-linux-gnu\\n' ;;
@@ -27,6 +41,7 @@ RUSTUP = """case "$*" in
 esac"""
 
 
+@unittest.skipUnless(REAL_UV or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class CiScriptTests(unittest.TestCase):
     def test_help_lists_freebsd_build(self):
         r = subprocess.run([CI, "--help"], capture_output=True, text=True)
@@ -51,12 +66,16 @@ class CiScriptTests(unittest.TestCase):
                 continue
             os.symlink(shutil.which(u), os.path.join(tmp, u))
         more = [("uname", uname)] if uname is not None else []
-        for name, body in (("cargo", cargo), ("rustup", rustup), *more, *(fakes or {}).items()):
+        # A fake of None leaves that program out.
+        fakes = {"uv": FAKE_UV, **(fakes or {})}
+        for name, body in (("cargo", cargo), ("rustup", rustup), *more, *fakes.items()):
+            if body is None:
+                continue
             with open(os.path.join(tmp, name), "w") as f:
                 f.write(f"#!/bin/sh\n{body}\n")
             os.chmod(os.path.join(tmp, name), 0o755)
         return subprocess.run([CI, *args], capture_output=True, text=True,
-                              env={"PATH": tmp, "HOME": tmp, **(env or {})})
+                              env={"PATH": tmp, "HOME": tmp, **UV_ENV, **(env or {})})
 
     def test_help_lists_fuzz_jobs(self):
         r = subprocess.run([CI, "--help"], capture_output=True, text=True)
@@ -159,8 +178,7 @@ class CiScriptTests(unittest.TestCase):
         logging = {n: f"printf '%s\\n' \"{n} $*\" >> {log}; exit 0" for n in (*(fakes or ()), "cmd")}
         # Not logged: uv only has to be there, and git lists the .cmd
         # stand-ins that the Windows check runs (cmd, logged).
-        quiet = {"uv": 'echo "uv 0.13.8"',
-                 "git": 'case "$*" in "ls-files"*) echo tools/bench-link.cmd ;; esac'}
+        quiet = {"git": 'case "$*" in "ls-files"*) echo tools/bench-link.cmd ;; esac'}
         stop = f'case "$*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
         prints = ('case "$*" in '
                   f'*" daemon "*) printf "endpoint id: {DAEMON_ID}\\nlistening on: {DAEMON_ADDR}\\n" ;; '
@@ -243,7 +261,7 @@ class CiScriptTests(unittest.TestCase):
 
     def test_check_needs_uv(self):
         # uv runs the Python programs: check stops before anything else without it.
-        r = self.run_with(["check"], 'echo "cargo $*"; exit 0', uname=WINDOWS)
+        r = self.run_with(["check"], 'echo "cargo $*"; exit 0', uname=WINDOWS, fakes={"uv": None})
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("ci.sh: uv not found; tools/dev-setup.sh installs it or says how", r.stderr)
         self.assertNotIn("cargo fmt", r.stdout)
