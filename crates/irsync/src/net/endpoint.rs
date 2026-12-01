@@ -129,7 +129,7 @@ pub const PQ_REQUIRED_CLOSE: (u32, &[u8]) = (
 /// earlier attempt of the same run got through (then it is redialled).
 pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
     2,
-    b"this daemon allows syncs only over a direct path, and none was found; use a relay of your own (--relay URL)",
+    b"this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own",
 );
 
 /// Ask the peer to ACK every packet, within 1 ms. A data stream holds one

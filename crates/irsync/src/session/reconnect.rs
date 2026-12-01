@@ -353,7 +353,8 @@ pub fn explain(
 pub fn no_direct_path_message(host: &str, waited: Duration) -> String {
     format!(
         "no direct path to {host} after {}; n0's relays are used only to connect.\n  \
-         Allow transfers over them with --relay transfer, or use your own relay (--relay URL).",
+         Allow transfers over them with --relay transfer (the daemon must allow them too), \
+         or run a relay of your own and set it on both sides (--relay URL).",
         crate::config::duration::format(waited)
     )
 }

@@ -33,7 +33,7 @@ seconds, it stops and says so:
 
 ```text
 no direct path to myserver after 15s; n0's relays are used only to connect.
-  Allow transfers over them with --relay transfer, or use your own relay (--relay URL).
+  Allow transfers over them with --relay transfer (the daemon must allow them too), or run a relay of your own and set it on both sides (--relay URL).
 ```
 
 Listing a server's exports and `irsync pair`'s check are not syncs. They may
@@ -44,7 +44,7 @@ waits up to its own `direct_timeout` for a path it allows. If none comes, it
 closes the connection, and the client prints:
 
 ```text
-the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; use a relay of your own (--relay URL).
+the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
 ```
 
 The stricter side wins. If the path moves onto one of n0's relays during a

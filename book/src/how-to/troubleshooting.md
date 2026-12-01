@@ -217,13 +217,13 @@ A sync stops with:
 
 ```text
 no direct path to myserver after 15s; n0's relays are used only to connect.
-  Allow transfers over them with --relay transfer, or use your own relay (--relay URL).
+  Allow transfers over them with --relay transfer (the daemon must allow them too), or run a relay of your own and set it on both sides (--relay URL).
 ```
 
 Or with:
 
 ```text
-the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; use a relay of your own (--relay URL).
+the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
 ```
 
 **Cause.** The two machines could not reach each other directly within

@@ -124,11 +124,11 @@ relay is self-hosted: that relay is fine.
 
    ```
    irsync: no direct path to myserver after 15s; n0's relays are used only to connect.
-     Allow transfers over them with --relay transfer, or use your own relay (--relay URL).
+     Allow transfers over them with --relay transfer (the daemon must allow them too), or run a relay of your own and set it on both sides (--relay URL).
    ```
 
-   This is a final error, not a reason to redial, when no session has made
-   progress in this run. *(My call: redialling would only wait another
+   This is a final error, not a reason to redial, unless the daemon has
+   acknowledged a session in this run. *(My call: redialling would only wait another
    15 s for the same NAT.)*
 5. **The direct path drops mid-sync.** When the selected path moves to
    n0's relay, close the connection at once, as if the network had dropped.
@@ -146,21 +146,23 @@ change, following the pattern `pq_key_exchange = "require"` already uses
 (`PQ_REQUIRED_CLOSE` in `net/endpoint.rs`, used in `daemon.rs`):
 
 - A daemon with `connect` (or a URL) reads the `Hello`. For a push or
-  a pull, it then waits until the selected path is direct or through a
+  a pull, once the client's access to the path is checked, it then waits until the selected path is direct or through a
   relay other than n0's, up to its own `direct_timeout`, before it answers.
   Other requests (listings, `Probe`, admin, the `pair` check) are
   answered at once. The wait does not count toward `HELLO_TIMEOUT`. If none
   comes, it closes the connection with a new close code and reason,
   `DIRECT_REQUIRED_CLOSE`.
 - A client that sees that close code fails with: `irsync: myserver allows
-  syncs only over a direct path, and none was found`, plus the hint to use
-  a relay of their own. It does not redial for this unless a session had
-  already made progress (then step 5 applies).
+  syncs only over a direct path, and none was found`, plus the hint that
+  its owner can set `relay` to `transfer` or to a relay of their own. It
+  does not redial for this unless the daemon acknowledged a session earlier
+  in this run (then step 5 applies).
 - Mid-sync, the daemon closes the connection as the client does in step 5.
 - An older client, which knows nothing of this, sees an ordinary closed
   connection; that is acceptable during the beta.
-- A daemon with `transfer` or a URL does not wait, so a `connect` client
-  is held back by its own side alone.
+- Only a daemon with `transfer` does not wait, so a `connect` client is
+  held back by its own side alone. A daemon with a URL waits like one with
+  `connect`, but holds back only n0's relays.
 
 The `pair` check and listings are let through on the daemon as on the
 client.
