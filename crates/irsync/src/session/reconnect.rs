@@ -201,6 +201,19 @@ fn classify(err: &anyhow::Error, conn: Option<&Connection>) -> Next {
     }
 }
 
+/// What a daemon's final close means for this run: a refusal for want of a
+/// direct path, after an attempt of the run got past a relay guard, is a
+/// path that moved onto n0's relay, so the run redials; anything else
+/// stays final.
+fn after_daemon_close(code: u32, reason: String, passed_guard: bool) -> Next {
+    let (direct_code, direct_reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+    if passed_guard && code == direct_code && reason.as_bytes() == direct_reason {
+        Next::Retry
+    } else {
+        Next::ClosedByDaemon { code, reason }
+    }
+}
+
 /// What to do about a key the daemon will not let use `remote` (`HOST:PATH`
 /// as typed). The daemon cannot say which export is missing a grant, or
 /// whether the path is exported at all, so the hint names both remedies.
@@ -397,7 +410,7 @@ pub fn check_pq_key_exchange(
 /// within `opts.max`. A connection lost before the reply counts as a failed
 /// try too; a daemon that never answered gives [`NeverReached`]. A refusal
 /// or a final close is explained as for a session and not retried.
-pub(crate) async fn ask_with_retries<T, F, Fut>(
+pub async fn ask_with_retries<T, F, Fut>(
     endpoint: &Endpoint,
     target: EndpointAddr,
     remote: &str,
@@ -540,7 +553,7 @@ async fn guard_path(
 /// of `guard`'s relays. Then it closes the connection, to be redialled,
 /// and lets the session wind down through its own error path (the index
 /// is flushed, its tasks stopped) rather than dropping it mid-flight.
-async fn close_on_public<T>(
+pub(crate) async fn close_on_public<T>(
     conn: &Connection,
     guard: &RelayGuard,
     run: impl std::future::Future<Output = anyhow::Result<T>>,
@@ -691,7 +704,8 @@ async fn attempts(
     let mut reached = false;
     // The key exchange group of the latest connection, for the outcome.
     let mut key_exchange = None;
-    // Set once a connection in this run has passed the relay guard: a later
+    // Set once a connection in this run has passed a relay guard, this
+    // client's or the daemon's (the daemon acknowledged a session): a later
     // one that finds no direct path is then a lost connection, not final.
     let mut passed_guard = false;
     let host = remote.split_once(':').map_or(remote, |(h, _)| h);
@@ -763,8 +777,15 @@ async fn attempts(
         };
         if tried.acked.is_some() {
             session = tried.acked;
+            passed_guard = true;
         }
         let progress = tried.progress.load(Ordering::Relaxed);
+        let next = match next {
+            Some(Next::ClosedByDaemon { code, reason }) => {
+                Some(after_daemon_close(code, reason, passed_guard))
+            }
+            other => other,
+        };
         match next {
             Some(Next::Fresh) if session.is_some() => {
                 // Gone on the daemon (finished or expired): start over at once.
@@ -1023,6 +1044,25 @@ mod tests {
         assert!(matches!(
             classify(&anyhow::anyhow!("local trouble"), None),
             Next::Fatal
+        ));
+    }
+
+    #[test]
+    fn refusal_after_progress_is_retried() {
+        let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+        let reason = String::from_utf8(reason.to_vec()).unwrap();
+        assert!(matches!(
+            after_daemon_close(code, reason.clone(), true),
+            Next::Retry
+        ));
+        assert!(matches!(
+            after_daemon_close(code, reason, false),
+            Next::ClosedByDaemon { code: 2, .. }
+        ));
+        // Any other final close stays final.
+        assert!(matches!(
+            after_daemon_close(2, "rejected".into(), true),
+            Next::ClosedByDaemon { .. }
         ));
     }
 

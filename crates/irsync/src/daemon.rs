@@ -35,11 +35,15 @@ use crate::identity::PassphraseSource;
 use crate::index::{Index, IndexHandle};
 use crate::net::addr::HostPort;
 use crate::net::frame::{read_msg_tapped, write_msg_tapped};
+#[cfg(feature = "test-hooks")]
+use crate::net::relay_guard::PublicRelays;
+use crate::net::relay_guard::{guard_for, selected_classes, wait_allowed, RelayGuard};
 use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use crate::net::{build_endpoint, daemon_endpoint_opts, finish_answer};
 use crate::options::Direction;
 use crate::resolve::{containing, resolve, resolve_path, ResolveError, Resolved};
 use crate::session::engine::{serve_daemon, Place, HELLO_TIMEOUT};
+use crate::session::reconnect::close_on_public;
 use crate::session::single::{is_one_component, place_single, probe_kind};
 #[cfg(feature = "test-hooks")]
 use crate::session::FaultInjector;
@@ -79,6 +83,12 @@ struct Shared {
     /// `pq_key_exchange = "require"`; read at every connection, so a
     /// reload applies.
     require_pq: std::sync::atomic::AtomicBool,
+    /// What holds syncs off n0's relays (`None`: syncs may use any relay);
+    /// read at every sync, so a reload applies.
+    relay_guard: Arc<Mutex<Option<RelayGuard>>>,
+    /// Relays to take for n0's, in place of n0's own.
+    #[cfg(feature = "test-hooks")]
+    public_relays: Mutex<Option<PublicRelays>>,
     #[cfg(feature = "test-hooks")]
     hellos: Arc<std::sync::atomic::AtomicU64>,
     /// Finished sessions, and files their hashers read.
@@ -100,6 +110,30 @@ impl Shared {
         Duration::from_secs(self.dormant_secs.load(Ordering::Relaxed))
     }
 
+    fn relay_guard(&self) -> Option<RelayGuard> {
+        self.relay_guard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Sets the guard for `d`'s `relay` and `direct_timeout`.
+    fn set_relay_guard(&self, d: &DaemonSettings) {
+        let guard = guard_for(&d.relay, d.direct_timeout);
+        #[cfg(feature = "test-hooks")]
+        let guard = guard.map(|mut g| {
+            let public = self.public_relays.lock();
+            if let Some(p) = &*public.unwrap_or_else(PoisonError::into_inner) {
+                g.public = p.clone();
+            }
+            g
+        });
+        *self
+            .relay_guard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = guard;
+    }
+
     /// The `[daemon]` settings that apply without a new endpoint.
     fn apply(&self, d: &DaemonSettings) {
         self.hosting
@@ -117,6 +151,7 @@ impl Shared {
             d.pq_key_exchange == PqKeyExchange::Require,
             Ordering::Relaxed,
         );
+        self.set_relay_guard(d);
     }
 }
 
@@ -239,6 +274,12 @@ impl Daemon {
                 ..DaemonSessions::default()
             }),
             require_pq: (settings.daemon.pq_key_exchange == PqKeyExchange::Require).into(),
+            relay_guard: Arc::new(Mutex::new(guard_for(
+                &settings.daemon.relay,
+                settings.daemon.direct_timeout,
+            ))),
+            #[cfg(feature = "test-hooks")]
+            public_relays: Mutex::new(None),
             #[cfg(feature = "test-hooks")]
             hellos: Default::default(),
             #[cfg(feature = "test-hooks")]
@@ -278,6 +319,32 @@ impl Daemon {
     #[cfg(feature = "test-hooks")]
     pub fn hello_counter(&self) -> Arc<std::sync::atomic::AtomicU64> {
         self.shared.hellos.clone()
+    }
+
+    /// Makes the daemon take `public` for n0's relays: a test's own relay
+    /// then counts as n0's.
+    #[cfg(feature = "test-hooks")]
+    pub fn set_public_relays(&self, public: PublicRelays) {
+        *self
+            .shared
+            .public_relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(public.clone());
+        if let Some(g) = self
+            .shared
+            .relay_guard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            g.public = public;
+        }
+    }
+
+    /// The guard that holds syncs off n0's relays, as a reload leaves it.
+    #[cfg(feature = "test-hooks")]
+    pub fn relay_guard(&self) -> Arc<Mutex<Option<RelayGuard>>> {
+        self.shared.relay_guard.clone()
     }
 
     /// Counters of finished sessions and of files their hashers read. The
@@ -675,6 +742,20 @@ async fn handle(
         }
         Some(hello::Request::Push(_) | hello::Request::Pull(_)) => {}
     }
+    // Only a sync waits for a path off n0's relays; the requests above are
+    // answered over any path. Outside `HELLO_TIMEOUT`: the Hello is in.
+    let relay_guard = shared.relay_guard();
+    if let Some(g) = &relay_guard {
+        if wait_allowed(selected_classes(&conn, &g.public), g.direct_timeout)
+            .await
+            .is_err()
+        {
+            tracing::info!(peer = %id.fmt_short(), "rejecting a relayed sync: no direct path");
+            let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+            conn.close(code.into(), reason);
+            return Ok(());
+        }
+    }
     let hello = SyncHello::from_hello(hello).expect("a push or a pull");
     // Only session hellos: a listing or a probe never bumps `sessions`, so
     // counting it would leave the tests' `settle` waiting forever.
@@ -734,10 +815,15 @@ async fn handle(
                 single,
             };
             let hello = hello.clone();
-            let res = serve_daemon(
+            let watched = conn.clone();
+            // Boxed: the session's future is large.
+            let run = Box::pin(serve_daemon(
                 conn, send, recv, tap, place, hello, index, hosting, &local_id,
-            )
-            .await;
+            ));
+            let res = match &relay_guard {
+                Some(g) => close_on_public(&watched, g, run).await,
+                None => run.await,
+            };
             #[cfg(feature = "test-hooks")]
             {
                 use std::sync::atomic::Ordering::SeqCst;

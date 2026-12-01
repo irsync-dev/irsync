@@ -123,6 +123,15 @@ pub const PQ_REQUIRED_CLOSE: (u32, &[u8]) = (
     b"this daemon requires post-quantum key exchange; upgrade irsync on the client",
 );
 
+/// The close code and reason of a daemon whose relay setting holds syncs
+/// off n0's relays, when no other path came within its `direct_timeout`.
+/// The code is a rejected connection's, final for a client, unless an
+/// earlier attempt of the same run got through (then it is redialled).
+pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
+    2,
+    b"this daemon allows syncs only over a direct path, and none was found; use a relay of your own (--relay URL)",
+);
+
 /// Ask the peer to ACK every packet, within 1 ms. A data stream holds one
 /// of the sender's send permits until `stopped()` resolves, which is when
 /// the peer has ACKed every byte (see `send.rs`, where the permit is held

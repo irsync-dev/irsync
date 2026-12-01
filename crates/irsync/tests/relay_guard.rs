@@ -15,7 +15,10 @@ use irsync::authz::{Access, MemoryAuthorizer, Permissions};
 use irsync::config::exports::Export;
 use irsync::config::settings::{DaemonSettings, Relay};
 use irsync::net::relay_guard::{PublicRelays, RelayGuard};
-use irsync::session::reconnect::{no_direct_path_message, run_with_reconnect, ReconnectOpts};
+use irsync::session::reconnect::{
+    ask_with_retries, no_direct_path_message, run_with_reconnect, ConnState, ReconnectOpts,
+};
+use irsync_proto::v1::{hello, ListExports};
 
 /// An endpoint whose only path is the test relay.
 async fn relay_only(map: &RelayMap, alpns: Vec<Vec<u8>>) -> Endpoint {
@@ -46,6 +49,19 @@ struct RelayRig {
 
 impl RelayRig {
     async fn new() -> RelayRig {
+        RelayRig::with(
+            |url| DaemonSettings {
+                relay: Relay::Url(url.as_str().parse().unwrap()),
+                ..DaemonSettings::default()
+            },
+            false,
+        )
+        .await
+    }
+
+    /// As [`RelayRig::new`], with the daemon's settings `daemon(relay url)`;
+    /// with `relay_is_n0`, the daemon takes the test relay for one of n0's.
+    async fn with(daemon: impl FnOnce(&RelayUrl) -> DaemonSettings, relay_is_n0: bool) -> RelayRig {
         let (map, url, server) = iroh::test_utils::run_relay_server()
             .await
             .expect("test relay");
@@ -68,15 +84,18 @@ impl RelayRig {
         let authz = MemoryAuthorizer::single(client.id(), grants)
             .with_exports([("m".to_string(), m)].into_iter().collect());
         let addr = daemon_ep.addr();
-        let daemon = common::spawn_daemon_on(
+        let public = PublicRelays::with([url.clone()]);
+        let daemon = common::spawn_daemon_on_with(
             daemon_ep,
             addr,
             Arc::new(authz),
             tempfile::tempdir().unwrap(),
             None,
-            DaemonSettings {
-                relay: Relay::Url(url.as_str().parse().unwrap()),
-                ..DaemonSettings::default()
+            daemon(&url),
+            |d| {
+                if relay_is_n0 {
+                    d.set_public_relays(public);
+                }
             },
         );
         RelayRig {
@@ -103,6 +122,15 @@ impl RelayRig {
         &self,
         relay_guard: Option<RelayGuard>,
     ) -> anyhow::Result<irsync::session::Outcome> {
+        self.push_counting(relay_guard).await.0
+    }
+
+    /// As [`RelayRig::push`], with the number of times the client redialled.
+    async fn push_counting(
+        &self,
+        relay_guard: Option<RelayGuard>,
+    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
+        let mut redials = 0;
         let hello = Harness::hello(Flow::Push);
         let ropts = ReconnectOpts {
             backoff_min: Duration::from_millis(50),
@@ -110,7 +138,7 @@ impl RelayRig {
             relay_guard,
             ..ReconnectOpts::default()
         };
-        run_with_reconnect(
+        let res = run_with_reconnect(
             &self.client,
             self.daemon.addr.clone(),
             "daemon:m/",
@@ -122,9 +150,14 @@ impl RelayRig {
             Harness::side_for(self.local.path(), self.client_state.path()),
             &archive_opts(),
             ropts,
-            |_| {},
+            |s| {
+                if matches!(s, ConnState::Reconnecting { .. }) {
+                    redials += 1;
+                }
+            },
         )
-        .await
+        .await;
+        (res, redials)
     }
 
     fn seed(&self) {
@@ -195,4 +228,70 @@ async fn guarded_client_on_loopback_runs_as_today() {
     let (out, _) = within(h.run_reconnect(&opts, Flow::Push, ropts, h.local_side())).await;
     out.expect("push over loopback");
     assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
+}
+
+/// A daemon whose relay is guarded, and that takes the test relay for
+/// n0's, with `direct_timeout` 2 s.
+async fn connect_daemon() -> RelayRig {
+    RelayRig::with(
+        |url| DaemonSettings {
+            relay: Relay::Url(url.as_str().parse().unwrap()),
+            direct_timeout: Duration::from_secs(2),
+            ..DaemonSettings::default()
+        },
+        true,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn connect_daemon_refuses_a_relayed_push() {
+    let rig = connect_daemon().await;
+    rig.seed();
+    let (res, redials) = tokio::time::timeout(Duration::from_secs(10), rig.push_counting(None))
+        .await
+        .expect("gave up within 10 s");
+    let err = res.expect_err("no direct path: the daemon must refuse the push");
+    assert!(
+        format!("{err:#}").contains("allows syncs only over a direct path"),
+        "{err:#}"
+    );
+    assert_eq!(redials, 0, "the refusal is final");
+    assert!(rig.daemon.session_ids().is_empty(), "a session was hosted");
+}
+
+#[tokio::test]
+async fn connect_daemon_answers_a_listing_over_the_relay() {
+    let rig = connect_daemon().await;
+    let hello = irsync::session::hello(hello::Request::ListExports(ListExports {}));
+    let list = within(ask_with_retries(
+        &rig.client,
+        rig.daemon.addr.clone(),
+        "daemon:",
+        ReconnectOpts::default(),
+        |conn| {
+            let hello = hello.clone();
+            async move { irsync::session::engine::list_exports(&conn, hello).await }
+        },
+    ))
+    .await
+    .expect("a listing over the relay");
+    let names: Vec<_> = list.into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["m"]);
+}
+
+#[tokio::test]
+async fn transfer_daemon_lets_a_relayed_push_through() {
+    let rig = RelayRig::with(
+        |_| DaemonSettings {
+            relay: Relay::Transfer,
+            ..DaemonSettings::default()
+        },
+        true,
+    )
+    .await;
+    rig.seed();
+    within(rig.push(None)).await.expect("push over the relay");
+    rig.daemon.settle().await;
+    rig.assert_pushed();
 }
