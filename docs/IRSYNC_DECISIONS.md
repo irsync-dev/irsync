@@ -102,6 +102,11 @@ cross-referenced from commit messages and review notes.
 
 - **R2 — Sessions are stored as an opaque `SessionRow`** (id, key, plan blob,
   progress blob, timestamps) so the index does not depend on engine types.
+  The plan's entries are opaque blobs too, one row each in `session_entries`
+  by their position in the plan, so a save writes only the entries added or
+  replaced since the last one (#445): the plan grows while the transfer
+  runs, and rewriting it whole every 2 s cost O(N) per save. A session whose
+  row went between saves (evicted, or cleaned up) is saved whole again.
 - **R6 — A new session with the same key evicts the dormant one** (newest
   wins, needed by `--no-resume`); the evicted id is returned for logging so
   eviction is never silent.
@@ -1072,8 +1077,9 @@ left:
 - The `HASH_MISMATCH` retry path is only lightly exercised;
   `parallel_bound_respected` depends on the receiver holding streams open.
 - `Outcome` counts only the final connection; cumulative figures live in
-  `SessionProgress`. Stored session errors are re-encoded every 2 s
-  (persister rewrites the whole plan blob, O(N)).
+  `SessionProgress`. Stored session errors are re-encoded every 2 s: each
+  save rewrites the plan's fields other than its entries, `errors` and
+  `dirs` included, and the whole progress.
 
 **GC**
 - `older_than` is one age for parts and sessions on each side (on purpose:

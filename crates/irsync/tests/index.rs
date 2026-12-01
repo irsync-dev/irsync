@@ -1,5 +1,5 @@
 use irsync::fs::paths::RelPath;
-use irsync::index::{Index, IndexError, Partial, SessionRow};
+use irsync::index::{Index, IndexError, Partial, SessionRow, Updated};
 use irsync_proto::chunk::{digest_bytes, CHUNK_PARAMS};
 use irsync_proto::v1::{FileEntry, Hash, Range, RangeSet};
 use std::time::Duration;
@@ -197,6 +197,7 @@ fn session_lookup_by_key_and_id() {
         created_at: 10,
         updated_at: 20,
         owner: vec![],
+        entries: vec![],
     };
     assert_eq!(ix.save_session(&s).unwrap(), None);
     s.progress = vec![3];
@@ -312,6 +313,7 @@ fn save_session_waits_out_another_writer() {
         created_at: 10,
         updated_at: 20,
         owner: vec![],
+        entries: vec![],
     };
     assert_eq!(ix.save_session(&s).unwrap(), None);
     other.join().unwrap();
@@ -735,6 +737,7 @@ fn a_new_index_takes_the_partials_and_sessions_of_the_version_1_file() {
         created_at: 10,
         updated_at: 20,
         owner: vec![],
+        entries: vec![],
     };
     // An index with an entry, a partial and a session, then renamed to the
     // version 1 name: the copy reads only `partials` and `sessions`, whose
@@ -891,6 +894,7 @@ fn trimming_keeps_the_newest_sessions_of_one_key() {
         created_at: at,
         updated_at: at,
         owner: who.to_vec(),
+        entries: vec![],
     };
     for (id, at) in [(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)] {
         ix.save_session(&row(id, b"alice", at)).unwrap();
@@ -948,6 +952,7 @@ fn an_index_without_the_owner_column_is_upgraded() {
         created_at: 10,
         updated_at: 20,
         owner: vec![],
+        entries: vec![],
     };
     Index::open(d.path(), d.path())
         .unwrap()
@@ -969,4 +974,128 @@ fn an_index_without_the_owner_column_is_upgraded() {
     };
     ix.save_session(&new).unwrap();
     assert_eq!(ix.load_session_by_id(&[2; 16]).unwrap().unwrap(), new);
+}
+
+fn plan_row(id: u8, entries: &[(u64, &[u8])]) -> SessionRow {
+    SessionRow {
+        id: [id; 16],
+        key: vec![id],
+        plan: vec![1],
+        progress: vec![2],
+        created_at: 10,
+        updated_at: 20,
+        owner: vec![],
+        entries: entries.iter().map(|(p, e)| (*p, e.to_vec())).collect(),
+    }
+}
+
+/// The plan entry rows of every session in the index at `state`.
+fn entry_rows(state: &std::path::Path) -> i64 {
+    let file = index_files(state).pop().expect("the index file");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM session_entries", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// A session reads back with its plan entries, in plan order.
+#[test]
+fn a_session_reads_back_with_its_plan_entries_in_order() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ix = Index::open(d.path(), d.path()).unwrap();
+    let s = plan_row(1, &[(0, b"a"), (1, b"b"), (2, b"c")]);
+    ix.save_session(&s).unwrap();
+    assert_eq!(ix.load_session_by_id(&[1; 16]).unwrap().unwrap(), s);
+    assert_eq!(ix.load_session_by_key(&[1]).unwrap().unwrap(), s);
+    assert_eq!(ix.all_sessions().unwrap(), vec![s]);
+}
+
+/// A full save replaces every entry the session had.
+#[test]
+fn saving_a_session_replaces_all_its_entries() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ix = Index::open(d.path(), d.path()).unwrap();
+    ix.save_session(&plan_row(1, &[(0, b"a"), (1, b"b"), (2, b"c")]))
+        .unwrap();
+    let s = plan_row(1, &[(0, b"z")]);
+    ix.save_session(&s).unwrap();
+    assert_eq!(ix.load_session_by_id(&[1; 16]).unwrap().unwrap(), s);
+}
+
+/// An update writes the row and the entries it is given, and keeps the
+/// session's other entries.
+#[test]
+fn updating_a_session_writes_only_the_entries_it_is_given() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ix = Index::open(d.path(), d.path()).unwrap();
+    ix.save_session(&plan_row(1, &[(0, b"a"), (1, b"b"), (2, b"c")]))
+        .unwrap();
+    let mut u = plan_row(1, &[(1, b"B"), (3, b"d")]);
+    u.progress = vec![9];
+    u.updated_at = 30;
+    assert_eq!(ix.update_session(&u).unwrap(), Updated::Saved(None));
+    let mut want = plan_row(1, &[(0, b"a"), (1, b"B"), (2, b"c"), (3, b"d")]);
+    want.progress = vec![9];
+    want.updated_at = 30;
+    assert_eq!(ix.load_session_by_id(&[1; 16]).unwrap().unwrap(), want);
+}
+
+/// A session with no row (removed or replaced since it was saved) is not
+/// updated: its entries alone would be a plan with holes.
+#[test]
+fn updating_a_session_without_a_row_writes_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ix = Index::open(d.path(), d.path()).unwrap();
+    assert_eq!(
+        ix.update_session(&plan_row(1, &[(5, b"x")])).unwrap(),
+        Updated::Missing
+    );
+    assert!(ix.load_session_by_id(&[1; 16]).unwrap().is_none());
+    drop(ix);
+    assert_eq!(entry_rows(d.path()), 0);
+}
+
+/// Every way a session goes also takes its plan entries.
+#[test]
+fn removing_a_session_removes_its_entries() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ix = Index::open(d.path(), d.path()).unwrap();
+    let full = |id| plan_row(id, &[(0, b"a"), (1, b"b")]);
+    // Finished.
+    ix.save_session(&full(1)).unwrap();
+    assert!(ix.delete_session(&[1; 16]).unwrap());
+    // Replaced by a newer session with the same key.
+    ix.save_session(&full(2)).unwrap();
+    ix.save_session(&SessionRow {
+        id: [3; 16],
+        entries: vec![],
+        ..full(2)
+    })
+    .unwrap();
+    // Too old.
+    ix.save_session(&full(4)).unwrap();
+    ix.delete_sessions_older_than(Duration::from_secs(1))
+        .unwrap();
+    // One too many for its owner.
+    for id in [5, 6] {
+        ix.save_session(&SessionRow {
+            owner: b"alice".to_vec(),
+            updated_at: id.into(),
+            ..full(id)
+        })
+        .unwrap();
+    }
+    ix.trim_sessions_of(b"alice", &Default::default(), 1)
+        .unwrap();
+    assert!(ix.load_session_by_id(&[5; 16]).unwrap().is_none());
+    assert_eq!(
+        ix.load_session_by_id(&[6; 16]).unwrap().unwrap(),
+        SessionRow {
+            owner: b"alice".to_vec(),
+            updated_at: 6,
+            ..full(6)
+        }
+    );
+    drop(ix);
+    assert_eq!(entry_rows(d.path()), 2, "only session 6's entries are left");
 }

@@ -8,9 +8,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use irsync_proto::v1::SessionPlan;
-use prost::Message;
-
 use crate::filter::FilterSet;
 use crate::fs::paths::RelPath;
 use crate::fs::temp_name::is_part_name;
@@ -196,7 +193,9 @@ pub async fn gc_skipping(
         let mut ix = index.lock().map_err(|_| io_err("index lock poisoned"))?;
         let mut referenced: Vec<Vec<u8>> = Vec::new();
         for row in ix.all_sessions().map_err(io_err)? {
-            let plan = SessionPlan::decode(&row.plan[..]).map_err(io_err)?;
+            let plan = crate::session::SessionRecord::from_row(&row)
+                .map_err(io_err)?
+                .plan;
             referenced.extend(plan.entries.into_iter().map(|e| e.path));
         }
         // The `.part` of every referenced path, so a part on disk can be

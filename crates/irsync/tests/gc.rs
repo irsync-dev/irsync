@@ -43,25 +43,25 @@ fn partial(updated_at: i64) -> Partial {
     }
 }
 
+/// A session whose plan holds one entry for `path`, stored as irsync
+/// stores plans: the entry in a row of its own.
 fn session(id: u8, path: &str, age_days: i64) -> SessionRow {
-    let plan = SessionPlan {
-        entries: vec![PlanEntry {
-            file_id: 1,
-            path: path.as_bytes().to_vec(),
-            action: Action::Delta as i32,
-            ..PlanEntry::default()
-        }],
-        ..SessionPlan::default()
+    let entry = PlanEntry {
+        file_id: 1,
+        path: path.as_bytes().to_vec(),
+        action: Action::Delta as i32,
+        ..PlanEntry::default()
     };
     let t = now() - age_days * DAY as i64;
     SessionRow {
         id: [id; 16],
         key: vec![id],
-        plan: plan.encode_to_vec(),
+        plan: SessionPlan::default().encode_to_vec(),
         progress: vec![],
         created_at: t,
         updated_at: t,
         owner: vec![],
+        entries: vec![(0, entry.encode_to_vec())],
     }
 }
 
@@ -470,6 +470,7 @@ async fn gc_handles_shortened_part_names() {
             created_at: t,
             updated_at: t,
             owner: vec![],
+            entries: vec![],
         })
         .unwrap();
     }

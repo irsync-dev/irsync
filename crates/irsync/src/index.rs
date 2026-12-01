@@ -781,6 +781,17 @@ pub struct SessionRow {
     /// empty when not recorded (on the client, or a row written before the
     /// column existed).
     pub owner: Vec<u8>,
+    /// The plan's entries (encoded `PlanEntry`s) by their position in the plan.
+    pub entries: Vec<(u64, Vec<u8>)>,
+}
+
+/// What [`Index::update_session`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Updated {
+    /// Written; the id of a session evicted for holding the same key.
+    Saved(Option<[u8; 16]>),
+    /// The session has no row: nothing was written.
+    Missing,
 }
 
 enum SessionBy {
@@ -900,6 +911,50 @@ fn copy_from_v1(tx: &rusqlite::Transaction<'_>) {
     if let Err(e) = tx.execute_batch(copy) {
         tracing::warn!(error = %e, "copying partial files and sessions from the old index failed");
     }
+}
+
+/// Writes the session's row (not its plan entries), evicting a session of
+/// another id that holds the same key; returns the evicted id.
+fn write_session_row(tx: &rusqlite::Transaction<'_>, s: &SessionRow) -> Result<Option<Vec<u8>>> {
+    let evicted: Option<Vec<u8>> = tx
+        .prepare_cached("SELECT id FROM sessions WHERE key = ?1 AND id != ?2")?
+        .query_row(params![s.key, &s.id[..]], |r| r.get(0))
+        .optional()?;
+    tx.prepare_cached("DELETE FROM sessions WHERE key = ?1 AND id != ?2")?
+        .execute(params![s.key, &s.id[..]])?;
+    tx.prepare_cached(
+        "INSERT INTO sessions (id, key, plan, progress, created_at, updated_at, owner)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)
+         ON CONFLICT(id) DO UPDATE SET key=excluded.key, plan=excluded.plan,
+           progress=excluded.progress, created_at=excluded.created_at,
+           updated_at=excluded.updated_at, owner=excluded.owner",
+    )?
+    .execute(params![
+        &s.id[..],
+        s.key,
+        s.plan,
+        s.progress,
+        s.created_at,
+        s.updated_at,
+        (!s.owner.is_empty()).then_some(&s.owner)
+    ])?;
+    Ok(evicted)
+}
+
+/// Writes `s.entries`, each replacing the entry at its position.
+fn write_session_entries(tx: &rusqlite::Transaction<'_>, s: &SessionRow) -> Result<()> {
+    let mut st = tx.prepare_cached(
+        "INSERT INTO session_entries (session, pos, entry) VALUES (?1, ?2, ?3)
+         ON CONFLICT(session, pos) DO UPDATE SET entry = excluded.entry",
+    )?;
+    for (pos, entry) in &s.entries {
+        st.execute(params![
+            &s.id[..],
+            i64::try_from(*pos).unwrap_or(i64::MAX),
+            entry
+        ])?;
+    }
+    Ok(())
 }
 
 impl Index {
@@ -1109,7 +1164,11 @@ impl Index {
              CREATE TABLE IF NOT EXISTS sessions (
                id BLOB PRIMARY KEY, key BLOB NOT NULL UNIQUE, plan BLOB NOT NULL,
                progress BLOB NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-               owner BLOB);",
+               owner BLOB);
+             CREATE TABLE IF NOT EXISTS session_entries (
+               session BLOB NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+               pos INTEGER NOT NULL, entry BLOB NOT NULL,
+               PRIMARY KEY (session, pos)) WITHOUT ROWID;",
         )?;
         // An index made before sessions recorded their owner gets the
         // column; its rows keep NULL there. An older irsync names its
@@ -1263,32 +1322,35 @@ impl Index {
 
     /// Upsert by id; newest wins on `key`. If a row with a different id holds the
     /// same `key` it is evicted, and its id is returned (`None` if nothing was evicted).
+    /// The session's plan entries become exactly `s.entries`.
     pub fn save_session(&mut self, s: &SessionRow) -> Result<Option<[u8; 16]>> {
         let tx = self.conn.transaction()?;
-        let evicted: Option<Vec<u8>> = tx
-            .prepare_cached("SELECT id FROM sessions WHERE key = ?1 AND id != ?2")?
-            .query_row(params![s.key, &s.id[..]], |r| r.get(0))
-            .optional()?;
-        tx.prepare_cached("DELETE FROM sessions WHERE key = ?1 AND id != ?2")?
-            .execute(params![s.key, &s.id[..]])?;
-        tx.prepare_cached(
-            "INSERT INTO sessions (id, key, plan, progress, created_at, updated_at, owner)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT(id) DO UPDATE SET key=excluded.key, plan=excluded.plan,
-               progress=excluded.progress, created_at=excluded.created_at,
-               updated_at=excluded.updated_at, owner=excluded.owner",
-        )?
-        .execute(params![
-            &s.id[..],
-            s.key,
-            s.plan,
-            s.progress,
-            s.created_at,
-            s.updated_at,
-            (!s.owner.is_empty()).then_some(&s.owner)
-        ])?;
+        let evicted = write_session_row(&tx, s)?;
+        tx.prepare_cached("DELETE FROM session_entries WHERE session = ?1")?
+            .execute([&s.id[..]])?;
+        write_session_entries(&tx, s)?;
         tx.commit()?;
         evicted.map(|id| arr(id, "session id")).transpose()
+    }
+
+    /// Like [`Index::save_session`], but writes only the plan entries in
+    /// `s.entries` and keeps the session's others. A session with no row
+    /// (removed or replaced since it was saved) is left alone:
+    /// [`Updated::Missing`], and it has to be saved whole.
+    pub fn update_session(&mut self, s: &SessionRow) -> Result<Updated> {
+        let tx = self.conn.transaction()?;
+        let exists = tx
+            .prepare_cached("SELECT 1 FROM sessions WHERE id = ?1")?
+            .exists([&s.id[..]])?;
+        if !exists {
+            return Ok(Updated::Missing);
+        }
+        let evicted = write_session_row(&tx, s)?;
+        write_session_entries(&tx, s)?;
+        tx.commit()?;
+        Ok(Updated::Saved(
+            evicted.map(|id| arr(id, "session id")).transpose()?,
+        ))
     }
 
     pub fn load_session_by_id(&self, id: &[u8; 16]) -> Result<Option<SessionRow>> {
@@ -1323,11 +1385,20 @@ impl Index {
                         created_at: r.get(4)?,
                         updated_at: r.get(5)?,
                         owner: r.get::<_, Option<Vec<u8>>>(6)?.unwrap_or_default(),
+                        entries: Vec::new(),
                     },
                 ))
             })
             .optional()?;
         row.map(|(id, mut s)| {
+            let mut st = self.conn.prepare_cached(
+                "SELECT pos, entry FROM session_entries WHERE session = ?1 ORDER BY pos",
+            )?;
+            s.entries = st
+                .query_map([&id[..]], |r| {
+                    Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get(1)?))
+                })?
+                .collect::<std::result::Result<_, _>>()?;
             s.id = arr(id, "session id")?;
             Ok(s)
         })
@@ -1392,7 +1463,7 @@ impl Index {
     }
 
     /// Removes one session row (a finished session). Returns whether it existed.
-    pub(crate) fn delete_session(&mut self, id: &[u8; 16]) -> Result<bool> {
+    pub fn delete_session(&mut self, id: &[u8; 16]) -> Result<bool> {
         let n = self
             .conn
             .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
