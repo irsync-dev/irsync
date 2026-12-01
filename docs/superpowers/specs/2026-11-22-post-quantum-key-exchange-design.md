@@ -115,7 +115,7 @@ On the LAN the same wait is one round trip, under a millisecond: 2.1 ms
 against 1.2 ms. The probe of issue 240 used iroh's default transport, which
 is Cubic, so its 93 against 67 ms is likely the same effect. On a long link
 it would cost up to about 26 ms per connection, and only with
-`congestion = "cubic"`.
+`congestion = "cubic"`. Issue 434 is about avoiding it.
 
 **Falling back to an older peer costs no round trip.** rustls 0.23.46 sends
 two key shares: the hybrid, and the X25519 part of it on its own. A server
