@@ -227,6 +227,9 @@ pub struct Usage {
     pub cpu_sys: std::time::Duration,
     /// The peak resident memory, in bytes.
     pub max_rss: u64,
+    /// Page faults served without reading from disk, such as for memory
+    /// the process touches for the first time.
+    pub minor_faults: u64,
 }
 
 /// What [`Dir::stat`] and [`fstat`] say about a file.
