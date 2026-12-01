@@ -6,6 +6,7 @@ mod endpoint;
 pub mod frame;
 #[cfg(feature = "netsim")]
 pub mod netsim;
+pub mod relay_guard;
 pub mod tap;
 pub mod udp_buffers;
 

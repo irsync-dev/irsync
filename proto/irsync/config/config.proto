@@ -49,7 +49,7 @@ message Defaults {
   google.protobuf.Duration reconnect = 6;
   optional uint32 dial_retries = 7;
   optional bool ssh_install = 8;
-  optional string relay = 9;   // "default", "disabled" or a URL, as written
+  optional string relay = 9;   // "connect", "transfer", "disabled" or a URL, as written
   optional bool dht = 10;
   optional bool dns = 11;
   optional bool mdns = 12;
