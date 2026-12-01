@@ -864,6 +864,106 @@ async fn all_paths_reuses_containing_auto_export() {
     let _ = within(d.task).await;
 }
 
+/// An automatic export whose directory was deleted on the server: the
+/// next push makes the directory again, as the first push did, and keeps
+/// the same export (#374).
+#[tokio::test]
+async fn a_push_recreates_a_deleted_auto_export_root() {
+    use irsync::authz::Authorizer;
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let push = || hello(&bytes(&dest), Direction::ClientSends);
+    let r = exchange_against(&d, &client, push()).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    std::fs::remove_dir(&dest).unwrap();
+    let r = exchange_against(&d, &client, push()).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    assert!(dest.is_dir(), "the export's directory was not made again");
+    let snap = authz.snapshot().unwrap();
+    assert_eq!(snap.exports.len(), 1, "{:?}", snap.exports);
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// Only the export's own directory is made again: when the directory
+/// above it is gone too, the push is refused and nothing is created.
+#[tokio::test]
+async fn a_push_does_not_recreate_an_auto_export_root_without_its_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("parent");
+    std::fs::create_dir(&parent).unwrap();
+    let dest = parent.join("dest");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let push = || hello(&bytes(&dest), Direction::ClientSends);
+    let r = exchange_against(&d, &client, push()).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    std::fs::remove_dir_all(&parent).unwrap();
+    let (code, _) = reply(exchange_against(&d, &client, push()).await);
+    assert_eq!(code, Code::BadPath as i32);
+    assert!(!parent.exists(), "the missing parent was created");
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// A pull from an automatic export whose directory was deleted is
+/// refused, and creates nothing.
+#[tokio::test]
+async fn a_pull_does_not_recreate_a_deleted_auto_export_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let r = exchange_against(&d, &client, hello(&bytes(&dest), Direction::ClientSends)).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    std::fs::remove_dir(&dest).unwrap();
+    let pull = hello(&bytes(&dest), Direction::DaemonSends);
+    let (code, _) = reply(exchange_against(&d, &client, pull).await);
+    assert_eq!(code, Code::BadPath as i32);
+    assert!(!dest.exists(), "a pull made the directory");
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// An export added by hand whose directory is missing (a disk that is not
+/// mounted, say) still refuses a push, and nothing is created there.
+#[tokio::test]
+async fn a_push_does_not_recreate_a_missing_hand_made_export_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("disk");
+    let client = client_endpoint().await;
+    let g = Permissions {
+        exports: [("disk".to_string(), Access::ReadWrite)].into(),
+        ..Permissions::default()
+    };
+    let export = irsync::config::exports::Export {
+        path: root.clone(),
+        read_only: false,
+        index_at_start: false,
+        fsync: false,
+        auto: false,
+        rw: Vec::new(),
+        ro: Vec::new(),
+    };
+    let authz = Arc::new(
+        MemoryAuthorizer::single(client.id(), g)
+            .with_exports([("disk".to_string(), export)].into()),
+    );
+    let d = spawn_memory(&authz).await;
+    let (code, message) =
+        reply(exchange_against(&d, &client, hello(b"disk", Direction::ClientSends)).await);
+    assert_eq!(code, Code::BadPath as i32, "{message}");
+    assert!(message.contains("export root is missing"), "{message}");
+    assert!(!root.exists(), "a hand-made export's root was created");
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
 #[tokio::test]
 async fn all_paths_off_rejects_unexported_path() {
     use irsync::authz::Authorizer;

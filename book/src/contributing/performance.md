@@ -222,7 +222,8 @@ change. The baselines no longer fit then, so start a new session with
 `init`. The command also stops when the source tree changed.
 
 Each run empties the destination first. It keeps the directory itself,
-because a deleted export directory breaks irsync's automatic export
+because older daemons refuse a push into an automatic export whose
+directory was deleted
 ([#374](https://github.com/irsync-dev/irsync/issues/374)). After the run, the
 script checks that the destination has as many entries and bytes as the
 source. A run that did not copy everything is kept in the results, but

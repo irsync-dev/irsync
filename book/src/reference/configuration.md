@@ -348,7 +348,10 @@ with `-` between its parts (`/srv/music` becomes `auto-srv-music`), listing
 that client only. The export is the directory itself, or the directory that
 holds a file. A push to a directory that does not exist yet creates it, when
 its parent exists; a client with `all_paths = "ro"` cannot push, so it
-creates no directory. A push to the home itself (`myserver:`) exports the whole
+creates no directory. When the directory of an automatic export is deleted
+on the server, the next push creates it again, as long as its parent still
+exists. A pull does not, and neither does a push to an export made by hand,
+whose missing directory may be a disk that is not mounted. A push to the home itself (`myserver:`) exports the whole
 home. `/` is never exported automatically; add that by hand. Remove an
 automatic export with `irsync export remove`.
 
