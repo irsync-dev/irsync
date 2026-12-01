@@ -4,6 +4,7 @@
 //! protobuf-encoded message. Nothing else goes on the wire.
 
 use std::io;
+use std::sync::Mutex;
 
 use irsync_proto::capture::v1::{stream_event, Direction};
 use irsync_proto::DATA_PIECE;
@@ -20,6 +21,88 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// come fresh from the kernel for every frame (above musl's `mmap`
 /// threshold).
 const INITIAL_BODY_CAPACITY: usize = DATA_PIECE + 1024;
+
+/// Bodies at least this long (data frames) come from [`PIECES`] and go
+/// back to it once nothing holds them, decoded data piece included.
+const POOLED_FROM: usize = DATA_PIECE / 2;
+
+/// How many idle data-frame buffers [`PIECES`] keeps (about 2 MiB).
+const POOL_MAX: usize = 32;
+
+/// Data-frame buffers to read the next frames into. Without it every
+/// frame's buffer is new: musl hands a freed one of this size back to the
+/// kernel, which then faults in, and zeroes, all its pages for the next
+/// (about 650,000 page faults on a push of 2.5 GB).
+static PIECES: Pool = Pool::new();
+
+/// Idle buffers of [`INITIAL_BODY_CAPACITY`] bytes.
+struct Pool {
+    idle: Mutex<Vec<Vec<u8>>>,
+}
+
+impl Pool {
+    const fn new() -> Pool {
+        Pool {
+            idle: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// An empty body of [`INITIAL_BODY_CAPACITY`] that goes back to `self`
+    /// when dropped.
+    fn take(&'static self) -> Body {
+        let buf = self
+            .idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(INITIAL_BODY_CAPACITY));
+        Body {
+            buf,
+            pool: Some(self),
+        }
+    }
+
+    fn put(&self, mut buf: Vec<u8>) {
+        // A buffer that grew is not one of ours any more.
+        if buf.capacity() != INITIAL_BODY_CAPACITY {
+            return;
+        }
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.len() < POOL_MAX {
+            buf.clear();
+            idle.push(buf);
+        }
+    }
+}
+
+/// A frame body being read or decoded; a pooled one goes back to its pool
+/// when dropped, also as the owner of the [`Bytes`](prost::bytes::Bytes)
+/// a decoded data piece views.
+struct Body {
+    buf: Vec<u8>,
+    pool: Option<&'static Pool>,
+}
+
+impl Body {
+    fn into_vec(mut self) -> Vec<u8> {
+        self.pool = None;
+        std::mem::take(&mut self.buf)
+    }
+}
+
+impl AsRef<[u8]> for Body {
+    fn as_ref(&self) -> &[u8] {
+        &self.buf
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        if let Some(pool) = self.pool {
+            pool.put(std::mem::take(&mut self.buf));
+        }
+    }
+}
 
 /// Appends the frame length prefix for a body of `len` bytes: a protobuf
 /// varint (at most 4 bytes up to [`MAX_FRAME`]).
@@ -81,6 +164,16 @@ pub(crate) async fn read_body_max<R: AsyncRead + Unpin>(
     r: &mut R,
     max: usize,
 ) -> io::Result<Option<Vec<u8>>> {
+    Ok(read_frame(r, max, None).await?.map(Body::into_vec))
+}
+
+/// [`read_body_max`], the body as a [`Body`], from `pool` when there is
+/// one and it is a data frame's.
+async fn read_frame<R: AsyncRead + Unpin>(
+    r: &mut R,
+    max: usize,
+    pool: Option<&'static Pool>,
+) -> io::Result<Option<Body>> {
     let max = max.min(MAX_FRAME);
     let mut len: u64 = 0;
     for i in 0..4 {
@@ -96,7 +189,7 @@ pub(crate) async fn read_body_max<R: AsyncRead + Unpin>(
         }
         len |= u64::from(b[0] & 0x7f) << (7 * i);
         if b[0] & 0x80 == 0 {
-            return read_sized(r, len, max).await.map(Some);
+            return read_sized(r, len, max, pool).await.map(Some);
         }
     }
     // Four bytes hold 28 bits, enough for MAX_FRAME; a fifth is never needed.
@@ -106,7 +199,12 @@ pub(crate) async fn read_body_max<R: AsyncRead + Unpin>(
     ))
 }
 
-async fn read_sized<R: AsyncRead + Unpin>(r: &mut R, len: u64, max: usize) -> io::Result<Vec<u8>> {
+async fn read_sized<R: AsyncRead + Unpin>(
+    r: &mut R,
+    len: u64,
+    max: usize,
+    pool: Option<&'static Pool>,
+) -> io::Result<Body> {
     if len > max as u64 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -116,9 +214,18 @@ async fn read_sized<R: AsyncRead + Unpin>(r: &mut R, len: u64, max: usize) -> io
     let len = len as usize;
     // Grow the buffer as bytes arrive rather than reserving `len` up front, so a
     // bare length prefix cannot make us allocate MAX_FRAME per stream.
-    let mut body = Vec::with_capacity(len.min(INITIAL_BODY_CAPACITY));
-    (&mut *r).take(len as u64).read_to_end(&mut body).await?;
-    if body.len() != len {
+    let mut body = match pool {
+        Some(pool) if (POOLED_FROM..INITIAL_BODY_CAPACITY).contains(&len) => pool.take(),
+        _ => Body {
+            buf: Vec::with_capacity(len.min(INITIAL_BODY_CAPACITY)),
+            pool: None,
+        },
+    };
+    (&mut *r)
+        .take(len as u64)
+        .read_to_end(&mut body.buf)
+        .await?;
+    if body.buf.len() != len {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "end of stream inside frame body",
@@ -133,16 +240,17 @@ where
     M: prost::Message + Default,
     R: AsyncRead + Unpin,
 {
-    match read_body(r).await? {
+    match read_frame(r, MAX_FRAME, Some(&PIECES)).await? {
         None => Ok(None),
         Some(body) => decode(body).map(Some),
     }
 }
 
 /// Decodes `body` as `M`. A `bytes` field generated as `Bytes` (a data
-/// piece) is a view of `body`, not a copy of it.
-fn decode<M: prost::Message + Default>(body: Vec<u8>) -> io::Result<M> {
-    M::decode(prost::bytes::Bytes::from(body))
+/// piece) is a view of `body`, not a copy of it, and keeps it from going
+/// back to its pool until dropped.
+fn decode<M: prost::Message + Default>(body: Body) -> io::Result<M> {
+    M::decode(prost::bytes::Bytes::from_owner(body))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
@@ -188,10 +296,10 @@ where
     M: WireMsg,
     R: AsyncRead + Unpin,
 {
-    let res = match read_body_max(r, max).await {
+    let res = match read_frame(r, max, Some(&PIECES)).await {
         Ok(None) => Ok(None),
         Ok(Some(body)) => {
-            let len = body.len();
+            let len = body.buf.len();
             decode(body).map(|m| Some((len, m)))
         }
         Err(e) => Err(e),
@@ -266,9 +374,75 @@ mod tests {
         };
         let body = m.encode_to_vec();
         let frame = body.as_ptr_range();
-        let d: irsync_proto::v1::DataChunk = decode(body).unwrap();
+        let d: irsync_proto::v1::DataChunk = decode(Body {
+            buf: body,
+            pool: None,
+        })
+        .unwrap();
         assert_eq!(d, m);
         assert!(frame.contains(&d.data.as_ptr()));
+    }
+
+    fn pool() -> &'static Pool {
+        Box::leak(Box::new(Pool::new()))
+    }
+
+    fn idle(pool: &Pool) -> usize {
+        pool.idle.lock().unwrap().len()
+    }
+
+    async fn read_from<M: prost::Message + Default>(m: &M, pool: &'static Pool) -> M {
+        let (mut w, mut r) = tokio::io::duplex(1 << 20);
+        write_msg(&mut w, m).await.unwrap();
+        let body = read_frame(&mut r, MAX_FRAME, Some(pool))
+            .await
+            .unwrap()
+            .unwrap();
+        decode(body).unwrap()
+    }
+
+    /// A data frame's buffer goes back to its pool once its decoded piece
+    /// is dropped, and the next data frame is read into it.
+    #[tokio::test]
+    async fn a_data_frame_buffer_is_reused_once_its_piece_is_dropped() {
+        let pool = pool();
+        let m = irsync_proto::v1::DataChunk {
+            data: vec![7u8; irsync_proto::DATA_PIECE].into(),
+            ops: vec![],
+        };
+        let d = read_from(&m, pool).await;
+        assert_eq!(d, m);
+        let at = d.data.as_ptr();
+        assert_eq!(idle(pool), 0, "held while the piece is");
+        drop(d);
+        assert_eq!(idle(pool), 1);
+        let again = read_from(&m, pool).await;
+        assert_eq!(again, m);
+        assert_eq!(again.data.as_ptr(), at);
+        assert_eq!(idle(pool), 0);
+    }
+
+    /// A small frame is read into a buffer of its own size, never a pooled one.
+    #[tokio::test]
+    async fn a_small_frame_does_not_use_the_pool() {
+        let pool = pool();
+        let m = HelloAck {
+            resumed: true,
+            ..Default::default()
+        };
+        assert_eq!(read_from(&m, pool).await, m);
+        assert_eq!(idle(pool), 0);
+    }
+
+    /// The pool keeps at most POOL_MAX buffers, and none that grew.
+    #[test]
+    fn the_pool_keeps_a_bounded_number_of_buffers_of_its_size() {
+        let pool = pool();
+        pool.put(Vec::with_capacity(2 * INITIAL_BODY_CAPACITY));
+        assert_eq!(idle(pool), 0);
+        let bodies: Vec<Body> = (0..POOL_MAX + 1).map(|_| pool.take()).collect();
+        drop(bodies);
+        assert_eq!(idle(pool), POOL_MAX);
     }
 
     #[tokio::test]
