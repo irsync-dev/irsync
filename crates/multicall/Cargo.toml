@@ -5,7 +5,7 @@ rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Prototype (#361): irsync, fileset, pbwalk and filegen in one binary, picked by the name it runs under"
+description = "irsync, fileset, pbwalk and filegen in one binary, picked by the name it runs under; not released (#361)"
 
 [[bin]]
 name = "irsync-multi"

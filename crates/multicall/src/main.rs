@@ -1,7 +1,12 @@
-//! Prototype for #361: one binary that runs as `irsync`, `fileset`,
-//! `pbwalk` or `filegen`, picked by the name it was started under (a
-//! link to it). Each program's `main` lives in its library, in the module
-//! `program`, which its own binary calls too.
+//! One binary that runs as `irsync`, `fileset`, `pbwalk` or `filegen`,
+//! picked by the name it was started under (a link to it), and as `irsync`
+//! under any other name. Each program's `main` lives in its library, in
+//! the module `program`, which its own binary calls too.
+//!
+//! Not released: the release still ships irsync and fileset as separate
+//! programs. It was built to measure what one binary would save (#361):
+//! about 9% on disk, and 4 to 10% of the download, depending on the
+//! platform.
 
 #![forbid(unsafe_code)]
 
