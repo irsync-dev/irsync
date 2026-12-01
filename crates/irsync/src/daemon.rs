@@ -742,20 +742,6 @@ async fn handle(
         }
         Some(hello::Request::Push(_) | hello::Request::Pull(_)) => {}
     }
-    // Only a sync waits for a path off n0's relays; the requests above are
-    // answered over any path. Outside `HELLO_TIMEOUT`: the Hello is in.
-    let relay_guard = shared.relay_guard();
-    if let Some(g) = &relay_guard {
-        if wait_allowed(selected_classes(&conn, &g.public), g.direct_timeout)
-            .await
-            .is_err()
-        {
-            tracing::info!(peer = %id.fmt_short(), "rejecting a relayed sync: no direct path");
-            let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
-            conn.close(code.into(), reason);
-            return Ok(());
-        }
-    }
     let hello = SyncHello::from_hello(hello).expect("a push or a pull");
     // Only session hellos: a listing or a probe never bumps `sessions`, so
     // counting it would leave the tests' `settle` waiting forever.
@@ -789,8 +775,29 @@ async fn handle(
         Ok((resolved, rel)) => Ok((resolved, rel, None)),
         Err(e) => Err(e),
     };
+    // Only a sync waits for a path off n0's relays; the requests above are
+    // answered over any path.
+    let relay_guard = shared.relay_guard();
     match validated {
         Ok((resolved, rel, single)) => {
+            // After the access check, so a client that may not have the
+            // path hears so at once; outside `HELLO_TIMEOUT`, as the
+            // Hello is in.
+            if let Some(g) = &relay_guard {
+                if wait_allowed(selected_classes(&conn, &g.public), g.direct_timeout)
+                    .await
+                    .is_err()
+                {
+                    tracing::info!(peer = %id.fmt_short(), "rejecting a relayed sync: no direct path");
+                    let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+                    conn.close(code.into(), reason);
+                    #[cfg(feature = "test-hooks")]
+                    shared
+                        .sessions
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    return Ok(());
+                }
+            }
             let root = resolved.export.path.clone();
             let name = resolved.name.to_string();
             let index = match index_for(&shared, &name, resolved.export) {

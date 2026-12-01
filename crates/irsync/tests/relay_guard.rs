@@ -130,8 +130,19 @@ impl RelayRig {
         &self,
         relay_guard: Option<RelayGuard>,
     ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
+        self.push_to(b"m", relay_guard).await
+    }
+
+    /// As [`RelayRig::push_counting`], to `path` on the daemon.
+    async fn push_to(
+        &self,
+        path: &[u8],
+        relay_guard: Option<RelayGuard>,
+    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
         let mut redials = 0;
-        let hello = Harness::hello(Flow::Push);
+        let mut hello = Harness::hello(Flow::Push);
+        hello.req.path = path.to_vec();
+        let remote = format!("daemon:{}/", String::from_utf8_lossy(path));
         let ropts = ReconnectOpts {
             backoff_min: Duration::from_millis(50),
             backoff_max: Duration::from_millis(200),
@@ -141,7 +152,7 @@ impl RelayRig {
         let res = run_with_reconnect(
             &self.client,
             self.daemon.addr.clone(),
-            "daemon:m/",
+            &remote,
             |id| {
                 let mut h = hello.clone();
                 h.req.session_id = id.map(|i| i.to_vec()).unwrap_or_default();
@@ -280,6 +291,38 @@ async fn daemon_refusal_before_any_ack_is_final_for_a_guarded_client() {
     );
     assert_eq!(redials, 0, "redialled without an acknowledged session");
     assert!(rig.daemon.session_ids().is_empty(), "a session was hosted");
+}
+
+/// A push to a path the client has no grant for is refused at once, with
+/// the no-access answer: the daemon checks access before it waits for a
+/// direct path.
+#[tokio::test]
+async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
+    let direct_timeout = Duration::from_secs(30);
+    let rig = RelayRig::with(
+        |url| DaemonSettings {
+            relay: Relay::Url(url.as_str().parse().unwrap()),
+            direct_timeout,
+            ..DaemonSettings::default()
+        },
+        true,
+    )
+    .await;
+    rig.seed();
+    let start = std::time::Instant::now();
+    let (res, redials) = tokio::time::timeout(Duration::from_secs(10), rig.push_to(b"nope", None))
+        .await
+        .expect("answered within 10 s, well under direct_timeout");
+    let err = format!("{:#}", res.expect_err("no grant: the push must fail"));
+    assert!(err.contains("no access to daemon:nope/"), "{err}");
+    assert!(!err.contains("direct path"), "{err}");
+    assert!(
+        start.elapsed() < direct_timeout / 3,
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(redials, 0);
+    rig.daemon.settle().await;
 }
 
 #[tokio::test]
