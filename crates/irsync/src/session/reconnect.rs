@@ -19,13 +19,14 @@ use super::engine::{
     PeerError, SessionRefused, TransportError,
 };
 use super::{control::hex, LocalSide, Outcome, SessionRecord, SyncHello, CLOSE_SUPERSEDED};
+use crate::net::relay_guard::{selected_classes, until_public, wait_allowed, RelayGuard};
 use crate::options::SyncOptions;
 use crate::platform::local_time;
 use crate::side::Side;
 use crate::telemetry::{phase, Phase, PhaseKind};
 
 /// How long to keep trying, and how long to wait between attempts.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ReconnectOpts {
     /// Give up once an outage (from the first connection lost since the
     /// session last made progress) lasts this long (zero: never reconnect).
@@ -47,6 +48,10 @@ pub struct ReconnectOpts {
     pub require_pq: bool,
     /// Which source of the command line this session is (for its trace).
     pub source_index: usize,
+    /// Keeps a session off n0's relays (`None`: any path will do). A sync
+    /// waits for another path before its `Hello`, and drops a connection
+    /// whose path moves onto one of them.
+    pub relay_guard: Option<RelayGuard>,
 }
 
 impl Default for ReconnectOpts {
@@ -59,6 +64,7 @@ impl Default for ReconnectOpts {
             first_dial_timeout: None,
             require_pq: false,
             source_index: 0,
+            relay_guard: None,
         }
     }
 }
@@ -327,6 +333,16 @@ pub fn explain(
     }
 }
 
+/// Why a sync gave up when the only path to `host` (as typed) was n0's
+/// relay for `waited`.
+pub fn no_direct_path_message(host: &str, waited: Duration) -> String {
+    format!(
+        "no direct path to {host} after {}; n0's relays are used only to connect.\n  \
+         Allow transfers over them with --relay transfer, or use your own relay (--relay URL).",
+        crate::config::duration::format(waited)
+    )
+}
+
 /// One dial of `target` from `endpoint`, bounded by `limit` (`None`:
 /// iroh's own handshake timeout, about 60 s). The connection is marked with
 /// this side's id for a capture. The error is the line that says why the
@@ -493,6 +509,52 @@ async fn stored_session(local: &LocalSide, key: Vec<u8>) -> Option<SessionRecord
     }
 }
 
+/// Waits until `conn`'s path is not one of `guard`'s relays. With no such
+/// path in time, the first connection of a run fails for good (with
+/// [`no_direct_path_message`]); after one has passed (`passed`), it is a
+/// lost connection and redialled.
+async fn guard_path(
+    conn: &Connection,
+    guard: &RelayGuard,
+    host: &str,
+    passed: &mut bool,
+) -> anyhow::Result<()> {
+    tracing::info!("waiting for a direct path");
+    match wait_allowed(selected_classes(conn, &guard.public), guard.direct_timeout).await {
+        Ok(()) => {
+            *passed = true;
+            Ok(())
+        }
+        Err(e) => {
+            let msg = no_direct_path_message(host, e.0);
+            Err(if *passed {
+                anyhow::Error::new(TransportError(msg))
+            } else {
+                anyhow::anyhow!(msg)
+            })
+        }
+    }
+}
+
+/// Runs the session `run` until it ends or `conn`'s path moves onto one
+/// of `guard`'s relays; then closes the connection, to be redialled.
+async fn close_on_public<T>(
+    conn: &Connection,
+    guard: &RelayGuard,
+    run: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::select! {
+        out = run => out,
+        () = until_public(selected_classes(conn, &guard.public)) => {
+            tracing::warn!("the path moved to n0's relay; closing the connection");
+            conn.close(0u32.into(), b"path moved to a public relay");
+            Err(anyhow::Error::new(TransportError(
+                "the path moved to n0's relay".into(),
+            )))
+        }
+    }
+}
+
 /// Runs `fut` while reporting the connection's selected path (direct or
 /// relayed) whenever it changes.
 async fn watch_paths<F: std::future::Future>(
@@ -625,6 +687,10 @@ async fn attempts(
     let mut reached = false;
     // The key exchange group of the latest connection, for the outcome.
     let mut key_exchange = None;
+    // Set once a connection in this run has passed the relay guard: a later
+    // one that finds no direct path is then a lost connection, not final.
+    let mut passed_guard = false;
+    let host = remote.split_once(':').map_or(remote, |(h, _)| h);
     loop {
         on_state(match attempt {
             0 => ConnState::Connecting,
@@ -648,14 +714,25 @@ async fn attempts(
                 );
                 let res = match check_pq_key_exchange(&conn, opts.require_pq, &target.id) {
                     Ok(()) => {
-                        let run = run_client_inner(
-                            conn.clone(),
-                            hello_for(session),
-                            local.clone(),
-                            sync_opts,
-                            span,
-                            &mut tried,
-                        );
+                        let run = async {
+                            if let Some(g) = &opts.relay_guard {
+                                guard_path(&conn, g, host, &mut passed_guard).await?;
+                            }
+                            // Boxed: the session's future is large, and both
+                            // arms below would otherwise hold it on the stack.
+                            let run = Box::pin(run_client_inner(
+                                conn.clone(),
+                                hello_for(session),
+                                local.clone(),
+                                sync_opts,
+                                span,
+                                &mut tried,
+                            ));
+                            match &opts.relay_guard {
+                                Some(g) => close_on_public(&conn, g, run).await,
+                                None => run.await,
+                            }
+                        };
                         watch_paths(&conn, run, &mut on_state).await
                     }
                     Err(e) => Err(e),

@@ -280,7 +280,7 @@ async fn a_big_push_through_repeated_dead_zones_keeps_going_while_data_moves() {
         };
         let start = tokio::time::Instant::now();
         let (out, reconnects) = h
-            .run_reconnect(&opts, Flow::Push, ropts, h.local_side())
+            .run_reconnect(&opts, Flow::Push, ropts.clone(), h.local_side())
             .await;
         let took = start.elapsed();
         out.unwrap_or_else(|e| panic!("gave up after {took:?}, {reconnects} reconnects: {e:#}"));

@@ -116,5 +116,11 @@ skip = [
     { crate = "lru@0.18", reason = "n0-dns-resolver (iroh); iroh-relay is on 0.19" },
     { crate = "base64@0.22", reason = "tonic, tokio-websockets (iroh) and metrics-exporter-prometheus" },
     { crate = "unicode-width@0.1", reason = "miette, from prost-reflect and protox" },
+    # iroh's `test-utils` (a dev-dependency of irsync, for its test relay)
+    # brings in the relay server: ring and rcgen for its certificates, and
+    # x509-parser through tokio-rustls-acme. Never in a release build.
+    { crate = "getrandom@0.2", reason = "ring, from rcgen (iroh-relay's test server)" },
+    { crate = "windows-sys@0.52", reason = "ring, from rcgen (iroh-relay's test server)" },
+    { crate = "synstructure@0.13", reason = "asn1-rs-derive, from x509-parser (iroh-relay's test server)" },
     { crate = "syn@2", reason = "proc macros not yet on syn 3: derive_more (iroh), curve25519-dalek, enum_dispatch (fjall) and others" },
 ]

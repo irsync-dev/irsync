@@ -879,7 +879,7 @@ async fn a_restarted_client_that_resumes_knows_the_total_before_any_data() {
             // First "process": the connection drops and it gives up.
             let once = ReconnectOpts {
                 max: Duration::ZERO,
-                ..fast
+                ..fast.clone()
             };
             let (first, _) = try_run_with(&h, &opts(&[]), flow, once, |_| {}).await;
             assert!(first.is_err(), "{flow:?}: the first run should fail");
@@ -958,7 +958,7 @@ async fn a_restarted_client_that_resumes_counts_what_is_already_settled() {
             }
             let once = ReconnectOpts {
                 max: Duration::ZERO,
-                ..fast
+                ..fast.clone()
             };
             if flow == Flow::Push {
                 h.daemon.fault.drop_after_bytes(9 << 20);

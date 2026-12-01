@@ -1,0 +1,198 @@
+//! A sync held off n0's relays. iroh's test relay stands in for n0's: a
+//! client that can reach the daemon only through it waits for a direct
+//! path, and when none comes closes without sending a `Hello`.
+mod common;
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{archive_opts, assert_trees_equal, within, DaemonHandle, Flow, Harness};
+use iroh::endpoint::presets;
+use iroh::tls::CaTlsConfig;
+use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
+use irsync::authz::{Access, MemoryAuthorizer, Permissions};
+use irsync::config::exports::Export;
+use irsync::config::settings::{DaemonSettings, Relay};
+use irsync::net::relay_guard::{PublicRelays, RelayGuard};
+use irsync::session::reconnect::{no_direct_path_message, run_with_reconnect, ReconnectOpts};
+
+/// An endpoint whose only path is the test relay.
+async fn relay_only(map: &RelayMap, alpns: Vec<Vec<u8>>) -> Endpoint {
+    let ep = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Custom(map.clone()))
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .alpns(alpns)
+        .clear_ip_transports()
+        .bind()
+        .await
+        .expect("bind relay-only endpoint");
+    within(ep.online()).await;
+    ep
+}
+
+/// The test relay, a daemon behind it serving export `m` with `relay` set
+/// to that relay, and a client that reaches the daemon only through it.
+struct RelayRig {
+    /// The running test relay; dropping it stops it.
+    _relay: Box<dyn std::any::Any + Send>,
+    url: RelayUrl,
+    daemon: DaemonHandle,
+    client: Endpoint,
+    export: tempfile::TempDir,
+    local: tempfile::TempDir,
+    client_state: tempfile::TempDir,
+}
+
+impl RelayRig {
+    async fn new() -> RelayRig {
+        let (map, url, server) = iroh::test_utils::run_relay_server()
+            .await
+            .expect("test relay");
+        let daemon_ep = relay_only(&map, vec![irsync_proto::ALPN.to_vec()]).await;
+        let client = relay_only(&map, Vec::new()).await;
+        let export = tempfile::tempdir().unwrap();
+        let grants = Permissions {
+            all_exports: Some(Access::ReadWrite),
+            ..Permissions::default()
+        };
+        let m = Export {
+            path: export.path().to_path_buf(),
+            read_only: false,
+            index_at_start: false,
+            fsync: false,
+            auto: false,
+            rw: Vec::new(),
+            ro: Vec::new(),
+        };
+        let authz = MemoryAuthorizer::single(client.id(), grants)
+            .with_exports([("m".to_string(), m)].into_iter().collect());
+        let addr = daemon_ep.addr();
+        let daemon = common::spawn_daemon_on(
+            daemon_ep,
+            addr,
+            Arc::new(authz),
+            tempfile::tempdir().unwrap(),
+            None,
+            DaemonSettings {
+                relay: Relay::Url(url.as_str().parse().unwrap()),
+                ..DaemonSettings::default()
+            },
+        );
+        RelayRig {
+            _relay: Box::new(server),
+            url,
+            daemon,
+            client,
+            export,
+            local: tempfile::tempdir().unwrap(),
+            client_state: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    /// A guard that holds sessions off the relays in `public`.
+    fn guard(public: PublicRelays) -> RelayGuard {
+        RelayGuard {
+            public,
+            direct_timeout: Duration::from_secs(2),
+        }
+    }
+
+    /// Pushes the local dir to export `m` with `relay_guard`.
+    async fn push(
+        &self,
+        relay_guard: Option<RelayGuard>,
+    ) -> anyhow::Result<irsync::session::Outcome> {
+        let hello = Harness::hello(Flow::Push);
+        let ropts = ReconnectOpts {
+            backoff_min: Duration::from_millis(50),
+            backoff_max: Duration::from_millis(200),
+            relay_guard,
+            ..ReconnectOpts::default()
+        };
+        run_with_reconnect(
+            &self.client,
+            self.daemon.addr.clone(),
+            "daemon:m/",
+            |id| {
+                let mut h = hello.clone();
+                h.req.session_id = id.map(|i| i.to_vec()).unwrap_or_default();
+                h
+            },
+            Harness::side_for(self.local.path(), self.client_state.path()),
+            &archive_opts(),
+            ropts,
+            |_| {},
+        )
+        .await
+    }
+
+    fn seed(&self) {
+        std::fs::write(self.local.path().join("a.txt"), b"over the relay").unwrap();
+        std::fs::create_dir(self.local.path().join("d")).unwrap();
+        std::fs::write(self.local.path().join("d/b.bin"), vec![7u8; 100_000]).unwrap();
+    }
+
+    fn assert_pushed(&self) {
+        let preserve = archive_opts().preserve;
+        assert_trees_equal(self.local.path(), self.export.path(), &preserve);
+    }
+}
+
+#[tokio::test]
+async fn connect_client_fails_when_only_n0_relay() {
+    let rig = RelayRig::new().await;
+    rig.seed();
+    let guard = RelayRig::guard(PublicRelays::with([rig.url.clone()]));
+    let err = tokio::time::timeout(Duration::from_secs(10), rig.push(Some(guard)))
+        .await
+        .expect("gave up within 10 s")
+        .expect_err("no direct path: the push must fail");
+    assert_eq!(
+        format!("{err:#}"),
+        no_direct_path_message("daemon", Duration::from_secs(2))
+    );
+    assert_eq!(
+        rig.daemon.hellos.load(Ordering::SeqCst),
+        0,
+        "a Hello crossed the relay"
+    );
+}
+
+#[tokio::test]
+async fn connect_client_accepts_another_relay() {
+    let rig = RelayRig::new().await;
+    rig.seed();
+    let guard = RelayRig::guard(PublicRelays::with([]));
+    within(rig.push(Some(guard)))
+        .await
+        .expect("push over another relay");
+    rig.daemon.settle().await;
+    rig.assert_pushed();
+}
+
+#[tokio::test]
+async fn unguarded_client_syncs_over_the_relay() {
+    let rig = RelayRig::new().await;
+    rig.seed();
+    within(rig.push(None)).await.expect("push over the relay");
+    rig.daemon.settle().await;
+    rig.assert_pushed();
+}
+
+#[tokio::test]
+async fn guarded_client_on_loopback_runs_as_today() {
+    let (_map, url, _server) = iroh::test_utils::run_relay_server()
+        .await
+        .expect("test relay");
+    let h = Harness::new().await;
+    std::fs::write(h.local.path().join("a.txt"), b"direct").unwrap();
+    let ropts = ReconnectOpts {
+        relay_guard: Some(RelayRig::guard(PublicRelays::with([url]))),
+        ..ReconnectOpts::default()
+    };
+    let opts = archive_opts();
+    let (out, _) = within(h.run_reconnect(&opts, Flow::Push, ropts, h.local_side())).await;
+    out.expect("push over loopback");
+    assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
+}
