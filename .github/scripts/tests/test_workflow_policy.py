@@ -441,6 +441,14 @@ class CiWorkflowTests(unittest.TestCase):
         wf = load_workflows()["codeql.yml"]
         on = triggers(wf)
         self.assertIn("pull_request", on)
+        # A Markdown-, book/- or site/-only pull request skips it, with the
+        # same list as ci.yml's push trigger. That is safe only while
+        # CodeQL is not a required check: one that never reports blocks
+        # the merge.
+        ci = load_workflows()["ci.yml"]
+        self.assertEqual(on["pull_request"]["paths-ignore"],
+                         triggers(ci)["push"]["paths-ignore"])
+        self.assertNotIn("paths-ignore", on["push"])
         self.assertEqual(on["push"]["branches"], ["main"])
         self.assertTrue(on["schedule"][0]["cron"])
         self.assertEqual(wf["permissions"], {"contents": "read"})

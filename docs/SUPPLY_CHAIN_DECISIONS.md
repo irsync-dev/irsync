@@ -200,7 +200,11 @@ differ, the code is what shipped.
     can run, on the crates that need no system calls, every night. Why not
     on every pull request: it is about a hundred times slower. Cost if
     wrong: undefined behaviour in unsafe code is found a day late. Making
-    CodeQL required is a settings change once it has proved quiet.
+    CodeQL required is a settings change once it has proved quiet, plus
+    one in `codeql.yml`: it skips pull requests that touch only Markdown,
+    the book or the site (#329), and a required check that never reports
+    blocks the merge, so that skip has to move into a job, as in
+    `ci.yml`.
 
 22. **Private vulnerability reporting is on, and reports are answered within
     7 days.** `SECURITY.md` offers GitHub's **Report a vulnerability**

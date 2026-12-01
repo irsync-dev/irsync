@@ -3,11 +3,21 @@
 # finds shows under the repository's Security tab, "Code scanning", and on
 # the lines a pull request changes. It is not part of "CI result" (ci.yml)
 # yet; it becomes a required check once a few weeks show it is quiet.
+#
+# A pull request that touches only Markdown, the book or the site skips it,
+# as ci.yml's push trigger does: there is no code in it to read. Before
+# CodeQL becomes a required check, drop this paths-ignore and skip the
+# analysis the way ci.yml's `changes` job does: a required check that never
+# reports blocks the merge.
 
 name: CodeQL
 
 on:
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - book/**
+      - site/**
   push:
     branches: [main]
   # Weekly as well: a new CodeQL release can find something in code that
