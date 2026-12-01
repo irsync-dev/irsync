@@ -88,6 +88,13 @@ task waits on a timer, the clock jumps to the next one, so they finish in
 about a second. Write a new test of irsync through the fault layer that
 way. A test that runs the real fault binaries is ignored like the five.
 
+The profile's outages come on a timetable, or after enough traffic. To
+lose packets at a moment the test picks, call `cut_link_from` (in the
+same file) with an endpoint's address and a length of time: everything
+that endpoint sends is dropped for that long, starting now. The tests
+in [`daemon_auth.rs`](../../../crates/irsync/tests/daemon_auth.rs) that
+cut the daemon off while it answers use it.
+
 That relies on everything with a deadline reading tokio's clock
 (`tokio::time::Instant`), not `std::time::Instant`. irsync's reconnect,
 `--bwlimit` and persistence timers do; telemetry and loops in blocking

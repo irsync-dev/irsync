@@ -239,7 +239,7 @@ pub fn custom_addr(a: SocketAddrV4) -> CustomAddr {
 
 /// The socket address in a custom address; `None` for another transport id or
 /// a wrong length.
-pub(crate) fn socket_addr(c: &CustomAddr) -> Option<SocketAddrV4> {
+pub fn socket_addr(c: &CustomAddr) -> Option<SocketAddrV4> {
     if c.id() != TRANSPORT_ID {
         return None;
     }
