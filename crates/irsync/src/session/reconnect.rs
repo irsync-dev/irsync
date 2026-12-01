@@ -537,22 +537,26 @@ async fn guard_path(
 }
 
 /// Runs the session `run` until it ends or `conn`'s path moves onto one
-/// of `guard`'s relays; then closes the connection, to be redialled.
+/// of `guard`'s relays. Then it closes the connection, to be redialled,
+/// and lets the session wind down through its own error path (the index
+/// is flushed, its tasks stopped) rather than dropping it mid-flight.
 async fn close_on_public<T>(
     conn: &Connection,
     guard: &RelayGuard,
     run: impl std::future::Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
+    let mut run = std::pin::pin!(run);
     tokio::select! {
-        out = run => out,
-        () = until_public(selected_classes(conn, &guard.public)) => {
-            tracing::warn!("the path moved to n0's relay; closing the connection");
-            conn.close(0u32.into(), b"path moved to a public relay");
-            Err(anyhow::Error::new(TransportError(
-                "the path moved to n0's relay".into(),
-            )))
-        }
+        out = &mut run => return out,
+        () = until_public(selected_classes(conn, &guard.public)) => {}
     }
+    tracing::warn!("the path moved to n0's relay; closing the connection");
+    conn.close(0u32.into(), b"path moved to a public relay");
+    // A session that finished in the meantime stands; any error is the close.
+    run.await.map_err(|e| {
+        tracing::debug!(error = %format!("{e:#}"), "the session wound down after the close");
+        anyhow::Error::new(TransportError("the path moved to n0's relay".into()))
+    })
 }
 
 /// Runs `fut` while reporting the connection's selected path (direct or
