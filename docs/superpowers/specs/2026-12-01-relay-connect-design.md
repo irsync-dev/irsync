@@ -1,6 +1,6 @@
 # Keep sync data off n0's relays unless asked
 
-Issue: #433. Status: draft, waiting for the maintainer's approval.
+Issue: #433. Status: approved 2026-12-01.
 
 ## Why
 
@@ -34,7 +34,12 @@ for it.
 ## Anti-goals
 
 - Bulk data reaching n0 "just for a moment": while the path is down, while
-  waiting for a better one, or for the start of a session.
+  waiting for a better one, or for the start of a session. "Almost none" is
+  the bar, not zero bytes: iroh keeps the relay path open beside the direct
+  one, so a few packets may cross n0 between a path change and irsync
+  closing the connection, and iroh may resend a lost packet over the relay
+  on its own. That is accepted; patching iroh to rule it out is not part of
+  this work (decided by the maintainer).
 - Hiding the change. Someone with `relay = "default"` in a config file must
   find out, not get a different behaviour quietly.
 
