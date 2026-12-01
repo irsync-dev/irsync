@@ -8,6 +8,8 @@ pub struct ProcessSample {
     pub cpu_user: Duration,
     pub cpu_sys: Duration,
     pub max_rss_bytes: u64,
+    /// Minor page faults so far (0 where the OS does not say).
+    pub minor_faults: u64,
     /// `None` where the open descriptors cannot be counted.
     pub open_fds: Option<u64>,
 }
@@ -56,6 +58,7 @@ pub fn sample() -> ProcessSample {
         s.cpu_user = u.cpu_user;
         s.cpu_sys = u.cpu_sys;
         s.max_rss_bytes = u.max_rss;
+        s.minor_faults = u.minor_faults;
     }
     s
 }

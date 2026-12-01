@@ -158,6 +158,21 @@ pub fn describe() {
         Unit::Count,
         "Open file descriptors of the process"
     );
+    describe_counter!(
+        "process_minor_page_faults_total",
+        Unit::Count,
+        "Page faults of the process served without reading from disk"
+    );
+    describe_counter!(
+        "irsync_piece_buffers_total",
+        Unit::Count,
+        "Data frames read, by where their buffer came from (pool/new)"
+    );
+    describe_counter!(
+        "irsync_piece_buffers_freed_total",
+        Unit::Count,
+        "Data-frame buffers freed because the pool of idle ones was full"
+    );
 }
 
 /// Publishes the global meters of `side` and the process usage once.
@@ -203,6 +218,14 @@ pub fn once(side: Side) {
     if let Some(n) = p.open_fds {
         metrics::gauge!("process_open_fds", side_label()).set(n as f64);
     }
+    metrics::counter!("process_minor_page_faults_total", side_label()).absolute(p.minor_faults);
+    let pool = crate::net::frame::piece_pool_use();
+    for (source, n) in [("pool", pool.reused), ("new", pool.new)] {
+        let mut l = side_label();
+        l.push(Label::from_static_parts("source", source));
+        metrics::counter!("irsync_piece_buffers_total", l).absolute(n);
+    }
+    metrics::counter!("irsync_piece_buffers_freed_total", side_label()).absolute(pool.full);
 }
 
 /// Publishes [`once`] every second until aborted.
@@ -267,6 +290,23 @@ mod tests {
             MetricKind::Gauge,
             "process_max_resident_memory_bytes",
             &[]
+        ));
+        assert!(has(
+            MetricKind::Counter,
+            "process_minor_page_faults_total",
+            &[("side", "daemon")]
+        ));
+        for source in ["pool", "new"] {
+            assert!(has(
+                MetricKind::Counter,
+                "irsync_piece_buffers_total",
+                &[("side", "daemon"), ("source", source)]
+            ));
+        }
+        assert!(has(
+            MetricKind::Counter,
+            "irsync_piece_buffers_freed_total",
+            &[("side", "daemon")]
         ));
     }
 }

@@ -135,8 +135,9 @@ macOS in both directions. What is different there:
   such as `C:\Users\RUNNER~1`. It does this only for short names with a
   `~`, as every short name Windows makes has. A short name set by hand
   without one is not matched, and such a request is refused.
-- **No CPU time or peak memory.** `process_cpu_seconds_total` and
-  `process_max_resident_memory_bytes` are always 0 on Windows.
+- **No CPU time, peak memory or page faults.** `process_cpu_seconds_total`,
+  `process_max_resident_memory_bytes` and `process_minor_page_faults_total`
+  are always 0 on Windows.
 
 ## Between Unix and Windows
 

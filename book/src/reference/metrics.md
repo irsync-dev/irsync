@@ -16,7 +16,8 @@ published once a second and at exit. They add up across the exports a daemon
 serves and carry no `export` label.
 
 The `process_*` metrics carry only `side`, and `mode` for CPU: they describe
-the process, not a session.
+the process, not a session. So do the `irsync_piece_buffers_*` counters, which
+count the buffers incoming data is read into, for every session together.
 
 The Prometheus names below are also the OTLP names. OTLP units follow the Unit
 column.
@@ -38,6 +39,9 @@ column.
 | `irsync_disk_write_bytes_total` | bytes | | File data `irsync` wrote to disk. |
 | `irsync_wire_bytes_total` | bytes | `dir` | Bytes on the QUIC connection: `tx` or `rx`. |
 | `irsync_deleted_total` | count | | Paths the receiver deleted. |
+| `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
+| `irsync_piece_buffers_freed_total` | count | | Buffers freed after use because the pool already held as many idle ones as it keeps. |
+| `process_minor_page_faults_total` | count | | Page faults served without reading from disk, mostly memory the process touches for the first time. Always 0 on Windows. |
 | `irsync_reconnects_total` | count | `reason` | Client reconnects: `dial` (no connection yet) or `lost`. |
 | `irsync_quic_lost_packets_total` | count | | QUIC packets lost, sampled once a second. |
 
@@ -62,6 +66,22 @@ column.
 | `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. Always 0 on Windows. |
 | `process_max_resident_memory_bytes` | bytes | | Peak resident set size. Always 0 on Windows. |
 | `process_open_fds` | count | | Open file descriptors. |
+
+## The buffer pool
+
+Each piece of file data arrives in a frame of about 64 KiB. Once a piece is
+written, its buffer goes to a pool of up to 32 idle ones (about 2 MiB), and
+the next frame is read into it. Without the pool, each frame gets fresh memory
+from the kernel, which costs a page fault for every 4 KiB of it.
+
+- `source="new"` growing during a transfer means no idle buffer was there
+  when a frame arrived: more pieces were waiting to be written than the pool
+  had given back.
+- `irsync_piece_buffers_freed_total` growing means the pool was full when a
+  buffer came back.
+- Only when both grow during the same transfer would a larger pool help: the
+  pieces in flight swing by more than the pool holds. If only `new` grows,
+  the pool is never full, and a larger one would change nothing.
 
 ## Busy time and peer wait
 

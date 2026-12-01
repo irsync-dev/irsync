@@ -88,6 +88,7 @@ pub fn process_usage() -> Option<Usage> {
         cpu_user: timeval(u.user_time()),
         cpu_sys: timeval(u.system_time()),
         max_rss: rss_bytes(u.max_rss()),
+        minor_faults: u64::try_from(u.minor_page_faults()).unwrap_or(0),
     })
 }
 
@@ -193,6 +194,20 @@ mod tests {
         // A soft limit already at or above the target is left alone.
         assert_eq!(raise_handle_limit().unwrap(), as_u64(target));
         setrlimit(Resource::RLIMIT_NOFILE, soft, hard).unwrap();
+    }
+
+    /// Touching fresh memory shows up as minor page faults. With huge pages
+    /// one fault can map 2 MiB, so 64 MiB may take as few as 32.
+    #[test]
+    fn touching_new_memory_counts_minor_page_faults() {
+        let before = process_usage().unwrap().minor_faults;
+        let mut v = vec![0u8; 64 << 20];
+        for page in v.chunks_mut(4096) {
+            page[0] = 1;
+        }
+        std::hint::black_box(&v);
+        let after = process_usage().unwrap().minor_faults;
+        assert!(after >= before + 32, "{before} -> {after}");
     }
 
     #[test]

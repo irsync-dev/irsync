@@ -4,6 +4,7 @@
 //! protobuf-encoded message. Nothing else goes on the wire.
 
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use irsync_proto::capture::v1::{stream_event, Direction};
@@ -35,27 +36,62 @@ const POOL_MAX: usize = 32;
 /// (about 650,000 page faults on a push of 2.5 GB).
 static PIECES: Pool = Pool::new();
 
+/// How a buffer pool has been used since the process started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolUse {
+    /// Bodies read into a buffer the pool kept.
+    pub reused: u64,
+    /// Bodies read into a new buffer, the pool having none idle.
+    pub new: u64,
+    /// Buffers freed on their way back, the pool being full.
+    pub full: u64,
+}
+
+/// How [`PIECES`], the pool of data-frame buffers, has been used.
+pub fn piece_pool_use() -> PoolUse {
+    PIECES.usage()
+}
+
 /// Idle buffers of [`INITIAL_BODY_CAPACITY`] bytes.
 struct Pool {
     idle: Mutex<Vec<Vec<u8>>>,
+    reused: AtomicU64,
+    new: AtomicU64,
+    full: AtomicU64,
 }
 
 impl Pool {
     const fn new() -> Pool {
         Pool {
             idle: Mutex::new(Vec::new()),
+            reused: AtomicU64::new(0),
+            new: AtomicU64::new(0),
+            full: AtomicU64::new(0),
+        }
+    }
+
+    fn usage(&self) -> PoolUse {
+        PoolUse {
+            reused: self.reused.load(Ordering::Relaxed),
+            new: self.new.load(Ordering::Relaxed),
+            full: self.full.load(Ordering::Relaxed),
         }
     }
 
     /// An empty body of [`INITIAL_BODY_CAPACITY`] that goes back to `self`
     /// when dropped.
     fn take(&'static self) -> Body {
-        let buf = self
-            .idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop()
-            .unwrap_or_else(|| Vec::with_capacity(INITIAL_BODY_CAPACITY));
+        let buf = self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let buf = match buf {
+            Some(buf) => {
+                self.reused.fetch_add(1, Ordering::Relaxed);
+                buf
+            }
+            None => {
+                self.new.fetch_add(1, Ordering::Relaxed);
+                Vec::with_capacity(INITIAL_BODY_CAPACITY)
+            }
+        };
         Body {
             buf,
             pool: Some(self),
@@ -71,6 +107,8 @@ impl Pool {
         if idle.len() < POOL_MAX {
             buf.clear();
             idle.push(buf);
+        } else {
+            self.full.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -443,6 +481,24 @@ mod tests {
         let bodies: Vec<Body> = (0..POOL_MAX + 1).map(|_| pool.take()).collect();
         drop(bodies);
         assert_eq!(idle(pool), POOL_MAX);
+    }
+
+    /// The pool counts the bodies it serves from an idle buffer and from a
+    /// new one, and the buffers it frees for want of room.
+    #[test]
+    fn the_pool_counts_reused_new_and_overflowing_buffers() {
+        let pool = pool();
+        let bodies: Vec<Body> = (0..POOL_MAX + 1).map(|_| pool.take()).collect();
+        drop(bodies);
+        drop(pool.take());
+        assert_eq!(
+            pool.usage(),
+            PoolUse {
+                reused: 1,
+                new: POOL_MAX as u64 + 1,
+                full: 1,
+            }
+        );
     }
 
     #[tokio::test]
