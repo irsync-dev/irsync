@@ -214,6 +214,25 @@ pub async fn with_netsim<F: std::future::Future>(
     NETSIM.scope(n, f).await
 }
 
+/// Inside [`with_netsim`], drops every datagram the endpoint at `addr`
+/// sends for `span`, starting now: its link goes dead in that direction,
+/// while what it receives still arrives.
+#[cfg(feature = "netsim")]
+pub fn cut_link_from(addr: &EndpointAddr, span: std::time::Duration) {
+    let n = NETSIM
+        .try_with(Netsim::clone)
+        .expect("cut_link_from outside with_netsim");
+    let port = addr
+        .addrs
+        .iter()
+        .find_map(|a| match a {
+            iroh::TransportAddr::Custom(c) => irsync::net::netsim::socket_addr(c),
+            _ => None,
+        })
+        .expect("an address on the switchboard");
+    n.board.cut(port, span);
+}
+
 /// One offline endpoint for `side`: on the [`with_netsim`] switchboard when
 /// inside one, else on loopback.
 async fn endpoint_for(side: EndpointSide) -> Endpoint {

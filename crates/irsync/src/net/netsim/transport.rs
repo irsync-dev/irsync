@@ -53,6 +53,8 @@ pub enum WireChoice {
 pub struct Switchboard {
     ports: Mutex<Ports>,
     next_port: AtomicU64,
+    /// Ports whose outgoing datagrams are dropped, and until when: see [`Switchboard::cut`].
+    cuts: Mutex<HashMap<SocketAddrV4, Instant>>,
 }
 
 impl Switchboard {
@@ -81,6 +83,27 @@ impl Switchboard {
             local,
             rx,
         }
+    }
+
+    /// Drops every datagram the port at `from` sends for `span`, starting
+    /// now: a link that goes dead in that one direction, on the test's
+    /// command. A datagram counts as sent when it leaves the link model, so
+    /// one already on its way when the cut starts is lost too. A later cut
+    /// of the same port replaces this one.
+    pub fn cut(&self, from: SocketAddrV4, span: Duration) {
+        self.cuts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(from, Instant::now() + span);
+    }
+
+    /// Whether the port at `from` is cut off now.
+    fn is_cut(&self, from: SocketAddrV4) -> bool {
+        self.cuts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&from)
+            .is_some_and(|until| Instant::now() < *until)
     }
 
     /// Hands `bytes` to the port at `dst`; false when nothing is plugged in there.
@@ -152,7 +175,8 @@ struct Shared {
 struct Counts {
     /// Handed to the transport to send.
     sent: AtomicU64,
-    /// Sent or received while an outage was open (client only).
+    /// Sent or received while an outage was open (client only), or sent
+    /// while the test had cut this port off ([`Switchboard::cut`]).
     outage_drops: AtomicU64,
     /// Refused by the socket, or sent to no port on the switchboard.
     send_errors: AtomicU64,
@@ -370,6 +394,12 @@ async fn deliver(
                         break;
                     }
                     let Reverse((_, _, dst, bytes)) = heap.pop().expect("peeked");
+                    if let Outlet::Memory(board) = &outlet {
+                        if board.is_cut(local) {
+                            counts.outage_drops.fetch_add(1, Relaxed);
+                            continue;
+                        }
+                    }
                     let res = match &outlet {
                         Outlet::Udp(socket) => socket.send_to(&bytes, dst).await.map(drop),
                         Outlet::Memory(board) => match dst {
@@ -573,6 +603,47 @@ mod tests {
         }
         let t = ep.shared.totals();
         assert_eq!((t.sent, t.send_errors), (1, 1));
+    }
+
+    /// A transport on `board` with no faults of its own.
+    fn open_on(board: &Arc<Switchboard>, side: Side) -> NetsimEndpoint {
+        NetsimTransport {
+            spec: Spec {
+                profile: ProfileName::TestWan,
+                side,
+                seed: 1,
+                stream: 1,
+                acks: None,
+            },
+            wire: WireChoice::Memory(board.clone()),
+        }
+        .open()
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cut_port_sends_nothing_until_the_cut_ends() {
+        let board = Switchboard::new();
+        let a = open_on(&board, Side::Daemon);
+        let mut b = open_on(&board, Side::Client);
+        let to_b = b.shared.local;
+        board.cut(a.shared.local, Duration::from_secs(10));
+        a.shared.send(to_b, &[1u8; 10], None);
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        a.shared.send(to_b, &[2u8; 10], None);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        a.shared.send(to_b, &[3u8; 10], None);
+        // test-wan delays each datagram by 40 ms
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Inlet::Memory(port) = &mut b.inlet else {
+            unreachable!()
+        };
+        let mut got = Vec::new();
+        while let Ok((_, bytes)) = port.rx.try_recv() {
+            got.push(bytes[0]);
+        }
+        assert_eq!(got, [3]);
+        assert_eq!(a.shared.totals().outage_drops, 2);
     }
 
     #[test]

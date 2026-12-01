@@ -1312,6 +1312,8 @@ async fn a_client_with_only_admin_passes_the_gate() {
 // the daemon waits for the client to close, up to `ANSWER_WAIT`. With this
 // QUIC library, data that has arrived stays readable after the close: the
 // two late-read tests pass either way, and are there in case that changes.
+// What the wait is for, an answer whose packets are lost, the two cut-link
+// tests show on the in-process fault layer.
 
 /// Sends `h` over a fresh connection, then waits `delay` before reading the
 /// reply, as a slow client would. Closes the connection once it has read it.
@@ -1450,6 +1452,88 @@ async fn the_daemon_waits_for_the_client_to_close_up_to_a_bound() {
         let _ = d.task.await;
     })
     .await;
+}
+
+/// How long [`exchange_through_a_cut`] drops the daemon's packets: longer
+/// than the 5 s the daemon once waited before closing, shorter than
+/// `ANSWER_WAIT`.
+#[cfg(feature = "netsim")]
+const CUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Sends `h` to a daemon serving `rw`, through the in-process fault layer,
+/// and drops every packet the daemon sends for [`CUT`] from the moment the
+/// Hello is on its way: the answer is lost and has to be sent again once
+/// the link is back. Reads the reply, checks it came after the cut, and
+/// closes the connection, as every client does.
+#[cfg(feature = "netsim")]
+async fn exchange_through_a_cut(h: Hello) -> Result<HelloReply, String> {
+    use irsync::net::netsim::ProfileName;
+    use irsync::net::ANSWER_WAIT;
+    common::with_netsim(ProfileName::TestWan, 1, async {
+        let client = client_endpoint().await;
+        let dir = tempfile::tempdir().unwrap();
+        let d = spawn_daemon(
+            vec![("rw", dir.path().to_path_buf(), false)],
+            MemoryAuthorizer::single(client.id(), grants(Access::ReadWrite)),
+        )
+        .await;
+        let conn = client.connect(d.addr.clone(), ALPN).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_msg(&mut send, &h).await.unwrap();
+        send.finish().unwrap();
+        let start = tokio::time::Instant::now();
+        common::cut_link_from(&d.addr, CUT);
+        let got = tokio::time::timeout(ANSWER_WAIT * 2, read_body(&mut recv))
+            .await
+            .map_err(|_| "no reply".to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+            .and_then(|b| b.ok_or_else(|| "end of stream before reply".to_string()))
+            .map(|body| HelloReply::decode(&body[..]).unwrap());
+        let took = start.elapsed();
+        conn.close(0u32.into(), b"done");
+        d.shutdown.cancel();
+        let _ = d.task.await;
+        if got.is_ok() {
+            assert!(
+                took >= CUT,
+                "the reply came through the cut, after {took:?}"
+            );
+        }
+        got
+    })
+    .await
+}
+
+/// A refusal whose packets are lost for longer than the daemon once waited
+/// still reaches the client: the daemon keeps the connection open until
+/// the client has it.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_refusal_survives_a_cut_link() {
+    let h = hello(b"/no/such", Direction::ClientSends).to_hello();
+    match exchange_through_a_cut(h).await.map(|r| r.reply) {
+        Ok(Some(hello_reply::Reply::Error(e))) => {
+            assert_eq!(e.code, Code::Unauthorized as i32, "{}", e.message);
+            assert_eq!(e.message, no_access(b"/no/such"));
+        }
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+}
+
+/// The same for a listing.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_listing_survives_a_cut_link() {
+    match exchange_through_a_cut(listing_hello())
+        .await
+        .map(|r| r.reply)
+    {
+        Ok(Some(hello_reply::Reply::Exports(list))) => {
+            let names: Vec<_> = list.exports.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(names, ["rw"]);
+        }
+        other => panic!("expected the listing, got {other:?}"),
+    }
 }
 
 /// A client with `all_paths` that spells an export's path in another case
