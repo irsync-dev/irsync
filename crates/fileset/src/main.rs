@@ -64,7 +64,7 @@ fn progress_for(spinner: bool, jobs: usize) -> Box<dyn Progress> {
     }
 }
 
-fn main() {
+pub fn main() {
     let cli = Cli::parse();
     let mut out = BufWriter::new(std::io::stdout().lock());
     let mut err = std::io::stderr();

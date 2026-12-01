@@ -2797,6 +2797,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "multicall"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "clap",
+ "console",
+ "filegen",
+ "fileset",
+ "iroh",
+ "irsync",
+ "irsync-proto",
+ "pbwalk",
+ "ssh-key",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "multimap"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

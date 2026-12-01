@@ -4,7 +4,7 @@ use clap::Parser;
 use filegen::cli::{Cli, Command, RunArgs};
 use filegen::run::{opts_from_args, run, Outcome, RunError};
 
-fn main() {
+pub fn main() {
     let cli = Cli::parse();
     match cli.command {
         Command::Run(args) => exit(run_command(args)),

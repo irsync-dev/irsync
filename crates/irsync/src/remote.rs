@@ -379,7 +379,7 @@ pub fn print(
                 }
                 Shape::GrantList(target) => print!(
                     "{}",
-                    crate::grant_list_text(
+                    super::grant_list_text(
                         &config.exports,
                         &config.clients,
                         v.allow_all_paths,

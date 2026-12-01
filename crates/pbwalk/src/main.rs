@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use pbwalk::{Args, Parser as _, Summary};
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     let args = Args::parse();
     let summary = match walk(&args) {
         Ok(summary) => summary,

@@ -56,7 +56,7 @@ macro_rules! say_out {
     };
 }
 
-fn main() {
+pub fn main() {
     let mut args = Args::parse();
     args.local_paths();
     // The receiver holds a descriptor per file in flight; see
