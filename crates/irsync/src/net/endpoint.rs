@@ -321,7 +321,7 @@ async fn build(
         );
     }
     let builder = match &opts.relay {
-        Relay::Default => Endpoint::builder(presets::N0),
+        Relay::Connect | Relay::Transfer => Endpoint::builder(presets::N0),
         Relay::Url(url) => Endpoint::builder(presets::N0).relay_mode(RelayMode::Custom(
             RelayMap::from(RelayUrl::from(url.clone())),
         )),

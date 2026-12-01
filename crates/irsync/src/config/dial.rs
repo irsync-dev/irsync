@@ -62,7 +62,7 @@ impl Default for Dial {
             dial_retries: reconnect.dial_retries,
             ssh_install: true,
             address: Vec::new(),
-            relay: Relay::Default,
+            relay: Relay::Connect,
             dht: true,
             dns: true,
             mdns: true,

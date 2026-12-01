@@ -1371,7 +1371,8 @@ pub async fn run_from_settings(
 pub(crate) fn startup_banner(version: &str, settings: &Settings) -> String {
     let d = &settings.daemon;
     let relay = match &d.relay {
-        Relay::Default => "default (n0)".to_string(),
+        Relay::Connect => "connect (n0)".to_string(),
+        Relay::Transfer => "transfer (n0)".to_string(),
         r => r.to_string(),
     };
     let on: Vec<&str> = [
@@ -1440,6 +1441,10 @@ mod banner_tests {
         assert!(b.starts_with("irsync daemon 9.9.9 started\n"));
         assert!(b.contains("relay: disabled"));
         assert!(b.contains("discovery: dns, mdns"));
+        let mut settings = Settings::default();
+        assert!(startup_banner("9.9.9", &settings).contains("relay: connect (n0)"));
+        settings.daemon.relay = Relay::Transfer;
+        assert!(startup_banner("9.9.9", &settings).contains("relay: transfer (n0)"));
     }
 }
 

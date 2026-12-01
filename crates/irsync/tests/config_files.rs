@@ -74,9 +74,21 @@ fn settings_tables_parse_and_expand_tilde() {
     assert_eq!(s.defaults.dial_retries, Some(2));
     assert_eq!(Settings::default().defaults.dial_retries, None);
     assert_eq!(s.daemon.relay, Relay::Disabled);
-    assert_eq!(Settings::default().daemon.relay, Relay::Default);
+    assert_eq!(Settings::default().daemon.relay, Relay::Connect);
     assert_eq!(s.daemon.listen.len(), 1);
     assert!(!s.daemon.discovery.dht && s.daemon.discovery.dns);
+}
+
+#[test]
+fn relay_default_is_refused_with_the_rename_text() {
+    use irsync::config::settings::RELAY_DEFAULT_RENAMED;
+    for t in [
+        "[defaults]\nrelay = \"default\"\n",
+        "[daemon]\nrelay = \"default\"\n",
+    ] {
+        let e = Settings::parse(t, p()).unwrap_err().to_string();
+        assert!(e.contains(RELAY_DEFAULT_RENAMED), "{e}");
+    }
 }
 
 #[test]

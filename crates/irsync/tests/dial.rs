@@ -43,7 +43,7 @@ fn nothing_set_is_the_built_in_default() {
     assert_eq!(d.reconnect, Duration::from_secs(86400));
     assert_eq!(d.dial_retries, 4);
     assert!(d.ssh_install && d.dht && d.dns && d.mdns);
-    assert_eq!(d.relay, Relay::Default);
+    assert_eq!(d.relay, Relay::Connect);
     assert_eq!(d.congestion, Congestion::Bbr);
     assert_eq!(d.pq_key_exchange, PqKeyExchange::Prefer);
     assert_eq!(d.idle_timeout, Duration::ZERO);
@@ -165,7 +165,7 @@ fn the_first_relay_that_is_set_decides() {
         };
         resolve(&flags, Some(&s), &d).relay
     };
-    assert_eq!(relay(None, None, None), Relay::Default);
+    assert_eq!(relay(None, None, None), Relay::Connect);
     assert_eq!(relay(None, None, Some("disabled")), Relay::Disabled);
     // A server's URL wins over [defaults]' "disabled", and its "disabled"
     // over [defaults]' URL.
@@ -178,8 +178,8 @@ fn the_first_relay_that_is_set_decides() {
         Relay::Disabled
     );
     assert_eq!(
-        relay(None, Some("default"), Some("disabled")),
-        Relay::Default
+        relay(None, Some("connect"), Some("disabled")),
+        Relay::Connect
     );
     // The flag wins over both, either way round.
     assert_eq!(

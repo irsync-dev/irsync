@@ -270,7 +270,7 @@ fn defaults_for_settings_keys() {
     );
     assert_eq!(default_of(&p("daemon.portmap")), Some(vec!["true".into()]));
     assert_eq!(default_of(&p("daemon.listen")), Some(vec![]));
-    assert_eq!(default_of(&p("daemon.relay")), Some(vec!["default".into()]));
+    assert_eq!(default_of(&p("daemon.relay")), Some(vec!["connect".into()]));
     assert_eq!(default_of(&p("daemon.dht")), Some(vec!["true".into()]));
     // Path defaults print as the file would hold them: home as `~`. The
     // config directory is `~/.config/irsync` on Unix, `%APPDATA%\irsync`
@@ -315,7 +315,7 @@ fn defaults_for_settings_keys() {
     );
     assert_eq!(
         default_of(&p("defaults.relay")),
-        Some(vec!["default".to_string()])
+        Some(vec!["connect".to_string()])
     );
     assert!(kind_of(&p("servers.home.relay_mode")).is_none());
     assert_eq!(
@@ -618,7 +618,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("telemetry.otlp_endpoint", &["http://c:4318/"]),
     ("telemetry.otlp_protocol", &["http"]),
     ("servers.nas.endpoint_id", &[ID5]),
-    ("servers.nas.relay", &["default"]),
+    ("servers.nas.relay", &["transfer"]),
     ("servers.nas.congestion", &["cubic"]),
     ("servers.nas.pq_key_exchange", &["require"]),
     ("servers.nas.address", &["10.0.0.1:4000"]),
@@ -839,7 +839,7 @@ fn set_refuses_what_the_message_cannot_hold_and_changes_nothing() {
     let e = set(&mut m, &p("defaults.relay"), Value::Text("bogus".into())).unwrap_err();
     assert_eq!(
         e.to_string(),
-        "\"bogus\": expected default, disabled or a URL (relative URL without a base)"
+        "\"bogus\": expected connect, transfer, disabled or a URL (relative URL without a base)"
     );
 }
 

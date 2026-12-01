@@ -76,20 +76,35 @@ macro_rules! spelled {
 /// `[defaults]` and a server's table, and `--relay`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Relay {
-    /// n0's public relays.
+    /// n0's public relays, to connect only: a sync session that ends up
+    /// on a relay is closed.
     #[default]
-    Default,
+    Connect,
+    /// n0's public relays, for the sync as well.
+    Transfer,
     /// No relay: direct connections only. The lookups stay on.
     Disabled,
     /// A self-hosted relay.
     Url(Url),
 }
 
+/// The refusal for the old spelling `default`.
+pub const RELAY_DEFAULT_RENAMED: &str = "relay \"default\" was renamed: use \"connect\" (n0's relays to connect, syncs only over a direct path) or \"transfer\" (syncs may also run over n0's relays)";
+
+impl Relay {
+    /// Whether a sync session must stay off n0's relays: true for
+    /// `Connect`, and for a URL (any relay but n0's is allowed).
+    pub fn guarded(&self) -> bool {
+        matches!(self, Relay::Connect | Relay::Url(_))
+    }
+}
+
 impl std::fmt::Display for Relay {
     /// As the file spells it.
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Relay::Default => f.write_str("default"),
+            Relay::Connect => f.write_str("connect"),
+            Relay::Transfer => f.write_str("transfer"),
             Relay::Disabled => f.write_str("disabled"),
             Relay::Url(u) => f.write_str(u.as_str()),
         }
@@ -100,11 +115,13 @@ impl std::str::FromStr for Relay {
     type Err = String;
     fn from_str(s: &str) -> Result<Relay, String> {
         match s {
-            "default" => Ok(Relay::Default),
+            "connect" => Ok(Relay::Connect),
+            "transfer" => Ok(Relay::Transfer),
+            "default" => Err(RELAY_DEFAULT_RENAMED.to_string()),
             "disabled" => Ok(Relay::Disabled),
             _ => Url::parse(s)
                 .map(Relay::Url)
-                .map_err(|e| format!("{s:?}: expected default, disabled or a URL ({e})")),
+                .map_err(|e| format!("{s:?}: expected connect, transfer, disabled or a URL ({e})")),
         }
     }
 }
@@ -312,7 +329,7 @@ impl Default for DaemonSettings {
             max_dormant_sessions_per_key: 25,
             listen: Vec::new(),
             portmap: true,
-            relay: Relay::Default,
+            relay: Relay::Connect,
             congestion: Congestion::Bbr,
             pq_key_exchange: PqKeyExchange::Prefer,
             discovery: Discovery::default(),
@@ -506,5 +523,25 @@ impl Settings {
     /// The settings of a merged document (see [`super::file::Config`]).
     pub fn parse(text: &str, path: &Path) -> Result<Settings, ConfigError> {
         super::file::Config::parse(text, path).map(|c| c.settings)
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn default_is_renamed_and_guarding_follows_the_value() {
+        assert_eq!(
+            "default".parse::<Relay>(),
+            Err(RELAY_DEFAULT_RENAMED.to_string())
+        );
+        assert_eq!("connect".parse::<Relay>(), Ok(Relay::Connect));
+        assert_eq!("transfer".parse::<Relay>(), Ok(Relay::Transfer));
+        assert_eq!(Relay::default(), Relay::Connect);
+        assert!(Relay::Connect.guarded());
+        assert!(Relay::Url("https://r.example/".parse().unwrap()).guarded());
+        assert!(!Relay::Transfer.guarded());
+        assert!(!Relay::Disabled.guarded());
     }
 }

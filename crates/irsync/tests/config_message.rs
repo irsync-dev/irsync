@@ -267,7 +267,7 @@ fn from_message_checks_each_edit_again() {
                 ..Default::default()
             })
         }),
-        "f: [defaults]: \"not a url\": expected default, disabled or a URL (relative URL without a base)"
+        "f: [defaults]: \"not a url\": expected connect, transfer, disabled or a URL (relative URL without a base)"
     );
 }
 
@@ -320,7 +320,7 @@ fn errors_are_those_of_config_parse() {
         ),
         (
             "[defaults]\nrelay = \"not a url\"\n",
-            "f:2: \"not a url\": expected default, disabled or a URL (relative URL without a base)",
+            "f:2: \"not a url\": expected connect, transfer, disabled or a URL (relative URL without a base)",
         ),
         (
             "[telemetry]\notlp_protocol = \"udp\"\n",
@@ -376,7 +376,7 @@ fn errors_are_those_of_config_parse() {
         ),
         (
             "[defaults]\nrelay = \"x\"\n",
-            "f:2: \"x\": expected default, disabled or a URL (relative URL without a base)",
+            "f:2: \"x\": expected connect, transfer, disabled or a URL (relative URL without a base)",
         ),
         (
             "[daemon]\ncongestion = \"reno\"\n",
