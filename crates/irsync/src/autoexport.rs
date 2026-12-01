@@ -77,6 +77,35 @@ pub fn auto_export_dir(
     }
 }
 
+/// Makes the directory of an automatic export again when it was deleted
+/// on the server (#374), as [`auto_export_dir`] made it for the first
+/// push: `root` alone, and only when its parent is a directory. True when
+/// it was made; false when something is there already (the session judges
+/// what). [`AutoExportError::NotFound`] when the parent is missing too.
+pub fn recreate_root(root: &Path) -> Result<bool, AutoExportError> {
+    let native = crate::platform::native_path(root).map_err(|_| AutoExportError::NotFound)?;
+    match std::fs::symlink_metadata(&native) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Ok(false),
+    }
+    if !root
+        .parent()
+        .is_some_and(|p| crate::platform::native_path(p).is_ok_and(|p| p.is_dir()))
+    {
+        return Err(AutoExportError::NotFound);
+    }
+    check_root(root)?;
+    match std::fs::create_dir(&native) {
+        Ok(()) => Ok(true),
+        // Made meanwhile by another connection.
+        Err(_) if native.is_dir() => Ok(false),
+        Err(e) => Err(AutoExportError::Create {
+            path: root.to_path_buf(),
+            error: e.to_string(),
+        }),
+    }
+}
+
 /// Refuses `/`, a path that is not UTF-8 and (on Windows) one that is not
 /// on a local NTFS volume as an automatic export.
 pub fn check_root(root: &Path) -> Result<(), AutoExportError> {

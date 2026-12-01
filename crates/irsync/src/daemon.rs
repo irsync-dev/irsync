@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::authz::{Access, Authorizer, AuthzError, FileAuthorizer, Permissions, Snapshot};
-use crate::autoexport::{auto_export_dir, check_root, AutoExportError};
+use crate::autoexport::{auto_export_dir, check_root, recreate_root, AutoExportError};
 use crate::config::exports::Export;
 use crate::config::file::Config;
 use crate::config::paths::Paths;
@@ -797,7 +797,46 @@ async fn admit_target<'a>(
         }
         None => return Err(no_access(t.path)),
     };
-    inner_export_check(shared, snap, grants, id, t, resolved, rel).await
+    let (resolved, rel) = inner_export_check(shared, snap, grants, id, t, resolved, rel).await?;
+    if t.push && resolved.export.auto {
+        recreate_auto_root(id, resolved.name, &resolved.export.path).await?;
+    }
+    Ok((resolved, rel))
+}
+
+/// A push through an automatic export whose directory was deleted on the
+/// server makes it again (#374), as the first push made it: the key has
+/// `all_paths` and may create that path anyway. An export added by hand
+/// never gets here; its missing root may be a disk that is not mounted.
+/// When the directory above is gone too, nothing is made, and the session
+/// refuses the missing root as before.
+async fn recreate_auto_root(
+    id: iroh::EndpointId,
+    name: &str,
+    root: &Path,
+) -> Result<(), (Code, String)> {
+    let r = root.to_path_buf();
+    let made = tokio::task::spawn_blocking(move || recreate_root(&r))
+        .await
+        .unwrap_or_else(|e| {
+            Err(AutoExportError::Create {
+                path: root.to_path_buf(),
+                error: e.to_string(),
+            })
+        });
+    match made {
+        Ok(true) => {
+            tracing::info!(
+                peer = %id.fmt_short(),
+                export = %name,
+                path = %root.display(),
+                "made the deleted directory of an automatic export again"
+            );
+            Ok(())
+        }
+        Ok(false) | Err(AutoExportError::NotFound) => Ok(()),
+        Err(e) => Err((Code::BadPath, e.to_string())),
+    }
 }
 
 /// A request must not reach another export's directory through an outer
