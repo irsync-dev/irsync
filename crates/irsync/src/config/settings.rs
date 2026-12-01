@@ -264,6 +264,8 @@ pub struct Defaults {
     pub pq_key_exchange: Option<PqKeyExchange>,
     /// Drop a connection idle this long; zero: never.
     pub idle_timeout: Option<Duration>,
+    /// How long a sync waits for a direct path under `connect` or a URL.
+    pub direct_timeout: Option<Duration>,
 }
 
 /// How long an interrupted session and its partial files are kept: the
@@ -275,6 +277,9 @@ pub const DORMANT_SESSION_TIMEOUT: Duration = Duration::from_secs(7 * 86400);
 pub struct DaemonSettings {
     pub identity: PathBuf,
     pub idle_timeout: Duration,
+    /// How long a sync waits for a direct path before it is closed, when
+    /// the relay is `connect` or a URL.
+    pub direct_timeout: Duration,
     pub dormant_session_timeout: Duration,
     /// How many dormant sessions one key may leave in an export; the oldest
     /// goes when there are more. Zero: no limit.
@@ -325,6 +330,7 @@ impl Default for DaemonSettings {
         DaemonSettings {
             identity: paths::config_dir().join("daemon_ed25519"),
             idle_timeout: crate::session::engine::DAEMON_IDLE_TIMEOUT,
+            direct_timeout: super::dial::DEFAULT_DIRECT_TIMEOUT,
             dormant_session_timeout: DORMANT_SESSION_TIMEOUT,
             max_dormant_sessions_per_key: 25,
             listen: Vec::new(),
@@ -411,6 +417,7 @@ impl Defaults {
             congestion: Congestion::from_optional(c.congestion)?,
             pq_key_exchange: PqKeyExchange::from_optional(c.pq_key_exchange)?,
             idle_timeout: duration_from(c.idle_timeout.as_ref())?,
+            direct_timeout: duration_from(c.direct_timeout.as_ref())?,
         })
     }
 }
@@ -430,6 +437,8 @@ impl DaemonSettings {
         Ok(DaemonSettings {
             identity: d.identity.as_ref().map_or(defaults.identity, PathBuf::from),
             idle_timeout: duration_from(d.idle_timeout.as_ref())?.unwrap_or(defaults.idle_timeout),
+            direct_timeout: duration_from(d.direct_timeout.as_ref())?
+                .unwrap_or(defaults.direct_timeout),
             dormant_session_timeout: duration_from(d.dormant_session_timeout.as_ref())?
                 .unwrap_or(defaults.dormant_session_timeout),
             max_dormant_sessions_per_key: d

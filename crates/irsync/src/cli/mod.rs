@@ -1285,6 +1285,11 @@ pub struct ConnArgs {
     /// 0 = never (default: `idle_timeout` from `[defaults]`, else 0).
     #[arg(long, value_name = "DUR", value_parser = duration::parse)]
     pub idle_timeout: Option<Duration>,
+    /// How long a sync waits for a direct path before it gives up, when
+    /// the relay is n0's (connect) or your own; default: `direct_timeout`
+    /// from the server entry, else `[defaults]`, else 15s.
+    #[arg(long, value_name = "DUR", value_parser = duration::parse)]
+    pub direct_timeout: Option<Duration>,
     /// How often to retry a server that has not answered yet, with growing
     /// waits (1s, 2s, 4s, ...), before giving up; 0 gives up on the first
     /// failure (default: `dial_retries` from the server entry or
@@ -1433,6 +1438,7 @@ impl SyncOptions {
     pub fn for_pair(args: &Args, conn: &ConnArgs) -> SyncOptions {
         SyncOptions {
             idle_timeout: conn.idle_timeout,
+            direct_timeout: conn.direct_timeout,
             dial_retries: conn.dial_retries,
             relay: conn.relay.clone(),
             pq_key_exchange: conn.pq_key_exchange,
@@ -1484,6 +1490,7 @@ impl SyncOptions {
             progress: a.progress || a.info.as_deref().is_some_and(info_asks_progress),
             itemize: a.itemize_changes,
             idle_timeout: a.conn.idle_timeout,
+            direct_timeout: a.conn.direct_timeout,
             parallel: a.parallel,
             reconnect: a.reconnect,
             dial_retries: a.conn.dial_retries,

@@ -6,6 +6,10 @@ use super::settings::{Congestion, Defaults, PqKeyExchange, Relay};
 use crate::net::addr::HostPort;
 use std::time::Duration;
 
+/// How long a sync waits for a direct path before it gives up, when the
+/// relay is n0's (`connect`) or your own.
+pub const DEFAULT_DIRECT_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// What the command line says about a dial; what it leaves unset, the
 /// config decides.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +28,8 @@ pub struct DialFlags {
     pub pq_key_exchange: Option<PqKeyExchange>,
     /// `--idle-timeout`.
     pub idle_timeout: Option<Duration>,
+    /// `--direct-timeout`.
+    pub direct_timeout: Option<Duration>,
     /// `--address`: replaces the server's `address`.
     pub address: Vec<HostPort>,
 }
@@ -51,6 +57,9 @@ pub struct Dial {
     pub pq_key_exchange: PqKeyExchange,
     /// Drop a connection idle this long; zero: never.
     pub idle_timeout: Duration,
+    /// How long a sync waits for a direct path when the relay is n0's
+    /// (`connect`) or your own.
+    pub direct_timeout: Duration,
 }
 
 impl Default for Dial {
@@ -69,6 +78,7 @@ impl Default for Dial {
             congestion: Congestion::default(),
             pq_key_exchange: PqKeyExchange::default(),
             idle_timeout: Duration::ZERO,
+            direct_timeout: DEFAULT_DIRECT_TIMEOUT,
         }
     }
 }
@@ -163,6 +173,14 @@ impl Dial {
             idle_timeout: first(
                 [flags.idle_timeout, defaults.idle_timeout],
                 builtin.idle_timeout,
+            ),
+            direct_timeout: first(
+                [
+                    flags.direct_timeout,
+                    of(server, |s| s.direct_timeout),
+                    defaults.direct_timeout,
+                ],
+                builtin.direct_timeout,
             ),
         })
     }

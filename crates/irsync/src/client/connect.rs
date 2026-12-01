@@ -192,6 +192,7 @@ fn dial_flags(opts: &SyncOptions) -> anyhow::Result<DialFlags> {
         no_mdns: opts.no_mdns,
         pq_key_exchange: opts.pq_key_exchange,
         idle_timeout: opts.idle_timeout,
+        direct_timeout: opts.direct_timeout,
         address: opts.addresses.clone(),
     })
 }

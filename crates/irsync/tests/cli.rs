@@ -438,6 +438,17 @@ fn idle_timeout_takes_a_duration_and_parallel_zero_is_rejected() {
 }
 
 #[test]
+fn direct_timeout_takes_a_duration() {
+    let secs = std::time::Duration::from_secs;
+    assert_eq!(opts(&["a", "h:m"]).direct_timeout, None);
+    assert_eq!(
+        opts(&["--direct-timeout", "30s", "a", "h:m"]).direct_timeout,
+        Some(secs(30))
+    );
+    assert!(Args::try_parse_from(["irsync", "--direct-timeout", "soon", "a", "h:m"]).is_err());
+}
+
+#[test]
 fn irsync_flags_and_misc() {
     let o = opts(&[
         "-vv",

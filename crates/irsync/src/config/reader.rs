@@ -65,6 +65,8 @@ struct RawDefaults {
     pq_key_exchange: Option<Text<PqKeyExchange>>,
     #[serde(default, deserialize_with = "de_opt_duration")]
     idle_timeout: Option<Duration>,
+    #[serde(default, deserialize_with = "de_opt_duration")]
+    direct_timeout: Option<Duration>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +91,8 @@ struct RawDaemon {
     debug_addr: Option<String>,
     allow_all_paths: Option<bool>,
     allow_root: Option<bool>,
+    #[serde(default, deserialize_with = "de_opt_duration")]
+    direct_timeout: Option<Duration>,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +117,8 @@ struct RawServer {
     parallel: Option<u32>,
     #[serde(default, deserialize_with = "de_opt_duration")]
     reconnect: Option<Duration>,
+    #[serde(default, deserialize_with = "de_opt_duration")]
+    direct_timeout: Option<Duration>,
     dial_retries: Option<u32>,
     ssh: Option<String>,
     ssh_aliases: Option<Vec<String>>,
@@ -375,6 +381,7 @@ fn defaults(r: RawDefaults) -> pb::Defaults {
         congestion: r.congestion.map(number),
         pq_key_exchange: r.pq_key_exchange.map(number),
         idle_timeout: r.idle_timeout.map(duration::to_proto),
+        direct_timeout: r.direct_timeout.map(duration::to_proto),
         ..Default::default()
     }
 }
@@ -398,6 +405,7 @@ fn daemon(r: RawDaemon) -> pb::Daemon {
         debug_addr: r.debug_addr,
         allow_all_paths: r.allow_all_paths,
         allow_root: r.allow_root,
+        direct_timeout: r.direct_timeout.map(duration::to_proto),
         ..Default::default()
     }
 }
@@ -466,6 +474,7 @@ fn servers(
             address_set,
             parallel: r.parallel,
             reconnect: r.reconnect.map(duration::to_proto),
+            direct_timeout: r.direct_timeout.map(duration::to_proto),
             dial_retries: r.dial_retries,
             dht: r.dht,
             dns: r.dns,

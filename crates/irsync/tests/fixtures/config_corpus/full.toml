@@ -15,10 +15,12 @@ mdns = false
 congestion = "cubic"
 pq_key_exchange = "require"
 idle_timeout = "45s"
+direct_timeout = "20s"
 
 [daemon]
 identity = "~/keys/daemon"
 idle_timeout = "2h"
+direct_timeout = "25s"
 dormant_session_timeout = "3d"
 max_dormant_sessions_per_key = 5
 listen = ["0.0.0.0:7000", "[::]:7000"]
@@ -51,6 +53,7 @@ congestion = "cubic"
 pq_key_exchange = "require"
 parallel = 3
 reconnect = "30m"
+direct_timeout = "30s"
 dial_retries = 2
 ssh = "me@nas"
 ssh_aliases = ["10.0.0.2", "nas.local"]

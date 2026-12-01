@@ -118,6 +118,9 @@ pub static KEYS: &[Key] = &[
     with("defaults.idle_timeout", Duration, || {
         one(super::duration::format(Dial::default().idle_timeout))
     }),
+    with("defaults.direct_timeout", Duration, || {
+        one(super::duration::format(Dial::default().direct_timeout))
+    }),
     key("daemon", Table),
     with("daemon.identity", Path, || {
         as_written(&Settings::default().daemon.identity)
@@ -125,6 +128,11 @@ pub static KEYS: &[Key] = &[
     with("daemon.idle_timeout", Duration, || {
         one(super::duration::format(
             Settings::default().daemon.idle_timeout,
+        ))
+    }),
+    with("daemon.direct_timeout", Duration, || {
+        one(super::duration::format(
+            Settings::default().daemon.direct_timeout,
         ))
     }),
     with("daemon.dormant_session_timeout", Duration, || {
@@ -188,6 +196,7 @@ pub static KEYS: &[Key] = &[
     key("servers.*.pq_key_exchange", Str),
     key("servers.*.parallel", Int),
     key("servers.*.reconnect", Duration),
+    key("servers.*.direct_timeout", Duration),
     key("servers.*.dial_retries", Int),
     key("servers.*.ssh", Str),
     key("servers.*.ssh_aliases", StrArray),

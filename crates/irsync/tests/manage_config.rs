@@ -180,6 +180,7 @@ const NO_DEFAULT: &[&str] = &[
     "servers.*.ssh_aliases",
     "servers.*.parallel",
     "servers.*.reconnect",
+    "servers.*.direct_timeout",
     "servers.*.dial_retries",
     "servers.*.dht",
     "servers.*.dns",
@@ -251,6 +252,17 @@ fn export_flags_default_to_off_for_an_export_that_exists() {
     assert_eq!(
         get_or_default(&m, &p("daemon.allow_root")).unwrap(),
         Some(strings(&["false"]))
+    );
+}
+
+#[test]
+fn direct_timeout_keys_default_to_15s() {
+    for key in ["defaults.direct_timeout", "daemon.direct_timeout"] {
+        assert_eq!(default_of(&p(key)), Some(vec!["15s".into()]), "{key}");
+    }
+    assert_eq!(
+        kind_of(&p("servers.home.direct_timeout")),
+        Some(Kind::Duration)
     );
 }
 
@@ -600,8 +612,10 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("defaults.congestion", &["cubic"]),
     ("defaults.pq_key_exchange", &["require"]),
     ("defaults.idle_timeout", &["45s"]),
+    ("defaults.direct_timeout", &["20s"]),
     ("daemon.identity", &["/d"]),
     ("daemon.idle_timeout", &["10m"]),
+    ("daemon.direct_timeout", &["25s"]),
     ("daemon.dormant_session_timeout", &["1d"]),
     ("daemon.max_dormant_sessions_per_key", &["3"]),
     ("daemon.listen", &["0.0.0.0:0", "[::]:0"]),
@@ -624,6 +638,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("servers.nas.address", &["10.0.0.1:4000"]),
     ("servers.nas.parallel", &["4"]),
     ("servers.nas.reconnect", &["1h"]),
+    ("servers.nas.direct_timeout", &["30s"]),
     ("servers.nas.dial_retries", &["2"]),
     ("servers.nas.dht", &["false"]),
     ("servers.nas.dns", &["false"]),
