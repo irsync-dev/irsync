@@ -1,0 +1,27 @@
+[package]
+name = "multicall"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "irsync, fileset, pbwalk and filegen in one binary, picked by the name it runs under; not released (#361)"
+
+[[bin]]
+name = "irsync-multi"
+path = "src/main.rs"
+
+[features]
+default = ["fileset"]
+fileset = ["dep:fileset"]
+pbwalk = ["dep:pbwalk"]
+filegen = ["dep:filegen"]
+
+[dependencies]
+irsync = { path = "../irsync" }
+fileset = { path = "../fileset", optional = true }
+pbwalk = { path = "../pbwalk", optional = true }
+filegen = { path = "../filegen", optional = true }
+
+[lints]
+workspace = true

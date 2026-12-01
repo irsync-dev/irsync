@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod program;
 pub mod render;
 pub mod schema;
 pub mod totals;

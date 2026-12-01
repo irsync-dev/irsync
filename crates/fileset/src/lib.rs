@@ -8,6 +8,7 @@ pub mod hash;
 pub mod model;
 pub mod pipeline;
 pub mod platform;
+pub mod program;
 pub mod progress;
 pub mod report;
 pub mod store;
