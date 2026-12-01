@@ -5,13 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The kind of user service manager. A Windows service is the third kind,
-/// once the daemon runs on Windows (#277's design).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Manager {
-    Systemd,
-    Launchd,
-}
+/// The kind of user service manager.
+pub use crate::platform::ServiceManager as Manager;
 
 /// What `irsync pair` did about the user service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,18 +293,16 @@ fn run(name: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// The user service manager this session can talk to, if any: on Linux a
-/// systemd user instance (`systemctl --user show-environment` works), on
-/// macOS launchd.
+/// The user service manager this session can talk to, if any: the one the
+/// platform has ([`crate::platform::service_manager`]), when it answers. A
+/// systemd user instance answers when `systemctl --user show-environment`
+/// works; launchd when `launchctl` is there.
 pub fn detect() -> Option<Manager> {
-    if cfg!(target_os = "linux") {
-        run("systemctl", &["--user", "show-environment"])
+    match crate::platform::service_manager()? {
+        Manager::Systemd => run("systemctl", &["--user", "show-environment"])
             .ok()
-            .map(|_| Manager::Systemd)
-    } else if cfg!(target_os = "macos") {
-        tool("launchctl").map(|_| Manager::Launchd)
-    } else {
-        None
+            .map(|_| Manager::Systemd),
+        Manager::Launchd => tool("launchctl").map(|_| Manager::Launchd),
     }
 }
 

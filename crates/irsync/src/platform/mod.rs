@@ -140,6 +140,30 @@ impl Platform {
     }
 }
 
+/// The kind of manager that starts a user's own services, so the daemon
+/// `irsync pair` sets up starts again after a reboot. A Windows service is
+/// the third kind, once the daemon runs on Windows (#277's design).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceManager {
+    /// A systemd user instance (Linux).
+    Systemd,
+    /// launchd (macOS).
+    Launchd,
+}
+
+/// The user service manager this kind of system has, if irsync knows one:
+/// systemd on Linux, launchd on macOS, none elsewhere (FreeBSD and Windows
+/// for now). Whether this session can reach it is the caller's to check.
+pub const fn service_manager() -> Option<ServiceManager> {
+    if cfg!(target_os = "linux") {
+        Some(ServiceManager::Systemd)
+    } else if cfg!(target_os = "macos") {
+        Some(ServiceManager::Launchd)
+    } else {
+        None
+    }
+}
+
 /// What an operating-system error means to the caller, as [`cause`] reads
 /// it. Callers match on these instead of on error numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
