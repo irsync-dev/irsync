@@ -125,8 +125,9 @@ pub const PQ_REQUIRED_CLOSE: (u32, &[u8]) = (
 
 /// The close code and reason of a daemon whose relay setting holds syncs
 /// off n0's relays, when no other path came within its `direct_timeout`.
-/// The code is a rejected connection's, final for a client, unless an
-/// earlier attempt of the same run got through (then it is redialled).
+/// The code is a rejected connection's, final for a client, unless the
+/// daemon acknowledged a session earlier in the same run (then it is
+/// redialled, as after a lost connection).
 pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
     2,
     b"this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own",
