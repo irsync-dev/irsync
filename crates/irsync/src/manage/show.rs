@@ -9,6 +9,9 @@ use std::fmt::Write;
 use std::path::Path;
 
 fn file_line(label: &str, path: &Path) -> String {
+    if path.as_os_str().is_empty() {
+        return format!("{label}: none (the system names no folder for it)\n");
+    }
     let missing = if path.exists() { "" } else { " (missing)" };
     format!("{label}: {}{missing}\n", path.display())
 }

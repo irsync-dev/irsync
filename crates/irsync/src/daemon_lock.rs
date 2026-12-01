@@ -34,6 +34,8 @@ pub enum LockError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error(transparent)]
+    NoPlace(#[from] crate::config::paths::NoPlace),
 }
 
 /// The held lock; released when dropped (or when the process exits).
@@ -69,6 +71,7 @@ fn read_info(file: &mut File) -> LockInfo {
 
 /// Takes the daemon lock in `state_dir` and records this process in it.
 pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
+    let state_dir = crate::config::paths::require_state_dir(state_dir)?;
     let path = state_dir.join(LOCK_NAME);
     let io = |source| LockError::Io {
         path: path.clone(),
@@ -117,6 +120,8 @@ pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
 /// record is empty or unparseable (it is being written), the result is
 /// `LockInfo { pid: 0, .. }`: held, owner unknown.
 pub fn probe(state_dir: &Path) -> Option<LockInfo> {
+    // No state folder: no daemon can hold a lock there.
+    let state_dir = crate::config::paths::require_state_dir(state_dir).ok()?;
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)

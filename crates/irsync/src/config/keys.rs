@@ -47,7 +47,11 @@ fn one(v: impl ToString) -> Vec<String> {
 }
 
 /// A default path as the file would hold it: the home directory as `~`.
+/// Nothing when the system names no folder for it (the empty path).
 fn as_written(p: &Path) -> Vec<String> {
+    if p.as_os_str().is_empty() {
+        return Vec::new();
+    }
     one(
         match super::paths::home_dir().and_then(|h| p.strip_prefix(h).ok()) {
             // `~` and the system's separator: `~/` on Unix, `~\` on
@@ -230,5 +234,18 @@ impl Key {
     /// The last segment of the path.
     pub fn name(&self) -> &'static str {
         self.path.rsplit_once('.').map_or(self.path, |(_, n)| n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A default path the system names no folder for has no default to
+    /// show: no line, not an empty one or `.`.
+    #[test]
+    fn no_default_path_shows_nothing() {
+        assert!(as_written(Path::new("")).is_empty());
+        assert_eq!(as_written(Path::new("/a/b")), vec!["/a/b".to_string()]);
     }
 }

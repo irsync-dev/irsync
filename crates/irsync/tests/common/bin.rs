@@ -58,14 +58,16 @@ pub fn locations(home: impl AsRef<Path>) -> irsync::platform::Locations {
             _ => None,
         }
     };
-    irsync::platform::default_locations(&env).expect("a home gives every location")
+    irsync::platform::default_locations(&env)
 }
 
 /// The client key a command from [`irsync_command`] with `home` loads or
 /// generates when the config names none: `~/.config/irsync/id_ed25519` on
 /// Unix, `%USERPROFILE%\.irsync\id_ed25519` on Windows.
 pub fn client_key(home: impl AsRef<Path>) -> PathBuf {
-    locations(home).identity
+    locations(home)
+        .identity
+        .expect("a home gives the key a place")
 }
 
 /// The state directory of a command from [`irsync_command`].

@@ -390,6 +390,7 @@ fn combine_exit_codes(outcomes: &[Outcome], failed: usize, total: usize) -> i32 
 fn run_gc(dry_run: bool, log: LogArgs, files: &FilesArgs) -> i32 {
     let result = (|| -> anyhow::Result<usize> {
         let dir = Config::load(&file_paths(files))?.settings.state_dir;
+        crate::config::paths::require_state_dir(&dir)?;
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(async {
             let (mut parts, mut sessions, mut entries) = (0usize, 0u32, 0usize);
@@ -778,6 +779,7 @@ fn run_index(a: &IndexArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     let result = (|| -> anyhow::Result<i32> {
         let config = Config::load(&file_paths(files))?;
         let state = config.settings.state_dir;
+        crate::config::paths::require_state_dir(&state)?;
         let mut targets: Vec<(PathBuf, PathBuf)> = a
             .targets
             .iter()

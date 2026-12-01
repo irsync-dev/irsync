@@ -636,7 +636,7 @@ pub fn run(
     };
 
     let home = usable_home(crate::config::paths::home_dir());
-    let state = &settings.state_dir;
+    let state = crate::config::paths::require_state_dir(&settings.state_dir)?;
     let log = state.join("daemon.log");
     let exe = std::env::current_exe().context("finding this executable")?;
     // 2. The grant.

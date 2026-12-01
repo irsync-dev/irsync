@@ -575,3 +575,27 @@ fn a_volume_root_by_guid_is_a_volume_top() {
     assert!(!is_volume_top(t.path()));
     assert!(!is_volume_top(Path::new(&path)), "{path}");
 }
+
+/// With no variables and no system folders there is no default location,
+/// never one under the current directory; a profile alone gives the key.
+#[test]
+fn no_folders_name_no_locations() {
+    let none = |_: &str| -> Option<std::ffi::OsString> { None };
+    let nothing: fn() -> Option<std::path::PathBuf> = || None;
+    let l = super::locations_with(&none, [nothing, nothing, nothing]);
+    assert_eq!(l.config, None);
+    assert_eq!(l.state, None);
+    assert_eq!(l.key, None);
+    assert_eq!(l.identity, None);
+    let roaming = |k: &str| (k == "APPDATA").then(|| r"C:\r".into());
+    let l = super::locations_with(&roaming, [nothing, nothing, nothing]);
+    assert_eq!(
+        l.config,
+        Some(std::path::PathBuf::from(r"C:\r\irsync\irsync.toml"))
+    );
+    assert_eq!(
+        l.identity,
+        Some(std::path::PathBuf::from(r"C:\r\irsync\id_ed25519"))
+    );
+    assert_eq!(l.state, None);
+}

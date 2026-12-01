@@ -30,6 +30,8 @@ pub enum IndexError {
     BadArgument(&'static str),
     #[error("corrupt index: {0}")]
     Corrupt(&'static str),
+    #[error(transparent)]
+    NoPlace(#[from] crate::config::paths::NoPlace),
 }
 
 pub type Result<T> = std::result::Result<T, IndexError>;
@@ -922,6 +924,7 @@ impl Index {
     }
 
     pub fn open(state_dir: &Path, root: &Path) -> Result<Index> {
+        let state_dir = crate::config::paths::require_state_dir(state_dir)?;
         let canon = canonical_root(root)?;
         let h = blake3::hash(&crate::platform::os_to_bytes(canon.as_os_str()));
         let name: String = h.as_bytes()[..16]

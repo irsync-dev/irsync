@@ -47,7 +47,7 @@ pub enum IdentityError {
     #[error("invalid endpoint id: {0}")]
     BadEndpointId(String),
     #[error(
-        "no place for the client key: the system names no user profile or app data folder; name the key with --identity or `identity` under [defaults]"
+        "no place for the key: the system names no home or app data folder; name the client key with --identity or `identity` under [defaults], the daemon's with `identity` under [daemon]"
     )]
     NoKeyPlace,
 }
@@ -420,6 +420,9 @@ mod tests {
             load_identity_interactive(empty, &src),
             Err(IdentityError::NoKeyPlace)
         ));
-        assert!(IdentityError::NoKeyPlace.to_string().contains("--identity"));
+        let message = IdentityError::NoKeyPlace.to_string();
+        assert!(message.contains("--identity"), "{message}");
+        // The daemon's key has no default without a config folder either.
+        assert!(message.contains("[daemon]"), "{message}");
     }
 }
