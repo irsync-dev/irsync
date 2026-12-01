@@ -946,12 +946,15 @@ pub fn group_id(name: &str) -> Option<u32> {
 /// The home directory: `HOME` from `env` when set and not empty, else the
 /// password database (through `dirs::home_dir`, which reads `HOME` itself
 /// first: given the process's own environment, as irsync always does, it
-/// then finds it unset too). Exactly what `dirs::home_dir()` gives.
+/// then finds it unset too). Exactly what `dirs::home_dir()` gives, but
+/// only an absolute path: a relative `HOME` would put irsync's files under
+/// the current directory, so it counts as no home.
 pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::PathBuf> {
     env("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(dirs::home_dir)
+        .filter(|h| h.is_absolute())
 }
 
 /// `$XDG_CONFIG_HOME/irsync/irsync.toml` when that is an absolute path,
@@ -1091,6 +1094,15 @@ mod tests {
     /// Without a home and without XDG variables there is no default
     /// location at all, never one under the current directory; an XDG
     /// variable alone still names its own folder.
+    /// A relative `HOME` is no home: it would put the files under the
+    /// current directory.
+    #[test]
+    fn relative_home_is_no_home() {
+        let relative = |k: &str| (k == "HOME").then(|| "foo".into());
+        let home = super::home_dir(&relative);
+        assert!(home.as_ref().is_none_or(|h| h.is_absolute()), "{home:?}");
+    }
+
     #[test]
     fn no_home_names_no_locations() {
         let none = |_: &str| -> Option<std::ffi::OsString> { None };

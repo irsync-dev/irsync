@@ -1495,13 +1495,15 @@ pub fn group_id(_name: &str) -> Option<u32> {
 // and not empty, so a process started with them redirected is redirected
 // wholly; else from the system (the Known Folder API, through `dirs`), as
 // on Unix a missing `HOME` falls back to the password database. Never the
-// current directory, unless the system has no answer either.
+// current directory: with no answer from either there is no location.
 
-/// `name` from `env` as a path, when set and not empty.
+/// `name` from `env` as a path, when set to an absolute path. A relative
+/// one would be read against the current directory, so it counts as unset.
 fn env_path(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> Option<std::path::PathBuf> {
     env(name)
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 /// `name` from `env`, else what `system` says.

@@ -1323,10 +1323,16 @@ pub async fn run_from_settings(
     let all_paths =
         settings.daemon.allow_all_paths && clients.entries.values().any(|c| c.all_paths.is_some());
     if exports.exports.is_empty() && !all_paths {
-        tracing::warn!(
-            "no exports defined in {}; run irsync export add",
-            exports.path.display()
-        );
+        if exports.path.as_os_str().is_empty() {
+            tracing::warn!(
+                "no exports, and no config file: the system names no folder for it; start the daemon with --config PATH"
+            );
+        } else {
+            tracing::warn!(
+                "no exports defined in {}; run irsync export add",
+                exports.path.display()
+            );
+        }
     }
     let endpoint = endpoint_from_settings(&settings, pass).await?;
     // Printed only once startup can no longer fail (and again after every

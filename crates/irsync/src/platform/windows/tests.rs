@@ -599,3 +599,17 @@ fn no_folders_name_no_locations() {
     );
     assert_eq!(l.state, None);
 }
+
+/// A relative variable counts as unset: the location would be under the
+/// current directory.
+#[test]
+fn relative_variables_are_unset() {
+    let relative = |k: &str| {
+        matches!(k, "APPDATA" | "LOCALAPPDATA" | "USERPROFILE").then(|| r"rel\dir".into())
+    };
+    let nothing: fn() -> Option<std::path::PathBuf> = || None;
+    let l = super::locations_with(&relative, [nothing, nothing, nothing]);
+    assert_eq!(l.config, None);
+    assert_eq!(l.state, None);
+    assert_eq!(l.key, None);
+}

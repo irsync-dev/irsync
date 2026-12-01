@@ -308,6 +308,7 @@ pub fn refuse_to_generate_with_passphrase_file(
     path: &Path,
     src: &PassphraseSource,
 ) -> Result<(), IdentityError> {
+    check_key_path(path)?;
     if src.file.is_some() && path.symlink_metadata().is_err() {
         return Err(IdentityError::NoKeyWithPassphraseFile(path.to_path_buf()));
     }
@@ -418,6 +419,14 @@ mod tests {
         ));
         assert!(matches!(
             load_identity_interactive(empty, &src),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        let with_file = PassphraseSource {
+            file: Some(PathBuf::from("pw")),
+            ..PassphraseSource::default()
+        };
+        assert!(matches!(
+            refuse_to_generate_with_passphrase_file(empty, &with_file),
             Err(IdentityError::NoKeyPlace)
         ));
         let message = IdentityError::NoKeyPlace.to_string();

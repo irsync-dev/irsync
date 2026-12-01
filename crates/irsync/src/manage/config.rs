@@ -85,7 +85,14 @@ pub fn get_or_default(
 /// `None` when the key has no default or is not a key. A server's keys
 /// have none of their own: they fall back to `[defaults]`'s.
 pub fn default_of(path: &[String]) -> Option<Vec<String>> {
-    keys::find(path)?.default.map(|default| default())
+    let key = keys::find(path)?;
+    let lines = key.default.map(|default| default())?;
+    // A default path the system names no folder for shows no lines: that
+    // key is unset, without a default. (An empty list is a default.)
+    if lines.is_empty() && matches!(key.kind, keys::Kind::Path) {
+        return None;
+    }
+    Some(lines)
 }
 
 /// What `get` found.

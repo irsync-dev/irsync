@@ -45,7 +45,8 @@ client and the daemon use the same layout.
 Sometimes the system names no folder for these files. On Unix that means
 `HOME` is unset, the user has no home in the password database, and the XDG
 variable is unset too. On Windows it means the app data or profile folder
-can't be found. irsync then never falls back to the current directory:
+can't be found. A variable such as `HOME` or `APPDATA` that holds a relative
+path counts as unset. irsync then never falls back to the current directory:
 
 - With no config folder, irsync runs on its defaults. Commands that would
   change the config refuse and ask for `--config PATH`.

@@ -499,12 +499,8 @@ impl Settings {
             ("[daemon] identity", &mut settings.daemon.identity),
         ] {
             let written = p.to_string_lossy().into_owned();
-            let expanded = expand_tilde_with(&written, home.as_deref()).ok_or_else(|| {
-                super::file_error(
-                    path,
-                    format!("{key}: {written:?} starts with ~, but the system names no home folder; write the whole path"),
-                )
-            })?;
+            let expanded = expand_tilde_with(&written, home.as_deref())
+                .ok_or_else(|| super::file_error(path, super::no_home_for(key, &written)))?;
             // As this system means it (on Unix the path as written).
             *p = crate::platform::local_path(&expanded);
         }
