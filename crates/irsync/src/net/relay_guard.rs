@@ -23,26 +23,60 @@ pub enum PathClass {
     OtherRelay,
 }
 
-/// The URLs of n0's public relays.
+/// n0's public relays: a list of URLs, and for [`PublicRelays::n0`] also
+/// every host under [`N0_DOMAIN`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PublicRelays(Vec<RelayUrl>);
+pub struct PublicRelays {
+    urls: Vec<RelayUrl>,
+    /// Whether any relay under [`N0_DOMAIN`] counts too.
+    n0_domain: bool,
+}
+
+/// The domain n0's relays live under. Any relay host that is this domain
+/// or ends in `.` and it is n0's: staging relays, relays added or renamed
+/// after this build, and other spellings of the same host.
+pub const N0_DOMAIN: &str = "n0.iroh.link";
 
 impl PublicRelays {
-    /// n0's production relays.
+    /// n0's production relays, and any other relay under [`N0_DOMAIN`].
     pub fn n0() -> PublicRelays {
-        PublicRelays(iroh::defaults::prod::default_relay_map().urls::<Vec<_>>())
+        PublicRelays {
+            urls: iroh::defaults::prod::default_relay_map().urls::<Vec<_>>(),
+            n0_domain: true,
+        }
     }
 
-    /// A list of your own, for tests.
+    /// A list of your own, for tests: exactly these URLs, no domain rule.
     pub fn with(urls: impl IntoIterator<Item = RelayUrl>) -> PublicRelays {
-        PublicRelays(urls.into_iter().collect())
+        PublicRelays {
+            urls: urls.into_iter().collect(),
+            n0_domain: false,
+        }
     }
+
+    /// Whether `url` is one of these relays.
+    pub fn contains(&self, url: &RelayUrl) -> bool {
+        self.urls.contains(url) || (self.n0_domain && under_n0_domain(url))
+    }
+}
+
+/// Whether `url`'s host is [`N0_DOMAIN`] or below it (case and a
+/// trailing dot ignored).
+fn under_n0_domain(url: &RelayUrl) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    host == N0_DOMAIN
+        || host
+            .strip_suffix(N0_DOMAIN)
+            .is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// Sorts one path address into its class.
 pub fn classify(addr: &TransportAddr, public: &PublicRelays) -> PathClass {
     match addr {
-        TransportAddr::Relay(url) if public.0.contains(url) => PathClass::PublicRelay,
+        TransportAddr::Relay(url) if public.contains(url) => PathClass::PublicRelay,
         TransportAddr::Relay(_) => PathClass::OtherRelay,
         _ => PathClass::Direct,
     }
@@ -140,7 +174,7 @@ mod tests {
     fn classify_sorts_ip_custom_n0_and_other() {
         let public = PublicRelays::n0();
         assert_eq!(classify(&ip(), &public), PathClass::Direct);
-        let n0 = public.0[0].clone();
+        let n0 = public.urls[0].clone();
         assert_eq!(
             classify(&TransportAddr::Relay(n0), &public),
             PathClass::PublicRelay
@@ -156,7 +190,38 @@ mod tests {
 
     #[test]
     fn n0_list_is_not_empty() {
-        assert!(!PublicRelays::n0().0.is_empty());
+        assert!(!PublicRelays::n0().urls.is_empty());
+    }
+
+    #[test]
+    fn any_relay_under_n0_domain_is_n0s() {
+        let public = PublicRelays::n0();
+        let class = |s: &str| classify(&TransportAddr::Relay(url(s)), &public);
+        for n0 in [
+            "https://use1-1.relay.n0.iroh.link./",
+            "https://staging-use1-1.relay.n0.iroh.link",
+            "https://new-relay.n0.iroh.link",
+            "https://NEW-Relay.N0.Iroh.Link.",
+            "https://n0.iroh.link",
+        ] {
+            assert_eq!(class(n0), PathClass::PublicRelay, "{n0}");
+        }
+        for other in [
+            "https://relay.example.net",
+            "https://evil-n0.iroh.link.example.net",
+            "https://xn0.iroh.link",
+        ] {
+            assert_eq!(class(other), PathClass::OtherRelay, "{other}");
+        }
+        // A test list is exactly its URLs: the domain rule is n0()'s only.
+        let test = PublicRelays::with([url("https://relay.example.net")]);
+        assert_eq!(
+            classify(
+                &TransportAddr::Relay(url("https://new-relay.n0.iroh.link")),
+                &test
+            ),
+            PathClass::OtherRelay
+        );
     }
 
     #[tokio::test(start_paused = true)]
