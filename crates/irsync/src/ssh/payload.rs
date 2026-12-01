@@ -135,11 +135,9 @@ impl Staged {
         let mut tar = Command::new("tar");
         // No `._` entries for extended attributes on macOS.
         tar.env("COPYFILE_DISABLE", "1");
-        // macOS's bsdtar also writes extended attributes as records of their
-        // own: GNU tar on the server warns about each, and a Mac server may
-        // put quarantine back on the program. Only there: BusyBox tar and GNU
-        // tar before 1.27 refuse the flag.
-        if cfg!(target_os = "macos") {
+        // Extended attributes as records of their own: only where tar writes
+        // them (macOS), as older tars refuse the flag.
+        if crate::platform::tar_writes_xattrs() {
             tar.arg("--no-xattrs");
         }
         tar.arg("-chf")
@@ -504,7 +502,7 @@ mod tests {
     #[test]
     fn packed_tar_has_no_extended_attributes() {
         let (_d, exe) = bin_dir("irsync");
-        if cfg!(target_os = "macos") {
+        if crate::platform::tar_writes_xattrs() {
             let set = Command::new("xattr")
                 .args(["-w", "user.test", "1"])
                 .arg(&exe)

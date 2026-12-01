@@ -176,7 +176,8 @@ mod tests {
             "{net:?}"
         );
         assert!(process.peak_rss > 0, "{process:?}");
-        if cfg!(target_os = "linux") {
+        // Where this system counts open descriptors at all.
+        if crate::telemetry::process::sample().open_fds.is_some() {
             assert!(process.peak_fds > 0, "{process:?}");
         }
     }

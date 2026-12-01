@@ -162,7 +162,10 @@ Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsy
 file of the crate, in `src/` or `tests/`, names `nix`, `libc`,
 `std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
 `winapi_util`; the shared test helpers in `tests/common` are the
-exception. The crate denies `unsafe` code outside this module, except one SQLite call
+exception. It also fails when a file in `src/` names `target_os`: a choice
+by system gets a name in the platform module instead, such as
+`tar_writes_xattrs` or `FD_COUNT`. Tests may still be switched on or off
+by system with `#[cfg(target_os = ...)]`. The crate denies `unsafe` code outside this module, except one SQLite call
 for tests in `index.rs`. `Platform`
 in `mod.rs` answers what the rest of the code asks about the system it runs
 on, such as whether names fold case (`folds_case`).

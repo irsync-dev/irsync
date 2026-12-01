@@ -340,7 +340,9 @@ fn pair_reports_the_setup_and_the_service_howto() {
     assert!(err.find("pairing with") < err.find("set up myserver"));
     // The fake server is this machine, so the how-to is for its platform.
     let lines: Vec<&str> = err.lines().collect();
-    let service: &[&str] = if cfg!(target_os = "macos") {
+    let launchd =
+        irsync::platform::service_manager() == Some(irsync::platform::ServiceManager::Launchd);
+    let service: &[&str] = if launchd {
         &["  launchctl load -w ~/Library/LaunchAgents/org.irsync.daemon.plist"]
     } else {
         &["[Service]", "  systemctl --user enable --now irsync"]
