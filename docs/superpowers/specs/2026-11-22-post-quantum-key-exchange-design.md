@@ -74,12 +74,67 @@ Checked since, with issue 240: the builds for macOS, aarch64 Linux and
 FreeBSD 14, `tools/ci.sh release-build` and the netstress tests all pass.
 Through n0's relay the hybrid is negotiated, an older irsync still connects
 with X25519, and the hybrid handshake took about 93 ms against 67 ms for
-X25519. Connect time on a real direct link and bulk speed on aarch64 are
-still open (issue 254).
+X25519. Issue 254 found where that time went; see the next section.
 
 One thing seen along the way: a client that offers *only* the hybrid hangs
 against a classical-only server until it times out, while the reverse fails
 at once with `NoKxGroupsInCommon`. The design below does not depend on it.
+
+### Measured with issue 254
+
+Measured on 2026-12-01 between two machines on one LAN: an x86_64 Linux
+desktop and an Apple M4 Max on macOS 26.6. Connect times come from
+`crates/irsync/examples/kx_probe.rs`, which dials a fresh endpoint each time,
+alternates the hybrid and X25519, and counts the datagrams each handshake
+takes. `KX_CC=bbr` gives it irsync's own transport settings.
+
+**The hybrid costs no connect time with irsync's settings.** irsync uses
+BBR unless `congestion = "cubic"` is set. Median of 10 to 20 connects each,
+leaving out the first connect of each run (80 to 90 ms, the same for both):
+
+| Path | Hybrid | X25519 | Hybrid client, X25519-only server |
+| --- | --- | --- | --- |
+| LAN, direct (under 1 ms round trip) | 1.4 ms | 1.3 ms | 1.4 ms |
+| n0's relay, euc1-1 (about 21 ms round trip) | 21.6 ms | 21.5 ms | 21.6 ms |
+
+**The slower relay handshake came from the pacer, not the key exchange.**
+The pacer is the part of QUIC that spreads packets out over time. With
+Cubic, before the connection has measured its round trip, noq's pacer
+assumes 333 ms and lets only one datagram out at once. The hybrid's
+ClientHello needs two datagrams (about 1,500 bytes of TLS), so the second
+one waits about 26 ms, or until the server's first ACK arrives if that is
+sooner. The server's first answer is also two datagrams with the hybrid,
+and waits the same way. BBR starts with a high pacing rate and sends both
+at once. With Cubic on both sides, through the same relay:
+
+| Cubic, relay | Hybrid | X25519 | Hybrid client, X25519-only server |
+| --- | --- | --- | --- |
+| Connect | 48 to 51 ms | 21 to 22 ms | 41 to 42 ms |
+
+On the LAN the same wait is one round trip, under a millisecond: 2.1 ms
+against 1.2 ms. The probe of issue 240 used iroh's default transport, which
+is Cubic, so its 93 against 67 ms is likely the same effect. On a long link
+it would cost up to about 26 ms per connection, and only with
+`congestion = "cubic"`. Issue 434 is about avoiding it.
+
+**Falling back to an older peer costs no round trip.** rustls 0.23.46 sends
+two key shares: the hybrid, and the X25519 part of it on its own. A server
+without the hybrid picks the X25519 share, and no HelloRetryRequest is sent.
+The 57 ms seen in one earlier probe was the Cubic pacer again.
+
+**Bulk speed on Apple silicon is the same.** A pull of 2.5 GiB in 862 files
+over loopback on the M4 Max, ten interleaved runs each, `e4c7852` (ring)
+against `b73a6444` (aws-lc-rs, the merge of issue 240, right after it):
+
+| Build | Wall, median | Client CPU, median | Daemon CPU, median |
+| --- | --- | --- | --- |
+| ring | 10.67 s (10.45 to 10.86) | 42.8 s | 17.9 s |
+| aws-lc-rs | 10.58 s (10.38 to 10.76) | 42.4 s | 17.7 s |
+
+The difference is within the noise. On x86_64 aws-lc-rs was about 5%
+slower; on this machine it is not.
+
+Not measured: a link with added delay and loss, and aarch64 Linux.
 
 ## Design
 
@@ -159,6 +214,6 @@ under "What is left".
 Still open:
 
 - Connect time on a real direct link, bulk speed on aarch64, and why the
-  handshake is slower through a relay: issue 254.
+  handshake is slower through a relay. Done: issue 254.
 - A `--pq-key-exchange` flag for `irsync host add`, and a test for a
   resumed connection: issue 255.
