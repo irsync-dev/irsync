@@ -19,7 +19,9 @@ use super::engine::{
     PeerError, SessionRefused, TransportError,
 };
 use super::{control::hex, LocalSide, Outcome, SessionRecord, SyncHello, CLOSE_SUPERSEDED};
-use crate::net::relay_guard::{selected_classes, until_public, wait_allowed, RelayGuard};
+use crate::net::relay_guard::{
+    selected_classes, until_public, wait_allowed, PathClass, RelayGuard,
+};
 use crate::options::SyncOptions;
 use crate::platform::local_time;
 use crate::side::Side;
@@ -532,8 +534,19 @@ async fn guard_path(
     host: &str,
     acked: bool,
 ) -> anyhow::Result<()> {
-    tracing::info!("waiting for a direct path");
-    match wait_allowed(selected_classes(conn, &guard.public), guard.direct_timeout).await {
+    // Said at info only when there is something to wait for: the first
+    // path seen is n0's relay.
+    let mut first = true;
+    let classes = selected_classes(conn, &guard.public).inspect(move |class| {
+        if std::mem::take(&mut first) {
+            if *class == PathClass::PublicRelay {
+                tracing::info!("waiting for a direct path");
+            } else {
+                tracing::debug!(?class, "waiting for a direct path");
+            }
+        }
+    });
+    match wait_allowed(classes, guard.direct_timeout).await {
         Ok(()) => Ok(()),
         Err(e) => {
             let msg = no_direct_path_message(host, e.0);
