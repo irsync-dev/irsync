@@ -29,6 +29,7 @@ pub mod part_file;
 pub mod plan;
 #[allow(unsafe_code)]
 pub mod platform;
+pub mod program;
 pub mod resolve;
 pub mod scan;
 pub mod session;

@@ -17,6 +17,7 @@ pub mod ops;
 pub mod pace;
 pub mod pick;
 pub mod platform;
+pub mod program;
 pub mod run;
 pub mod sizes;
 pub mod state;
