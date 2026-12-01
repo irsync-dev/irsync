@@ -260,6 +260,28 @@ async fn connect_daemon_refuses_a_relayed_push() {
     assert!(rig.daemon.session_ids().is_empty(), "a session was hosted");
 }
 
+/// The client's own wait passes (it holds nothing back), but the daemon
+/// never sees a path off n0's relays and refuses before any session is
+/// acknowledged: the run fails once with the daemon's reason, and does not
+/// redial for the length of `max`.
+#[tokio::test]
+async fn daemon_refusal_before_any_ack_is_final_for_a_guarded_client() {
+    let rig = connect_daemon().await;
+    rig.seed();
+    let guard = RelayRig::guard(PublicRelays::with([]));
+    let (res, redials) =
+        tokio::time::timeout(Duration::from_secs(10), rig.push_counting(Some(guard)))
+            .await
+            .expect("gave up within 10 s");
+    let err = res.expect_err("no direct path: the daemon must refuse the push");
+    assert!(
+        format!("{err:#}").contains("allows syncs only over a direct path"),
+        "{err:#}"
+    );
+    assert_eq!(redials, 0, "redialled without an acknowledged session");
+    assert!(rig.daemon.session_ids().is_empty(), "a session was hosted");
+}
+
 #[tokio::test]
 async fn connect_daemon_answers_a_listing_over_the_relay() {
     let rig = connect_daemon().await;

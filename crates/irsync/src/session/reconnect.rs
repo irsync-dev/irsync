@@ -202,12 +202,12 @@ fn classify(err: &anyhow::Error, conn: Option<&Connection>) -> Next {
 }
 
 /// What a daemon's final close means for this run: a refusal for want of a
-/// direct path, after an attempt of the run got past a relay guard, is a
-/// path that moved onto n0's relay, so the run redials; anything else
-/// stays final.
-fn after_daemon_close(code: u32, reason: String, passed_guard: bool) -> Next {
+/// direct path, once the daemon has acknowledged a session in this run
+/// (`acked`), is a path that moved onto n0's relay, so the run redials;
+/// before that, or for any other close, it stays final.
+fn after_daemon_close(code: u32, reason: String, acked: bool) -> Next {
     let (direct_code, direct_reason) = crate::net::DIRECT_REQUIRED_CLOSE;
-    if passed_guard && code == direct_code && reason.as_bytes() == direct_reason {
+    if acked && code == direct_code && reason.as_bytes() == direct_reason {
         Next::Retry
     } else {
         Next::ClosedByDaemon { code, reason }
@@ -523,24 +523,21 @@ async fn stored_session(local: &LocalSide, key: Vec<u8>) -> Option<SessionRecord
 }
 
 /// Waits until `conn`'s path is not one of `guard`'s relays. With no such
-/// path in time, the first connection of a run fails for good (with
-/// [`no_direct_path_message`]); after one has passed (`passed`), it is a
-/// lost connection and redialled.
+/// path in time, the run fails for good (with [`no_direct_path_message`])
+/// unless the daemon has acknowledged a session in it (`acked`): then it
+/// is a lost connection and redialled.
 async fn guard_path(
     conn: &Connection,
     guard: &RelayGuard,
     host: &str,
-    passed: &mut bool,
+    acked: bool,
 ) -> anyhow::Result<()> {
     tracing::info!("waiting for a direct path");
     match wait_allowed(selected_classes(conn, &guard.public), guard.direct_timeout).await {
-        Ok(()) => {
-            *passed = true;
-            Ok(())
-        }
+        Ok(()) => Ok(()),
         Err(e) => {
             let msg = no_direct_path_message(host, e.0);
-            Err(if *passed {
+            Err(if acked {
                 anyhow::Error::new(TransportError(msg))
             } else {
                 anyhow::anyhow!(msg)
@@ -704,10 +701,12 @@ async fn attempts(
     let mut reached = false;
     // The key exchange group of the latest connection, for the outcome.
     let mut key_exchange = None;
-    // Set once a connection in this run has passed a relay guard, this
-    // client's or the daemon's (the daemon acknowledged a session): a later
-    // one that finds no direct path is then a lost connection, not final.
-    let mut passed_guard = false;
+    // Set once the daemon has acknowledged a session in this run (it got
+    // past both sides' relay guards): a later connection that finds no
+    // direct path is then a lost connection, not final. A client's own
+    // wait passing is not enough, or a daemon that never sees a direct
+    // path would be redialled for the whole `max`.
+    let mut acked = false;
     let host = remote.split_once(':').map_or(remote, |(h, _)| h);
     loop {
         on_state(match attempt {
@@ -734,7 +733,7 @@ async fn attempts(
                     Ok(()) => {
                         let run = async {
                             if let Some(g) = &opts.relay_guard {
-                                guard_path(&conn, g, host, &mut passed_guard).await?;
+                                guard_path(&conn, g, host, acked).await?;
                             }
                             // Boxed: the session's future is large, and both
                             // arms below would otherwise hold it on the stack.
@@ -777,12 +776,12 @@ async fn attempts(
         };
         if tried.acked.is_some() {
             session = tried.acked;
-            passed_guard = true;
+            acked = true;
         }
         let progress = tried.progress.load(Ordering::Relaxed);
         let next = match next {
             Some(Next::ClosedByDaemon { code, reason }) => {
-                Some(after_daemon_close(code, reason, passed_guard))
+                Some(after_daemon_close(code, reason, acked))
             }
             other => other,
         };
@@ -1048,13 +1047,15 @@ mod tests {
     }
 
     #[test]
-    fn refusal_after_progress_is_retried() {
+    fn direct_required_close_is_retried_only_after_an_ack() {
         let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
         let reason = String::from_utf8(reason.to_vec()).unwrap();
         assert!(matches!(
             after_daemon_close(code, reason.clone(), true),
             Next::Retry
         ));
+        // No session acknowledged yet (whether or not this client's own
+        // wait passed): the daemon's refusal is the run's answer.
         assert!(matches!(
             after_daemon_close(code, reason, false),
             Next::ClosedByDaemon { code: 2, .. }
