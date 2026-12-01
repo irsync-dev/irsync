@@ -140,9 +140,15 @@ pub fn main() {
 /// that `what` is not on this platform yet, unless `available`.
 fn refuse_unless(available: bool, what: &str) {
     if !available {
-        eprintln!("irsync: {what} is not available on Windows yet");
+        eprintln!("irsync: {}", not_available(Platform::CURRENT, what));
         std::process::exit(2);
     }
+}
+
+/// The refusal for a feature `what` that `platform` does not have yet,
+/// naming the platform the check was made for.
+fn not_available(platform: Platform, what: &str) -> String {
+    format!("{what} is not available on {} yet", platform.name())
 }
 
 /// Exits with `code` once the protocol capture, if one is open, is on disk.
@@ -1707,6 +1713,25 @@ fn server_add(a: &ServerAddArgs, log: LogArgs, paths: &Paths) -> anyhow::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The refusal names the platform it was checked for, so it stays right
+    /// whichever platform lacks the feature; on Windows the text is the one
+    /// `tests/windows.rs` and the port's design fix.
+    #[test]
+    fn a_refusal_names_the_platform_checked() {
+        assert_eq!(
+            not_available(Platform::Windows, "ssh onboarding"),
+            "ssh onboarding is not available on Windows yet"
+        );
+        assert_eq!(
+            not_available(Platform::Windows, "ssh setup"),
+            "ssh setup is not available on Windows yet"
+        );
+        assert_eq!(
+            not_available(Platform::Unix, "ssh setup"),
+            "ssh setup is not available on Unix yet"
+        );
+    }
 
     /// Whether the filter `spec` lets `target` log at TRACE.
     fn filter_enables(spec: &str, target: &str) -> bool {

@@ -46,6 +46,15 @@ impl Platform {
         }
     }
 
+    /// The name a message to the user gives this kind of system, as in
+    /// "not available on Windows yet".
+    pub const fn name(self) -> &'static str {
+        match self {
+            Platform::Unix => "Unix",
+            Platform::Windows => "Windows",
+        }
+    }
+
     /// Whether files carry a permission mode a receiver can set (`-p`).
     /// Windows has none, so a receiver there leaves modes alone, as the
     /// user did not ask for them; setting one stays an error in the
