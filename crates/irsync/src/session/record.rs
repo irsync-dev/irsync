@@ -1,6 +1,8 @@
 //! A session as the index stores it, and the index scope a session uses.
 
-use irsync_proto::v1::{SessionPlan, SessionProgress};
+use std::collections::BTreeSet;
+
+use irsync_proto::v1::{PlanEntry, SessionPlan, SessionProgress};
 use prost::Message;
 
 use crate::fs::paths::RelPath;
@@ -19,15 +21,60 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// The whole session as a row: the plan's entries in rows of their own.
     pub fn to_row(&self) -> SessionRow {
+        self.row(self.plan.entries.iter().enumerate())
+    }
+
+    /// The session as a row with only the plan entries at `positions`, for
+    /// [`Index::update_session`](crate::index::Index::update_session).
+    pub fn to_row_with(&self, positions: &BTreeSet<usize>) -> SessionRow {
+        self.row(
+            positions
+                .iter()
+                .filter_map(|&i| self.plan.entries.get(i).map(|e| (i, e))),
+        )
+    }
+
+    fn row<'a>(&self, entries: impl Iterator<Item = (usize, &'a PlanEntry)>) -> SessionRow {
         SessionRow {
             id: self.id,
             key: self.key.clone(),
-            plan: self.plan.encode_to_vec(),
+            plan: self.plan_head().encode_to_vec(),
             progress: self.progress.encode_to_vec(),
             created_at: self.created_at,
             updated_at: self.updated_at,
             owner: self.plan.owner.clone(),
+            entries: entries
+                .map(|(i, e)| (i as u64, e.encode_to_vec()))
+                .collect(),
+        }
+    }
+
+    /// The plan without its entries. Every field is named, so a field added
+    /// to the plan has to be placed here or in the entries.
+    fn plan_head(&self) -> SessionPlan {
+        let SessionPlan {
+            entries: _,
+            plan_complete,
+            dirs,
+            errors,
+            skipped,
+            peer_listing_incomplete,
+            owner,
+            listed,
+            created,
+        } = &self.plan;
+        SessionPlan {
+            entries: Vec::new(),
+            plan_complete: *plan_complete,
+            dirs: dirs.clone(),
+            errors: errors.clone(),
+            skipped: *skipped,
+            peer_listing_incomplete: *peer_listing_incomplete,
+            owner: owner.clone(),
+            listed: *listed,
+            created: *created,
         }
     }
 
@@ -35,7 +82,14 @@ impl SessionRecord {
         Ok(SessionRecord {
             id: row.id,
             key: row.key.clone(),
-            plan: SessionPlan::decode(&row.plan[..])?,
+            plan: {
+                // A row stored by an older irsync has its entries in `plan`.
+                let mut plan = SessionPlan::decode(&row.plan[..])?;
+                for (_, e) in &row.entries {
+                    plan.entries.push(PlanEntry::decode(&e[..])?);
+                }
+                plan
+            },
             progress: SessionProgress::decode(&row.progress[..])?,
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -134,5 +188,57 @@ mod tests {
             updated_at: 2,
         };
         assert_eq!(SessionRecord::from_row(&rec.to_row()).unwrap(), rec);
+    }
+
+    fn three_entries() -> SessionRecord {
+        use irsync_proto::v1::PlanEntry;
+        SessionRecord {
+            id: [7; 16],
+            key: vec![1],
+            plan: SessionPlan {
+                entries: (1..=3)
+                    .map(|i| PlanEntry {
+                        file_id: i,
+                        path: format!("f{i}").into_bytes(),
+                        ..PlanEntry::default()
+                    })
+                    .collect(),
+                plan_complete: true,
+                ..SessionPlan::default()
+            },
+            progress: SessionProgress::default(),
+            created_at: 1,
+            updated_at: 2,
+        }
+    }
+
+    /// The plan's entries go in rows of their own, each by its position,
+    /// and a row for an update carries only the entries asked for.
+    #[test]
+    fn a_row_keeps_the_plan_entries_apart_and_only_those_asked_for() {
+        let rec = three_entries();
+        let row = rec.to_row();
+        let head = SessionPlan::decode(&row.plan[..]).unwrap();
+        assert!(head.entries.is_empty());
+        assert!(head.plan_complete);
+        let at: Vec<u64> = row.entries.iter().map(|(p, _)| *p).collect();
+        assert_eq!(at, [0, 1, 2]);
+        let some = rec.to_row_with(&std::collections::BTreeSet::from([1]));
+        assert_eq!(some.entries, [(1, rec.plan.entries[1].encode_to_vec())]);
+        assert_eq!(some.plan, row.plan);
+        assert_eq!(some.progress, row.progress);
+    }
+
+    /// A row stored with the entries inside the plan, as irsync stored
+    /// them before, reads back the same.
+    #[test]
+    fn a_row_with_the_entries_inside_the_plan_reads_back() {
+        let rec = three_entries();
+        let row = SessionRow {
+            plan: rec.plan.encode_to_vec(),
+            entries: vec![],
+            ..rec.to_row()
+        };
+        assert_eq!(SessionRecord::from_row(&row).unwrap(), rec);
     }
 }

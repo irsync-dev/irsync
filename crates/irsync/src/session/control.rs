@@ -3,7 +3,7 @@
 //! frames, the listing producer (whose frames go out on the listing stream,
 //! see [`super::listing_stream`]), and session persistence.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,7 @@ use super::{IndexScope, SessionRecord};
 use crate::filter::{FilterSet, Verdict};
 use crate::fs::paths::RelPath;
 use crate::hasher::Hasher;
-use crate::index::IndexHandle;
+use crate::index::{IndexHandle, Updated};
 use crate::net::frame::{read_msg_tapped, write_msg_tapped};
 use crate::net::tap::StreamTap;
 use crate::plan::PathView;
@@ -877,6 +877,10 @@ pub(super) struct Persister {
     done: HashSet<u64>,
     /// Position of each path in `rec.progress.placed`.
     placed_at: HashMap<Vec<u8>, usize>,
+    /// Plan entries added or replaced since the last save, by position.
+    changed: BTreeSet<usize>,
+    /// The next save writes every plan entry, not only `changed`.
+    whole: bool,
     dirty: bool,
     last: Instant,
 }
@@ -920,6 +924,8 @@ impl Persister {
             planned,
             done,
             placed_at,
+            changed: BTreeSet::new(),
+            whole: true,
             dirty: true,
             last: Instant::now(),
         };
@@ -938,13 +944,19 @@ impl Persister {
 
     /// Records a planned file (replacing an earlier entry with the same id).
     pub fn plan(&mut self, e: PlanEntry) {
-        match self.planned.get(&e.file_id) {
-            Some(&i) => self.rec.plan.entries[i] = e,
-            None => {
-                self.planned.insert(e.file_id, self.rec.plan.entries.len());
-                self.rec.plan.entries.push(e);
+        let i = match self.planned.get(&e.file_id) {
+            Some(&i) => {
+                self.rec.plan.entries[i] = e;
+                i
             }
-        }
+            None => {
+                let i = self.rec.plan.entries.len();
+                self.planned.insert(e.file_id, i);
+                self.rec.plan.entries.push(e);
+                i
+            }
+        };
+        self.changed.insert(i);
         self.dirty = true;
     }
 
@@ -1055,27 +1067,54 @@ impl Persister {
         }
     }
 
+    /// Writes the session. Each save writes the progress and the rest of the
+    /// plan, but of the plan's entries only those added or replaced since
+    /// the last one; the first, and any after a failed one, writes them all.
     pub async fn flush(&mut self) {
         self.rec.updated_at = crate::index::now_secs();
-        let row = self.rec.to_row();
-        let index = self.index.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            index
-                .lock()
-                .map_err(|_| io::Error::other("index poisoned"))?
-                .save_session(&row)
+        loop {
+            let whole = self.whole;
+            let row = if whole {
+                self.rec.to_row()
+            } else {
+                self.rec.to_row_with(&self.changed)
+            };
+            let index = self.index.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let mut ix = index
+                    .lock()
+                    .map_err(|_| io::Error::other("index poisoned"))?;
+                if whole {
+                    ix.save_session(&row).map(Updated::Saved)
+                } else {
+                    ix.update_session(&row)
+                }
                 .map_err(io::Error::other)
-        })
-        .await
-        .map_err(io::Error::other)
-        .and_then(|r| r);
-        match res {
-            Ok(Some(evicted)) => {
-                tracing::info!(evicted = ?hex(&evicted), "replaced older session with the same key")
+            })
+            .await
+            .map_err(io::Error::other)
+            .and_then(|r| r);
+            match res {
+                Ok(Updated::Saved(evicted)) => {
+                    if let Some(evicted) = evicted {
+                        tracing::info!(evicted = ?hex(&evicted), "replaced older session with the same key");
+                    }
+                    self.whole = false;
+                }
+                // The row went since the last save (replaced, or cleaned
+                // up): the entries written before went with it.
+                Ok(Updated::Missing) => {
+                    self.whole = true;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "persisting session failed");
+                    self.whole = true;
+                }
             }
-            Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "persisting session failed"),
+            break;
         }
+        self.changed.clear();
         self.dirty = false;
         self.last = Instant::now();
     }
@@ -1159,6 +1198,62 @@ pub(super) fn hex(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(file_id: u64, path: &str) -> PlanEntry {
+        PlanEntry {
+            file_id,
+            path: path.as_bytes().to_vec(),
+            ..PlanEntry::default()
+        }
+    }
+
+    /// The session as the index holds it now.
+    fn stored(p: &Persister) -> SessionRecord {
+        let row = p
+            .index
+            .lock()
+            .unwrap()
+            .load_session_by_id(&p.rec.id)
+            .unwrap()
+            .expect("a stored session");
+        SessionRecord::from_row(&row).unwrap()
+    }
+
+    /// Entries added and replaced over several saves read back as the
+    /// session holds them.
+    #[tokio::test]
+    async fn saves_in_rounds_read_back_as_the_whole_record() {
+        let t = super::super::engine::test_ctx().await;
+        let mut p = Persister::start(&t.ctx).await;
+        p.plan(entry(1, "a"));
+        p.plan(entry(2, "b"));
+        p.flush().await;
+        assert_eq!(stored(&p), p.rec);
+        p.plan(PlanEntry {
+            append_from: 5,
+            ..entry(1, "a")
+        });
+        p.plan(entry(3, "c"));
+        p.done(2);
+        p.flush().await;
+        assert_eq!(p.rec.plan.entries.len(), 3);
+        assert_eq!(stored(&p), p.rec);
+    }
+
+    /// A session whose row went (replaced, or cleaned up) is saved whole
+    /// again, not as the entries added since.
+    #[tokio::test]
+    async fn a_session_removed_between_saves_is_saved_whole_again() {
+        let t = super::super::engine::test_ctx().await;
+        let mut p = Persister::start(&t.ctx).await;
+        p.plan(entry(1, "a"));
+        p.plan(entry(2, "b"));
+        p.flush().await;
+        p.index.lock().unwrap().delete_session(&p.rec.id).unwrap();
+        p.plan(entry(3, "c"));
+        p.flush().await;
+        assert_eq!(stored(&p), p.rec);
+    }
 
     /// What the control reader makes of `bytes`: its first peer event.
     async fn first_event(bytes: &'static [u8]) -> Ev {
