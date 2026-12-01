@@ -36,13 +36,14 @@ parallel = 128
 reconnect = "1d"
 dial_retries = 4
 ssh_install = true           # false: copy nothing to the server
-relay = "default"             # n0's relays; "disabled" or a URL
+relay = "connect"             # or "transfer", "disabled" or a URL
 dht = true                   # the lookups
 dns = true
 mdns = true
 congestion = "bbr"           # or "cubic", for pushes
 pq_key_exchange = "prefer"   # or "require"
 idle_timeout = "0"           # "0": never
+direct_timeout = "15s"       # wait for a direct path
 
 [daemon]
 identity = "~/.config/irsync/daemon_ed25519"
@@ -52,7 +53,8 @@ max_dormant_sessions_per_key = 25        # 0: no limit
 # No default: any address, on a port picked at start.
 listen = ["0.0.0.0:4000", "[::]:4000"]
 portmap = true               # UPnP, PCP and NAT-PMP
-relay = "default"             # n0's relays; "disabled" or a URL
+relay = "connect"             # or "transfer", "disabled" or a URL
+direct_timeout = "15s"       # wait for a direct path
 dht = true                   # where clients may find the daemon
 dns = true
 mdns = true
@@ -187,7 +189,8 @@ built-in default.
 | `reconnect` | `1d` | How long a sync keeps redialling after a dropped connection; `0` gives up at once. Flag: `--reconnect`. |
 | `dial_retries` | `4` | How often a sync retries a server that has not answered yet, waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives up; `0` gives up on the first failure. `reconnect` applies only once the server has answered. A server `irsync pair` saved is dialled once when no `dial_retries` is set: not here, not in its table and not by the flag. Flag: `--dial-retries`. |
 | `ssh_install` | `true` | Copy irsync to the server when `irsync pair` sets it up. `false` copies nothing: `pair` uses the irsync already at `~/.local/bin/irsync` there, and stops if it is missing or another version. Flag: `--no-ssh-install`. |
-| `relay` | `default` | Which relay to use when no direct path works: `default` for n0's public relays, `disabled` for direct connections only (the lookups stay on), or the URL of a relay of your own. Flag: `--relay`. |
+| `relay` | `connect` | Which relay to use: `connect` uses n0's public relays to connect, and a sync runs only over a direct path; `transfer` lets syncs also run over n0's relays; `disabled` uses no relay (the lookups stay on); a URL is a relay of your own, and syncs may use it, but a sync that would land on n0's relay is still stopped. `default` was renamed and is refused. Flag: `--relay`. |
+| `direct_timeout` | `15s` | How long a sync waits for a direct path, or for your own relay, before it stops. Written as for `reconnect`. Keep `idle_timeout` above it. Flag: `--direct-timeout`. |
 | `dht` | `true` | Look daemons up in the mainline DHT. Flag: `--no-dht`. |
 | `dns` | `true` | Look daemons up through n0's DNS service. Flag: `--no-dns`. |
 | `mdns` | `true` | Look daemons up with mDNS on the local network. Flag: `--no-mdns`. |
@@ -232,7 +235,8 @@ an `EndpointId`.
 | --- | --- | --- |
 | `endpoint_id` | required | The `EndpointId` of the server's daemon: the one dialled for `NAME:PATH`. The client pins it. |
 | `address` | none | Dial these addresses directly, with the relay, DNS, DHT, mDNS and the port mapper off. The client binds to the local address it reaches the first address of each IP version from, and offers the daemon no other. `relay`, `dht`, `dns` and `mdns` cannot be set beside it, and `[defaults]`'s do not apply to this server. Cannot be combined with `--relay`. |
-| `relay` | `[defaults]`'s | This server's relay: `default`, `disabled` or a URL, as in `[defaults]`. It wins over `[defaults]`'s, whatever each says. |
+| `relay` | `[defaults]`'s | This server's relay: `connect`, `transfer`, `disabled` or a URL, as in `[defaults]`. It wins over `[defaults]`'s, whatever each says. |
+| `direct_timeout` | `[defaults]`'s | How long a sync to this server waits for a direct path. Set it with `irsync config set servers.NAME.direct_timeout 30s`. |
 | `dht` | `[defaults]`'s | Look this server up in the mainline DHT. |
 | `dns` | `[defaults]`'s | Look this server up through n0's DNS service. |
 | `mdns` | `[defaults]`'s | Look this server up with mDNS. |
@@ -289,7 +293,8 @@ the daemon is restarted.
 | `max_dormant_sessions_per_key` | `25` | How many interrupted sessions one client key may leave waiting in an export. When a key has more, the daemon drops the one that went longest without progress; the sync it belonged to plans afresh on its next run. A session that a connection is using does not count. `0` removes the limit. |
 | `listen` | none | The sockets to bind, at most one IPv4 and one IPv6; port `0` lets the system pick. Without it the daemon binds any address on a port picked at start. The daemon offers clients the addresses it binds for extra paths: a specific address offers only that one, any address offers every interface. Flag: `--listen`. |
 | `portmap` | `true` | Ask the router for a port mapping with UPnP, PCP or NAT-PMP. Set `false` in isolated setups. |
-| `relay` | `default` | `default` for n0's public relays, `disabled` for no relay (direct connections only), or the URL of a relay of your own. |
+| `relay` | `connect` | `connect` uses n0's public relays to connect, and serves syncs only over a direct path; `transfer` also serves syncs that arrive over n0's relays; `disabled` uses no relay (direct connections only); a URL is a relay of your own. With `connect` or a URL, the daemon answers listings, probes, admin commands and `irsync pair`'s check over any path. |
+| `direct_timeout` | `15s` | After it reads a push or pull request, how long the daemon waits for a path it allows before it closes the connection. Keep clients' `idle_timeout` above it. |
 | `dht` | `true` | Publish the daemon's addresses in the mainline DHT. With relays disabled the records carry no addresses, and the daemon warns. |
 | `dns` | `true` | Publish them through n0's DNS service. |
 | `mdns` | `true` | Announce the daemon with mDNS on the local network. |

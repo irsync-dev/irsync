@@ -28,6 +28,8 @@ The terms used on this page:
 - A **relay** is a server both sides can reach. A connection starts through a
   relay and moves to a direct path when it can. The relay passes on encrypted
   packets that it cannot read. n0 runs public relays, which are the default.
+  They are used only to connect: a sync runs over a direct path, unless you
+  allow n0's relays or run a relay of your own.
 - An **export** is a directory the daemon shares under a name.
 - A **grant** lets a client use an export, read-write or read-only. The daemon
   refuses every key that has no grant and none of the rights below.
@@ -328,7 +330,8 @@ These have no rsync counterpart.
 | `--reconnect DUR` | How long to keep redialling after a dropped connection, as `N[s\|m\|h\|d]`. `0` gives up at once, like rsync. Default: `reconnect` from the server entry, else from `[defaults]`, else 24h. This window applies only once the server has answered; before that, `--dial-retries` applies. |
 | `--idle-timeout DUR` | Drop a connection that moves no data and no control message for this long; the session then reconnects. `DUR` is written as for `--reconnect`; a bare number is seconds. `0` never drops one. Default: `idle_timeout` from `[defaults]`, else `0`. rsync's `--timeout SECS`, which ends the run instead, is not accepted. |
 | `--dial-retries N` | How often to retry a server that has not answered yet, before the run gives up. The waits grow: about 1, 2, 4, 8 seconds and so on, capped at a minute. `0` gives up on the first failure. Default: `dial_retries` from the server entry, else from `[defaults]`, else 4. For a server `irsync pair` saved (one with `ssh`), the default is 0 instead of 4; each try there waits at most 15 seconds. |
-| `--relay default\|disabled\|URL` | The relay for this sync: `default` for n0's public relays, `disabled` for direct connections only (the address lookups stay on), or the URL of a relay of your own. Default: `relay` from the server entry, else from `[defaults]`, else `default`. Cannot be combined with `--address`. |
+| `--relay connect\|transfer\|disabled\|URL` | The relay for this sync: `connect` uses n0's public relays to connect and syncs only over a direct path; `transfer` lets the sync also run over n0's relays; `disabled` for direct connections only (the address lookups stay on); or the URL of a relay of your own. Default: `relay` from the server entry, else from `[defaults]`, else `connect`. Cannot be combined with `--address`. |
+| `--direct-timeout DUR` | How long to wait for a direct path before the sync stops, written as for `--reconnect`. Default: `direct_timeout` from the server entry, else from `[defaults]`, else 15s. Keep `--idle-timeout` above it. |
 | `--pq-key-exchange prefer\|require` | `require`: refuse a daemon that does not offer the post-quantum key exchange, such as an irsync built without it; nothing is sent to it. `prefer`: use that key exchange when the daemon offers it. Default: `pq_key_exchange` from the server entry, else from `[defaults]`, else `prefer`. See [Post-quantum key exchange](configuration.md#post-quantum-key-exchange). |
 | `--no-dht` | Do not look the daemon up in the mainline DHT for this run. |
 | `--no-dns` | Do not look the daemon up through n0's DNS service for this run. |

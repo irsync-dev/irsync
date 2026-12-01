@@ -38,7 +38,8 @@ Three claims together, none leading:
 
 1. **No open ports.** The other side is reached by its key, through NATs and
    firewalls, via iroh. No port forwarding, dynamic DNS or SSH tunnels. A
-   relay is used only when no direct path exists, and cannot read the data.
+   relay helps the two sides connect and cannot read the data. By default the
+   sync itself runs only over a direct path, or over a relay you run.
 2. **Survives network changes and outages.** A sync session outlives any
    single connection. Running the same command again resumes it.
 3. **Correctness first.** A completed `irsync -a --delete` of a source that

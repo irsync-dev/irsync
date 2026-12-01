@@ -90,9 +90,12 @@ an extension based on
 [draft-seemann-quic-nat-traversal](https://datatracker.ietf.org/doc/draft-seemann-quic-nat-traversal/).
 
 A connection starts on the relay and moves to a direct path once hole
-punching works. When it doesn't, the connection stays on the relay. A sync
-logs which it got at info level (`connected directly` or
-`connected through a relay`);
+punching works. A relay has two jobs: helping the sides connect, and carrying
+data when hole punching fails. irsync keeps n0's relays to the first by
+default, because they are shared. A sync waits up to `direct_timeout` for a
+direct path, and stops if none comes. A relay of your own, or
+`--relay transfer`, allows the second job. A sync logs which path it got at
+info level (`connected directly` or `connected through a relay`);
 [Connect directly or through a relay](../how-to/direct-and-relay.md) shows
 how to check and how to change it.
 

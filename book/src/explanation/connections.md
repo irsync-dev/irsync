@@ -34,17 +34,25 @@ address leads to a failed connection, not to a wrong peer.
 
 ## Relays
 
-A connection starts through a relay, a server both sides can reach, and moves
-to a direct path when hole punching succeeds. The relay forwards QUIC packets
-that are encrypted end to end between the client and the daemon; it cannot
-read or change them. n0 runs public relays, which are the default.
+A relay is a server both sides can reach. It forwards QUIC packets that are
+encrypted end to end between the client and the daemon; it cannot read or
+change them. n0 runs public relays, which are the default.
 
-Relays are the fallback. Every packet takes the detour through the relay
-server and shares it with other users, so a relayed transfer is slower than a
-direct one. When one end sits behind a symmetric NAT, as many mobile and
-carrier-grade NATs are, and the other behind a symmetric or port-restricted
-NAT, hole punching fails and the connection stays on the relay. For them a self-hosted relay near the daemon is the better choice than
-the shared public ones.
+A relay has two jobs. The first is to help the two sides connect: a
+connection starts through a relay and moves to a direct path when hole
+punching succeeds. The second is to carry the data when no direct path
+exists. n0's relays are shared by many users, so irsync keeps them to the
+first job by default (`relay = "connect"`). A sync runs only over a direct
+path, or over a relay you run. `relay = "transfer"` gives n0's relays the
+second job too.
+
+Every packet that takes a relay detour is slower than a direct one. When one
+end sits behind a symmetric NAT, as many mobile and carrier-grade NATs are,
+and the other behind a symmetric or port-restricted NAT, hole punching fails
+and the connection stays on the relay. A sync that finds no direct path in
+`direct_timeout` (15 seconds) stops and says so. For these networks a
+self-hosted relay near the daemon is the better choice than the shared public
+ones. See [Connect directly or through a relay](../how-to/direct-and-relay.md).
 
 Relays can be refused, on either side. A client with relays off still looks
 the daemon up, but since the DNS and DHT records carry only a relay address,

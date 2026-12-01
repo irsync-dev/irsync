@@ -9,13 +9,17 @@
   `[defaults] identity` in the config file or `--identity` names another. On
   Windows `.ssh` is never looked in. See
   [Configuration](configuration.md#identity-and-state).
-- **Relays are slow.** The throughput target, filling a 1 Gbit/s link, applies
-  to direct connections. Relays are a fallback and are much slower. When one
-  end sits behind a symmetric NAT and the other behind a symmetric or
-  port-restricted NAT, hole punching fails and the connection stays on the
-  relay; then run a self-hosted relay and point `relay` in `[defaults]` and
-  `[daemon]` at it. [Configuration](configuration.md#defaults) has the keys,
-  and [Connections](../explanation/connections.md#relays) explains relays.
+- **Syncs need a direct path by default.** n0's public relays are used only
+  to connect. A sync runs over a direct path, or over a relay of your own,
+  and stops when it finds neither within `direct_timeout` (15 seconds). The
+  throughput target, filling a 1 Gbit/s link, applies to direct connections;
+  relays are much slower. When one end sits behind a symmetric NAT and the
+  other behind a symmetric or port-restricted NAT, hole punching fails. Then
+  run a self-hosted relay and point `relay` in `[defaults]` and `[daemon]`
+  at it, or set `relay = "transfer"` to accept n0's relays. A few packets
+  may cross n0's relay before a sync notices a path change and stops.
+  [Configuration](configuration.md#defaults) has the keys, and
+  [Connections](../explanation/connections.md#relays) explains relays.
 - **No compression.** `irsync` has no counterpart to rsync's `-z`; data
   crosses the link as it is stored.
 - **Several sources with `--delete` can delete what an earlier source
