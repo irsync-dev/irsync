@@ -296,6 +296,13 @@ impl Dir {
         }
     }
 
+    /// No single call does this here: always `None`, and the caller walks
+    /// component by component (see [`super::opens_beneath_in_one_call`]).
+    #[cfg(not(target_os = "linux"))]
+    pub fn open_beneath(&self, _rel: &[u8]) -> Option<io::Result<Dir>> {
+        None
+    }
+
     /// Makes the directory `name` with `mode` (less the umask).
     pub fn create_dir(&self, name: &[u8], mode: u32) -> io::Result<()> {
         let name = one_name(name)?;

@@ -241,7 +241,8 @@ cargo test -p netstress -- --include-ignored
   functions: `crates/irsync/tests/platform_rule.rs` fails when another file
   names `nix`, `libc`, `std::os::unix`, `std::os::windows`, `std::os::fd`,
   `windows_sys` or `winapi_util` (the shared helpers in `tests/common` are
-  exempt). Test a change there in
+  exempt), or when a file in `src/` names `target_os`: give a choice by
+  system a name in the platform module instead. Test a change there in
   `platform/dir_tests.rs`, which runs on every platform. The attack
   tests (`dir_tests.rs`, the `attack` module of `tests/containment.rs` and
   the receiver's planner in `session/receiver/planner.rs`) must still pass on Linux, macOS and Windows. See "The platform module" in

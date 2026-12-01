@@ -512,6 +512,12 @@ impl Dir {
         Ok(Dir(h))
     }
 
+    /// No single call does this here: always `None`, and the caller walks
+    /// component by component (see [`super::opens_beneath_in_one_call`]).
+    pub fn open_beneath(&self, _rel: &[u8]) -> Option<io::Result<Dir>> {
+        None
+    }
+
     /// Opens the directory `name`. A link (any reparse point) there is
     /// [`Cause::LinkRefused`], anything else that is not a directory
     /// [`Cause::NotADirectory`].

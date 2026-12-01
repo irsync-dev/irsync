@@ -1,5 +1,6 @@
 //! Process-wide resource usage: CPU time, peak resident memory and open file descriptors.
 
+use crate::platform::FdCount;
 use std::time::Duration;
 
 /// One reading of this process's resource usage.
@@ -35,14 +36,10 @@ fn open_fds() -> Option<u64> {
         ProcessRefreshKind::nothing(),
     );
     let n = sys.process(pid)?.open_files()? as u64;
-    if cfg!(target_os = "linux") {
-        // Reading the folder itself holds one descriptor for a moment.
-        Some(n.saturating_sub(1))
-    } else {
-        // On FreeBSD the count is a few too high: sysinfo also counts the
-        // current folder, the root folder, the program's own binary and the
-        // terminal, which the kernel lists next to the open descriptors.
-        Some(n)
+    // A rough count (FreeBSD) is left as it is: a few too high.
+    match crate::platform::FD_COUNT {
+        FdCount::OneForTheReader => Some(n.saturating_sub(1)),
+        FdCount::Exact | FdCount::Rough => Some(n),
     }
 }
 
@@ -85,7 +82,9 @@ mod tests {
         let agrees = |got: Option<u64>, direct: u64| match got {
             // Not exact on FreeBSD (see `open_fds`): three too high in a
             // test run, more with a terminal or in a jail.
-            Some(n) if cfg!(target_os = "freebsd") => (direct..=direct + 5).contains(&n),
+            Some(n) if crate::platform::FD_COUNT == FdCount::Rough => {
+                (direct..=direct + 5).contains(&n)
+            }
             got => got == Some(direct),
         };
         let (mut same, mut differ) = (0, 0);

@@ -111,14 +111,11 @@ fn open_dir_beneath_with(root: &Path, dir: &RelPath, fast: bool) -> io::Result<D
     if dir.as_bytes().is_empty() {
         return Ok(d);
     }
-    #[cfg(target_os = "linux")]
     if fast {
         if let Some(r) = d.open_beneath(dir.as_bytes()) {
             return r.map_err(|e| refused(e, refused_in(dir)));
         }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = fast;
     for c in dir.components() {
         d = d.open_dir(c).map_err(|e| refused(e, refused_in(dir)))?;
     }
@@ -219,7 +216,6 @@ pub fn create_dir_all_beneath(root: &Path, dir: &RelPath, mode: u32) -> io::Resu
     // Most of the time everything is there already: where one call opens
     // the whole way, try that first. Elsewhere the walk below finds it on
     // its own, so there is no first try that would walk twice.
-    #[cfg(target_os = "linux")]
     if !tests_force_walk() && !dir.as_bytes().is_empty() {
         match d.open_beneath(dir.as_bytes()) {
             Some(Err(e)) if platform::cause(&e) == Cause::NotThere => {}
@@ -557,9 +553,11 @@ mod tests {
 
     /// The fast tests below compare `openat2` with the walk; this makes
     /// sure the fast side really is `openat2` here, not the walk again.
-    #[cfg(target_os = "linux")]
     #[test]
     fn openat2_is_used_here() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("a")).unwrap();
         let root = Dir::open_root(d.path()).unwrap();
@@ -567,9 +565,11 @@ mod tests {
     }
 
     /// A way out of the root is refused like a symlink.
-    #[cfg(target_os = "linux")]
     #[test]
     fn openat2_refuses_a_way_out() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("a")).unwrap();
         let root = Dir::open_root(&d.path().join("a")).unwrap();
@@ -580,12 +580,10 @@ mod tests {
         assert_eq!(platform::cause(&e), Cause::LinkRefused, "{e}");
     }
 
-    #[cfg(target_os = "linux")]
     fn rel(s: &str) -> RelPath {
         RelPath::new(s.as_bytes()).unwrap()
     }
 
-    #[cfg(target_os = "linux")]
     fn walk_and_fast(root: &Path, dir: &str) -> (io::Result<Dir>, io::Result<Dir>) {
         (
             open_dir_beneath_with(root, &rel(dir), false),
@@ -593,9 +591,11 @@ mod tests {
         )
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn fast_open_opens_nested() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("a/b/c")).unwrap();
         let got = open_dir_beneath_with(d.path(), &rel("a/b/c"), true).unwrap();
@@ -605,9 +605,11 @@ mod tests {
         assert!(open_dir_beneath_with(d.path(), &RelPath::root(), true).is_ok());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn fast_open_refuses_a_symlinked_component() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let (d, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::fs::create_dir_all(out.path().join("b")).unwrap();
         symlink(out.path(), &d.path().join("a")).unwrap();
@@ -618,9 +620,11 @@ mod tests {
         assert!(fast.to_string().contains("symlink"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn fast_open_refuses_a_final_symlink() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("a")).unwrap();
         symlink(&d.path().join("a"), &d.path().join("a/l")).unwrap();
@@ -630,9 +634,11 @@ mod tests {
         assert_eq!(fast.to_string(), walk.to_string());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn fast_open_keeps_not_there_and_not_a_directory() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("a")).unwrap();
         std::fs::write(d.path().join("a/f"), b"x").unwrap();
@@ -658,9 +664,11 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn create_dir_all_beneath_fast_then_walk() {
+        if !platform::opens_beneath_in_one_call() {
+            return;
+        }
         let (d, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::fs::create_dir_all(d.path().join("a/b")).unwrap();
         create_dir_all_beneath(d.path(), &rel("a/b/c"), 0o777).unwrap();

@@ -22,15 +22,14 @@ pub enum ProbeOs {
 }
 
 impl ProbeOs {
-    /// The system this build runs on.
-    pub const CURRENT: ProbeOs = if cfg!(target_os = "linux") {
-        ProbeOs::Linux
-    } else if cfg!(target_os = "macos") {
-        ProbeOs::MacOs
-    } else if cfg!(target_os = "freebsd") {
-        ProbeOs::FreeBsd
-    } else {
-        ProbeOs::OtherUnix
+    /// The system this build runs on; `None` on Windows, which caps no
+    /// UDP buffer.
+    pub const CURRENT: Option<ProbeOs> = match crate::platform::Os::CURRENT {
+        crate::platform::Os::Linux => Some(ProbeOs::Linux),
+        crate::platform::Os::MacOs => Some(ProbeOs::MacOs),
+        crate::platform::Os::FreeBsd => Some(ProbeOs::FreeBsd),
+        crate::platform::Os::OtherUnix => Some(ProbeOs::OtherUnix),
+        crate::platform::Os::Windows => None,
     };
 }
 
@@ -67,9 +66,7 @@ pub fn probe() -> Option<BufferProbe> {
     if let Some(p) = probe_override() {
         return Some(p);
     }
-    if cfg!(windows) {
-        return None;
-    }
+    ProbeOs::CURRENT?;
     let p = probe_with(open_socket);
     tracing::debug!(?p, "UDP buffer probe");
     p
@@ -112,7 +109,7 @@ fn probe_with(open: impl FnOnce() -> io::Result<socket2::Socket>) -> Option<Buff
     let want = REQUESTED as usize;
     let _ = sock.set_recv_buffer_size(want);
     let _ = sock.set_send_buffer_size(want);
-    let os = ProbeOs::CURRENT;
+    let os = ProbeOs::CURRENT?;
     let recv = granted(sock.recv_buffer_size().ok()? as u64, os);
     let send = granted(sock.send_buffer_size().ok()? as u64, os);
     Some(BufferProbe { recv, send, os })

@@ -164,6 +164,73 @@ pub const fn service_manager() -> Option<ServiceManager> {
     }
 }
 
+/// Whether this system opens a path below a directory in one call
+/// ([`Dir::open_beneath`]: `openat2` on Linux). Elsewhere that call always
+/// gives `None`, and callers walk the path component by component.
+pub const fn opens_beneath_in_one_call() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// Whether the system's `tar` writes extended attributes as records of
+/// their own unless given `--no-xattrs`: macOS's bsdtar does. GNU tar on a
+/// server warns about each, and a Mac server may put quarantine back on the
+/// program. Elsewhere the flag is left out: BusyBox tar and GNU tar before
+/// 1.27 refuse it.
+pub const fn tar_writes_xattrs() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// How the count of this process's open descriptors that the `sysinfo`
+/// crate gives compares with the real count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FdCount {
+    /// The real count.
+    Exact,
+    /// One too many: reading `/proc/self/fd` holds one descriptor for a
+    /// moment (Linux).
+    OneForTheReader,
+    /// A few too many: sysinfo also counts the current folder, the root
+    /// folder, the program's own binary and the terminal, which the kernel
+    /// lists next to the open descriptors (FreeBSD).
+    Rough,
+}
+
+/// How this system's count of open descriptors compares with the real one.
+pub const FD_COUNT: FdCount = if cfg!(target_os = "linux") {
+    FdCount::OneForTheReader
+} else if cfg!(target_os = "freebsd") {
+    FdCount::Rough
+} else {
+    FdCount::Exact
+};
+
+/// Which system this is, by name: for telling the user or a peer (the UDP
+/// buffer hint and its wire form). For a difference in behaviour, add a
+/// named answer like those above instead of matching on this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    MacOs,
+    FreeBsd,
+    OtherUnix,
+    Windows,
+}
+
+impl Os {
+    /// The system this build runs on.
+    pub const CURRENT: Os = if cfg!(target_os = "linux") {
+        Os::Linux
+    } else if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else if cfg!(target_os = "freebsd") {
+        Os::FreeBsd
+    } else if cfg!(windows) {
+        Os::Windows
+    } else {
+        Os::OtherUnix
+    };
+}
+
 /// What an operating-system error means to the caller, as [`cause`] reads
 /// it. Callers match on these instead of on error numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
