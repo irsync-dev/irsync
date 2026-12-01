@@ -1,9 +1,11 @@
 # Connect directly or through a relay
 
-By default a client finds the daemon by its `EndpointId`, connects through a
-relay and moves to a direct path when hole punching succeeds. This page shows
-how to see which path a sync took, and how to change that: refuse relays, use
-your own relay, turn the lookups off, or dial a known address. Why it works
+By default a client finds the daemon by its `EndpointId` and connects through
+one of n0's public relays. The relay only helps the two sides meet. The sync
+itself runs over a direct path, once hole punching succeeds. This page shows
+how to see which path a sync took, and how to change that: allow transfers
+over n0's relays, use your own relay, refuse relays, turn the lookups off, or
+dial a known address. Why it works
 this way is in [Connections](../explanation/connections.md).
 
 ## See which path a sync took
@@ -23,10 +25,82 @@ session 1/1  push  ~/Photos/ -> myserver:photos/  wall 3:12  direct
 
 The live progress block (`--progress`) shows the same word while the sync runs.
 
+## What the default does
+
+The default is `relay = "connect"`. n0's relays are used to connect, and a
+sync runs only over a direct path. When a sync has no direct path after 15
+seconds, it stops and says so:
+
+```text
+no direct path to myserver after 15s; n0's relays are used only to connect.
+  Allow transfers over them with --relay transfer (the daemon must allow them too), or run a relay of your own and set it on both sides (--relay URL).
+```
+
+Listing a server's exports and `irsync pair`'s check are not syncs. They may
+use any relay.
+
+The daemon holds the same rule. After it reads a push or pull request, it
+waits up to its own `direct_timeout` for a path it allows. If none comes, it
+closes the connection, and the client prints:
+
+```text
+the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
+```
+
+The stricter side wins. If the path moves onto one of n0's relays during a
+sync, the sync closes the connection and dials again, as after a network
+drop. Run the same command again to resume. A few packets may still cross
+n0's relay before the close.
+
+## Wait longer for a direct path
+
+`direct_timeout` is how long a sync waits for a direct path. The default is
+`15s`.
+
+- For one sync: `irsync -a --direct-timeout 30s ~/Photos/ myserver:photos/`
+- For one server: `irsync config set servers.myserver.direct_timeout 30s`
+- For every server: `irsync config set defaults.direct_timeout 30s`
+- On the daemon: `irsync config set daemon.direct_timeout 30s`
+
+The flag wins over the server's key, which wins over `[defaults]`, which wins
+over the built-in 15 seconds. Keep `idle_timeout` above `direct_timeout`. A
+client whose `--idle-timeout` is shorter gives up waiting for the daemon's
+answer before the daemon can explain.
+
+## Allow transfers over n0's relays
+
+When the machines cannot get a direct path, and a relay of your own is not
+an option, let syncs run over n0's relays. They are shared and slow.
+
+- For one sync, on the client:
+
+  ```sh
+  irsync -a --relay transfer ~/Photos/ myserver:photos/
+  ```
+
+- For one server, or for every server:
+
+  ```sh
+  irsync server add myserver <id> --relay transfer
+  irsync config set defaults.relay transfer
+  ```
+
+- On the daemon, which then also serves syncs that arrive over n0's relays:
+
+  ```sh
+  irsync config set daemon.relay transfer
+  ```
+
+The daemon prints `relay: transfer (n0)` at start. With the default it
+prints `relay: connect (n0)`.
+
+The old value `default` is gone. A config or flag that still says it is
+refused, and the message names `connect` and `transfer`.
+
 ## Refuse relays
 
-A sync that cannot get a direct path then fails instead of running through a
-relay.
+`relay = "disabled"` uses no relay at all. A sync that cannot get a direct
+path then fails instead of running through a relay.
 
 - For one sync, on the client:
 
@@ -57,7 +131,9 @@ warning at start, since its DHT records would be empty.
 
 Clients and daemons behind a symmetric NAT on both ends cannot hole-punch and
 stay on the relay. A relay of your own, near the daemon, serves them better
-than the shared public relays. iroh ships one as `iroh-relay`.
+than the shared public relays. iroh ships one as `iroh-relay`. Syncs may run
+over your relay. Only n0's relays are held back: a sync that would land on
+one of them is still stopped.
 
 1. Run `iroh-relay` on a host both sides can reach.
 

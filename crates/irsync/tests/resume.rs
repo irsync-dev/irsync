@@ -588,7 +588,7 @@ async fn never_reached_is_marked_and_first_dial_is_bounded() {
                 ReconnectOpts {
                     dial_retries: 1,
                     first_dial_timeout: Some(Duration::from_millis(300)),
-                    ..base
+                    ..base.clone()
                 },
             ),
             (
@@ -601,6 +601,7 @@ async fn never_reached_is_marked_and_first_dial_is_bounded() {
             ),
         ] {
             let started = std::time::Instant::now();
+            let bounded = ropts.first_dial_timeout.is_some();
             let res = run_with_reconnect(
                 &h.client,
                 target,
@@ -615,7 +616,7 @@ async fn never_reached_is_marked_and_first_dial_is_bounded() {
             let err = res.expect_err("an unreachable server must fail");
             assert!(err.downcast_ref::<NeverReached>().is_some(), "{err:#}");
             assert!(started.elapsed() < Duration::from_secs(10), "{err:#}");
-            if ropts.first_dial_timeout.is_some() {
+            if bounded {
                 assert!(format!("{err:#}").contains("no answer within"), "{err:#}");
             }
         }

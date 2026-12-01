@@ -438,6 +438,17 @@ fn idle_timeout_takes_a_duration_and_parallel_zero_is_rejected() {
 }
 
 #[test]
+fn direct_timeout_takes_a_duration() {
+    let secs = std::time::Duration::from_secs;
+    assert_eq!(opts(&["a", "h:m"]).direct_timeout, None);
+    assert_eq!(
+        opts(&["--direct-timeout", "30s", "a", "h:m"]).direct_timeout,
+        Some(secs(30))
+    );
+    assert!(Args::try_parse_from(["irsync", "--direct-timeout", "soon", "a", "h:m"]).is_err());
+}
+
+#[test]
 fn irsync_flags_and_misc() {
     let o = opts(&[
         "-vv",
@@ -873,15 +884,19 @@ fn address_flag_repeats_and_conflicts_with_relay() {
 }
 
 #[test]
-fn relay_takes_default_disabled_or_a_url() {
+fn relay_takes_connect_transfer_disabled_or_a_url() {
     use irsync::config::settings::Relay;
     assert_eq!(
         opts(&["--relay", "disabled", "a", "h:m"]).relay,
         Some(Relay::Disabled)
     );
     assert_eq!(
-        opts(&["--relay", "default", "a", "h:m"]).relay,
-        Some(Relay::Default)
+        opts(&["--relay", "connect", "a", "h:m"]).relay,
+        Some(Relay::Connect)
+    );
+    assert_eq!(
+        opts(&["--relay", "transfer", "a", "h:m"]).relay,
+        Some(Relay::Transfer)
     );
     assert_eq!(
         opts(&["--relay", "https://r", "a", "h:m"]).relay,

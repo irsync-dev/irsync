@@ -19,13 +19,16 @@ use super::engine::{
     PeerError, SessionRefused, TransportError,
 };
 use super::{control::hex, LocalSide, Outcome, SessionRecord, SyncHello, CLOSE_SUPERSEDED};
+use crate::net::relay_guard::{
+    selected_classes, until_public, wait_allowed, PathClass, RelayGuard,
+};
 use crate::options::SyncOptions;
 use crate::platform::local_time;
 use crate::side::Side;
 use crate::telemetry::{phase, Phase, PhaseKind};
 
 /// How long to keep trying, and how long to wait between attempts.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ReconnectOpts {
     /// Give up once an outage (from the first connection lost since the
     /// session last made progress) lasts this long (zero: never reconnect).
@@ -47,6 +50,10 @@ pub struct ReconnectOpts {
     pub require_pq: bool,
     /// Which source of the command line this session is (for its trace).
     pub source_index: usize,
+    /// Keeps a session off n0's relays (`None`: any path will do). A sync
+    /// waits for another path before its `Hello`, and drops a connection
+    /// whose path moves onto one of them.
+    pub relay_guard: Option<RelayGuard>,
 }
 
 impl Default for ReconnectOpts {
@@ -59,6 +66,7 @@ impl Default for ReconnectOpts {
             first_dial_timeout: None,
             require_pq: false,
             source_index: 0,
+            relay_guard: None,
         }
     }
 }
@@ -195,6 +203,19 @@ fn classify(err: &anyhow::Error, conn: Option<&Connection>) -> Next {
     }
 }
 
+/// What a daemon's final close means for this run: a refusal for want of a
+/// direct path, once the daemon has acknowledged a session in this run
+/// (`acked`), is a path that moved onto n0's relay, so the run redials;
+/// before that, or for any other close, it stays final.
+fn after_daemon_close(code: u32, reason: String, acked: bool) -> Next {
+    let (direct_code, direct_reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+    if acked && code == direct_code && reason.as_bytes() == direct_reason {
+        Next::Retry
+    } else {
+        Next::ClosedByDaemon { code, reason }
+    }
+}
+
 /// What to do about a key the daemon will not let use `remote` (`HOST:PATH`
 /// as typed). The daemon cannot say which export is missing a grant, or
 /// whether the path is exported at all, so the hint names both remedies.
@@ -327,6 +348,17 @@ pub fn explain(
     }
 }
 
+/// Why a sync gave up when the only path to `host` (as typed) was n0's
+/// relay for `waited`.
+pub fn no_direct_path_message(host: &str, waited: Duration) -> String {
+    format!(
+        "no direct path to {host} after {}; n0's relays are used only to connect.\n  \
+         Allow transfers over them with --relay transfer (the daemon must allow them too), \
+         or run a relay of your own and set it on both sides (--relay URL).",
+        crate::config::duration::format(waited)
+    )
+}
+
 /// One dial of `target` from `endpoint`, bounded by `limit` (`None`:
 /// iroh's own handshake timeout, about 60 s). The connection is marked with
 /// this side's id for a capture. The error is the line that says why the
@@ -381,7 +413,7 @@ pub fn check_pq_key_exchange(
 /// within `opts.max`. A connection lost before the reply counts as a failed
 /// try too; a daemon that never answered gives [`NeverReached`]. A refusal
 /// or a final close is explained as for a session and not retried.
-pub(crate) async fn ask_with_retries<T, F, Fut>(
+pub async fn ask_with_retries<T, F, Fut>(
     endpoint: &Endpoint,
     target: EndpointAddr,
     remote: &str,
@@ -491,6 +523,64 @@ async fn stored_session(local: &LocalSide, key: Vec<u8>) -> Option<SessionRecord
             None
         }
     }
+}
+
+/// Waits until `conn`'s path is not one of `guard`'s relays. With no such
+/// path in time, the run fails for good (with [`no_direct_path_message`])
+/// unless the daemon has acknowledged a session in it (`acked`): then it
+/// is a lost connection and redialled.
+async fn guard_path(
+    conn: &Connection,
+    guard: &RelayGuard,
+    host: &str,
+    acked: bool,
+) -> anyhow::Result<()> {
+    // Said at info only when there is something to wait for: the first
+    // path seen is n0's relay.
+    let mut first = true;
+    let classes = selected_classes(conn, &guard.public).inspect(move |class| {
+        if std::mem::take(&mut first) {
+            if *class == PathClass::PublicRelay {
+                tracing::info!("waiting for a direct path");
+            } else {
+                tracing::debug!(?class, "waiting for a direct path");
+            }
+        }
+    });
+    match wait_allowed(classes, guard.direct_timeout).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let msg = no_direct_path_message(host, e.0);
+            Err(if acked {
+                anyhow::Error::new(TransportError(msg))
+            } else {
+                anyhow::anyhow!(msg)
+            })
+        }
+    }
+}
+
+/// Runs the session `run` until it ends or `conn`'s path moves onto one
+/// of `guard`'s relays. Then it closes the connection, to be redialled,
+/// and lets the session wind down through its own error path (the index
+/// is flushed, its tasks stopped) rather than dropping it mid-flight.
+pub(crate) async fn close_on_public<T>(
+    conn: &Connection,
+    guard: &RelayGuard,
+    run: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let mut run = std::pin::pin!(run);
+    tokio::select! {
+        out = &mut run => return out,
+        () = until_public(selected_classes(conn, &guard.public)) => {}
+    }
+    tracing::warn!("the path moved to n0's relay; closing the connection");
+    conn.close(0u32.into(), b"path moved to a public relay");
+    // A session that finished in the meantime stands; any error is the close.
+    run.await.map_err(|e| {
+        tracing::debug!(error = %format!("{e:#}"), "the session wound down after the close");
+        anyhow::Error::new(TransportError("the path moved to n0's relay".into()))
+    })
 }
 
 /// Runs `fut` while reporting the connection's selected path (direct or
@@ -625,6 +715,13 @@ async fn attempts(
     let mut reached = false;
     // The key exchange group of the latest connection, for the outcome.
     let mut key_exchange = None;
+    // Set once the daemon has acknowledged a session in this run (it got
+    // past both sides' relay guards): a later connection that finds no
+    // direct path is then a lost connection, not final. A client's own
+    // wait passing is not enough, or a daemon that never sees a direct
+    // path would be redialled for the whole `max`.
+    let mut acked = false;
+    let host = remote.split_once(':').map_or(remote, |(h, _)| h);
     loop {
         on_state(match attempt {
             0 => ConnState::Connecting,
@@ -648,14 +745,25 @@ async fn attempts(
                 );
                 let res = match check_pq_key_exchange(&conn, opts.require_pq, &target.id) {
                     Ok(()) => {
-                        let run = run_client_inner(
-                            conn.clone(),
-                            hello_for(session),
-                            local.clone(),
-                            sync_opts,
-                            span,
-                            &mut tried,
-                        );
+                        let run = async {
+                            if let Some(g) = &opts.relay_guard {
+                                guard_path(&conn, g, host, acked).await?;
+                            }
+                            // Boxed: the session's future is large, and both
+                            // arms below would otherwise hold it on the stack.
+                            let run = Box::pin(run_client_inner(
+                                conn.clone(),
+                                hello_for(session),
+                                local.clone(),
+                                sync_opts,
+                                span,
+                                &mut tried,
+                            ));
+                            match &opts.relay_guard {
+                                Some(g) => close_on_public(&conn, g, run).await,
+                                None => run.await,
+                            }
+                        };
                         watch_paths(&conn, run, &mut on_state).await
                     }
                     Err(e) => Err(e),
@@ -682,8 +790,15 @@ async fn attempts(
         };
         if tried.acked.is_some() {
             session = tried.acked;
+            acked = true;
         }
         let progress = tried.progress.load(Ordering::Relaxed);
+        let next = match next {
+            Some(Next::ClosedByDaemon { code, reason }) => {
+                Some(after_daemon_close(code, reason, acked))
+            }
+            other => other,
+        };
         match next {
             Some(Next::Fresh) if session.is_some() => {
                 // Gone on the daemon (finished or expired): start over at once.
@@ -942,6 +1057,27 @@ mod tests {
         assert!(matches!(
             classify(&anyhow::anyhow!("local trouble"), None),
             Next::Fatal
+        ));
+    }
+
+    #[test]
+    fn direct_required_close_is_retried_only_after_an_ack() {
+        let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+        let reason = String::from_utf8(reason.to_vec()).unwrap();
+        assert!(matches!(
+            after_daemon_close(code, reason.clone(), true),
+            Next::Retry
+        ));
+        // No session acknowledged yet (whether or not this client's own
+        // wait passed): the daemon's refusal is the run's answer.
+        assert!(matches!(
+            after_daemon_close(code, reason, false),
+            Next::ClosedByDaemon { code: 2, .. }
+        ));
+        // Any other final close stays final.
+        assert!(matches!(
+            after_daemon_close(2, "rejected".into(), true),
+            Next::ClosedByDaemon { .. }
         ));
     }
 

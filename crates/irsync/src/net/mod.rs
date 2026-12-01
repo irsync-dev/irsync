@@ -6,6 +6,7 @@ mod endpoint;
 pub mod frame;
 #[cfg(feature = "netsim")]
 pub mod netsim;
+pub mod relay_guard;
 pub mod tap;
 pub mod udp_buffers;
 
@@ -16,5 +17,6 @@ pub use endpoint::build_endpoint_with_stream_window;
 pub use endpoint::build_netsim_endpoint;
 pub use endpoint::{
     build_endpoint, client_endpoint_opts, crypto_provider, daemon_endpoint_opts,
-    has_pq_key_exchange, key_exchange, transport_config, EndpointOpts, NetError, PQ_REQUIRED_CLOSE,
+    has_pq_key_exchange, key_exchange, transport_config, EndpointOpts, NetError,
+    DIRECT_REQUIRED_CLOSE, PQ_REQUIRED_CLOSE,
 };

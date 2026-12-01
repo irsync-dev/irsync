@@ -194,9 +194,15 @@ pub async fn sync(
                     Direction::DaemonSends if !*remote_co => {
                         let (endpoint, target) = (&conn.endpoint, conn.target.clone());
                         let timeout = conn.opts.idle_timeout;
-                        let kind =
-                            probe_path(endpoint, target, rpath, &remote_text, ropts, timeout)
-                                .await?;
+                        let kind = probe_path(
+                            endpoint,
+                            target,
+                            rpath,
+                            &remote_text,
+                            ropts.clone(),
+                            timeout,
+                        )
+                        .await?;
                         pull_plan(dir_plan.clone(), kind, path, *local_co, rpath)?
                     }
                     Direction::DaemonSends => dir_plan.clone(),

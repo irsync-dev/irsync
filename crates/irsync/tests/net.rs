@@ -180,7 +180,7 @@ fn daemon_opts_follow_the_isolated_config() {
     assert!(!o.dht && !o.dns && !o.mdns && !o.portmap && o.publish);
     assert_eq!(o.bind_addrs, bind);
     let o = daemon_endpoint_opts(&parse("").daemon, SecretKey::generate(), vec![]);
-    assert_eq!(o.relay, Relay::Default);
+    assert_eq!(o.relay, Relay::Connect);
     assert!(o.dht && o.dns && o.mdns && o.portmap && o.publish && o.bind_addrs.is_empty());
     let o = daemon_endpoint_opts(
         &parse("[daemon]\nrelay = \"https://r.example\"\n").daemon,

@@ -2,7 +2,7 @@
 //! `[defaults]`, then the built-in default, and the endpoint they make.
 
 use iroh::SecretKey;
-use irsync::config::dial::{Dial, DialFlags};
+use irsync::config::dial::{Dial, DialFlags, DEFAULT_DIRECT_TIMEOUT};
 use irsync::config::servers::ServerEntry;
 use irsync::config::settings::{Congestion, Defaults, PqKeyExchange, Relay};
 use irsync::net::client_endpoint_opts;
@@ -18,6 +18,7 @@ fn server() -> ServerEntry {
         address: Vec::new(),
         parallel: None,
         reconnect: None,
+        direct_timeout: None,
         dial_retries: None,
         dht: None,
         dns: None,
@@ -43,10 +44,47 @@ fn nothing_set_is_the_built_in_default() {
     assert_eq!(d.reconnect, Duration::from_secs(86400));
     assert_eq!(d.dial_retries, 4);
     assert!(d.ssh_install && d.dht && d.dns && d.mdns);
-    assert_eq!(d.relay, Relay::Default);
+    assert_eq!(d.relay, Relay::Connect);
     assert_eq!(d.congestion, Congestion::Bbr);
     assert_eq!(d.pq_key_exchange, PqKeyExchange::Prefer);
     assert_eq!(d.idle_timeout, Duration::ZERO);
+    assert_eq!(d.direct_timeout, DEFAULT_DIRECT_TIMEOUT);
+    assert_eq!(DEFAULT_DIRECT_TIMEOUT, Duration::from_secs(15));
+}
+
+#[test]
+fn direct_timeout_takes_flag_then_server_then_defaults() {
+    let secs = Duration::from_secs;
+    let defaults = Defaults {
+        direct_timeout: Some(secs(20)),
+        ..Defaults::default()
+    };
+    let entry = ServerEntry {
+        direct_timeout: Some(secs(10)),
+        ..server()
+    };
+    let flags = DialFlags {
+        direct_timeout: Some(secs(5)),
+        ..DialFlags::default()
+    };
+    assert_eq!(
+        resolve(&flags, Some(&entry), &defaults).direct_timeout,
+        secs(5)
+    );
+    let none = DialFlags::default();
+    assert_eq!(
+        resolve(&none, Some(&entry), &defaults).direct_timeout,
+        secs(10)
+    );
+    assert_eq!(
+        resolve(&none, Some(&server()), &defaults).direct_timeout,
+        secs(20)
+    );
+    assert_eq!(resolve(&none, None, &defaults).direct_timeout, secs(20));
+    assert_eq!(
+        resolve(&none, Some(&server()), &Defaults::default()).direct_timeout,
+        DEFAULT_DIRECT_TIMEOUT
+    );
 }
 
 /// `--idle-timeout` over `[defaults]`; a server table has no such key.
@@ -165,7 +203,7 @@ fn the_first_relay_that_is_set_decides() {
         };
         resolve(&flags, Some(&s), &d).relay
     };
-    assert_eq!(relay(None, None, None), Relay::Default);
+    assert_eq!(relay(None, None, None), Relay::Connect);
     assert_eq!(relay(None, None, Some("disabled")), Relay::Disabled);
     // A server's URL wins over [defaults]' "disabled", and its "disabled"
     // over [defaults]' URL.
@@ -178,8 +216,8 @@ fn the_first_relay_that_is_set_decides() {
         Relay::Disabled
     );
     assert_eq!(
-        relay(None, Some("default"), Some("disabled")),
-        Relay::Default
+        relay(None, Some("connect"), Some("disabled")),
+        Relay::Connect
     );
     // The flag wins over both, either way round.
     assert_eq!(

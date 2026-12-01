@@ -13,6 +13,7 @@ use crate::config::paths::{state_dir, Paths};
 use crate::config::servers::{ServerEntry, Servers};
 use crate::config::settings::{PqKeyExchange, Settings};
 use crate::identity::{load_client_identity, parse_endpoint_id, KeySource, PassphraseSource};
+use crate::net::relay_guard::guard_for;
 use crate::net::{build_endpoint, client_endpoint_opts};
 use crate::options::SyncOptions;
 use crate::session::reconnect::{dial_once, never_reached, ReconnectOpts, PAIRED_FIRST_DIAL};
@@ -85,6 +86,12 @@ impl Connected {
             dial_retries: self.dial.dial_retries,
             first_dial_timeout: self.first_dial(),
             require_pq: self.dial.pq_key_exchange == PqKeyExchange::Require,
+            // Direct addresses mean no relay at all: nothing to guard.
+            relay_guard: if self.dial.address.is_empty() {
+                guard_for(&self.dial.relay, self.dial.direct_timeout)
+            } else {
+                None
+            },
             ..ReconnectOpts::default()
         }
     }
@@ -192,6 +199,7 @@ fn dial_flags(opts: &SyncOptions) -> anyhow::Result<DialFlags> {
         no_mdns: opts.no_mdns,
         pq_key_exchange: opts.pq_key_exchange,
         idle_timeout: opts.idle_timeout,
+        direct_timeout: opts.direct_timeout,
         address: opts.addresses.clone(),
     })
 }

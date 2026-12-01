@@ -123,6 +123,16 @@ pub const PQ_REQUIRED_CLOSE: (u32, &[u8]) = (
     b"this daemon requires post-quantum key exchange; upgrade irsync on the client",
 );
 
+/// The close code and reason of a daemon whose relay setting holds syncs
+/// off n0's relays, when no other path came within its `direct_timeout`.
+/// The code is a rejected connection's, final for a client, unless the
+/// daemon acknowledged a session earlier in the same run (then it is
+/// redialled, as after a lost connection).
+pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
+    2,
+    b"this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own",
+);
+
 /// Ask the peer to ACK every packet, within 1 ms. A data stream holds one
 /// of the sender's send permits until `stopped()` resolves, which is when
 /// the peer has ACKed every byte (see `send.rs`, where the permit is held
@@ -321,7 +331,7 @@ async fn build(
         );
     }
     let builder = match &opts.relay {
-        Relay::Default => Endpoint::builder(presets::N0),
+        Relay::Connect | Relay::Transfer => Endpoint::builder(presets::N0),
         Relay::Url(url) => Endpoint::builder(presets::N0).relay_mode(RelayMode::Custom(
             RelayMap::from(RelayUrl::from(url.clone())),
         )),

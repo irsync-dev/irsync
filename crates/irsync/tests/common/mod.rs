@@ -521,15 +521,43 @@ pub async fn spawn_daemon_settings(
     home: Option<std::path::PathBuf>,
     daemon: irsync::config::settings::DaemonSettings,
 ) -> DaemonHandle {
+    let ep = endpoint_for(EndpointSide::Daemon).await;
+    let addr = dial_addr(&ep);
+    spawn_daemon_on(ep, addr, authz, state, home, daemon)
+}
+
+/// Starts a daemon on `ep`, a bound endpoint that speaks irsync's ALPN, to
+/// be dialled at `addr`, with the `[daemon]` settings `daemon`.
+pub fn spawn_daemon_on(
+    ep: Endpoint,
+    addr: EndpointAddr,
+    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    state: tempfile::TempDir,
+    home: Option<std::path::PathBuf>,
+    daemon: irsync::config::settings::DaemonSettings,
+) -> DaemonHandle {
+    spawn_daemon_on_with(ep, addr, authz, state, home, daemon, |_| {})
+}
+
+/// As [`spawn_daemon_on`], calling `prepare` on the daemon before it runs.
+pub fn spawn_daemon_on_with(
+    ep: Endpoint,
+    addr: EndpointAddr,
+    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    state: tempfile::TempDir,
+    home: Option<std::path::PathBuf>,
+    daemon: irsync::config::settings::DaemonSettings,
+    prepare: impl FnOnce(&irsync::daemon::Daemon),
+) -> DaemonHandle {
     use irsync::config::settings::Settings;
     let settings = Settings {
         state_dir: state.path().to_path_buf(),
         daemon,
         ..Settings::default()
     };
-    let ep = endpoint_for(EndpointSide::Daemon).await;
-    let (addr, id) = (dial_addr(&ep), ep.id());
+    let id = ep.id();
     let daemon = irsync::daemon::Daemon::with_home(&settings, authz, ep, home).expect("daemon");
+    prepare(&daemon);
     let hellos = daemon.hello_counter();
     let (sessions, hashed) = daemon.session_counters();
     let fault = daemon.fault_injector();

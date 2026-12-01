@@ -1147,7 +1147,13 @@ fn get_prints_defaults_and_exits_1_for_unset_optional_keys() {
     let o = irsync(&home, &["config", "get", "daemon.listen"]);
     assert!(o.status.success() && o.stdout.is_empty(), "{o:?}");
     assert_eq!(ok(&home, &["config", "get", "defaults.parallel"]), "128\n");
-    assert_eq!(ok(&home, &["config", "get", "defaults.relay"]), "default\n");
+    assert_eq!(ok(&home, &["config", "get", "defaults.relay"]), "connect\n");
+    let o = irsync(&home, &["config", "set", "defaults.relay", "default"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("was renamed: use \"connect\""),
+        "{o:?}"
+    );
     let o = irsync(&home, &["config", "get", "daemon.debug_addr"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");

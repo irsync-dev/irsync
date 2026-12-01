@@ -20,6 +20,7 @@ use irsync::daemon::{Daemon, Reloader};
 use irsync::identity::PassphraseSource;
 use irsync::net::build_endpoint;
 use irsync::net::frame::{read_msg, write_msg};
+use irsync::net::relay_guard::PublicRelays;
 use irsync_proto::v1::{hello, hello_reply, Hello, HelloReply, ListExports};
 
 fn config_text(identity: &Path, state: &Path, data: &Path, clients: &[EndpointId]) -> String {
@@ -165,6 +166,74 @@ async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
     for ep in [client, client2, client3] {
         ep.close().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reload_applies_relay_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_dir = dir.path().join("cfg");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let paths = Paths::resolve(Some(&cfg_dir.join("irsync.toml")));
+    let identity = cfg_dir.join("daemon_ed25519");
+    let text = config_text(&identity, &dir.path().join("state"), &data, &[])
+        .replace("relay = \"disabled\"", "relay = \"transfer\"");
+    irsync::fs::private::write(&paths.config, &text).unwrap();
+    let secret = irsync::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
+    let first = build_endpoint(irsync::net::EndpointOpts {
+        secret,
+        ..offline_opts()
+    })
+    .await
+    .unwrap();
+    let settings = Config::load(&paths).unwrap().settings;
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let (bound_tx, mut bound_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let daemon = Daemon::with_home(
+        &settings,
+        Arc::new(FileAuthorizer::new(paths.clone())),
+        first,
+        None,
+    )
+    .unwrap()
+    .with_reload(Reloader {
+        paths: paths.clone(),
+        pass: PassphraseSource::default(),
+        listen: vec![],
+        notify: notify.clone(),
+        announce: Arc::new(move |_: &Endpoint| {
+            let _ = bound_tx.send(());
+        }),
+    });
+    let guard = daemon.relay_guard();
+    assert_eq!(
+        *guard.lock().unwrap(),
+        None,
+        "transfer: syncs may use any relay"
+    );
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let run = tokio::spawn(daemon.run(shutdown.clone()));
+
+    // A relay of its own is guarded as `connect` is (and, unlike `connect`,
+    // keeps the reloaded endpoint off n0's relays during the test).
+    let guarded = text.replace(
+        "relay = \"transfer\"",
+        "relay = \"http://127.0.0.1:9/\"\ndirect_timeout = \"1s\"",
+    );
+    irsync::fs::private::write(&paths.config, &guarded).unwrap();
+    notify.notify_one();
+    within(bound_rx.recv()).await.expect("reloaded");
+    let now = guard
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("guarded after the reload");
+    assert_eq!(now.direct_timeout, Duration::from_secs(1));
+    assert_eq!(now.public, PublicRelays::n0());
+
+    shutdown.cancel();
+    within(run).await.unwrap().unwrap();
 }
 
 #[test]

@@ -211,6 +211,33 @@ irsync grant add photos <client-id>
 is on purpose, and irsync never adds back an `all_paths` you removed. See
 [Identity and trust](../explanation/identity-and-trust.md).
 
+## No direct path
+
+A sync stops with:
+
+```text
+no direct path to myserver after 15s; n0's relays are used only to connect.
+  Allow transfers over them with --relay transfer (the daemon must allow them too), or run a relay of your own and set it on both sides (--relay URL).
+```
+
+Or with:
+
+```text
+the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
+```
+
+**Cause.** The two machines could not reach each other directly within
+`direct_timeout`, and irsync does not run syncs over n0's public relays by
+default. The second message means the daemon holds the same rule and its own
+wait ran out. Hole punching often fails when both sides sit behind strict
+NATs.
+
+**Fix.** Run [your own relay](direct-and-relay.md#use-your-own-relay), or
+accept n0's with `--relay transfer` (the daemon needs `relay = "transfer"` too).
+When the direct path only needs more time, raise `--direct-timeout`. Keep
+`--idle-timeout` above it. See
+[What the default does](direct-and-relay.md#what-the-default-does).
+
 ## The transfer is slow and says `relay`
 
 The live block (`--progress`), and the summary line at the end of each session (`-vv`), name the
@@ -223,7 +250,9 @@ through a relay server. Relays are a fallback and much slower than a direct
 path.
 
 **Fix.** [Connections](../explanation/connections.md#relays) explains when
-hole punching fails. When the connection has to stay on a relay, run
+hole punching fails. With the default settings a sync does not run over n0's
+relays, so this shows with `--relay transfer` or a relay of your own. When the
+connection has to stay on a relay, run
 [your own relay](direct-and-relay.md#use-your-own-relay) close to both
 machines.
 

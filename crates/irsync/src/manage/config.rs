@@ -261,7 +261,7 @@ enum Field<'a> {
     /// A string, a path or a debug address, as written.
     Text(&'a mut Option<String>),
     Url(&'a mut Option<String>),
-    /// A relay as written: `default`, `disabled` or a URL.
+    /// A relay as written: `connect`, `transfer`, `disabled` or a URL.
     Relay(&'a mut Option<String>),
     /// An id's 32 bytes; empty is unset.
     Id(&'a mut Vec<u8>),
@@ -397,6 +397,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 "congestion" => Spelled(&mut c.congestion, spelling::<Congestion>()),
                 "pq_key_exchange" => Spelled(&mut c.pq_key_exchange, spelling::<PqKeyExchange>()),
                 "idle_timeout" => Duration(&mut c.idle_timeout),
+                "direct_timeout" => Duration(&mut c.direct_timeout),
                 _ => return None,
             };
             (f, &mut c.key_comments)
@@ -406,6 +407,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
             let f = match *key {
                 "identity" => Text(&mut d.identity),
                 "idle_timeout" => Duration(&mut d.idle_timeout),
+                "direct_timeout" => Duration(&mut d.direct_timeout),
                 "dormant_session_timeout" => Duration(&mut d.dormant_session_timeout),
                 "max_dormant_sessions_per_key" => Int(&mut d.max_dormant_sessions_per_key),
                 "listen" => Addresses(&mut d.listen, &mut d.listen_set),
@@ -442,6 +444,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 "address" => Addresses(&mut h.address, &mut h.address_set),
                 "parallel" => Int(&mut h.parallel),
                 "reconnect" => Duration(&mut h.reconnect),
+                "direct_timeout" => Duration(&mut h.direct_timeout),
                 "dial_retries" => Int(&mut h.dial_retries),
                 "dht" => Bool(&mut h.dht),
                 "dns" => Bool(&mut h.dns),

@@ -85,7 +85,7 @@ listed) or `failed: WHY`; `, N failed` counts the files not read.
 
 | Command | Effect |
 | --- | --- |
-| `irsync server add NAME ID [--relay default\|disabled\|URL] [--address ADDR]... [--parallel N] [--reconnect DUR] [--dial-retries N] [--dht yes\|no] [--dns yes\|no] [--mdns yes\|no] [--pq-key-exchange prefer\|require]` | Add a server: a name for the `EndpointId` of a daemon you connect to. For an existing name, change the id and the keys given. Keys not given stay as they are. Prints `NAME: ID`, or `NAME: OLD -> NEW` when the id changed. |
+| `irsync server add NAME ID [--relay connect\|transfer\|disabled\|URL] [--address ADDR]... [--parallel N] [--reconnect DUR] [--dial-retries N] [--dht yes\|no] [--dns yes\|no] [--mdns yes\|no] [--pq-key-exchange prefer\|require]` | Add a server: a name for the `EndpointId` of a daemon you connect to. For an existing name, change the id and the keys given. Keys not given stay as they are. Prints `NAME: ID`, or `NAME: OLD -> NEW` when the id changed. |
 | `irsync server remove NAME` | Remove a server. Grants never name servers, so none can stop it. |
 | `irsync server rename OLD NEW` | Rename a server. It keeps its place, keys and comments. Refused, with nothing changed, when `OLD` is no server, `NEW` is not a valid name or `NEW` is a server already. Only the config file changes: scripts and commands that use `OLD` keep using it. |
 | `irsync server list` | One `NAME: ID` line per server, then one indented `key = value` line per other key. |
@@ -191,7 +191,7 @@ for the old key stops working.
 | `irsync config list` | Every key the file sets, as `dotted.key = value`, in the order the file is written in: the tables in a fixed order, and each table's keys in a fixed order. |
 
 These keys have no default: the tables themselves, `defaults.relay` and
-`daemon.relay` (n0's relays are used), `daemon.debug_addr` (off),
+`daemon.relay` (`connect`), `daemon.debug_addr` (off),
 `telemetry.otlp_endpoint`, every key of a server (each falls back to
 `[defaults]`'s), every key of a client, and an export's `path`, `rw` and
 `ro`. An export's flags, such as `read_only`, default to `false` for an

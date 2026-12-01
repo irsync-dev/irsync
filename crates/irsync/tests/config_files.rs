@@ -74,9 +74,46 @@ fn settings_tables_parse_and_expand_tilde() {
     assert_eq!(s.defaults.dial_retries, Some(2));
     assert_eq!(Settings::default().defaults.dial_retries, None);
     assert_eq!(s.daemon.relay, Relay::Disabled);
-    assert_eq!(Settings::default().daemon.relay, Relay::Default);
+    assert_eq!(Settings::default().daemon.relay, Relay::Connect);
     assert_eq!(s.daemon.listen.len(), 1);
     assert!(!s.daemon.discovery.dht && s.daemon.discovery.dns);
+}
+
+#[test]
+fn direct_timeout_is_read_from_all_three_tables() {
+    let t = "[defaults]\ndirect_timeout = \"20s\"\n[daemon]\ndirect_timeout = \"25s\"\n";
+    let s = Settings::parse(t, p()).unwrap();
+    assert_eq!(s.defaults.direct_timeout, Some(Duration::from_secs(20)));
+    assert_eq!(s.daemon.direct_timeout, Duration::from_secs(25));
+    assert_eq!(Settings::default().defaults.direct_timeout, None);
+    assert_eq!(
+        Settings::default().daemon.direct_timeout,
+        Duration::from_secs(15)
+    );
+    let servers = parse_servers(
+        &format!(
+            "[servers.nas]\nendpoint_id = \"{}\"\ndirect_timeout = \"30s\"\n",
+            id(1)
+        ),
+        p(),
+    )
+    .unwrap();
+    assert_eq!(
+        servers.get("nas").unwrap().direct_timeout,
+        Some(Duration::from_secs(30))
+    );
+}
+
+#[test]
+fn relay_default_is_refused_with_the_rename_text() {
+    use irsync::config::settings::RELAY_DEFAULT_RENAMED;
+    for t in [
+        "[defaults]\nrelay = \"default\"\n",
+        "[daemon]\nrelay = \"default\"\n",
+    ] {
+        let e = Settings::parse(t, p()).unwrap_err().to_string();
+        assert!(e.contains(RELAY_DEFAULT_RENAMED), "{e}");
+    }
 }
 
 #[test]

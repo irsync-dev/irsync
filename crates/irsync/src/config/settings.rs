@@ -76,20 +76,35 @@ macro_rules! spelled {
 /// `[defaults]` and a server's table, and `--relay`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Relay {
-    /// n0's public relays.
+    /// n0's public relays, to connect only: a sync session that ends up
+    /// on a relay is closed.
     #[default]
-    Default,
+    Connect,
+    /// n0's public relays, for the sync as well.
+    Transfer,
     /// No relay: direct connections only. The lookups stay on.
     Disabled,
     /// A self-hosted relay.
     Url(Url),
 }
 
+/// The refusal for the old spelling `default`.
+pub const RELAY_DEFAULT_RENAMED: &str = "relay \"default\" was renamed: use \"connect\" (n0's relays to connect, syncs only over a direct path) or \"transfer\" (syncs may also run over n0's relays)";
+
+impl Relay {
+    /// Whether a sync session must stay off n0's relays: true for
+    /// `Connect`, and for a URL (any relay but n0's is allowed).
+    pub fn guarded(&self) -> bool {
+        matches!(self, Relay::Connect | Relay::Url(_))
+    }
+}
+
 impl std::fmt::Display for Relay {
     /// As the file spells it.
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Relay::Default => f.write_str("default"),
+            Relay::Connect => f.write_str("connect"),
+            Relay::Transfer => f.write_str("transfer"),
             Relay::Disabled => f.write_str("disabled"),
             Relay::Url(u) => f.write_str(u.as_str()),
         }
@@ -100,11 +115,13 @@ impl std::str::FromStr for Relay {
     type Err = String;
     fn from_str(s: &str) -> Result<Relay, String> {
         match s {
-            "default" => Ok(Relay::Default),
+            "connect" => Ok(Relay::Connect),
+            "transfer" => Ok(Relay::Transfer),
+            "default" => Err(RELAY_DEFAULT_RENAMED.to_string()),
             "disabled" => Ok(Relay::Disabled),
             _ => Url::parse(s)
                 .map(Relay::Url)
-                .map_err(|e| format!("{s:?}: expected default, disabled or a URL ({e})")),
+                .map_err(|e| format!("{s:?}: expected connect, transfer, disabled or a URL ({e})")),
         }
     }
 }
@@ -247,6 +264,8 @@ pub struct Defaults {
     pub pq_key_exchange: Option<PqKeyExchange>,
     /// Drop a connection idle this long; zero: never.
     pub idle_timeout: Option<Duration>,
+    /// How long a sync waits for a direct path under `connect` or a URL.
+    pub direct_timeout: Option<Duration>,
 }
 
 /// How long an interrupted session and its partial files are kept: the
@@ -258,6 +277,9 @@ pub const DORMANT_SESSION_TIMEOUT: Duration = Duration::from_secs(7 * 86400);
 pub struct DaemonSettings {
     pub identity: PathBuf,
     pub idle_timeout: Duration,
+    /// How long a sync waits for a direct path before it is closed, when
+    /// the relay is `connect` or a URL.
+    pub direct_timeout: Duration,
     pub dormant_session_timeout: Duration,
     /// How many dormant sessions one key may leave in an export; the oldest
     /// goes when there are more. Zero: no limit.
@@ -308,11 +330,12 @@ impl Default for DaemonSettings {
         DaemonSettings {
             identity: paths::config_dir().join("daemon_ed25519"),
             idle_timeout: crate::session::engine::DAEMON_IDLE_TIMEOUT,
+            direct_timeout: super::dial::DEFAULT_DIRECT_TIMEOUT,
             dormant_session_timeout: DORMANT_SESSION_TIMEOUT,
             max_dormant_sessions_per_key: 25,
             listen: Vec::new(),
             portmap: true,
-            relay: Relay::Default,
+            relay: Relay::Connect,
             congestion: Congestion::Bbr,
             pq_key_exchange: PqKeyExchange::Prefer,
             discovery: Discovery::default(),
@@ -394,6 +417,7 @@ impl Defaults {
             congestion: Congestion::from_optional(c.congestion)?,
             pq_key_exchange: PqKeyExchange::from_optional(c.pq_key_exchange)?,
             idle_timeout: duration_from(c.idle_timeout.as_ref())?,
+            direct_timeout: duration_from(c.direct_timeout.as_ref())?,
         })
     }
 }
@@ -413,6 +437,8 @@ impl DaemonSettings {
         Ok(DaemonSettings {
             identity: d.identity.as_ref().map_or(defaults.identity, PathBuf::from),
             idle_timeout: duration_from(d.idle_timeout.as_ref())?.unwrap_or(defaults.idle_timeout),
+            direct_timeout: duration_from(d.direct_timeout.as_ref())?
+                .unwrap_or(defaults.direct_timeout),
             dormant_session_timeout: duration_from(d.dormant_session_timeout.as_ref())?
                 .unwrap_or(defaults.dormant_session_timeout),
             max_dormant_sessions_per_key: d
@@ -506,5 +532,25 @@ impl Settings {
     /// The settings of a merged document (see [`super::file::Config`]).
     pub fn parse(text: &str, path: &Path) -> Result<Settings, ConfigError> {
         super::file::Config::parse(text, path).map(|c| c.settings)
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn default_is_renamed_and_guarding_follows_the_value() {
+        assert_eq!(
+            "default".parse::<Relay>(),
+            Err(RELAY_DEFAULT_RENAMED.to_string())
+        );
+        assert_eq!("connect".parse::<Relay>(), Ok(Relay::Connect));
+        assert_eq!("transfer".parse::<Relay>(), Ok(Relay::Transfer));
+        assert_eq!(Relay::default(), Relay::Connect);
+        assert!(Relay::Connect.guarded());
+        assert!(Relay::Url("https://r.example/".parse().unwrap()).guarded());
+        assert!(!Relay::Transfer.guarded());
+        assert!(!Relay::Disabled.guarded());
     }
 }

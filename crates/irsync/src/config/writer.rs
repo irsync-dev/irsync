@@ -105,6 +105,7 @@ fn defaults(c: &pb::Defaults) -> Keys<'_> {
         c.pq_key_exchange.and_then(spelled::<PqKeyExchange>),
     );
     k.duration("idle_timeout", c.idle_timeout.as_ref());
+    k.duration("direct_timeout", c.direct_timeout.as_ref());
     k
 }
 
@@ -112,6 +113,7 @@ fn daemon(d: &pb::Daemon) -> Keys<'_> {
     let mut k = Keys::new(&d.key_comments);
     k.string("identity", d.identity.as_deref());
     k.duration("idle_timeout", d.idle_timeout.as_ref());
+    k.duration("direct_timeout", d.direct_timeout.as_ref());
     k.duration(
         "dormant_session_timeout",
         d.dormant_session_timeout.as_ref(),
@@ -162,6 +164,7 @@ fn server(s: &pb::ServerEntry) -> Keys<'_> {
     );
     k.int("parallel", s.parallel);
     k.duration("reconnect", s.reconnect.as_ref());
+    k.duration("direct_timeout", s.direct_timeout.as_ref());
     k.int("dial_retries", s.dial_retries);
     k.string("ssh", s.ssh.as_deref());
     k.array("ssh_aliases", &s.ssh_aliases, s.ssh_aliases_set);

@@ -112,6 +112,8 @@ windows-sys = { workspace = true, features = [
 jiff = { workspace = true }
 
 [dev-dependencies]
+# `test-utils`: iroh's own relay server, for tests/relay_guard.rs. Never in a release build.
+iroh = { workspace = true, features = ["test-utils"] }
 # `test-util`: tests that pause tokio's clock and let it jump ahead.
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }

@@ -23,6 +23,8 @@ pub struct ServerEntry {
     pub address: Vec<HostPort>,
     pub parallel: Option<u32>,
     pub reconnect: Option<Duration>,
+    /// For connections to this server; unset: `[defaults]`'s.
+    pub direct_timeout: Option<Duration>,
     pub dial_retries: Option<u32>,
     pub dht: Option<bool>,
     pub dns: Option<bool>,
@@ -85,6 +87,7 @@ impl ServerEntry {
             address: addresses_from(&s.address).map_err(field)?,
             parallel: s.parallel,
             reconnect: duration_from(s.reconnect.as_ref()).map_err(field)?,
+            direct_timeout: duration_from(s.direct_timeout.as_ref()).map_err(field)?,
             dial_retries: s.dial_retries,
             dht: s.dht,
             dns: s.dns,
