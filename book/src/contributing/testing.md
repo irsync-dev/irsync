@@ -384,8 +384,9 @@ line. Findings in [`release.yml`](../../../.github/workflows/release.yml) are ig
 that file.
 
 **CodeQL**, GitHub's code analysis, reads the Rust code and the workflows
-([`codeql.yml`](../../../.github/workflows/codeql.yml)). It runs on every pull request, on every
-push to `main` and once a week. It does not run on your machine. Its
+([`codeql.yml`](../../../.github/workflows/codeql.yml)). It runs on every pull request that
+changes more than Markdown, the book or the site, on every push to
+`main` and once a week. It does not run on your machine. Its
 findings show under the repository's **Security** tab, in **Code
 scanning**, and on the changed lines of a pull request. It is not part of
 `CI result` yet.
