@@ -240,7 +240,7 @@ pub fn local_path(path: &Path) -> std::path::PathBuf {
 ///   (never above the root): every caller here takes a path the user or
 ///   the configuration wrote, where `..` means that, or one built from
 ///   names already checked, which holds no `..` (the name rule and
-///   [`RelPath`](crate::fs::paths::RelPath) refuse it).
+///   [`RelPath`](crate::paths::RelPath) refuse it).
 /// - A path already verbatim, or a device path (`\\.\…`), is returned as
 ///   it is. A current directory that is itself verbatim (`\\?\C:\…`,
 ///   `\\?\UNC\…`) is taken as it is, with the names below it.

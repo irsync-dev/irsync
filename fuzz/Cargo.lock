@@ -2111,14 +2111,13 @@ dependencies = [
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
  "irsync-glob",
+ "irsync-platform",
  "irsync-proto",
- "jiff",
  "jwalk",
  "metrics",
  "metrics-exporter-prometheus",
  "metrics-util",
  "minisign-verify",
- "nix",
  "noq-proto",
  "pbcap",
  "prost",
@@ -2142,7 +2141,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "vergen-gitcl",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2162,6 +2160,20 @@ dependencies = [
 [[package]]
 name = "irsync-glob"
 version = "0.1.0-beta.7"
+
+[[package]]
+name = "irsync-platform"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "jiff",
+ "nix",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "irsync-proto"

@@ -39,10 +39,10 @@ use nix::sys::stat::{fstat, fstatat, mkdirat, Mode, SFlag};
 use nix::unistd::{access, unlinkat, AccessFlags, UnlinkatFlags};
 
 use super::errno_of as errno;
-use crate::fs::paths::RelPath;
-use crate::platform::{cause, Cause, Freshness, Stat};
+use crate::paths::RelPath;
+use crate::{cause, Cause, Freshness, Stat};
 
-pub use crate::platform::{is_clone_dir, CLONE_DIR_PREFIX};
+pub use crate::{is_clone_dir, CLONE_DIR_PREFIX};
 /// The file a session holds locked in its subfolder.
 const LOCK: &str = "lock";
 
@@ -260,7 +260,7 @@ impl Clones {
             name,
         };
         // A write while cloning may have given a clone of no real state.
-        let s2 = crate::platform::fstat(&src)?;
+        let s2 = crate::fstat(&src)?;
         if Freshness::of_stat(&s2) != cloned.stat {
             return Ok(Attempt::Changed);
         }
@@ -722,12 +722,12 @@ mod tests {
         let mut at = base.to_path_buf();
         for c in full.strip_prefix(base).unwrap().components() {
             at.push(c);
-            if crate::platform::lstat(&at)?.kind == crate::platform::Kind::Symlink {
+            if crate::lstat(&at)?.kind == crate::Kind::Symlink {
                 return Err(io::Error::other("a symlink on the way"));
             }
         }
         let file = File::open(full)?;
-        let st = crate::platform::fstat(&file)?;
+        let st = crate::fstat(&file)?;
         Ok((file, st))
     }
 
@@ -1054,10 +1054,7 @@ mod tests {
             eprintln!("skipping: {} cannot clone", target.display());
             return;
         };
-        assert_eq!(
-            c.stat,
-            Freshness::of_stat(&crate::platform::lstat(&src).unwrap())
-        );
+        assert_eq!(c.stat, Freshness::of_stat(&crate::lstat(&src).unwrap()));
         std::fs::write(&src, b"after!").unwrap();
         assert_eq!(std::fs::read(&c.path).unwrap(), b"before");
         let path = c.path.clone();

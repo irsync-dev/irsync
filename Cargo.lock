@@ -2398,8 +2398,8 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "irsync",
  "irsync-glob",
+ "irsync-platform",
  "irsync-proto",
- "jiff",
  "jwalk",
  "metrics",
  "metrics-exporter-prometheus",
@@ -2407,7 +2407,6 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "n0-watcher",
- "nix 0.32.0",
  "noq-proto",
  "noq-udp",
  "opentelemetry",
@@ -2472,6 +2471,20 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "irsync-platform"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "jiff",
+ "nix 0.32.0",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

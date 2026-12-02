@@ -3106,7 +3106,7 @@ mod tests {
         use crate::platform::clone::Clones;
         let (base, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::fs::write(outside.path().join("f"), b"x").unwrap();
-        std::os::unix::fs::symlink(outside.path(), base.path().join("d")).unwrap();
+        crate::platform::testutil::symlink(outside.path(), &base.path().join("d")).unwrap();
         let rel = RelPath::new(b"d/f").unwrap();
         let clones = Clones::new("me").within(base.path().to_path_buf());
         let got = clones.clone_file_beneath(base.path(), &rel, || {

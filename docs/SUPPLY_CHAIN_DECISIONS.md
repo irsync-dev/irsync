@@ -307,7 +307,7 @@ differ, the code is what shipped.
     `NtQueryDirectoryFile` and `NtFsControlFile` (reading and setting a
     reparse point), plus `RtlNtStatusToDosError` and `WaitForSingleObject`.
     Every `unsafe` block of it is in
-    `crates/irsync/src/platform/windows/native.rs`, one per call. Why this
+    `crates/irsync-platform/src/windows/native.rs`, one per call. Why this
     crate: it is
     Microsoft's own generated binding to the Win32 API (the `windows-rs`
     project), with no code beyond the declarations, and 0.61.2 is the newest

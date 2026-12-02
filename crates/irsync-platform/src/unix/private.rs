@@ -8,7 +8,7 @@ use std::path::Path;
 
 use nix::libc;
 
-use crate::platform::{Create, Open};
+use crate::{Create, Open};
 
 /// Like [`std::fs::create_dir_all`], but every directory it makes is for
 /// the owner only (0700). One that exists keeps its mode.
@@ -34,7 +34,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// Opens `path` as `how` says. A file it makes is for the owner only
 /// (0600, whatever `how.mode` says). A symlink as the final name is refused
-/// ([`crate::platform::Cause::LinkRefused`]); links before it are followed:
+/// ([`crate::Cause::LinkRefused`]); links before it are followed:
 /// the caller trusts them.
 pub fn open_private(path: &Path, how: Open) -> io::Result<File> {
     let mut flags = libc::O_NOFOLLOW;

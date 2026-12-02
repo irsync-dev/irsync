@@ -10,6 +10,9 @@
 //! `write_all_at`) take their offset and never rely on the file's
 //! position. On Unix they leave it as it was; on Windows they move it.
 
+pub mod paths;
+pub mod wtf8;
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

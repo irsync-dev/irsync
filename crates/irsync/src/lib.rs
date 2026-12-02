@@ -1,5 +1,5 @@
-// Unsafe code calls into the operating system, which is the platform
-// module's work. Anywhere else it needs its own allow and a reason.
+// Unsafe code calls into the operating system, which is irsync-platform's
+// work. Anywhere else it needs its own allow and a reason.
 #![deny(unsafe_code)]
 
 pub mod authz;
@@ -27,8 +27,7 @@ pub mod net;
 pub mod options;
 pub mod part_file;
 pub mod plan;
-#[allow(unsafe_code)]
-pub mod platform;
+pub use irsync_platform as platform;
 pub mod program;
 pub mod resolve;
 pub mod scan;
@@ -39,4 +38,4 @@ pub mod ssh;
 pub mod telemetry;
 pub mod tree_hash;
 pub mod warm;
-pub mod wtf8;
+pub use irsync_platform::wtf8;

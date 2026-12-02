@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use crate::platform::Platform;
+use crate::Platform;
 
 /// Error for bytes that are not a canonical relative path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl RelPath {
     /// between the components (`\` on Windows; on Unix the bytes as they
     /// are). On Unix any bytes are a name, so this cannot fail there.
     pub fn to_os(&self) -> OsString {
-        crate::platform::bytes_to_os(&native_separators(&self.0, Platform::CURRENT))
+        crate::bytes_to_os(&native_separators(&self.0, Platform::CURRENT))
             .expect("a relative path is a name of this system")
     }
 
@@ -100,7 +100,7 @@ impl RelPath {
 /// `\` becomes `/` (a name there can hold neither); on Unix the bytes as
 /// they are. Nothing else is checked.
 pub fn slash_separators(rel: &OsStr) -> Vec<u8> {
-    slashes_for(crate::platform::os_to_bytes(rel), Platform::CURRENT)
+    slashes_for(crate::os_to_bytes(rel), Platform::CURRENT)
 }
 
 /// [`slash_separators`] for `platform`'s separators.
@@ -179,7 +179,7 @@ pub fn escape_text(s: &str) -> String {
     out
 }
 
-/// A path of this system (its stored bytes, [`crate::platform::os_to_bytes`])
+/// A path of this system (its stored bytes, [`crate::os_to_bytes`])
 /// as it is shown in a message: see [`escape_os_path_on`]. A path inside a
 /// tree (a [`RelPath`]) is shown with [`escape_path`] instead.
 pub fn escape_os_path(p: &[u8]) -> String {

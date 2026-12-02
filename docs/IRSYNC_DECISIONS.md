@@ -491,7 +491,7 @@ in its limitations page.
 - **R49 — Containment on Windows is handle-relative native calls**
   (2026-11-23). Every operation below a root goes through `Dir`, a
   directory held open, by a single name, and never follows a link
-  (`crates/irsync/src/platform/`). On Unix that is the `openat` family. On
+  (`crates/irsync-platform/src/`). On Unix that is the `openat` family. On
   Windows a `Dir` is a handle from `NtCreateFile` relative to its parent's
   handle, opened so that no reparse point is followed and checked to be a
   directory and not a reparse point; rename, delete and hard link act on
