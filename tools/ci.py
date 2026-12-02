@@ -96,7 +96,7 @@ SWITCH = "/" if NATIVE_WINDOWS else "//"
 # make (opening a file, for one). So this is the code that needs neither:
 #   irsync-glob             the wildcard matcher
 #   irsync-proto            the wire messages and the chunker
-#   irsync --test sub_chunk the delta codec (irsync::delta) on its own
+#   irsync --test sub_chunk the delta codec (irsync_engine::delta) on its own
 #   fileset --lib -- ...    fileset's comparison, escaping and wildcards
 #   fileset --lib wtf8::    its name conversion for Windows, which is plain
 #                           code and is tested on every platform

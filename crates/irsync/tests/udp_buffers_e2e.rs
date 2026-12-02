@@ -1,6 +1,6 @@
 //! The warning for a kernel that caps irsync's UDP buffers (#375). The
 //! binaries read `IRSYNC_TEST_UDP_BUFFERS` instead of probing (test-hooks).
-#![cfg(all(unix, feature = "test-hooks"))]
+#![cfg(unix)]
 
 mod common;
 

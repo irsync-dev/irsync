@@ -31,12 +31,13 @@ pub enum SignatureError {
     Legacy,
 }
 
-/// The keys that sign irsync releases. They live in
-/// `packaging/signing/release-keys.pub`, copied to `release-keys.pub` beside this
-/// file so the crate packs alone, and are built into the binary.
+/// The keys that sign irsync releases, built into the binary.
+///
+/// They live in `packaging/signing/release-keys.pub`, copied to
+/// `release-keys.pub` beside this file so the crate packs alone.
 pub fn release_keys() -> Vec<PublicKey> {
     parse_keys(include_str!("release-keys.pub"))
-        .expect("packaging/signing/release-keys.pub is not a valid key file")
+        .expect("src/release-keys.pub is not a valid key file")
 }
 
 /// Reads one or more minisign public key files, one after the other.
