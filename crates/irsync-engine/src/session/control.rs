@@ -48,8 +48,10 @@ pub(super) enum Ev {
     Ctrl(Msg),
     /// The peer started its listing (sent once, at its first listing frame).
     PeerListing,
-    /// The peer's listing ended (its last listing frame).
-    PeerListingEnd(ListingEnd),
+    /// The peer's listing ended (its last listing frame), with the paths its
+    /// walk could not list and why (its gaps below the root, the first
+    /// [`MAX_DONE_ERRORS`]).
+    PeerListingEnd(ListingEnd, Vec<(RelPath, String)>),
     /// The peer finished its control stream.
     PeerEof,
     /// A stream from the peer failed (the message names the stream).

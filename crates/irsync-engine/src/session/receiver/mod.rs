@@ -270,6 +270,9 @@ struct Receiver {
     report: Option<PlannerReport>,
     peer_listing_done: bool,
     peer_listing_incomplete: bool,
+    /// The paths the sender's walk could not list, and why
+    /// (`Ev::PeerListingEnd`): named in this side's errors at the end.
+    peer_gaps: Vec<(RelPath, String)>,
     /// Links of a kind irsync does not copy the sender's walk left out
     /// (`ListingEnd.foreign_links`), kept with the listing's totals.
     peer_foreign_links: u64,
@@ -1472,11 +1475,12 @@ impl Receiver {
             Ev::Ctrl(Msg::Unlinked(u)) => self.on_unlinked(u).await?,
             Ev::Ctrl(Msg::LinksChecked(_)) => self.on_links_checked()?,
             Ev::Ctrl(Msg::SourceError(e)) => self.on_source_error(e.file_id, e.message).await,
-            Ev::PeerListingEnd(e) => {
+            Ev::PeerListingEnd(e, gaps) => {
                 if e.incomplete {
                     tracing::warn!("the sender's listing is incomplete");
                 }
                 self.peer_listing_incomplete = e.incomplete;
+                self.peer_gaps = gaps;
                 self.peer_foreign_links = e.foreign_links;
                 self.peer_listing_done = true;
                 self.maybe_delete_before().await;
@@ -1680,6 +1684,7 @@ pub(super) async fn run(
         report: None,
         peer_listing_done: false,
         peer_listing_incomplete: false,
+        peer_gaps: Vec::new(),
         peer_foreign_links: 0,
         listing: None,
         walk_errors: Vec::new(),
@@ -1940,6 +1945,12 @@ pub(super) async fn run(
     }));
     // Finished: a later run with the same key starts a new session.
     r.persist.finish().await;
+    // Added after `SessionDone`: a sender names its own walk's gaps.
+    errors.extend(
+        std::mem::take(&mut r.peer_gaps)
+            .into_iter()
+            .map(|(p, why)| (p, format!("sender: walk: {why}"))),
+    );
     if r.peer_listing_incomplete {
         errors.push((RelPath::root(), "the sender's listing is incomplete".into()));
     }
