@@ -16,9 +16,9 @@ use irsync_proto::PROTOCOL_VERSION;
 use prost::Message;
 
 use super::Connected;
-use crate::net::frame::{read_body, write_msg_tapped};
-use crate::net::tap::{ConnTap, StreamKind, StreamTap};
-use crate::session::engine::{read_hello_reply, SessionRefused};
+use irsync_engine::net::frame::{read_body, write_msg_tapped};
+use irsync_engine::net::tap::{ConnTap, StreamKind, StreamTap};
+use irsync_engine::session::engine::{read_hello_reply, SessionRefused};
 
 /// How long [`converse`] waits for the server to take the request and
 /// answer it, and `remote index NAME` for the answer to each poll.
@@ -60,7 +60,7 @@ pub async fn run_remote(c: &Connected, req: RemoteRequest) -> anyhow::Result<Rem
     let conn = super::dial(c).await?;
     let answer = converse(&conn, &server, req).await;
     let answer = answer.map_err(|e| {
-        crate::session::reconnect::explain(e, Some(&conn), &format!("{server}:"), &client)
+        irsync_engine::session::reconnect::explain(e, Some(&conn), &format!("{server}:"), &client)
     });
     conn.close(0u32.into(), b"done");
     answer
@@ -152,7 +152,7 @@ async fn ask(
 ) -> anyhow::Result<Asked> {
     let (mut send, mut recv) = conn.open_bi().await.context("open control stream")?;
     let tap = ConnTap::of(conn).stream(StreamKind::Control, u64::from(send.id()));
-    let hello = crate::session::hello(hello::Request::Admin(OpenAdmin {}));
+    let hello = irsync_engine::session::hello(hello::Request::Admin(OpenAdmin {}));
     // A daemon that refuses answers without waiting for the requests, and
     // may be gone, or have stopped the stream, when they are written: the
     // answer, not the write, says why.

@@ -4,12 +4,12 @@
 
 use super::ManageError;
 use crate::authz::Access;
-use crate::config::exports::RESERVED;
-use crate::config::paths::Paths;
-use crate::location::is_drive_path;
-use crate::platform::{native_path, os_to_bytes, Platform};
 use crate::resolve::{auto_export_root_allowed, remote_export_path_problem, REMOTE_NOT_LOCAL};
 use iroh::EndpointId;
+use irsync_engine::config::exports::RESERVED;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::location::is_drive_path;
+use irsync_engine::platform::{native_path, os_to_bytes, Platform};
 use irsync_proto::config as pb;
 use std::path::{Component, Path, PathBuf};
 
@@ -138,7 +138,7 @@ pub fn rename_export(msg: &mut pb::Config, old: &str, new: &str) -> Result<(), M
     if RESERVED.contains(&new) {
         return Err(ManageError::Reserved(new.to_string()));
     }
-    if crate::config::exports::name_problem(new).is_some() {
+    if irsync_engine::config::exports::name_problem(new).is_some() {
         return Err(ManageError::BadExportName(new.to_string()));
     }
     if msg.exports.iter().any(|e| e.name == new) {
@@ -255,7 +255,7 @@ pub fn parse_add_target_on(
     add_target_in(
         arg,
         cwd,
-        crate::config::paths::home_dir().as_deref(),
+        irsync_engine::config::paths::home_dir().as_deref(),
         platform,
     )
 }
@@ -345,7 +345,7 @@ pub(crate) fn parse_remote_target(
         return Err(ManageError::BadValue(REMOTE_NOT_LOCAL.to_string()));
     }
     // On Windows only a local NTFS volume takes a tree; Unix checks nothing.
-    crate::platform::check_root(&path).map_err(|e| ManageError::BadValue(e.to_string()))?;
+    irsync_engine::platform::check_root(&path).map_err(|e| ManageError::BadValue(e.to_string()))?;
     let rest = home
         .filter(|_| tilde)
         .and_then(|h| path.strip_prefix(h).ok());
@@ -453,7 +453,7 @@ fn add_target_in(
         }
     }
     // As this system means it (on Unix the path as built above).
-    let path = crate::platform::local_path(&path);
+    let path = irsync_engine::platform::local_path(&path);
     if !native_path(&path).is_ok_and(|p| p.is_dir()) {
         return Err(ManageError::NotADirectory(path));
     }

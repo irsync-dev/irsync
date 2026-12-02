@@ -7,7 +7,7 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::build_info::LONG_VERSION;
+use irsync_engine::build_info::LONG_VERSION;
 
 const LOCK_NAME: &str = "daemon.lock";
 
@@ -35,7 +35,7 @@ pub enum LockError {
         source: std::io::Error,
     },
     #[error(transparent)]
-    NoPlace(#[from] crate::config::paths::NoPlace),
+    NoPlace(#[from] irsync_engine::config::paths::NoPlace),
 }
 
 /// The held lock; released when dropped (or when the process exits).
@@ -71,13 +71,13 @@ fn read_info(file: &mut File) -> LockInfo {
 
 /// Takes the daemon lock in `state_dir` and records this process in it.
 pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
-    let state_dir = crate::config::paths::require_state_dir(state_dir)?;
+    let state_dir = irsync_engine::config::paths::require_state_dir(state_dir)?;
     let path = state_dir.join(LOCK_NAME);
     let io = |source| LockError::Io {
         path: path.clone(),
         source,
     };
-    crate::fs::private::create_dir_all(state_dir).map_err(io)?;
+    irsync_engine::fs::private::create_dir_all(state_dir).map_err(io)?;
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -89,7 +89,7 @@ pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
     // retried for about a second before it counts as another daemon.
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        match crate::platform::try_lock_file(&file) {
+        match irsync_engine::platform::try_lock_file(&file) {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
@@ -121,15 +121,15 @@ pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
 /// `LockInfo { pid: 0, .. }`: held, owner unknown.
 pub fn probe(state_dir: &Path) -> Option<LockInfo> {
     // No state folder: no daemon can hold a lock there.
-    let state_dir = crate::config::paths::require_state_dir(state_dir).ok()?;
+    let state_dir = irsync_engine::config::paths::require_state_dir(state_dir).ok()?;
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .open(state_dir.join(LOCK_NAME))
         .ok()?;
-    match crate::platform::try_lock_file(&file) {
+    match irsync_engine::platform::try_lock_file(&file) {
         Ok(()) => {
-            let _ = crate::platform::unlock_file(&file);
+            let _ = irsync_engine::platform::unlock_file(&file);
             None
         }
         Err(TryLockError::WouldBlock) => Some(read_info(&mut file)),
@@ -140,7 +140,7 @@ pub fn probe(state_dir: &Path) -> Option<LockInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::paths::NoPlace;
+    use irsync_engine::config::paths::NoPlace;
 
     /// No state folder: the empty state directory is refused.
     #[test]

@@ -4,18 +4,18 @@
 //! export's own lists) and its rights (`all_exports`, `all_paths` and
 //! `admin` on its `[clients]` entry); each gives an [`Access`].
 
-use crate::config::clients::Clients;
-use crate::config::exports::{Export, Exports};
-use crate::config::file::Config;
-use crate::config::paths::Paths;
-use crate::config::ConfigError;
 use crate::manage::ManageError;
 use iroh::EndpointId;
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::exports::{Export, Exports};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::ConfigError;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-pub use crate::config::access::Access;
+pub use irsync_engine::config::access::Access;
 
 /// What one client may do: its grants and its rights.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

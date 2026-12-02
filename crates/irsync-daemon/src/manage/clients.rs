@@ -5,13 +5,13 @@
 use super::grants::{lists_naming, remove_named, rename_named};
 use super::{canonicalize_doc, canonicalize_without, id_bytes, id_of, ManageError};
 use crate::authz::Access;
-use crate::config::clients::{Right, RIGHTS};
-use crate::config::file::Config;
-use crate::config::names::valid_name;
-use crate::config::paths::Paths;
-use crate::identity::parse_endpoint_id;
 use anyhow::Context;
 use iroh::EndpointId;
+use irsync_engine::config::clients::{Right, RIGHTS};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::names::valid_name;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::identity::parse_endpoint_id;
 use irsync_proto::config as pb;
 use std::collections::BTreeMap;
 use std::path::Path;

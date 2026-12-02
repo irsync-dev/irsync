@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::bail;
 use irsync_proto::v1::{path_info, SyncRequest};
 
-use crate::fs::paths::escape_path;
-use crate::session::single::{
+use irsync_engine::fs::paths::escape_path;
+use irsync_engine::session::single::{
     is_one_component, place_file, source_is_single, split_last, PlaceError,
 };
-use crate::session::SyncHello;
+use irsync_engine::session::SyncHello;
 
 /// One source's session: the local root, and the `Hello` to send.
 #[derive(Clone)]
@@ -70,7 +70,7 @@ pub(super) fn pull_plan(
     }
     // The path as typed here: `/` separates, and on Windows `\` too.
     let basename = rpath
-        .rsplit(|&b| crate::platform::Platform::CURRENT.is_separator(b))
+        .rsplit(|&b| irsync_engine::platform::Platform::CURRENT.is_separator(b))
         .next()
         .unwrap_or_default();
     if !is_one_component(basename) || basename == b"~" {

@@ -2,10 +2,10 @@
 
 use super::flame::{FlameLayer, FlameState};
 use super::http::{self, Routes};
-use super::publish;
-use super::timing::{TimingLayer, TimingState};
-use crate::config::settings::{OtlpProtocol, TelemetrySettings};
-use crate::side::Side;
+use irsync_engine::config::settings::{OtlpProtocol, TelemetrySettings};
+use irsync_engine::side::Side;
+use irsync_engine::telemetry::publish;
+use irsync_engine::telemetry::timing::{TimingLayer, TimingState};
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use std::io;
 use std::net::SocketAddr;
@@ -224,8 +224,10 @@ where
     if installed {
         publish::describe();
     }
-    super::set_exporting(cfg.otlp.is_some());
-    super::set_enabled(cfg.summary || cfg.debug_addr.is_some() || cfg.otlp.is_some());
+    irsync_engine::telemetry::set_exporting(cfg.otlp.is_some());
+    irsync_engine::telemetry::set_enabled(
+        cfg.summary || cfg.debug_addr.is_some() || cfg.otlp.is_some(),
+    );
     let prometheus = handle.filter(|_| installed);
     let routes = state.map(|(timing, flame)| Routes {
         prometheus: prometheus.clone(),
@@ -275,7 +277,7 @@ impl Telemetry {
         if self.recording {
             self.tasks.push(publish::spawn(
                 self.cfg.side,
-                crate::net::frame::piece_pool_use,
+                irsync_engine::net::frame::piece_pool_use,
             ));
         }
         if let Some(h) = self.prometheus.clone() {
@@ -298,7 +300,7 @@ impl Telemetry {
     /// Publishes the meters now, so the debug port shows the final values.
     pub fn flush(&self) {
         if self.recording {
-            publish::once(self.cfg.side, crate::net::frame::piece_pool_use);
+            publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
         }
     }
 
@@ -314,7 +316,7 @@ impl Telemetry {
                 t.abort();
             }
             if self.recording {
-                publish::once(self.cfg.side, crate::net::frame::piece_pool_use);
+                publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
             }
             #[cfg(feature = "otel")]
             if let Some(p) = self.otel {
@@ -349,11 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn sink_filter_covers_the_engine_crate() {
+    fn sink_filter_covers_the_split_crates() {
         use tracing_subscriber::layer::SubscriberExt;
         let sub = tracing_subscriber::registry().with(sink_targets(true));
         tracing::subscriber::with_default(sub, || {
             assert!(tracing::enabled!(target: "irsync_engine::session", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_client::connect", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_daemon::daemon", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_telemetry_sinks::init", Level::DEBUG));
             assert!(!tracing::enabled!(target: "other_crate", Level::DEBUG));
         });
     }

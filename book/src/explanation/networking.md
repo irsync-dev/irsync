@@ -41,7 +41,7 @@ private key.
 In irsync, the client and the daemon each have their own key
 ([`identity.rs`](../../../crates/irsync-engine/src/identity.rs)). [Identity and trust](identity-and-trust.md)
 explains where the keys come from and how the daemon decides what a key may
-reach ([`authz.rs`](../../../crates/irsync/src/authz.rs)).
+reach ([`authz.rs`](../../../crates/irsync-daemon/src/authz.rs)).
 
 ## Finding the other side
 
@@ -139,7 +139,7 @@ Two TLS extensions matter here:
   bare Ed25519 public key and proves it holds the private key. The key is
   the `EndpointId`, so the handshake proves identity directly. Both sides
   present a key: the daemon learns the client's id from the handshake
-  (`conn.remote_id()` in [`daemon.rs`](../../../crates/irsync/src/daemon.rs)), before any irsync
+  (`conn.remote_id()` in [`daemon.rs`](../../../crates/irsync-daemon/src/daemon.rs)), before any irsync
   message.
 - **ALPN**, application-layer protocol negotiation
   ([RFC 7301](https://www.rfc-editor.org/rfc/rfc7301)). The client names the

@@ -7,9 +7,9 @@
 
 use super::{clients, config, exports, grants, typed, ClientSpec, ManageError};
 use crate::authz::Access;
-use crate::config::clients::{Clients, RIGHTS};
-use crate::platform::Platform;
 use iroh::EndpointId;
+use irsync_engine::config::clients::{Clients, RIGHTS};
+use irsync_engine::platform::Platform;
 use irsync_proto::config as pb;
 use irsync_proto::v1;
 use irsync_proto::v1::change::Op;

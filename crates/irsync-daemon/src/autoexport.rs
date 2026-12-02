@@ -41,13 +41,14 @@ pub fn auto_export_dir(
     let parent = || {
         let p = abs
             .parent()
-            .filter(|p| crate::platform::native_path(p).is_ok_and(|p| p.is_dir()))
+            .filter(|p| irsync_engine::platform::native_path(p).is_ok_and(|p| p.is_dir()))
             .ok_or(AutoExportError::NotFound)?;
         check_root(p)?;
         Ok(p.to_path_buf())
     };
     // Opened as written (see `native_path`): on Windows `x.` is not `x`.
-    let native = crate::platform::native_path(abs).map_err(|_| AutoExportError::NotFound)?;
+    let native =
+        irsync_engine::platform::native_path(abs).map_err(|_| AutoExportError::NotFound)?;
     match std::fs::metadata(&native) {
         Ok(m) if m.is_dir() => {
             check_root(abs)?;
@@ -58,7 +59,7 @@ pub fn auto_export_dir(
         Err(_) if push => {
             if !abs
                 .parent()
-                .is_some_and(|p| crate::platform::native_path(p).is_ok_and(|p| p.is_dir()))
+                .is_some_and(|p| irsync_engine::platform::native_path(p).is_ok_and(|p| p.is_dir()))
             {
                 return Err(AutoExportError::NotFound);
             }
@@ -83,14 +84,15 @@ pub fn auto_export_dir(
 /// it was made; false when something is there already (the session judges
 /// what). [`AutoExportError::NotFound`] when the parent is missing too.
 pub fn recreate_root(root: &Path) -> Result<bool, AutoExportError> {
-    let native = crate::platform::native_path(root).map_err(|_| AutoExportError::NotFound)?;
+    let native =
+        irsync_engine::platform::native_path(root).map_err(|_| AutoExportError::NotFound)?;
     match std::fs::symlink_metadata(&native) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return Ok(false),
     }
     if !root
         .parent()
-        .is_some_and(|p| crate::platform::native_path(p).is_ok_and(|p| p.is_dir()))
+        .is_some_and(|p| irsync_engine::platform::native_path(p).is_ok_and(|p| p.is_dir()))
     {
         return Err(AutoExportError::NotFound);
     }
@@ -115,5 +117,5 @@ pub fn check_root(root: &Path) -> Result<(), AutoExportError> {
     if root.to_str().is_none() {
         return Err(AutoExportError::NotUtf8);
     }
-    crate::platform::check_root(root).map_err(|e| AutoExportError::Unfit(e.to_string()))
+    irsync_engine::platform::check_root(root).map_err(|e| AutoExportError::Unfit(e.to_string()))
 }

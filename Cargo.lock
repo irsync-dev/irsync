@@ -2393,39 +2393,67 @@ dependencies = [
  "indicatif",
  "iroh",
  "irsync",
+ "irsync-client",
+ "irsync-daemon",
  "irsync-engine",
  "irsync-platform",
  "irsync-proto",
  "irsync-telemetry",
+ "irsync-telemetry-sinks",
  "metrics",
- "metrics-exporter-prometheus",
- "metrics-util",
  "minisign",
  "minisign-verify",
  "noq-proto",
  "opentelemetry",
- "opentelemetry-otlp",
  "opentelemetry_sdk",
  "pbcap",
  "pbwalk",
  "prost",
  "prost-reflect",
- "prost-types",
  "rusqlite",
  "rustls",
  "serde",
  "sha2 0.11.1",
  "ssh-key",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "toml",
  "toml_edit",
- "tonic",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "irsync-client"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "irsync-engine",
+ "irsync-proto",
+ "prost",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "irsync-daemon"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "irsync-engine",
+ "irsync-proto",
+ "prost",
+ "prost-types",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "url",
 ]
 
@@ -2573,6 +2601,27 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "irsync-telemetry-sinks"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "irsync-engine",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "metrics-util",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "rustls",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

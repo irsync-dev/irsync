@@ -7,12 +7,12 @@ use super::canonical::{grant_lists, grant_lists_mut, Lists};
 use super::show::grant_lines;
 use super::{check_comment, ClientSpec, ManageError};
 use crate::authz::{Access, Snapshot};
-use crate::config::clients::{Clients, Right, RIGHTS};
-use crate::config::exports::Exports;
-use crate::config::file::Config;
-use crate::config::paths::Paths;
-use crate::identity::parse_endpoint_id;
 use iroh::EndpointId;
+use irsync_engine::config::clients::{Clients, Right, RIGHTS};
+use irsync_engine::config::exports::Exports;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::identity::parse_endpoint_id;
 use irsync_proto::config as pb;
 use std::fmt::Write;
 

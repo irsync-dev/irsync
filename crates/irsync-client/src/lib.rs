@@ -1,7 +1,11 @@
-//! The client side of irsync: reaching a server ([`connect`]), running a
-//! sync of one or more sources ([`sync`]) and listing a server's exports
-//! ([`list_exports`]). The command line, logging and exit codes stay in
-//! the binary.
+//! The client side of irsync: starts the engine as a client, reaches a
+//! server ([`connect`]), runs a sync of one or more sources ([`sync`]) and
+//! lists a server's exports ([`list_exports`]). The command line, logging
+//! and exit codes stay in the binary.
+
+// Unsafe code calls into the operating system, which is irsync-platform's
+// work. Anywhere else it needs its own allow and a reason.
+#![deny(unsafe_code)]
 
 pub mod admin;
 mod connect;
@@ -14,21 +18,23 @@ use anyhow::{bail, Context};
 use iroh::EndpointAddr;
 use irsync_proto::v1::{hello, ExportEntry, ListExports, SyncRequest};
 
-use crate::filter::FilterSet;
-use crate::fs::paths::escape_text;
-use crate::index::Index;
-use crate::location::Location;
-use crate::options::{Direction, SyncOptions};
-use crate::session::reconnect::{
+use connect::client_state_dir;
+pub use connect::{
+    client_identity, client_key, connect, dial, saved_by_ssh, use_state_dir, Connected,
+};
+use irsync_engine::filter::FilterSet;
+use irsync_engine::fs::paths::escape_text;
+use irsync_engine::index::Index;
+use irsync_engine::location::Location;
+use irsync_engine::options::{Direction, SyncOptions};
+use irsync_engine::session::reconnect::{
     ask_with_retries, never_reached, probe_path, run_with_reconnect, ConnState, NeverReached,
     ReconnectOpts,
 };
-use crate::session::{
+use irsync_engine::session::{
     resolve_roots, Event, EventBus, LocalSide, Outcome, SessionSummary, SyncHello,
 };
-use crate::telemetry::meter::Usage;
-use connect::client_state_dir;
-pub use connect::{client_identity, client_key, connect, dial, use_state_dir, Connected};
+use irsync_engine::telemetry::meter::Usage;
 use plan::{pull_plan, push_plan, Plan};
 
 /// How long `irsync pair` keeps looking for the daemon it just set up
@@ -55,7 +61,8 @@ const PAIR_CHECK_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Partial files and sessions untouched for this long are collected: as
 /// long as a daemon keeps them by default.
-pub const CLIENT_GC_AGE: std::time::Duration = crate::config::settings::DORMANT_SESSION_TIMEOUT;
+pub const CLIENT_GC_AGE: std::time::Duration =
+    irsync_engine::config::settings::DORMANT_SESSION_TIMEOUT;
 /// A partial record untouched this long makes the next run's GC walk due.
 pub const CLIENT_GC_STALE: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -109,7 +116,7 @@ pub async fn sync(
 
     let conn = connect(host, opts, say).await?;
     // This machine's sockets were just bound: what did its kernel grant them?
-    if let Some(probe) = crate::net::udp_buffers::probe() {
+    if let Some(probe) = irsync_engine::net::udp_buffers::probe() {
         bus.emit(Event::SocketBuffers {
             server: false,
             probe,
@@ -160,7 +167,7 @@ pub async fn sync(
         // typed, and whether it names an entry or only its contents (`.`)
         // is read from it as typed.
         let typed = path;
-        let path = &crate::platform::local_path(path);
+        let path = &irsync_engine::platform::local_path(path);
         let (root, name) = resolve_roots(direction, typed, path, *local_co, rpath, *remote_co);
         let dir_plan = Plan {
             root,
@@ -318,7 +325,7 @@ async fn session(
         move || -> anyhow::Result<_> {
             // A dry run creates nothing (the receiver lists a missing root as empty).
             if direction == Direction::DaemonSends && !dry_run {
-                crate::platform::native_path(&root)
+                irsync_engine::platform::native_path(&root)
                     .and_then(std::fs::create_dir_all)
                     .with_context(|| format!("creating {}", root.display()))?;
             }
@@ -333,7 +340,9 @@ async fn session(
     if !dry_run && single.is_none() {
         // Housekeeping for this root, at most daily unless partial records
         // have gone stale (an hour untouched) since; never fatal.
-        match crate::gc::gc_if_due(index.clone(), &root, CLIENT_GC_AGE, CLIENT_GC_STALE).await {
+        match irsync_engine::gc::gc_if_due(index.clone(), &root, CLIENT_GC_AGE, CLIENT_GC_STALE)
+            .await
+        {
             Ok(Some(r)) => tracing::debug!(
                 parts_removed = r.parts_removed.len(),
                 sessions_removed = r.sessions_removed,
@@ -351,7 +360,7 @@ async fn session(
     side.bus = bus.clone();
     #[cfg(feature = "test-hooks")]
     {
-        side.hooks.no_change_checks = crate::session::no_change_checks_from_env();
+        side.hooks.no_change_checks = irsync_engine::session::no_change_checks_from_env();
     }
     let hello_for = |id: Option<[u8; 16]>| {
         let mut h = hello.clone();
@@ -410,10 +419,10 @@ pub async fn check_paired(
 }
 
 async fn check_over(c: &Connected, remote: &str, limit: std::time::Duration) -> anyhow::Result<()> {
-    let hello = crate::session::hello(hello::Request::ListExports(ListExports {}));
+    let hello = irsync_engine::session::hello(hello::Request::ListExports(ListExports {}));
     let ask = |conn: iroh::endpoint::Connection| {
         let hello = hello.clone();
-        async move { crate::session::engine::list_exports(&conn, hello).await }
+        async move { irsync_engine::session::engine::list_exports(&conn, hello).await }
     };
     let deadline = Instant::now() + limit;
     loop {
@@ -442,11 +451,11 @@ async fn check_over(c: &Connected, remote: &str, limit: std::time::Duration) -> 
 }
 
 async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<ExportEntry>> {
-    let hello = crate::session::hello(hello::Request::ListExports(ListExports {}));
+    let hello = irsync_engine::session::hello(hello::Request::ListExports(ListExports {}));
     // Dialled and retried as a pull's probe is.
     let ask = |conn: iroh::endpoint::Connection| {
         let hello = hello.clone();
-        async move { crate::session::engine::list_exports(&conn, hello).await }
+        async move { irsync_engine::session::engine::list_exports(&conn, hello).await }
     };
     let target = c.target.clone();
     match ask_with_retries(&c.endpoint, target, operand, c.reconnect_opts(), ask).await {
