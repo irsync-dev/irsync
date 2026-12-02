@@ -13,19 +13,13 @@ test-hooks = ["irsync-engine/test-hooks"]
 # Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
 netsim = ["irsync-engine/netsim"]
 # OTLP export of spans and metrics.
-otel = [
-    "dep:opentelemetry",
-    "dep:opentelemetry_sdk",
-    "dep:opentelemetry-otlp",
-    "dep:tracing-opentelemetry",
-    "dep:tonic",
-    "irsync-engine/otel",
-]
+otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel"]
 
 [dependencies]
 irsync-engine = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
+irsync-telemetry-sinks = { workspace = true }
 irsync-proto = { path = "../irsync-proto" }
 iroh = { workspace = true }
 ssh-key = { workspace = true }
@@ -33,16 +27,6 @@ thiserror = { workspace = true }
 minisign-verify = { workspace = true }
 tracing = { workspace = true }
 metrics = { workspace = true }
-metrics-util = { workspace = true }
-metrics-exporter-prometheus = { workspace = true }
-opentelemetry = { workspace = true, optional = true }
-opentelemetry_sdk = { workspace = true, optional = true }
-opentelemetry-otlp = { workspace = true, optional = true }
-tracing-opentelemetry = { workspace = true, optional = true }
-# Only for its native root certificates on gRPC over TLS.
-tonic = { workspace = true, optional = true, features = ["tls-native-roots"] }
-# For the crypto provider: the process default that the OTLP client needs.
-rustls = { workspace = true, features = ["aws-lc-rs"] }
 tempfile = { workspace = true }
 clap = { workspace = true }
 url = { workspace = true }
@@ -66,6 +50,11 @@ tempfile = { workspace = true }
 # No default features: `--no-default-features` must reach the test builds too.
 irsync = { path = ".", default-features = false, features = ["test-hooks"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+# What the otel tests and examples name themselves; the code that uses them
+# is in irsync-telemetry-sinks.
+opentelemetry = { workspace = true }
+tracing-opentelemetry = { workspace = true }
+rustls = { workspace = true, features = ["aws-lc-rs"] }
 # Sign the fake releases the download tests fetch. ct-codecs reads the
 # test key, whose checksum minisign 0.10 rejects (see tests/common/release.rs).
 minisign = { workspace = true }

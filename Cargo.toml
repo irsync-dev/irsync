@@ -22,6 +22,7 @@ undocumented_unsafe_blocks = "deny"
 irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.7" }
 irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.7" }
 irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.7" }
+irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.7" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"

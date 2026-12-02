@@ -1,0 +1,45 @@
+[package]
+name = "irsync-telemetry-sinks"
+description = "Where irsync's logs, metrics and traces go: logging setup, Prometheus, OpenTelemetry and flame graphs"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# OTLP export of spans and metrics.
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:tracing-opentelemetry",
+    "dep:tonic",
+    "irsync-engine/otel",
+]
+
+[dependencies]
+irsync-engine = { workspace = true }
+tracing = { workspace = true }
+metrics = { workspace = true }
+metrics-util = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+# Only for its native root certificates on gRPC over TLS.
+tonic = { workspace = true, optional = true, features = ["tls-native-roots"] }
+# For the crypto provider: the process default that the OTLP client needs.
+rustls = { workspace = true, features = ["aws-lc-rs"] }
+url = { workspace = true }
+tokio = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+# `test-util`: tests that pause tokio's clock and let it jump ahead.
+tokio = { workspace = true, features = ["test-util"] }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

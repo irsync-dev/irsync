@@ -2397,14 +2397,12 @@ dependencies = [
  "irsync-platform",
  "irsync-proto",
  "irsync-telemetry",
+ "irsync-telemetry-sinks",
  "metrics",
- "metrics-exporter-prometheus",
- "metrics-util",
  "minisign",
  "minisign-verify",
  "noq-proto",
  "opentelemetry",
- "opentelemetry-otlp",
  "opentelemetry_sdk",
  "pbcap",
  "pbwalk",
@@ -2422,7 +2420,6 @@ dependencies = [
  "tokio-util",
  "toml",
  "toml_edit",
- "tonic",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -2573,6 +2570,27 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "irsync-telemetry-sinks"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "irsync-engine",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "metrics-util",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "rustls",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
