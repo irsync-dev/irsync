@@ -159,10 +159,6 @@ mod tests {
             crate::index::Index::open(empty, root.path()).map(|_| ()),
             Err(crate::index::IndexError::NoPlace(NoPlace::State))
         ));
-        assert!(matches!(
-            crate::daemon_lock::acquire(empty).map(|_| ()),
-            Err(crate::daemon_lock::LockError::NoPlace(NoPlace::State))
-        ));
     }
 
     /// A file next to the config: none without a config folder, never one

@@ -136,3 +136,18 @@ pub fn probe(state_dir: &Path) -> Option<LockInfo> {
         Err(TryLockError::Error(_)) => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::paths::NoPlace;
+
+    /// No state folder: the empty state directory is refused.
+    #[test]
+    fn acquire_refuses_no_state_place() {
+        assert!(matches!(
+            acquire(Path::new("")).map(|_| ()),
+            Err(LockError::NoPlace(NoPlace::State))
+        ));
+    }
+}

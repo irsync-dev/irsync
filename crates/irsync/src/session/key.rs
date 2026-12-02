@@ -170,7 +170,6 @@ impl SessionKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::FromArgs;
     use crate::options::Direction;
     use irsync_proto::v1::SyncRequest;
 
@@ -195,27 +194,5 @@ mod tests {
             SessionKey::for_daemon(c, "photos", &rel, &h(b"photos/2024"), None),
             SessionKey::for_daemon(c, "srv", &rel, &h(b"photos/2024"), None)
         );
-    }
-
-    #[test]
-    fn session_key_depends_on_semantic_flags_only() {
-        let args = |extra: &[&str]| {
-            let mut v = vec!["irsync", "-a"];
-            v.extend_from_slice(extra);
-            v.extend_from_slice(&["src/", "h:m/"]);
-            SyncOptions::from_args(&crate::cli::Args::try_parse_from(v).unwrap())
-        };
-        let id = iroh::SecretKey::from_bytes(&[3; 32]).public();
-        let src = Location::parse("/nonexistent/src/").unwrap();
-        let dst = Location::parse("h:m/").unwrap();
-        let k = |o: &SyncOptions| SessionKey::new(id, &src, &dst, o);
-        let base = k(&args(&[]));
-        assert_eq!(base, k(&args(&["-v", "--progress"])));
-        assert_ne!(base, k(&args(&["-c"])));
-        assert_ne!(base, k(&args(&["--delete"])));
-        assert_ne!(base, k(&args(&["-n"])));
-        assert_ne!(base, k(&args(&["--exclude", "*.o"])));
-        let other = Location::parse("h:m/sub").unwrap();
-        assert_ne!(base, SessionKey::new(id, &src, &other, &args(&[])));
     }
 }

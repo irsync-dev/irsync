@@ -1,6 +1,6 @@
 //! What a sync is asked to do, as the engine reads it. The command line
-//! is read into these in [`crate::cli`]; the session, the planner, the
-//! filters and the deletion pass take them from here.
+//! fills these in; the session, the planner, the filters and the deletion
+//! pass take them from here.
 
 use crate::config::settings::PqKeyExchange;
 use crate::net::addr::HostPort;
