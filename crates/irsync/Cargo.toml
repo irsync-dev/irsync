@@ -11,7 +11,7 @@ publish = false
 default = ["otel"]
 test-hooks = ["irsync-engine/test-hooks"]
 # Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
-netsim = ["iroh/unstable-custom-transports", "irsync-engine/netsim"]
+netsim = ["irsync-engine/netsim"]
 # OTLP export of spans and metrics.
 otel = [
     "dep:opentelemetry",
@@ -41,8 +41,7 @@ opentelemetry-otlp = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 # Only for its native root certificates on gRPC over TLS.
 tonic = { workspace = true, optional = true, features = ["tls-native-roots"] }
-# For the crypto provider: the key exchange list of the endpoint
-# (net/endpoint.rs), and the process default that the OTLP client needs.
+# For the crypto provider: the process default that the OTLP client needs.
 rustls = { workspace = true, features = ["aws-lc-rs"] }
 tempfile = { workspace = true }
 clap = { workspace = true }

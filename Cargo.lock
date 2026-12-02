@@ -2442,6 +2442,7 @@ dependencies = [
  "iroh-base",
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
+ "irsync-engine",
  "irsync-glob",
  "irsync-platform",
  "irsync-proto",
