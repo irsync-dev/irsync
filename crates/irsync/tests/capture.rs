@@ -29,7 +29,7 @@ fn read_capture(path: &Path) -> Vec<Record> {
         .collect()
 }
 
-/// Copies the repository's `proto/` tree to `to`. tshark reads the copy:
+/// Copies the `irsync-proto` crate's `proto/` tree to `to`. tshark reads the copy:
 /// Ubuntu's AppArmor profile for tshark denies it the home directory, where
 /// the clone usually is, and Wireshark then decodes nothing, without an error.
 fn copy_protos(from: &Path, to: &Path) {
@@ -51,7 +51,7 @@ fn copy_protos(from: &Path, to: &Path) {
 fn check_with_tshark(path: &Path, records: usize) {
     let protos = path.with_file_name("proto");
     copy_protos(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto"),
         &protos,
     );
     let Ok(out) = std::process::Command::new("tshark")

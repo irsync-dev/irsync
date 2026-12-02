@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn proto_path_replaces_the_builtin() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto");
         let file = capture(&[hello_record(1, 1), event_record(), cut_chunk_record()]);
         let (s1, builtin) = run_on(&[], &file);
         let (s2, loaded) = run_on(&["--proto-path", dir.to_str().unwrap()], &file);

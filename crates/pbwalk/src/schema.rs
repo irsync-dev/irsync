@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn from_dirs_loads_the_repo_protos() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../proto");
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto");
         let schema = Schema::from_dirs(&[dir]).unwrap();
         assert!(schema.message("irsync.v1.Hello").is_ok());
     }

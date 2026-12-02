@@ -15,7 +15,7 @@ cross-referenced from commit messages and review notes.
 
 ## 1. Decisions
 
-### 1.1 Wire protocol (`proto/irsync/v1/*.proto`, normative)
+### 1.1 Wire protocol (`crates/irsync-proto/proto/irsync/v1/*.proto`, normative)
 
 - **R1 — `Range`/`RangeSet` live in `common.proto`.** The index needed the
   types before the data protocol existed. Reversal cost: moving a message.

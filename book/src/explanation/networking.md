@@ -15,7 +15,7 @@ and its API at [docs.rs/iroh](https://docs.rs/iroh).
 ## The stack
 
 ```text
-  irsync messages     Hello, Control, DataChunk, ...       proto/irsync/v1/
+  irsync messages     Hello, Control, DataChunk, ...       crates/irsync-proto/proto/irsync/v1/
   frames              varint length + one protobuf         net/frame.rs
   ------------------------------------------------------------------------
   QUIC streams        control, listing, data               session/, data_stream.rs
@@ -213,7 +213,7 @@ irsync only watches which path is in use: the trace and the capture record a
 ## irsync's layer
 
 On top of the streams, irsync sends protobuf messages, defined in
-[`proto/irsync/v1/`](../../../proto/irsync/v1). Each message is a *frame*: its length as a protobuf
+[`crates/irsync-proto/proto/irsync/v1/`](../../../crates/irsync-proto/proto/irsync/v1). Each message is a *frame*: its length as a protobuf
 varint (a number written 7 bits per byte), then the message's bytes. This is
 protobuf's standard length-delimited form. `write_msg` and `read_msg` in
 [`frame.rs`](../../../crates/irsync-engine/src/net/frame.rs) write and read frames; a frame over 16 MiB is

@@ -5,7 +5,7 @@
 # ///
 """Open an irsync protocol capture in stock Wireshark, nothing configured
 permanently: it decodes the capture's records with the .proto files in
-proto/. See tools/wireshark/README.md.
+crates/irsync-proto/proto/. See tools/wireshark/README.md.
 """
 import argparse
 import os
@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 PROTO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                                     "proto"))
+                                     "crates", "irsync-proto", "proto"))
 
 
 def main(argv):

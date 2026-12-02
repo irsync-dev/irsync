@@ -1,5 +1,5 @@
 //! irsync's protocol crate: the wire messages (`v1`), the capture messages
-//! and the config file's message (`config`), all generated from `proto/`,
+//! and the config file's message (`config`), all generated from the `proto/` directory beside `src/`,
 //! and the content-defined chunking both sides must agree on (`chunk`).
 
 #![forbid(unsafe_code)]
