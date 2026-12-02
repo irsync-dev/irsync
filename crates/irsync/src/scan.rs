@@ -3,6 +3,7 @@
 use crate::filter::{FilterSet, Verdict};
 use crate::fs::meta::lstat_entry_with_ctime;
 use crate::fs::paths::RelPath;
+pub use crate::platform::clone::is_clone_dir;
 use crate::platform::os_to_bytes;
 use crate::telemetry::meter::{Activity, Meter};
 use irsync_proto::v1::FileEntry;
@@ -282,14 +283,6 @@ fn sort_children<T, E>(
     {
         children.sort_by_cached_key(key);
     }
-}
-
-/// Whether a directory's name is that of a clone folder, never listed:
-/// [`crate::platform::clone::CLONE_DIR_PREFIX`] and a uid (one or more ASCII
-/// digits). Any other name with that start is a user's and is synced.
-pub fn is_clone_dir(name: &[u8]) -> bool {
-    name.strip_prefix(crate::platform::clone::CLONE_DIR_PREFIX.as_bytes())
-        .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
 }
 
 fn run_walk(

@@ -356,6 +356,37 @@ pub struct Stat {
     pub sparse: bool,
 }
 
+/// A file's stat as the change checks compare it: the fields a cached
+/// digest must match to be reused (size, times, inode), plus the mode and
+/// ids the file is placed with. A change to any of these after the stat
+/// is a change to the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Freshness {
+    pub size: u64,
+    pub mtime: (i64, u32),
+    pub ctime: (i64, u32),
+    pub inode: u64,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl Freshness {
+    /// The freshness of a stat: `mode` is the whole `st_mode`, the kind's
+    /// bits and the permission bits.
+    pub fn of_stat(st: &Stat) -> Freshness {
+        Freshness {
+            size: st.size,
+            mtime: st.mtime,
+            ctime: st.ctime,
+            inode: st.ino,
+            mode: mode_of_kind(st.kind) | st.mode,
+            uid: st.uid,
+            gid: st.gid,
+        }
+    }
+}
+
 /// Whether [`Dir::open_file`] creates the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Create {

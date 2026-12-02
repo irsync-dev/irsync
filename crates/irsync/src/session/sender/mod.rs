@@ -45,7 +45,7 @@ use crate::data_stream::{SendProgress, Sender, DEFAULT_SPLIT_THRESHOLD};
 use crate::delta::Basis;
 use crate::filter::{FilterSet, Verdict as FilterVerdict};
 use crate::fs::paths::RelPath;
-use crate::hasher::{Freshness, Hashed};
+use crate::hasher::{freshness_of_entry, Freshness, Hashed};
 use crate::part_file::MAX_HELD_CHUNKS;
 use crate::platform::clone::{Cloned, Clones};
 use crate::scan::{ScanItem, ScanSummary};
@@ -1605,12 +1605,12 @@ impl PlaceCheck {
             }
         };
         if self.cloned {
-            if Freshness::of_entry(&entry, ctime) != self.hashed {
+            if freshness_of_entry(&entry, ctime) != self.hashed {
                 self.note_outdated(ctx);
             }
             return Verdict::Place;
         }
-        if self.compare_stat && Freshness::of_entry(&entry, ctime) != self.hashed {
+        if self.compare_stat && freshness_of_entry(&entry, ctime) != self.hashed {
             return Verdict::Changed("changed after it was hashed".into());
         }
         if !self.rehash {
@@ -1684,7 +1684,7 @@ fn tail_digest_at(
 ) -> io::Result<Hashed> {
     use std::io::{Read, Seek, SeekFrom};
     let (entry, ctime) = crate::fs::meta::stat_entry_with_ctime(st, key);
-    let opened = Freshness::of_entry(&entry, ctime);
+    let opened = freshness_of_entry(&entry, ctime);
     let size = opened.size;
     if size < from {
         return Err(io::Error::new(
@@ -1736,7 +1736,13 @@ impl Drop for CloseClones {
 /// again): never an error.
 async fn clone_of(clones: Option<Arc<Clones>>, ctx: &Ctx, key: &RelPath) -> Option<Arc<Cloned>> {
     let (clones, base, rel) = (clones?, ctx.base.clone(), ctx.local_key(key));
-    match blocking(move || clones.clone_file_beneath(&base, &rel)).await {
+    match blocking(move || {
+        clones.clone_file_beneath(&base, &rel, || {
+            crate::fs::safe::open_regular_beneath_stat(&base, &rel)
+        })
+    })
+    .await
+    {
         Ok(c) => c.map(Arc::new),
         Err(e) => {
             tracing::debug!(path = ?key, error = %e, "no clone; hashing the file itself");
@@ -1785,7 +1791,7 @@ async fn recheck(
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let found = match crate::fs::meta::lstat_beneath(&c.base, &c.key(&path)) {
                         Ok((entry, _)) if entry.kind() != Kind::Regular => Rechecked::Vanished,
-                        Ok((entry, ctime)) if Freshness::of_entry(&entry, ctime) == before => {
+                        Ok((entry, ctime)) if freshness_of_entry(&entry, ctime) == before => {
                             Rechecked::Same
                         }
                         Ok((entry, _)) => Rechecked::Changed(Box::new(entry)),
@@ -1895,7 +1901,7 @@ async fn check_links(
                     }
                     match crate::fs::meta::lstat_beneath(&c.base, &c.key(&path)) {
                         // `want` is the stat as it was sent (`Families::stat_out`).
-                        Ok((e, ctime)) if Freshness::of_entry(&sent(&c, &e), ctime) == want => None,
+                        Ok((e, ctime)) if freshness_of_entry(&sent(&c, &e), ctime) == want => None,
                         Ok((e, _)) if e.kind() == Kind::Regular => Some((path, Some(e))),
                         _ => Some((path, None)),
                     }
@@ -2018,7 +2024,7 @@ fn walk_admits(root: &Path, path: &RelPath, filters: &FilterSet) -> bool {
         let kind_ok = if last {
             st.kind == FsKind::File
         } else {
-            st.kind == FsKind::Dir && !crate::scan::is_clone_dir(c)
+            st.kind == FsKind::Dir && !crate::platform::clone::is_clone_dir(c)
         };
         if !kind_ok || filters.matches(&r, !last) == FilterVerdict::Exclude {
             return false;
@@ -2686,7 +2692,7 @@ mod tests {
         // now), and its list waits for room; list 1 (generation 0) went out.
         f.gen = 1;
         f.retries = 1;
-        f.hash_stat = Some(Freshness::of_entry(&entry, ctime));
+        f.hash_stat = Some(freshness_of_entry(&entry, ctime));
         f.lists_sent = 1;
         f.listed_gen = Some(0);
         s.seen.insert(1);
@@ -2745,7 +2751,7 @@ mod tests {
         std::fs::write(s.ctx.full_key(&key), b"content").unwrap();
         let (entry, ctime) = lstat_entry_with_ctime(&s.ctx.base, &key).unwrap();
         let mut f = in_flight(path, Some(empty_digest()));
-        f.hash_stat = Some(Freshness::of_entry(&entry, ctime));
+        f.hash_stat = Some(freshness_of_entry(&entry, ctime));
         f.lists_sent = 1;
         f.listed_gen = Some(0);
         f

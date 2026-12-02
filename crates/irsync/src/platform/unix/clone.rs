@@ -40,13 +40,20 @@ use nix::unistd::{access, unlinkat, AccessFlags, UnlinkatFlags};
 
 use super::errno_of as errno;
 use crate::fs::paths::RelPath;
-use crate::hasher::Freshness;
-use crate::platform::{cause, Cause, Stat};
+use crate::platform::{cause, Cause, Freshness, Stat};
 
 /// The start of a clone folder's name, followed by the uid; the walk
 /// prunes a directory with exactly that form of name
-/// ([`crate::scan::is_clone_dir`]).
+/// ([`is_clone_dir`]).
 pub const CLONE_DIR_PREFIX: &str = ".irsync-clones-";
+
+/// Whether a directory's name is that of a clone folder, never listed:
+/// [`CLONE_DIR_PREFIX`] and a uid (one or more ASCII digits). Any other
+/// name with that start is a user's and is synced.
+pub fn is_clone_dir(name: &[u8]) -> bool {
+    name.strip_prefix(CLONE_DIR_PREFIX.as_bytes())
+        .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
+}
 
 /// The file a session holds locked in its subfolder.
 const LOCK: &str = "lock";
@@ -181,22 +188,27 @@ impl Clones {
     /// when no clone can be made: the filesystem cannot clone, this file
     /// cannot be cloned, no clone folder can be made, or the source kept
     /// changing while it was cloned. Blocking.
-    pub fn clone_file(&self, full: &Path) -> io::Result<Option<Cloned>> {
+    pub fn clone_file(
+        &self,
+        full: &Path,
+        open: impl Fn() -> io::Result<(File, Stat)>,
+    ) -> io::Result<Option<Cloned>> {
         let Some(dir) = full.parent() else {
             return Ok(None);
         };
-        self.clone_opened(dir, &RelPath::root(), full, || {
-            crate::fs::safe::open_regular_nofollow_stat(full)
-        })
+        self.clone_opened(dir, &RelPath::root(), full, open)
     }
 
     /// [`Clones::clone_file`] of `base/rel`, with no symlink followed in
     /// any component of `rel`.
-    pub fn clone_file_beneath(&self, base: &Path, rel: &RelPath) -> io::Result<Option<Cloned>> {
+    pub fn clone_file_beneath(
+        &self,
+        base: &Path,
+        rel: &RelPath,
+        open: impl Fn() -> io::Result<(File, Stat)>,
+    ) -> io::Result<Option<Cloned>> {
         let full = base.join(rel.to_os());
-        self.clone_opened(base, &rel.parent(), &full, || {
-            crate::fs::safe::open_regular_beneath_stat(base, rel)
-        })
+        self.clone_opened(base, &rel.parent(), &full, open)
     }
 
     /// `full` (for messages) is the file `open` opens, in `dir` below `base`.
@@ -360,8 +372,7 @@ fn out_of_fds(e: &io::Error) -> bool {
 }
 
 fn freshness(st: &Stat) -> Freshness {
-    let (entry, ctime) = crate::fs::meta::stat_entry_with_ctime(st, &RelPath::root());
-    Freshness::of_entry(&entry, ctime)
+    Freshness::of_stat(st)
 }
 
 /// Clones `src` as the new file `name` in the open directory `dir`, and
@@ -720,6 +731,22 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
+    /// An opener for the clone calls, of platform calls only: the regular
+    /// file at `full`, refused if any component of it below `base` is a
+    /// symlink.
+    fn open_plain(base: &Path, full: &Path) -> io::Result<(File, Stat)> {
+        let mut at = base.to_path_buf();
+        for c in full.strip_prefix(base).unwrap().components() {
+            at.push(c);
+            if crate::platform::lstat(&at)?.kind == crate::platform::Kind::Symlink {
+                return Err(io::Error::other("a symlink on the way"));
+            }
+        }
+        let file = File::open(full)?;
+        let st = crate::platform::fstat(&file)?;
+        Ok((file, st))
+    }
+
     /// A temporary folder only we can write to (`tempfile` follows the
     /// umask, which may make it group-writable, and so passed over).
     fn private_tempdir_in(dir: &Path) -> tempfile::TempDir {
@@ -771,7 +798,9 @@ mod tests {
         assert_eq!(top(&bound), None);
         let clones = Clones::new("me").within(bound.clone());
         let f = RelPath::new(b"d/f").unwrap();
-        assert!(clones.clone_file_beneath(&base, &f).is_err());
+        assert!(clones
+            .clone_file_beneath(&base, &f, || open_plain(&base, &base.join("d/f")))
+            .is_err());
         clones.close();
         let left: Vec<_> = std::fs::read_dir(outside.path())
             .unwrap()
@@ -855,7 +884,9 @@ mod tests {
         std::fs::write(&src, b"content").unwrap();
 
         let clones = Clones::new("me").within(t.path().to_path_buf());
-        let c = clones.clone_file(&src).unwrap();
+        let c = clones
+            .clone_file(&src, || open_plain(t.path(), &src))
+            .unwrap();
         assert!(!stale.exists(), "the stale session was not swept");
         if let Some(c) = &c {
             // Clones go under the resolved folder (macOS: /var is /private/var).
@@ -870,7 +901,10 @@ mod tests {
         drop(c);
         clones.close();
         assert!(!root.exists(), "the clone folder is left");
-        assert!(clones.clone_file(&src).unwrap().is_none());
+        assert!(clones
+            .clone_file(&src, || open_plain(t.path(), &src))
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -939,7 +973,10 @@ mod tests {
         let src = t.path().join("f");
         std::fs::write(&src, b"content").unwrap();
         let clones = Clones::new("me").within(t.path().to_path_buf());
-        assert!(clones.clone_file(&src).unwrap().is_none());
+        assert!(clones
+            .clone_file(&src, || open_plain(t.path(), &src))
+            .unwrap()
+            .is_none());
         clones.close();
         assert!(victim.join(LOCK).exists());
         assert_eq!(std::fs::read(victim.join("0")).unwrap(), b"a clone");
@@ -1026,13 +1063,17 @@ mod tests {
         let src = t.path().join("f");
         std::fs::write(&src, b"before").unwrap();
         let clones = Clones::new("me").within(t.path().to_path_buf());
-        let Some(c) = clones.clone_file(&src).unwrap() else {
+        let Some(c) = clones
+            .clone_file(&src, || open_plain(t.path(), &src))
+            .unwrap()
+        else {
             eprintln!("skipping: {} cannot clone", target.display());
             return;
         };
-        let (entry, ctime) =
-            crate::fs::meta::lstat_entry_with_ctime(&src, &RelPath::root()).unwrap();
-        assert_eq!(c.stat, Freshness::of_entry(&entry, ctime));
+        assert_eq!(
+            c.stat,
+            Freshness::of_stat(&crate::platform::lstat(&src).unwrap())
+        );
         std::fs::write(&src, b"after!").unwrap();
         assert_eq!(std::fs::read(&c.path).unwrap(), b"before");
         let path = c.path.clone();
@@ -1082,7 +1123,9 @@ mod tests {
             std::ptr::write_bytes((map as *mut u8).add(len - 100), b'y', 100);
         }
         let clones = Clones::new("me").within(t.path().to_path_buf());
-        let cloned = clones.clone_file(&src).unwrap();
+        let cloned = clones
+            .clone_file(&src, || open_plain(t.path(), &src))
+            .unwrap();
         let Some(c) = cloned else {
             // SAFETY: `map` and `len` are exactly the mapping made above,
             // still mapped, and nothing uses it after this.

@@ -144,37 +144,23 @@ fn io_err(e: crate::index::IndexError) -> io::Error {
     io::Error::other(e)
 }
 
-/// A file's stat as the change checks compare it: the fields a cached
-/// digest must match to be reused (size, times, inode), plus the mode and
-/// ids the file is placed with. A change to any of these after the stat
-/// is a change to the file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Freshness {
-    pub size: u64,
-    pub mtime: (i64, u32),
-    pub ctime: (i64, u32),
-    pub inode: u64,
-    pub mode: u32,
-    pub uid: u32,
-    pub gid: u32,
+pub use crate::platform::Freshness;
+
+/// The freshness of a scanned item.
+pub fn freshness_of(item: &ScanItem) -> Freshness {
+    freshness_of_entry(&item.entry, item.ctime)
 }
 
-impl Freshness {
-    pub fn of(item: &ScanItem) -> Freshness {
-        Freshness::of_entry(&item.entry, item.ctime)
-    }
-
-    /// The freshness of a stat taken as `entry` and its change time.
-    pub fn of_entry(e: &FileEntry, ctime: (i64, u32)) -> Freshness {
-        Freshness {
-            size: e.size,
-            mtime: (e.mtime_sec, e.mtime_nsec),
-            ctime,
-            inode: e.inode,
-            mode: e.mode,
-            uid: e.uid,
-            gid: e.gid,
-        }
+/// The freshness of a stat taken as `entry` and its change time.
+pub fn freshness_of_entry(e: &FileEntry, ctime: (i64, u32)) -> Freshness {
+    Freshness {
+        size: e.size,
+        mtime: (e.mtime_sec, e.mtime_nsec),
+        ctime,
+        inode: e.inode,
+        mode: e.mode,
+        uid: e.uid,
+        gid: e.gid,
     }
 }
 
@@ -206,7 +192,7 @@ pub(crate) fn check_unchanged(
     opened: Freshness,
 ) -> io::Result<()> {
     let (entry, ctime) = crate::fs::meta::fstat_entry_with_ctime(file, path)?;
-    if Freshness::of_entry(&entry, ctime) == opened {
+    if freshness_of_entry(&entry, ctime) == opened {
         Ok(())
     } else {
         Err(changed_while_hashed(path))
@@ -305,7 +291,7 @@ impl Hasher {
         if self.force {
             return Ok(None);
         }
-        lookup(&self.index, &item.path, Freshness::of(item))
+        lookup(&self.index, &item.path, freshness_of(item))
     }
 
     /// Waits until the digests stored so far are in the index (they are
@@ -326,7 +312,7 @@ impl Hasher {
             ));
         }
         let stat = (item.entry.clone(), item.ctime);
-        self.digest_as(item.path.clone(), Freshness::of(item), Some(stat))
+        self.digest_as(item.path.clone(), freshness_of(item), Some(stat))
             .await
     }
 
@@ -474,7 +460,7 @@ impl Hasher {
             // as the final name or anywhere on the way from the root.
             let (file, st) = crate::fs::safe::open_regular_beneath_stat(&root, &path)?;
             let at_open = crate::fs::meta::stat_entry_with_ctime(&st, &path);
-            let opened = Freshness::of_entry(&at_open.0, at_open.1);
+            let opened = freshness_of_entry(&at_open.0, at_open.1);
             let (mut entry, ctime) = stat.unwrap_or(at_open);
             if let Some(p) = &progress {
                 p(&path, HashEvent::Start { size: entry.size });
@@ -542,7 +528,7 @@ mod tests {
             entry,
             ctime,
         };
-        let fresh = Freshness::of(&item);
+        let fresh = freshness_of(&item);
 
         let read = h.digest_walked(path.clone(), fresh).await.unwrap();
         assert_eq!(read.stat, fresh);
@@ -569,7 +555,7 @@ mod tests {
         std::fs::write(outside.path().join("passwd"), b"secret").unwrap();
         let path = RelPath::new(b"d/passwd").unwrap();
         let (entry, ctime) = crate::fs::meta::lstat_beneath(root.path(), &path).unwrap();
-        let fresh = Freshness::of(&ScanItem {
+        let fresh = freshness_of(&ScanItem {
             path: path.clone(),
             entry,
             ctime,
