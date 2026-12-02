@@ -4,7 +4,8 @@
 # dependencies = []
 # ///
 """Prepares a release commit: sets VERSION (for example 1.2.3 or
-1.2.3-beta.1, without a "v") in Cargo.toml ([workspace.package]) and in
+1.2.3-beta.1, without a "v") in Cargo.toml ([workspace.package], and the
+version of each path entry in [workspace.dependencies]) and in
 packaging/dist/dist.toml, updates Cargo.lock and fuzz/Cargo.lock to match, and
 commits the four files as "Release vVERSION" on a new branch, bump-vVERSION.
 The release notes are not its work: when CHANGELOG.md has no section for the
@@ -64,6 +65,25 @@ def set_version(version, path, table):
         f.write(text)
 
 
+def set_path_dependency_versions(version, path):
+    """Sets the `version` of every entry of [workspace.dependencies] that has
+    a `path` (our own crates, which a publish needs a version for) to
+    `version`. Other entries, and the layout, stay as they are. Entries are
+    on one line, as in the file."""
+    with open(path) as f:
+        text = f.read()
+    m = re.search(r'^\[workspace\.dependencies\][ \t]*\n(?:(?!\[).*\n?)*', text, flags=re.M)
+    if not m:
+        return
+    def fix(line):
+        if not re.match(r'[\w-]+ = \{.*\bpath = "', line):
+            return line
+        return re.sub(r'\bversion = "[^"]*"', f'version = "{version}"', line)
+    section = "".join(fix(line) for line in m.group(0).splitlines(keepends=True))
+    with open(path, "w") as f:
+        f.write(text[:m.start()] + section + text[m.end():])
+
+
 def run(argv):
     if len(argv) != 1:
         raise rl.Usage
@@ -111,6 +131,7 @@ def run(argv):
         return 1
 
     set_version(version, "Cargo.toml", "workspace.package")
+    set_path_dependency_versions(version, "Cargo.toml")
     set_version(version, "packaging/dist/dist.toml", "package")
 
     # Make sure the right keys changed: this is the gate's own check.

@@ -241,6 +241,22 @@ class BumpVersionTests(unittest.TestCase):
                          ["Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock", "packaging/dist/dist.toml"])
         self.run_ok(CHECK, "--versions", "v1.3.0-beta.1")
 
+    def test_path_dependencies_follow_the_version(self):
+        # A workspace dependency with a path carries the workspace version too
+        # (cargo publish needs it); one without a path is not ours to change.
+        cargo = self.read("Cargo.toml")
+        self.write("Cargo.toml", cargo + '\n[workspace.dependencies]\n'
+                   'prost = "0.14"\n'
+                   'a = { path = "a", version = "1.2.3" }\n')
+        self.run_ok("git", "commit", "-q", "-am", "path dependency")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        r = self.bump("1.3.0-beta.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cargo = self.read("Cargo.toml")
+        self.assertIn('a = { path = "a", version = "1.3.0-beta.1" }\n', cargo)
+        self.assertIn('prost = "0.14"\n', cargo)
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+
     def assert_refused(self, r, message):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(message, r.stderr)
