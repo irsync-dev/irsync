@@ -1,5 +1,7 @@
 //! Byte-exact relative paths with component-wise ordering.
 
+#![deny(unsafe_code)]
+
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;

@@ -257,6 +257,20 @@ class BumpVersionTests(unittest.TestCase):
         self.assertIn('prost = "0.14"\n', cargo)
         self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
 
+    def test_multi_line_path_dependency_is_refused(self):
+        # The script edits one-line entries only; a path entry on several lines
+        # would keep its old version, so it must stop and name the entry.
+        cargo = self.read("Cargo.toml")
+        self.write("Cargo.toml", cargo + '\n[workspace.dependencies]\n'
+                   'a = { path = "a",\n  version = "1.2.3" }\n')
+        self.run_ok("git", "commit", "-q", "-am", "multi-line path dependency")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        r = self.bump("1.3.0-beta.1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('"a"', r.stderr)
+        self.assertIn("multi-line", r.stderr)
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "multi-line path dependency\n")
+
     def assert_refused(self, r, message):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(message, r.stderr)

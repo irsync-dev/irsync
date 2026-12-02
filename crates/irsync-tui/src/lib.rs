@@ -1,3 +1,5 @@
-//! The full-screen terminal interface for irsync, started with `irsync -T`
-//! (`--tui`). Empty for now: it is built on `irsync-client` once the
-//! crate split (#463) has made that crate, in #365.
+//! The full-screen terminal interface for irsync. Empty for now: it is
+//! planned in #365, to be built on `irsync-client` once the crate split
+//! (#463) has made that crate.
+
+#![deny(unsafe_code)]

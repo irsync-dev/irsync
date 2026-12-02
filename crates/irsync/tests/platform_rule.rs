@@ -15,8 +15,8 @@ const BANNED: [&str; 7] = [
     "winapi_util",
 ];
 
-/// Banned in `crates/irsync/src/` only: an operating system named in product
-/// code. A choice by system gets a name in `irsync-platform` instead (such as
+/// Banned in the `src/` of every checked crate (not in `tests/` or `benches/`):
+/// an operating system named in product code. A choice by system gets a name in `irsync-platform` instead (such as
 /// `platform::tar_writes_xattrs`). Tests may still be switched on or off
 /// by system with `#[cfg(target_os = ...)]`.
 const BANNED_IN_SRC: &str = "target_os";
@@ -99,7 +99,10 @@ fn only_the_platform_crate_names_a_platform_api() {
         .filter(|f| !exempt.iter().any(|e| f.starts_with(e)))
     {
         let text = std::fs::read_to_string(file).unwrap();
-        let in_src = file.starts_with(crate_dir.join("src"));
+        let in_src = dirs
+            .iter()
+            .filter(|d| is_checked(d))
+            .any(|d| file.starts_with(d.join("src")));
         for (i, line) in text.lines().enumerate() {
             if BANNED.iter().any(|word| names(line, word)) || (in_src && names(line, BANNED_IN_SRC))
             {

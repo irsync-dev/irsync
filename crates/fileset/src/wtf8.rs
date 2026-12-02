@@ -14,6 +14,8 @@
 //! irsync and filegen have copies of the same code, kept so by
 //! `tests/wtf8_copies.rs`.
 
+#![deny(unsafe_code)]
+
 /// Bytes that are not WTF-8.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invalid {

@@ -15,6 +15,8 @@
 //! `fileset` and `filegen` have copies of their own, kept the same code by
 //! fileset's `tests/wtf8_copies.rs`.
 
+#![deny(unsafe_code)]
+
 /// Bytes that are not WTF-8.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invalid {

@@ -69,12 +69,19 @@ def set_path_dependency_versions(version, path):
     """Sets the `version` of every entry of [workspace.dependencies] that has
     a `path` (our own crates, which a publish needs a version for) to
     `version`. Other entries, and the layout, stay as they are. Entries are
-    on one line, as in the file."""
+    on one line, as in the file; one that spans several lines stops the
+    program with an error naming it."""
     with open(path) as f:
         text = f.read()
     m = re.search(r'^\[workspace\.dependencies\][ \t]*\n(?:(?!\[).*\n?)*', text, flags=re.M)
     if not m:
         return
+    for name, spec in tomllib.loads(text).get("workspace", {}).get("dependencies", {}).items():
+        if isinstance(spec, dict) and "path" in spec and not re.search(
+                r'^' + re.escape(name) + r' = \{.*\bpath = ".*\}[ \t]*(#.*)?$', m.group(0), flags=re.M):
+            sys.exit(f'error: the path entry "{name}" in [workspace.dependencies] of {path} '
+                     "is multi-line; write it on one line")
+
     def fix(line):
         if not re.match(r'[\w-]+ = \{.*\bpath = "', line):
             return line
@@ -130,8 +137,8 @@ def run(argv):
         print(f"error: the branch {branch} already exists.", file=sys.stderr)
         return 1
 
-    set_version(version, "Cargo.toml", "workspace.package")
     set_path_dependency_versions(version, "Cargo.toml")
+    set_version(version, "Cargo.toml", "workspace.package")
     set_version(version, "packaging/dist/dist.toml", "package")
 
     # Make sure the right keys changed: this is the gate's own check.

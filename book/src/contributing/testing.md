@@ -66,6 +66,9 @@ CI and [Before pushing](setup.md#before-pushing) use, runs them too:
 tools/ci.sh check
 ```
 
+`tools/ci.sh check` also runs `cargo package`, which reads the crates.io
+index, so it needs the network.
+
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.
 
@@ -162,8 +165,8 @@ Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsy
 `std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
 `winapi_util`; the shared test helpers in `tests/common` are the
 exception. It also fails when another crate lists `nix`, `libc`,
-`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are standalone tools outside irsync's crates, and are left out.) It also fails when a file in
-`crates/irsync/src/` names `target_os`: a choice
+`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are standalone tools outside irsync's crates, and are left out.) It also fails when a file in the
+`src/` of any such crate names `target_os`: a choice
 by system gets a name in the platform crate instead, such as
 `tar_writes_xattrs` or `FD_COUNT`. Tests may still be switched on or off
 by system with `#[cfg(target_os = ...)]`. `irsync` denies `unsafe` code, except one SQLite call
@@ -217,7 +220,7 @@ Three crates in the workspace exist to test irsync: `filegen`,
 above and on their own pages: [filegen](filegen.md), [Stress
 testing](stress.md) and [Network stress with netstress](netstress.md). None
 of them links irsync; they drive it through its command line.
-`irsync-netstress` reuses the `stress` crate's library. filegen also makes
+`irsync-netstress` reuses the `irsync-stress` crate's library. filegen also makes
 reproducible trees for benchmarks ([Performance](performance.md#method)).
 
 The end-to-end tests of `stress` and `netstress` run the real binaries.
@@ -363,7 +366,8 @@ check, such as call the operating system. Two workspace lints (in the root
 Clippy's `undocumented_unsafe_blocks` refuses an `unsafe` block without a
 `// SAFETY:` comment above it. The comment says why that call is sound: which rule
 holds, and what in the code keeps it. The crates with no unsafe code,
-`irsync-glob`, `irsync-proto` and `netstress`, forbid it. `tools/ci.sh
+`irsync-glob`, `irsync-proto` and `irsync-netstress`, forbid it, and
+`irsync-telemetry` denies it. `tools/ci.sh
 check` runs clippy. The Windows code of `fileset` and `filegen` has three
 such blocks, all calls into Win32 that no wrapper crate makes: one in
 `fileset` (`GetFileInformationByHandleEx`, for the change time and a reparse
