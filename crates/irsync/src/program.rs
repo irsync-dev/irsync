@@ -1742,8 +1742,29 @@ mod tests {
         let sub = tracing_subscriber::registry().with(tracing_subscriber::EnvFilter::new(spec));
         tracing::subscriber::with_default(sub, || match target {
             "irsync::wire" => tracing::enabled!(target: "irsync::wire", tracing::Level::TRACE),
+            "irsync_engine::session" => {
+                tracing::enabled!(target: "irsync_engine::session", tracing::Level::TRACE)
+            }
             _ => tracing::enabled!(target: "irsync::session", tracing::Level::TRACE),
         })
+    }
+
+    #[test]
+    fn irsync_filters_cover_the_engine_crate() {
+        for spec in [
+            "warn,irsync=info",
+            "info,irsync=debug",
+            "debug,irsync=trace,irsync::wire=off",
+            "debug,irsync=trace",
+        ] {
+            let level_ok = spec.contains("irsync=trace");
+            assert_eq!(
+                filter_enables(spec, "irsync_engine::session"),
+                level_ok,
+                "{spec}"
+            );
+        }
+        assert!(filter_enables("irsync=trace", "irsync_engine::session"));
     }
 
     fn filter_enables_wire(spec: &str) -> bool {
