@@ -200,9 +200,9 @@ Two names are taken on crates.io (checked 2026-12-02): `stress` and
 `pbcap` and `pbwalk` keep their names: they are general tools for
 protobuf captures, not tied to irsync. `netstress` is free but is no general-purpose crate, so it becomes
 `irsync-netstress` too. *(Decided 2026-12-02.)* Only the package names
-change: the binaries keep their names (`stress`, `netstress`,
-`irsync-multi`), so scripts that run them
-keep working *(my call)*. Everything that names the packages follows:
+change: the binaries are already called `irsync-stress`,
+`irsync-netstress` and `irsync-multi` and keep those names, so
+scripts that run them keep working. Everything that names the packages follows:
 `-p stress`, `-p netstress` and the `--exclude` of both in `tools/ci.py`, `tools/tests/`,
 `.config/nextest.toml`, `AGENTS.md` and the book's contributor pages.
 Older specs and plans in `docs/superpowers/` are records and stay as
