@@ -224,7 +224,8 @@ a test that runs the real fault binaries with
 To run only the netsim tests:
 
 ```sh
-cargo test -p irsync --features netsim
+cargo test -p irsync --features netsim          # irsync
+cargo test -p irsync-engine --features netsim   # the fault layer's own tests
 cargo test -p irsync-netstress -- --include-ignored
 ```
 

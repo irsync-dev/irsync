@@ -320,7 +320,8 @@ Rules that keep a profile useful:
 
 ```sh
 cargo test -p irsync-netstress -- --include-ignored  # the rig: unit and end-to-end tests
-cargo test -p irsync --features netsim        # irsync, including the fault layer's own tests
+cargo test -p irsync --features netsim        # irsync
+cargo test -p irsync-engine --features netsim # the fault layer's own tests
 ```
 
 Without `--include-ignored`, the rig's slow end-to-end tests are skipped.
