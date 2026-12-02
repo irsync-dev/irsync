@@ -227,7 +227,7 @@ class CiScriptTests(unittest.TestCase):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
-        scope = "--workspace --exclude stress --exclude netstress"
+        scope = "--workspace --exclude irsync-stress --exclude irsync-netstress"
         self.assertEqual(calls[1:7], [
             # irsync's build script bakes in the commit, as elsewhere.
             "touch crates/irsync/build.rs",

@@ -42,7 +42,7 @@ There are four layers. They go from fast and narrow to slow and broad.
 | A call into the operating system, or a `Dir` operation | A test in [`dir_tests.rs`](../../../crates/irsync/src/platform/dir_tests.rs), which runs on every platform, and in [`dir_tests/windows.rs`](../../../crates/irsync/src/platform/dir_tests/windows.rs) for what only Windows has. See [The platform module](#the-platform-module). |
 | What a session does between Unix and Windows | An engine test in [`mixed.rs`](../../../crates/irsync/tests/mixed.rs), or in [`windows.rs`](../../../crates/irsync/tests/windows.rs) when it needs a real Windows disk. |
 | Sessions, reconnect, resume or the transport | An engine test ([`resume.rs`](../../../crates/irsync/tests/resume.rs)), then a netstress run, for example `--profile 4g-vehicle`. |
-| Anything risky, or something a default stress run barely touches (hard links, sparse files, odd timestamps, huge listings) | A row of the [campaign matrix](bug-hunting.md#the-campaign-matrix), run with [`matrix.sh`](../../../crates/stress/tools/matrix.sh). |
+| Anything risky, or something a default stress run barely touches (hard links, sparse files, odd timestamps, huge listings) | A row of the [campaign matrix](bug-hunting.md#the-campaign-matrix), run with [`matrix.sh`](../../../crates/irsync-stress/tools/matrix.sh). |
 
 A bug that stress or netstress finds should end as an engine test that fails
 before the fix and passes after it. The stress run found the bug; the engine
@@ -57,7 +57,7 @@ cargo test -q --workspace --all-features --no-fail-fast
 ```
 
 This skips five slow network-fault tests (marked `#[ignore]`) in
-[`e2e.rs`](../../../crates/netstress/tests/e2e.rs). They run the real fault binaries on real
+[`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs). They run the real fault binaries on real
 time, take a few minutes together, and the first run also builds those
 binaries. The full regression, which
 CI and [Before pushing](setup.md#before-pushing) use, runs them too:
@@ -73,7 +73,7 @@ On Windows, CI builds and tests the workspace without `stress` and
 `netstress`, the harnesses that need Unix, so leave them out:
 
 ```sh
-cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
+cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
 ```
 
 There, `tools/ci.sh check` in Git Bash is the full regression
@@ -146,7 +146,7 @@ process or the symlink privilege lets those tests run
 test that needs a file nobody can read holds it open with sharing denied.
 
 The macOS CI job leaves out [`backpressure.rs`](../../../crates/irsync/tests/backpressure.rs),
-[`blocking_pool.rs`](../../../crates/irsync/tests/blocking_pool.rs) and [`e2e.rs`](../../../crates/netstress/tests/e2e.rs),
+[`blocking_pool.rs`](../../../crates/irsync/tests/blocking_pool.rs) and [`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs),
 through the `ci-macos` profile in [`nextest.toml`](../../../.config/nextest.toml). The macOS runners
 are slow and have 3 cores, and these tests take over a third of the test
 time there, while the code they test works the same on every OS. Linux CI
@@ -220,7 +220,7 @@ of them links irsync; they drive it through its command line.
 reproducible trees for benchmarks ([Performance](performance.md#method)).
 
 The end-to-end tests of `stress` and `netstress` run the real binaries.
-`cargo test -p stress` does not build the other binaries it needs: run
+`cargo test -p irsync-stress` does not build the other binaries it needs: run
 `cargo build --workspace` first, or use `cargo test --workspace`. The
 `netstress` end-to-end tests run only with `-- --include-ignored`; they
 build the fault binaries into `target/netsim/debug` themselves the first

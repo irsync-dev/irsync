@@ -391,7 +391,7 @@ still ends the wait, through a lost connection.
 
 On top of irsync-stress's checks (client exit, manifests, `fileset
 check`), the rig reads each iteration's client log (`netlog.rs` in
-[`crates/netstress/src`](../../../crates/netstress/src)). It removes the colour codes, then walks the
+[`crates/irsync-netstress/src`](../../../crates/irsync-netstress/src)). It removes the colour codes, then walks the
 lines in order:
 
 - `netsim active`: the fault layer was on.
@@ -415,7 +415,7 @@ The iteration then fails with a reason when:
 2. there was any stray reconnect, or
 3. more dead zones opened than were resumed.
 
-Exit codes for the whole run ([`report.rs`](../../../crates/netstress/src/report.rs)):
+Exit codes for the whole run ([`report.rs`](../../../crates/irsync-netstress/src/report.rs)):
 
 - 1 if any iteration failed, or a `.irsync.*.part` file was found
   anywhere in either tree after the daemon stopped;
@@ -479,10 +479,10 @@ Things the model does not do, on purpose or for now:
 | [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) | Handovers and the dead zone. |
 | [`transport.rs`](../../../crates/irsync/src/net/netsim/transport.rs) | The iroh custom transport: sending, delivering, receiving, counts. |
 | [`endpoint.rs`](../../../crates/irsync/src/net/endpoint.rs), [`daemon.rs`](../../../crates/irsync/src/daemon.rs), [`connect.rs`](../../../crates/irsync/src/client/connect.rs), [`build_info.rs`](../../../crates/irsync/src/build_info.rs) | The hooks into irsync. |
-| [`run.rs`](../../../crates/netstress/src/run.rs) | The rig's run: tools check, daemon, ping, iterations, partial files. |
-| [`netlog.rs`](../../../crates/netstress/src/netlog.rs) | Reading a client log for the network story. |
-| [`report.rs`](../../../crates/netstress/src/report.rs) | Header, iteration lines, footer, exit codes. |
-| [`src/profile.rs`](../../../crates/netstress/src/profile.rs) | Run defaults and client timeout per profile. |
-| [`cli.rs`](../../../crates/netstress/src/cli.rs), [`run_file.rs`](../../../crates/netstress/src/run_file.rs) | Command line and `run.toml`. |
-| [`sweep.sh`](../../../crates/netstress/tools/sweep.sh) | Many runs at once. |
-| [`crates/stress`](../../../crates/stress) | The loop, layout, daemon handling and checks the rig reuses. |
+| [`run.rs`](../../../crates/irsync-netstress/src/run.rs) | The rig's run: tools check, daemon, ping, iterations, partial files. |
+| [`netlog.rs`](../../../crates/irsync-netstress/src/netlog.rs) | Reading a client log for the network story. |
+| [`report.rs`](../../../crates/irsync-netstress/src/report.rs) | Header, iteration lines, footer, exit codes. |
+| [`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs) | Run defaults and client timeout per profile. |
+| [`cli.rs`](../../../crates/irsync-netstress/src/cli.rs), [`run_file.rs`](../../../crates/irsync-netstress/src/run_file.rs) | Command line and `run.toml`. |
+| [`sweep.sh`](../../../crates/irsync-netstress/tools/sweep.sh) | Many runs at once. |
+| [`crates/irsync-stress`](../../../crates/irsync-stress) | The loop, layout, daemon handling and checks the rig reuses. |
