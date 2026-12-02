@@ -349,6 +349,16 @@ mod tests {
     }
 
     #[test]
+    fn sink_filter_covers_the_engine_crate() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let sub = tracing_subscriber::registry().with(sink_targets(true));
+        tracing::subscriber::with_default(sub, || {
+            assert!(tracing::enabled!(target: "irsync_engine::session", Level::DEBUG));
+            assert!(!tracing::enabled!(target: "other_crate", Level::DEBUG));
+        });
+    }
+
+    #[test]
     fn recorder_choice() {
         let mut cfg = TelemetryConfig::logs_only(Side::Client, "warn");
         assert_eq!(recorder_kind(&cfg), None);
