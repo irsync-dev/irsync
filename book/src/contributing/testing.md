@@ -367,7 +367,8 @@ Clippy's `undocumented_unsafe_blocks` refuses an `unsafe` block without a
 `// SAFETY:` comment above it. The comment says why that call is sound: which rule
 holds, and what in the code keeps it. The crates with no unsafe code,
 `irsync-glob`, `irsync-proto` and `irsync-netstress`, forbid it, and
-`irsync-telemetry` denies it, as does `irsync-engine`, which has one allowed block in `index.rs`. `tools/ci.sh
+`irsync-telemetry` denies it, as do `irsync-client`, `irsync-daemon` and
+`irsync-telemetry-sinks`, and so does `irsync-engine`, which has one allowed block in `index.rs`. `tools/ci.sh
 check` runs clippy. The Windows code of `fileset` and `filegen` has three
 such blocks, all calls into Win32 that no wrapper crate makes: one in
 `fileset` (`GetFileInformationByHandleEx`, for the change time and a reparse
