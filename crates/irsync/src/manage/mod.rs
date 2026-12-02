@@ -4,6 +4,7 @@
 //! "who" argument.
 
 pub mod admin;
+pub mod canonical;
 pub mod clients;
 pub mod config;
 pub mod exports;
@@ -138,12 +139,12 @@ fn typed(msg: &pb::Config, path: &Path) -> Result<Config, ManageError> {
 }
 
 /// Puts the grants of `msg` into their canonical form (see
-/// [`grants::canonicalize`]) with the clients of `msg` itself, so a name
+/// [`canonical::canonicalize`]) with the clients of `msg` itself, so a name
 /// added in the same edit already counts. True when `msg` changed. A
 /// message that would not load is an error naming `path`.
 pub fn canonicalize_doc(msg: &mut pb::Config, path: &Path) -> Result<bool, ManageError> {
     let config = typed(msg, path)?;
-    Ok(grants::canonicalize(msg, &config.clients))
+    Ok(canonical::canonicalize(msg, &config.clients))
 }
 
 /// As [`canonicalize_doc`], for a message that the client `name` is
@@ -166,7 +167,7 @@ pub(crate) fn canonicalize_without(
     if shared {
         clients.entries.remove(name);
     }
-    Ok(grants::canonicalize(msg, &clients))
+    Ok(canonical::canonicalize(msg, &clients))
 }
 
 /// Exclusive right to edit a config file, held from [`ConfigLock::load`] to

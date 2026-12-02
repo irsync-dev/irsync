@@ -6,9 +6,10 @@ use irsync::config::exports::Exports;
 use irsync::config::file::Config;
 use irsync::config::reader;
 use irsync::config::writer::write;
+use irsync::manage::canonical::canonicalize;
 use irsync::manage::grants::{
-    canonicalize, grant_add, grant_remove, list_all, list_client, list_export, lists_naming,
-    remove_named, rename_named,
+    grant_add, grant_remove, list_all, list_client, list_export, lists_naming, remove_named,
+    rename_named,
 };
 use irsync::manage::{ClientSpec, ManageError};
 use irsync_proto::config as pb;
