@@ -328,7 +328,7 @@ class ToolTests(unittest.TestCase):
         path = self.bin + os.pathsep + self.env["PATH"]
         rc, _, err = self.run_tool("tools/wireshark/open-capture.sh", "my.pcapng", PATH=path)
         self.assertEqual(rc, 0, err)
-        proto = os.path.join(ROOT, "proto")
+        proto = os.path.join(ROOT, "crates", "irsync-proto", "proto")
         self.assertEqual(self.args_of("wireshark"), [
             "-o", "protobuf.default_type:irsync.capture.v1.Record",
             "-o", f'uat:protobuf_search_paths:"{proto}","TRUE"', "my.pcapng"])
