@@ -81,6 +81,8 @@ FREEBSD = 'case "$1" in -m) echo amd64 ;; *) echo FreeBSD ;; esac'
 MAC = 'case "$1" in -m) echo arm64 ;; *) echo Darwin ;; esac'
 # A CPU no tool has a release binary for.
 RISCV = 'case "$1" in -m) echo riscv64 ;; *) echo Linux ;; esac'
+# Git Bash on Windows.
+WINDOWS = 'case "$1" in -m) echo x86_64 ;; *) echo MINGW64_NT-10.0-26100 ;; esac'
 
 # The part of its download URL that tells a tool apart.
 URL_KEY = {"cargo-nextest": "nextest-rs", "cargo-deny": "cargo-deny",
@@ -101,6 +103,8 @@ class DevSetupCheckTests(unittest.TestCase):
                 os.symlink(shutil.which(u), os.path.join(self.bin, u))
         # Must never run in --check mode: it would install rustup.
         self.fake("curl", 'echo "curl called" >&2; exit 99')
+        # More environment for the script, on top of PATH and HOME.
+        self.env = {}
 
     def fake(self, name, body):
         path = os.path.join(self.bin, name)
@@ -125,7 +129,7 @@ class DevSetupCheckTests(unittest.TestCase):
                     os.remove(p)
             else:
                 self.fake(name, body)
-        env = {"PATH": self.bin, "HOME": self.tmp, **UV_ENV}
+        env = {"PATH": self.bin, "HOME": self.tmp, **UV_ENV, **self.env}
         r = subprocess.run([SCRIPT, "--check"], env=env, capture_output=True, text=True)
         self.assertNotIn("curl called", r.stderr)
         return r, r.stdout + r.stderr
@@ -342,7 +346,8 @@ exit 0""")
             path = os.path.join(self.tmp, ".cargo", "bin") + ":" + path
         self.scratch = os.path.join(self.tmp, "scratch")
         os.makedirs(self.scratch, exist_ok=True)
-        r = subprocess.run([script], env={"PATH": path, "HOME": self.tmp, "TMPDIR": self.scratch, **UV_ENV},
+        r = subprocess.run([script], env={"PATH": path, "HOME": self.tmp, "TMPDIR": self.scratch, **UV_ENV,
+                                          **self.env},
                            capture_output=True, text=True)
         calls = ""
         if os.path.exists(log):
@@ -467,8 +472,9 @@ echo "$sha" > "$HOME/expected-hash"
     def test_uv_hashes_are_for_the_pin(self):
         version, hashes = self.uv_hashes()
         self.assertEqual(version, uv_pin())
-        self.assertEqual(sorted(hashes), ["aarch64-apple-darwin", "aarch64-unknown-linux-musl",
-                                          "x86_64-apple-darwin", "x86_64-unknown-linux-musl"])
+        self.assertEqual(sorted(hashes), ["aarch64-apple-darwin", "aarch64-pc-windows-msvc",
+                                          "aarch64-unknown-linux-musl", "x86_64-apple-darwin",
+                                          "x86_64-pc-windows-msvc", "x86_64-unknown-linux-musl"])
 
     def test_missing_uv_is_required(self):
         r, out = self.check(uv=None, uname=LINUX)
@@ -676,6 +682,150 @@ esac"""
         self.assertRegex(out, r"note +cargo-nextest: the hashes are for \S+, CI uses 9\.9\.9; compiling")
         self.assertNotIn("download cargo-nextest", out)
         self.assertIn("install --locked cargo-nextest --version 9.9.9 --force\n", calls)
+
+    # ------------------------------------------------------------ Windows
+
+    def windows_downloads(self):
+        """A curl that "downloads" each Windows release archive, built here
+        the way the real one is packed (.zip or .tar.gz, the binary named
+        .exe), and a sha256sum that prints the hash the core expects."""
+        import io
+        import tarfile
+        import zipfile
+        with open(CORE) as f:
+            core = f.read()
+        pins = self.pins()
+
+        def sha(key):
+            return re.search(rf'^ +"{re.escape(key)}": "([0-9a-f]{{64}})",$', core, re.M).group(1)
+
+        t = "x86_64-pc-windows-msvc"
+        n, d, al, sc = pins["cargo-nextest"], pins["cargo-deny"], self.actionlint_pin(), self.shellcheck_pin()
+        archives = [
+            (f"cargo-nextest-{n}-{t}.tar.gz", "cargo-nextest.exe", "cargo-nextest", n, sha(f"cargo-nextest:{t}")),
+            (f"cargo-deny-{d}-{t}.tar.gz", f"cargo-deny-{d}-{t}/cargo-deny.exe", "cargo-deny", d,
+             sha(f"cargo-deny:{t}")),
+            (f"zizmor-{t}.zip", "zizmor.exe", "zizmor", pins["zizmor"], sha(f"zizmor:{t}")),
+            (f"cargo-dist-{t}.zip", "dist.exe", "cargo-dist", pins["cargo-dist"], sha(f"cargo-dist:{t}")),
+            (f"mdbook-v{pins['mdbook']}-{t}.zip", "mdbook.exe", "mdbook", pins["mdbook"], sha(f"mdbook:{t}")),
+            (f"actionlint_{al}_windows_amd64.zip", "actionlint.exe", "actionlint", al, sha("windows_amd64")),
+            (f"shellcheck-v{sc}.zip", "shellcheck.exe", "shellcheck", sc, sha("windows.x86_64")),
+        ]
+        dl = os.path.join(self.tmp, "dl")
+        os.makedirs(dl, exist_ok=True)
+        for file, member, name, pin, digest in archives:
+            body = (f'#!/bin/sh\necho ShellCheck\necho "version: {pin}"\n' if name == "shellcheck"
+                    else f'#!/bin/sh\necho "{name} {pin}"\n').encode()
+            path = os.path.join(dl, file)
+            if file.endswith(".zip"):
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr(member, body)
+                    z.writestr("README.md", "other\n")
+            else:
+                with tarfile.open(path, "w:gz") as tf:
+                    for m, data in ((member, body), ("README.md", b"other\n")):
+                        info = tarfile.TarInfo(m)
+                        info.size, info.mode = len(data), 0o755
+                        tf.addfile(info, io.BytesIO(data))
+            with open(path + ".sha", "w") as f:
+                f.write(digest + "\n")
+        curl = """out=; url=
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+file=${url##*/}
+[ -f "$HOME/dl/$file" ] || exit 22
+cat "$HOME/dl/$file" > "$out"
+cat "$HOME/dl/$file.sha" > "$HOME/expected-hash"
+"""
+        return {"curl": curl, "sha256sum": 'echo "$(cat "$HOME/expected-hash")  $1"'}, archives
+
+    def test_windows_checks_only_what_the_windows_jobs_need(self):
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        r, out = self.check(uname=WINDOWS, cl="exit 0", cc=None, rsync=None, pandoc=None, mandoc=None,
+                            python3=None)
+        self.assertEqual(r.returncode, 0, out)
+        for what in ["MSVC build tools", "git", "curl", "uv", r"symlinks \(Developer Mode\)",
+                     r"short target directory \(C:/t\)", "targets for tools/ci.sh typecheck"]:
+            self.assertRegex(out, rf"ok +{what}", out)
+        for unix_only in ["C compiler", "rsync", "pandoc", "mandoc", "PyYAML", "musl", "minisign", "nfpm",
+                          "cargo-fuzz", "fuzz/rust-toolchain.toml"]:
+            self.assertNotIn(unix_only, out)
+
+    def test_windows_without_msvc_names_the_build_tools(self):
+        r, out = self.check(uname=WINDOWS)
+        self.assertEqual(r.returncode, 1, out)
+        self.assertRegex(out, r"missing +Visual Studio Build Tools .*\(required\)\n"
+                              r" +winget install Microsoft\.VisualStudio\.2022\.BuildTools ")
+
+    def test_windows_finds_msvc_with_vswhere(self):
+        r, out = self.check(uname=WINDOWS, vswhere='echo "C:\\BuildTools"')
+        self.assertRegex(out, r"ok +MSVC build tools")
+
+    def test_windows_without_the_cpp_tools_is_not_ready(self):
+        # Visual Studio is there, but without the C++ workload.
+        r, out = self.check(uname=WINDOWS, vswhere="exit 0")
+        self.assertRegex(out, r"missing +Visual Studio Build Tools .*\(required\)")
+
+    def test_windows_long_target_directory_is_named(self):
+        self.env = {"CARGO_TARGET_DIR": "C:/Users/someone/source/repos/irsync/target"}
+        r, out = self.check(uname=WINDOWS, cl="exit 0")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertRegex(out, r"missing +a short target directory, have C:/Users/\S+; .*\(optional\)\n"
+                              r" +export CARGO_TARGET_DIR=C:/t\n")
+
+    def test_windows_missing_uv_names_winget(self):
+        r, out = self.check(uv=None, uname=WINDOWS)
+        self.assertEqual(r.returncode, 1, out)
+        self.assertRegex(out, r"missing +uv .*\(required\)\n +winget install astral-sh\.uv\n")
+
+    def test_windows_setup_downloads_the_exe_tools_and_does_not_compile(self):
+        downloads, archives = self.windows_downloads()
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        out, calls = self.setup(uname=WINDOWS, cl="exit 0", **downloads)
+        bin_dir = os.path.join(self.tmp, ".cargo", "bin")
+        for file, member, name, pin, _ in archives:
+            self.assertRegex(out, rf"running +download {name} {re.escape(pin)} ", out)
+            self.assertTrue(os.path.exists(os.path.join(bin_dir, os.path.basename(member))), member)
+        self.assertNotIn("refused", out)
+        self.assertNotIn("failed", out)
+        self.assertNotIn("cargo-fuzz", out)
+        self.assertNotIn("install", calls)
+        # Only the binaries land there, not the rest of the archives.
+        self.assertNotIn("README.md", os.listdir(bin_dir))
+
+    @unittest.skipUnless(shutil.which("unzip"), "needs unzip, as Git Bash has")
+    def test_windows_setup_downloads_uv_as_a_zip(self):
+        import zipfile
+        version, hashes = self.uv_hashes()
+        t = "x86_64-pc-windows-msvc"
+        dl = os.path.join(self.tmp, "dl")
+        os.makedirs(dl)
+        with zipfile.ZipFile(os.path.join(dl, f"uv-{t}.zip"), "w") as z:
+            info = zipfile.ZipInfo("uv.exe")
+            info.create_system, info.external_attr = 3, 0o100755 << 16
+            z.writestr(info, f"#!/bin/sh\n{fake_uv(f'uv {version} (fake)')}\n")
+            z.writestr("uvx.exe", "other\n")
+        os.symlink(shutil.which("unzip"), os.path.join(self.bin, "unzip"))
+        curl = f"""out=; url=
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+case $url in
+  *astral-sh/uv/releases/download/{version}/uv-{t}.zip) cat "$HOME/dl/uv-{t}.zip" > "$out" ;;
+  *) exit 22 ;;
+esac
+"""
+        out, calls = self.setup(uname=WINDOWS, uv=None, cl="exit 0", curl=curl,
+                                sha256sum=f'echo "{hashes[t]}  $1"')
+        self.assertRegex(out, rf"running +download uv {re.escape(version)} \({t}\)")
+        bin_dir = os.path.join(self.tmp, ".cargo", "bin")
+        self.assertTrue(os.path.exists(os.path.join(bin_dir, "uv.exe")))
+        self.assertFalse(os.path.exists(os.path.join(bin_dir, "uvx.exe")))
+        # The core ran with the uv it fetched.
+        self.assertIn("System tools (Windows)", out)
 
     @unittest.skipUnless(os.environ.get("DEV_SETUP_NETWORK") == "1"
                          and os.uname().sysname == "Linux" and os.uname().machine == "x86_64",

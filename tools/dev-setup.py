@@ -25,6 +25,11 @@ from the system package manager, and says which package to install (apt,
 brew, or pkg on FreeBSD). Safe to run again. With all of it in place,
 tools/ci.sh runs the CI checks here.
 
+On Windows it runs in Git Bash and checks only what the Windows jobs
+need: the MSVC build tools instead of the Unix system tools, Developer
+Mode for the symlink tests and a short target directory. It leaves out
+cargo-fuzz and the nightly, which only the Linux fuzz jobs use.
+
 --check changes nothing; it only reports. The exit status is 1 when
 something required is missing, else 0. Missing optional tools, and ones at
 another version than CI's, only warn.
@@ -37,12 +42,16 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # rustup and cargo install into $CARGO_HOME/bin, ~/.cargo/bin by default.
-CARGO_BIN = os.path.join(os.environ.get("CARGO_HOME") or os.path.join(os.environ.get("HOME", ""), ".cargo"),
+# A Windows Python started from Git Bash gets HOME as a Windows path.
+CARGO_BIN = os.path.join(os.environ.get("CARGO_HOME")
+                         or os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".cargo"),
                          "bin")
 
 # The tools below are downloaded as release binaries and checked against
@@ -66,7 +75,9 @@ TOOL_HASHES_FOR = {
 # cargo-fuzz publishes none either; GitHub shows each asset's SHA-256 on
 # the release page. It has binaries for x86_64 Linux and Intel Macs only.
 # zizmor's are on its release page too; on Linux they are glibc builds, which
-# tool_archive picks for the musl target.
+# tool_archive picks for the musl target. On Windows, nextest has both
+# arm64 and x86_64 builds, the others x86_64 only; nextest and deny come as
+# .tar.gz there too, zizmor, dist and mdbook as .zip.
 TOOL_SHA256 = {
     "cargo-nextest:x86_64-unknown-linux-musl": "6b284d6fde9670dfb6ee10ea9d9abbc85f95643d3f592472d420d82e257b3a6c",
     "cargo-nextest:aarch64-unknown-linux-musl": "a9ee2d53cf0711d879f068c0ff814b6fe3af3f9be8799f8ab484e47571087160",
@@ -92,6 +103,12 @@ TOOL_SHA256 = {
     "mdbook:aarch64-unknown-linux-musl": "fb229bfdc68dd6c93692e64c502a67a8d3d2fc35c37c61fc72768843e6476add",
     "mdbook:x86_64-apple-darwin": "17cc64478ec279a73881420e850bd8f9d460552e56b50159ff465bc97eb90d6c",
     "mdbook:aarch64-apple-darwin": "da2f55653e96e3f6e1c53e2e13e91cc0cfbce8ab971c2e0de792c0f1f8d24222",
+    "cargo-nextest:x86_64-pc-windows-msvc": "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
+    "cargo-nextest:aarch64-pc-windows-msvc": "f41cd710db6f2e8f787ec11b7d1007aa66fbea2b8a6f59fd5fe453f5c6fe3699",
+    "cargo-deny:x86_64-pc-windows-msvc": "975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc",
+    "zizmor:x86_64-pc-windows-msvc": "d284a16e09d9df4ce2c000357e7b59bd531be093bea5718a1ce225b449b59d49",
+    "cargo-dist:x86_64-pc-windows-msvc": "7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6",
+    "mdbook:x86_64-pc-windows-msvc": "e78fa1159bfc381d03f9c6659c48c883706497dc63c9153007a8a4c8df8da166",
 }
 
 # actionlint, for tools/ci.sh workflows. Not a crate: the release binary is
@@ -106,20 +123,25 @@ ACTIONLINT_SHA256 = {
     "darwin_amd64": "28e5de5a05fc558474f638323d736d822fff183d2d492f0aecb2b73cc44584f5",
     "darwin_arm64": "2693315b9093aeacb4ebd91a993fea54fc215057bf0da2659056b4bc033873db",
     "freebsd_amd64": "f6eec0e5efd17183a954f0d88280885b7a58f39808050cdfcd7f068fc1734bc8",
+    # .zip, not .tar.gz.
+    "windows_amd64": "7f12f1801bca3d480d67aaf7774f4c2a6359a3ca8eebe382c95c10c9704aa731",
+    "windows_arm64": "76e9514cfac18e5677aa04f3a89873c981f16a2f2353bb97372a86cd09b1f5a8",
 }
 
 # For tools/ci.sh shell-scripts: shellcheck. Like actionlint, the release
 # binary is downloaded, checked against the SHA-256 below and put next to the
 # cargo tools; there is none for FreeBSD, which gets the package's hint. To
 # move to a new version, change it in ci.yml and take these lines from the
-# release page (each .tar.gz's sha256); tools/tests/test_dev_setup.py holds
-# the two together.
+# release page (each .tar.gz's sha256, and the .zip's for Windows, which
+# has an x86_64 build only); tools/tests/test_dev_setup.py holds the two
+# together.
 SHELLCHECK_PIN = "0.11.0"
 SHELLCHECK_SHA256 = {
     "linux.x86_64": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
     "linux.aarch64": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
     "darwin.x86_64": "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
     "darwin.aarch64": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
+    "windows.x86_64": "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e",
 }
 
 check_only = False
@@ -263,6 +285,9 @@ def have(name):
 
 # The command that installs a system tool, for the "missing" message.
 def hint(tool):
+    if OS == "Windows":
+        return {"git": "winget install Git.Git",
+                "curl": "winget install Git.Git"}.get(tool, f"winget install {tool}")
     if OS == "Darwin":
         return {"cc": "xcode-select --install", "git": "xcode-select --install",
                 "python3": "brew install python", "node": "brew install node"}.get(tool, f"brew install {tool}")
@@ -308,27 +333,45 @@ def sha256_of(path):
     return field(out, 1)
 
 
-def install_member(d, member):
-    """Puts d/x/MEMBER into CARGO_BIN under its base name, like mv -f."""
+def exe(name):
+    """A program's file name here: name.exe on Windows."""
+    return name + ".exe" if OS == "Windows" else name
+
+
+def install_member(archive, member):
+    """Puts member, a path inside archive (.zip, or a tar with any
+    compression), into CARGO_BIN under its base name, executable. Nothing
+    else from the archive is written. Python unpacks it, not tar: Git Bash's
+    tar takes C: in a Windows path for a remote host, and has no zip.
+    Returns False when the archive or the member cannot be read or written."""
     dest = os.path.join(CARGO_BIN, os.path.basename(member))
-    src = os.path.join(d, "x", member)
+    tmp = dest + ".dev-setup"
     try:
-        os.replace(src, dest)
-    except OSError:
-        # Another file system: copy next to it first, then rename.
-        tmp = dest + ".dev-setup"
-        try:
-            shutil.copy2(src, tmp)
-            os.replace(tmp, dest)
-        except OSError as e:
-            print(f"mv: {e}", file=sys.stderr)
-            return False
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as z:
+                data = z.read(member)
+        else:
+            with tarfile.open(archive) as t:
+                f = t.extractfile(member)
+                if f is None:
+                    return False
+                data = f.read()
+        os.makedirs(CARGO_BIN, exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, dest)
+    except (OSError, KeyError, tarfile.TarError, zipfile.BadZipFile, EOFError) as e:
+        print(f"unpack: {e}", file=sys.stderr)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return False
     return True
 
 
 def fetch_tool(name, version, plat, url, want, member):
     """Downloads url, checks it against want (its SHA-256) and puts member (a
-    path inside the archive, .tar.gz or .tar.xz) into CARGO_BIN under its
+    path inside the archive, .tar.gz, .tar.xz or .zip) into CARGO_BIN under its
     base name. Nothing else from the archive lands there. Says what it
     downloads, and why when it fails or refuses a download with another
     hash. tools/dev-setup.sh has the same for uv.
@@ -338,8 +381,8 @@ def fetch_tool(name, version, plat, url, want, member):
     def fetch_failed(why):
         print(f"  failed   {name} download: {why}")
 
-    if not have("curl") or not have("tar"):
-        fetch_failed("it needs curl and tar")
+    if not have("curl"):
+        fetch_failed("it needs curl")
         return 1
     if not have("sha256sum") and not have("shasum") and not have("sha256"):
         fetch_failed("there is no sha256sum, shasum or sha256 to check it with")
@@ -357,21 +400,9 @@ def fetch_tool(name, version, plat, url, want, member):
         if got != want:
             print(f"  refused  {name} download: SHA-256 is {got}, expected {want}")
             rc = 2
-        else:
-            try:
-                os.makedirs(os.path.join(d, "x"), exist_ok=True)
-                os.makedirs(CARGO_BIN, exist_ok=True)
-                made = True
-            except OSError as e:
-                print(f"mkdir: {e}", file=sys.stderr)
-                made = False
-            # tar finds out by itself whether it is gzip or xz.
-            if not (made and status(["tar", "-xf", archive, "-C", os.path.join(d, "x"), member]) == 0
-                    and install_member(d, member)):
-                # GNU tar runs xz as a program.
-                xz = "; is xz installed?" if url.endswith(".tar.xz") and not have("xz") else ""
-                fetch_failed(f"could not unpack it into {CARGO_BIN}{xz}")
-                rc = 1
+        elif not install_member(archive, member):
+            fetch_failed(f"could not unpack it into {CARGO_BIN}")
+            rc = 1
     else:
         fetch_failed(f"could not fetch {url}")
         rc = 1
@@ -392,30 +423,40 @@ def tool_target():
         "Darwin:arm64": "aarch64-apple-darwin",
         "FreeBSD:amd64": "x86_64-unknown-freebsd",
         "FreeBSD:x86_64": "x86_64-unknown-freebsd",
+        "Windows:x86_64": "x86_64-pc-windows-msvc",
+        "Windows:aarch64": "aarch64-pc-windows-msvc",
+        "Windows:arm64": "aarch64-pc-windows-msvc",
     }.get(f"{OS}:{uname('-m')}", "")
 
 
 def tool_archive(crate, v, t):
     """The URL of a tool's release archive and the path of the binary in it."""
+    win = t.endswith("-windows-msvc")
     if crate == "cargo-nextest":
         if t.endswith("-apple-darwin"):
             t = "universal-apple-darwin"
         return (f"https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{v}/"
-                f"cargo-nextest-{v}-{t}.tar.gz", "cargo-nextest")
+                f"cargo-nextest-{v}-{t}.tar.gz", exe("cargo-nextest"))
     if crate == "cargo-deny":
         return (f"https://github.com/EmbarkStudios/cargo-deny/releases/download/{v}/cargo-deny-{v}-{t}.tar.gz",
-                f"cargo-deny-{v}-{t}/cargo-deny")
+                f"cargo-deny-{v}-{t}/{exe('cargo-deny')}")
     if crate == "cargo-fuzz":
         return (f"https://github.com/rust-fuzz/cargo-fuzz/releases/download/{v}/cargo-fuzz-{v}-{t}.tar.gz",
                 "cargo-fuzz")
     if crate == "zizmor":
         t = t.replace("-linux-musl", "-linux-gnu", 1)
-        return f"https://github.com/zizmorcore/zizmor/releases/download/v{v}/zizmor-{t}.tar.gz", "zizmor"
+        ext = "zip" if win else "tar.gz"
+        return f"https://github.com/zizmorcore/zizmor/releases/download/v{v}/zizmor-{t}.{ext}", exe("zizmor")
     if crate == "cargo-dist":
+        # The Windows zip has dist.exe at the top, not in a folder.
+        if win:
+            return (f"https://github.com/axodotdev/cargo-dist/releases/download/v{v}/cargo-dist-{t}.zip",
+                    "dist.exe")
         return (f"https://github.com/axodotdev/cargo-dist/releases/download/v{v}/cargo-dist-{t}.tar.xz",
                 f"cargo-dist-{t}/dist")
     if crate == "mdbook":
-        return f"https://github.com/rust-lang/mdBook/releases/download/v{v}/mdbook-v{v}-{t}.tar.gz", "mdbook"
+        ext = "zip" if win else "tar.gz"
+        return f"https://github.com/rust-lang/mdBook/releases/download/v{v}/mdbook-v{v}-{t}.{ext}", exe("mdbook")
     raise ValueError(crate)
 
 
@@ -501,9 +542,10 @@ def install_actionlint():
     want = ACTIONLINT_SHA256.get(plat)
     if not want:
         return False
+    ext = "zip" if OS == "Windows" else "tar.gz"
     return fetch_tool("actionlint", ACTIONLINT_PIN, plat,
                       f"https://github.com/rhysd/actionlint/releases/download/v{ACTIONLINT_PIN}/"
-                      f"actionlint_{ACTIONLINT_PIN}_{plat}.tar.gz", want, "actionlint") == 0
+                      f"actionlint_{ACTIONLINT_PIN}_{plat}.{ext}", want, exe("actionlint")) == 0
 
 
 def shellcheck_plat():
@@ -517,6 +559,11 @@ def install_shellcheck():
     want = SHELLCHECK_SHA256.get(plat)
     if not want:
         return False
+    if OS == "Windows":
+        # One zip, with shellcheck.exe at the top.
+        return fetch_tool("shellcheck", SHELLCHECK_PIN, plat,
+                          f"https://github.com/koalaman/shellcheck/releases/download/v{SHELLCHECK_PIN}/"
+                          f"shellcheck-v{SHELLCHECK_PIN}.zip", want, "shellcheck.exe") == 0
     return fetch_tool("shellcheck", SHELLCHECK_PIN, plat,
                       f"https://github.com/koalaman/shellcheck/releases/download/v{SHELLCHECK_PIN}/"
                       f"shellcheck-v{SHELLCHECK_PIN}.{plat}.tar.gz", want,
@@ -554,7 +601,7 @@ def rust():
     # rustup is in CARGO_BIN, but PATH does not lead to it. The program goes
     # on with it; the shell that started it will not find it, nor the tools.
     rustup_hidden = False
-    if not have("rustup") and os.access(os.path.join(CARGO_BIN, "rustup"), os.X_OK):
+    if not have("rustup") and os.access(os.path.join(CARGO_BIN, exe("rustup")), os.X_OK):
         os.environ["PATH"] = CARGO_BIN + os.pathsep + os.environ.get("PATH", "")
         rustup_hidden = True
     if rustup_hidden:
@@ -563,6 +610,13 @@ def rust():
         ok("rustup")
     elif check_only:
         bad("rustup", "tools/dev-setup.sh")
+    elif OS == "Windows":
+        if not have("curl"):
+            bad("curl, to download rustup", hint("curl"))
+            sys.exit(1)
+        install_rustup_windows()
+        os.environ["PATH"] = CARGO_BIN + os.pathsep + os.environ.get("PATH", "")
+        ok("rustup (installed; open a new shell to have it on PATH)")
     else:
         if not have("curl"):
             bad("curl, to download rustup", hint("curl"))
@@ -654,8 +708,9 @@ def rust():
             warn(f"targets {' '.join(targets)}, for tools/ci.sh typecheck",
                  f"rustup target add --toolchain {channel} {' '.join(targets)}")
 
-    # The nightly the fuzz targets build with: the one nightly pin.
-    if have("rustup"):
+    # The nightly the fuzz targets build with: the one nightly pin. The fuzz
+    # jobs run on Linux only; Windows leaves it out.
+    if have("rustup") and OS != "Windows":
         nightly = pins_in("fuzz/rust-toolchain.toml", r'^channel = "(.*)"')
         nightly_install = ["rustup", "toolchain", "install", nightly, "--profile", "minimal",
                            "--component", "rust-src", "--component", "miri", "--component", "llvm-tools-preview"]
@@ -683,7 +738,8 @@ def release_tools(rust_ready):
     zizmor_pin = pin_in(ci, r".*zizmor@([0-9.]*).*")
     cargo_tool("cargo-nextest", nextest_pin, "cargo nextest --version", "for tools/ci.sh check", rust_ready)
     cargo_tool("cargo-deny", deny_pin, "cargo deny --version", "for tools/ci.sh deny", rust_ready)
-    cargo_tool("cargo-fuzz", fuzz_pin, "cargo fuzz --version", "for tools/ci.sh fuzz-build", rust_ready)
+    if OS != "Windows":
+        cargo_tool("cargo-fuzz", fuzz_pin, "cargo fuzz --version", "for tools/ci.sh fuzz-build", rust_ready)
     cargo_tool("zizmor", zizmor_pin, "zizmor --version", "for tools/ci.sh workflows", rust_ready)
     cargo_tool("cargo-dist", dist_pin, "dist --version", "for release builds and tools/ci.sh release-build",
                rust_ready)
@@ -705,14 +761,135 @@ def release_tools(rust_ready):
     shellcheck_fetched = False
     if shellcheck_v != SHELLCHECK_PIN and not check_only:
         # As for the cargo tools: not again when it is there and PATH hides it.
-        if shellcheck_version(os.path.join(CARGO_BIN, "shellcheck")) == SHELLCHECK_PIN or install_shellcheck():
+        if shellcheck_version(os.path.join(CARGO_BIN, exe("shellcheck"))) == SHELLCHECK_PIN or install_shellcheck():
             shellcheck_fetched = True
         shellcheck_v = shellcheck_version("shellcheck")
     pinned_tool("shellcheck", SHELLCHECK_PIN, shellcheck_v, shellcheck_fetched, "for tools/ci.sh shell-scripts",
                 shellcheck_how)
 
 
+def install_rustup_windows():
+    """rustup-init.exe, the official installer for Windows, run as the Unix
+    one is: no toolchain yet (rust-toolchain.toml picks it), and the MSVC
+    host, which the shell script would get wrong for Git Bash. It adds
+    ~/.cargo/bin to the user's PATH."""
+    global fetch_dir
+    cpu = "aarch64" if uname("-m") in ("aarch64", "arm64") else "x86_64"
+    fetch_dir = tempfile.mkdtemp()
+    init = os.path.join(fetch_dir, "rustup-init.exe")
+    try:
+        rc = status(["curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "-o", init,
+                     f"https://static.rust-lang.org/rustup/dist/{cpu}-pc-windows-msvc/rustup-init.exe"])
+        if rc:
+            sys.exit(rc)
+        rc = status([init, "-y", "--default-toolchain", "none", "--default-host", f"{cpu}-pc-windows-msvc"])
+        if rc:
+            sys.exit(rc)
+    finally:
+        shutil.rmtree(fetch_dir, ignore_errors=True)
+        fetch_dir = ""
+
+
+def msvc_installed():
+    """True if the MSVC C++ build tools are there: cl on PATH (a developer
+    prompt), else what vswhere, which comes with every Visual Studio
+    installer, finds. cc-rs and rustc find them the same way."""
+    if have("cl"):
+        return True
+    # bash passes no variable whose name is not a shell name, such as
+    # ProgramFiles(x86), so the usual place is spelled out too.
+    base = os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)"
+    vswhere = shutil.which("vswhere") or os.path.join(base, "Microsoft Visual Studio", "Installer", exe("vswhere"))
+    rc, out = output([vswhere, "-latest", "-products", "*", "-requires",
+                      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                     stderr=subprocess.DEVNULL)
+    if rc == 0 and out.strip():
+        return True
+    rc, out = output([vswhere, "-latest", "-products", "*", "-requires",
+                      "Microsoft.VisualStudio.Component.VC.Tools.ARM64", "-property", "installationPath"],
+                     stderr=subprocess.DEVNULL)
+    return rc == 0 and bool(out.strip())
+
+
+def symlinks_allowed():
+    """True if this process may make a symlink: on Windows that takes
+    Developer Mode, an elevated process or the symlink privilege."""
+    d = tempfile.mkdtemp()
+    try:
+        os.symlink("target", os.path.join(d, "link"))
+        return True
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# The longest target directory taken as short. The MSVC linker fails on a
+# path over 260 characters, and cargo's deepest ones are long: CI uses C:\t.
+SHORT_TARGET_DIR = 20
+
+
+def windows_system_tools():
+    """What the Windows jobs need instead of the Unix system tools: tools/ci.sh
+    check runs no rsync, pandoc, mandoc or system Python there."""
+    step("System tools (Windows)")
+    if msvc_installed():
+        ok("MSVC build tools")
+    else:
+        bad("Visual Studio Build Tools with the C++ tools and a Windows SDK",
+            'winget install Microsoft.VisualStudio.2022.BuildTools --override '
+            '"--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"')
+    if have("git"):
+        ok("git")
+    else:
+        bad("git", hint("git"))
+    if have("curl"):
+        ok("curl")
+    else:
+        bad("curl", hint("curl"))
+    uv_tool()
+    if symlinks_allowed():
+        ok("symlinks (Developer Mode)")
+    else:
+        warn("Developer Mode, for the symlink tests; without it they skip",
+             "Settings > System > For developers > Developer Mode")
+    target = os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target")
+    if len(target) <= SHORT_TARGET_DIR:
+        ok(f"short target directory ({target})")
+    else:
+        warn(f"a short target directory, have {target}; the MSVC linker fails on long paths",
+             "export CARGO_TARGET_DIR=C:/t")
+
+
+def uv_tool():
+    # uv runs the Python programs (foo.py, started by foo.sh or foo.cmd,
+    # #389), this one too, and fetches the Python they pin. tools/ci.sh
+    # check stops without it. tools/dev-setup.sh, stage 1, has found or
+    # fetched one at CI's version (uv@VERSION in ci.yml) or newer; it keeps
+    # the hashes. Here it is only reported, as the other tools are.
+    uv_pin = pin_in(".github/workflows/ci.yml", r".*[ ,:]uv@([0-9.]*).*")
+    uv_for = "for the Python programs (tools/*.py)"
+    uv_v = tool_version("uv --version")
+    uv_fetched = os.environ.get("DEV_SETUP_UV_FETCHED") == "true"
+    if uv_v and version_ge(uv_v, uv_pin):
+        ok(f"uv {uv_v}")
+    elif uv_fetched and not uv_v:
+        bad(f"uv {uv_pin}, {uv_for}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
+    elif uv_fetched:
+        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}; {uv_pin} is in {CARGO_BIN}",
+            f"put {CARGO_BIN} first in PATH")
+    elif OS == "FreeBSD":
+        bad(f"uv {uv_pin} or newer{f', have {uv_v}' if uv_v else ''}, {uv_for}", "sudo pkg install uv")
+    elif uv_v:
+        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}", "uv self update, or tools/dev-setup.sh")
+    else:
+        bad(f"uv {uv_pin} or newer, {uv_for}", "tools/dev-setup.sh")
+
+
 def system_tools():
+    if OS == "Windows":
+        windows_system_tools()
+        return
     step("System tools (install these with your package manager)")
 
     if have("cc"):
@@ -755,28 +932,7 @@ def system_tools():
     else:
         bad(f"Python 3.11 or newer{f', have {py_v}' if py_v else ''}", hint("python3"))
 
-    # uv runs the Python programs (foo.py, started by foo.sh or foo.cmd,
-    # #389), this one too, and fetches the Python they pin. tools/ci.sh
-    # check stops without it. tools/dev-setup.sh, stage 1, has found or
-    # fetched one at CI's version (uv@VERSION in ci.yml) or newer; it keeps
-    # the hashes. Here it is only reported, as the other tools are.
-    uv_pin = pin_in(".github/workflows/ci.yml", r".*[ ,:]uv@([0-9.]*).*")
-    uv_for = "for the Python programs (tools/*.py)"
-    uv_v = tool_version("uv --version")
-    uv_fetched = os.environ.get("DEV_SETUP_UV_FETCHED") == "true"
-    if uv_v and version_ge(uv_v, uv_pin):
-        ok(f"uv {uv_v}")
-    elif uv_fetched and not uv_v:
-        bad(f"uv {uv_pin}, {uv_for}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
-    elif uv_fetched:
-        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}; {uv_pin} is in {CARGO_BIN}",
-            f"put {CARGO_BIN} first in PATH")
-    elif OS == "FreeBSD":
-        bad(f"uv {uv_pin} or newer{f', have {uv_v}' if uv_v else ''}, {uv_for}", "sudo pkg install uv")
-    elif uv_v:
-        bad(f"uv {uv_pin} or newer, have {uv_v}, {uv_for}", "uv self update, or tools/dev-setup.sh")
-    else:
-        bad(f"uv {uv_pin} or newer, {uv_for}", "tools/dev-setup.sh")
+    uv_tool()
 
     # The workflow rule tests (tools/ci.sh workflows) read YAML.
     if have("python3") and status(["python3", "-c", "import yaml"], quiet=True) == 0:
@@ -866,9 +1022,10 @@ def leave_uv_environment():
     again."""
     venv = os.environ.pop("VIRTUAL_ENV", None)
     if venv:
-        venv_bin = os.path.join(venv, "bin")
+        # A Windows environment keeps its programs in Scripts.
+        venv_bins = {os.path.normpath(os.path.join(venv, d)) for d in ("bin", "Scripts")}
         path = os.environ.get("PATH", "").split(os.pathsep)
-        os.environ["PATH"] = os.pathsep.join(p for p in path if os.path.normpath(p) != os.path.normpath(venv_bin))
+        os.environ["PATH"] = os.pathsep.join(p for p in path if os.path.normpath(p) not in venv_bins)
 
 
 def main():
@@ -880,6 +1037,10 @@ def main():
     leave_uv_environment()
 
     OS = uname("-s")
+    # Git Bash, MSYS2 and Cygwin name their Windows version, e.g.
+    # MINGW64_NT-10.0-26100; tools/ci.py does the same.
+    if OS.startswith(("MINGW", "MSYS", "CYGWIN")):
+        OS = "Windows"
     rust_ready = rust()
     release_tools(rust_ready)
     system_tools()
