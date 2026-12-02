@@ -113,7 +113,7 @@ cpu-time = "1"
 # 3.5.2: 3.5.3 was under a week old on 2026-11-23. 3.5.2 asks for nix 0.31,
 # which no target builds but cargo-deny counts once Windows is among its
 # targets; move to 3.5.3 after 2026-11-25 to drop it.
-ctrlc = "=3.5.2"
+ctrlc = "=3.5.3"
 
 # iroh 1.5.0 plus one commit, taken from upstream: noq reads tokio's
 # clock, so tests on tokio's paused clock can skip ahead
