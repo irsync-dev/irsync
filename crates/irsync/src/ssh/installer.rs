@@ -15,7 +15,7 @@ const NO_CHECKSUM: &str = "built-in-copy-has-no-checksum";
 /// The script for this version, with every placeholder filled.
 pub fn script() -> String {
     let version = env!("CARGO_PKG_VERSION");
-    include_str!("../../../../packaging/installer/irsync-installer.sh.in")
+    include_str!("irsync-installer.sh.in")
         .replace("@VERSION@", version)
         .replace(
             "@BASE_URL@",
