@@ -247,7 +247,7 @@ async fn push_capture_has_both_sides_of_every_message() {
     )
     .await;
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    irsync::net::tap::drain_capture(Duration::from_secs(30));
+    irsync_engine::net::tap::drain_capture(Duration::from_secs(30));
     let recs = read_capture(&path);
     if let Some(keep) = std::env::var_os("IRSYNC_KEEP_CAPTURE") {
         // For looking at the capture by hand, see tools/wireshark/README.md.

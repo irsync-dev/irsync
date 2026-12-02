@@ -13,14 +13,14 @@ use std::time::Duration;
 use common::{irsync_bin, spawn_daemon_binary};
 use common::{loopback_endpoint, offline_opts, within};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
-use irsync::authz::FileAuthorizer;
-use irsync::config::file::Config;
-use irsync::config::paths::Paths;
-use irsync::daemon::{Daemon, Reloader};
-use irsync::identity::PassphraseSource;
-use irsync::net::build_endpoint;
-use irsync::net::frame::{read_msg, write_msg};
-use irsync::net::relay_guard::PublicRelays;
+use irsync_daemon::authz::FileAuthorizer;
+use irsync_daemon::daemon::{Daemon, Reloader};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::identity::PassphraseSource;
+use irsync_engine::net::build_endpoint;
+use irsync_engine::net::frame::{read_msg, write_msg};
+use irsync_engine::net::relay_guard::PublicRelays;
 use irsync_proto::v1::{hello, hello_reply, Hello, HelloReply, ListExports};
 
 fn config_text(identity: &Path, state: &Path, data: &Path, clients: &[EndpointId]) -> String {
@@ -82,12 +82,12 @@ async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
         &data,
         &[client.id(), client2.id(), client3.id()],
     );
-    irsync::fs::private::write(&paths.config, &text).unwrap();
+    irsync_engine::fs::private::write(&paths.config, &text).unwrap();
 
     // The daemon starts on an endpoint bound by the test, under the identity
     // the file names, so a reload keeps the id.
-    let secret = irsync::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
-    let first = build_endpoint(irsync::net::EndpointOpts {
+    let secret = irsync_engine::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
+    let first = build_endpoint(irsync_engine::net::EndpointOpts {
         secret,
         ..offline_opts()
     })
@@ -148,14 +148,14 @@ async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
     assert_eq!(within(list_exports(&early)).await, ["data"]);
 
     // A reload with a broken file is refused and changes nothing.
-    irsync::fs::private::write(&paths.config, "[daemon\nnot toml").unwrap();
+    irsync_engine::fs::private::write(&paths.config, "[daemon\nnot toml").unwrap();
     notify.notify_one();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         bound_rx.try_recv().is_err(),
         "a failed reload announced an endpoint"
     );
-    irsync::fs::private::write(&paths.config, &text).unwrap();
+    irsync_engine::fs::private::write(&paths.config, &text).unwrap();
     let again = within(client3.connect(dial(id, new_addr), irsync_proto::ALPN))
         .await
         .unwrap();
@@ -179,9 +179,9 @@ async fn reload_applies_relay_guard() {
     let identity = cfg_dir.join("daemon_ed25519");
     let text = config_text(&identity, &dir.path().join("state"), &data, &[])
         .replace("relay = \"disabled\"", "relay = \"transfer\"");
-    irsync::fs::private::write(&paths.config, &text).unwrap();
-    let secret = irsync::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
-    let first = build_endpoint(irsync::net::EndpointOpts {
+    irsync_engine::fs::private::write(&paths.config, &text).unwrap();
+    let secret = irsync_engine::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
+    let first = build_endpoint(irsync_engine::net::EndpointOpts {
         secret,
         ..offline_opts()
     })
@@ -221,7 +221,7 @@ async fn reload_applies_relay_guard() {
         "relay = \"transfer\"",
         "relay = \"http://127.0.0.1:9/\"\ndirect_timeout = \"1s\"",
     );
-    irsync::fs::private::write(&paths.config, &guarded).unwrap();
+    irsync_engine::fs::private::write(&paths.config, &guarded).unwrap();
     notify.notify_one();
     within(bound_rx.recv()).await.expect("reloaded");
     let now = guard

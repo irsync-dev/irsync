@@ -1,4 +1,4 @@
-use irsync::net::addr::HostPort;
+use irsync_engine::net::addr::HostPort;
 use std::net::SocketAddr;
 
 #[test]

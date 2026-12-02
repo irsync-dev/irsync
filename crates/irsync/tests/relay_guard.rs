@@ -11,11 +11,11 @@ use common::{archive_opts, assert_trees_equal, within, DaemonHandle, Flow, Harne
 use iroh::endpoint::presets;
 use iroh::tls::CaTlsConfig;
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
-use irsync::authz::{Access, MemoryAuthorizer, Permissions};
-use irsync::config::exports::Export;
-use irsync::config::settings::{DaemonSettings, Relay};
-use irsync::net::relay_guard::{PublicRelays, RelayGuard};
-use irsync::session::reconnect::{
+use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
+use irsync_engine::config::exports::Export;
+use irsync_engine::config::settings::{DaemonSettings, Relay};
+use irsync_engine::net::relay_guard::{PublicRelays, RelayGuard};
+use irsync_engine::session::reconnect::{
     ask_with_retries, no_direct_path_message, run_with_reconnect, ConnState, ReconnectOpts,
 };
 use irsync_proto::v1::{hello, ListExports};
@@ -121,7 +121,7 @@ impl RelayRig {
     async fn push(
         &self,
         relay_guard: Option<RelayGuard>,
-    ) -> anyhow::Result<irsync::session::Outcome> {
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
         self.push_counting(relay_guard).await.0
     }
 
@@ -129,7 +129,7 @@ impl RelayRig {
     async fn push_counting(
         &self,
         relay_guard: Option<RelayGuard>,
-    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
+    ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         self.push_to(b"m", relay_guard).await
     }
 
@@ -138,7 +138,7 @@ impl RelayRig {
         &self,
         path: &[u8],
         relay_guard: Option<RelayGuard>,
-    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
+    ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         let mut redials = 0;
         let mut hello = Harness::hello(Flow::Push);
         hello.req.path = path.to_vec();
@@ -328,7 +328,7 @@ async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
 #[tokio::test]
 async fn connect_daemon_answers_a_listing_over_the_relay() {
     let rig = connect_daemon().await;
-    let hello = irsync::session::hello(hello::Request::ListExports(ListExports {}));
+    let hello = irsync_engine::session::hello(hello::Request::ListExports(ListExports {}));
     let list = within(ask_with_retries(
         &rig.client,
         rig.daemon.addr.clone(),
@@ -336,7 +336,7 @@ async fn connect_daemon_answers_a_listing_over_the_relay() {
         ReconnectOpts::default(),
         |conn| {
             let hello = hello.clone();
-            async move { irsync::session::engine::list_exports(&conn, hello).await }
+            async move { irsync_engine::session::engine::list_exports(&conn, hello).await }
         },
     ))
     .await

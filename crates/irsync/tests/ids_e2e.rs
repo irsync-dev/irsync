@@ -5,16 +5,16 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Flow, Harness};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
-use irsync::platform::{egid, euid, group_name, mode_of, mtime_of, owner_of, user_name};
-use irsync::session::Event;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
+use irsync_engine::platform::{egid, euid, group_name, mode_of, mtime_of, owner_of, user_name};
+use irsync_engine::session::Event;
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
 fn opts(extra: &[&str]) -> SyncOptions {
@@ -88,8 +88,8 @@ async fn peer_ids_are_mapped_by_name_unless_numeric_ids() {
 async fn chunk_list_ids_are_mapped_by_name_unless_numeric_ids() {
     use irsync_proto::v1::control::Msg;
     tokio::time::timeout(Duration::from_secs(30), async {
-        let egid = irsync::platform::egid();
-        let Some(g2) = irsync::fs::meta::supplementary_groups()
+        let egid = irsync_engine::platform::egid();
+        let Some(g2) = irsync_engine::fs::meta::supplementary_groups()
             .into_iter()
             .find(|&g| g != egid)
         else {
@@ -102,7 +102,7 @@ async fn chunk_list_ids_are_mapped_by_name_unless_numeric_ids() {
             let h = Harness::new().await;
             let src = h.src(Flow::Push).join("f");
             fs::write(&src, b"content").unwrap();
-            irsync::platform::testutil::chown(&src, None, Some(g2)).unwrap();
+            irsync_engine::platform::testutil::chown(&src, None, Some(g2)).unwrap();
             let mut local = h.local_side();
             let name = name.clone();
             local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {

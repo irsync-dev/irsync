@@ -5,22 +5,22 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 use std::time::SystemTime;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::cli::Args;
-use irsync::fs::paths::RelPath;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::SyncOptions;
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
-use irsync::platform::testutil::symlink;
-use irsync::platform::write_all_at;
-use irsync::session::single::SingleFile;
-use irsync::session::SessionKey;
+use irsync_engine::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::symlink;
+use irsync_engine::platform::write_all_at;
+use irsync_engine::session::single::SingleFile;
+use irsync_engine::session::SessionKey;
 use irsync_proto::v1::path_info::Kind;
 
 const KIB: usize = 1024;
@@ -54,7 +54,7 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
 
 #[cfg(unix)]
 fn mode(p: &Path) -> u32 {
-    irsync::platform::mode_of(&fs::symlink_metadata(p).unwrap()) & 0o7777
+    irsync_engine::platform::mode_of(&fs::symlink_metadata(p).unwrap()) & 0o7777
 }
 
 #[cfg(unix)]
@@ -726,7 +726,7 @@ async fn pull_to_new_name_uses_delta() {
 }
 
 /// A single-file pull `Hello` for `path`, with the receiver's name `name`.
-fn pull_hello(path: &[u8], name: &[u8]) -> irsync::session::SyncHello {
+fn pull_hello(path: &[u8], name: &[u8]) -> irsync_engine::session::SyncHello {
     let mut hello = Harness::hello(Flow::Pull);
     hello.req.path = path.to_vec();
     hello.req.contents_only = false;
@@ -821,7 +821,7 @@ fn fake_daemon(
                 None => conn.close(0u32.into(), b"gone"),
                 Some(body) => {
                     let mut len = Vec::new();
-                    irsync::net::frame::encode_prefix(body.len(), &mut len);
+                    irsync_engine::net::frame::encode_prefix(body.len(), &mut len);
                     send.write_all(&len).await.unwrap();
                     send.write_all(&body).await.unwrap();
                     send.finish().unwrap();
@@ -839,7 +839,7 @@ fn fake_daemon(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn probe_retries_a_connection_lost_before_the_reply() {
-    use irsync::session::reconnect::{probe_path, ReconnectOpts};
+    use irsync_engine::session::reconnect::{probe_path, ReconnectOpts};
     use irsync_proto::v1::{hello_reply::Reply, HelloReply, PathInfo};
     use prost::Message;
     within30(async {
@@ -874,12 +874,12 @@ async fn probe_reports_an_empty_reply_as_malformed() {
         let addr = common::addr_of(&server);
         let _daemon = fake_daemon(server, |_| Some(Vec::new()));
         let conn = client.connect(addr, irsync_proto::ALPN).await.unwrap();
-        let err = irsync::session::single::probe(&conn, b"m/f.iso", None)
+        let err = irsync_engine::session::single::probe(&conn, b"m/f.iso", None)
             .await
             .unwrap_err();
         assert!(format!("{err:#}").contains("malformed reply"), "{err:#}");
         assert!(
-            err.downcast_ref::<irsync::session::engine::SessionRefused>()
+            err.downcast_ref::<irsync_engine::session::engine::SessionRefused>()
                 .is_none(),
             "{err:#}"
         );
@@ -902,16 +902,19 @@ async fn probe_without_a_reply_times_out() {
             conn.closed().await;
         });
         let conn = client.connect(addr, irsync_proto::ALPN).await.unwrap();
-        let err =
-            irsync::session::single::probe(&conn, b"m/f.iso", Some(Duration::from_millis(200)))
-                .await
-                .unwrap_err();
+        let err = irsync_engine::session::single::probe(
+            &conn,
+            b"m/f.iso",
+            Some(Duration::from_millis(200)),
+        )
+        .await
+        .unwrap_err();
         assert!(
             format!("{err:#}").contains("no reply to Hello within"),
             "{err:#}"
         );
         assert!(
-            err.downcast_ref::<irsync::session::engine::TransportError>()
+            err.downcast_ref::<irsync_engine::session::engine::TransportError>()
                 .is_some(),
             "{err:#}"
         );

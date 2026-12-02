@@ -1,14 +1,14 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::authz::Access;
-use irsync::config::clients::Right;
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::manage::clients::{
+use irsync_daemon::authz::Access;
+use irsync_daemon::manage::clients::{
     client_add, client_list, client_names, client_remove, client_rename, client_set, parse_setting,
 };
-use irsync::manage::ManageError;
+use irsync_daemon::manage::ManageError;
+use irsync_engine::config::clients::Right;
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 

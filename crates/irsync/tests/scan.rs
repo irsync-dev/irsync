@@ -1,12 +1,12 @@
 mod common;
 
-use irsync::filter::FilterSet;
-use irsync::fs::paths::RelPath;
-use irsync::options::FilterRule;
-use irsync::platform::testutil::symlink;
+use irsync_engine::filter::FilterSet;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::FilterRule;
+use irsync_engine::platform::testutil::symlink;
 #[cfg(unix)]
-use irsync::platform::testutil::{name_from_bytes, set_mode};
-use irsync::scan::{walk, ScanEvent, ScanItem, ScanSummary, WalkOpts};
+use irsync_engine::platform::testutil::{name_from_bytes, set_mode};
+use irsync_engine::scan::{walk, ScanEvent, ScanItem, ScanSummary, WalkOpts};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -92,7 +92,7 @@ async fn walk_excludes_subtree_without_descending() {
 #[tokio::test]
 #[cfg(unix)]
 async fn walk_reports_unreadable_dir_as_incomplete() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root");
         return;
     }

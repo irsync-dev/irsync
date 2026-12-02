@@ -4,7 +4,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,12 +17,12 @@ async fn within30<F: std::future::Future>(f: F) -> F::Output {
         .expect("test timed out after 30 s")
 }
 
-fn opts(extra: &[&str]) -> irsync::options::SyncOptions {
+fn opts(extra: &[&str]) -> irsync_engine::options::SyncOptions {
     let mut argv = vec!["irsync", "-a"];
     argv.extend_from_slice(extra);
     argv.extend(["src/", "host:m/"]);
-    let args = irsync::cli::Args::try_parse_from(argv).unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+    let args = irsync_cli::cli::Args::try_parse_from(argv).unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 fn seed(dir: &std::path::Path) {
@@ -68,7 +68,7 @@ async fn a_pull_flushes_on_the_client_only_with_fsync() {
         for (extra, want) in [(&[][..], &[][..]), (&["--fsync"][..], &BOTH[..])] {
             let h = Harness::new().await;
             seed(h.src(Flow::Pull));
-            let log: irsync::session::EventLog = Arc::default();
+            let log: irsync_engine::session::EventLog = Arc::default();
             let mut local = h.local_side();
             local.hooks.events = Some(log.clone());
             let out = h.run_side(&opts(extra), Flow::Pull, local).await.unwrap();
@@ -99,7 +99,7 @@ async fn an_export_with_fsync_does_not_make_a_pulling_client_flush() {
     within30(async {
         let h = Harness::with_export(|e| e.fsync = true).await;
         seed(h.src(Flow::Pull));
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&opts(&[]), Flow::Pull, local).await.unwrap();

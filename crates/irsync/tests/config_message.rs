@@ -3,10 +3,10 @@
 #[path = "common/fixture.rs"]
 mod fixture_paths;
 
-use irsync::config::file::Config;
-use irsync::config::reader::{self, read_values};
-use irsync::config::settings::DaemonSettings;
-use irsync::config::writer::write;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::reader::{self, read_values};
+use irsync_engine::config::settings::DaemonSettings;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ fn id(n: u8) -> iroh::EndpointId {
 }
 /// The message `reader::read` reads (its Unix paths made absolute here,
 /// see `fixture_paths::toml`).
-fn read(text: &str, path: &Path) -> Result<pb::Config, irsync::config::ConfigError> {
+fn read(text: &str, path: &Path) -> Result<pb::Config, irsync_engine::config::ConfigError> {
     reader::read(&fixture_paths::toml(text), path)
 }
 fn values(text: &str) -> pb::Config {
@@ -824,10 +824,10 @@ fn address_refuses_relay_and_lookups_beside_it() {
 /// (which goes through `config get`'s fields) shows each.
 #[test]
 fn full_toml_sets_every_key_of_the_table() {
-    use irsync::config::keys::{Kind, KEYS};
+    use irsync_engine::config::keys::{Kind, KEYS};
     use std::collections::BTreeSet;
     let m = read(&fixture("full.toml"), Path::new("f")).unwrap();
-    let listed: BTreeSet<String> = irsync::manage::config::list(&m)
+    let listed: BTreeSet<String> = irsync_daemon::manage::config::list(&m)
         .iter()
         .map(|line| {
             let key = line.split(" = ").next().unwrap();

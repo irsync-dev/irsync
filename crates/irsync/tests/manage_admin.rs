@@ -5,9 +5,9 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::authz::Access;
-use irsync::config::reader::read;
-use irsync::manage::admin::{admin_of, apply, config_text, summary, view, Committer};
+use irsync_daemon::authz::Access;
+use irsync_daemon::manage::admin::{admin_of, apply, config_text, summary, view, Committer};
+use irsync_engine::config::reader::read;
 use irsync_proto::config as pb;
 use irsync_proto::v1;
 use irsync_proto::v1::change::Op;
@@ -264,7 +264,8 @@ fn export_add_needs_an_absolute_or_home_path() {
 fn grant_add_does_not_read_files_on_the_server() {
     let d = tempfile::tempdir().unwrap();
     let key = d.path().join("k.pub");
-    let line = irsync::identity::public_key_line(&iroh::SecretKey::from_bytes(&[9; 32]), "x");
+    let line =
+        irsync_engine::identity::public_key_line(&iroh::SecretKey::from_bytes(&[9; 32]), "x");
     std::fs::write(&key, format!("{line}\n")).unwrap();
     let mut m = config_with("admin = \"rw\"");
     let nack = run(
@@ -408,7 +409,7 @@ fn config_text_gets_and_lists() {
     );
     assert_eq!(
         config_text(&m, "").unwrap().lines,
-        irsync::manage::config::list(&m)
+        irsync_daemon::manage::config::list(&m)
     );
     assert_eq!(config_text(&m, "clients.me.admin").unwrap().lines, ["rw"]);
     let e = config_text(&m, "nosuch.key").unwrap_err();
@@ -551,11 +552,11 @@ fn export_rename_to_a_taken_name_nacks() {
 /// under `~`, by its own kind of system, wherever the test runs.
 #[test]
 fn a_remote_export_path_is_read_by_the_servers_rules() {
-    use irsync::platform::Platform::{Unix, Windows};
-    use irsync::resolve::{
+    use irsync_daemon::resolve::{
         remote_export_path_problem as problem, REMOTE_NOT_ABSOLUTE, REMOTE_NOT_LOCAL,
         REMOTE_NO_DRIVE,
     };
+    use irsync_engine::platform::Platform::{Unix, Windows};
     // Unix: absolute means a leading `/`, as before.
     assert_eq!(problem("/srv/photos", Unix), None);
     for p in ["Photos", "./Photos", r"C:\srv", "C:/srv", r"\srv"] {
@@ -588,7 +589,7 @@ fn a_remote_export_path_is_read_by_the_servers_rules() {
 #[cfg(windows)]
 #[test]
 fn a_windows_server_takes_a_drive_path_or_one_under_home() {
-    use irsync::resolve::{REMOTE_NOT_ABSOLUTE, REMOTE_NOT_LOCAL, REMOTE_NO_DRIVE};
+    use irsync_daemon::resolve::{REMOTE_NOT_ABSOLUTE, REMOTE_NOT_LOCAL, REMOTE_NO_DRIVE};
     let d = tempfile::tempdir().unwrap();
     let photos = d.path().join("srv").join("photos");
     std::fs::create_dir_all(&photos).unwrap();
@@ -658,7 +659,7 @@ fn a_windows_server_takes_a_drive_path_or_one_under_home() {
 /// `/srv` from a Unix server on a Windows client).
 #[test]
 fn a_servers_export_paths_are_shown_as_sent() {
-    use irsync::config::exports::Exports;
+    use irsync_engine::config::exports::Exports;
     let m = pb::Config {
         exports: ["/srv/photos", r"C:\srv\photos", "~/Photos"]
             .iter()

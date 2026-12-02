@@ -4,7 +4,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,11 +13,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use common::{archive_opts, Flow, Harness};
-use irsync::fs::paths::RelPath;
-use irsync::hasher::HashHook;
-use irsync::platform::write_all_at;
-use irsync::session::reconnect::ReconnectOpts;
-use irsync::session::{FirstChunkHook, FrameHook, PartsFault, SideHooks};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::hasher::HashHook;
+use irsync_engine::platform::write_all_at;
+use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::session::{FirstChunkHook, FrameHook, PartsFault, SideHooks};
 use irsync_proto::v1::control::Msg;
 
 const KIB: usize = 1024;
@@ -103,7 +103,7 @@ async fn run_torn(
     every_pass: bool,
     passes: Arc<AtomicU32>,
     no_checks: bool,
-) -> irsync::session::Outcome {
+) -> irsync_engine::session::Outcome {
     let hook = tearing_hook(h.src(flow).to_path_buf(), every_pass, passes);
     let mut local = h.local_side();
     match flow {
@@ -271,7 +271,7 @@ fn changing_before_may_place(
     h: &Harness,
     flow: Flow,
     asked: Arc<AtomicU32>,
-) -> irsync::session::LocalSide {
+) -> irsync_engine::session::LocalSide {
     let hook = head_before_may_place(h.src(flow).to_path_buf(), asked);
     let mut local = h.local_side();
     match flow {
@@ -413,9 +413,9 @@ async fn inplace_change_after_hash_retries_then_fails() {
         let asked = Arc::new(AtomicU32::new(0));
         let local = changing_before_may_place(&h, flow, asked.clone());
         let args =
-            irsync::cli::Args::try_parse_from(["irsync", "-a", "--inplace", "src/", "host:m/"])
+            irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--inplace", "src/", "host:m/"])
                 .unwrap();
-        let opts = irsync::options::SyncOptions::from_args(&args);
+        let opts = irsync_engine::options::SyncOptions::from_args(&args);
         let out = h.run_side(&opts, flow, local).await.unwrap();
         assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -448,9 +448,9 @@ async fn append_change_after_hash_retries_then_fails() {
         let asked = Arc::new(AtomicU32::new(0));
         let local = changing_before_may_place(&h, flow, asked.clone());
         let args =
-            irsync::cli::Args::try_parse_from(["irsync", "-a", "--append", "src/", "host:m/"])
+            irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--append", "src/", "host:m/"])
                 .unwrap();
-        let opts = irsync::options::SyncOptions::from_args(&args);
+        let opts = irsync_engine::options::SyncOptions::from_args(&args);
         let out = h.run_side(&opts, flow, local).await.unwrap();
         assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -525,9 +525,10 @@ async fn paranoid_second_hash_for(flow: Flow) {
         Flow::Push => local.hooks.skip_place_stat = true,
         Flow::Pull => h.daemon.hooks.lock().unwrap().skip_place_stat = true,
     }
-    let args = irsync::cli::Args::try_parse_from(["irsync", "-a", "--paranoid", "src/", "host:m/"])
-        .unwrap();
-    let opts = irsync::options::SyncOptions::from_args(&args);
+    let args =
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--paranoid", "src/", "host:m/"])
+            .unwrap();
+    let opts = irsync_engine::options::SyncOptions::from_args(&args);
     let out = h.run_side(&opts, flow, local).await.unwrap();
     assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
     assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -588,7 +589,7 @@ async fn paranoid_append_catches_a_same_size_tail_rewrite() {
         h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook);
         let mut local = h.local_side();
         local.hooks.skip_place_stat = true;
-        let args = irsync::cli::Args::try_parse_from([
+        let args = irsync_cli::cli::Args::try_parse_from([
             "irsync",
             "-a",
             "--append",
@@ -597,7 +598,7 @@ async fn paranoid_append_catches_a_same_size_tail_rewrite() {
             "host:m/",
         ])
         .unwrap();
-        let opts = irsync::options::SyncOptions::from_args(&args);
+        let opts = irsync_engine::options::SyncOptions::from_args(&args);
         let out = h.run_side(&opts, flow, local).await.unwrap();
         assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -642,8 +643,9 @@ async fn paranoid_unchanged_tree_for(flow: Flow, extra: &str) {
         argv.push(extra);
     }
     argv.extend(["src/", "host:m/"]);
-    let opts =
-        irsync::options::SyncOptions::from_args(&irsync::cli::Args::try_parse_from(argv).unwrap());
+    let opts = irsync_engine::options::SyncOptions::from_args(
+        &irsync_cli::cli::Args::try_parse_from(argv).unwrap(),
+    );
     let out = h.run(&opts, flow).await.unwrap();
     assert_eq!(out.exit_code(), 0, "{:?}", out.errors);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -707,7 +709,11 @@ fn late_hook(src: PathBuf, late: Late, fired: Arc<AtomicU32>) -> FirstChunkHook 
 /// Seeds `x.bin` (source only) and `y.txt` (both sides, same mtime) and
 /// puts `late_hook` on the sending side. Returns the local side and the
 /// hook's counter.
-fn seed_late(h: &Harness, flow: Flow, late: Late) -> (irsync::session::LocalSide, Arc<AtomicU32>) {
+fn seed_late(
+    h: &Harness,
+    flow: Flow,
+    late: Late,
+) -> (irsync_engine::session::LocalSide, Arc<AtomicU32>) {
     fs::write(h.src(flow).join("x.bin"), data(SIZE, 81)).unwrap();
     for dir in [h.src(flow), h.dst(flow)] {
         let y = dir.join("y.txt");
@@ -729,11 +735,13 @@ fn seed_late(h: &Harness, flow: Flow, late: Late) -> (irsync::session::LocalSide
     (local, fired)
 }
 
-fn opts_with(extra: &[&'static str]) -> irsync::options::SyncOptions {
+fn opts_with(extra: &[&'static str]) -> irsync_engine::options::SyncOptions {
     let mut argv = vec!["irsync", "-a"];
     argv.extend_from_slice(extra);
     argv.extend(["src/", "host:m/"]);
-    irsync::options::SyncOptions::from_args(&irsync::cli::Args::try_parse_from(argv).unwrap())
+    irsync_engine::options::SyncOptions::from_args(
+        &irsync_cli::cli::Args::try_parse_from(argv).unwrap(),
+    )
 }
 
 async fn recheck_resends_for(flow: Flow) {
@@ -1006,7 +1014,7 @@ fn frame_counter(count: fn(&Msg) -> bool, n: Arc<AtomicU32>) -> FrameHook {
 /// new inode at the destination, and `n.txt` must be linked to it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn paranoid_recheck_relinks_hard_links() {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     within30(async {
         let flow = Flow::Push;
         let h = Harness::new().await;
@@ -1195,7 +1203,7 @@ enum ModeChange {
 /// its current state) with the old mode.
 #[cfg(unix)]
 async fn hashed_mode_is_placed_for(flow: Flow, change: ModeChange) {
-    use irsync::platform::{mode_of, testutil::set_mode};
+    use irsync_engine::platform::{mode_of, testutil::set_mode};
     let h = Harness::new().await;
     seed(&h, flow);
     let src = h.src(flow).join("x.bin");
@@ -1278,8 +1286,8 @@ async fn chmod_before_hash_places_the_new_mode_on_pull() {
 /// a file to it without root.
 #[cfg(unix)]
 fn other_group() -> Option<u32> {
-    let egid = irsync::platform::egid();
-    irsync::fs::meta::supplementary_groups()
+    let egid = irsync_engine::platform::egid();
+    irsync_engine::fs::meta::supplementary_groups()
         .into_iter()
         .find(|&g| g != egid)
 }
@@ -1288,7 +1296,7 @@ fn other_group() -> Option<u32> {
 /// the file is placed with the group it had when it was hashed.
 #[cfg(unix)]
 async fn hashed_group_is_placed_for(flow: Flow) {
-    use irsync::platform::{owner_of, testutil::chown};
+    use irsync_engine::platform::{owner_of, testutil::chown};
     let Some(g2) = other_group() else {
         eprintln!("skipped: this user is in only one group");
         return;
@@ -1350,7 +1358,7 @@ enum LinkChange {
 /// in the same run; gone, it fails (exit 23). Either way the next run
 /// leaves an exact copy.
 async fn changed_link_is_not_linked_for(flow: Flow, change: LinkChange) {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     let h = Harness::new().await;
     let (a, b) = (h.src(flow).join("a.bin"), h.src(flow).join("b.bin"));
     fs::write(&a, data(SIZE, 21)).unwrap();
@@ -1448,7 +1456,7 @@ async fn link_renamed_away_is_not_linked_on_pull() {
 /// `CheckLink` each) and made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unchanged_links_are_checked_and_made() {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     within30(async {
         let flow = Flow::Pull;
         let h = Harness::new().await;

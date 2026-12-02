@@ -16,8 +16,8 @@ use common::{
     archive_opts, irsync_bin, irsync_command, spawn_daemon_binary_env, with_netsim, BinaryDaemon,
     Flow, Harness, StateHome,
 };
-use irsync::net::netsim::ProfileName;
-use irsync::session::reconnect::ReconnectOpts;
+use irsync_engine::net::netsim::ProfileName;
+use irsync_engine::session::reconnect::ReconnectOpts;
 
 /// A daemon exporting `m` (read-write for the client) and a local directory.
 struct Rig {
@@ -162,9 +162,9 @@ fn without_the_variable_nothing_changes() {
 async fn sync_through(
     h: &Harness,
     flow: Flow,
-    opts: &irsync::options::SyncOptions,
+    opts: &irsync_engine::options::SyncOptions,
 ) -> (
-    anyhow::Result<irsync::session::Outcome>,
+    anyhow::Result<irsync_engine::session::Outcome>,
     u32,
     usize,
     Duration,
@@ -314,7 +314,7 @@ async fn single_file_push_resumes_after_blackout() {
         let mut opts = archive_opts();
         opts.idle_timeout = Some(Duration::from_secs(2));
 
-        let (parent, name) = irsync::session::single::split_last(&src);
+        let (parent, name) = irsync_engine::session::single::split_last(&src);
         let mut hello = Harness::hello(Flow::Push);
         hello.req.path = b"m/new.bin".to_vec();
         hello.req.contents_only = false;
@@ -355,7 +355,7 @@ async fn single_file_pull_resumes_after_blackout() {
         let remote = b"m/big.bin";
         let kind = h.probe(remote).await.unwrap();
         assert_eq!(kind, irsync_proto::v1::path_info::Kind::File);
-        let placed = irsync::session::single::place_file(
+        let placed = irsync_engine::session::single::place_file(
             &h.local.path().join("copy.bin"),
             false,
             b"big.bin",

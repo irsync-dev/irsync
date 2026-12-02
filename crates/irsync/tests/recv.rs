@@ -1,14 +1,14 @@
-use irsync::fs::meta::ApplyOpts;
-use irsync::fs::paths::RelPath;
-use irsync::index::{Index, IndexHandle};
-use irsync::part_file::{FileWriter, FinalizeError, PieceBudget};
+use irsync_engine::fs::meta::ApplyOpts;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::index::{Index, IndexHandle};
+use irsync_engine::part_file::{FileWriter, FinalizeError, PieceBudget};
 #[cfg(unix)]
-use irsync::platform::mode_of;
-use irsync::platform::mtime_of;
-use irsync::platform::testutil::file_id;
-use irsync::platform::testutil::symlink;
+use irsync_engine::platform::mode_of;
+use irsync_engine::platform::mtime_of;
+use irsync_engine::platform::testutil::file_id;
+use irsync_engine::platform::testutil::symlink;
 #[cfg(unix)]
-use irsync::platform::testutil::{blocks_of, errno, mkfifo, set_mode};
+use irsync_engine::platform::testutil::{blocks_of, errno, mkfifo, set_mode};
 use irsync_proto::chunk::{digest_bytes, ChunkRecord, FileDigest};
 use irsync_proto::v1::{self, file_entry::Kind, FileEntry};
 use std::fs;
@@ -90,7 +90,7 @@ const OPTS: ApplyOpts = ApplyOpts {
     times: true,
     owner: false,
     group: false,
-    local: irsync::platform::Platform::CURRENT,
+    local: irsync_engine::platform::Platform::CURRENT,
 };
 
 async fn write_all(w: &mut FileWriter, data: &[u8], cl: &FileDigest, idxs: &[u32]) {
@@ -131,9 +131,9 @@ async fn out_of_order_chunks_assemble_byte_exact() {
 
 #[tokio::test]
 async fn received_chunks_are_timed_and_counted_as_hashing() {
-    use irsync::side::Side;
-    use irsync::telemetry::meter::{Activity, Counter, Meter};
-    use irsync::telemetry::Role;
+    use irsync_engine::side::Side;
+    use irsync_engine::telemetry::meter::{Activity, Counter, Meter};
+    use irsync_engine::telemetry::Role;
     let e = env();
     let data = content(3);
     let cl = chunk_list(&data);
@@ -308,8 +308,8 @@ fn damage_part(root: &Path, at: u64) {
         .open(part_path(root))
         .unwrap();
     let mut b = [0u8];
-    irsync::platform::read_exact_at(&f, &mut b, at).unwrap();
-    irsync::platform::write_all_at(&f, &[b[0] ^ 0xFF], at).unwrap();
+    irsync_engine::platform::read_exact_at(&f, &mut b, at).unwrap();
+    irsync_engine::platform::write_all_at(&f, &[b[0] ^ 0xFF], at).unwrap();
 }
 
 /// Pieces that all arrived in this writer are checked as received, in
@@ -568,10 +568,12 @@ async fn partial_dir_and_copy_local() {
     let src = e.root.join("src.bin");
     fs::write(&src, &data).unwrap();
     let pd = e.root.join(".partials");
-    let pdir = irsync::part_file::PartialDir::new(&pd);
+    let pdir = irsync_engine::part_file::PartialDir::new(&pd);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, Some(&pdir), e.index.clone()).unwrap();
     // A wrong source offset is caught by the hash check.
-    let at = |p: &str| irsync::fs::safe::Beneath::new(&e.root, RelPath::new(p.as_bytes()).unwrap());
+    let at = |p: &str| {
+        irsync_engine::fs::safe::Beneath::new(&e.root, RelPath::new(p.as_bytes()).unwrap())
+    };
     let src = at("src.bin");
     let err = w.copy_local(0, &src, 1).await.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -651,7 +653,7 @@ async fn record_covering_part_of_a_chunk_does_not_adopt_it() {
         .unwrap()
         .put_partial(
             &rel(),
-            &irsync::index::Partial {
+            &irsync_engine::index::Partial {
                 expected_hash: *blake3::hash(&data).as_bytes(),
                 size: data.len() as u64,
                 ranges,
@@ -905,7 +907,7 @@ async fn busy_part_waits_for_previous_holder() {
 }
 
 mod temp_names {
-    use irsync::fs::temp_name::{is_temp_name, temp_name, NAME_MAX};
+    use irsync_engine::fs::temp_name::{is_temp_name, temp_name, NAME_MAX};
 
     #[test]
     fn short_names_are_wrapped_verbatim() {
@@ -987,7 +989,7 @@ async fn finalize_does_not_read_the_part_file_back() {
         .write(true)
         .open(part_path(&e.root))
         .unwrap();
-    irsync::platform::write_all_at(&f, &[data[100] ^ 0xFF], 100).unwrap();
+    irsync_engine::platform::write_all_at(&f, &[data[100] ^ 0xFF], 100).unwrap();
     drop(f);
     w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
     let placed = fs::read(final_path(&e.root)).unwrap();
@@ -1021,7 +1023,7 @@ fn reflinks(dir: &Path) -> bool {
     // would read as "cannot clone" on every filesystem.
     let a = fs::File::open(dir.join(".probe-a")).unwrap();
     let b = fs::File::create(dir.join(".probe-b")).unwrap();
-    let ok = irsync::part_file::reflink(&a, &b).is_ok();
+    let ok = irsync_engine::part_file::reflink(&a, &b).is_ok();
     let _ = fs::remove_file(dir.join(".probe-a"));
     let _ = fs::remove_file(dir.join(".probe-b"));
     if !ok {
@@ -1033,8 +1035,8 @@ fn reflinks(dir: &Path) -> bool {
 fn clone_source<'a>(
     file: &'a fs::File,
     digest: &'a FileDigest,
-) -> irsync::part_file::CloneSource<'a> {
-    irsync::part_file::CloneSource { file, digest }
+) -> irsync_engine::part_file::CloneSource<'a> {
+    irsync_engine::part_file::CloneSource { file, digest }
 }
 
 #[tokio::test]
@@ -1295,9 +1297,9 @@ async fn a_late_first_chunk_does_not_persist_a_record() {
 /// nothing, with it the flush is timed.
 #[tokio::test]
 async fn finalize_flushes_only_when_asked() {
-    use irsync::side::Side;
-    use irsync::telemetry::meter::{Counter, Meter};
-    use irsync::telemetry::Role;
+    use irsync_engine::side::Side;
+    use irsync_engine::telemetry::meter::{Counter, Meter};
+    use irsync_engine::telemetry::Role;
     for sync in [false, true] {
         let e = env();
         let data = content(5);
@@ -1338,7 +1340,7 @@ async fn part_file_is_private_until_placed() {
     let probe = e.root.join("probe");
     fs::write(&probe, b"").unwrap();
     let default = mode_of(&fs::metadata(&probe).unwrap()) & 0o7777;
-    assert_eq!(irsync::fs::meta::default_file_mode(), default);
+    assert_eq!(irsync_engine::fs::meta::default_file_mode(), default);
 
     for (perms, sent, want) in [(false, 0o100640, default), (true, 0o100640, 0o640)] {
         let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
@@ -1447,7 +1449,7 @@ async fn a_directory_moved_mid_file_keeps_the_file_in_it() {
     #[cfg(unix)]
     let pd = None;
     #[cfg(windows)]
-    let pd = Some(irsync::part_file::PartialDir::new(Path::new("p")));
+    let pd = Some(irsync_engine::part_file::PartialDir::new(Path::new("p")));
     let mut w = FileWriter::open(&e.root, &rel(), &cl, pd.as_ref(), e.index.clone()).unwrap();
     write_all(&mut w, &data, &cl, &all(&cl)).await;
     fs::rename(e.root.join("dir"), e.root.join("moved")).unwrap();
@@ -1467,7 +1469,7 @@ async fn a_partial_dir_that_is_a_link_is_not_followed() {
     symlink(outside.path(), &e.root.join("p")).unwrap();
     let data = content(85);
     let cl = chunk_list(&data);
-    let pd = irsync::part_file::PartialDir::new(Path::new("p"));
+    let pd = irsync_engine::part_file::PartialDir::new(Path::new("p"));
     let opened = FileWriter::open(&e.root, &rel(), &cl, Some(&pd), e.index.clone());
     let failed = match opened {
         Err(_) => true,

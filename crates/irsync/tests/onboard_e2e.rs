@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use irsync::daemon_lock::probe;
+use irsync_daemon::daemon_lock::probe;
 
 fn fake_ssh() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-ssh")
@@ -106,7 +106,7 @@ impl World {
              dht = false\ndns = false\nmdns = false\n{extra}",
             self.port
         );
-        irsync::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
+        irsync_engine::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
     }
 
     fn ssh_log(&self) -> PathBuf {
@@ -221,7 +221,7 @@ impl World {
              dht = false\ndns = false\nmdns = false\n",
             self.client_port
         );
-        irsync::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
+        irsync_engine::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
     }
 
     /// irsync run in `home` as the machine `name`, with a fake ssh that
@@ -340,8 +340,8 @@ fn pair_reports_the_setup_and_the_service_howto() {
     assert!(err.find("pairing with") < err.find("set up myserver"));
     // The fake server is this machine, so the how-to is for its platform.
     let lines: Vec<&str> = err.lines().collect();
-    let launchd =
-        irsync::platform::service_manager() == Some(irsync::platform::ServiceManager::Launchd);
+    let launchd = irsync_engine::platform::service_manager()
+        == Some(irsync_engine::platform::ServiceManager::Launchd);
     let service: &[&str] = if launchd {
         &["  launchctl load -w ~/Library/LaunchAgents/org.irsync.daemon.plist"]
     } else {
@@ -653,7 +653,7 @@ fn two_hosts_with_one_ssh_destination_are_refused() {
         id(7),
         id(8)
     );
-    irsync::fs::private::write(cfg.join("irsync.toml"), &text).unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), &text).unwrap();
     let out = w.irsync(&["-a", &w.src_arg(), "192.168.1.5:dest"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
@@ -717,7 +717,7 @@ fn all_paths_off_still_saves_name() {
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     let id = text
         .split_whitespace()
-        .find(|w| irsync::identity::parse_endpoint_id(w).is_ok())
+        .find(|w| irsync_engine::identity::parse_endpoint_id(w).is_ok())
         .unwrap_or_else(|| panic!("no EndpointId in {text}"))
         .to_string();
     let dest = w.server.path().join("dest");
@@ -907,7 +907,7 @@ fn client_id(home: &Path) -> String {
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     text.split_whitespace()
-        .find(|w| irsync::identity::parse_endpoint_id(w).is_ok())
+        .find(|w| irsync_engine::identity::parse_endpoint_id(w).is_ok())
         .unwrap_or_else(|| panic!("no EndpointId in {text}"))
         .to_string()
 }
@@ -1256,7 +1256,7 @@ fn pair_takes_an_address_and_no_dht() {
     w.pair("192.168.1.5");
     let cfg = w.server.path().join(".config/irsync/irsync.toml");
     let text = std::fs::read_to_string(&cfg).unwrap();
-    irsync::fs::private::write(&cfg, text.replace("dht = false", "dht = true")).unwrap();
+    irsync_engine::fs::private::write(&cfg, text.replace("dht = false", "dht = true")).unwrap();
     let calls = w.ssh_calls();
     for (flag, said) in [
         ("--server-no-dht", "turned off DHT publishing on myserver"),
@@ -1487,7 +1487,7 @@ fn no_dht_turns_server_publishing_off() {
     let w = World::new();
     let cfg = w.server.path().join(".config/irsync/irsync.toml");
     let text = std::fs::read_to_string(&cfg).unwrap();
-    irsync::fs::private::write(&cfg, text.replace("dht = false", "dht = true")).unwrap();
+    irsync_engine::fs::private::write(&cfg, text.replace("dht = false", "dht = true")).unwrap();
     let err = ok(&w.irsync_pair(&["--server-no-dht", "myserver"]));
     assert!(
         err.contains("irsync:   turned off DHT publishing on myserver ([daemon] dht = false)"),
@@ -1525,7 +1525,7 @@ fn ssh_install_false_in_config_stops_a_first_pairing() {
     let w = World::new();
     let cfg = w.client.path().join(".config/irsync");
     std::fs::create_dir_all(&cfg).unwrap();
-    irsync::fs::private::write(cfg.join("irsync.toml"), "[defaults]\nssh_install = false\n")
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), "[defaults]\nssh_install = false\n")
         .unwrap();
     let o = w.irsync_pair(&["myserver"]);
     assert_stopped_by_no_install(&w, &o);
@@ -1684,7 +1684,7 @@ impl World {
         common::set_all_paths(
             self.server.path(),
             &id,
-            Some(irsync::authz::Access::ReadWrite),
+            Some(irsync_daemon::authz::Access::ReadWrite),
         );
     }
 }
@@ -1712,7 +1712,7 @@ fn pair_makes_a_systemd_user_service() {
     w.service = true;
     let err = w.pair("myserver");
     let unit = std::fs::read_to_string(w.unit()).unwrap();
-    assert!(unit.contains(irsync::ssh::service::MARKER), "{unit}");
+    assert!(unit.contains(irsync_cli::ssh::service::MARKER), "{unit}");
     let log = w.service_log();
     assert!(
         log.contains("systemctl --user enable --now irsync"),

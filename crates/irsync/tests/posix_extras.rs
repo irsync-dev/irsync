@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{archive_opts, assert_trees_equal, sync_trees, Flow};
-use irsync::fs::meta::{apply_metadata, lstat_entry, ApplyOpts};
-use irsync::fs::paths::RelPath;
-use irsync::platform::testutil::{
+use irsync_engine::fs::meta::{apply_metadata, lstat_entry, ApplyOpts};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::platform::testutil::{
     bind_unix_socket, blocks_of, errno, is_fifo, makedev, mkfifo, set_mode, set_times, symlink,
 };
-use irsync::platform::{euid, file_id, mode_of, nlink_of, owner_of};
+use irsync_engine::platform::{euid, file_id, mode_of, nlink_of, owner_of};
 
 const MIB: usize = 1024 * 1024;
 
@@ -47,7 +47,9 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-fn opts_with(f: impl FnOnce(&mut irsync::options::Preserve)) -> irsync::options::SyncOptions {
+fn opts_with(
+    f: impl FnOnce(&mut irsync_engine::options::Preserve),
+) -> irsync_engine::options::SyncOptions {
     let mut o = archive_opts();
     f(&mut o.preserve);
     o
@@ -320,15 +322,15 @@ async fn sockets_skipped_with_warning() {
 
 fn foreign_ids() -> (u32, u32) {
     let uid = euid();
-    let mut mine = irsync::fs::meta::supplementary_groups();
-    mine.push(irsync::platform::egid());
+    let mut mine = irsync_engine::fs::meta::supplementary_groups();
+    mine.push(irsync_engine::platform::egid());
     let gid = (40_000..).find(|g| !mine.contains(g)).unwrap();
     (uid.wrapping_add(4242), gid)
 }
 
 #[test]
 fn owner_skipped_without_root() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipped: running as root");
         return;
     }
@@ -345,7 +347,7 @@ fn owner_skipped_without_root() {
         times: true,
         owner: true,
         group: true,
-        local: irsync::platform::Platform::CURRENT,
+        local: irsync_engine::platform::Platform::CURRENT,
     };
     apply_metadata(&dir.path().join("f"), &e, &opts).expect("ownership is skipped, not an error");
     let after = lstat_entry(dir.path(), &rel).unwrap();
@@ -355,7 +357,7 @@ fn owner_skipped_without_root() {
 
 #[test]
 fn device_needs_privilege() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipped: running as root");
         return;
     }
@@ -366,10 +368,10 @@ fn device_needs_privilege() {
         rdev: makedev(1, 3),
         ..Default::default()
     };
-    let err = irsync::fs::meta::create_special(&dir.path().join("null"), &e).unwrap_err();
+    let err = irsync_engine::fs::meta::create_special(&dir.path().join("null"), &e).unwrap_err();
     assert_eq!(err.raw_os_error(), Some(errno::EPERM), "{err}");
     e.kind = irsync_proto::v1::file_entry::Kind::BlockDev as i32;
-    let err = irsync::fs::meta::create_special(&dir.path().join("blk"), &e).unwrap_err();
+    let err = irsync_engine::fs::meta::create_special(&dir.path().join("blk"), &e).unwrap_err();
     assert_eq!(err.raw_os_error(), Some(errno::EPERM), "{err}");
 }
 
@@ -404,7 +406,7 @@ async fn hard_links_survive_a_dropped_connection() {
             fs::hard_link(&f, src.join(format!("links/l{i:02}"))).unwrap();
         }
         h.daemon.fault.drop_after_bytes(8 * MIB as u64);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..Default::default()
         };
@@ -446,12 +448,12 @@ async fn links_to_files_placed_before_a_drop_are_checked() {
             fs::write(src.join(format!("z{i}.bin")), data(4 * MIB, i + 11)).unwrap();
         }
         h.daemon.fault.drop_after_bytes(8 * MIB as u64);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..Default::default()
         };
         let checks = Arc::new(AtomicU32::new(0));
-        let counter: irsync::session::FrameHook = {
+        let counter: irsync_engine::session::FrameHook = {
             let checks = checks.clone();
             Arc::new(move |m| {
                 if matches!(m, irsync_proto::v1::control::Msg::CheckLink(_)) {
@@ -502,12 +504,12 @@ async fn links_to_files_placed_during_a_drop_are_checked() {
             fs::write(src.join(format!("z{i}.bin")), data(4 * MIB, i + 11)).unwrap();
         }
         h.daemon.fault.drop_after_bytes(8 * MIB as u64);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..Default::default()
         };
         let checks = Arc::new(AtomicU32::new(0));
-        let counter: irsync::session::FrameHook = {
+        let counter: irsync_engine::session::FrameHook = {
             let checks = checks.clone();
             Arc::new(move |m| {
                 if matches!(m, irsync_proto::v1::control::Msg::CheckLink(_)) {
@@ -555,7 +557,7 @@ fn set_mtime(p: &Path, sec: i64, nsec: u32) {
 
 fn mtime_of(p: &Path) -> (i64, i64) {
     let m = fs::symlink_metadata(p).unwrap();
-    let (sec, nsec) = irsync::platform::mtime_of(&m);
+    let (sec, nsec) = irsync_engine::platform::mtime_of(&m);
     (sec, i64::from(nsec))
 }
 

@@ -5,15 +5,15 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use irsync::cli::progress::{escape_path, human, Reporter};
-use irsync::fs::paths::RelPath;
-use irsync::options::Preserve;
-use irsync::plan::{itemize, Decision, PathView};
-use irsync::platform::Platform;
-use irsync::scan::ListStats;
-use irsync::session::family::Families;
-use irsync::session::reconnect::ConnState;
-use irsync::session::{Event, Outcome, Party};
+use irsync_cli::cli::progress::{escape_path, human, Reporter};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::Preserve;
+use irsync_engine::plan::{itemize, Decision, PathView};
+use irsync_engine::platform::Platform;
+use irsync_engine::scan::ListStats;
+use irsync_engine::session::family::Families;
+use irsync_engine::session::reconnect::ConnState;
+use irsync_engine::session::{Event, Outcome, Party};
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
 #[derive(Clone, Default)]
@@ -363,10 +363,13 @@ fn itemize_letters_only_for_preserved_attributes() {
 
 #[test]
 fn deleting_code_is_eleven_chars_and_lines_match() {
-    assert_eq!(irsync::plan::DELETING.len(), 11);
+    assert_eq!(irsync_engine::plan::DELETING.len(), 11);
     let buf = Buf::default();
     let mut r = reporter(&buf, false, 0, false, true);
-    r.handle(Event::Itemized(rp("x"), irsync::plan::DELETING.into()));
+    r.handle(Event::Itemized(
+        rp("x"),
+        irsync_engine::plan::DELETING.into(),
+    ));
     r.handle(Event::WouldDelete(rp("y")));
     assert_eq!(buf.text(), "*deleting   x\n*deleting   y\n");
 }
@@ -381,7 +384,7 @@ fn root_item_prints_dot_slash() {
 
 #[tokio::test]
 async fn reporter_task_terminates_when_bus_dropped() {
-    let bus = irsync::session::EventBus::default();
+    let bus = irsync_engine::session::EventBus::default();
     let buf = Buf::default();
     let task = tokio::spawn(reporter(&buf, true, 1, false, false).run(bus.subscribe(), None));
     let clone = bus.clone();
@@ -477,12 +480,12 @@ async fn plain_reporter_output_is_unchanged_with_new_events() {
 
 #[test]
 fn log_lines_are_written_through_suspend_not_into_the_block() {
-    use irsync::cli::progress::screen::{LogWriter, Screen, WriterTerm};
+    use irsync_cli::cli::progress::screen::{LogWriter, Screen, WriterTerm};
     use tracing_subscriber::fmt::MakeWriter;
     let buf = Buf::default();
     let mut screen = Screen::tty(
         Box::new(WriterTerm::new(Box::new(buf.clone()), || (24, 80))),
-        || irsync::cli::progress::render::Geometry::fixed(80, 24),
+        || irsync_cli::cli::progress::render::Geometry::fixed(80, 24),
     );
     screen.set_block(&["─".repeat(80), "transfer  x".into()]);
     let w = LogWriter::new();
@@ -586,11 +589,11 @@ async fn the_last_of_several_sessions_leaves_its_done_lines_too() {
 
 #[test]
 fn every_line_of_the_block_reaches_the_terminal_even_if_it_never_changes() {
-    use irsync::cli::progress::screen::{Screen, WriterTerm};
+    use irsync_cli::cli::progress::screen::{Screen, WriterTerm};
     let buf = Buf::default();
     let mut screen = Screen::tty(
         Box::new(WriterTerm::new(Box::new(buf.clone()), || (24, 80))),
-        || irsync::cli::progress::render::Geometry::fixed(80, 24),
+        || irsync_cli::cli::progress::render::Geometry::fixed(80, 24),
     );
     // The rule and the `list` line stay the same from frame to frame; only
     // the transfer line moves. All three must be on the terminal.
@@ -704,7 +707,7 @@ fn summary(index: usize, of: usize) -> Event {
 }
 
 fn session_end(index: usize, of: usize, failed: bool) -> Event {
-    use irsync::session::SessionSummary;
+    use irsync_engine::session::SessionSummary;
     Event::SessionEnd(Arc::new(SessionSummary {
         failed,
         index,
@@ -866,7 +869,7 @@ async fn a_failed_session_leaves_failed_not_done() {
 /// forced to `done`.
 #[tokio::test]
 async fn a_failed_session_does_not_show_its_delete_pass_as_done() {
-    use irsync::options::DeleteMode;
+    use irsync_engine::options::DeleteMode;
     let buf = Buf::default();
     let r = reporter(&buf, true, 0, false, false).with_delete_mode(DeleteMode::After);
     let mut r = feed(
@@ -929,7 +932,7 @@ async fn an_itemized_line_escapes_the_peers_code() {
 }
 
 fn capped(server: bool) -> Event {
-    use irsync::net::udp_buffers::{BufferProbe, ProbeOs};
+    use irsync_engine::net::udp_buffers::{BufferProbe, ProbeOs};
     Event::SocketBuffers {
         server,
         probe: BufferProbe {

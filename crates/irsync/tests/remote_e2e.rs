@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use common::irsync_bin_env;
 use common::{irsync_bin as irsync, spawn_daemon_binary_env, BinaryDaemon};
-use irsync::authz::Access;
+use irsync_daemon::authz::Access;
 use irsync_proto::capture::v1::{record::Msg, Direction, Record, Side};
 use irsync_proto::v1::{admin_reply, admin_request, hello};
 use prost::Message as _;
@@ -284,7 +284,7 @@ fn remote_config_get_show_and_the_help() {
 /// `irsync remote` tells the user to update the server.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_daemon_is_told_to_update() {
-    use irsync::net::frame::{read_msg, write_msg};
+    use irsync_engine::net::frame::{read_msg, write_msg};
     use irsync_proto::v1::{error::Code, hello_reply, Error, Hello, HelloReply};
     use irsync_proto::PROTOCOL_VERSION;
 
@@ -536,8 +536,8 @@ fn remote_index_waits_and_prints_the_summary() {
 #[cfg(unix)]
 #[test]
 fn remote_index_exits_23_on_a_failed_file() {
-    use irsync::platform::testutil::set_mode;
-    if irsync::platform::is_root() {
+    use irsync_engine::platform::testutil::set_mode;
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root, mode 0o000 does not stop reads");
         return;
     }
@@ -581,7 +581,7 @@ fn read_only_admin_cannot_start_indexing() {
 #[cfg(unix)]
 #[test]
 fn ctrl_c_leaves_the_run_going() {
-    use irsync::platform::testutil::{send_signal, Signal};
+    use irsync_engine::platform::testutil::{send_signal, Signal};
     use std::time::{Duration, Instant};
     let s = setup(Some(Access::ReadWrite));
     photos(&s, 2000);

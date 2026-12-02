@@ -3,7 +3,7 @@
 mod common;
 
 use common::{irsync_bin, spawn_daemon_binary};
-use irsync::daemon_lock::probe;
+use irsync_daemon::daemon_lock::probe;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ fn acquire_writes_info_and_probe_sees_it() {
         info.exe,
         std::path::PathBuf::from(env!("CARGO_BIN_EXE_irsync"))
     );
-    assert_eq!(info.version, *irsync::build_info::LONG_VERSION);
+    assert_eq!(info.version, *irsync_engine::build_info::LONG_VERSION);
 }
 
 #[test]

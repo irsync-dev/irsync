@@ -136,7 +136,7 @@ pub fn full_release(dir: &Path, target: &str, bin: &Path) -> String {
 pub fn put_extras(dir: &Path) {
     let fileset = dir.join("fileset");
     std::fs::write(&fileset, "#!/bin/sh\necho 'fileset (stand-in)'\n").unwrap();
-    irsync::platform::testutil::set_mode(&fileset, 0o755).unwrap();
+    irsync_engine::platform::testutil::set_mode(&fileset, 0o755).unwrap();
     for page in PAGES {
         let p = dir.join(page);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

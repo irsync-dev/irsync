@@ -4,14 +4,14 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use common::{archive_opts, Flow, Harness};
-use irsync::session::Event;
+use irsync_engine::session::Event;
 
 const MIB: usize = 1024 * 1024;
 
@@ -43,13 +43,13 @@ fn set_mtime(p: &Path, t: SystemTime) {
 }
 
 fn inode(p: &Path) -> u64 {
-    irsync::platform::testutil::file_id(p).unwrap().1
+    irsync_engine::platform::testutil::file_id(p).unwrap().1
 }
 
-fn checksum_opts() -> irsync::options::SyncOptions {
+fn checksum_opts() -> irsync_engine::options::SyncOptions {
     let args =
-        irsync::cli::Args::try_parse_from(["irsync", "-a", "-c", "src/", "host:m/"]).unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "-c", "src/", "host:m/"]).unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 /// Itemize codes the bus carried for `name`.
@@ -84,7 +84,7 @@ async fn touched_source_is_a_metadata_only_update() {
         // listing carries no hash and the planner has to ask for the file.
         set_mtime(&src, mtime(&src) + Duration::from_secs(3600));
         let hashed_before = h.daemon_files_hashed();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let mut rx = local.bus.subscribe();
@@ -164,7 +164,7 @@ async fn checksum_against_a_cold_index_reads_once_and_changes_nothing() {
         // `-c` with a receiver that has never hashed its copy.
         let hashed_before = h.daemon_files_hashed();
         let fresh_state = tempfile::tempdir().unwrap();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = Harness::side_for(h.local.path(), fresh_state.path());
         local.hooks.events = Some(log.clone());
         let mut rx = local.bus.subscribe();
@@ -206,12 +206,12 @@ async fn destination_replaced_after_hashing_falls_through_to_delta() {
 
         // The content matched when hashed; the destination is replaced
         // before the receiver checks it is still that file.
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         local.hooks.before_identical_check = Some({
             let dst = dst.clone();
-            Arc::new(move |_: &irsync::fs::paths::RelPath| {
+            Arc::new(move |_: &irsync_engine::fs::paths::RelPath| {
                 let dst = dst.clone();
                 Box::pin(async move {
                     fs::write(&dst, data(4 * MIB, 25)).unwrap();
@@ -246,7 +246,7 @@ async fn settling_in_place_discards_a_leftover_part_file() {
         let part = h.dst(flow).join(".irsync.x.bin.part");
         fs::write(&part, data(MIB, 27)).unwrap();
         set_mtime(&src, mtime(&src) + Duration::from_secs(3600));
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&opts, flow, local).await.unwrap();
@@ -268,11 +268,11 @@ async fn settling_in_place_discards_a_leftover_part_file() {
 /// Replaces `rel`'s index row under `state` for `root` with the file's
 /// current stat and `content`'s digest.
 fn plant_row(state: &Path, root: &Path, rel: &str, content: &[u8]) {
-    use irsync::fs::meta::lstat_entry_with_ctime;
-    let rel = irsync::fs::paths::RelPath::new(rel.as_bytes()).unwrap();
+    use irsync_engine::fs::meta::lstat_entry_with_ctime;
+    let rel = irsync_engine::fs::paths::RelPath::new(rel.as_bytes()).unwrap();
     let (entry, ctime) = lstat_entry_with_ctime(root, &rel).unwrap();
     let digest = irsync_proto::chunk::digest_bytes(content);
-    irsync::index::Index::open(state, root)
+    irsync_engine::index::Index::open(state, root)
         .unwrap()
         .put_entry(&rel, &entry, ctime, Some(&digest))
         .unwrap();

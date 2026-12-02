@@ -13,7 +13,7 @@ pub mod fixture;
 /// the tests.
 #[cfg(unix)]
 pub fn try_create_non_utf8(dir: &std::path::Path, name: &[u8]) -> Option<std::path::PathBuf> {
-    use irsync::platform::testutil::{errno, name_from_bytes};
+    use irsync_engine::platform::testutil::{errno, name_from_bytes};
     let p = dir.join(name_from_bytes(name));
     match std::fs::write(&p, b"x") {
         Ok(()) => Some(p),
@@ -46,7 +46,7 @@ pub fn symlinks_available() -> bool {
     #[cfg(unix)]
     let available = true;
     #[cfg(windows)]
-    let available = irsync::platform::testutil::symlinks_available();
+    let available = irsync_engine::platform::testutil::symlinks_available();
     available
 }
 
@@ -137,13 +137,13 @@ pub fn subst_of(dir: &std::path::Path) -> Option<Subst> {
     })
 }
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::future::Future;
 use std::time::Duration;
 
 use iroh::{Endpoint, EndpointAddr, SecretKey};
-use irsync::config::settings::Relay;
-use irsync::net::{build_endpoint, EndpointOpts};
+use irsync_engine::config::settings::Relay;
+use irsync_engine::net::{build_endpoint, EndpointOpts};
 
 /// Awaits `fut`, panicking after 10 s so a regression fails instead of hanging.
 pub async fn within<F: Future>(fut: F) -> F::Output {
@@ -184,8 +184,8 @@ pub async fn with_stream_window<F: std::future::Future>(window: u32, f: F) -> F:
 #[cfg(feature = "netsim")]
 #[derive(Clone)]
 pub struct Netsim {
-    pub board: std::sync::Arc<irsync::net::netsim::Switchboard>,
-    pub profile: irsync::net::netsim::ProfileName,
+    pub board: std::sync::Arc<irsync_engine::net::netsim::Switchboard>,
+    pub profile: irsync_engine::net::netsim::ProfileName,
     pub seed: u64,
 }
 
@@ -201,14 +201,14 @@ tokio::task_local! {
 /// of network time takes seconds.
 #[cfg(feature = "netsim")]
 pub async fn with_netsim<F: std::future::Future>(
-    profile: irsync::net::netsim::ProfileName,
+    profile: irsync_engine::net::netsim::ProfileName,
     seed: u64,
     f: F,
 ) -> F::Output {
     // Walk threads would let the paused clock skip ahead under load.
-    irsync::scan::clock_hold::enable();
+    irsync_engine::scan::clock_hold::enable();
     let n = Netsim {
-        board: irsync::net::netsim::Switchboard::new(),
+        board: irsync_engine::net::netsim::Switchboard::new(),
         profile,
         seed,
     };
@@ -227,7 +227,7 @@ pub fn cut_link_from(addr: &EndpointAddr, span: std::time::Duration) {
         .addrs
         .iter()
         .find_map(|a| match a {
-            iroh::TransportAddr::Custom(c) => irsync::net::netsim::socket_addr(c),
+            iroh::TransportAddr::Custom(c) => irsync_engine::net::netsim::socket_addr(c),
             _ => None,
         })
         .expect("an address on the switchboard");
@@ -239,8 +239,8 @@ pub fn cut_link_from(addr: &EndpointAddr, span: std::time::Duration) {
 async fn endpoint_for(side: EndpointSide) -> Endpoint {
     #[cfg(feature = "netsim")]
     if let Ok(n) = NETSIM.try_with(Netsim::clone) {
-        use irsync::net::netsim::{Spec, WireChoice};
-        use irsync::side::Side;
+        use irsync_engine::net::netsim::{Spec, WireChoice};
+        use irsync_engine::side::Side;
         // Each client endpoint gets its own fault stream.
         static STREAMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let (side, stream) = match side {
@@ -257,7 +257,7 @@ async fn endpoint_for(side: EndpointSide) -> Endpoint {
             stream,
             acks: None,
         };
-        return irsync::net::build_netsim_endpoint(
+        return irsync_engine::net::build_netsim_endpoint(
             offline_opts(),
             &spec,
             WireChoice::Memory(n.board),
@@ -288,7 +288,7 @@ enum EndpointSide {
 /// Binds one offline endpoint on loopback.
 pub async fn loopback_endpoint() -> Endpoint {
     match STREAM_WINDOW.try_with(|w| *w) {
-        Ok(w) => irsync::net::build_endpoint_with_stream_window(offline_opts(), w).await,
+        Ok(w) => irsync_engine::net::build_endpoint_with_stream_window(offline_opts(), w).await,
         Err(_) => build_endpoint(offline_opts()).await,
     }
     .expect("bind loopback endpoint")
@@ -305,7 +305,7 @@ fn dial_addr(ep: &Endpoint) -> EndpointAddr {
     #[cfg(feature = "netsim")]
     if let Ok(n) = NETSIM.try_with(Netsim::clone) {
         let port = n.board.last_port().expect("a port on the switchboard");
-        let custom = irsync::net::netsim::custom_addr(port);
+        let custom = irsync_engine::net::netsim::custom_addr(port);
         return EndpointAddr::new(ep.id()).with_addrs([iroh::TransportAddr::Custom(custom)]);
     }
     addr_of(ep)
@@ -362,17 +362,17 @@ pub struct DaemonHandle {
     /// Files the daemon's hashers read, summed over finished sessions.
     pub hashed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Drops a connection once the daemon's data byte count crosses a limit.
-    pub fault: std::sync::Arc<irsync::session::FaultInjector>,
+    pub fault: std::sync::Arc<irsync_engine::session::FaultInjector>,
     /// `NeedChunks` re-requests sent by the daemon's receivers.
     pub rerequests: std::sync::Arc<std::sync::atomic::AtomicU64>,
     hosted: std::sync::Arc<std::sync::Mutex<Vec<[u8; 16]>>>,
     /// The daemon receivers' event log (`delete:<path>`, `plan:<path>`).
-    pub events: irsync::session::EventLog,
+    pub events: irsync_engine::session::EventLog,
     /// Set to make every daemon receiver's finalize take that much longer.
     pub slow_finalize: std::sync::Arc<std::sync::Mutex<Option<Duration>>>,
     /// Hooks for the daemon's side of every session (slow planner, in-flight
     /// cap, listing counters).
-    pub hooks: std::sync::Arc<std::sync::Mutex<irsync::session::SideHooks>>,
+    pub hooks: std::sync::Arc<std::sync::Mutex<irsync_engine::session::SideHooks>>,
     sender_parallel: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The limit on one key's dormant sessions per export; zero is none.
     pub max_dormant: std::sync::Arc<std::sync::atomic::AtomicU32>,
@@ -418,9 +418,9 @@ impl DaemonHandle {
 /// Starts a daemon on a loopback endpoint serving `exports` (name -> (path, read_only)).
 pub async fn spawn_daemon(
     exports: Vec<(&str, std::path::PathBuf, bool)>,
-    authz: irsync::authz::MemoryAuthorizer,
+    authz: irsync_daemon::authz::MemoryAuthorizer,
 ) -> DaemonHandle {
-    use irsync::config::exports::Export;
+    use irsync_engine::config::exports::Export;
     let exports = exports
         .into_iter()
         .map(|(name, path, read_only)| {
@@ -445,10 +445,10 @@ pub async fn spawn_daemon(
 /// resolve against.
 pub async fn spawn_daemon_home(
     exports: Vec<(&str, std::path::PathBuf, bool)>,
-    authz: irsync::authz::MemoryAuthorizer,
+    authz: irsync_daemon::authz::MemoryAuthorizer,
     home: Option<std::path::PathBuf>,
 ) -> DaemonHandle {
-    use irsync::config::exports::Export;
+    use irsync_engine::config::exports::Export;
     let map = exports
         .into_iter()
         .map(|(name, path, read_only)| {
@@ -476,8 +476,8 @@ pub async fn spawn_daemon_home(
 
 /// Starts a daemon on a loopback endpoint serving `exports` as configured.
 pub async fn spawn_daemon_exports(
-    exports: Vec<(&str, irsync::config::exports::Export)>,
-    authz: irsync::authz::MemoryAuthorizer,
+    exports: Vec<(&str, irsync_engine::config::exports::Export)>,
+    authz: irsync_daemon::authz::MemoryAuthorizer,
 ) -> DaemonHandle {
     let map = exports
         .into_iter()
@@ -488,14 +488,14 @@ pub async fn spawn_daemon_exports(
 
 /// Starts a daemon on a loopback endpoint whose exports and grants come from `authz`.
 pub async fn spawn_daemon_with(
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
 ) -> DaemonHandle {
     spawn_daemon_with_state(authz, tempfile::tempdir().unwrap()).await
 }
 
 /// As [`spawn_daemon_with`], keeping its state (indexes) in `state`.
 pub async fn spawn_daemon_with_state(
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
     state: tempfile::TempDir,
 ) -> DaemonHandle {
     // A home of its own: a relative path or an `all_paths` push resolves
@@ -508,7 +508,7 @@ pub async fn spawn_daemon_with_state(
 
 /// As [`spawn_daemon_with_state`], with the daemon's home directory.
 pub async fn spawn_daemon_full(
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
     state: tempfile::TempDir,
     home: Option<std::path::PathBuf>,
 ) -> DaemonHandle {
@@ -517,10 +517,10 @@ pub async fn spawn_daemon_full(
 
 /// As [`spawn_daemon_full`], with the `[daemon]` settings `daemon`.
 pub async fn spawn_daemon_settings(
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
     state: tempfile::TempDir,
     home: Option<std::path::PathBuf>,
-    daemon: irsync::config::settings::DaemonSettings,
+    daemon: irsync_engine::config::settings::DaemonSettings,
 ) -> DaemonHandle {
     let ep = endpoint_for(EndpointSide::Daemon).await;
     let addr = dial_addr(&ep);
@@ -532,10 +532,10 @@ pub async fn spawn_daemon_settings(
 pub fn spawn_daemon_on(
     ep: Endpoint,
     addr: EndpointAddr,
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
     state: tempfile::TempDir,
     home: Option<std::path::PathBuf>,
-    daemon: irsync::config::settings::DaemonSettings,
+    daemon: irsync_engine::config::settings::DaemonSettings,
 ) -> DaemonHandle {
     spawn_daemon_on_with(ep, addr, authz, state, home, daemon, |_| {})
 }
@@ -544,20 +544,21 @@ pub fn spawn_daemon_on(
 pub fn spawn_daemon_on_with(
     ep: Endpoint,
     addr: EndpointAddr,
-    authz: std::sync::Arc<dyn irsync::authz::Authorizer>,
+    authz: std::sync::Arc<dyn irsync_daemon::authz::Authorizer>,
     state: tempfile::TempDir,
     home: Option<std::path::PathBuf>,
-    daemon: irsync::config::settings::DaemonSettings,
-    prepare: impl FnOnce(&irsync::daemon::Daemon),
+    daemon: irsync_engine::config::settings::DaemonSettings,
+    prepare: impl FnOnce(&irsync_daemon::daemon::Daemon),
 ) -> DaemonHandle {
-    use irsync::config::settings::Settings;
+    use irsync_engine::config::settings::Settings;
     let settings = Settings {
         state_dir: state.path().to_path_buf(),
         daemon,
         ..Settings::default()
     };
     let id = ep.id();
-    let daemon = irsync::daemon::Daemon::with_home(&settings, authz, ep, home).expect("daemon");
+    let daemon =
+        irsync_daemon::daemon::Daemon::with_home(&settings, authz, ep, home).expect("daemon");
     prepare(&daemon);
     let hellos = daemon.hello_counter();
     let (sessions, hashed) = daemon.session_counters();
@@ -628,9 +629,9 @@ pub enum Flow {
 }
 
 /// `irsync -a` options as the CLI would build them.
-pub fn archive_opts() -> irsync::options::SyncOptions {
-    let args = irsync::cli::Args::try_parse_from(["irsync", "-a", "src/", "host:m/"]).unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+pub fn archive_opts() -> irsync_engine::options::SyncOptions {
+    let args = irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "src/", "host:m/"]).unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 /// A daemon serving export `m` (a temp dir) to one authorised client, plus the
@@ -672,7 +673,7 @@ impl Harness {
     /// A harness whose export is first adjusted by `configure`.
     #[allow(dead_code)]
     pub async fn with_export(
-        configure: impl FnOnce(&mut irsync::config::exports::Export),
+        configure: impl FnOnce(&mut irsync_engine::config::exports::Export),
     ) -> Harness {
         Self::build(None, configure, |_| {}, |_| Vec::new()).await.0
     }
@@ -683,7 +684,7 @@ impl Harness {
     pub async fn with_inner_export(
         name: &'static str,
         dir: &'static str,
-        configure: impl FnOnce(&mut irsync::config::exports::Export),
+        configure: impl FnOnce(&mut irsync_engine::config::exports::Export),
     ) -> Harness {
         Self::with_other_export(
             name,
@@ -704,7 +705,7 @@ impl Harness {
     pub async fn with_other_export(
         name: &'static str,
         path: impl FnOnce(&std::path::Path) -> std::path::PathBuf,
-        configure: impl FnOnce(&mut irsync::config::exports::Export),
+        configure: impl FnOnce(&mut irsync_engine::config::exports::Export),
     ) -> Harness {
         Self::build(
             None,
@@ -712,7 +713,7 @@ impl Harness {
             |_| {},
             move |m| {
                 let path = path(m);
-                let mut e = irsync::config::exports::Export {
+                let mut e = irsync_engine::config::exports::Export {
                     path,
                     read_only: false,
                     index_at_start: false,
@@ -731,15 +732,17 @@ impl Harness {
 
     async fn build(
         base: Option<&std::path::Path>,
-        configure: impl FnOnce(&mut irsync::config::exports::Export),
+        configure: impl FnOnce(&mut irsync_engine::config::exports::Export),
         seed: impl FnOnce(&std::path::Path),
-        extra: impl FnOnce(&std::path::Path) -> Vec<(&'static str, irsync::config::exports::Export)>,
+        extra: impl FnOnce(
+            &std::path::Path,
+        ) -> Vec<(&'static str, irsync_engine::config::exports::Export)>,
     ) -> (Harness, Endpoint) {
         let tmp = || match base {
             Some(b) => tempfile::tempdir_in(b).unwrap(),
             None => tempfile::tempdir().unwrap(),
         };
-        use irsync::authz::{Access, MemoryAuthorizer, Permissions};
+        use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
         let client = client_endpoint().await;
         let guest = client_endpoint().await;
         let export = tmp();
@@ -749,7 +752,7 @@ impl Harness {
             ..Permissions::default()
         };
         let authz = MemoryAuthorizer::single(client.id(), grants.clone()).with(guest.id(), grants);
-        let mut m = irsync::config::exports::Export {
+        let mut m = irsync_engine::config::exports::Export {
             path: export.path().to_path_buf(),
             read_only: false,
             index_at_start: false,
@@ -787,9 +790,9 @@ impl Harness {
     }
 
     /// Hello for the whole export, contents only (`host:m/`).
-    pub fn hello(flow: Flow) -> irsync::session::SyncHello {
-        use irsync::options::Direction;
-        irsync::session::SyncHello::new(
+    pub fn hello(flow: Flow) -> irsync_engine::session::SyncHello {
+        use irsync_engine::options::Direction;
+        irsync_engine::session::SyncHello::new(
             match flow {
                 Flow::Push => Direction::ClientSends,
                 Flow::Pull => Direction::DaemonSends,
@@ -803,20 +806,23 @@ impl Harness {
     }
 
     /// The client's side of a session over the local dir (contents only).
-    pub fn local_side(&self) -> irsync::session::LocalSide {
+    pub fn local_side(&self) -> irsync_engine::session::LocalSide {
         Self::side_for(self.local.path(), self.client_state.path())
     }
 
     /// A client side over `dir` (contents only) with its index under `state`.
-    pub fn side_for(dir: &std::path::Path, state: &std::path::Path) -> irsync::session::LocalSide {
-        let index = irsync::index::Index::open(state, dir)
+    pub fn side_for(
+        dir: &std::path::Path,
+        state: &std::path::Path,
+    ) -> irsync_engine::session::LocalSide {
+        let index = irsync_engine::index::Index::open(state, dir)
             .expect("open client index")
             .into_handle();
-        irsync::session::LocalSide::new(
+        irsync_engine::session::LocalSide::new(
             dir.to_path_buf(),
             true,
             index,
-            std::sync::Arc::new(irsync::filter::FilterSet::new(vec![])),
+            std::sync::Arc::new(irsync_engine::filter::FilterSet::new(vec![])),
         )
     }
 
@@ -825,11 +831,11 @@ impl Harness {
     /// with every connection.
     pub async fn run_reconnect(
         &self,
-        opts: &irsync::options::SyncOptions,
+        opts: &irsync_engine::options::SyncOptions,
         flow: Flow,
-        ropts: irsync::session::reconnect::ReconnectOpts,
-        local: irsync::session::LocalSide,
-    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
+        ropts: irsync_engine::session::reconnect::ReconnectOpts,
+        local: irsync_engine::session::LocalSide,
+    ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         self.run_reconnect_hello(opts, Self::hello(flow), ropts, local)
             .await
     }
@@ -838,12 +844,12 @@ impl Harness {
     /// is replaced on each redial).
     pub async fn run_reconnect_hello(
         &self,
-        opts: &irsync::options::SyncOptions,
-        hello: irsync::session::SyncHello,
-        ropts: irsync::session::reconnect::ReconnectOpts,
-        local: irsync::session::LocalSide,
-    ) -> (anyhow::Result<irsync::session::Outcome>, u32) {
-        use irsync::session::reconnect::{run_with_reconnect, ConnState};
+        opts: &irsync_engine::options::SyncOptions,
+        hello: irsync_engine::session::SyncHello,
+        ropts: irsync_engine::session::reconnect::ReconnectOpts,
+        local: irsync_engine::session::LocalSide,
+    ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
+        use irsync_engine::session::reconnect::{run_with_reconnect, ConnState};
         let mut reconnects = 0;
         let out = run_with_reconnect(
             &self.client,
@@ -873,12 +879,12 @@ impl Harness {
     /// directory, and the CLI's filters apply on the client.
     pub async fn run_single_push(
         &self,
-        opts: &irsync::options::SyncOptions,
+        opts: &irsync_engine::options::SyncOptions,
         src_file: &std::path::Path,
         dest_path: &[u8],
         contents_only: bool,
-    ) -> anyhow::Result<irsync::session::Outcome> {
-        let (parent, name) = irsync::session::single::split_last(src_file);
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
+        let (parent, name) = irsync_engine::session::single::split_last(src_file);
         let mut hello = Self::hello(Flow::Push);
         hello.req.path = dest_path.to_vec();
         hello.req.contents_only = contents_only;
@@ -886,7 +892,8 @@ impl Harness {
         hello.req.name = name.clone();
         let mut local = Self::side_for(&parent, self.client_state.path()).with_single(name);
         local.contents_only = false;
-        local.filters = std::sync::Arc::new(irsync::filter::FilterSet::from_rules(&opts.filters)?);
+        local.filters =
+            std::sync::Arc::new(irsync_engine::filter::FilterSet::from_rules(&opts.filters)?);
         self.run_hello(opts, hello, local).await
     }
 
@@ -899,7 +906,7 @@ impl Harness {
             .client
             .connect(self.daemon.addr.clone(), irsync_proto::ALPN)
             .await?;
-        let kind = irsync::session::single::probe(&conn, remote_path, None).await;
+        let kind = irsync_engine::session::single::probe(&conn, remote_path, None).await;
         conn.close(0u32.into(), b"done");
         kind
     }
@@ -910,20 +917,22 @@ impl Harness {
     /// rsync's rules and pulls into the directory that holds it.
     pub async fn run_single_pull(
         &self,
-        opts: &irsync::options::SyncOptions,
+        opts: &irsync_engine::options::SyncOptions,
         remote_path: &[u8],
         dest: &std::path::Path,
         contents_only: bool,
-    ) -> anyhow::Result<irsync::session::Outcome> {
-        use irsync::session::single::{place_file, split_last};
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
+        use irsync_engine::session::single::{place_file, split_last};
         use irsync_proto::v1::path_info::Kind;
         let kind = self.probe(remote_path).await?;
         anyhow::ensure!(kind == Kind::File, "remote path is {kind:?}, not a file");
         #[cfg(unix)]
-        let remote = std::path::Path::new(irsync::platform::testutil::name_from_bytes(remote_path));
+        let remote = std::path::Path::new(irsync_engine::platform::testutil::name_from_bytes(
+            remote_path,
+        ));
         // Windows names are UTF-16: the stored bytes (WTF-8) as an owned name.
         #[cfg(windows)]
-        let remote_os = irsync::platform::bytes_to_os(remote_path)?;
+        let remote_os = irsync_engine::platform::bytes_to_os(remote_path)?;
         #[cfg(windows)]
         let remote = std::path::Path::new(&remote_os);
         let (_, basename) = split_last(remote);
@@ -942,36 +951,37 @@ impl Harness {
     /// One complete session; waits until the daemon has finished its side too.
     pub async fn run(
         &self,
-        opts: &irsync::options::SyncOptions,
+        opts: &irsync_engine::options::SyncOptions,
         flow: Flow,
-    ) -> anyhow::Result<irsync::session::Outcome> {
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
         self.run_side(opts, flow, self.local_side()).await
     }
 
     pub async fn run_side(
         &self,
-        opts: &irsync::options::SyncOptions,
+        opts: &irsync_engine::options::SyncOptions,
         flow: Flow,
-        local: irsync::session::LocalSide,
-    ) -> anyhow::Result<irsync::session::Outcome> {
+        local: irsync_engine::session::LocalSide,
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
         self.run_hello(opts, Self::hello(flow), local).await
     }
 
     /// Like [`Harness::run_side`] with a caller-built `Hello` (e.g. a sub-path).
     pub async fn run_hello(
         &self,
-        opts: &irsync::options::SyncOptions,
-        hello: irsync::session::SyncHello,
-        local: irsync::session::LocalSide,
-    ) -> anyhow::Result<irsync::session::Outcome> {
+        opts: &irsync_engine::options::SyncOptions,
+        hello: irsync_engine::session::SyncHello,
+        local: irsync_engine::session::LocalSide,
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
         use std::sync::atomic::Ordering;
         let before = self.daemon.sessions.load(Ordering::SeqCst);
         let conn = self
             .client
             .connect(self.daemon.addr.clone(), irsync_proto::ALPN)
             .await?;
-        irsync::net::tap::ConnTap::of(&conn).set_local_id(self.client.id());
-        let out = irsync::session::engine::run_client(conn.clone(), hello, local, opts).await;
+        irsync_engine::net::tap::ConnTap::of(&conn).set_local_id(self.client.id());
+        let out =
+            irsync_engine::session::engine::run_client(conn.clone(), hello, local, opts).await;
         conn.close(0u32.into(), b"done");
         // The daemon's side ends after ours, once it has written what it
         // queued for its index: seconds for a large tree on a busy disk
@@ -989,8 +999,8 @@ impl Harness {
     }
 
     /// The daemon's index for export `m` (a second connection to its database).
-    pub fn daemon_index(&self) -> irsync::index::Index {
-        irsync::index::Index::open(self.daemon._state.path(), self.export.path())
+    pub fn daemon_index(&self) -> irsync_engine::index::Index {
+        irsync_engine::index::Index::open(self.daemon._state.path(), self.export.path())
             .expect("open daemon index")
     }
 
@@ -1005,16 +1015,16 @@ impl Harness {
 /// has none: nothing is done there. On Unix this is
 /// `platform::testutil::set_mode`.
 pub fn set_mode_where_modes_exist(p: &std::path::Path, mode: u32) -> std::io::Result<()> {
-    irsync::platform::set_mode_path_following(p, mode)
+    irsync_engine::platform::set_mode_path_following(p, mode)
 }
 
 /// The process's real user id, as a clone folder's name holds it. Windows
 /// has none: 0 there, the id irsync gives itself (`platform::euid`).
 pub fn real_uid() -> u32 {
     #[cfg(unix)]
-    let uid = irsync::platform::testutil::real_uid();
+    let uid = irsync_engine::platform::testutil::real_uid();
     #[cfg(windows)]
-    let uid = irsync::platform::euid();
+    let uid = irsync_engine::platform::euid();
     uid
 }
 
@@ -1040,16 +1050,16 @@ pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 /// Sets the modification time of `p`, a file or a directory, a final link
 /// followed.
 pub fn set_modified(p: &std::path::Path, t: std::time::SystemTime) -> std::io::Result<()> {
-    irsync::platform::testutil::set_modified(p, t)
+    irsync_engine::platform::testutil::set_modified(p, t)
 }
 
 /// Builds the `src` and `dst` trees, then runs one session in direction `flow`.
 pub async fn sync_trees(
     src: impl FnOnce(&std::path::Path),
     dst: impl FnOnce(&std::path::Path),
-    opts: &irsync::options::SyncOptions,
+    opts: &irsync_engine::options::SyncOptions,
     flow: Flow,
-) -> (irsync::session::Outcome, Harness) {
+) -> (irsync_engine::session::Outcome, Harness) {
     let h = Harness::new().await;
     src(h.src(flow));
     dst(h.dst(flow));
@@ -1062,11 +1072,11 @@ pub async fn sync_trees(
 pub fn assert_trees_equal(
     a: &std::path::Path,
     b: &std::path::Path,
-    preserve: &irsync::options::Preserve,
+    preserve: &irsync_engine::options::Preserve,
 ) {
     #[cfg(unix)]
-    use irsync::platform::testutil::is_fifo;
-    use irsync::platform::{mode_of, mtime_of};
+    use irsync_engine::platform::testutil::is_fifo;
+    use irsync_engine::platform::{mode_of, mtime_of};
     // Windows has no FIFOs.
     #[cfg(windows)]
     let is_fifo = |_: std::fs::FileType| false;
@@ -1285,7 +1295,7 @@ pub fn spawn_daemon_binary_with(
     use std::process::Stdio;
     let cfg = server_home.join(".config/irsync");
     std::fs::create_dir_all(&cfg).unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         cfg.join("irsync.toml"),
         "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
          dht = false\ndns = false\nmdns = false\n",
@@ -1319,7 +1329,7 @@ pub fn spawn_daemon_binary_with(
             .recv_timeout(Duration::from_secs(15))
             .expect("daemon printed no 'listening on:' line within 15 s");
         if let Some(rest) = line.strip_prefix("endpoint id: ") {
-            id = Some(irsync::identity::parse_endpoint_id(rest.trim()).unwrap());
+            id = Some(irsync_engine::identity::parse_endpoint_id(rest.trim()).unwrap());
         } else if let Some(rest) = line.strip_prefix("listening on: ") {
             listen = Some(rest.trim().parse::<std::net::SocketAddr>().unwrap());
         } else {
@@ -1338,13 +1348,27 @@ pub fn spawn_daemon_binary_with(
 /// Sets (or, with `None`, removes) `all_paths` of the client with id `id`
 /// in the config under `home`, as `irsync client set` does. A client the
 /// config does not know yet is saved as `[clients.granted]` first.
-pub fn set_all_paths(home: &std::path::Path, id: &str, access: Option<irsync::authz::Access>) {
-    set_right(home, id, irsync::config::clients::Right::AllPaths, access);
+pub fn set_all_paths(
+    home: &std::path::Path,
+    id: &str,
+    access: Option<irsync_daemon::authz::Access>,
+) {
+    set_right(
+        home,
+        id,
+        irsync_engine::config::clients::Right::AllPaths,
+        access,
+    );
 }
 
 /// Like [`set_all_paths`], for the `admin` right.
-pub fn set_admin(home: &std::path::Path, id: &str, access: Option<irsync::authz::Access>) {
-    set_right(home, id, irsync::config::clients::Right::Admin, access);
+pub fn set_admin(home: &std::path::Path, id: &str, access: Option<irsync_daemon::authz::Access>) {
+    set_right(
+        home,
+        id,
+        irsync_engine::config::clients::Right::Admin,
+        access,
+    );
 }
 
 /// Runs the built binary, as the server's owner would, so the save sees
@@ -1352,17 +1376,17 @@ pub fn set_admin(home: &std::path::Path, id: &str, access: Option<irsync::authz:
 fn set_right(
     home: &std::path::Path,
     id: &str,
-    right: irsync::config::clients::Right,
-    access: Option<irsync::authz::Access>,
+    right: irsync_engine::config::clients::Right,
+    access: Option<irsync_daemon::authz::Access>,
 ) {
     let path = home.join(".config/irsync/irsync.toml");
     // Reading does not look for a daemon; only the save does.
-    let msg = irsync::manage::load_message(&path).unwrap();
-    let parsed = irsync::identity::parse_endpoint_id(id).unwrap();
+    let msg = irsync_daemon::manage::load_message(&path).unwrap();
+    let parsed = irsync_engine::identity::parse_endpoint_id(id).unwrap();
     let known = msg
         .clients
         .iter()
-        .find(|c| irsync::manage::id_of(&c.client_id) == Some(parsed))
+        .find(|c| irsync_daemon::manage::id_of(&c.client_id) == Some(parsed))
         .map(|c| c.name.clone());
     let run = |args: &[&str]| {
         let o = irsync_bin(home, args);
@@ -1379,6 +1403,6 @@ fn set_right(
             "granted".to_string()
         }
     };
-    let value = access.map_or("none", irsync::authz::Access::as_str);
+    let value = access.map_or("none", irsync_daemon::authz::Access::as_str);
     run(&["client", "set", &name, &format!("{}={value}", right.key())]);
 }

@@ -1,13 +1,13 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::manage::servers::{
+use irsync_daemon::manage::servers::{
     server_add, server_add_ssh_alias, server_list, server_names, server_remove, server_rename,
     ServerFlags,
 };
-use irsync::manage::ManageError;
+use irsync_daemon::manage::ManageError;
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -210,7 +210,7 @@ fn add_writes_relay_dht_dns_and_mdns() {
         )
     );
     let f = ServerFlags {
-        relay: Some(irsync::config::settings::Relay::Disabled),
+        relay: Some(irsync_engine::config::settings::Relay::Disabled),
         ..Default::default()
     };
     server_add(&mut m, "home", id(1), &f).unwrap();
@@ -243,7 +243,7 @@ fn add_refuses_address_beside_relay_or_lookups() {
     let mut m = pb::Config::default();
     let both = ServerFlags {
         address: Some(vec!["10.0.0.2:4433".parse().unwrap()]),
-        relay: Some(irsync::config::settings::Relay::Disabled),
+        relay: Some(irsync_engine::config::settings::Relay::Disabled),
         ..Default::default()
     };
     let e = server_add(&mut m, "home", id(1), &both).unwrap_err();

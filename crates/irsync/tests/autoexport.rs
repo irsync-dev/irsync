@@ -4,9 +4,9 @@
 use std::path::Path;
 use std::time::Duration;
 
-use irsync::authz::{Access, Authorizer, FileAuthorizer};
-use irsync::autoexport::{auto_export_dir, check_root, AutoExportError};
-use irsync::config::paths::Paths;
+use irsync_daemon::authz::{Access, Authorizer, FileAuthorizer};
+use irsync_daemon::autoexport::{auto_export_dir, check_root, AutoExportError};
+use irsync_engine::config::paths::Paths;
 
 /// A `state_dir` line for a config in `dir`: adding an automatic export
 /// saves the file, and the save then looks for a running daemon in a state
@@ -88,7 +88,9 @@ fn auto_export_dir_refuses_non_utf8_before_creating() {
     let tmp = tempfile::tempdir().unwrap();
     let bad = tmp
         .path()
-        .join(irsync::platform::testutil::name_from_bytes(b"caf\xe9"));
+        .join(irsync_engine::platform::testutil::name_from_bytes(
+            b"caf\xe9",
+        ));
     assert_eq!(
         auto_export_dir(&bad, true, false),
         Err(AutoExportError::NotUtf8)
@@ -106,7 +108,7 @@ fn id(n: u8) -> iroh::EndpointId {
 fn file_authorizer_waits_for_the_config_lock() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("irsync.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &config,
         format!(
             "{}[clients.c]\nclient_id = \"{}\"\nall_paths = \"rw\"\n",
@@ -172,7 +174,7 @@ fn auto_export_dir_missing_parent_is_not_found() {
 fn auto_export_names_the_client_by_its_name() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("irsync.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &config,
         format!(
             "{}[clients.laptop]\nclient_id = \"{}\"\nall_paths = \"rw\"\n",

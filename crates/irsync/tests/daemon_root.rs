@@ -11,7 +11,7 @@ use std::process::Stdio;
 use bin::{irsync_command, stop_child, StateHome};
 use std::time::{Duration, Instant};
 
-use irsync::daemon_lock::probe;
+use irsync_daemon::daemon_lock::probe;
 
 /// An offline daemon config (no relay, no port mapping, no discovery) on a
 /// loopback port the OS picks, with `extra` under `[daemon]`.
@@ -28,7 +28,7 @@ fn home(text: &str) -> (tempfile::TempDir, PathBuf) {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     std::fs::create_dir_all(home.join(".config/irsync")).unwrap();
-    irsync::fs::private::write(home.join(".config/irsync/irsync.toml"), text).unwrap();
+    irsync_engine::fs::private::write(home.join(".config/irsync/irsync.toml"), text).unwrap();
     (d, home)
 }
 
@@ -84,7 +84,7 @@ fn daemon(home: &Path, as_root: bool, args: &[&str]) -> Run {
 }
 
 fn really_root() -> bool {
-    irsync::platform::is_root()
+    irsync_engine::platform::is_root()
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn as_root_the_flag_lets_the_daemon_start_with_a_warning() {
 fn as_root_the_config_key_lets_the_daemon_start_from_another_file() {
     let (d, home) = home(&config(""));
     let other = d.path().join("other.toml");
-    irsync::fs::private::write(&other, config("allow_root = true\n")).unwrap();
+    irsync_engine::fs::private::write(&other, config("allow_root = true\n")).unwrap();
     let r = daemon(&home, true, &["--config", other.to_str().unwrap()]);
     assert!(r.started, "{}", r.err);
     assert!(r.err.contains("running as root"), "{}", r.err);

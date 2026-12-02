@@ -42,7 +42,13 @@ iroh = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 # No default features: `--no-default-features` must reach the test builds too.
-irsync = { path = ".", default-features = false, features = ["test-hooks"] }
+irsync-cli = { workspace = true, default-features = false, features = ["test-hooks"] }
+irsync-engine = { workspace = true, features = ["test-hooks"] }
+irsync-client = { workspace = true, features = ["test-hooks"] }
+irsync-daemon = { workspace = true, features = ["test-hooks"] }
+irsync-telemetry-sinks = { workspace = true }
+irsync-telemetry = { workspace = true }
+irsync-platform = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # What the otel tests and examples name themselves; the code that uses them
 # is in irsync-telemetry-sinks.

@@ -10,11 +10,13 @@ use std::time::Duration;
 use common::{client_endpoint, spawn_daemon_full, within, DaemonHandle};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::Endpoint;
-use irsync::authz::{FileAuthorizer, LOCK_WAIT};
-use irsync::client::admin::{converse, RemoteRequest, REPLY_WAIT};
-use irsync::config::paths::Paths;
-use irsync::daemon::{ADMIN_MAX_CHANGES, ADMIN_MAX_PENDING, ADMIN_MAX_REQUEST};
-use irsync::net::frame::{read_msg, write_msg};
+#[cfg(feature = "netsim")]
+use irsync_client::admin::REPLY_WAIT;
+use irsync_client::admin::{converse, RemoteRequest};
+use irsync_daemon::authz::{FileAuthorizer, LOCK_WAIT};
+use irsync_daemon::daemon::{ADMIN_MAX_CHANGES, ADMIN_MAX_PENDING, ADMIN_MAX_REQUEST};
+use irsync_engine::config::paths::Paths;
+use irsync_engine::net::frame::{read_msg, write_msg};
 use irsync_proto::v1::{
     admin_reply, admin_request, change::Op, error::Code, hello, hello_reply, read, AdminReply,
     AdminRequest, Change, Commit, ExportAdd, ExportRemove, GrantAdd, Hello, HelloReply, IndexRun,
@@ -27,7 +29,7 @@ use irsync_proto::{ALPN, PROTOCOL_VERSION};
 async fn spawn_from_file(dir: &Path, config: &str) -> (DaemonHandle, PathBuf) {
     let path = dir.join("irsync.toml");
     let state = dir.join("state").display().to_string();
-    irsync::fs::private::write(&path, format!("state_dir = {state:?}\n{config}")).unwrap();
+    irsync_engine::fs::private::write(&path, format!("state_dir = {state:?}\n{config}")).unwrap();
     let authz = Arc::new(FileAuthorizer::new(Paths::resolve(Some(&path))));
     let d = spawn_daemon_full(authz, tempfile::tempdir().unwrap(), Some(dir.to_path_buf())).await;
     (d, path)
@@ -338,7 +340,7 @@ async fn losing_admin_mid_session() {
     let text = std::fs::read_to_string(&path).unwrap();
     let without = text.replace("admin = \"rw\"\n", "");
     assert_ne!(without, text);
-    irsync::fs::private::write(&path, &without).unwrap();
+    irsync_engine::fs::private::write(&path, &without).unwrap();
     let n = nack(s.commit().await);
     assert_eq!(n.change, 0, "{}", n.reason);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), without);
@@ -458,7 +460,7 @@ async fn a_change_larger_than_the_window_is_told_too_large() {
 #[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn a_server_that_reads_nothing_times_out() {
-    use irsync::net::netsim::ProfileName;
+    use irsync_engine::net::netsim::ProfileName;
     common::with_netsim(ProfileName::TestWan, 1, async {
         let (server, addr) = common::server_endpoint().await;
         let client = client_endpoint().await;
@@ -537,7 +539,7 @@ async fn a_read_only_admin_is_not_allowed_even_while_locked() {
     let (_tmp, dir) = temp_dir();
     let client = client_endpoint().await;
     let (d, path) = spawn_from_file(&dir, &laptop(client.id(), "admin = \"ro\"\n")).await;
-    let lock = irsync::manage::lock_config(&path).unwrap();
+    let lock = irsync_daemon::manage::lock_config(&path).unwrap();
     let mut s = Session::open(&d, &client).await;
     s.change(export_add("photos", &dir.join("photos"))).await;
     let start = std::time::Instant::now();
@@ -558,7 +560,7 @@ async fn a_held_lock_makes_commit_busy() {
     let client = client_endpoint().await;
     let (d, path) = spawn_from_file(&dir, &laptop(client.id(), "admin = \"rw\"\n")).await;
     let before = std::fs::read(&path).unwrap();
-    let lock = irsync::manage::lock_config(&path).unwrap();
+    let lock = irsync_daemon::manage::lock_config(&path).unwrap();
     let mut s = Session::open(&d, &client).await;
     s.change(export_add("photos", &dir.join("photos"))).await;
     let start = std::time::Instant::now();
@@ -583,8 +585,8 @@ async fn a_held_lock_makes_commit_busy() {
 #[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn an_idle_session_is_closed() {
-    use irsync::daemon::ADMIN_IDLE;
-    use irsync::net::netsim::ProfileName;
+    use irsync_daemon::daemon::ADMIN_IDLE;
+    use irsync_engine::net::netsim::ProfileName;
     common::with_netsim(ProfileName::TestWan, 1, async {
         let (_tmp, dir) = temp_dir();
         let client = client_endpoint().await;
@@ -730,7 +732,7 @@ async fn a_second_start_while_running_says_already_running() {
 async fn two_exports_of_one_folder_share_one_run() {
     let (_tmp, dir) = temp_dir();
     std::fs::write(dir.join("photos/a.jpg"), b"aaaa").unwrap();
-    irsync::platform::symlink_path(dir.join("photos"), dir.join("link")).unwrap();
+    irsync_engine::platform::symlink_path(dir.join("photos"), dir.join("link")).unwrap();
     let client = client_endpoint().await;
     let config = format!(
         "{}[exports.pics]\npath = {:?}\n{}",
@@ -838,9 +840,9 @@ async fn a_requested_run_on_a_fresh_index_at_start_export_is_the_clients() {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_status_carries_no_file_paths() {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     use prost::Message as _;
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root, mode 0o000 does not stop reads");
         return;
     }

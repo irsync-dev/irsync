@@ -1,10 +1,10 @@
 //! What a session key depends on: the flags that change what a sync does,
 //! not the ones that only change how it is shown.
 
-use irsync::cli::{Args, FromArgs};
-use irsync::location::Location;
-use irsync::options::SyncOptions;
-use irsync::session::SessionKey;
+use irsync_cli::cli::{Args, FromArgs};
+use irsync_engine::location::Location;
+use irsync_engine::options::SyncOptions;
+use irsync_engine::session::SessionKey;
 
 #[test]
 fn session_key_depends_on_semantic_flags_only() {

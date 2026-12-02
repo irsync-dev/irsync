@@ -1,14 +1,14 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::config::clients::Clients;
-use irsync::config::exports::Exports;
-use irsync::config::file::Config;
-use irsync::config::names::{short_host_name, valid_name};
-use irsync::config::paths::Paths;
-use irsync::config::servers::Servers;
-use irsync::config::settings::{Relay, Settings};
-use irsync::config::ConfigError;
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::exports::Exports;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::names::{short_host_name, valid_name};
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::servers::Servers;
+use irsync_engine::config::settings::{Relay, Settings};
+use irsync_engine::config::ConfigError;
 use std::path::Path;
 use std::time::Duration;
 
@@ -106,7 +106,7 @@ fn direct_timeout_is_read_from_all_three_tables() {
 
 #[test]
 fn relay_default_is_refused_with_the_rename_text() {
-    use irsync::config::settings::RELAY_DEFAULT_RENAMED;
+    use irsync_engine::config::settings::RELAY_DEFAULT_RENAMED;
     for t in [
         "[defaults]\nrelay = \"default\"\n",
         "[daemon]\nrelay = \"default\"\n",
@@ -118,7 +118,7 @@ fn relay_default_is_refused_with_the_rename_text() {
 
 #[test]
 fn congestion_is_bbr_unless_set_to_cubic() {
-    use irsync::config::settings::Congestion;
+    use irsync_engine::config::settings::Congestion;
     let d = Settings::default();
     assert_eq!(
         (d.defaults.congestion, d.daemon.congestion),
@@ -137,7 +137,7 @@ fn congestion_is_bbr_unless_set_to_cubic() {
 
 #[test]
 fn pq_key_exchange_is_prefer_unless_set_to_require() {
-    use irsync::config::settings::PqKeyExchange;
+    use irsync_engine::config::settings::PqKeyExchange;
     let d = Settings::default();
     assert_eq!(
         (d.defaults.pq_key_exchange, d.daemon.pq_key_exchange),
@@ -158,7 +158,7 @@ fn pq_key_exchange_is_prefer_unless_set_to_require() {
 
 #[test]
 fn pq_key_exchange_of_a_server() {
-    use irsync::config::settings::PqKeyExchange;
+    use irsync_engine::config::settings::PqKeyExchange;
     let t = format!(
         "[defaults]\npq_key_exchange = \"require\"\n[servers.nas]\nendpoint_id = \"{}\"\npq_key_exchange = \"prefer\"\n[servers.home]\nendpoint_id = \"{}\"\n",
         id(1),
@@ -540,7 +540,7 @@ fn exports_schema_errors_have_lines() {
 }
 
 fn merged(dir: &Path, text: &str) -> Result<Config, ConfigError> {
-    irsync::fs::private::write(dir.join("irsync.toml"), fixture::toml(text)).unwrap();
+    irsync_engine::fs::private::write(dir.join("irsync.toml"), fixture::toml(text)).unwrap();
     Config::load(&Paths::resolve(Some(&dir.join("irsync.toml"))))
 }
 
@@ -562,7 +562,7 @@ fn merged_file_holds_every_table() {
     assert_eq!(c.clients.get("home").unwrap().client_id, id(1));
     assert_eq!(
         c.clients.get("home").unwrap().all_exports,
-        Some(irsync::authz::Access::ReadOnly)
+        Some(irsync_daemon::authz::Access::ReadOnly)
     );
     assert_eq!(c.exports.exports["photos"].rw, ["home"]);
     assert_eq!(
@@ -598,7 +598,7 @@ fn export_names_are_one_path_segment() {
 
 #[test]
 fn telemetry_table_parses() {
-    use irsync::config::settings::OtlpProtocol;
+    use irsync_engine::config::settings::OtlpProtocol;
     let s = Settings::parse(
         "[telemetry]\notlp_endpoint = \"http://c:4318\"\notlp_protocol = \"http\"\n",
         p(),
@@ -631,9 +631,9 @@ fn daemon_debug_addr_bare_port() {
 
 #[test]
 fn client_rights_are_read_and_written_back() {
-    use irsync::authz::Access;
-    use irsync::config::reader::read;
-    use irsync::config::writer::write;
+    use irsync_daemon::authz::Access;
+    use irsync_engine::config::reader::read;
+    use irsync_engine::config::writer::write;
     let text = format!(
         "config_version = 2\n\n[clients.laptop]\nclient_id = \"{}\"\nall_exports = \"ro\"\nall_paths = \"rw\" # for the backup\n",
         id(1)
@@ -732,7 +732,7 @@ fn a_config_open_to_other_users_is_refused_unless_it_says_otherwise() {
     let set = |text: &str, mode: u32| {
         let _ = std::fs::remove_file(&paths.config);
         std::fs::write(&paths.config, text).unwrap();
-        irsync::platform::testutil::set_mode(&paths.config, mode).unwrap();
+        irsync_engine::platform::testutil::set_mode(&paths.config, mode).unwrap();
         Config::load(&paths)
     };
     // No file at all is still the defaults.
@@ -779,9 +779,9 @@ fn a_config_open_to_other_users_is_refused_unless_it_says_otherwise() {
     assert!(e.to_string().contains("expected a boolean"), "{e}");
     // Editing reads the file under the same rule.
     set("[defaults]\nparallel = 4\n", 0o644).unwrap_err();
-    let e = irsync::manage::load_message(&paths.config).unwrap_err();
+    let e = irsync_daemon::manage::load_message(&paths.config).unwrap_err();
     assert!(e.to_string().contains("has mode 0644"), "{e}");
-    let mut lock = irsync::manage::lock_config(&paths.config).unwrap();
+    let mut lock = irsync_daemon::manage::lock_config(&paths.config).unwrap();
     assert!(lock.load().is_err());
 }
 
@@ -789,7 +789,7 @@ fn a_config_open_to_other_users_is_refused_unless_it_says_otherwise() {
 /// full read gives, and the same errors.
 #[test]
 fn parse_reads_values_only_with_the_same_view_and_errors() {
-    use irsync::config::reader::{read, read_values};
+    use irsync_engine::config::reader::{read, read_values};
     let text = format!(
         "config_version = 2\n# top\n[servers.nas] # the nas\nendpoint_id = \"{}\"\n",
         id(1)
@@ -825,9 +825,9 @@ fn parse_reads_values_only_with_the_same_view_and_errors() {
 
 #[test]
 fn admin_is_read_and_written_back() {
-    use irsync::authz::Access;
-    use irsync::config::reader::read;
-    use irsync::config::writer::write;
+    use irsync_daemon::authz::Access;
+    use irsync_engine::config::reader::read;
+    use irsync_engine::config::writer::write;
     let text = format!(
         "config_version = 2\n\n[clients.laptop]\nclient_id = \"{}\"\nall_paths = \"rw\"\nadmin = \"ro\"\n",
         id(1)

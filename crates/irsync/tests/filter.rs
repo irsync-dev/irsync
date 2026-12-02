@@ -1,6 +1,6 @@
-use irsync::filter::{FilterSet, Verdict};
-use irsync::fs::paths::RelPath;
-use irsync::options::FilterRule;
+use irsync_engine::filter::{FilterSet, Verdict};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::FilterRule;
 
 fn set(rules: &[FilterRule]) -> FilterSet {
     FilterSet::from_rules(rules).unwrap()
@@ -143,7 +143,7 @@ fn many_stars_do_not_take_exponential_time() {
 /// what a client sends, so neither side takes more.
 #[test]
 fn rules_over_the_limits_are_refused() {
-    use irsync::filter::{MAX_PATTERN, MAX_PATTERN_BYTES, MAX_RULES};
+    use irsync_engine::filter::{MAX_PATTERN, MAX_PATTERN_BYTES, MAX_RULES};
     let fits = "x".repeat(MAX_PATTERN);
     assert!(FilterSet::from_rules(&[ex(&fits)]).is_ok());
     let err = FilterSet::from_rules(&[ex(&format!("{fits}x"))]).unwrap_err();

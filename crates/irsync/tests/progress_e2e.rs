@@ -2,20 +2,20 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;
 
 use common::{Flow, Harness};
-use irsync::cli::Args;
-use irsync::fs::paths::RelPath;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::SyncOptions;
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
-use irsync::platform::testutil::symlink;
-use irsync::session::reconnect::ReconnectOpts;
-use irsync::session::{Event, Outcome, Party};
+use irsync_engine::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::symlink;
+use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::session::{Event, Outcome, Party};
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(30), f)
@@ -66,7 +66,7 @@ async fn try_run_with(
 /// armed when a file is placed always has more data to cut. Without it, a
 /// fast sender may have sent everything before the client places its first
 /// file, and the fault never fires.
-fn one_at_a_time(h: &Harness) -> irsync::session::LocalSide {
+fn one_at_a_time(h: &Harness) -> irsync_engine::session::LocalSide {
     let mut local = h.local_side();
     local.hooks.max_inflight = Some(1);
     local
@@ -78,7 +78,7 @@ async fn try_run_side(
     o: &SyncOptions,
     flow: Flow,
     ropts: ReconnectOpts,
-    local: irsync::session::LocalSide,
+    local: irsync_engine::session::LocalSide,
     mut on_event: impl FnMut(&Event) + Send + 'static,
 ) -> (anyhow::Result<Outcome>, Vec<Event>) {
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -365,7 +365,7 @@ fn noise(n: usize, seed: u64) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_a_reconnect_files_placed_earlier_are_not_reported_skipped() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     within30(async {
         let h = Harness::new().await;
         let src = h.src(Flow::Pull);
@@ -801,7 +801,7 @@ fn failed(events: &[Event], path: &str) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn a_file_the_sender_cannot_read_is_reported_as_failed_on_the_bus() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root, mode 0o000 does not stop reads");
         return;
     }
@@ -830,7 +830,7 @@ async fn a_file_the_sender_cannot_read_is_reported_as_failed_on_the_bus() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn a_file_the_receiver_cannot_write_is_reported_as_failed_on_the_bus() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root, a read-only directory does not stop writes");
         return;
     }
@@ -861,8 +861,8 @@ async fn a_file_the_receiver_cannot_write_is_reported_as_failed_on_the_bus() {
 /// it the transfer line reads `0/0`, with no percent, for the whole run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restarted_client_that_resumes_knows_the_total_before_any_data() {
-    use irsync::cli::progress::state::Live;
-    use irsync::options::DeleteMode;
+    use irsync_cli::cli::progress::state::Live;
+    use irsync_engine::options::DeleteMode;
     const FILES: u64 = 10;
     const SIZE: usize = 2 << 20;
     within30(async {
@@ -922,8 +922,8 @@ async fn a_restarted_client_that_resumes_knows_the_total_before_any_data() {
 /// ends at the total; without that it stops short and jumps to `done`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restarted_client_that_resumes_counts_what_is_already_settled() {
-    use irsync::cli::progress::state::Live;
-    use irsync::options::DeleteMode;
+    use irsync_cli::cli::progress::state::Live;
+    use irsync_engine::options::DeleteMode;
     const FILES: u64 = 10;
     const SIZE: u64 = 2 << 20;
     const SAME: u64 = 1 << 20;

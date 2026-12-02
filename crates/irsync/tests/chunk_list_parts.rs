@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::session::reconnect::ReconnectOpts;
-use irsync::session::PartsFault;
+use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::session::PartsFault;
 
 const MIB: usize = 1024 * 1024;
 
@@ -47,7 +47,7 @@ fn count(events: &[String], what: &str) -> usize {
 
 /// Overwrites `bytes` at `offset` in place.
 fn patch(p: &Path, offset: u64, bytes: &[u8]) {
-    irsync::platform::write_all_at(
+    irsync_engine::platform::write_all_at(
         &fs::OpenOptions::new().write(true).open(p).unwrap(),
         bytes,
         offset,

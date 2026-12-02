@@ -1,7 +1,7 @@
 use futures_util::stream::{self, StreamExt};
-use irsync::options::Append;
-use irsync::options::Preserve;
-use irsync::plan::{decide, merge_join, Decision, PathView, PlanOpts};
+use irsync_engine::options::Append;
+use irsync_engine::options::Preserve;
+use irsync_engine::plan::{decide, merge_join, Decision, PathView, PlanOpts};
 use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
@@ -54,14 +54,18 @@ fn opts() -> PlanOpts {
         delete: false,
         preserve: Preserve::default(),
         append: Append::Off,
-        families: irsync::session::family::Families::both(irsync::platform::Platform::CURRENT),
+        families: irsync_engine::session::family::Families::both(
+            irsync_engine::platform::Platform::CURRENT,
+        ),
     }
 }
 
 /// [`opts`] between two Unix sides, which compare mtimes to the nanosecond.
 fn unix_opts() -> PlanOpts {
     PlanOpts {
-        families: irsync::session::family::Families::both(irsync::platform::Platform::Unix),
+        families: irsync_engine::session::family::Families::both(
+            irsync_engine::platform::Platform::Unix,
+        ),
         ..opts()
     }
 }
@@ -302,7 +306,7 @@ fn nsec_only_difference_is_not_quick_check_equal() {
 /// difference below that is the same time.
 #[test]
 fn with_a_windows_side_a_difference_below_100_ns_is_none() {
-    use irsync::platform::Platform;
+    use irsync_engine::platform::Platform;
     let s = with_nsec(reg("a", 3, 1), 123_456_789);
     let d = with_nsec(reg("a", 3, 1), 123_456_700);
     for (local, peer) in [
@@ -311,7 +315,7 @@ fn with_a_windows_side_a_difference_below_100_ns_is_none() {
         (Platform::Windows, Platform::Windows),
     ] {
         let o = PlanOpts {
-            families: irsync::session::family::Families { local, peer },
+            families: irsync_engine::session::family::Families { local, peer },
             ..opts()
         };
         assert_eq!(

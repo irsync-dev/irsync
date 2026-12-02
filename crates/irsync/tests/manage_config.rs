@@ -1,13 +1,13 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::config::file::Config;
-use irsync::config::keys::KEYS;
-use irsync::config::reader::read;
-use irsync::config::writer::write;
-use irsync::manage::config::{default_of, kind_of, parse_key, Got, Kind};
-use irsync::manage::config::{get, list, parse_value, set, unset, Value};
-use irsync::manage::ManageError;
+use irsync_daemon::manage::config::{default_of, kind_of, parse_key, Got, Kind};
+use irsync_daemon::manage::config::{get, list, parse_value, set, unset, Value};
+use irsync_daemon::manage::ManageError;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::keys::KEYS;
+use irsync_engine::config::reader::read;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -227,7 +227,7 @@ fn every_key_has_a_default_or_says_it_has_none() {
 /// An export's flags default to off, but only for an export that is there.
 #[test]
 fn export_flags_default_to_off_for_an_export_that_exists() {
-    use irsync::manage::config::get_or_default;
+    use irsync_daemon::manage::config::get_or_default;
     let m = msg("[exports.p]\npath = \"/srv/p\"\n");
     for flag in ["read_only", "index_at_start", "fsync", "auto"] {
         assert_eq!(
@@ -399,7 +399,7 @@ fn list_has_the_keys_and_values_the_writer_writes() {
 
 #[test]
 fn durations_format_in_the_largest_even_unit() {
-    use irsync::config::duration::format;
+    use irsync_engine::config::duration::format;
     use std::time::Duration;
     assert_eq!(format(Duration::from_secs(1800)), "30m");
     assert_eq!(format(Duration::from_secs(7 * 86400)), "7d");

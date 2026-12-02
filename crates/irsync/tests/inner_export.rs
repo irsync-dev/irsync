@@ -5,13 +5,13 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::time::Duration;
 
 use common::{subst_of, Flow, Harness, Subst};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
 
 const DIR: &str = "readonly-inner";
 
@@ -117,7 +117,7 @@ async fn an_inner_export_root_that_is_a_file_or_a_link_does_not_disturb_requests
         fs::remove_dir(&root).unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         if link {
-            irsync::platform::testutil::junction(elsewhere.path(), &root).unwrap();
+            irsync_engine::platform::testutil::junction(elsewhere.path(), &root).unwrap();
         } else {
             fs::write(&root, b"a file").unwrap();
         }
@@ -252,13 +252,13 @@ async fn a_trailing_dot_or_space_is_a_name_of_its_own() {
 }
 
 /// A push to `m/<path>`; its result.
-async fn push(h: &Harness, path: &str) -> anyhow::Result<irsync::session::Outcome> {
+async fn push(h: &Harness, path: &str) -> anyhow::Result<irsync_engine::session::Outcome> {
     let mut hello = Harness::hello(Flow::Push);
     hello.req.path = format!("m/{path}").into_bytes();
     within30(h.run_hello(&opts(), hello, h.local_side())).await
 }
 
-fn refused_as_inside_ro(res: anyhow::Result<irsync::session::Outcome>, what: &str) {
+fn refused_as_inside_ro(res: anyhow::Result<irsync_engine::session::Outcome>, what: &str) {
     let e = format!(
         "{:#}",
         res.expect_err(&format!("the push to {what} went ahead"))
@@ -468,7 +468,7 @@ async fn an_inner_export_configured_through_a_junction_is_still_caught() {
         let h = Harness::with_other_export(
             "ro",
             move |m| {
-                irsync::platform::testutil::junction(m, &j2).unwrap();
+                irsync_engine::platform::testutil::junction(m, &j2).unwrap();
                 if exists {
                     fs::create_dir(m.join(DIR)).unwrap();
                 }

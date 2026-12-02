@@ -38,7 +38,7 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
 
 /// Overwrites `bytes` at `offset` in place (same size, mtime moves).
 fn patch(p: &Path, offset: u64, bytes: &[u8]) {
-    irsync::platform::write_all_at(
+    irsync_engine::platform::write_all_at(
         &fs::OpenOptions::new().write(true).open(p).unwrap(),
         bytes,
         offset,
@@ -67,7 +67,7 @@ async fn one_changed_byte_in_a_large_file_costs_a_block_not_a_chunk() {
         let h = seeded(flow, &data(4 * MIB, 1)).await;
         let src = h.src(flow).join("x.bin");
         patch(&src, 2 * MIB as u64 + 12_345, &[0x5a]);
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
@@ -128,7 +128,7 @@ async fn a_single_chunk_file_with_one_edit_is_not_resent_whole() {
         let h = seeded(flow, &data(100 * KIB, 3)).await;
         let src = h.src(flow).join("x.bin");
         patch(&src, 50_000, b"edited");
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
@@ -155,7 +155,7 @@ async fn a_rewritten_file_offers_no_bases() {
         let h = seeded(flow, &data(4 * MIB, 4)).await;
         let src = h.src(flow).join("x.bin");
         fs::write(&src, data(4 * MIB, 5)).unwrap();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
@@ -182,7 +182,7 @@ async fn chunks_past_the_end_of_the_old_file_get_no_basis() {
         let mut new = old.clone();
         new.extend_from_slice(&data(2 * MIB, 7));
         fs::write(&src, &new).unwrap();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
@@ -212,7 +212,7 @@ async fn old_file_modified_in_place_after_the_bases_falls_back_to_raw() {
         // Once the bases are out, the old file rots under them: the
         // sender's copies then rebuild wrong bytes, which never verify.
         let rotten = dst.clone();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let rerequests = Arc::new(AtomicU64::new(0));
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
@@ -251,7 +251,7 @@ async fn a_connection_lost_mid_delta_resumes_and_completes() {
         }
         // The daemon sends: drop its connection a few operation frames in.
         h.daemon.fault.drop_after_bytes(3 * KIB as u64);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..Default::default()
         };

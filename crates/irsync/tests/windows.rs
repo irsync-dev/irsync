@@ -5,15 +5,15 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness, StateHome};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
 use irsync_proto::v1::FileEntry;
 
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
@@ -42,7 +42,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 /// Whether the outcome holds the error `msg` for `path`, as a push reports
 /// what its receiver (the daemon) said.
-fn has_error(out: &irsync::session::Outcome, path: &str, msg: &str) -> bool {
+fn has_error(out: &irsync_engine::session::Outcome, path: &str, msg: &str) -> bool {
     out.errors
         .iter()
         .any(|(p, m)| p.as_bytes() == path.as_bytes() && m == &format!("receiver: {msg}"))
@@ -155,7 +155,7 @@ async fn case_rename(
     mode: &str,
     src: &[(&str, &str)],
     dst: &[(&str, &str)],
-) -> (irsync::session::Outcome, Vec<(String, String)>) {
+) -> (irsync_engine::session::Outcome, Vec<(String, String)>) {
     let h = Harness::new().await;
     put(h.local.path(), src);
     put(h.export.path(), dst);
@@ -273,7 +273,7 @@ fn hold(p: &Path, share: u32) -> fs::File {
 }
 
 /// What a session reports for `path`, if anything.
-fn error_of(out: &irsync::session::Outcome, path: &str) -> Option<String> {
+fn error_of(out: &irsync_engine::session::Outcome, path: &str) -> Option<String> {
     out.errors
         .iter()
         .find(|(p, _)| p.as_bytes() == path.as_bytes())
@@ -386,7 +386,7 @@ fn verbatim(p: &Path) -> std::path::PathBuf {
 /// transfers nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_tree_syncs_and_syncs_again_with_nothing_to_do() {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     let h = Harness::new().await;
     let src = h.local.path();
     fs::create_dir_all(src.join("a").join("b").join("c")).unwrap();
@@ -444,7 +444,7 @@ async fn a_tree_syncs_and_syncs_again_with_nothing_to_do() {
     assert_eq!(second.created, 0);
     let mut itemized = Vec::new();
     while let Ok(e) = bus.try_recv() {
-        if let irsync::session::Event::Itemized(p, code) = e {
+        if let irsync_engine::session::Event::Itemized(p, code) = e {
             itemized.push((p, code));
         }
     }
@@ -530,7 +530,7 @@ async fn a_name_windows_cannot_hold_fails_that_entry_only() {
 /// not have, not the directories they lead to or what is in them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_removes_links_not_what_they_point_at() {
-    use irsync::platform::testutil::{junction, symlink};
+    use irsync_engine::platform::testutil::{junction, symlink};
     let h = Harness::new().await;
     let outside = tempfile::tempdir().unwrap();
     for d in ["by_junction", "by_symlink"] {
@@ -667,7 +667,7 @@ async fn roots() {
 /// ends well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
-    use irsync::platform::testutil::junction;
+    use irsync_engine::platform::testutil::junction;
     let h = Harness::new().await;
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("inside"), b"outside").unwrap();
@@ -689,7 +689,7 @@ async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
 /// leaves it out, and its count reaches the client's outcome.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_junction_a_daemon_leaves_out_is_reported_to_the_client() {
-    use irsync::platform::testutil::junction;
+    use irsync_engine::platform::testutil::junction;
     let h = Harness::new().await;
     let outside = tempfile::tempdir().unwrap();
     fs::write(h.export.path().join("f"), b"f").unwrap();
@@ -710,7 +710,7 @@ async fn a_junction_a_daemon_leaves_out_is_reported_to_the_client() {
 /// leaves it out. The exit status stays 0.
 #[test]
 fn the_client_prints_a_daemons_warning_once_and_q_leaves_it_out() {
-    use irsync::platform::testutil::junction;
+    use irsync_engine::platform::testutil::junction;
     let dir = tempfile::tempdir().unwrap();
     let (server, client) = (dir.path().join("server"), dir.path().join("client"));
     let (export, outside, work) = (
@@ -767,7 +767,7 @@ fn the_client_prints_a_daemons_warning_once_and_q_leaves_it_out() {
 /// to a directory as a directory symlink, each with its target.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_symlink_and_a_directory_symlink_arrive_as_such() {
-    use irsync::platform::testutil::symlink;
+    use irsync_engine::platform::testutil::symlink;
     if !common::symlinks_available() {
         return;
     }
@@ -795,7 +795,7 @@ async fn a_file_symlink_and_a_directory_symlink_arrive_as_such() {
 /// to date and left alone, with no error, on every run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_up_to_date_link_to_a_network_path_is_left_alone() {
-    use irsync::platform::{Dir, LinkKind};
+    use irsync_engine::platform::{Dir, LinkKind};
     if !common::symlinks_available() {
         return;
     }
@@ -866,7 +866,8 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
     let home = d.path().join("home");
     let ssh = home.join(".ssh");
     fs::create_dir_all(&ssh).unwrap();
-    let ssh_key = irsync::identity::generate_openssh(&ssh.join("id_ed25519"), "me@pc").unwrap();
+    let ssh_key =
+        irsync_engine::identity::generate_openssh(&ssh.join("id_ed25519"), "me@pc").unwrap();
     let before = files_below(&ssh);
     let o = common::irsync_bin(&home, &["id", "show"]);
     let err = String::from_utf8_lossy(&o.stderr);
@@ -878,11 +879,11 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
     );
     assert!(key.is_file() && key.with_extension("pub").is_file());
     let shown = String::from_utf8(o.stdout).unwrap();
-    let id = irsync::identity::parse_endpoint_id(shown.lines().last().unwrap()).unwrap();
+    let id = irsync_engine::identity::parse_endpoint_id(shown.lines().last().unwrap()).unwrap();
     assert_ne!(id, ssh_key.public(), "the ssh key was used");
     assert_eq!(
         id,
-        irsync::identity::load_secret_key(&key, None)
+        irsync_engine::identity::load_secret_key(&key, None)
             .unwrap()
             .public()
     );
@@ -954,7 +955,7 @@ fn ctrl_break_stops_a_daemon_cleanly() {
     let mut d = common::spawn_daemon_binary_with(home.path(), |cmd| {
         common::bin::new_process_group(cmd);
     });
-    assert!(irsync::daemon_lock::probe(&state).is_some());
+    assert!(irsync_daemon::daemon_lock::probe(&state).is_some());
     // No console to share is a fact about the machine (a detached test
     // run), not a missing right, so the test skips even with `CI` set.
     match common::bin::send_ctrl_break(d.pid()) {
@@ -968,7 +969,7 @@ fn ctrl_break_stops_a_daemon_cleanly() {
     let status = wait_up_to_10s(&mut d.guard.0);
     // Exit 0, not the code of a process the console event ended.
     assert!(status.success(), "daemon exit status: {status:?}");
-    assert!(irsync::daemon_lock::probe(&state).is_none());
+    assert!(irsync_daemon::daemon_lock::probe(&state).is_none());
 }
 
 /// A pull killed in the middle of a file leaves its part file, which no
@@ -1059,10 +1060,10 @@ fn a_second_daemon_on_the_same_state_is_refused() {
     // Ended at once (`TerminateProcess`): the system lets go of the lock.
     first.guard.0.kill().unwrap();
     first.guard.0.wait().unwrap();
-    assert!(irsync::daemon_lock::probe(&state).is_none());
+    assert!(irsync_daemon::daemon_lock::probe(&state).is_none());
     let second = common::spawn_daemon_binary(home.path());
     assert_eq!(
-        irsync::daemon_lock::probe(&state).map(|i| i.pid),
+        irsync_daemon::daemon_lock::probe(&state).map(|i| i.pid),
         Some(second.pid())
     );
 }
@@ -1083,7 +1084,7 @@ fn the_daemon_does_not_reload() {
     let add_debug_port = || {
         let mut text = fs::read_to_string(&config).unwrap();
         text.push_str("debug_addr = \"127.0.0.1:0\"\n");
-        irsync::fs::private::write(&config, text).unwrap();
+        irsync_engine::fs::private::write(&config, text).unwrap();
     };
     let d = common::spawn_daemon_binary(home.path());
     add_debug_port();

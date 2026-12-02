@@ -4,8 +4,8 @@ use std::io;
 
 use common::{connect_pair, loopback_pair, within};
 use iroh::SecretKey;
-use irsync::net::frame::{encode_prefix, read_msg, write_msg, MAX_FRAME};
-use irsync::net::EndpointOpts;
+use irsync_engine::net::frame::{encode_prefix, read_msg, write_msg, MAX_FRAME};
+use irsync_engine::net::EndpointOpts;
 use irsync_proto::v1::{Hello, HelloAck};
 use irsync_proto::{ALPN, PROTOCOL_VERSION};
 
@@ -142,7 +142,7 @@ async fn eof_returns_none() {
 async fn binds_each_requested_socket_and_reports_real_ports() {
     let mut opts = EndpointOpts::isolated(SecretKey::generate());
     opts.bind_addrs = vec!["127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap()];
-    let ep = irsync::net::build_endpoint(opts).await.unwrap();
+    let ep = irsync_engine::net::build_endpoint(opts).await.unwrap();
     let bound = ep.bound_sockets();
     assert_eq!(bound.len(), 2, "{bound:?}");
     assert!(
@@ -157,8 +157,8 @@ async fn binds_each_requested_socket_and_reports_real_ports() {
 async fn isolated_opts_have_no_relay_and_no_lookup() {
     let opts = EndpointOpts::isolated(SecretKey::generate());
     assert!(!opts.dht && !opts.dns && !opts.mdns && !opts.publish && !opts.portmap);
-    assert_eq!(opts.relay, irsync::config::settings::Relay::Disabled);
-    let ep = irsync::net::build_endpoint(opts).await.unwrap();
+    assert_eq!(opts.relay, irsync_engine::config::settings::Relay::Disabled);
+    let ep = irsync_engine::net::build_endpoint(opts).await.unwrap();
     assert_eq!(ep.addr().relay_urls().count(), 0, "{:?}", ep.addr());
     assert!(ep.address_lookup().unwrap().is_empty());
     ep.close().await;
@@ -166,9 +166,9 @@ async fn isolated_opts_have_no_relay_and_no_lookup() {
 
 #[test]
 fn daemon_opts_follow_the_isolated_config() {
-    use irsync::config::settings::Relay;
-    use irsync::config::settings::Settings;
-    use irsync::net::daemon_endpoint_opts;
+    use irsync_engine::config::settings::Relay;
+    use irsync_engine::config::settings::Settings;
+    use irsync_engine::net::daemon_endpoint_opts;
     let parse = |t: &str| Settings::parse(t, std::path::Path::new("irsync.toml")).unwrap();
     let cfg = parse(
         "[daemon]\nlisten = [\"127.0.0.1:0\"]\nrelay = \"disabled\"\nportmap = false\n\
@@ -193,8 +193,8 @@ fn daemon_opts_follow_the_isolated_config() {
 /// The daemon's congestion controller is its own.
 #[test]
 fn daemon_opts_carry_the_congestion_controller() {
-    use irsync::config::settings::{Congestion, DaemonSettings};
-    use irsync::net::daemon_endpoint_opts;
+    use irsync_engine::config::settings::{Congestion, DaemonSettings};
+    use irsync_engine::net::daemon_endpoint_opts;
     let ds = DaemonSettings {
         congestion: Congestion::Cubic,
         ..DaemonSettings::default()
@@ -210,14 +210,14 @@ fn daemon_opts_carry_the_congestion_controller() {
 /// Endpoints on Cubic carry data like the default ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn endpoints_on_cubic_carry_data() {
-    use irsync::config::settings::Congestion;
+    use irsync_engine::config::settings::Congestion;
     let mut opts = [common::offline_opts(), common::offline_opts()];
     for o in &mut opts {
         o.congestion = Congestion::Cubic;
     }
     let [a, b] = opts;
-    let a = irsync::net::build_endpoint(a).await.unwrap();
-    let b = irsync::net::build_endpoint(b).await.unwrap();
+    let a = irsync_engine::net::build_endpoint(a).await.unwrap();
+    let b = irsync_engine::net::build_endpoint(b).await.unwrap();
     let (client, server) = connect_pair(&b, &a).await;
     let data: Vec<u8> = (0..4u32 << 20).map(|i| (i % 251) as u8).collect();
     let sent = data.clone();
@@ -240,11 +240,11 @@ async fn two_irsync_endpoints_use_the_hybrid_key_exchange() {
     let (a, b) = loopback_pair().await;
     let (client, server) = connect_pair(&b, &a).await;
     assert_eq!(
-        irsync::net::key_exchange(&client).as_deref(),
+        irsync_engine::net::key_exchange(&client).as_deref(),
         Some("X25519MLKEM768")
     );
     assert_eq!(
-        irsync::net::key_exchange(&server).as_deref(),
+        irsync_engine::net::key_exchange(&server).as_deref(),
         Some("X25519MLKEM768")
     );
     client.close(0u32.into(), b"done");
@@ -261,11 +261,11 @@ async fn a_peer_without_the_hybrid_falls_back_to_x25519() {
     for (dialler, listener) in [(&old, &ours), (&ours, &old)] {
         let (client, server) = connect_pair(dialler, listener).await;
         assert_eq!(
-            irsync::net::key_exchange(&client).as_deref(),
+            irsync_engine::net::key_exchange(&client).as_deref(),
             Some("X25519")
         );
         assert_eq!(
-            irsync::net::key_exchange(&server).as_deref(),
+            irsync_engine::net::key_exchange(&server).as_deref(),
             Some("X25519")
         );
         client.close(0u32.into(), b"done");

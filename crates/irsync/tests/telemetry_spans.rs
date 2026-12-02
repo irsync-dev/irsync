@@ -4,7 +4,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::session::reconnect::ReconnectOpts;
+use irsync_engine::session::reconnect::ReconnectOpts;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Level, Subscriber};
@@ -274,7 +274,7 @@ async fn a_failed_connection_still_records_its_network_figures() {
     let _serial = capture().await;
     // The figures come from the connection sampler, which runs only with
     // telemetry on.
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let h = Harness::new().await;
     let root = h.src(Flow::Push);
@@ -306,8 +306,9 @@ async fn a_failed_connection_still_records_its_network_figures() {
 async fn delete_pass_has_its_span_under_the_receiving_session() {
     let _serial = capture().await;
     let args =
-        irsync::cli::Args::try_parse_from(["irsync", "-a", "--delete", "src/", "host:m/"]).unwrap();
-    let opts = irsync::options::SyncOptions::from_args(&args);
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--delete", "src/", "host:m/"])
+            .unwrap();
+    let opts = irsync_engine::options::SyncOptions::from_args(&args);
     let h = Harness::new().await;
     five_files(h.src(Flow::Pull));
     let extra = h.dst(Flow::Pull).join("extra.txt");

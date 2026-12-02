@@ -8,10 +8,10 @@ use std::sync::Arc;
 use common::{classical_endpoint, client_endpoint, spawn_daemon_settings, within, DaemonHandle};
 use iroh::endpoint::{Connection, ConnectionError, ZeroRttStatus};
 use iroh::Endpoint;
-use irsync::authz::{Access, MemoryAuthorizer, Permissions};
-use irsync::config::settings::{DaemonSettings, PqKeyExchange};
-use irsync::session::engine::list_exports;
-use irsync::session::reconnect::{check_pq_key_exchange, probe_path, ReconnectOpts};
+use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
+use irsync_engine::config::settings::{DaemonSettings, PqKeyExchange};
+use irsync_engine::session::engine::list_exports;
+use irsync_engine::session::reconnect::{check_pq_key_exchange, probe_path, ReconnectOpts};
 use irsync_proto::v1::{hello, Hello, ListExports};
 use irsync_proto::{ALPN, PROTOCOL_VERSION};
 
@@ -120,7 +120,7 @@ async fn a_resumed_connection_gets_the_hybrid_and_is_served() {
 
     let conn = resume(&new, &d).await;
     assert_eq!(
-        irsync::net::key_exchange(&conn).as_deref(),
+        irsync_engine::net::key_exchange(&conn).as_deref(),
         Some("X25519MLKEM768")
     );
     assert!(hello_is_answered(&conn).await);

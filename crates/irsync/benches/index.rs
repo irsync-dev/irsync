@@ -23,9 +23,9 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use irsync::fs::meta::lstat_entry_with_ctime;
-use irsync::fs::paths::RelPath;
-use irsync::index::{Index, NewEntry};
+use irsync_engine::fs::meta::lstat_entry_with_ctime;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::index::{Index, NewEntry};
 use irsync_proto::chunk::digest_reader;
 
 use common::{archive_opts, Flow, Harness};
@@ -99,7 +99,7 @@ fn main() {
 /// `get_entry` for every path, in an order that jumps around the tree, then
 /// `find_chunk` for every tenth file's chunk; each its own `read`, as the
 /// hasher and the receiver call it.
-fn lookups(ix: &irsync::index::IndexHandle, entries: &[NewEntry], label: &str, rep: usize) {
+fn lookups(ix: &irsync_engine::index::IndexHandle, entries: &[NewEntry], label: &str, rep: usize) {
     let n = entries.len();
     // A stride coprime to n visits every index once, far from the last.
     let stride = (1..)
@@ -192,7 +192,7 @@ fn write_tree(root: &Path, paths: &[PathBuf]) {
 /// The entry the hasher would queue for `rel`: its stat and its digest.
 fn new_entry(root: &Path, rel: &Path) -> NewEntry {
     let digest = digest_reader(std::fs::File::open(root.join(rel)).unwrap()).unwrap();
-    let path = RelPath::new(&irsync::platform::os_to_bytes(rel.as_os_str())).unwrap();
+    let path = RelPath::new(&irsync_engine::platform::os_to_bytes(rel.as_os_str())).unwrap();
     let (mut entry, ctime) = lstat_entry_with_ctime(root, &path).unwrap();
     entry.whole_hash = Some(irsync_proto::v1::Hash {
         bytes: digest.hash.to_vec(),

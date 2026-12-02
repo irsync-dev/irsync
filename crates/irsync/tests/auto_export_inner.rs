@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use common::{client_endpoint, spawn_daemon_full, within, DaemonHandle};
 use iroh::Endpoint;
-use irsync::authz::{Access, Authorizer, MemoryAuthorizer, Permissions};
-use irsync::config::exports::Export;
-use irsync::net::frame::{read_body, write_msg};
-use irsync::options::Direction;
-use irsync::session::SyncHello;
+use irsync_daemon::authz::{Access, Authorizer, MemoryAuthorizer, Permissions};
+use irsync_engine::config::exports::Export;
+use irsync_engine::net::frame::{read_body, write_msg};
+use irsync_engine::options::Direction;
+use irsync_engine::session::SyncHello;
 use irsync_proto::v1::{error::Code, hello_reply, Error, Hello, HelloReply, SyncRequest};
 use irsync_proto::ALPN;
 use prost::Message as _;
@@ -25,7 +25,7 @@ fn hello(path: &Path, dir: Direction) -> SyncHello {
     SyncHello::new(
         dir,
         SyncRequest {
-            path: irsync::platform::os_to_bytes(path.as_os_str()).to_vec(),
+            path: irsync_engine::platform::os_to_bytes(path.as_os_str()).to_vec(),
             preserve: Some(Default::default()),
             ..Default::default()
         },

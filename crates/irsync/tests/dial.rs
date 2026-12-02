@@ -2,10 +2,10 @@
 //! `[defaults]`, then the built-in default, and the endpoint they make.
 
 use iroh::SecretKey;
-use irsync::config::dial::{Dial, DialFlags, DEFAULT_DIRECT_TIMEOUT};
-use irsync::config::servers::ServerEntry;
-use irsync::config::settings::{Congestion, Defaults, PqKeyExchange, Relay};
-use irsync::net::client_endpoint_opts;
+use irsync_engine::config::dial::{Dial, DialFlags, DEFAULT_DIRECT_TIMEOUT};
+use irsync_engine::config::servers::ServerEntry;
+use irsync_engine::config::settings::{Congestion, Defaults, PqKeyExchange, Relay};
+use irsync_engine::net::client_endpoint_opts;
 use std::time::Duration;
 
 /// A server entry that sets nothing but its id.

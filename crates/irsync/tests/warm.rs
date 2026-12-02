@@ -10,9 +10,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::fs::paths::RelPath;
-use irsync::index::Index;
-use irsync::warm::{index_root, CANDIDATES, MIN_SIZE};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::index::Index;
+use irsync_engine::warm::{index_root, CANDIDATES, MIN_SIZE};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
@@ -63,7 +63,7 @@ async fn index_root_hashes_every_regular_file_once() {
     // Never indexed: irsync's own temporary files and anything that is
     // not a regular file.
     write(root.path(), ".irsync.c.txt.part", &data(5 * KIB, 3));
-    irsync::platform::testutil::symlink(Path::new("a.bin"), &root.path().join("l")).unwrap();
+    irsync_engine::platform::testutil::symlink(Path::new("a.bin"), &root.path().join("l")).unwrap();
     let ix = Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
@@ -311,10 +311,10 @@ async fn a_daemon_with_index_at_start_hashes_its_export_at_start() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn progress_matches_the_report() {
-    use irsync::platform::testutil::set_mode;
-    use irsync::warm::{index_root_tracked, Progress};
+    use irsync_engine::platform::testutil::set_mode;
+    use irsync_engine::warm::{index_root_tracked, Progress};
     use std::sync::atomic::Ordering::SeqCst;
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: running as root, mode 0o000 does not stop reads");
         return;
     }

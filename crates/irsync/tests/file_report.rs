@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use common::{archive_opts, Flow, Harness};
-use irsync::file_report::{record_outcome_to, record_to, ReportEvent};
-use irsync::fs::paths::RelPath;
-use irsync::hasher::HashHook;
-use irsync::session::{Outcome, SideHooks};
+use irsync_engine::file_report::{record_outcome_to, record_to, ReportEvent};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::hasher::HashHook;
+use irsync_engine::session::{Outcome, SideHooks};
 
 const MIB: usize = 1024 * 1024;
 const SIZE: usize = 8 * MIB;
@@ -71,7 +71,7 @@ fn tearing_hook(src: PathBuf) -> HashHook {
                 .write(true)
                 .open(src.join("x.bin"))
                 .unwrap();
-            irsync::platform::write_all_at(&f, &data(TEAR, 100 + 2 * pass), 0).unwrap();
+            irsync_engine::platform::write_all_at(&f, &data(TEAR, 100 + 2 * pass), 0).unwrap();
             set_mtime(&f, 1_000_000_000 + u64::from(pass));
         }
     })

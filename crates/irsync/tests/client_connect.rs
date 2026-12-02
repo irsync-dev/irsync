@@ -1,10 +1,10 @@
-//! `irsync::client::connect` refuses before it dials.
+//! `irsync_client::connect` refuses before it dials.
 
-use irsync::cli::{Args, FromArgs};
-use irsync::client::connect;
-use irsync::config::paths::NoPlace;
-use irsync::fs::private::write;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::{Args, FromArgs};
+use irsync_client::connect;
+use irsync_engine::config::paths::NoPlace;
+use irsync_engine::fs::private::write;
+use irsync_engine::options::SyncOptions;
 
 /// No place for the client's state: refused before anything is
 /// dialled or created.
