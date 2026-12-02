@@ -1,13 +1,13 @@
 pub mod progress;
 
-use crate::client::Operands;
-use crate::config::duration;
-use crate::config::settings::{parse_debug_addr, PqKeyExchange};
-use crate::location::Location;
-pub use crate::location::UsageError;
-use crate::net::addr::HostPort;
-use crate::options::{Append, DeleteMode, Direction, FilterRule, Preserve, SyncOptions};
 use clap::{ArgAction, Args as _, CommandFactory, FromArgMatches, Parser, Subcommand};
+use irsync_client::Operands;
+use irsync_engine::config::duration;
+use irsync_engine::config::settings::{parse_debug_addr, PqKeyExchange};
+use irsync_engine::location::Location;
+pub use irsync_engine::location::UsageError;
+use irsync_engine::net::addr::HostPort;
+use irsync_engine::options::{Append, DeleteMode, Direction, FilterRule, Preserve, SyncOptions};
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -16,12 +16,12 @@ use std::time::Duration;
 /// The help of `--debug-addr`: the port stays open until what ends the wait
 /// (`platform::wait_for_exit_signal`), SIGINT or SIGHUP on Unix, Ctrl-C or
 /// Ctrl-Break on Windows.
-const DEBUG_ADDR_HELP: &str = match crate::platform::Platform::CURRENT {
-    crate::platform::Platform::Unix => {
+const DEBUG_ADDR_HELP: &str = match irsync_engine::platform::Platform::CURRENT {
+    irsync_engine::platform::Platform::Unix => {
         "Serve metrics and span timings over HTTP at `IP:PORT` (a bare port means \
          127.0.0.1); the port stays open after the sync until SIGINT or SIGHUP"
     }
-    crate::platform::Platform::Windows => {
+    irsync_engine::platform::Platform::Windows => {
         "Serve metrics and span timings over HTTP at `IP:PORT` (a bare port means \
          127.0.0.1); the port stays open after the sync until Ctrl-C or Ctrl-Break"
     }
@@ -51,7 +51,7 @@ pub fn validate(src: &[Location], dest: &Location) -> Result<Direction, UsageErr
 #[derive(Debug, Parser)]
 #[command(
     name = "irsync",
-    version = crate::build_info::LONG_VERSION.as_str(),
+    version = irsync_engine::build_info::LONG_VERSION.as_str(),
     about = "rsync-like directory sync over iroh",
     help_template = HELP_TEMPLATE,
     after_help = AFTER_HELP,
@@ -119,7 +119,9 @@ impl Args {
         let c = Args::command();
         // On Unix clap names the program as it was started (argv[0]'s file
         // name), as it always did.
-        let c = if crate::platform::Platform::CURRENT == crate::platform::Platform::Windows {
+        let c = if irsync_engine::platform::Platform::CURRENT
+            == irsync_engine::platform::Platform::Windows
+        {
             c.bin_name("irsync")
         } else {
             c
@@ -172,14 +174,14 @@ impl Args {
     }
 
     /// Every path option the user typed, as this system means it
-    /// ([`crate::platform::local_path`]; on Unix each is kept as it is),
+    /// ([`irsync_engine::platform::local_path`]; on Unix each is kept as it is),
     /// for the command to keep and open: the binary calls it right after
     /// parsing (the parse itself keeps the text as typed). A relative
     /// `--partial-dir` is relative to the destination and stays so. The
     /// sync operands are strings until they are read as locations; a local
     /// one is made so where its session starts.
     pub fn local_paths(&mut self) {
-        use crate::platform::local_path;
+        use irsync_engine::platform::local_path;
         let one = |p: &mut PathBuf| *p = local_path(p);
         let opt = |p: &mut Option<PathBuf>| {
             if let Some(p) = p {
@@ -835,7 +837,7 @@ pub struct ServerAddArgs {
     /// lookups stay on) or the URL of a relay of your own (default:
     /// `[defaults]`'s, else `connect`).
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
-    pub relay: Option<crate::config::settings::Relay>,
+    pub relay: Option<irsync_engine::config::settings::Relay>,
     /// Dial the server at this `ip:port`, `[ipv6]:port` or `host:port`
     /// directly, with relay and lookups off (repeatable; replaces the
     /// stored list).
@@ -1302,7 +1304,7 @@ pub struct ConnArgs {
     /// the lookups stay on) or the URL of a relay of your own. Default:
     /// `relay` from the server entry, else `[defaults]`, else `connect`.
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
-    pub relay: Option<crate::config::settings::Relay>,
+    pub relay: Option<irsync_engine::config::settings::Relay>,
     /// `require`: refuse a daemon that does not offer the post-quantum
     /// hybrid key exchange (X25519MLKEM768), such as an irsync built without it.
     /// `prefer`: use it when offered. Default: `pq_key_exchange` from the

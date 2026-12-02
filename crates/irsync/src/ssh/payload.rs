@@ -9,7 +9,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 use super::{installer, release};
-use crate::platform::{symlink_path, Kind};
+use irsync_engine::platform::{symlink_path, Kind};
 
 /// The three man pages, relative to a man directory.
 const PAGES: [&str; 3] = ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"];
@@ -137,7 +137,7 @@ impl Staged {
         tar.env("COPYFILE_DISABLE", "1");
         // Extended attributes as records of their own: only where tar writes
         // them (macOS), as older tars refuse the flag.
-        if crate::platform::tar_writes_xattrs() {
+        if irsync_engine::platform::tar_writes_xattrs() {
             tar.arg("--no-xattrs");
         }
         tar.arg("-chf")
@@ -204,7 +204,7 @@ fn release_member(base: &Path, rel: &str) -> Result<bool> {
     let mut path = base.to_path_buf();
     for (i, part) in parts.iter().enumerate() {
         path.push(part);
-        let meta = match crate::platform::symlink_metadata(&path) {
+        let meta = match irsync_engine::platform::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
@@ -233,8 +233,8 @@ fn link(from: &Path, to: &Path) -> Result<()> {
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use crate::platform::mode_of;
-    use crate::platform::set_mode_path_following;
+    use irsync_engine::platform::mode_of;
+    use irsync_engine::platform::set_mode_path_following;
 
     /// A directory with a small stand-in `irsync` (named `exe_name`).
     fn bin_dir(exe_name: &str) -> (tempfile::TempDir, PathBuf) {
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn packed_tar_has_no_extended_attributes() {
         let (_d, exe) = bin_dir("irsync");
-        if crate::platform::tar_writes_xattrs() {
+        if irsync_engine::platform::tar_writes_xattrs() {
             let set = Command::new("xattr")
                 .args(["-w", "user.test", "1"])
                 .arg(&exe)

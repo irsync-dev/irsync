@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::fs::paths::RelPath;
-use crate::options::DeleteMode;
-use crate::session::reconnect::ConnState;
-use crate::session::{Event, Party};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::DeleteMode;
+use irsync_engine::session::reconnect::ConnState;
+use irsync_engine::session::{Event, Party};
 
 /// A file that has moved no literal bytes for this long counts as stalled.
 pub const STALL_AFTER: Duration = Duration::from_secs(2);

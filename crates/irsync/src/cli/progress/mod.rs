@@ -75,11 +75,11 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::broadcast;
 
-use crate::fs::paths::RelPath;
-use crate::options::DeleteMode;
-use crate::plan::DELETING;
-use crate::session::reconnect::ConnState;
-use crate::session::{Event, Outcome, Party};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::DeleteMode;
+use irsync_engine::plan::DELETING;
+use irsync_engine::session::reconnect::ConnState;
+use irsync_engine::session::{Event, Outcome, Party};
 use render::{render, Geometry};
 use screen::{Screen, WriterTerm};
 use state::Live;
@@ -145,7 +145,7 @@ pub(super) fn commas(n: u64) -> String {
     out
 }
 
-pub use crate::fs::paths::{escape_path, escape_text};
+pub use irsync_engine::fs::paths::{escape_path, escape_text};
 
 /// A path as shown in a line: `./` for the session root.
 pub(super) fn shown(p: &RelPath) -> String {
@@ -399,8 +399,8 @@ impl Reporter {
 
     /// The warning for a kernel that caps the UDP buffers, once per
     /// machine: on stderr, or above the block on a terminal; none under `-q`.
-    fn warn_buffers(&mut self, server: bool, probe: &crate::net::udp_buffers::BufferProbe) {
-        use crate::net::udp_buffers::{warning_lines, Machine};
+    fn warn_buffers(&mut self, server: bool, probe: &irsync_engine::net::udp_buffers::BufferProbe) {
+        use irsync_engine::net::udp_buffers::{warning_lines, Machine};
         if self.quiet || std::mem::replace(&mut self.warned_buffers[usize::from(server)], true) {
             return;
         }

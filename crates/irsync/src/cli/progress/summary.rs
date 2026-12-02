@@ -14,10 +14,10 @@
 use std::time::Duration;
 
 use super::{commas, human};
-use crate::session::reconnect::ConnState;
-use crate::session::SessionSummary;
-use crate::telemetry::meter::{Activity, Counter, Usage};
-use crate::telemetry::timing::{ms, short_dur};
+use irsync_engine::session::reconnect::ConnState;
+use irsync_engine::session::SessionSummary;
+use irsync_engine::telemetry::meter::{Activity, Counter, Usage};
+use irsync_engine::telemetry::timing::{ms, short_dur};
 
 /// Like [`short_dur`] but `m:ss` below a minute too (CPU time).
 fn cpu_dur(d: Duration) -> String {

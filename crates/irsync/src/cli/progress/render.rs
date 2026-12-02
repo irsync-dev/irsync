@@ -11,10 +11,10 @@ use console::Style;
 
 use super::state::{DeletePhase, Live, Row, RowState, Walk};
 use super::{commas, conn_label, human, shown};
-use crate::fs::paths::RelPath;
-use crate::session::reconnect::ConnState;
-use crate::session::Party;
-use crate::telemetry::timing::clock;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::session::reconnect::ConnState;
+use irsync_engine::session::Party;
+use irsync_engine::telemetry::timing::clock;
 
 /// Cells in the bars on the `transfer` and `delete` lines.
 const PHASE_BAR: usize = 30;

@@ -10,7 +10,6 @@ pub use irsync_engine::{
 
 pub mod cli;
 pub use irsync_client as client;
-pub(crate) use irsync_daemon::daemon_addr;
 pub use irsync_daemon::{authz, autoexport, daemon, daemon_lock, manage, resolve};
 pub use irsync_platform as platform;
 pub mod program;

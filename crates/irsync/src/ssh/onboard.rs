@@ -9,10 +9,10 @@ use super::client::{client_host_name, ensure_installed, probe, run_setup, Instal
 use super::payload::Contents;
 use super::service::ServiceOutcome;
 use super::setup::{Created, DaemonOutcome, Dht, GrantOutcome, Limited, SetupReport};
-use crate::build_info::LONG_VERSION;
-use crate::config::names::valid_name;
-use crate::config::paths::Paths;
-use crate::manage::{self, servers::ServerFlags};
+use irsync_daemon::manage::{self, servers::ServerFlags};
+use irsync_engine::build_info::LONG_VERSION;
+use irsync_engine::config::names::valid_name;
+use irsync_engine::config::paths::Paths;
 use irsync_proto::config as pb;
 
 /// Why a root account is refused, on the client and by `ssh-setup` on the
@@ -616,7 +616,7 @@ pub fn howto(o: &Onboarded) -> Vec<String> {
 /// [`Path::with_file_name`]; elsewhere the text before the last `/`, as
 /// a separator of this system (`\` on Windows) is no separator there.
 fn server_sibling(path: &std::path::Path, name: &str) -> String {
-    if crate::platform::Platform::CURRENT == crate::platform::Platform::Unix {
+    if irsync_engine::platform::Platform::CURRENT == irsync_engine::platform::Platform::Unix {
         return path.with_file_name(name).to_string_lossy().into_owned();
     }
     match path.to_string_lossy().rsplit_once('/') {
@@ -779,8 +779,8 @@ mod tests {
     /// A limited grant says what was granted, and each right it lowered.
     #[test]
     fn limited_grant_says_what_it_granted_and_lowered() {
-        use crate::authz::Access;
-        use crate::config::clients::Right;
+        use irsync_daemon::authz::Access;
+        use irsync_engine::config::clients::Right;
         let mut o = onboarded(Install::Current, DaemonOutcome::Running, Some("linux"));
         o.limited = Limited::from_flags(&["photos=rw".into()], Some("ro"), None).unwrap();
         o.report.grant = GrantOutcome::Limited {

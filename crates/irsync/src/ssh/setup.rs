@@ -16,16 +16,18 @@ use anyhow::{bail, Context};
 use iroh::{EndpointId, RelayUrl};
 use std::net::SocketAddr;
 
-use crate::authz::Access;
-use crate::build_info::LONG_VERSION;
-use crate::config::clients::Right;
-use crate::config::file::Config;
-use crate::config::names::short_host_name;
-use crate::config::paths::Paths;
-use crate::config::settings::Relay;
-use crate::daemon_lock::{probe, LockInfo};
-use crate::identity::{load_or_generate, parse_endpoint_id, IdentityError, PassphraseSource};
-use crate::manage::{self, ClientSpec};
+use irsync_daemon::authz::Access;
+use irsync_daemon::daemon_lock::{probe, LockInfo};
+use irsync_daemon::manage::{self, ClientSpec};
+use irsync_engine::build_info::LONG_VERSION;
+use irsync_engine::config::clients::Right;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::names::short_host_name;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::settings::Relay;
+use irsync_engine::identity::{
+    load_or_generate, parse_endpoint_id, IdentityError, PassphraseSource,
+};
 use irsync_proto::config as pb;
 
 use super::service::{self, ServiceOutcome};
@@ -397,7 +399,7 @@ impl SetupReport {
 /// One `right:access` of `grant_lowered`.
 fn parse_lowered(w: &str) -> Option<(Right, Access)> {
     let (key, access) = w.split_once(':')?;
-    let right = crate::config::clients::RIGHTS
+    let right = irsync_engine::config::clients::RIGHTS
         .into_iter()
         .find(|r| r.key() == key)?;
     Some((right, Access::parse(access)?))
@@ -602,7 +604,7 @@ pub fn run(
 ) -> anyhow::Result<SetupReport> {
     let Config { settings, .. } = Config::load(paths)?;
     // Before anything is changed: the daemon needs a place for its state.
-    let state = crate::config::paths::require_state_dir(&settings.state_dir)?;
+    let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
 
     // Before anything is changed: with `allow_all_paths` off nothing is
     // granted and the client is not named, unless it asked for exports.
@@ -637,7 +639,7 @@ pub fn run(
         Created::Existing
     };
 
-    let home = usable_home(crate::config::paths::home_dir());
+    let home = usable_home(irsync_engine::config::paths::home_dir());
     let log = state.join("daemon.log");
     let exe = std::env::current_exe().context("finding this executable")?;
     // 2. The grant.
@@ -739,7 +741,7 @@ pub fn run(
     let want_relay = settings.daemon.relay != Relay::Disabled;
     let reached = probe(state)
         .filter(|i| i.pid != 0)
-        .and_then(|i| crate::daemon_addr::wait_for(state, i.pid, want_relay, ADDR_WAIT))
+        .and_then(|i| irsync_daemon::daemon_addr::wait_for(state, i.pid, want_relay, ADDR_WAIT))
         .unwrap_or_default();
 
     Ok(SetupReport {
@@ -869,12 +871,12 @@ fn usable_home(home: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Tells this copy's daemon `pid` to re-read its settings.
 fn reload_daemon(pid: u32) -> anyhow::Result<()> {
-    crate::platform::daemonize::send_reload(pid)
+    irsync_engine::platform::daemonize::send_reload(pid)
 }
 
 /// Sends SIGTERM to this copy's daemon `pid` and waits for its lock to go.
 fn stop_daemon(pid: u32, state: &Path) -> anyhow::Result<()> {
-    crate::platform::daemonize::send_stop(pid)?;
+    irsync_engine::platform::daemonize::send_stop(pid)?;
     let deadline = Instant::now() + DAEMON_WAIT;
     while probe(state).is_some() {
         if Instant::now() >= deadline {
@@ -905,17 +907,17 @@ fn daemon_command(exe: &Path, paths: &Paths) -> Command {
 /// Starts `exe daemon -vv` in its own session, output appended to `log`, and
 /// waits until it holds the lock.
 fn start_daemon(exe: &Path, paths: &Paths, state: &Path, log: &Path) -> anyhow::Result<()> {
-    crate::fs::private::create_dir_all(state)
+    irsync_engine::fs::private::create_dir_all(state)
         .with_context(|| format!("creating {}", state.display()))?;
     // The log names files and peers: for the owner only.
-    let out = crate::platform::daemonize::open_log(log)
+    let out = irsync_engine::platform::daemonize::open_log(log)
         .with_context(|| format!("opening {}", log.display()))?;
     let start = out.metadata().map(|m| m.len()).unwrap_or(0);
     let mut cmd = daemon_command(exe, paths);
     cmd.stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    crate::platform::daemonize::new_session(&mut cmd);
+    irsync_engine::platform::daemonize::new_session(&mut cmd);
     let mut child = cmd
         .spawn()
         .with_context(|| format!("starting {} daemon", exe.display()))?;
