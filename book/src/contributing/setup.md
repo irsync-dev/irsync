@@ -80,7 +80,7 @@ The workspace builds and tests on Windows, on x86_64 and ARM64, without
 are behind `#[cfg(unix)]`. Leave the two harnesses out:
 
 ```sh
-cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
+cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
 ```
 
 What you need:
@@ -161,7 +161,7 @@ stand-ins, exactly as the test writes them, every program pins the same
 Python, and each one answers `--help`. To move to a newer Python, change the
 pin in every program at once. A program may import a module beside it, a
 `.py` file without that first line: `breadth.py` and `sweep.py` share
-[`crates/stress/tools/runs.py`](../../../crates/stress/tools/runs.py).
+[`crates/irsync-stress/tools/runs.py`](../../../crates/irsync-stress/tools/runs.py).
 
 Three kinds of script stay shell: the installers
 ([`site/install.sh`](../../../site/install.sh) and the one in

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-STRESS = os.path.join(ROOT, "crates", "stress", "tools")
+STRESS = os.path.join(ROOT, "crates", "irsync-stress", "tools")
 sys.path.insert(0, STRESS)
 import runs  # noqa: E402
 
@@ -140,12 +140,12 @@ class ToolTests(unittest.TestCase):
 
     def test_breadth_needs_the_tools(self):
         os.unlink(os.path.join(self.bin, "fileset"))
-        rc, _, err = self.run_tool("crates/stress/tools/breadth.sh")
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/breadth.sh")
         self.assertEqual(rc, 2)
         self.assertIn("missing " + os.path.join(self.bin, "fileset"), err)
 
     def test_breadth_keeps_the_roots_of_failed_runs_only(self):
-        rc, out, err = self.run_tool("crates/stress/tools/breadth.sh", SEEDS="1 2",
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/breadth.sh", SEEDS="1 2",
                                      FAIL_SEEDS="2", JOBS="2")
         self.assertEqual(rc, 1, err)
         self.assertEqual(self.summary(), ["pull 1 exit=0 all passed",
@@ -159,7 +159,7 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(f.read(), "run pull 2\nfailed iteration\n")
 
     def test_breadth_passes_its_arguments_on(self):
-        rc, _, err = self.run_tool("crates/stress/tools/breadth.sh", "--filegen-set", "a.b=1",
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/breadth.sh", "--filegen-set", "a.b=1",
                                    SEEDS="7 7", CLIENT="-c --x 'a b'", ITER="3", TOTAL="1G")
         self.assertEqual(rc, 0, err)
         root = os.path.join(self.out, "push-7")
@@ -168,14 +168,14 @@ class ToolTests(unittest.TestCase):
             f"--max-file-size 256M --keep-going --filegen-set a.b=1 {root} -- -c --x a b"])
 
     def test_breadth_default_client(self):
-        rc, _, err = self.run_tool("crates/stress/tools/breadth.sh", SEEDS="1")
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/breadth.sh", SEEDS="1")
         self.assertEqual(rc, 0, err)
         self.assertTrue(self.args_of("pull-1")[0].endswith(" -- --idle-timeout 300"))
 
     def test_breadth_counts_a_failed_check_as_exit_3(self):
         check = os.path.join(self.tmp, "check")
         self.write_exe(check, '#!/bin/sh\necho "checking $2"\necho "bad tree $1 $2"\nexit 1\n')
-        rc, _, err = self.run_tool("crates/stress/tools/breadth.sh", SEEDS="1",
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/breadth.sh", SEEDS="1",
                                    CHECK=f"{check} 'one arg'")
         self.assertEqual(rc, 1, err)
         root = os.path.join(self.out, "push-1")
@@ -184,7 +184,7 @@ class ToolTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(root))
 
     def test_breadth_starts_nothing_after_its_time(self):
-        rc, out, err = self.run_tool("crates/stress/tools/breadth.sh", SEEDS="1 3",
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/breadth.sh", SEEDS="1 3",
                                      DURATION="0")
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.summary(), [])
@@ -193,12 +193,12 @@ class ToolTests(unittest.TestCase):
     # sweep
 
     def test_sweep_needs_the_fault_build(self):
-        rc, _, err = self.run_tool("crates/netstress/tools/sweep.sh")
+        rc, _, err = self.run_tool("crates/irsync-netstress/tools/sweep.sh")
         self.assertEqual(rc, 2)
         self.assertIn("is not a fault build", err)
 
     def test_sweep_runs_every_profile_and_direction(self):
-        rc, out, err = self.run_tool("crates/netstress/tools/sweep.sh", "--iterations", "3",
+        rc, out, err = self.run_tool("crates/irsync-netstress/tools/sweep.sh", "--iterations", "3",
                                      NETSIM="1", SEEDS="5 5", PROFILES="a b")
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.summary(), ["a pull 5 exit=0 outages 3", "a push 5 exit=0 outages 3",
@@ -210,7 +210,7 @@ class ToolTests(unittest.TestCase):
         self.assertIn("sweep done: 4 runs, 0 with failures", out)
 
     def test_sweep_client_arguments_follow_a_double_dash(self):
-        rc, _, err = self.run_tool("crates/netstress/tools/sweep.sh", NETSIM="1", SEEDS="1",
+        rc, _, err = self.run_tool("crates/irsync-netstress/tools/sweep.sh", NETSIM="1", SEEDS="1",
                                    PROFILES="a", CLIENT="--paranoid")
         self.assertEqual(rc, 0, err)
         self.assertTrue(self.args_of("a-pull-1")[0].endswith(" -- --paranoid"))
@@ -218,7 +218,7 @@ class ToolTests(unittest.TestCase):
     # matrix
 
     def test_matrix_dry_run_checks_the_settings_with_filegen(self):
-        rc, out, err = self.run_tool("crates/stress/tools/matrix.sh", "hardlink", "concurrent",
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "hardlink", "concurrent",
                                      DRY="1")
         self.assertEqual(rc, 0, err)
         self.assertEqual(out, "settings ok for: hardlink concurrent\n")
@@ -230,20 +230,20 @@ class ToolTests(unittest.TestCase):
         self.assertNotIn("--concurrent", concurrent)
 
     def test_matrix_stops_on_rejected_settings(self):
-        rc, out, err = self.run_tool("crates/stress/tools/matrix.sh", "sparse", FILEGEN_FAIL="1")
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "sparse", FILEGEN_FAIL="1")
         self.assertEqual(rc, 2)
         self.assertIn("row sparse: filegen rejects its settings:\nunknown setting: weights.x", err)
         self.assertEqual(out, "")
 
     def test_matrix_refuses_an_unknown_row(self):
-        rc, _, err = self.run_tool("crates/stress/tools/matrix.sh", "hardlink", "nope")
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "hardlink", "nope")
         self.assertEqual(rc, 2)
         self.assertIn("unknown row: nope", err)
 
     def test_matrix_net_rows_need_the_fault_build(self):
         netbin = os.path.join(self.tmp, "netbin")
         os.makedirs(netbin)
-        rc, _, err = self.run_tool("crates/stress/tools/matrix.sh", "minimal", "net-concurrent",
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "minimal", "net-concurrent",
                                    NETBIN=netbin, BASE=os.path.join(self.tmp, "base"))
         self.assertEqual(rc, 2)
         self.assertIn(f"row net-concurrent: missing {netbin}/irsync-netstress", err)
@@ -251,7 +251,7 @@ class ToolTests(unittest.TestCase):
 
     def test_matrix_runs_its_rows_through_breadth_and_clean_check(self):
         base = os.path.join(self.tmp, "base")
-        rc, out, err = self.run_tool("crates/stress/tools/matrix.sh", "parallel1", "checksum",
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "parallel1", "checksum",
                                      BASE=base, SEEDS="3 3")
         self.assertEqual(rc, 0, err)
         lines = out.splitlines()
@@ -275,7 +275,7 @@ class ToolTests(unittest.TestCase):
 
     def test_matrix_counts_leftover_part_files(self):
         base = os.path.join(self.tmp, "base")
-        rc, out, err = self.run_tool("crates/stress/tools/matrix.sh", "parallel1", BASE=base,
+        rc, out, err = self.run_tool("crates/irsync-stress/tools/matrix.sh", "parallel1", BASE=base,
                                      SEEDS="1", LEAVE_PART="1")
         self.assertEqual(rc, 1, err)
         self.assertIn("parallel1                runs=2 bad=2", out)
@@ -294,29 +294,29 @@ class ToolTests(unittest.TestCase):
 
     def test_paranoid_check_runs_fileset_on_the_root(self):
         root = self.make_root()
-        rc, _, err = self.run_tool("crates/stress/tools/paranoid-check.sh", root)
+        rc, _, err = self.run_tool("crates/irsync-stress/tools/paranoid-check.sh", root)
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.args_of("fileset"), [
             f"check -q --paranoid --manifest {root}/SRC/data/.fileset.sqlite {root}/DST/data"])
-        rc, out, _ = self.run_tool("crates/stress/tools/paranoid-check.sh", root, FILESET_FAIL="1")
+        rc, out, _ = self.run_tool("crates/irsync-stress/tools/paranoid-check.sh", root, FILESET_FAIL="1")
         self.assertEqual((rc, out), (1, "differs: f\n"))
 
     def test_clean_check_finds_leftover_part_files(self):
         root = self.make_root()
-        self.assertEqual(self.run_tool("crates/stress/tools/clean-check.sh", root)[:2], (0, ""))
+        self.assertEqual(self.run_tool("crates/irsync-stress/tools/clean-check.sh", root)[:2], (0, ""))
         part = os.path.join(root, "SRC", "data", "d", ".irsync.x.part")
         open(part, "w").close()
-        rc, out, _ = self.run_tool("crates/stress/tools/clean-check.sh", root)
+        rc, out, _ = self.run_tool("crates/irsync-stress/tools/clean-check.sh", root)
         self.assertEqual((rc, out), (1, f"{part}\nleftover .part files: 1\n"))
 
     def test_clean_check_fails_with_the_paranoid_check(self):
         root = self.make_root(part="DST/data/.irsync.y.part")
-        rc, out, _ = self.run_tool("crates/stress/tools/clean-check.sh", root, FILESET_FAIL="1")
+        rc, out, _ = self.run_tool("crates/irsync-stress/tools/clean-check.sh", root, FILESET_FAIL="1")
         self.assertEqual((rc, out), (1, "differs: f\n"))
 
     def test_checks_need_a_root(self):
         for script in ("paranoid-check.sh", "clean-check.sh"):
-            rc, _, err = self.run_tool("crates/stress/tools/" + script)
+            rc, _, err = self.run_tool("crates/irsync-stress/tools/" + script)
             self.assertEqual(rc, 2, script)
             self.assertIn("usage: " + script, err)
 

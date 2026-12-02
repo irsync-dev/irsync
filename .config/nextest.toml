@@ -26,5 +26,5 @@ inherits = "ci"
 # on every OS; Linux CI runs them. A local run on a Mac runs them too, unless
 # it asks for this profile.
 default-filter = """
-not (binary(backpressure) | binary(blocking_pool) | binary_id(netstress::e2e))
+not (binary(backpressure) | binary(blocking_pool) | binary_id(irsync-netstress::e2e))
 """

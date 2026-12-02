@@ -173,7 +173,7 @@ On Windows, CI builds and tests the workspace without `stress` and
 `#[cfg(unix)]`. The everyday run is:
 
 ```sh
-cargo test -q --workspace --exclude stress --exclude netstress --all-features --no-fail-fast
+cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
 ```
 
 and the full run is `tools/ci.sh check` in Git Bash, which covers the same
@@ -225,7 +225,7 @@ To run only the netsim tests:
 
 ```sh
 cargo test -p irsync --features netsim
-cargo test -p netstress -- --include-ignored
+cargo test -p irsync-netstress -- --include-ignored
 ```
 
 ## Things that trip people up
@@ -253,7 +253,7 @@ cargo test -p netstress -- --include-ignored
 - **`fuzz/` has a `Cargo.lock` of its own.** After any change to
   `Cargo.lock`, run `tools/sync-fuzz-lock.sh` and commit both files.
   `tools/ci.sh check` fails if they differ.
-- **`cargo test -p stress` alone does not build the binaries it needs.** Use
+- **`cargo test -p irsync-stress` alone does not build the binaries it needs.** Use
   `cargo test --workspace`, or run `cargo build --workspace` first.
 - **The site holds the book once per release channel**, and `/book/` is
   the released one, not `main`. Read "The books" in

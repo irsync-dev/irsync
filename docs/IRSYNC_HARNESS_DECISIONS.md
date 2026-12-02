@@ -98,7 +98,7 @@ the code disagree, the code is what shipped and the entry says so.
    freshly built tools are used rather than whatever is installed. Cost if
    wrong: an installed older tool on `PATH` is used when the sibling is
    missing; `run.toml` records the paths and versions so this is visible.
-   `cargo test -p stress` alone does not build the other binaries, so
+   `cargo test -p irsync-stress` alone does not build the other binaries, so
    `cargo build --workspace` is needed first.
 
 10. **Log content.** The client's stdout is appended to the iteration log
@@ -371,7 +371,7 @@ markers.
 ## Breadth sweeps
 
 The campaign of `book/src/contributing/bug-hunting.md` "Breadth before
-depth", run with `crates/stress/tools/breadth.sh`: 20 iterations of 200
+depth", run with `crates/irsync-stress/tools/breadth.sh`: 20 iterations of 200
 steps per run under a 4G cap (256M per file), client `--timeout 300`, both
 directions for every seed, eight runs at a time, the root of every passing
 run deleted.

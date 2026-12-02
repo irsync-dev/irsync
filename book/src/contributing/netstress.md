@@ -97,15 +97,15 @@ using the values from the failed run's `run.toml`. Some hints:
 
 ### Sweeps
 
-[`sweep.sh`](../../../crates/netstress/tools/sweep.sh) runs many seeds, both real profiles and both directions, a few
+[`sweep.sh`](../../../crates/irsync-netstress/tools/sweep.sh) runs many seeds, both real profiles and both directions, a few
 runs at a time, always with `--keep-going`. It deletes the roots of passing
 runs (they can be repeated from their seed) and keeps the roots of failing
 ones.
 
 ```sh
-crates/netstress/tools/sweep.sh                     # seeds 1 to 10, both profiles, both directions
-SEEDS="1 3" PROFILES=dsl-video crates/netstress/tools/sweep.sh
-JOBS=2 crates/netstress/tools/sweep.sh --iterations 3
+crates/irsync-netstress/tools/sweep.sh                     # seeds 1 to 10, both profiles, both directions
+SEEDS="1 3" PROFILES=dsl-video crates/irsync-netstress/tools/sweep.sh
+JOBS=2 crates/irsync-netstress/tools/sweep.sh --iterations 3
 ```
 
 | Variable | Meaning | Default |
@@ -120,7 +120,7 @@ JOBS=2 crates/netstress/tools/sweep.sh --iterations 3
 
 Any arguments go to every `irsync-netstress` run, before the root.
 `sweep.sh --concurrent` runs the [concurrent mode](bug-hunting.md#writing-during-the-sync---concurrent):
-filegen writes to the source during each sync. [`matrix.sh`](../../../crates/stress/tools/matrix.sh) has two rows for
+filegen writes to the source during each sync. [`matrix.sh`](../../../crates/irsync-stress/tools/matrix.sh) has two rows for
 it, `net-concurrent` and `net-concurrent-paranoid`, each with a one-hour
 budget.
 
@@ -279,7 +279,7 @@ The profiles live in two places:
   (`link()`) and the handovers and dead zone (`outages()`). The fields are
   documented in the file and explained in
   [How netstress works](netstress-internals.md).
-- [`src/profile.rs`](../../../crates/netstress/src/profile.rs): the run defaults (iterations, steps,
+- [`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs): the run defaults (iterations, steps,
   sizes), the client `--idle-timeout`, and whether the profile has dead zones.
 
 To change numbers, edit those tables and rebuild the fault build. The unit
@@ -295,7 +295,7 @@ To add a profile:
    and its name to `FromStr` and `Display` there.
 2. Add its link and outage parameters in
    [`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs).
-3. Add the same name to `Profile` in [`src/profile.rs`](../../../crates/netstress/src/profile.rs),
+3. Add the same name to `Profile` in [`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs),
    with its defaults.
 4. Add a unit test in [`link.rs`](../../../crates/irsync/src/net/netsim/link.rs) or [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) that checks the behaviour
    the profile is meant to have.
@@ -319,7 +319,7 @@ Rules that keep a profile useful:
 ### Testing the rig
 
 ```sh
-cargo test -p netstress -- --include-ignored  # the rig: unit and end-to-end tests
+cargo test -p irsync-netstress -- --include-ignored  # the rig: unit and end-to-end tests
 cargo test -p irsync --features netsim        # irsync, including the fault layer's own tests
 ```
 
@@ -504,7 +504,7 @@ was added to measure how `--parallel` bounds files per round trip (see
 The numbers are a first proposal based on what these networks are known to
 do, not measurements. The exact values are in two places:
 [`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs) (the link and the outages) and
-[`src/profile.rs`](../../../crates/netstress/src/profile.rs) (run sizes and client timeout). See
+[`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs) (run sizes and client timeout). See
 [Changing or adding a profile](#changing-or-adding-a-profile).
 
 ### What a run does

@@ -1,0 +1,31 @@
+[package]
+name = "irsync-stress"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "irsync-stress"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+blake3 = { workspace = true }
+nix = { workspace = true, features = ["signal", "process", "fs", "time"] }
+libc = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+serde_json = { workspace = true }
+jiff = { workspace = true }
+anyhow = { workspace = true }
+filegen = { path = "../filegen" }
+xattr = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

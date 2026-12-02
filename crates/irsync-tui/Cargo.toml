@@ -1,0 +1,12 @@
+[package]
+name = "irsync-tui"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Full-screen terminal interface for irsync (not written yet; see issue #365)"
+
+[dependencies]
+
+[lints]
+workspace = true

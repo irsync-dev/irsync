@@ -64,7 +64,7 @@ continues from here.
 
 ### Campaign tools
 
-[`breadth.sh`](../../../crates/stress/tools/breadth.sh) runs a breadth sweep: many seeds, short
+[`breadth.sh`](../../../crates/irsync-stress/tools/breadth.sh) runs a breadth sweep: many seeds, short
 runs, both directions, several runs at a time. It deletes the root of every
 passing run and keeps the root of every failing one. Its environment
 variables, with their defaults:
@@ -83,7 +83,7 @@ variables, with their defaults:
 Extra arguments go to every `irsync-stress` run, before the root. Each run
 needs up to twice `TOTAL` on disk while it runs.
 
-[`matrix.sh`](../../../crates/stress/tools/matrix.sh) runs the [campaign
+[`matrix.sh`](../../../crates/irsync-stress/tools/matrix.sh) runs the [campaign
 matrix](bug-hunting.md#the-campaign-matrix), one breadth sweep per row. The
 rows are `hardlink`, `rename`, `rename-off`, `sparse`, `metadata`,
 `timestamps`, `symlinks`, `deletion`, `listing`, `longnames`, `parallel1`,
@@ -91,11 +91,11 @@ rows are `hardlink`, `rename`, `rename-off`, `sparse`, `metadata`,
 `concurrent-paranoid`, `net-concurrent` and `net-concurrent-paranoid`. The
 last four write to the source during the sync and take an hour each; see
 [Writing during the sync](bug-hunting.md#writing-during-the-sync---concurrent).
-The two `net-*` rows run [`sweep.sh`](../../../crates/netstress/tools/sweep.sh) and need the fault build
+The two `net-*` rows run [`sweep.sh`](../../../crates/irsync-netstress/tools/sweep.sh) and need the fault build
 (`NETBIN` names its directory).
 `matrix.sh hardlink rename` runs only those rows; with `DRY=1` it only checks that filegen
 accepts every row's settings. Each passing run is checked with
-[`clean-check.sh`](../../../crates/stress/tools/clean-check.sh), which runs [`paranoid-check.sh`](../../../crates/stress/tools/paranoid-check.sh) (a
+[`clean-check.sh`](../../../crates/irsync-stress/tools/clean-check.sh), which runs [`paranoid-check.sh`](../../../crates/irsync-stress/tools/paranoid-check.sh) (a
 `fileset check --paranoid` of the final destination against the source
 manifest, link counts included) and then asserts that no `.irsync.*.part`
 is left in either tree. The rows before `concurrent` take about three hours
@@ -219,7 +219,7 @@ has the full record of each.
 
 ### Tests
 
-`cargo test -p stress` runs unit tests and an end-to-end test that starts a
+`cargo test -p irsync-stress` runs unit tests and an end-to-end test that starts a
 real daemon and the real tools. That test needs the other binaries, which
-`cargo test -p stress` alone does not build: run `cargo build --workspace`
+`cargo test -p irsync-stress` alone does not build: run `cargo build --workspace`
 first, or use `cargo test --workspace`.
