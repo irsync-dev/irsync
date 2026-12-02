@@ -356,6 +356,19 @@ pub struct Stat {
     pub sparse: bool,
 }
 
+/// The start of a clone folder's name, followed by the uid; the walk
+/// prunes a directory with exactly that form of name ([`is_clone_dir`]),
+/// on every system, as a tree may come from a Unix machine.
+pub const CLONE_DIR_PREFIX: &str = ".irsync-clones-";
+
+/// Whether a directory's name is that of a clone folder, never listed:
+/// [`CLONE_DIR_PREFIX`] and a uid (one or more ASCII digits). Any other
+/// name with that start is a user's and is synced.
+pub fn is_clone_dir(name: &[u8]) -> bool {
+    name.strip_prefix(CLONE_DIR_PREFIX.as_bytes())
+        .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
+}
+
 /// A file's stat as the change checks compare it: the fields a cached
 /// digest must match to be reused (size, times, inode), plus the mode and
 /// ids the file is placed with. A change to any of these after the stat

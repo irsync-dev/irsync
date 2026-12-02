@@ -3096,4 +3096,29 @@ mod tests {
         assert!(s.files.is_empty());
         assert!(s.errors.is_empty());
     }
+
+    /// The way the sender makes a clone: `clone_file_beneath` with the real
+    /// opener. A symlinked directory on the way is refused, and nothing is
+    /// made outside the tree.
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_is_refused_through_a_symlinked_directory() {
+        use crate::platform::clone::Clones;
+        let (base, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(outside.path().join("f"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), base.path().join("d")).unwrap();
+        let rel = RelPath::new(b"d/f").unwrap();
+        let clones = Clones::new("me").within(base.path().to_path_buf());
+        let got = clones.clone_file_beneath(base.path(), &rel, || {
+            crate::fs::safe::open_regular_beneath_stat(base.path(), &rel)
+        });
+        assert!(got.is_err(), "a clone was made through a symlink");
+        clones.close();
+        let left: Vec<_> = std::fs::read_dir(outside.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("f")]);
+        assert_eq!(std::fs::read(outside.path().join("f")).unwrap(), b"x");
+    }
 }

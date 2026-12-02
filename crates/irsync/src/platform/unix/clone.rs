@@ -42,19 +42,7 @@ use super::errno_of as errno;
 use crate::fs::paths::RelPath;
 use crate::platform::{cause, Cause, Freshness, Stat};
 
-/// The start of a clone folder's name, followed by the uid; the walk
-/// prunes a directory with exactly that form of name
-/// ([`is_clone_dir`]).
-pub const CLONE_DIR_PREFIX: &str = ".irsync-clones-";
-
-/// Whether a directory's name is that of a clone folder, never listed:
-/// [`CLONE_DIR_PREFIX`] and a uid (one or more ASCII digits). Any other
-/// name with that start is a user's and is synced.
-pub fn is_clone_dir(name: &[u8]) -> bool {
-    name.strip_prefix(CLONE_DIR_PREFIX.as_bytes())
-        .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
-}
-
+pub use crate::platform::{is_clone_dir, CLONE_DIR_PREFIX};
 /// The file a session holds locked in its subfolder.
 const LOCK: &str = "lock";
 
@@ -267,13 +255,13 @@ impl Clones {
         let cloned = Cloned {
             file,
             path: area.dir_path.join(&name),
-            stat: freshness(&s1),
+            stat: Freshness::of_stat(&s1),
             dir: area.dir.clone(),
             name,
         };
         // A write while cloning may have given a clone of no real state.
         let s2 = crate::platform::fstat(&src)?;
-        if freshness(&s2) != cloned.stat {
+        if Freshness::of_stat(&s2) != cloned.stat {
             return Ok(Attempt::Changed);
         }
         Ok(Attempt::Cloned(cloned))
@@ -369,10 +357,6 @@ fn out_of_fds(e: &io::Error) -> bool {
         e.raw_os_error(),
         Some(nix::libc::EMFILE | nix::libc::ENFILE)
     )
-}
-
-fn freshness(st: &Stat) -> Freshness {
-    Freshness::of_stat(st)
 }
 
 /// Clones `src` as the new file `name` in the open directory `dir`, and
@@ -731,9 +715,9 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
-    /// An opener for the clone calls, of platform calls only: the regular
-    /// file at `full`, refused if any component of it below `base` is a
-    /// symlink.
+    /// A test helper, not a safe opener: it checks each component of `full`
+    /// below `base` for a symlink, then opens it with `File::open`, so it
+    /// is racy. The real opener is `fs::safe::open_regular_beneath_stat`.
     fn open_plain(base: &Path, full: &Path) -> io::Result<(File, Stat)> {
         let mut at = base.to_path_buf();
         for c in full.strip_prefix(base).unwrap().components() {
