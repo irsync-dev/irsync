@@ -3,14 +3,15 @@
 # crates to check there. Each is checked with tools/typecheck-target.sh:
 # clippy with warnings as errors, all targets, all features.
 #
-# Windows: filegen, fileset, irsync-glob and irsync-platform. irsync,
-# irsync-engine and irsync-proto build there too; tools/ci.sh check on
-# Windows runs clippy on them.
+# Windows: irsync-proto is left out, and on arm64 also irsync and
+# irsync-engine: ring builds its C code there with clang itself, which the
+# stand-in compiler cannot replace. tools/ci.sh check on Windows runs
+# clippy on them.
 x86_64-unknown-linux-musl   irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
 aarch64-unknown-linux-musl  irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
 x86_64-apple-darwin         irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
 aarch64-apple-darwin        irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
 x86_64-unknown-freebsd      irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
 aarch64-unknown-freebsd     irsync irsync-engine irsync-proto irsync-platform irsync-telemetry
-x86_64-pc-windows-msvc      filegen fileset irsync-glob irsync-platform irsync-telemetry
+x86_64-pc-windows-msvc      filegen fileset irsync irsync-engine irsync-glob irsync-platform irsync-telemetry
 aarch64-pc-windows-msvc     filegen fileset irsync-glob irsync-platform irsync-telemetry

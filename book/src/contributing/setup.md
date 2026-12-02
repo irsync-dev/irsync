@@ -322,8 +322,8 @@ build scripts a stand-in that writes empty files, since a check never
 links. It finds code that does not compile there, such as a mistake behind
 `#[cfg(windows)]`, in a few minutes instead of a CI round. It runs
 nothing, so CI still runs the tests. The list of platforms, and the crates
-each one checks, is [`typecheck-targets`](../../../tools/typecheck-targets); on Windows that is
-`filegen`, `fileset` and `irsync-glob`; the `windows` job checks irsync
-there with clippy.
+each one checks, is [`typecheck-targets`](../../../tools/typecheck-targets); on Windows it
+leaves out `irsync-proto`, and on arm64 Windows also `irsync` and
+`irsync-engine`; the `windows` job checks them there with clippy.
 [`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. A run of every job leaves
 `typecheck` out.
