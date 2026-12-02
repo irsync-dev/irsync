@@ -558,8 +558,9 @@ def job_check():
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
     # Packs every crate and builds it from its packed files, so a file that
-    # reaches outside its crate fails here and not at publish time.
-    run(["cargo", "package", "--locked", "--allow-dirty", "--workspace"])
+    # reaches outside its crate fails here and not at publish time. On
+    # Windows, without the harnesses that need Unix, like the runs above.
+    run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()

@@ -347,6 +347,15 @@ class CiScriptTests(unittest.TestCase):
         self.assertIn("--workspace", packs[0])
         self.assertNotIn("--no-verify", packs[0])
 
+    def test_check_on_windows_packs_without_the_unix_harnesses(self):
+        # irsync-stress and irsync-netstress need Unix; building them from
+        # their packed files fails on Windows, as their tests would.
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        packs = [c for c in calls if c.startswith("cargo package")]
+        self.assertEqual(len(packs), 1, calls)
+        self.assertIn("--exclude irsync-stress --exclude irsync-netstress", packs[0])
+
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")
         self.assertNotEqual(r.returncode, 0)
