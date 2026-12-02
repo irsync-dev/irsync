@@ -2394,6 +2394,7 @@ dependencies = [
  "iroh",
  "irsync",
  "irsync-client",
+ "irsync-daemon",
  "irsync-engine",
  "irsync-platform",
  "irsync-proto",
@@ -2409,14 +2410,12 @@ dependencies = [
  "pbwalk",
  "prost",
  "prost-reflect",
- "prost-types",
  "rusqlite",
  "rustls",
  "serde",
  "sha2 0.11.1",
  "ssh-key",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "toml",
@@ -2438,6 +2437,24 @@ dependencies = [
  "prost",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "irsync-daemon"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "irsync-engine",
+ "irsync-proto",
+ "prost",
+ "prost-types",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
 ]
 
 [[package]]
