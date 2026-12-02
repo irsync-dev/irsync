@@ -351,11 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn sink_filter_covers_the_engine_crate() {
+    fn sink_filter_covers_the_split_crates() {
         use tracing_subscriber::layer::SubscriberExt;
         let sub = tracing_subscriber::registry().with(sink_targets(true));
         tracing::subscriber::with_default(sub, || {
             assert!(tracing::enabled!(target: "irsync_engine::session", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_client::connect", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_daemon::daemon", Level::DEBUG));
+            assert!(tracing::enabled!(target: "irsync_telemetry_sinks::init", Level::DEBUG));
             assert!(!tracing::enabled!(target: "other_crate", Level::DEBUG));
         });
     }

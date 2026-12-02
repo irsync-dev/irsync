@@ -1745,12 +1745,29 @@ mod tests {
             "irsync_engine::session" => {
                 tracing::enabled!(target: "irsync_engine::session", tracing::Level::TRACE)
             }
+            "irsync_client::connect" => {
+                tracing::enabled!(target: "irsync_client::connect", tracing::Level::TRACE)
+            }
+            "irsync_daemon::daemon" => {
+                tracing::enabled!(target: "irsync_daemon::daemon", tracing::Level::TRACE)
+            }
+            "irsync_telemetry_sinks::init" => {
+                tracing::enabled!(target: "irsync_telemetry_sinks::init", tracing::Level::TRACE)
+            }
             _ => tracing::enabled!(target: "irsync::session", tracing::Level::TRACE),
         })
     }
 
+    /// The log targets of the crates split out of `irsync`.
+    const SPLIT_TARGETS: [&str; 4] = [
+        "irsync_engine::session",
+        "irsync_client::connect",
+        "irsync_daemon::daemon",
+        "irsync_telemetry_sinks::init",
+    ];
+
     #[test]
-    fn irsync_filters_cover_the_engine_crate() {
+    fn irsync_filters_cover_the_split_crates() {
         for spec in [
             "warn,irsync=info",
             "info,irsync=debug",
@@ -1758,13 +1775,13 @@ mod tests {
             "debug,irsync=trace",
         ] {
             let level_ok = spec.contains("irsync=trace");
-            assert_eq!(
-                filter_enables(spec, "irsync_engine::session"),
-                level_ok,
-                "{spec}"
-            );
+            for target in SPLIT_TARGETS {
+                assert_eq!(filter_enables(spec, target), level_ok, "{spec} {target}");
+            }
         }
-        assert!(filter_enables("irsync=trace", "irsync_engine::session"));
+        for target in SPLIT_TARGETS {
+            assert!(filter_enables("irsync=trace", target), "{target}");
+        }
     }
 
     fn filter_enables_wire(spec: &str) -> bool {
