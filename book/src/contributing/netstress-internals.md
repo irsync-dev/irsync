@@ -101,10 +101,10 @@ none of this code and never reads the variable.
   to the first IPv4 bind address irsync was given, or `127.0.0.1` on a
   free port.
 - **The daemon's address** (`listen_addrs` in
-  [`daemon.rs`](../../../crates/irsync/src/daemon.rs)): the daemon prints the fault transport's
+  [`daemon.rs`](../../../crates/irsync-daemon/src/daemon.rs)): the daemon prints the fault transport's
   socket address in its startup lines, so the rig (or a person) knows
   where to point the client.
-- **The client's dial** (`dial_addrs` in [`connect.rs`](../../../crates/irsync/src/client/connect.rs)):
+- **The client's dial** (`dial_addrs` in [`connect.rs`](../../../crates/irsync-client/src/connect.rs)):
   the client turns each address it would dial into a fault-transport
   address. IPv6 addresses are refused.
 
@@ -478,7 +478,7 @@ Things the model does not do, on purpose or for now:
 | [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) | The link model: queue, speed, video, loss, delay. |
 | [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) | Handovers and the dead zone. |
 | [`transport.rs`](../../../crates/irsync-engine/src/net/netsim/transport.rs) | The iroh custom transport: sending, delivering, receiving, counts. |
-| [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs), [`daemon.rs`](../../../crates/irsync/src/daemon.rs), [`connect.rs`](../../../crates/irsync/src/client/connect.rs), [`build_info.rs`](../../../crates/irsync-engine/src/build_info.rs) | The hooks into irsync. |
+| [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs), [`daemon.rs`](../../../crates/irsync-daemon/src/daemon.rs), [`connect.rs`](../../../crates/irsync-client/src/connect.rs), [`build_info.rs`](../../../crates/irsync-engine/src/build_info.rs) | The hooks into irsync. |
 | [`run.rs`](../../../crates/irsync-netstress/src/run.rs) | The rig's run: tools check, daemon, ping, iterations, partial files. |
 | [`netlog.rs`](../../../crates/irsync-netstress/src/netlog.rs) | Reading a client log for the network story. |
 | [`report.rs`](../../../crates/irsync-netstress/src/report.rs) | Header, iteration lines, footer, exit codes. |
