@@ -1509,7 +1509,7 @@ fn a_flag_between_paths_does_not_turn_a_later_path_into_a_command() {
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/minisign")
+        .join("../irsync-engine/tests/fixtures/minisign")
         .join(name)
 }
 

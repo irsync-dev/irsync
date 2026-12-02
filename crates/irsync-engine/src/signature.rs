@@ -151,7 +151,7 @@ mod tests {
     // The fixtures are shared with irsync's tests/cli.rs.
     fn fx(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../irsync/tests/fixtures/minisign")
+            .join("tests/fixtures/minisign")
             .join(name)
     }
 

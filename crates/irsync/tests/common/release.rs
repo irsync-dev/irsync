@@ -4,7 +4,7 @@
 //! system `tar` with xz support.
 //!
 //! The signatures are made here, with the test keys in
-//! `tests/fixtures/minisign`. The download trusts the keys in the file
+//! `crates/irsync-engine/tests/fixtures/minisign`. The download trusts the keys in the file
 //! `IRSYNC_TEST_RELEASE_KEYS` names: set it to [`keys_file`].
 #![allow(dead_code)]
 
@@ -35,7 +35,7 @@ pub fn tag() -> String {
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/minisign")
+        .join("../irsync-engine/tests/fixtures/minisign")
         .join(name)
 }
 
