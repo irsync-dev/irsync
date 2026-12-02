@@ -437,7 +437,7 @@ fn encode_name(name: &str) -> String {
     name.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The name [`encode_name`] wrote.
+/// The name `encode_name` wrote.
 pub fn decode_name(hex: &str) -> Result<String> {
     if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.is_ascii() {
         bail!("not a hex-encoded name: {hex:?}");

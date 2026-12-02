@@ -170,7 +170,7 @@ pub struct SetupFlags {
 /// Sets up `dest` (an ssh destination) for `client`: probe, install this
 /// build, run `ssh-setup`, then save the host with `ssh = dest`.
 /// `name`: a saved host being checked, the only entry updated; `None` on
-/// a first run, which saves what [`choose_names`] says. `flags` says
+/// a first run, which saves what `choose_names` says. `flags` says
 /// what else to do.
 pub fn onboard(
     paths: &Paths,

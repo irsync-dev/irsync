@@ -286,7 +286,7 @@ pub fn client_list(msg: &pb::Config) -> Vec<String> {
 // The commands, from the config file's lock to the lines they say.
 
 /// `client add NAME ID`: the line to print, and notes on grants that now
-/// apply to another id (see [`moved_grant_notes`]).
+/// apply to another id (see `moved_grant_notes`).
 pub fn add(paths: &Paths, name: &str, id: &str) -> anyhow::Result<(String, Vec<String>)> {
     let id = parse_endpoint_id(id).with_context(|| format!("ID {id:?}"))?;
     let ((before, old), msg) = super::edit_as_is(&paths.config, |msg| {

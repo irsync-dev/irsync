@@ -517,7 +517,7 @@ impl Live {
     }
 
     /// `(sent, synced)` bytes per second over the samples, `None` until
-    /// they span [`SPEED_MIN_SPAN`].
+    /// they span `SPEED_MIN_SPAN`.
     pub fn current_rates(&self) -> Option<(f64, f64)> {
         let (first, last) = (self.samples.front()?, self.samples.back()?);
         let span = last.0.saturating_duration_since(first.0);
