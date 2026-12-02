@@ -5,11 +5,11 @@
 #
 # Windows: filegen, fileset, irsync-glob and irsync-platform. irsync and
 # irsync-proto build there too; tools/ci.sh check on Windows runs clippy on them.
-x86_64-unknown-linux-musl   irsync irsync-proto irsync-platform
-aarch64-unknown-linux-musl  irsync irsync-proto irsync-platform
-x86_64-apple-darwin         irsync irsync-proto irsync-platform
-aarch64-apple-darwin        irsync irsync-proto irsync-platform
-x86_64-unknown-freebsd      irsync irsync-proto irsync-platform
-aarch64-unknown-freebsd     irsync irsync-proto irsync-platform
-x86_64-pc-windows-msvc      filegen fileset irsync-glob irsync-platform
-aarch64-pc-windows-msvc     filegen fileset irsync-glob irsync-platform
+x86_64-unknown-linux-musl   irsync irsync-proto irsync-platform irsync-telemetry
+aarch64-unknown-linux-musl  irsync irsync-proto irsync-platform irsync-telemetry
+x86_64-apple-darwin         irsync irsync-proto irsync-platform irsync-telemetry
+aarch64-apple-darwin        irsync irsync-proto irsync-platform irsync-telemetry
+x86_64-unknown-freebsd      irsync irsync-proto irsync-platform irsync-telemetry
+aarch64-unknown-freebsd     irsync irsync-proto irsync-platform irsync-telemetry
+x86_64-pc-windows-msvc      filegen fileset irsync-glob irsync-platform irsync-telemetry
+aarch64-pc-windows-msvc     filegen fileset irsync-glob irsync-platform irsync-telemetry

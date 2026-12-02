@@ -1,6 +1,6 @@
 //! Process-wide resource usage: CPU time, peak resident memory and open file descriptors.
 
-use crate::platform::FdCount;
+use irsync_platform::FdCount;
 use std::time::Duration;
 
 /// One reading of this process's resource usage.
@@ -39,7 +39,7 @@ fn open_fds() -> Option<u64> {
     );
     let n = sys.process(pid)?.open_files()? as u64;
     // A rough count (FreeBSD) is left as it is: a few too high.
-    match crate::platform::FD_COUNT {
+    match irsync_platform::FD_COUNT {
         FdCount::OneForTheReader => Some(n.saturating_sub(1)),
         FdCount::Exact | FdCount::Rough => Some(n),
     }
@@ -51,7 +51,7 @@ pub fn sample() -> ProcessSample {
         open_fds: open_fds(),
         ..ProcessSample::default()
     };
-    if let Some(u) = crate::platform::process_usage() {
+    if let Some(u) = irsync_platform::process_usage() {
         s.cpu_user = u.cpu_user;
         s.cpu_sys = u.cpu_sys;
         s.max_rss_bytes = u.max_rss;
@@ -71,7 +71,7 @@ mod tests {
     /// number in turn.
     #[cfg(unix)]
     fn direct_fd_count() -> u64 {
-        crate::platform::testutil::open_descriptor_count()
+        irsync_platform::testutil::open_descriptor_count()
     }
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
         let agrees = |got: Option<u64>, direct: u64| match got {
             // Not exact on FreeBSD (see `open_fds`): three too high in a
             // test run, more with a terminal or in a jail.
-            Some(n) if crate::platform::FD_COUNT == FdCount::Rough => {
+            Some(n) if irsync_platform::FD_COUNT == FdCount::Rough => {
                 (direct..=direct + 5).contains(&n)
             }
             got => got == Some(direct),

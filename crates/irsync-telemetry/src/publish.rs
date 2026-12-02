@@ -1,8 +1,8 @@
 //! Publishes the global meters and the process's usage as `metrics` values, once a second.
 
-use super::meter::{global, Activity, Counter};
-use super::{process, Role};
+use crate::meter::{global, Activity, Counter};
 use crate::side::Side;
+use crate::{process, Role};
 use metrics::{describe_counter, describe_gauge, describe_histogram, Label, Unit};
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -190,7 +190,7 @@ pub fn describe() {
 pub fn once(side: Side, pool: fn() -> PoolUse) {
     for role in [Role::Sender, Role::Receiver] {
         let u = global(side, role).usage();
-        let labels = super::labels(side, role, None);
+        let labels = crate::labels(side, role, None);
         let with = |k: &'static str, v: &'static str| {
             let mut l = labels.clone();
             l.push(Label::from_static_parts(k, v));

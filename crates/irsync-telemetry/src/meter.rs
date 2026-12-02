@@ -306,7 +306,7 @@ impl Meter {
     }
 
     /// Whether this meter records anything.
-    pub(crate) fn is_enabled(&self) -> bool {
+    pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
@@ -328,11 +328,7 @@ impl Meter {
     }
 
     /// [`Meter::labels`] plus `key=value`.
-    pub(crate) fn labels_with(
-        &self,
-        key: &'static str,
-        value: &'static str,
-    ) -> Vec<metrics::Label> {
+    pub fn labels_with(&self, key: &'static str, value: &'static str) -> Vec<metrics::Label> {
         let mut v = self.labels();
         v.push(metrics::Label::from_static_parts(key, value));
         v

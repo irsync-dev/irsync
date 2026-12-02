@@ -1,6 +1,6 @@
 //! Which end of a connection a process is: the client dials, the daemon
 //! answers. Whether it sends or receives file data is its
-//! [`Role`](crate::telemetry::Role), a separate thing.
+//! [`Role`](crate::Role), a separate thing.
 
 /// Which end of the connection this process is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2113,6 +2113,7 @@ dependencies = [
  "irsync-glob",
  "irsync-platform",
  "irsync-proto",
+ "irsync-telemetry",
  "jwalk",
  "metrics",
  "metrics-exporter-prometheus",
@@ -2130,7 +2131,6 @@ dependencies = [
  "sha2",
  "socket2",
  "ssh-key",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2185,6 +2185,18 @@ dependencies = [
  "prost-build",
  "prost-types",
  "protox",
+]
+
+[[package]]
+name = "irsync-telemetry"
+version = "0.1.0-beta.7"
+dependencies = [
+ "irsync-platform",
+ "metrics",
+ "sysinfo",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

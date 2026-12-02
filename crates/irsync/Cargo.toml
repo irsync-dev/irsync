@@ -31,6 +31,7 @@ otel = [
 [dependencies]
 irsync-glob = { path = "../irsync-glob" }
 irsync-platform = { workspace = true }
+irsync-telemetry = { workspace = true }
 irsync-proto = { path = "../irsync-proto" }
 pbcap = { path = "../pbcap" }
 iroh = { workspace = true }
@@ -45,7 +46,6 @@ thiserror = { workspace = true }
 minisign-verify = { workspace = true }
 tracing = { workspace = true }
 metrics = { workspace = true }
-sysinfo = { workspace = true }
 metrics-util = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 opentelemetry = { workspace = true, optional = true }
