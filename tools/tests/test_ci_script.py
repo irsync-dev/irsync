@@ -333,7 +333,7 @@ class CiScriptTests(unittest.TestCase):
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
-            "cargo package -p irsync-platform -p irsync-telemetry -p irsync-tui -p irsync-glob -p pbcap",
+            "cargo package --locked --allow-dirty -p irsync-platform -p irsync-telemetry -p irsync-tui -p irsync-glob -p pbcap",
         ])
 
     def test_check_packs_the_new_crates(self):

@@ -561,8 +561,8 @@ def job_check():
     # files, so a file that reaches outside its crate fails here and not at
     # publish time. The list grows with each step of the crate split, until
     # it is --workspace.
-    run(["cargo", "package", "-p", "irsync-platform", "-p", "irsync-telemetry", "-p", "irsync-tui",
-         "-p", "irsync-glob", "-p", "pbcap"])
+    run(["cargo", "package", "--locked", "--allow-dirty", "-p", "irsync-platform", "-p", "irsync-telemetry",
+         "-p", "irsync-tui", "-p", "irsync-glob", "-p", "pbcap"])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()
