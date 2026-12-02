@@ -102,11 +102,11 @@ fn remove_part(root: &Path, rel: &RelPath, cutoff: i64, dry_run: bool) -> io::Re
 /// to it, sorted. An export's GC leaves those subtrees to their own index
 /// (the home exported automatically holds every export below it).
 pub fn nested_roots<'a>(root: &Path, others: impl IntoIterator<Item = &'a Path>) -> Vec<RelPath> {
-    let outer = crate::resolve::parts_of(root);
+    let outer = crate::path_parts::parts_of(root);
     let mut out: Vec<RelPath> = others
         .into_iter()
         .filter_map(|p| {
-            let inner = crate::resolve::parts_of(p);
+            let inner = crate::path_parts::parts_of(p);
             if inner.len() <= outer.len() || inner[..outer.len()] != outer[..] {
                 return None;
             }

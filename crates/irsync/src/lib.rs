@@ -26,6 +26,7 @@ pub mod manage;
 pub mod net;
 pub mod options;
 pub mod part_file;
+pub mod path_parts;
 pub mod plan;
 pub use irsync_platform as platform;
 pub mod program;

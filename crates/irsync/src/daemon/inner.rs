@@ -199,8 +199,8 @@ fn other_roots(start: &Path, others: &[(String, PathBuf)]) -> io::Result<Vec<Oth
 /// `\\.\…` start (a volume by its GUID, `GLOBALROOT`) is a local name, not
 /// a share.
 fn on_a_share(path: &Path) -> bool {
+    use crate::path_parts::{split_path, Start};
     use crate::platform::{os_to_bytes, Platform};
-    use crate::resolve::{split_path, Start};
     match split_path(&os_to_bytes(path.as_os_str()), Platform::CURRENT).0 {
         Start::Prefix(p) => {
             p.starts_with(br"\\") && !p.starts_with(br"\\?\") && !p.starts_with(br"\\.\")
@@ -215,8 +215,8 @@ fn on_a_share(path: &Path) -> bool {
 /// `\\server\share`); a share's server and name compared ignoring ASCII
 /// case, as Windows names them.
 fn same_start(a: &Path, b: &Path) -> bool {
+    use crate::path_parts::{split_path, Start};
     use crate::platform::{os_to_bytes, Platform};
-    use crate::resolve::{split_path, Start};
     let start = |p: &Path| split_path(&os_to_bytes(p.as_os_str()), Platform::CURRENT).0;
     match (start(a), start(b)) {
         (Start::Prefix(x), Start::Prefix(y)) => x.eq_ignore_ascii_case(&y),
