@@ -113,7 +113,7 @@ until a release has it.
 - `otel` (on by default) builds the OpenTelemetry export. The clippy run
   with `--no-default-features` keeps the build without it compiling.
 - `test-hooks` (tests only; irsync's dev-dependency on itself turns it on)
-  adds the test fields of `SideHooks` ([`hooks.rs`](../../../crates/irsync/src/session/hooks.rs)):
+  adds the test fields of `SideHooks` ([`hooks.rs`](../../../crates/irsync-engine/src/session/hooks.rs)):
   injected faults, slowed steps, a cap on files in flight, and the
   receiver's event log, which [`tests/delta.rs`](../../../crates/irsync/tests/delta.rs) checks the
   order of steps against (see [Receiving a changed
@@ -185,7 +185,7 @@ never followed, and rename, delete and link act on handles. A handle keeps
 pointing at its directory whatever happens to the name, so the safety
 reasoning is the same on both. Errors come back as meanings that callers
 match on (`Cause`: link refused, not there, in use and so on), not as
-error numbers. Walking a relative path below a root is in [`fs/safe.rs`](../../../crates/irsync/src/fs/safe.rs),
+error numbers. Walking a relative path below a root is in [`fs/safe.rs`](../../../crates/irsync-engine/src/fs/safe.rs),
 written once for both on top of `Dir`.
 
 Its tests:
@@ -441,13 +441,13 @@ place and `-c`; [`warm.rs`](../../../crates/irsync/tests/warm.rs) covers same-si
 `--append` and `--append-verify` decisions.
 
 To find the code for a step: the early hash is the `Delta` arm of
-[`planner.rs`](../../../crates/irsync/src/session/receiver/planner.rs); opening, comparing, partitioning and choosing bases are
-in [`file_io.rs`](../../../crates/irsync/src/session/receiver/file_io.rs) (`open_writer`, `unchanged_file`, `local_sources`,
+[`planner.rs`](../../../crates/irsync-engine/src/session/receiver/planner.rs); opening, comparing, partitioning and choosing bases are
+in [`file_io.rs`](../../../crates/irsync-engine/src/session/receiver/file_io.rs) (`open_writer`, `unchanged_file`, `local_sources`,
 `basis_specs`, `offer_bases`, `rebuild`, `copy_local_chunks`, `finish_unit`,
 `settle_identical`, `finalize`, the in-place `Gate`); dispatch and re-requests
-are in [`receiver/mod.rs`](../../../crates/irsync/src/session/receiver/mod.rs) (`on_opened`, `on_drained`, `MAX_REREQUESTS`);
-the sender's use of a basis is [`sender/mod.rs`](../../../crates/irsync/src/session/sender/mod.rs) (`on_basis`) and
-[`data_stream.rs`](../../../crates/irsync/src/data_stream.rs) (`payload`); the codec is [`src/delta.rs`](../../../crates/irsync/src/delta.rs); the writer, cloning and
-adoption are [`part_file.rs`](../../../crates/irsync/src/part_file.rs) (`FileWriter`, `reflink`); the folded whole-file hash
-is [`tree_hash.rs`](../../../crates/irsync/src/tree_hash.rs); chunk lists in parts are [`parts.rs`](../../../crates/irsync/src/session/parts.rs); the test hooks
-are the fields of `SideHooks` in [`hooks.rs`](../../../crates/irsync/src/session/hooks.rs).
+are in [`receiver/mod.rs`](../../../crates/irsync-engine/src/session/receiver/mod.rs) (`on_opened`, `on_drained`, `MAX_REREQUESTS`);
+the sender's use of a basis is [`sender/mod.rs`](../../../crates/irsync-engine/src/session/sender/mod.rs) (`on_basis`) and
+[`data_stream.rs`](../../../crates/irsync-engine/src/data_stream.rs) (`payload`); the codec is [`src/delta.rs`](../../../crates/irsync-engine/src/delta.rs); the writer, cloning and
+adoption are [`part_file.rs`](../../../crates/irsync-engine/src/part_file.rs) (`FileWriter`, `reflink`); the folded whole-file hash
+is [`tree_hash.rs`](../../../crates/irsync-engine/src/tree_hash.rs); chunk lists in parts are [`parts.rs`](../../../crates/irsync-engine/src/session/parts.rs); the test hooks
+are the fields of `SideHooks` in [`hooks.rs`](../../../crates/irsync-engine/src/session/hooks.rs).

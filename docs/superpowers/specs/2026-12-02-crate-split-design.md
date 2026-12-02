@@ -185,7 +185,7 @@ that use only one lower crate (the `manage_*`, `index`, `delta`,
 `sub_chunk` families and similar) can move down later, when the crate's
 API settles; that is a follow-up issue, not part of this one.
 
-The benchmark `benches/index.rs` goes to `irsync-engine`.
+The benchmark `benches/index.rs` stays in `crates/irsync` with the tests, because its whole-pull case includes `tests/common`, which spans every layer.
 
 ## Publishing
 

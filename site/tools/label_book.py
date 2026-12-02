@@ -17,7 +17,7 @@ is, before mdbook builds it:
   linked to that branch, commit or tag on GitHub;
 - links to files of the repository: a page links to a source file with a
   relative path from book/src up to the repository, such as
-  [`delta.rs`](../../../crates/irsync/src/delta.rs). Each becomes a link to
+  [`delta.rs`](../../../crates/irsync-engine/src/delta.rs). Each becomes a link to
   that file on GitHub at the book's own version: the tag for a release, the
   commit for the unreleased book, main when the commit is not known. A path
   that is not in that version stops the build.

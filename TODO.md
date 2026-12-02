@@ -320,7 +320,7 @@ is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
 ## irsync on FreeBSD
 
 - [ ] Socket files cannot be created on FreeBSD. `create_special`
-      (`crates/irsync/src/fs/meta.rs`) makes them with `mknod`, which
+      (`crates/irsync-engine/src/fs/meta.rs`) makes them with `mknod`, which
       FreeBSD only allows for device nodes (`EINVAL`). A sync of a tree
       that holds a socket file reports an error for that entry. FIFOs had
       the same problem and now use `mkfifo`; a socket needs `bind`. No

@@ -107,7 +107,7 @@ Two numbers bound how much a session has going at once.
 
 - **Files in flight**: at most 4,096 per session, counted from the
   `PlanItem` to the acknowledgement (`MAX_INFLIGHT` in
-  [`planner.rs`](../../../crates/irsync/src/session/receiver/planner.rs)). A file in flight may hold three
+  [`planner.rs`](../../../crates/irsync-engine/src/session/receiver/planner.rs)). A file in flight may hold three
   descriptors: its `.part`, its old version, and its directory, held from
   the moment it is opened until it is in place. With `--partial-dir` it is
   four, since the `.part` lies in a directory of its own. So the window
@@ -119,7 +119,7 @@ Two numbers bound how much a session has going at once.
   sender's data hold only their directory.
 - **Data streams**: the sender keeps at most `--parallel` QUIC streams open at
   once, across all files of the session, 128 by default (`DEFAULT_PARALLEL` in
-  [`data_stream.rs`](../../../crates/irsync/src/data_stream.rs)). A daemon that sends always uses 128. A run of
+  [`data_stream.rs`](../../../crates/irsync-engine/src/data_stream.rs)). A daemon that sends always uses 128. A run of
   contiguous chunks longer than 64 MiB is split, so one large file spreads
   over several streams.
 
