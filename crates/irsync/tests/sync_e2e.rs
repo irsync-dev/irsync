@@ -3,6 +3,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use irsync::cli::FromArgs;
 use std::fs;
 use std::path::Path;
