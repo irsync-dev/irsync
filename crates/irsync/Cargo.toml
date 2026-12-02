@@ -30,7 +30,7 @@ otel = [
 
 [dependencies]
 irsync-glob = { path = "../irsync-glob" }
-irsync-platform = { path = "../irsync-platform" }
+irsync-platform = { workspace = true }
 irsync-proto = { path = "../irsync-proto" }
 pbcap = { path = "../pbcap" }
 iroh = { workspace = true }
@@ -102,10 +102,6 @@ minisign = { workspace = true }
 ct-codecs = { workspace = true }
 # Checks its totals against a real capture (tests/capture.rs).
 pbwalk = { path = "../pbwalk" }
-
-# For tests/common, which names the Windows API to set a file time.
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 vergen-gitcl = { workspace = true }

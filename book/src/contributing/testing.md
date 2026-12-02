@@ -162,8 +162,7 @@ Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsy
 `std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
 `winapi_util`; the shared test helpers in `tests/common` are the
 exception. It also fails when another crate lists `nix`, `libc`,
-`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are left out, and so is one dev-dependency of
-`irsync`, for a test helper.) It also fails when a file in
+`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are standalone tools outside irsync's crates, and are left out.) It also fails when a file in
 `crates/irsync/src/` names `target_os`: a choice
 by system gets a name in the platform crate instead, such as
 `tar_writes_xattrs` or `FD_COUNT`. Tests may still be switched on or off

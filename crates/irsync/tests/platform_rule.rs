@@ -44,9 +44,10 @@ fn names(line: &str, word: &str) -> bool {
     })
 }
 
-/// Crates that are test and tooling programs of their own, with calls into the
-/// system that are not irsync's: they stay out of both rules. Each is a
-/// binary or harness that no product code depends on.
+/// Standalone tools outside irsync's crates: test-data generators, a
+/// comparison tool and two stress harnesses. Each has system calls of its own
+/// on purpose (the WTF-8 copies in fileset and filegen are kept apart for
+/// the same reason), and no irsync crate depends on them. They stay out of both rules.
 const OWN_SYSTEM_CALLS: [&str; 4] = ["filegen", "fileset", "irsync-netstress", "irsync-stress"];
 
 /// The crates directory and the directories of the crates in it, sorted.
@@ -121,13 +122,6 @@ fn only_the_platform_crate_names_a_platform_api() {
 /// The crates whose use of the system is the platform crate's job.
 const PLATFORM_DEPENDENCIES: [&str; 4] = ["nix", "libc", "windows-sys", "winapi-util"];
 
-/// Exemptions from the manifest rule: (crate, dependency, why).
-const MANIFEST_EXEMPT: [(&str, &str, &str); 1] = [(
-    "irsync",
-    "windows-sys",
-    "dev-dependency only: tests/common names one Windows constant to set a file time",
-)];
-
 /// The names in the dependency tables of `manifest`, at the top and under
 /// `[target.*]`.
 fn dependency_names(manifest: &toml::Table) -> Vec<String> {
@@ -155,14 +149,10 @@ fn only_the_platform_crate_depends_on_a_platform_api() {
     let (crates, dirs) = crate_dirs();
     let mut offending = Vec::new();
     for dir in dirs.iter().filter(|d| is_checked(d)) {
-        let name = dir.file_name().unwrap().to_str().unwrap();
         let path = dir.join("Cargo.toml");
         let manifest: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
         for dep in dependency_names(&manifest) {
-            let exempt = MANIFEST_EXEMPT
-                .iter()
-                .any(|(c, d, _)| *c == name && *d == dep);
-            if PLATFORM_DEPENDENCIES.contains(&dep.as_str()) && !exempt {
+            if PLATFORM_DEPENDENCIES.contains(&dep.as_str()) {
                 offending.push(format!(
                     "{}: {dep}",
                     path.strip_prefix(&crates).unwrap().display()

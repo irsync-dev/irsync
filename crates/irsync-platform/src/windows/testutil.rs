@@ -251,3 +251,14 @@ impl Drop for Swap {
         }
     }
 }
+
+/// Sets the modification time of `p`, a file or a directory, a final link
+/// followed. On Unix through `p` opened for reading (`futimens`); Windows
+/// sets a time only through a handle opened to write attributes.
+pub fn set_modified(p: &Path, t: std::time::SystemTime) -> io::Result<()> {
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)?
+        .set_modified(t)
+}
