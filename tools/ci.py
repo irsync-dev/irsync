@@ -526,7 +526,7 @@ def job_check():
     scope = WINDOWS_SCOPE if os_name == "Windows" else ["--workspace"]
     # Re-runs the build script, which bakes in the git commit; a test
     # compares the two. A fresh checkout does not need it, a used one does.
-    touch("crates/irsync/build.rs")
+    touch("crates/irsync-engine/build.rs")
 
     run(["cargo", "fmt", "--all", "--check"])
     if os_name != "Windows":

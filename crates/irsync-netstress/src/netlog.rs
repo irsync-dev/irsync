@@ -107,14 +107,14 @@ mod tests {
             "session{{direction=ClientSends side=\"client\" role=\"sender\" peer=ab source_index=0 session_id=\"{ID}\" resumed=false"
         );
         [
-            "2026-11-06T10:00:00Z  WARN irsync::net::netsim: netsim active profile=4g-vehicle side=Client seed=7 stream=1".to_owned(),
-            format!("2026-11-06T10:00:01Z  INFO {prefix}}}: irsync::session::engine: session started session={ID} resumed=false direction=ClientSends peer_version=0.1.0"),
-            "2026-11-06T10:00:05Z  WARN irsync::net::netsim::transport: netsim: dead zone open secs=31".to_owned(),
-            "2026-11-06T10:00:06Z  WARN irsync::session::reconnect: connection lost; reconnecting attempt=1".to_owned(),
-            "2026-11-06T10:00:09Z  WARN irsync::session::reconnect: connection lost; reconnecting attempt=2".to_owned(),
-            "2026-11-06T10:00:36Z  WARN irsync::net::netsim::transport: netsim: dead zone closed".to_owned(),
+            "2026-11-06T10:00:00Z  WARN irsync_engine::net::netsim: netsim active profile=4g-vehicle side=Client seed=7 stream=1".to_owned(),
+            format!("2026-11-06T10:00:01Z  INFO {prefix}}}: irsync_engine::session::engine: session started session={ID} resumed=false direction=ClientSends peer_version=0.1.0"),
+            "2026-11-06T10:00:05Z  WARN irsync_engine::net::netsim::transport: netsim: dead zone open secs=31".to_owned(),
+            "2026-11-06T10:00:06Z  WARN irsync_engine::session::reconnect: connection lost; reconnecting attempt=1".to_owned(),
+            "2026-11-06T10:00:09Z  WARN irsync_engine::session::reconnect: connection lost; reconnecting attempt=2".to_owned(),
+            "2026-11-06T10:00:36Z  WARN irsync_engine::net::netsim::transport: netsim: dead zone closed".to_owned(),
             // After the reconnect the span prefix holds both values; the event's own value must win.
-            format!("2026-11-06T10:00:37Z  INFO {prefix} reconnects=1 session_id=\"{ID}\" resumed=true}}: irsync::session::engine: session started session={ID} resumed=true direction=ClientSends peer_version=0.1.0"),
+            format!("2026-11-06T10:00:37Z  INFO {prefix} reconnects=1 session_id=\"{ID}\" resumed=true}}: irsync_engine::session::engine: session started session={ID} resumed=true direction=ClientSends peer_version=0.1.0"),
         ]
         .join("\n")
     }
@@ -123,7 +123,7 @@ mod tests {
     fn colour(log: &str) -> String {
         log.replace(" WARN ", " \x1b[33m WARN\x1b[0m ")
             .replace(" INFO ", " \x1b[32m INFO\x1b[0m ")
-            .replace("irsync::", "\x1b[2mirsync::")
+            .replace("irsync_engine::", "\x1b[2mirsync_engine::")
             .replace(": netsim", "\x1b[0m: netsim")
     }
 
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn a_reconnect_outside_a_dead_zone_is_stray() {
         let log = format!(
-            "{}\n2026-11-06T10:00:40Z  WARN irsync::session::reconnect: connection lost; reconnecting attempt=1",
+            "{}\n2026-11-06T10:00:40Z  WARN irsync_engine::session::reconnect: connection lost; reconnecting attempt=1",
             fixture()
         );
         let e = read(&log);

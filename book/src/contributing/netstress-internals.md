@@ -83,16 +83,16 @@ none of this code and never reads the variable.
 - **The feature** ([`irsync/Cargo.toml`](../../../crates/irsync/Cargo.toml)) turns on iroh's
   `unstable-custom-transports` and a few small dependencies the transport
   needs (`iroh-base`, `n0-watcher`, `noq-udp`, `rand`, `rand_chacha`).
-- **The version** ([`build_info.rs`](../../../crates/irsync/src/build_info.rs)): a fault build's
+- **The version** ([`build_info.rs`](../../../crates/irsync-engine/src/build_info.rs)): a fault build's
   `irsync --version` ends with ` [netsim]`. The rig and the sweep script
   check this before doing anything.
 - **Reading the variable** (`netsim::active()` in
-  [`netsim/mod.rs`](../../../crates/irsync/src/net/netsim/mod.rs)): read once per process and
+  [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs)): read once per process and
   remembered. Unset means off. A value that does not parse is an error
   every time it is asked for, so irsync stops instead of silently running
   without faults.
 - **Building the endpoint** (`build_endpoint` in
-  [`endpoint.rs`](../../../crates/irsync/src/net/endpoint.rs)): when the variable is set, irsync
+  [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs)): when the variable is set, irsync
   logs `netsim active` at `warn`, removes iroh's ordinary IP transport and
   its relay transport, and adds the fault transport. With the ordinary
   paths removed, iroh has no way to reach the peer except through the
@@ -128,7 +128,7 @@ client's transport drops what it sends and what it receives while a
 handover or the dead zone is on. That cuts the whole link without the two
 processes having to agree on timing.
 
-**Sending** (`Shared::send` in [`transport.rs`](../../../crates/irsync/src/net/netsim/transport.rs)):
+**Sending** (`Shared::send` in [`transport.rs`](../../../crates/irsync-engine/src/net/netsim/transport.rs)):
 
 ```text
 iroh hands over a transmit (one packet, or several packed together)
@@ -147,7 +147,7 @@ iroh hands over a transmit (one packet, or several packed together)
 The send call always tells iroh "done" at once. The fault layer never
 makes iroh wait; a packet that does not fit is dropped, as on a real link.
 
-**Delivering** (`deliver` in [`transport.rs`](../../../crates/irsync/src/net/netsim/transport.rs)): a background task keeps the
+**Delivering** (`deliver` in [`transport.rs`](../../../crates/irsync-engine/src/net/netsim/transport.rs)): a background task keeps the
 waiting packets sorted by delivery time. When a packet's time comes, it
 sends it on the real UDP socket to the peer. Loopback adds almost nothing,
 so the packet arrives when the model said it would, to within the tokio
@@ -156,7 +156,7 @@ the same millisecond and arrive together, so the receiver sends fewer ACKs
 than it would on a real link where they come one at a time. Measurements
 of ACK traffic undercount for this reason.
 
-**Receiving** (`poll_recv` in [`transport.rs`](../../../crates/irsync/src/net/netsim/transport.rs)):
+**Receiving** (`poll_recv` in [`transport.rs`](../../../crates/irsync-engine/src/net/netsim/transport.rs)):
 
 ```text
 read a packet from the real socket
@@ -172,13 +172,13 @@ have been cut short, so it is dropped and counted instead.
 
 ## The link model
 
-`Link` in [`link.rs`](../../../crates/irsync/src/net/netsim/link.rs) decides each packet's
+`Link` in [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) decides each packet's
 fate. It has no clock of its own: it is told the current time with each
 packet. That keeps it simple to test: the same seed and the same packets
 at the same times always get the same fates.
 
 The parameters per profile and direction are in
-[`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs) (`LinkParams`). For each packet
+[`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs) (`LinkParams`). For each packet
 the model does the following, in this order.
 
 ### 1. The queue
@@ -274,7 +274,7 @@ on the wire after the bottleneck.
 
 ## Handovers and dead zones
 
-`Outages` in [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) decides when the
+`Outages` in [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) decides when the
 link is down. It exists only on the client. It is asked for every packet
 the client sends or receives, and answers "up", "handover" or "dead zone".
 
@@ -332,7 +332,7 @@ generator's seed is made from four things:
 - the stream number,
 - the purpose (link or outages).
 
-`fault_seed` in [`netsim/mod.rs`](../../../crates/irsync/src/net/netsim/mod.rs) mixes these one
+`fault_seed` in [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs) mixes these one
 after another with splitmix64, a standard way to scramble a number so that
 inputs that differ in any part give unrelated outputs.
 
@@ -473,12 +473,12 @@ Things the model does not do, on purpose or for now:
 
 | Code | What it does |
 | --- | --- |
-| [`netsim/mod.rs`](../../../crates/irsync/src/net/netsim/mod.rs) | The variable, profile names, seeds (`fault_seed`), the address format, `netsim active`. |
-| [`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs) | The numbers of every profile. |
-| [`link.rs`](../../../crates/irsync/src/net/netsim/link.rs) | The link model: queue, speed, video, loss, delay. |
-| [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) | Handovers and the dead zone. |
-| [`transport.rs`](../../../crates/irsync/src/net/netsim/transport.rs) | The iroh custom transport: sending, delivering, receiving, counts. |
-| [`endpoint.rs`](../../../crates/irsync/src/net/endpoint.rs), [`daemon.rs`](../../../crates/irsync/src/daemon.rs), [`connect.rs`](../../../crates/irsync/src/client/connect.rs), [`build_info.rs`](../../../crates/irsync/src/build_info.rs) | The hooks into irsync. |
+| [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs) | The variable, profile names, seeds (`fault_seed`), the address format, `netsim active`. |
+| [`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs) | The numbers of every profile. |
+| [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) | The link model: queue, speed, video, loss, delay. |
+| [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) | Handovers and the dead zone. |
+| [`transport.rs`](../../../crates/irsync-engine/src/net/netsim/transport.rs) | The iroh custom transport: sending, delivering, receiving, counts. |
+| [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs), [`daemon.rs`](../../../crates/irsync/src/daemon.rs), [`connect.rs`](../../../crates/irsync/src/client/connect.rs), [`build_info.rs`](../../../crates/irsync-engine/src/build_info.rs) | The hooks into irsync. |
 | [`run.rs`](../../../crates/irsync-netstress/src/run.rs) | The rig's run: tools check, daemon, ping, iterations, partial files. |
 | [`netlog.rs`](../../../crates/irsync-netstress/src/netlog.rs) | Reading a client log for the network story. |
 | [`report.rs`](../../../crates/irsync-netstress/src/report.rs) | Header, iteration lines, footer, exit codes. |

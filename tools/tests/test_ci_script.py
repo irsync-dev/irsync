@@ -230,7 +230,7 @@ class CiScriptTests(unittest.TestCase):
         scope = "--workspace --exclude irsync-stress --exclude irsync-netstress"
         self.assertEqual(calls[1:7], [
             # irsync's build script bakes in the commit, as elsewhere.
-            "touch crates/irsync/build.rs",
+            "touch crates/irsync-engine/build.rs",
             "cargo fmt --all --check",
             # tools/sync-fuzz-lock.sh --check: its one cargo call; the fake
             # exits 0 with no output, which the script takes as a good lock.
@@ -323,7 +323,7 @@ class CiScriptTests(unittest.TestCase):
             "pandoc --version",
             "mandoc -T ascii /dev/null",
             # job_check
-            "touch crates/irsync/build.rs",
+            "touch crates/irsync-engine/build.rs",
             "cargo fmt --all --check",
             f"rustfmt --edition 2021 --check {targets}",
             # tools/sync-fuzz-lock.sh --check

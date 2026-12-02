@@ -275,7 +275,7 @@ changes the ACKs this side asks of the other; see `--acks` under
 
 The profiles live in two places:
 
-- [`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs): the link in each direction
+- [`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs): the link in each direction
   (`link()`) and the handovers and dead zone (`outages()`). The fields are
   documented in the file and explained in
   [How netstress works](netstress-internals.md).
@@ -283,7 +283,7 @@ The profiles live in two places:
   sizes), the client `--idle-timeout`, and whether the profile has dead zones.
 
 To change numbers, edit those tables and rebuild the fault build. The unit
-tests in [`link.rs`](../../../crates/irsync/src/net/netsim/link.rs) and [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) check some
+tests in [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) and [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) check some
 profile behaviour (for example that 4G loses about 1% in bursts, and that
 `dsl-video`'s video leaves room for irsync); a big change may need their
 bounds updated. Record why in
@@ -291,13 +291,13 @@ bounds updated. Record why in
 
 To add a profile:
 
-1. Add a variant to `ProfileName` in [`netsim/mod.rs`](../../../crates/irsync/src/net/netsim/mod.rs),
+1. Add a variant to `ProfileName` in [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs),
    and its name to `FromStr` and `Display` there.
 2. Add its link and outage parameters in
-   [`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs).
+   [`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs).
 3. Add the same name to `Profile` in [`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs),
    with its defaults.
-4. Add a unit test in [`link.rs`](../../../crates/irsync/src/net/netsim/link.rs) or [`outage.rs`](../../../crates/irsync/src/net/netsim/outage.rs) that checks the behaviour
+4. Add a unit test in [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) or [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) that checks the behaviour
    the profile is meant to have.
 5. Document it under [Profiles](#profiles) on this page.
 
@@ -320,7 +320,8 @@ Rules that keep a profile useful:
 
 ```sh
 cargo test -p irsync-netstress -- --include-ignored  # the rig: unit and end-to-end tests
-cargo test -p irsync --features netsim        # irsync, including the fault layer's own tests
+cargo test -p irsync --features netsim        # irsync
+cargo test -p irsync-engine --features netsim # the fault layer's own tests
 ```
 
 Without `--include-ignored`, the rig's slow end-to-end tests are skipped.
@@ -331,7 +332,7 @@ takes a few minutes.
 
 The fault layer's own tests:
 
-- `crates/irsync/src/net/netsim/*.rs`: the link model, outages, seeds and
+- `crates/irsync-engine/src/net/netsim/*.rs`: the link model, outages, seeds and
   addresses.
 - [`netsim.rs`](../../../crates/irsync/tests/netsim.rs): client and daemon in one process, on
   tokio's paused clock and an in-memory network, sync a 4 MiB file
@@ -503,7 +504,7 @@ was added to measure how `--parallel` bounds files per round trip (see
 
 The numbers are a first proposal based on what these networks are known to
 do, not measurements. The exact values are in two places:
-[`netsim/profile.rs`](../../../crates/irsync/src/net/netsim/profile.rs) (the link and the outages) and
+[`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs) (the link and the outages) and
 [`src/profile.rs`](../../../crates/irsync-netstress/src/profile.rs) (run sizes and client timeout). See
 [Changing or adding a profile](#changing-or-adding-a-profile).
 

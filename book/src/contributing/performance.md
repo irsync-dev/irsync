@@ -281,7 +281,7 @@ The drops that remain at 16 MB are
 - **WAL commits empty other connections' page caches.** Each commit makes
   every other connection reread the pages it touched. Fewer, larger commits
   (the index writer batches what arrives within 10 ms, `LINGER` in
-  [`index.rs`](../../../crates/irsync/src/index.rs)) and
+  [`index.rs`](../../../crates/irsync-engine/src/index.rs)) and
   memory-mapped reads (`PRAGMA mmap_size`) keep that cheap. A larger
   `cache_size` does not help, because the misses are invalidations, not
   capacity.

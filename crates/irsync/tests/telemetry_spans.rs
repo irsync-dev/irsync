@@ -4,6 +4,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;

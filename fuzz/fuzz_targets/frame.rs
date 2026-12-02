@@ -8,8 +8,8 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use irsync::delta::{Basis, Op};
-use irsync::net::frame::{read_body, MAX_FRAME};
+use irsync_engine::delta::{Basis, Op};
+use irsync_engine::net::frame::{read_body, MAX_FRAME};
 use irsync_proto::v1::{
     control, AdminReply, AdminRequest, Control, DataChunk, DataStreamHeader, Hello, HelloReply,
     ListingFrame, ListingStreamHeader,

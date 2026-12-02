@@ -9,6 +9,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};

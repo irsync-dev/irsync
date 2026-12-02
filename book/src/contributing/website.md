@@ -182,7 +182,7 @@ with a relative path from the page up to the top of the repository, as
 GitHub reads it:
 
 ```markdown
-The codec is [`delta.rs`](../../../crates/irsync/src/delta.rs).
+The codec is [`delta.rs`](../../../crates/irsync-engine/src/delta.rs).
 ```
 
 From `book/src/contributing/`, that is three `../`; from a page directly in

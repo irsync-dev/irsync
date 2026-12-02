@@ -2,7 +2,7 @@
 //! it is joined to the destination.
 #![no_main]
 
-use irsync::fs::paths::RelPath;
+use irsync_engine::fs::paths::RelPath;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
