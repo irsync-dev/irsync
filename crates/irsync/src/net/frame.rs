@@ -12,6 +12,7 @@ use irsync_proto::DATA_PIECE;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::tap::{StreamTap, WireMsg};
+use crate::telemetry::publish::PoolUse;
 
 /// Largest frame body accepted by [`read_msg`] (16 MiB).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
@@ -35,17 +36,6 @@ const POOL_MAX: usize = 32;
 /// kernel, which then faults in, and zeroes, all its pages for the next
 /// (about 650,000 page faults on a push of 2.5 GB).
 static PIECES: Pool = Pool::new();
-
-/// How a buffer pool has been used since the process started.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PoolUse {
-    /// Bodies read into a buffer the pool kept.
-    pub reused: u64,
-    /// Bodies read into a new buffer, the pool having none idle.
-    pub new: u64,
-    /// Buffers freed on their way back, the pool being full.
-    pub full: u64,
-}
 
 /// How [`PIECES`], the pool of data-frame buffers, has been used.
 pub fn piece_pool_use() -> PoolUse {

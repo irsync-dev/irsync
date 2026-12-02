@@ -39,7 +39,7 @@ There are four layers. They go from fast and narrow to slow and broad.
 | The receiver, the planner, delta or chunk handling | An engine test in [`crates/irsync/tests/`](../../../crates/irsync/tests). Existing ones to extend: [`tests/delta.rs`](../../../crates/irsync/tests/delta.rs), [`plan.rs`](../../../crates/irsync/tests/plan.rs), [`recv.rs`](../../../crates/irsync/tests/recv.rs), [`inplace.rs`](../../../crates/irsync/tests/inplace.rs), [`content_equal.rs`](../../../crates/irsync/tests/content_equal.rs). See [Receiving a changed file](#receiving-a-changed-file). |
 | Deletes, filters or options | An engine test: [`delete.rs`](../../../crates/irsync/tests/delete.rs), [`filter.rs`](../../../crates/irsync/tests/filter.rs), [`filters_e2e.rs`](../../../crates/irsync/tests/filters_e2e.rs), [`push_options.rs`](../../../crates/irsync/tests/push_options.rs). |
 | Code that walks or writes the tree: scan, index, metadata, links, renames | An engine test, then a stress run in both directions: `irsync-stress --direction push` and `--direction pull`. |
-| A call into the operating system, or a `Dir` operation | A test in [`dir_tests.rs`](../../../crates/irsync/src/platform/dir_tests.rs), which runs on every platform, and in [`dir_tests/windows.rs`](../../../crates/irsync/src/platform/dir_tests/windows.rs) for what only Windows has. See [The platform module](#the-platform-module). |
+| A call into the operating system, or a `Dir` operation | A test in [`dir_tests.rs`](../../../crates/irsync-platform/src/dir_tests.rs), which runs on every platform, and in [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs) for what only Windows has. See [The platform module](#the-platform-module). |
 | What a session does between Unix and Windows | An engine test in [`mixed.rs`](../../../crates/irsync/tests/mixed.rs), or in [`windows.rs`](../../../crates/irsync/tests/windows.rs) when it needs a real Windows disk. |
 | Sessions, reconnect, resume or the transport | An engine test ([`resume.rs`](../../../crates/irsync/tests/resume.rs)), then a netstress run, for example `--profile 4g-vehicle`. |
 | Anything risky, or something a default stress run barely touches (hard links, sparse files, odd timestamps, huge listings) | A row of the [campaign matrix](bug-hunting.md#the-campaign-matrix), run with [`matrix.sh`](../../../crates/irsync-stress/tools/matrix.sh). |
@@ -65,6 +65,9 @@ CI and [Before pushing](setup.md#before-pushing) use, runs them too:
 ```sh
 tools/ci.sh check
 ```
+
+`tools/ci.sh check` also runs `cargo package`, which reads the crates.io
+index, so it needs the network.
 
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.
@@ -155,19 +158,20 @@ checks something macOS-specific belongs in none of these files.
 
 ## The platform module
 
-Every platform-specific call irsync makes is in
-[`crates/irsync/src/platform/`](../../../crates/irsync/src/platform): [`mod.rs`](../../../crates/irsync/src/platform/mod.rs) holds the interface and
-the types both systems share, [`unix/`](../../../crates/irsync/src/platform/unix) the Unix code and [`windows/`](../../../crates/irsync/src/platform/windows) the
-Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsync/tests/platform_rule.rs) fails when any other
-file of the crate, in `src/` or `tests/`, names `nix`, `libc`,
+Every platform-specific call irsync makes is in the
+[`irsync-platform`](../../../crates/irsync-platform/src) crate: [`lib.rs`](../../../crates/irsync-platform/src/lib.rs) holds the interface and
+the types both systems share, [`unix/`](../../../crates/irsync-platform/src/unix) the Unix code and [`windows/`](../../../crates/irsync-platform/src/windows) the
+Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsync/tests/platform_rule.rs) fails when a file of another crate, in `src/` or `tests/`, names `nix`, `libc`,
 `std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
 `winapi_util`; the shared test helpers in `tests/common` are the
-exception. It also fails when a file in `src/` names `target_os`: a choice
-by system gets a name in the platform module instead, such as
+exception. It also fails when another crate lists `nix`, `libc`,
+`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are standalone tools outside irsync's crates, and are left out.) It also fails when a file in the
+`src/` of any such crate names `target_os`: a choice
+by system gets a name in the platform crate instead, such as
 `tar_writes_xattrs` or `FD_COUNT`. Tests may still be switched on or off
-by system with `#[cfg(target_os = ...)]`. The crate denies `unsafe` code outside this module, except one SQLite call
+by system with `#[cfg(target_os = ...)]`. `irsync` denies `unsafe` code, except one SQLite call
 for tests in `index.rs`. `Platform`
-in `mod.rs` answers what the rest of the code asks about the system it runs
+in `lib.rs` answers what the rest of the code asks about the system it runs
 on, such as whether names fold case (`folds_case`).
 
 At its centre is `Dir`, a directory held open. Everything irsync does below a
@@ -186,9 +190,9 @@ written once for both on top of `Dir`.
 
 Its tests:
 
-- [`dir_tests.rs`](../../../crates/irsync/src/platform/dir_tests.rs) tests each operation of `Dir` on every platform: that none
+- [`dir_tests.rs`](../../../crates/irsync-platform/src/dir_tests.rs) tests each operation of `Dir` on every platform: that none
   follows a link and that each error has its meaning.
-  [`dir_tests/windows.rs`](../../../crates/irsync/src/platform/dir_tests/windows.rs) adds what only Windows has: junctions, names the
+  [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs) adds what only Windows has: junctions, names the
   Win32 layer refuses, files held open by others, long paths.
 - **The attack tests** swap a directory on the way for a link to a
   directory outside the root and back, many times a second, while an
@@ -216,7 +220,7 @@ Three crates in the workspace exist to test irsync: `filegen`,
 above and on their own pages: [filegen](filegen.md), [Stress
 testing](stress.md) and [Network stress with netstress](netstress.md). None
 of them links irsync; they drive it through its command line.
-`irsync-netstress` reuses the `stress` crate's library. filegen also makes
+`irsync-netstress` reuses the `irsync-stress` crate's library. filegen also makes
 reproducible trees for benchmarks ([Performance](performance.md#method)).
 
 The end-to-end tests of `stress` and `netstress` run the real binaries.
@@ -362,14 +366,15 @@ check, such as call the operating system. Two workspace lints (in the root
 Clippy's `undocumented_unsafe_blocks` refuses an `unsafe` block without a
 `// SAFETY:` comment above it. The comment says why that call is sound: which rule
 holds, and what in the code keeps it. The crates with no unsafe code,
-`irsync-glob`, `irsync-proto` and `netstress`, forbid it. `tools/ci.sh
+`irsync-glob`, `irsync-proto` and `irsync-netstress`, forbid it, and
+`irsync-telemetry` denies it. `tools/ci.sh
 check` runs clippy. The Windows code of `fileset` and `filegen` has three
 such blocks, all calls into Win32 that no wrapper crate makes: one in
 `fileset` (`GetFileInformationByHandleEx`, for the change time and a reparse
 point's tag) and two in `filegen` (the same call for the tag, and
 `DeviceIoControl` for sparse files and zeroing a range). They are in
 [`fileset/src/platform/windows.rs`](../../../crates/fileset/src/platform/windows.rs) and [`filegen/src/platform/windows.rs`](../../../crates/filegen/src/platform/windows.rs). `irsync`'s Windows code keeps all of
-its unsafe blocks in [`native.rs`](../../../crates/irsync/src/platform/windows/native.rs), one small function per
+its unsafe blocks in [`native.rs`](../../../crates/irsync-platform/src/windows/native.rs), one small function per
 native call. Miri cannot check them, so their tests cover them, on real NTFS
 in the `windows` CI job (see [The platform module](#the-platform-module)).
 

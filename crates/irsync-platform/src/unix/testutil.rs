@@ -258,3 +258,10 @@ pub fn open_descriptor_count() -> u64 {
         .filter(|&fd| unsafe { fcntl(fd, F_GETFD) } != -1)
         .count() as u64
 }
+
+/// Sets the modification time of `p`, a file or a directory, a final link
+/// followed. On Unix through `p` opened for reading (`futimens`); Windows
+/// sets a time only through a handle opened to write attributes.
+pub fn set_modified(p: &Path, t: std::time::SystemTime) -> io::Result<()> {
+    std::fs::File::open(p)?.set_modified(t)
+}

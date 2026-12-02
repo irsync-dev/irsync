@@ -2398,8 +2398,9 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "irsync",
  "irsync-glob",
+ "irsync-platform",
  "irsync-proto",
- "jiff",
+ "irsync-telemetry",
  "jwalk",
  "metrics",
  "metrics-exporter-prometheus",
@@ -2407,7 +2408,6 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "n0-watcher",
- "nix 0.32.0",
  "noq-proto",
  "noq-udp",
  "opentelemetry",
@@ -2427,7 +2427,6 @@ dependencies = [
  "sha2 0.11.1",
  "socket2",
  "ssh-key",
- "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2440,7 +2439,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "vergen-gitcl",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2472,6 +2470,20 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "irsync-platform"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "jiff",
+ "nix 0.32.0",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2508,6 +2520,20 @@ dependencies = [
  "tempfile",
  "toml",
  "xattr",
+]
+
+[[package]]
+name = "irsync-telemetry"
+version = "0.1.0-beta.7"
+dependencies = [
+ "irsync-platform",
+ "metrics",
+ "metrics-util",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

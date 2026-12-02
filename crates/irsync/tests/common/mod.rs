@@ -1037,23 +1037,9 @@ pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 /// Sets the modification time of `p`, a file or a directory, a final link
-/// followed. On Unix through `p` opened for reading (`futimens`); Windows
-/// sets a time only through a handle opened to write attributes.
+/// followed.
 pub fn set_modified(p: &std::path::Path, t: std::time::SystemTime) -> std::io::Result<()> {
-    #[cfg(unix)]
-    let file = std::fs::File::open(p)?;
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
-        };
-        std::fs::OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(p)?
-    };
-    file.set_modified(t)
+    irsync::platform::testutil::set_modified(p, t)
 }
 
 /// Builds the `src` and `dst` trees, then runs one session in direction `flow`.

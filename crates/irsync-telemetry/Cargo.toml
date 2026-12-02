@@ -1,0 +1,24 @@
+[package]
+name = "irsync-telemetry"
+description = "Records where irsync's time and bytes go: per-session meters, span timings and process usage"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+irsync-platform = { workspace = true }
+metrics = { workspace = true }
+tokio = { workspace = true }
+sysinfo = { workspace = true }
+tracing = { workspace = true }
+# For the timing layer.
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+metrics-util = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -100,7 +100,8 @@ SWITCH = "/" if NATIVE_WINDOWS else "//"
 #   fileset --lib -- ...    fileset's comparison, escaping and wildcards
 #   fileset --lib wtf8::    its name conversion for Windows, which is plain
 #                           code and is tested on every platform
-#   irsync --lib wtf8::     irsync's own copy of that conversion
+#   irsync-platform --lib wtf8::
+#                           irsync's own copy of that conversion
 # A test here that is too slow under Miri is marked
 # #[cfg_attr(miri, ignore = "reason")]: those that chunk megabytes, and
 # the delta tests on hundreds of KiB. With them, this takes about three
@@ -115,7 +116,7 @@ MIRI_PACKAGES = [
     "irsync --test sub_chunk",
     "fileset --lib -- compare:: escape:: glob::",
     "fileset --lib wtf8::",
-    "irsync --lib wtf8::",
+    "irsync-platform --lib wtf8::",
 ]
 
 # Set in main: the system, as uname names it (Windows for Git Bash), and the
@@ -556,6 +557,12 @@ def job_check():
          "--run-ignored", "all", *target_args])
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
+    # Packs each crate that can be packed and builds it from its packed
+    # files, so a file that reaches outside its crate fails here and not at
+    # publish time. The list grows with each step of the crate split, until
+    # it is --workspace.
+    run(["cargo", "package", "--locked", "--allow-dirty", "-p", "irsync-platform", "-p", "irsync-telemetry",
+         "-p", "irsync-tui", "-p", "irsync-glob", "-p", "pbcap"])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()

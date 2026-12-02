@@ -325,3 +325,43 @@ pub fn create_special(path: &Path, e: &FileEntry) -> io::Result<()> {
 pub(crate) fn create_special_at(dir: &Dir, name: &[u8], e: &FileEntry) -> io::Result<()> {
     dir.make_device(name, special_kind(e.kind()), e.mode & 0o7777, e.rdev)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::{Freshness, Kind};
+
+    fn stat(kind: Kind, mode: u32) -> Stat {
+        Stat {
+            kind,
+            mode,
+            uid: 1001,
+            gid: 1002,
+            size: 12345,
+            nlink: 3,
+            ino: 777,
+            dev: 55,
+            rdev: 0,
+            mtime: (1_700_000_000, 123),
+            ctime: (1_700_000_500, 456),
+            sparse: false,
+        }
+    }
+
+    #[test]
+    fn freshness_of_a_stat_matches_its_entry() {
+        // A regular file with setuid, setgid and sticky bits, a directory,
+        // and a symlink: the kind's bits must be in `mode` both ways.
+        for st in [
+            stat(Kind::File, 0o7755),
+            stat(Kind::Dir, 0o755),
+            stat(Kind::Symlink, 0o777),
+        ] {
+            let (entry, ctime) = stat_entry_with_ctime(&st, &RelPath::root());
+            assert_eq!(
+                Freshness::of_stat(&st),
+                crate::hasher::freshness_of_entry(&entry, ctime)
+            );
+        }
+    }
+}

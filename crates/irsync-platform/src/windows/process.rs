@@ -3,7 +3,7 @@
 
 use std::io;
 
-use crate::platform::Usage;
+use crate::Usage;
 
 // ---------------------------------------------------------------------------
 // Limits. Windows has no open-file limit to raise: a process can hold far

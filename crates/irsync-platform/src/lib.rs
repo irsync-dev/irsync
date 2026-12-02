@@ -10,6 +10,9 @@
 //! `write_all_at`) take their offset and never rely on the file's
 //! position. On Unix they leave it as it was; on Windows they move it.
 
+pub mod paths;
+pub mod wtf8;
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -354,6 +357,50 @@ pub struct Stat {
     pub ctime: (i64, u32),
     /// A regular file with fewer blocks than its size needs.
     pub sparse: bool,
+}
+
+/// The start of a clone folder's name, followed by the uid; the walk
+/// prunes a directory with exactly that form of name ([`is_clone_dir`]),
+/// on every system, as a tree may come from a Unix machine.
+pub const CLONE_DIR_PREFIX: &str = ".irsync-clones-";
+
+/// Whether a directory's name is that of a clone folder, never listed:
+/// [`CLONE_DIR_PREFIX`] and a uid (one or more ASCII digits). Any other
+/// name with that start is a user's and is synced.
+pub fn is_clone_dir(name: &[u8]) -> bool {
+    name.strip_prefix(CLONE_DIR_PREFIX.as_bytes())
+        .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
+}
+
+/// A file's stat as the change checks compare it: the fields a cached
+/// digest must match to be reused (size, times, inode), plus the mode and
+/// ids the file is placed with. A change to any of these after the stat
+/// is a change to the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Freshness {
+    pub size: u64,
+    pub mtime: (i64, u32),
+    pub ctime: (i64, u32),
+    pub inode: u64,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl Freshness {
+    /// The freshness of a stat: `mode` is the whole `st_mode`, the kind's
+    /// bits and the permission bits.
+    pub fn of_stat(st: &Stat) -> Freshness {
+        Freshness {
+            size: st.size,
+            mtime: st.mtime,
+            ctime: st.ctime,
+            inode: st.ino,
+            mode: mode_of_kind(st.kind) | st.mode,
+            uid: st.uid,
+            gid: st.gid,
+        }
+    }
 }
 
 /// Whether [`Dir::open_file`] creates the file.

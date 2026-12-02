@@ -25,7 +25,7 @@ fn code(name: &str) -> String {
 fn the_three_wtf8_copies_are_the_same_code() {
     let fileset = code("fileset");
     assert!(fileset.contains("pub fn encode"), "{fileset}");
-    for other in ["filegen", "irsync"] {
+    for other in ["filegen", "irsync-platform"] {
         assert!(
             code(other) == fileset,
             "crates/{other}/src/wtf8.rs differs from crates/fileset/src/wtf8.rs: \

@@ -101,7 +101,12 @@ fn reflinks(dir: &Path) -> bool {
     fs::write(&probe, b"probe").unwrap();
     let ok = {
         let clones = Clones::new("probe").within(dir.to_path_buf());
-        let cloned = clones.clone_file(&probe).ok().flatten();
+        let cloned = clones
+            .clone_file(&probe, || {
+                irsync::fs::safe::open_regular_nofollow_stat(&probe)
+            })
+            .ok()
+            .flatten();
         cloned.is_some()
     };
     let _ = fs::remove_file(&probe);

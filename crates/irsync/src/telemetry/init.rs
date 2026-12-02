@@ -273,7 +273,10 @@ impl Telemetry {
     /// the bind error; `None` when the debug port is off.
     pub async fn start(&mut self) -> io::Result<Option<SocketAddr>> {
         if self.recording {
-            self.tasks.push(publish::spawn(self.cfg.side));
+            self.tasks.push(publish::spawn(
+                self.cfg.side,
+                crate::net::frame::piece_pool_use,
+            ));
         }
         if let Some(h) = self.prometheus.clone() {
             self.tasks.push(tokio::spawn(async move {
@@ -295,7 +298,7 @@ impl Telemetry {
     /// Publishes the meters now, so the debug port shows the final values.
     pub fn flush(&self) {
         if self.recording {
-            publish::once(self.cfg.side);
+            publish::once(self.cfg.side, crate::net::frame::piece_pool_use);
         }
     }
 
@@ -311,7 +314,7 @@ impl Telemetry {
                 t.abort();
             }
             if self.recording {
-                publish::once(self.cfg.side);
+                publish::once(self.cfg.side, crate::net::frame::piece_pool_use);
             }
             #[cfg(feature = "otel")]
             if let Some(p) = self.otel {

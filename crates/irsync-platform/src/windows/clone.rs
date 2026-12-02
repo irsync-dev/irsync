@@ -8,14 +8,10 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::fs::paths::RelPath;
-use crate::hasher::Freshness;
+use crate::paths::RelPath;
+use crate::{Freshness, Stat};
 
-/// The start of a clone folder's name; the walk prunes a directory named
-/// so ([`crate::scan::is_clone_dir`]) on every system, as a tree may come
-/// from a Unix machine.
-pub const CLONE_DIR_PREFIX: &str = ".irsync-clones-";
-
+pub use crate::{is_clone_dir, CLONE_DIR_PREFIX};
 /// Makes `dst` share `src`'s extents: not on Windows (`Unsupported`).
 pub fn reflink(_src: &File, _dst: &File) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -47,12 +43,21 @@ impl Clones {
     }
 
     /// No clone can be made: `None`.
-    pub fn clone_file(&self, _full: &Path) -> io::Result<Option<Cloned>> {
+    pub fn clone_file(
+        &self,
+        _full: &Path,
+        _open: impl Fn() -> io::Result<(File, Stat)>,
+    ) -> io::Result<Option<Cloned>> {
         Ok(None)
     }
 
     /// No clone can be made: `None`.
-    pub fn clone_file_beneath(&self, _base: &Path, _rel: &RelPath) -> io::Result<Option<Cloned>> {
+    pub fn clone_file_beneath(
+        &self,
+        _base: &Path,
+        _rel: &RelPath,
+        _open: impl Fn() -> io::Result<(File, Stat)>,
+    ) -> io::Result<Option<Cloned>> {
         Ok(None)
     }
 

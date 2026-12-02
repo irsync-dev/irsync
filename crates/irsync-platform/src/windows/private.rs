@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use crate::platform::{Create, Open};
+use crate::{Create, Open};
 
 /// [`std::fs::create_dir_all`]: each directory gets the access its parent
 /// passes on.
@@ -22,7 +22,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// Opens `path` as `how` says (`how.mode` and `how.nonblock` mean nothing
 /// here). A link (any reparse point) as the final name is opened itself
-/// and refused ([`crate::platform::Cause::LinkRefused`]), never followed,
+/// and refused ([`crate::Cause::LinkRefused`]), never followed,
 /// and never truncated: `how.truncate` cuts the file only once it is known
 /// to be a regular file. Links before it are followed: the caller trusts
 /// them.

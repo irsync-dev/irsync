@@ -715,7 +715,7 @@ pub(super) fn spawn_listing(
                 if let Some(l) = &listed {
                     l.lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(path, crate::hasher::Freshness::of(&item));
+                        .insert(path, crate::hasher::freshness_of(&item));
                 }
             }
             let mut out_entry = entry.clone();

@@ -188,7 +188,7 @@ class CiScriptTests(unittest.TestCase):
         self.assertIn(["irsync", "--test", "sub_chunk"], args)
         self.assertIn(["fileset", "--lib", "--", "compare::", "escape::", "glob::"], args)
         self.assertIn(["fileset", "--lib", "wtf8::"], args)
-        self.assertIn(["irsync", "--lib", "wtf8::"], args)
+        self.assertIn(["irsync-platform", "--lib", "wtf8::"], args)
 
     def test_miri_only_when_named(self):
         # Slow: never part of a run of every job.
@@ -247,9 +247,10 @@ class CiScriptTests(unittest.TestCase):
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[7:19]
+        self.assertTrue(calls[7].startswith("cargo package "), calls[7])
+        smoke = calls[8:20]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[19:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(calls[20:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 12, smoke)
         for c in smoke:
             self.assertRegex(c, r"^cargo run --locked -q --all-features -p (filegen|fileset|irsync) -- ")
@@ -332,7 +333,20 @@ class CiScriptTests(unittest.TestCase):
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
+            "cargo package --locked --allow-dirty -p irsync-platform -p irsync-telemetry -p irsync-tui -p irsync-glob -p pbcap",
         ])
+
+    def test_check_packs_the_new_crates(self):
+        # Each crate is packed and built from its packed files, so a file
+        # that reaches outside its crate fails here and not at publish time.
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        r, calls = self.run_check(["check"], "echo Linux", fakes)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        packs = [c for c in calls if c.startswith("cargo package")]
+        self.assertEqual(len(packs), 1, calls)
+        for crate in ("irsync-platform", "irsync-telemetry"):
+            self.assertIn(f"-p {crate}", packs[0])
+        self.assertNotIn("--no-verify", packs[0])
 
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")

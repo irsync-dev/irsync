@@ -1198,10 +1198,10 @@ mod tests {
             (Kind::Socket, libc::S_IFSOCK),
         ];
         for (kind, bits) in cases {
-            assert_eq!(crate::platform::mode_of_kind(kind), bits as u32, "{kind:?}");
+            assert_eq!(crate::mode_of_kind(kind), bits as u32, "{kind:?}");
             assert_eq!(kind_of_mode(bits as u32), kind, "{kind:?}");
         }
-        assert_eq!(crate::platform::mode_of_kind(Kind::Other), 0);
+        assert_eq!(crate::mode_of_kind(Kind::Other), 0);
     }
 
     #[test]

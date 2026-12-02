@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use nix::sys::resource::{getrlimit, getrusage, rlim_t, setrlimit, Resource, UsageWho};
 
-use crate::platform::Usage;
+use crate::Usage;
 
 // ---------------------------------------------------------------------------
 // Limits: the open-file limit (`RLIMIT_NOFILE`). The receiver holds a few

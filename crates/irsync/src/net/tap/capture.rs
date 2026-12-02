@@ -22,6 +22,14 @@ use super::scrub::{fit, scrub};
 use crate::platform::{Create, Open};
 use pbcap::pcapng;
 
+/// The capture protocol's [`Side`] for this process's `side`.
+pub fn capture_side(side: crate::side::Side) -> Side {
+    match side {
+        crate::side::Side::Client => Side::Client,
+        crate::side::Side::Daemon => Side::Daemon,
+    }
+}
+
 /// The largest record we write: Wireshark's 256 KiB packet limit, less room
 /// for the exported-PDU tags and the packet block around it.
 const MAX_RECORD: usize = pbcap::MAX_PACKET - 128;
