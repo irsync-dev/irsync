@@ -7,6 +7,17 @@ use metrics::{describe_counter, describe_gauge, describe_histogram, Label, Unit}
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
+/// How a buffer pool has been used since the process started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolUse {
+    /// Bodies read into a buffer the pool kept.
+    pub reused: u64,
+    /// Bodies read into a new buffer, the pool having none idle.
+    pub new: u64,
+    /// Buffers freed on their way back, the pool being full.
+    pub full: u64,
+}
+
 const INTERVAL: Duration = Duration::from_secs(1);
 
 /// The meter counters published as `metrics` counters: name, unit and help.
@@ -176,7 +187,7 @@ pub fn describe() {
 }
 
 /// Publishes the global meters of `side` and the process usage once.
-pub fn once(side: Side) {
+pub fn once(side: Side, pool: fn() -> PoolUse) {
     for role in [Role::Sender, Role::Receiver] {
         let u = global(side, role).usage();
         let labels = super::labels(side, role, None);
@@ -219,7 +230,7 @@ pub fn once(side: Side) {
         metrics::gauge!("process_open_fds", side_label()).set(n as f64);
     }
     metrics::counter!("process_minor_page_faults_total", side_label()).absolute(p.minor_faults);
-    let pool = crate::net::frame::piece_pool_use();
+    let pool = pool();
     for (source, n) in [("pool", pool.reused), ("new", pool.new)] {
         let mut l = side_label();
         l.push(Label::from_static_parts("source", source));
@@ -229,12 +240,12 @@ pub fn once(side: Side) {
 }
 
 /// Publishes [`once`] every second until aborted.
-pub fn spawn(side: Side) -> JoinHandle<()> {
+pub fn spawn(side: Side, pool: fn() -> PoolUse) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(INTERVAL);
         loop {
             tick.tick().await;
-            once(side);
+            once(side, pool);
         }
     })
 }
@@ -249,7 +260,7 @@ mod tests {
     fn once_publishes_each_role_with_side_and_role_labels() {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || once(Side::Daemon));
+        metrics::with_local_recorder(&recorder, || once(Side::Daemon, PoolUse::default));
         let keys: Vec<_> = snapshotter
             .snapshot()
             .into_vec()
@@ -308,5 +319,44 @@ mod tests {
             "irsync_piece_buffers_freed_total",
             &[("side", "daemon")]
         ));
+    }
+
+    #[test]
+    fn once_publishes_the_pool_it_is_given() {
+        fn pool() -> PoolUse {
+            PoolUse {
+                reused: 7,
+                new: 3,
+                full: 2,
+            }
+        }
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || once(Side::Client, pool));
+        let snapshot = snapshotter.snapshot().into_vec();
+        let value = |name: &str, label: Option<(&str, &str)>| {
+            snapshot.iter().find_map(|(k, _, _, v)| {
+                let key = k.key();
+                let ok = key.name() == name
+                    && key
+                        .labels()
+                        .any(|l| l.key() == "side" && l.value() == "client")
+                    && label
+                        .is_none_or(|(n, x)| key.labels().any(|l| l.key() == n && l.value() == x));
+                match (ok, v) {
+                    (true, metrics_util::debugging::DebugValue::Counter(c)) => Some(*c),
+                    _ => None,
+                }
+            })
+        };
+        assert_eq!(
+            value("irsync_piece_buffers_total", Some(("source", "pool"))),
+            Some(7)
+        );
+        assert_eq!(
+            value("irsync_piece_buffers_total", Some(("source", "new"))),
+            Some(3)
+        );
+        assert_eq!(value("irsync_piece_buffers_freed_total", None), Some(2));
     }
 }
