@@ -9,10 +9,7 @@ pub mod one_line;
 pub mod otel;
 #[cfg(feature = "otel")]
 pub mod otel_bridge;
-pub mod sampler;
-mod trace_context;
 
-pub use irsync_telemetry::*;
+pub use irsync_engine::telemetry::*;
 
 pub use init::{init, OtlpConfig, Telemetry, TelemetryConfig};
-pub use trace_context::{inject, set_parent};

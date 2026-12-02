@@ -76,7 +76,7 @@ impl Right {
     }
 
     /// The message's field of the right, with the entry's key comments.
-    pub(crate) fn field_mut(
+    pub fn field_mut(
         self,
         c: &mut pb::ClientEntry,
     ) -> (&mut Option<i32>, &mut BTreeMap<String, pb::Comment>) {

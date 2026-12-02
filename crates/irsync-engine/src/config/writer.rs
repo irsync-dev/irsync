@@ -291,18 +291,18 @@ fn with_trailing(line: String, trailing: &str) -> String {
 }
 
 /// A key or table name, quoted when TOML needs it.
-pub(crate) fn key(name: &str) -> String {
+pub fn key(name: &str) -> String {
     Key::new(name).display_repr().into_owned()
 }
 
 /// A string value, quoted as TOML writes it.
-pub(crate) fn quoted(s: &str) -> String {
+pub fn quoted(s: &str) -> String {
     Value::from(s).to_string()
 }
 
 /// An id as `EndpointId` prints it; bytes that are no id, in hex, which
 /// the reader then refuses.
-pub(crate) fn id(bytes: &[u8]) -> String {
+pub fn id(bytes: &[u8]) -> String {
     <[u8; 32]>::try_from(bytes)
         .ok()
         .and_then(|b| iroh::EndpointId::from_bytes(&b).ok())
@@ -313,7 +313,7 @@ pub(crate) fn id(bytes: &[u8]) -> String {
 }
 
 /// A duration as the file spells it (`90s`, `30m`).
-pub(crate) fn duration_text(d: &prost_types::Duration) -> String {
+pub fn duration_text(d: &prost_types::Duration) -> String {
     let secs = u64::try_from(d.seconds).unwrap_or(0);
     let nanos = u32::try_from(d.nanos).unwrap_or(0);
     duration::format(Duration::new(secs, nanos))
@@ -321,6 +321,6 @@ pub(crate) fn duration_text(d: &prost_types::Duration) -> String {
 
 /// An enum key's value as the file spells it; `None` for a number no
 /// value has.
-pub(crate) fn spelled<T: Spelled>(n: i32) -> Option<&'static str> {
+pub fn spelled<T: Spelled>(n: i32) -> Option<&'static str> {
     T::from_message(n).ok().map(T::as_str)
 }

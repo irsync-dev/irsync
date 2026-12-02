@@ -46,7 +46,7 @@ pub fn reserved(name: &str) -> String {
 }
 
 /// The message for a name that cannot be an export's, or `None`.
-pub(crate) fn name_problem(name: &str) -> Option<String> {
+pub fn name_problem(name: &str) -> Option<String> {
     if RESERVED.contains(&name) {
         return Some(reserved(name));
     }

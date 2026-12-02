@@ -305,7 +305,7 @@ where
 
 /// [`read_msg`], reporting the message to `tap` as received, a clean end of
 /// stream as finished and an error as a reset.
-pub(crate) async fn read_msg_tapped<M, R>(r: &mut R, tap: &StreamTap) -> io::Result<Option<M>>
+pub async fn read_msg_tapped<M, R>(r: &mut R, tap: &StreamTap) -> io::Result<Option<M>>
 where
     M: WireMsg,
     R: AsyncRead + Unpin,
@@ -315,7 +315,7 @@ where
 
 /// [`read_msg_tapped`] for frames of at most `max` bytes; see
 /// [`read_body_max`]. A frame over the cap is reported as a reset.
-pub(crate) async fn read_msg_max_tapped<M, R>(
+pub async fn read_msg_max_tapped<M, R>(
     r: &mut R,
     max: usize,
     tap: &StreamTap,

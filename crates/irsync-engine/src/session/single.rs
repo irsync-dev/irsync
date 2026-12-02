@@ -233,7 +233,7 @@ pub async fn probe(
 /// the file `rel` names, under the receiver's name `hello.req.name`.
 /// Nothing is looked at through a symlink: the directories above the file
 /// are checked as `prepare_root` checks a session root, first.
-pub(crate) fn place_single(
+pub fn place_single(
     export_root: &Path,
     rel: &RelPath,
     hello: &SyncHello,
@@ -435,7 +435,7 @@ fn source_single(
 /// What `rel` is in the export at `export_root`, for a probe. Like a
 /// pull, it never looks through a symlink: a parent that is one, or is
 /// missing, makes the path missing. The last component is not followed.
-pub(crate) fn probe_kind(export_root: &Path, rel: &RelPath) -> path_info::Kind {
+pub fn probe_kind(export_root: &Path, rel: &RelPath) -> path_info::Kind {
     use path_info::Kind;
     if prepare_root(export_root, &rel.parent(), Missing::Refuse).is_err() {
         return Kind::Missing;

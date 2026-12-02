@@ -268,7 +268,7 @@ pub const WRONG_ID_HINT: &str = "if you added this server's ID by hand, it must 
 
 /// A name that is neither a saved server nor an EndpointId. `config_file`
 /// is where saved servers are looked up.
-pub(crate) fn not_paired(host: &str, config_file: &std::path::Path) -> String {
+pub fn not_paired(host: &str, config_file: &std::path::Path) -> String {
     format!(
         "{host} is not a saved server or an EndpointId (saved servers are in {}). \
          To set it up over ssh: irsync pair {host}. To add it by hand: \
@@ -278,7 +278,7 @@ pub(crate) fn not_paired(host: &str, config_file: &std::path::Path) -> String {
 }
 
 /// A name saved as a client only, with no server of that name.
-pub(crate) fn client_only(host: &str) -> String {
+pub fn client_only(host: &str) -> String {
     format!(
         "{host} is saved as a client only: this machine has never dialled its \
          daemon. To set it up over ssh: irsync pair {host}"
@@ -306,7 +306,7 @@ pub(crate) fn not_answering(name: &str) -> String {
 /// A server that never answered, explained: `paired` (the name of a saved
 /// server with an `ssh` value) is told how to start its daemon again; any
 /// other gets [`WRONG_ID_HINT`] (see [`with_wrong_id_hint`]).
-pub(crate) fn never_reached(err: anyhow::Error, paired: Option<&str>) -> anyhow::Error {
+pub fn never_reached(err: anyhow::Error, paired: Option<&str>) -> anyhow::Error {
     match paired {
         Some(name) => anyhow::anyhow!("{err:#}; {}", not_answering(name)),
         None => with_wrong_id_hint(err),
@@ -363,7 +363,7 @@ pub fn no_direct_path_message(host: &str, waited: Duration) -> String {
 /// iroh's own handshake timeout, about 60 s). The connection is marked with
 /// this side's id for a capture. The error is the line that says why the
 /// dial failed.
-pub(crate) async fn dial_once(
+pub async fn dial_once(
     endpoint: &Endpoint,
     target: &EndpointAddr,
     limit: Option<Duration>,
@@ -564,7 +564,7 @@ async fn guard_path(
 /// of `guard`'s relays. Then it closes the connection, to be redialled,
 /// and lets the session wind down through its own error path (the index
 /// is flushed, its tasks stopped) rather than dropping it mid-flight.
-pub(crate) async fn close_on_public<T>(
+pub async fn close_on_public<T>(
     conn: &Connection,
     guard: &RelayGuard,
     run: impl std::future::Future<Output = anyhow::Result<T>>,

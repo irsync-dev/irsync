@@ -10,7 +10,7 @@
 
 use std::io;
 
-use irsync::delta::{decode, encode, Basis, Op};
+use irsync_engine::delta::{decode, encode, Basis, Op};
 use irsync_proto::chunk::CHUNK_PARAMS;
 use irsync_proto::v1::DataChunk;
 use libfuzzer_sys::fuzz_target;

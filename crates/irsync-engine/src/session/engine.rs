@@ -999,7 +999,7 @@ pub struct Place {
 
 /// `HelloAck` and plays the role opposite to the client's.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn serve_daemon(
+pub async fn serve_daemon(
     conn: Connection,
     send: SendStream,
     recv: RecvStream,
@@ -1783,7 +1783,7 @@ async fn run_role(
 /// [`await_end`]).
 /// How long a client may take to open the control stream and send `Hello`,
 /// and to open the listing stream after `HelloAck`.
-pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 const CLOSE_QUIET: Duration = Duration::from_secs(30);
 

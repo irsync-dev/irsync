@@ -137,7 +137,7 @@ pub fn operand_names_itself(typed: &Path) -> bool {
 /// the user typed it (on Unix the two are the same path): whether a push
 /// sends a name is decided from `typed` ([`operand_names_itself`]), the
 /// name itself is the last one of `local`, the directory that is read.
-pub(crate) fn resolve_roots(
+pub fn resolve_roots(
     direction: Direction,
     typed: &Path,
     local: &Path,

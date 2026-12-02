@@ -1,0 +1,83 @@
+[package]
+name = "irsync-engine"
+description = "The irsync sync engine: sessions, network, planning, files and config"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-hooks = []
+# Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
+netsim = [
+    "iroh/unstable-custom-transports",
+    "dep:iroh-base",
+    "dep:n0-watcher",
+    "dep:noq-udp",
+    "dep:rand",
+    "dep:rand_chacha",
+]
+# The trace context a session sends and joins in the hello.
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:tracing-opentelemetry"]
+
+[dependencies]
+irsync-glob = { path = "../irsync-glob" }
+irsync-platform = { workspace = true }
+irsync-telemetry = { workspace = true }
+irsync-proto = { path = "../irsync-proto" }
+pbcap = { path = "../pbcap" }
+iroh = { workspace = true }
+# Only for CustomAddr, which iroh does not re-export. Used by netsim.
+iroh-base = { workspace = true, optional = true }
+# Only for the custom transport trait's address watcher and receive metadata. Used by netsim.
+n0-watcher = { workspace = true, optional = true }
+noq-udp = { workspace = true, optional = true }
+ssh-key = { workspace = true }
+socket2 = { workspace = true }
+thiserror = { workspace = true }
+minisign-verify = { workspace = true }
+tracing = { workspace = true }
+metrics = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+# For the crypto provider: the key exchange list of the endpoint
+# (net/endpoint.rs).
+rustls = { workspace = true, features = ["aws-lc-rs"] }
+serde = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+tempfile = { workspace = true }
+url = { workspace = true }
+dirs = { workspace = true }
+getrandom = { workspace = true }
+rand = { workspace = true, optional = true }
+rand_chacha = { workspace = true, optional = true }
+rusqlite = { workspace = true }
+blake3 = { workspace = true }
+jwalk = { workspace = true }
+prost = { workspace = true }
+prost-types = { workspace = true }
+prost-reflect = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+anyhow = { workspace = true }
+futures-util = { workspace = true }
+rpassword = { workspace = true }
+noq-proto = { workspace = true }
+iroh-mainline-address-lookup = { workspace = true }
+iroh-mdns-address-lookup = { workspace = true }
+
+[dev-dependencies]
+# `test-util`: tests that pause tokio's clock and let it jump ahead.
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+# The trace context tests (telemetry/trace_context.rs) record spans.
+tracing-subscriber = { workspace = true }
+
+[build-dependencies]
+vergen-gitcl = { workspace = true }
+
+[lints]
+workspace = true

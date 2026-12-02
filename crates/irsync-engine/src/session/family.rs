@@ -16,7 +16,7 @@ use crate::platform::Platform;
 pub struct UnknownFamily;
 
 /// What a daemon answers a `Hello` without a platform.
-pub(crate) const CLIENT_PLATFORM_UNSAID: &str = "the client did not say its platform";
+pub const CLIENT_PLATFORM_UNSAID: &str = "the client did not say its platform";
 
 /// The earliest time a file on NTFS can be given, as `(sec, nsec)` since
 /// the Unix epoch: 1601-01-01 and one step of 100 ns. Step 0 itself is

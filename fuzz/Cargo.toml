@@ -13,8 +13,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-# Without OpenTelemetry: nothing fuzzed here uses it.
-irsync = { path = "../crates/irsync", default-features = false }
+# Without its otel feature: nothing fuzzed here uses OpenTelemetry.
+irsync-engine = { path = "../crates/irsync-engine" }
 irsync-proto = { path = "../crates/irsync-proto" }
 irsync-glob = { path = "../crates/irsync-glob" }
 fileset = { path = "../crates/fileset" }

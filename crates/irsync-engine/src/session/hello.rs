@@ -41,7 +41,7 @@ impl SyncHello {
     }
 
     /// `hello`'s push or pull; `None` for any other request.
-    pub(crate) fn from_hello(hello: Hello) -> Option<SyncHello> {
+    pub fn from_hello(hello: Hello) -> Option<SyncHello> {
         let platform = hello.platform();
         let (direction, req) = match hello.request? {
             hello::Request::Push(r) => (Direction::ClientSends, r),

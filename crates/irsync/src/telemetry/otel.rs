@@ -1,5 +1,4 @@
-//! OTLP export: the tracer and meter providers, and the trace context that
-//! travels from the client to the daemon.
+//! OTLP export: the tracer and meter providers.
 
 use super::init::OtlpConfig;
 use super::otel_bridge::OtelRecorder;
@@ -270,7 +269,7 @@ mod tests {
             .with_sampler(sampler(Side::Daemon).unwrap())
             .build();
         // The client's context, its sampled flag off.
-        let parent = crate::telemetry::trace_context::extract(
+        let parent = crate::telemetry::extract(
             "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
             "",
         );

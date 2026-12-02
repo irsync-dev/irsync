@@ -24,7 +24,7 @@ pub fn inject(span: &tracing::Span) -> (String, String) {
 /// The remote parent context in `traceparent` and `tracestate`; an empty
 /// context when they hold none, or `traceparent` is not well formed.
 #[cfg(feature = "otel")]
-pub(crate) fn extract(traceparent: &str, tracestate: &str) -> opentelemetry::Context {
+pub fn extract(traceparent: &str, tracestate: &str) -> opentelemetry::Context {
     if !well_formed(traceparent) {
         return opentelemetry::Context::new();
     }
@@ -58,6 +58,16 @@ pub fn set_parent(span: &tracing::Span, traceparent: &str, tracestate: &str) {
     }
     let _ = span.set_parent(extract(traceparent, tracestate));
 }
+
+/// Without OTel export no span has a trace context: empty strings.
+#[cfg(not(feature = "otel"))]
+pub fn inject(_span: &tracing::Span) -> (String, String) {
+    (String::new(), String::new())
+}
+
+/// Without OTel export there is no trace to join: does nothing.
+#[cfg(not(feature = "otel"))]
+pub fn set_parent(_span: &tracing::Span, _traceparent: &str, _tracestate: &str) {}
 
 #[cfg(all(test, feature = "otel"))]
 mod tests {
@@ -133,13 +143,3 @@ mod tests {
         assert!(spans[3].span_context.trace_state().header().len() < 1024);
     }
 }
-
-/// Without OTel export no span has a trace context: empty strings.
-#[cfg(not(feature = "otel"))]
-pub fn inject(_span: &tracing::Span) -> (String, String) {
-    (String::new(), String::new())
-}
-
-/// Without OTel export there is no trace to join: does nothing.
-#[cfg(not(feature = "otel"))]
-pub fn set_parent(_span: &tracing::Span, _traceparent: &str, _tracestate: &str) {}
