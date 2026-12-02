@@ -12,7 +12,7 @@
 //! (`flock`) for its life. The first use of a folder removes the subfolders
 //! of sessions that are gone (their lock is free), which is how a crash's
 //! leftovers go; a session removes its own at its end. The walk never lists
-//! these folders ([`CLONE_DIR_PREFIX`]).
+//! these folders ([`crate::CLONE_DIR_PREFIX`]).
 //!
 //! The directories below the session's own (an export's directory, on a
 //! daemon) are looked at through open directories, one name at a time and
@@ -42,7 +42,7 @@ use super::errno_of as errno;
 use crate::paths::RelPath;
 use crate::{cause, Cause, Freshness, Stat};
 
-pub use crate::{is_clone_dir, CLONE_DIR_PREFIX};
+use crate::CLONE_DIR_PREFIX;
 /// The file a session holds locked in its subfolder.
 const LOCK: &str = "lock";
 

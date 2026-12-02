@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use crate::paths::RelPath;
 use crate::{Freshness, Stat};
 
-pub use crate::{is_clone_dir, CLONE_DIR_PREFIX};
 /// Makes `dst` share `src`'s extents: not on Windows (`Unsupported`).
 pub fn reflink(_src: &File, _dst: &File) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
