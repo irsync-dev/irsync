@@ -2,6 +2,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;

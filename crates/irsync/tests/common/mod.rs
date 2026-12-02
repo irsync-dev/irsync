@@ -137,6 +137,7 @@ pub fn subst_of(dir: &std::path::Path) -> Option<Subst> {
     })
 }
 
+use irsync::cli::FromArgs;
 use std::future::Future;
 use std::time::Duration;
 

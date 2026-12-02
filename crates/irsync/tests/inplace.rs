@@ -6,6 +6,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;

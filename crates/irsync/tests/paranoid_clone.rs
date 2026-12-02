@@ -9,6 +9,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]

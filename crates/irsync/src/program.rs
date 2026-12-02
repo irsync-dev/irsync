@@ -2,6 +2,7 @@
 //! binary's `main.rs` only calls [`main`], so one binary that holds
 //! several programs (#361) can call it too.
 
+use crate::cli::FromArgs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Instant;

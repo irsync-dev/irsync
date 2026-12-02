@@ -325,6 +325,7 @@ pub async fn dial(c: &Connected) -> anyhow::Result<iroh::endpoint::Connection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::FromArgs;
 
     /// No place for the client's state: refused before anything is
     /// dialled or created.

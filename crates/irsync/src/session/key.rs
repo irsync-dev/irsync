@@ -170,6 +170,7 @@ impl SessionKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::FromArgs;
     use crate::options::Direction;
     use irsync_proto::v1::SyncRequest;
 

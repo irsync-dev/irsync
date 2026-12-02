@@ -1,6 +1,7 @@
 #[path = "common/bin.rs"]
 mod bin;
 
+use irsync::cli::FromArgs;
 use irsync::cli::{validate, Args, Command};
 use irsync::location::Location;
 use irsync::options::{DeleteMode, Direction, FilterRule, SyncOptions};

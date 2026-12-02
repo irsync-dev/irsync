@@ -1418,24 +1418,34 @@ impl SyncArgs {
     }
 }
 
-impl SyncOptions {
+/// How the command line fills in a [`SyncOptions`]. A trait, because
+/// `SyncOptions` belongs below the CLI and cannot name `Args`.
+pub trait FromArgs {
     /// The options of a sync, or of a listing as the dry-run pull it is.
-    pub fn from_args(args: &Args) -> SyncOptions {
-        match &args.cmd {
-            Some(Command::List(l)) => Self::with(args, &l.as_sync(vec![l.operand.clone()])),
-            _ => Self::with(args, args.sync_args()),
-        }
-    }
+    fn from_args(args: &Args) -> Self;
 
     /// The options of a command that dials a server but syncs nothing
     /// (`remote`): the defaults, with the global flags.
-    pub fn for_command(args: &Args) -> SyncOptions {
-        Self::with(args, &args.sync)
-    }
+    fn for_command(args: &Args) -> Self;
 
     /// The options of `irsync pair`'s connection check: the defaults, with
     /// the global flags and the connection flags `conn` of `pair`.
-    pub fn for_pair(args: &Args, conn: &ConnArgs) -> SyncOptions {
+    fn for_pair(args: &Args, conn: &ConnArgs) -> Self;
+}
+
+impl FromArgs for SyncOptions {
+    fn from_args(args: &Args) -> Self {
+        match &args.cmd {
+            Some(Command::List(l)) => with(args, &l.as_sync(vec![l.operand.clone()])),
+            _ => with(args, args.sync_args()),
+        }
+    }
+
+    fn for_command(args: &Args) -> Self {
+        with(args, &args.sync)
+    }
+
+    fn for_pair(args: &Args, conn: &ConnArgs) -> Self {
         SyncOptions {
             idle_timeout: conn.idle_timeout,
             direct_timeout: conn.direct_timeout,
@@ -1449,77 +1459,78 @@ impl SyncOptions {
             ..Self::for_command(args)
         }
     }
+}
 
-    fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
-        let preserve = Preserve {
-            recursive: (a.archive || a.recursive) && !a.no_recursive,
-            dirs: a.dirs,
-            links: a.archive || a.links,
-            perms: a.archive || a.perms,
-            times: a.archive || a.times,
-            group: a.archive || a.group,
-            owner: a.archive || a.owner,
-            devices: a.archive || a.devices_and_specials || a.devices,
-            specials: a.archive || a.devices_and_specials || a.specials,
-            hard_links: a.hard_links,
-            sparse: a.sparse,
-        };
-        let delete = if a.delete_before {
-            DeleteMode::Before
-        } else if a.delete_during {
-            DeleteMode::During
-        } else if a.delete_after || a.delete || a.delete_excluded {
-            DeleteMode::After
+/// The options of `args` with the sync flags `a`.
+fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
+    let preserve = Preserve {
+        recursive: (a.archive || a.recursive) && !a.no_recursive,
+        dirs: a.dirs,
+        links: a.archive || a.links,
+        perms: a.archive || a.perms,
+        times: a.archive || a.times,
+        group: a.archive || a.group,
+        owner: a.archive || a.owner,
+        devices: a.archive || a.devices_and_specials || a.devices,
+        specials: a.archive || a.devices_and_specials || a.specials,
+        hard_links: a.hard_links,
+        sparse: a.sparse,
+    };
+    let delete = if a.delete_before {
+        DeleteMode::Before
+    } else if a.delete_during {
+        DeleteMode::During
+    } else if a.delete_after || a.delete || a.delete_excluded {
+        DeleteMode::After
+    } else {
+        DeleteMode::Off
+    };
+    SyncOptions {
+        preserve,
+        delete,
+        delete_excluded: a.delete_excluded,
+        max_delete: a.max_delete,
+        dry_run: a.dry_run,
+        checksum: a.checksum,
+        update_only: a.update,
+        filters: a.filters.clone(),
+        bwlimit: a.bwlimit.filter(|&b| b != 0),
+        numeric_ids: a.numeric_ids,
+        partial_dir: a.partial_dir.clone(),
+        ignore_errors: a.ignore_errors,
+        stats: a.stats,
+        progress: a.progress || a.info.as_deref().is_some_and(info_asks_progress),
+        itemize: a.itemize_changes,
+        idle_timeout: a.conn.idle_timeout,
+        direct_timeout: a.conn.direct_timeout,
+        parallel: a.parallel,
+        reconnect: a.reconnect,
+        dial_retries: a.conn.dial_retries,
+        relay: a.conn.relay.clone(),
+        pq_key_exchange: a.conn.pq_key_exchange,
+        no_dht: a.conn.no_dht,
+        no_dns: a.conn.no_dns,
+        no_mdns: a.conn.no_mdns,
+        addresses: a.conn.address.clone(),
+        config: args.files.config.clone(),
+        state_dir: None,
+        identity: args.files.identity.clone(),
+        passphrase_file: args.files.passphrase_file.clone(),
+        no_resume: a.no_resume,
+        no_rename_detection: a.no_rename_detection,
+        inplace: a.inplace,
+        fsync: a.fsync,
+        paranoid: a.paranoid,
+        append: if a.append {
+            Append::Append
+        } else if a.append_verify {
+            Append::Verify
         } else {
-            DeleteMode::Off
-        };
-        SyncOptions {
-            preserve,
-            delete,
-            delete_excluded: a.delete_excluded,
-            max_delete: a.max_delete,
-            dry_run: a.dry_run,
-            checksum: a.checksum,
-            update_only: a.update,
-            filters: a.filters.clone(),
-            bwlimit: a.bwlimit.filter(|&b| b != 0),
-            numeric_ids: a.numeric_ids,
-            partial_dir: a.partial_dir.clone(),
-            ignore_errors: a.ignore_errors,
-            stats: a.stats,
-            progress: a.progress || a.info.as_deref().is_some_and(info_asks_progress),
-            itemize: a.itemize_changes,
-            idle_timeout: a.conn.idle_timeout,
-            direct_timeout: a.conn.direct_timeout,
-            parallel: a.parallel,
-            reconnect: a.reconnect,
-            dial_retries: a.conn.dial_retries,
-            relay: a.conn.relay.clone(),
-            pq_key_exchange: a.conn.pq_key_exchange,
-            no_dht: a.conn.no_dht,
-            no_dns: a.conn.no_dns,
-            no_mdns: a.conn.no_mdns,
-            addresses: a.conn.address.clone(),
-            config: args.files.config.clone(),
-            state_dir: None,
-            identity: args.files.identity.clone(),
-            passphrase_file: args.files.passphrase_file.clone(),
-            no_resume: a.no_resume,
-            no_rename_detection: a.no_rename_detection,
-            inplace: a.inplace,
-            fsync: a.fsync,
-            paranoid: a.paranoid,
-            append: if a.append {
-                Append::Append
-            } else if a.append_verify {
-                Append::Verify
-            } else {
-                Append::Off
-            },
-            debug_addr: a.debug_addr,
-            debug_no_wait: a.debug_port_no_wait,
-            verbose: args.log.verbose,
-            quiet: args.log.quiet,
-        }
+            Append::Off
+        },
+        debug_addr: a.debug_addr,
+        debug_no_wait: a.debug_port_no_wait,
+        verbose: args.log.verbose,
+        quiet: args.log.quiet,
     }
 }

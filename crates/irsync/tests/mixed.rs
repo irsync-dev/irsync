@@ -6,6 +6,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;

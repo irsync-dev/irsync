@@ -5,6 +5,7 @@
 
 mod common;
 
+use irsync::cli::FromArgs;
 use std::fs;
 use std::time::Duration;
 
