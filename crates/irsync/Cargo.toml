@@ -4,8 +4,8 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-# It reads packaging/signing/release-keys.pub from outside the crate.
-publish = false
+repository.workspace = true
+description = "Fast file sync over flaky networks: the irsync program"
 
 [features]
 default = ["otel"]
@@ -27,7 +27,7 @@ irsync-telemetry-sinks = { workspace = true }
 [dev-dependencies]
 # What the tests and examples name themselves; the code that uses them is
 # in irsync-cli.
-irsync-proto = { path = "../irsync-proto" }
+irsync-proto = { workspace = true }
 ssh-key = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
@@ -60,10 +60,10 @@ rustls = { workspace = true, features = ["aws-lc-rs"] }
 minisign = { workspace = true }
 ct-codecs = { workspace = true }
 # Checks its totals against a real capture (tests/capture.rs).
-pbwalk = { path = "../pbwalk" }
+pbwalk = { workspace = true }
 # What the tests and examples name themselves; the code that uses them is
 # in irsync-engine.
-pbcap = { path = "../pbcap" }
+pbcap = { workspace = true }
 noq-proto = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

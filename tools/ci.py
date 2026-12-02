@@ -557,12 +557,9 @@ def job_check():
          "--run-ignored", "all", *target_args])
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
-    # Packs each crate that can be packed and builds it from its packed
-    # files, so a file that reaches outside its crate fails here and not at
-    # publish time. The list grows with each step of the crate split, until
-    # it is --workspace.
-    run(["cargo", "package", "--locked", "--allow-dirty", "-p", "irsync-platform", "-p", "irsync-telemetry",
-         "-p", "irsync-tui", "-p", "irsync-glob", "-p", "pbcap"])
+    # Packs every crate and builds it from its packed files, so a file that
+    # reaches outside its crate fails here and not at publish time.
+    run(["cargo", "package", "--locked", "--allow-dirty", "--workspace"])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()

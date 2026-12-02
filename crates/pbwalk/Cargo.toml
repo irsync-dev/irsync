@@ -4,6 +4,8 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Shows where the bytes go in a protobuf capture, field by field"
 
 [[bin]]
 name = "pbwalk"
@@ -12,8 +14,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
-irsync-proto = { path = "../irsync-proto" }
-pbcap = { path = "../pbcap" }
+irsync-proto = { workspace = true }
+pbcap = { workspace = true }
 prost = { workspace = true }
 prost-reflect = { workspace = true }
 protox = { workspace = true }

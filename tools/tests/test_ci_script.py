@@ -333,10 +333,10 @@ class CiScriptTests(unittest.TestCase):
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
-            "cargo package --locked --allow-dirty -p irsync-platform -p irsync-telemetry -p irsync-tui -p irsync-glob -p pbcap",
+            "cargo package --locked --allow-dirty --workspace",
         ])
 
-    def test_check_packs_the_new_crates(self):
+    def test_check_packs_the_whole_workspace(self):
         # Each crate is packed and built from its packed files, so a file
         # that reaches outside its crate fails here and not at publish time.
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
@@ -344,8 +344,7 @@ class CiScriptTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         packs = [c for c in calls if c.startswith("cargo package")]
         self.assertEqual(len(packs), 1, calls)
-        for crate in ("irsync-platform", "irsync-telemetry"):
-            self.assertIn(f"-p {crate}", packs[0])
+        self.assertIn("--workspace", packs[0])
         self.assertNotIn("--no-verify", packs[0])
 
     def test_a_failing_smoke_step_fails_the_check(self):

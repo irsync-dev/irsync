@@ -4,6 +4,7 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "irsync, fileset, pbwalk and filegen in one binary, picked by the name it runs under"
 
 [[bin]]
@@ -18,9 +19,9 @@ filegen = ["dep:filegen"]
 
 [dependencies]
 irsync-cli = { workspace = true, features = ["otel"] }
-fileset = { path = "../fileset", optional = true }
-pbwalk = { path = "../pbwalk", optional = true }
-filegen = { path = "../filegen", optional = true }
+fileset = { workspace = true, optional = true }
+pbwalk = { workspace = true, optional = true }
+filegen = { workspace = true, optional = true }
 
 [lints]
 workspace = true

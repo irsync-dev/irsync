@@ -4,14 +4,16 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Runs irsync through a fault-injecting network and checks that the result is right"
 
 [[bin]]
 name = "irsync-netstress"
 path = "src/main.rs"
 
 [dependencies]
-irsync-stress = { path = "../irsync-stress" }
-filegen = { path = "../filegen" }
+irsync-stress = { workspace = true }
+filegen = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

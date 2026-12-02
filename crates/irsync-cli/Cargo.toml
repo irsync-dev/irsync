@@ -5,6 +5,7 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 default = ["otel"]
@@ -21,7 +22,7 @@ irsync-daemon = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
-irsync-proto = { path = "../irsync-proto" }
+irsync-proto = { workspace = true }
 iroh = { workspace = true }
 ssh-key = { workspace = true }
 minisign-verify = { workspace = true }

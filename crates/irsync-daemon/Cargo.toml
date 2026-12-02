@@ -5,6 +5,7 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 test-hooks = ["irsync-engine/test-hooks"]
@@ -13,7 +14,7 @@ netsim = ["irsync-engine/netsim"]
 
 [dependencies]
 irsync-engine = { workspace = true }
-irsync-proto = { path = "../irsync-proto" }
+irsync-proto = { workspace = true }
 iroh = { workspace = true }
 tracing = { workspace = true }
 prost = { workspace = true }

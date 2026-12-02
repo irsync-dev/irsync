@@ -5,6 +5,7 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 test-hooks = []
@@ -21,11 +22,11 @@ netsim = [
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:tracing-opentelemetry"]
 
 [dependencies]
-irsync-glob = { path = "../irsync-glob" }
+irsync-glob = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
-irsync-proto = { path = "../irsync-proto" }
-pbcap = { path = "../pbcap" }
+irsync-proto = { workspace = true }
+pbcap = { workspace = true }
 iroh = { workspace = true }
 # Only for CustomAddr, which iroh does not re-export. Used by netsim.
 iroh-base = { workspace = true, optional = true }
