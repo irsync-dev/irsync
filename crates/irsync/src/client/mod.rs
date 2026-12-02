@@ -28,7 +28,9 @@ use crate::session::{
 };
 use crate::telemetry::meter::Usage;
 use connect::client_state_dir;
-pub use connect::{client_identity, client_key, connect, dial, use_state_dir, Connected};
+pub use connect::{
+    client_identity, client_key, connect, dial, saved_by_ssh, use_state_dir, Connected,
+};
 use plan::{pull_plan, push_plan, Plan};
 
 /// How long `irsync pair` keeps looking for the daemon it just set up

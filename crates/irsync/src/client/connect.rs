@@ -18,6 +18,32 @@ use crate::net::{build_endpoint, client_endpoint_opts};
 use crate::options::SyncOptions;
 use crate::session::reconnect::{dial_once, never_reached, ReconnectOpts, PAIRED_FIRST_DIAL};
 
+/// The saved server whose `ssh` value is `typed`, when `typed` is neither
+/// a server or client name nor an id: a saved server may have been set up
+/// by this very ssh destination (an address, say). Then it is that server.
+pub fn saved_by_ssh(
+    servers: &Servers,
+    clients: &Clients,
+    typed: &str,
+) -> anyhow::Result<Option<String>> {
+    if servers.get(typed).is_some()
+        || clients.get(typed).is_some()
+        || parse_endpoint_id(typed).is_ok()
+    {
+        return Ok(None);
+    }
+    match servers.by_ssh(typed) {
+        Ok(name) => Ok(name.map(str::to_string)),
+        Err(names) => bail!(
+            "{typed} is the ssh destination of several saved servers with \
+             different ids ({}); name one of them, or change an `ssh` \
+             value in {}",
+            names.join(", "),
+            servers.path.display()
+        ),
+    }
+}
+
 /// The daemon's EndpointId: a server's name, else the host string itself
 /// must be an EndpointId. `clients` is only for the message about a name
 /// that is a client's and no server's.
@@ -113,7 +139,7 @@ pub async fn connect(
     );
     // An address that is the `ssh` value of a saved server finds that
     // server: no ssh is needed for that.
-    let by_ssh = crate::ssh::pair::saved_by_ssh(&config.servers, &config.clients, host)?;
+    let by_ssh = saved_by_ssh(&config.servers, &config.clients, host)?;
     if let Some(name) = &by_ssh {
         say(&format!("irsync: {host} is saved as {name}"));
     }
