@@ -17,7 +17,7 @@ pbwalk = ["dep:pbwalk"]
 filegen = ["dep:filegen"]
 
 [dependencies]
-irsync = { path = "../irsync" }
+irsync-cli = { workspace = true, features = ["otel"] }
 fileset = { path = "../fileset", optional = true }
 pbwalk = { path = "../pbwalk", optional = true }
 filegen = { path = "../filegen", optional = true }

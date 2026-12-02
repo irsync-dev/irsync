@@ -7,12 +7,11 @@ fn same(original: &str, copy: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let a = std::fs::read(root.join("../..").join(original))
         .unwrap_or_else(|e| panic!("read {original}: {e}"));
-    let b = std::fs::read(root.join(copy)).unwrap_or_else(|e| {
-        panic!("read crates/irsync/{copy}: {e}\nfix: cp {original} crates/irsync/{copy}")
-    });
+    let b = std::fs::read(root.join("../..").join(copy))
+        .unwrap_or_else(|e| panic!("read {copy}: {e}\nfix: cp {original} {copy}"));
     assert!(
         a == b,
-        "crates/irsync/{copy} differs from {original}\nfix: cp {original} crates/irsync/{copy}"
+        "{copy} differs from {original}\nfix: cp {original} {copy}"
     );
 }
 
@@ -34,6 +33,6 @@ fn release_key_copy_matches_packaging() {
 fn installer_copy_matches_packaging() {
     same(
         "packaging/installer/irsync-installer.sh.in",
-        "src/ssh/irsync-installer.sh.in",
+        "crates/irsync-cli/src/ssh/irsync-installer.sh.in",
     );
 }

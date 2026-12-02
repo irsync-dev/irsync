@@ -8,12 +8,10 @@ pub use irsync_engine::{
     tree_hash, warm,
 };
 
-pub mod cli;
+pub use irsync_cli::{cli, program, ssh};
 pub use irsync_client as client;
 pub use irsync_daemon::{authz, autoexport, daemon, daemon_lock, manage, resolve};
 pub use irsync_platform as platform;
-pub mod program;
 pub use irsync_telemetry::side;
-pub mod ssh;
 pub mod telemetry;
 pub use irsync_platform::wtf8;

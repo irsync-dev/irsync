@@ -6,8 +6,9 @@
 //! hex: no real digest equals it, and download mode can never pass the
 //! check. (Only the release's own copy of the script has real checksums.)
 //!
-//! The template lives outside this crate's directory. That is fine for git
-//! and dist builds; it would have to move before a `cargo publish`.
+//! The template's original is packaging/installer/irsync-installer.sh.in.
+//! The copy beside this file is the one that gets built in, because `cargo
+//! package` packs only what is inside a crate; a test keeps the two equal.
 
 /// Stands in for the three checksums. Not hex, so no digest equals it.
 const NO_CHECKSUM: &str = "built-in-copy-has-no-checksum";

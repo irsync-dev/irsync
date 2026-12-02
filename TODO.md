@@ -328,7 +328,7 @@ is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
 - [ ] Setting up a FreeBSD server over ssh is unchecked. irsync now
       recognises the name "FreeBSD", so a FreeBSD client can copy its own
       binary to a FreeBSD server. But the service hint it prints is the
-      Linux (systemd) one (`crates/irsync/src/ssh/onboard.rs` only knows
+      Linux (systemd) one (`crates/irsync-cli/src/ssh/onboard.rs` only knows
       macOS apart from that); FreeBSD wants an `rc.d` script. From Linux
       or macOS, setup stops with "no release binary for that platform",
       because no FreeBSD binary is released.
@@ -404,7 +404,7 @@ The `-P` transfer line shows current `sent` and `synced` rates and goodput
 
 - [ ] A file's matched bytes can count twice toward `synced` and goodput.
       Each row holds its share of `Live::matched` (`matched_counted` in
-      `crates/irsync/src/cli/progress/state.rs`), so a later `FileMatched`
+      `crates/irsync-cli/src/cli/progress/state.rs`), so a later `FileMatched`
       replaces it. But a row dropped after `ROW_EXPIRY` (30 s without an
       event) loses that share, and if the file then carries on, its next
       `FileMatched` adds the whole amount again. Rare; the figures stay

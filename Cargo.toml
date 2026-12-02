@@ -25,6 +25,7 @@ irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.7" }
 irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.7" }
 irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.7" }
 irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.7" }
+irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.7", default-features = false }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"

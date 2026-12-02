@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         "pbwalk" => return pbwalk::program::main(),
         #[cfg(feature = "filegen")]
         "filegen" => filegen::program::main(),
-        _ => irsync::program::main(),
+        _ => irsync_cli::main(),
     }
     ExitCode::SUCCESS
 }
