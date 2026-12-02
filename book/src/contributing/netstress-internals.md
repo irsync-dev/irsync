@@ -80,7 +80,7 @@ only as a failure to build the fault build, never in a normal build.
 Everything sits behind `#[cfg(feature = "netsim")]`. A normal build has
 none of this code and never reads the variable.
 
-- **The feature** ([`irsync/Cargo.toml`](../../../crates/irsync/Cargo.toml)) turns on iroh's
+- **The feature** ([`irsync-engine/Cargo.toml`](../../../crates/irsync-engine/Cargo.toml); the other crates and `irsync` pass it on) turns on iroh's
   `unstable-custom-transports` and a few small dependencies the transport
   needs (`iroh-base`, `n0-watcher`, `noq-udp`, `rand`, `rand_chacha`).
 - **The version** ([`build_info.rs`](../../../crates/irsync-engine/src/build_info.rs)): a fault build's
