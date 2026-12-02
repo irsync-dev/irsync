@@ -42,6 +42,20 @@ absolute path, as the XDG rules say, and only on Linux, macOS and the other
 Unix systems. On Windows the state directory is `%LOCALAPPDATA%\irsync`. The
 client and the daemon use the same layout.
 
+Sometimes the system names no folder for these files. On Unix that means
+`HOME` is unset, the user has no home in the password database, and the XDG
+variable is unset too. On Windows it means the app data or profile folder
+can't be found. A variable such as `HOME` or `APPDATA` that holds a relative
+path counts as unset. irsync then never falls back to the current directory:
+
+- With no config folder, irsync runs on its defaults. Commands that would
+  change the config refuse and ask for `--config PATH`.
+- With no state folder, anything that keeps state refuses: a sync, the
+  daemon, `irsync index` and `irsync gc`. Set `state_dir` in a config file.
+- With no folder for a key, the commands that need it refuse. Name it with
+  `--identity`, or with `identity` under `[defaults]` or `[daemon]`.
+- A `~` in a configured path is refused. Write the whole path instead.
+
 | Path | Holds |
 | --- | --- |
 | `index/<hash>.sqlite` | One SQLite database per root: a local directory the client synced or indexed, or an export. `<hash>` is 32 hex digits of the BLAKE3 hash of the root's canonical path; the database records the path too. |

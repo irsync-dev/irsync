@@ -898,7 +898,7 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
         bin_ok(&home, &["config", "get", "defaults.identity"]).trim(),
         r"~\.irsync\id_ed25519"
     );
-    assert_eq!(common::bin::locations(&home).identity, key);
+    assert_eq!(common::bin::locations(&home).identity, Some(key));
 }
 
 /// `irsync pair` and `irsync ssh-setup` stop at once with a usage error

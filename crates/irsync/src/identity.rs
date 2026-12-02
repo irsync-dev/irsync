@@ -47,7 +47,7 @@ pub enum IdentityError {
     #[error("invalid endpoint id: {0}")]
     BadEndpointId(String),
     #[error(
-        "no place for the client key: the system names no user profile or app data folder; name the key with --identity or `identity` under [defaults]"
+        "no place for the key: the system names no home or app data folder; name the client key with --identity or `identity` under [defaults], the daemon's with `identity` under [daemon]"
     )]
     NoKeyPlace,
 }
@@ -308,6 +308,7 @@ pub fn refuse_to_generate_with_passphrase_file(
     path: &Path,
     src: &PassphraseSource,
 ) -> Result<(), IdentityError> {
+    check_key_path(path)?;
     if src.file.is_some() && path.symlink_metadata().is_err() {
         return Err(IdentityError::NoKeyWithPassphraseFile(path.to_path_buf()));
     }
@@ -420,6 +421,17 @@ mod tests {
             load_identity_interactive(empty, &src),
             Err(IdentityError::NoKeyPlace)
         ));
-        assert!(IdentityError::NoKeyPlace.to_string().contains("--identity"));
+        let with_file = PassphraseSource {
+            file: Some(PathBuf::from("pw")),
+            ..PassphraseSource::default()
+        };
+        assert!(matches!(
+            refuse_to_generate_with_passphrase_file(empty, &with_file),
+            Err(IdentityError::NoKeyPlace)
+        ));
+        let message = IdentityError::NoKeyPlace.to_string();
+        assert!(message.contains("--identity"), "{message}");
+        // The daemon's key has no default without a config folder either.
+        assert!(message.contains("[daemon]"), "{message}");
     }
 }

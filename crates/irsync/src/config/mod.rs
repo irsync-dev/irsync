@@ -59,18 +59,31 @@ pub(crate) fn endpoint_id_from(
         })
 }
 
-/// Expand a leading `~` or `~/` (on Windows also `~\`) using the user's
-/// home directory.
-pub(crate) fn expand_tilde(p: &str) -> PathBuf {
-    let home = || paths::home_dir().unwrap_or_else(|| PathBuf::from("."));
+/// Expand a leading `~` or `~/` (on Windows also `~\`) in `p`, the value
+/// of `key`, using the user's home directory. Without a home such a path
+/// is refused ([`no_home_for`]), never read as one under the current
+/// directory.
+pub(crate) fn expand_tilde(key: &str, p: &str) -> Result<PathBuf, String> {
+    expand_tilde_with(p, paths::home_dir().as_deref()).ok_or_else(|| no_home_for(key, p))
+}
+
+/// The problem with `written`, a path of `key` that starts with `~`, when
+/// there is no home to expand it with.
+pub(crate) fn no_home_for(key: &str, written: &str) -> String {
+    format!("{key}: {written:?} starts with ~, but the system names no home folder; write the whole path")
+}
+
+/// [`expand_tilde`] with `home` as the home directory; `None` when `p`
+/// starts with `~` and there is no home.
+pub(crate) fn expand_tilde_with(p: &str, home: Option<&std::path::Path>) -> Option<PathBuf> {
     if p == "~" {
-        return home();
+        return home.map(PathBuf::from);
     }
     match p.strip_prefix('~').map(|r| (r.bytes().next(), r)) {
         Some((Some(b), rest)) if crate::platform::Platform::CURRENT.is_separator(b) => {
-            home().join(&rest[1..])
+            home.map(|h| h.join(&rest[1..]))
         }
-        _ => PathBuf::from(p),
+        _ => Some(PathBuf::from(p)),
     }
 }
 
@@ -113,5 +126,28 @@ pub(crate) fn read_optional(path: &std::path::Path) -> Result<Option<String>, Co
             path: path.to_path_buf(),
             source,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// `~` without a home expands to nothing, never to the current
+    /// directory; a path without `~` needs no home.
+    #[test]
+    fn tilde_without_a_home_is_none() {
+        assert_eq!(expand_tilde_with("~/x", None), None);
+        assert_eq!(expand_tilde_with("~", None), None);
+        assert_eq!(expand_tilde_with("/a/b", None), Some(PathBuf::from("/a/b")));
+        assert_eq!(expand_tilde_with("~x", None), Some(PathBuf::from("~x")));
+        assert_eq!(
+            expand_tilde_with("~/x", Some(Path::new("/h"))),
+            Some(Path::new("/h").join("x"))
+        );
+        let message = no_home_for("[exports.a] path", "~/data");
+        assert!(message.contains("[exports.a] path"), "{message}");
+        assert!(message.contains("no home folder"), "{message}");
     }
 }

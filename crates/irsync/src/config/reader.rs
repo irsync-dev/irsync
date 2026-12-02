@@ -559,7 +559,8 @@ fn exports(
             at(start, format!("[exports.{name}]: {}", e.message()))
         })?;
         let written = path_text(e.path);
-        let expanded = expand_tilde(&written);
+        let expanded =
+            expand_tilde(&format!("[exports.{name}] path"), &written).map_err(|m| at(start, m))?;
         if !expanded.is_absolute() {
             return Err(at(start, not_absolute(&name, &expanded)));
         }

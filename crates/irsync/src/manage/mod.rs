@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 pub enum ManageError {
     #[error("no home directory to expand ~")]
     NoHome,
+    #[error(transparent)]
+    NoPlace(#[from] crate::config::paths::NoPlace),
     #[error("{}: {source}", path.display())]
     Io {
         path: PathBuf,
@@ -182,6 +184,11 @@ pub struct ConfigLock {
 
 /// Takes the lock of `path`, creating its directory if needed.
 pub fn lock_config(path: &Path) -> Result<ConfigLock, ManageError> {
+    // The default config when the system names no folder for it: never
+    // written, nor locked in the current directory.
+    if path.as_os_str().is_empty() {
+        return Err(crate::config::paths::NoPlace::Config.into());
+    }
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),

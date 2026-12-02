@@ -1501,13 +1501,15 @@ pub fn group_id(_name: &str) -> Option<u32> {
 // and not empty, so a process started with them redirected is redirected
 // wholly; else from the system (the Known Folder API, through `dirs`), as
 // on Unix a missing `HOME` falls back to the password database. Never the
-// current directory, unless the system has no answer either.
+// current directory: with no answer from either there is no location.
 
-/// `name` from `env` as a path, when set and not empty.
+/// `name` from `env` as a path, when set to an absolute path. A relative
+/// one would be read against the current directory, so it counts as unset.
 fn env_path(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> Option<std::path::PathBuf> {
     env(name)
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 /// `name` from `env`, else what `system` says.
@@ -1529,21 +1531,36 @@ pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::Pat
 /// one generated (`.ssh` is never looked in: irsync's keys usually have no
 /// passphrase and do not belong beside the user's ssh keys); a variable
 /// that is unset or empty is replaced by the system's folder (roaming app
-/// data, local app data, the profile). `None` only when the system has no
-/// config or state folder either. Without a home there is no key, and the
-/// identity sits beside the config.
-pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super::Locations> {
+/// data, local app data, the profile). Each is `None` when the system has
+/// no such folder either, never a folder under the current directory.
+/// Without a home there is no key, and the identity sits beside the
+/// config.
+pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> super::Locations {
+    locations_with(
+        env,
+        [dirs::config_dir, dirs::data_local_dir, dirs::home_dir],
+    )
+}
+
+/// [`default_locations`] with `system`'s roaming app data, local app
+/// data and profile folders where the variables are missing.
+fn locations_with(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    system: [fn() -> Option<std::path::PathBuf>; 3],
+) -> super::Locations {
+    let [roaming, local, profile] = system;
     // Each as Windows means it ([`local_path`]), as a configured path is.
-    let config = local_path(&env_or_system(env, "APPDATA", dirs::config_dir)?.join("irsync"));
-    let key = home_dir(env).map(|h| local_path(&h.join(".irsync").join("id_ed25519")));
-    Some(super::Locations {
-        identity: key.clone().unwrap_or_else(|| config.join("id_ed25519")),
-        config: config.join("irsync.toml"),
-        state: local_path(
-            &env_or_system(env, "LOCALAPPDATA", dirs::data_local_dir)?.join("irsync"),
-        ),
+    let config = env_or_system(env, "APPDATA", roaming).map(|c| local_path(&c.join("irsync")));
+    let key = env_or_system(env, "USERPROFILE", profile)
+        .map(|h| local_path(&h.join(".irsync").join("id_ed25519")));
+    super::Locations {
+        identity: key
+            .clone()
+            .or_else(|| config.as_ref().map(|c| c.join("id_ed25519"))),
+        config: config.map(|c| c.join("irsync.toml")),
+        state: env_or_system(env, "LOCALAPPDATA", local).map(|s| local_path(&s.join("irsync"))),
         key,
-    })
+    }
 }
 
 // ---------------------------------------------------------------------------

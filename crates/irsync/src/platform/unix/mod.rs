@@ -953,26 +953,33 @@ pub fn group_id(name: &str) -> Option<u32> {
 /// The home directory: `HOME` from `env` when set and not empty, else the
 /// password database (through `dirs::home_dir`, which reads `HOME` itself
 /// first: given the process's own environment, as irsync always does, it
-/// then finds it unset too). Exactly what `dirs::home_dir()` gives.
+/// then finds it unset too). Exactly what `dirs::home_dir()` gives, but
+/// only an absolute path: a relative `HOME` would put irsync's files under
+/// the current directory, so it counts as no home.
 pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::PathBuf> {
     env("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(dirs::home_dir)
+        .filter(|h| h.is_absolute())
 }
 
 /// `$XDG_CONFIG_HOME/irsync/irsync.toml` when that is an absolute path,
 /// else `~/.config/irsync/irsync.toml`; `$XDG_STATE_HOME/irsync` likewise,
 /// else `~/.local/state/irsync` (on every Unix: `dirs` honours the
 /// variables only on Linux); the key ssh tries first, `~/.ssh/id_ed25519`;
-/// the client identity `id_ed25519` beside the config. Without a home, `.`
-/// stands for it in the config path and the state (`./irsync`), and there
-/// is no key. Never `None` on Unix.
-pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super::Locations> {
-    let home = home_dir(env);
-    let base = home
-        .clone()
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+/// the client identity `id_ed25519` beside the config. Without a home,
+/// only what an XDG variable names: never a folder under the current
+/// directory.
+pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> super::Locations {
+    locations_with_home(env, home_dir(env))
+}
+
+/// [`default_locations`] with `home` as the home directory.
+fn locations_with_home(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    home: Option<std::path::PathBuf>,
+) -> super::Locations {
     // An XDG variable counts only as an absolute path, as the spec says.
     let xdg = |name: &str| {
         env(name)
@@ -981,17 +988,16 @@ pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> Option<super
     };
     let state = xdg("XDG_STATE_HOME")
         .or_else(|| home.as_ref().map(|h| h.join(".local/state")))
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("irsync");
+        .map(|s| s.join("irsync"));
     let config = xdg("XDG_CONFIG_HOME")
-        .unwrap_or_else(|| base.join(".config"))
-        .join("irsync");
-    Some(super::Locations {
-        config: config.join("irsync.toml"),
+        .or_else(|| home.as_ref().map(|h| h.join(".config")))
+        .map(|c| c.join("irsync"));
+    super::Locations {
+        config: config.as_ref().map(|c| c.join("irsync.toml")),
         state,
         key: home.map(|h| h.join(".ssh/id_ed25519")),
-        identity: config.join("id_ed25519"),
-    })
+        identity: config.map(|c| c.join("id_ed25519")),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,6 +1098,43 @@ fn ignores_case(_: &OwnedFd) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    /// Without a home and without XDG variables there is no default
+    /// location at all, never one under the current directory; an XDG
+    /// variable alone still names its own folder.
+    /// A relative `HOME` is no home: it would put the files under the
+    /// current directory.
+    #[test]
+    fn relative_home_is_no_home() {
+        let relative = |k: &str| (k == "HOME").then(|| "foo".into());
+        let home = super::home_dir(&relative);
+        assert!(home.as_ref().is_none_or(|h| h.is_absolute()), "{home:?}");
+    }
+
+    #[test]
+    fn no_home_names_no_locations() {
+        let none = |_: &str| -> Option<std::ffi::OsString> { None };
+        let l = super::locations_with_home(&none, None);
+        assert_eq!(l.config, None);
+        assert_eq!(l.state, None);
+        assert_eq!(l.identity, None);
+        assert_eq!(l.key, None);
+        let config_only = |k: &str| (k == "XDG_CONFIG_HOME").then(|| "/c".into());
+        let l = super::locations_with_home(&config_only, None);
+        assert_eq!(
+            l.config,
+            Some(std::path::PathBuf::from("/c/irsync/irsync.toml"))
+        );
+        assert_eq!(
+            l.identity,
+            Some(std::path::PathBuf::from("/c/irsync/id_ed25519"))
+        );
+        assert_eq!(l.state, None);
+        let state_only = |k: &str| (k == "XDG_STATE_HOME").then(|| "/s".into());
+        let l = super::locations_with_home(&state_only, None);
+        assert_eq!(l.state, Some(std::path::PathBuf::from("/s/irsync")));
+        assert_eq!(l.config, None);
+    }
+
     use super::*;
 
     #[test]

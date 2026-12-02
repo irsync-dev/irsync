@@ -135,6 +135,9 @@ pub async fn connect(
     let target = resolve_target(&servers, &clients, host)?;
     let mut opts = opts.clone();
     opts.state_dir = Some(settings.state_dir.clone());
+    // Before anything is dialled, generated or created: a sync with no
+    // place for its index stops here.
+    crate::config::paths::require_state_dir(&client_state_dir(&opts))?;
     let dial = Dial::resolve(&dial_flags(&opts)?, host_entry.as_ref(), &settings.defaults)
         .map_err(anyhow::Error::msg)?;
     opts.parallel = Some(dial.parallel);
@@ -322,6 +325,40 @@ pub async fn dial(c: &Connected) -> anyhow::Result<iroh::endpoint::Connection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No place for the client's state: refused before anything is
+    /// dialled or created.
+    #[tokio::test]
+    async fn no_state_place_is_refused_before_dialling() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("irsync.toml");
+        let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
+        crate::fs::private::write(
+            &config,
+            format!(
+                "state_dir = \"\"\n[defaults]\nidentity = {:?}\n\
+                 [servers.box]\nendpoint_id = \"{key}\"\naddress = [\"127.0.0.1:9\"]\n",
+                dir.path().join("k")
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let args = crate::cli::Args::try_parse_from([
+            "irsync".as_ref(),
+            "--config".as_ref(),
+            config.as_os_str(),
+            "box:/x".as_ref(),
+            "/tmp/x".as_ref(),
+        ] as [&std::ffi::OsStr; 5])
+        .unwrap();
+        let opts = SyncOptions::from_args(&args);
+        let err = connect("box", &opts, &|_| {}).await.err().expect("refused");
+        assert!(
+            err.downcast_ref::<crate::config::paths::NoPlace>()
+                .is_some(),
+            "{err:#}"
+        );
+    }
 
     /// A name saved as a client only cannot be dialled. A sync stops before
     /// this and names `irsync pair`, so this is the error for a config that

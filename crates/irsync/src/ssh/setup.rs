@@ -601,6 +601,8 @@ pub fn run(
     limited: Option<&Limited>,
 ) -> anyhow::Result<SetupReport> {
     let Config { settings, .. } = Config::load(paths)?;
+    // Before anything is changed: the daemon needs a place for its state.
+    let state = crate::config::paths::require_state_dir(&settings.state_dir)?;
 
     // Before anything is changed: with `allow_all_paths` off nothing is
     // granted and the client is not named, unless it asked for exports.
@@ -636,7 +638,6 @@ pub fn run(
     };
 
     let home = usable_home(crate::config::paths::home_dir());
-    let state = &settings.state_dir;
     let log = state.join("daemon.log");
     let exe = std::env::current_exe().context("finding this executable")?;
     // 2. The grant.

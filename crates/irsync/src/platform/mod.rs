@@ -304,9 +304,11 @@ pub fn mode_of_kind(kind: Kind) -> u32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Locations {
     /// The config file, `irsync.toml`; the daemon's key sits beside it.
-    pub config: std::path::PathBuf,
-    /// The state directory (indexes, locks, the daemon's log).
-    pub state: std::path::PathBuf,
+    /// `None` when the system names no folder for it.
+    pub config: Option<std::path::PathBuf>,
+    /// The state directory (indexes, locks, the daemon's log). `None`
+    /// when the system names no folder for it.
+    pub state: Option<std::path::PathBuf>,
     /// The key irsync looks for in the user's home: on Unix the one ssh
     /// tries first, used when [`Locations::identity`] does not exist yet
     /// and never generated; on Windows the client key itself, the same
@@ -314,8 +316,9 @@ pub struct Locations {
     pub key: Option<std::path::PathBuf>,
     /// The client key, `[defaults] identity` when the config names none:
     /// loaded, or generated there when nothing else serves. On Unix
-    /// beside the config; on Windows [`Locations::key`].
-    pub identity: std::path::PathBuf,
+    /// beside the config; on Windows [`Locations::key`], else beside the
+    /// config. `None` when there is neither.
+    pub identity: Option<std::path::PathBuf>,
 }
 
 /// This process's resource usage so far.

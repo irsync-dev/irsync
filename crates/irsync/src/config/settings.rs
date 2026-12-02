@@ -1,6 +1,6 @@
 //! `irsync.toml`: client and daemon settings.
 
-use super::{expand_tilde, paths, ConfigError};
+use super::{expand_tilde_with, paths, ConfigError};
 use crate::net::addr::HostPort;
 use irsync_proto::config as pb;
 use std::net::SocketAddr;
@@ -328,7 +328,7 @@ pub struct TelemetrySettings {
 impl Default for DaemonSettings {
     fn default() -> Self {
         DaemonSettings {
-            identity: paths::config_dir().join("daemon_ed25519"),
+            identity: paths::beside_config(&paths::config_dir(), "daemon_ed25519"),
             idle_timeout: crate::session::engine::DAEMON_IDLE_TIMEOUT,
             direct_timeout: super::dial::DEFAULT_DIRECT_TIMEOUT,
             dormant_session_timeout: DORMANT_SESSION_TIMEOUT,
@@ -518,13 +518,17 @@ impl Settings {
                 .map_err(in_table("telemetry"))?
                 .unwrap_or_default(),
         };
-        for p in [
-            &mut settings.identity,
-            &mut settings.state_dir,
-            &mut settings.daemon.identity,
+        let home = paths::home_dir();
+        for (key, p) in [
+            ("[defaults] identity", &mut settings.identity),
+            ("state_dir", &mut settings.state_dir),
+            ("[daemon] identity", &mut settings.daemon.identity),
         ] {
+            let written = p.to_string_lossy().into_owned();
+            let expanded = expand_tilde_with(&written, home.as_deref())
+                .ok_or_else(|| super::file_error(path, super::no_home_for(key, &written)))?;
             // As this system means it (on Unix the path as written).
-            *p = crate::platform::local_path(&expand_tilde(&p.to_string_lossy()));
+            *p = crate::platform::local_path(&expanded);
         }
         Ok(settings)
     }

@@ -77,7 +77,8 @@ impl Exports {
     /// recorded as `Exports.path`).
     pub fn from_message(msg: &pb::Config, path: &Path) -> Result<Exports, ConfigError> {
         Self::read(msg, path, |name, written| {
-            let expanded = expand_tilde(written);
+            let expanded = expand_tilde(&format!("[exports.{name}] path"), written)
+                .map_err(|m| file_error(path, m))?;
             if !expanded.is_absolute() {
                 return Err(file_error(path, not_absolute(name, &expanded)));
             }
