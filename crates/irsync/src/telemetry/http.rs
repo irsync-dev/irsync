@@ -1,7 +1,7 @@
 //! The debug HTTP port: `/metrics`, `/debug/timing` and `/debug/flame`.
 
 use super::flame::FlameState;
-use super::timing::TimingState;
+use irsync_engine::telemetry::timing::TimingState;
 use metrics_exporter_prometheus::PrometheusHandle;
 use std::io;
 use std::net::SocketAddr;

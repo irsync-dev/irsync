@@ -6,17 +6,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context};
 use iroh::{EndpointAddr, EndpointId, TransportAddr};
 
-use crate::config::clients::Clients;
-use crate::config::dial::{Dial, DialFlags};
-use crate::config::file::Config;
-use crate::config::paths::{state_dir, Paths};
-use crate::config::servers::{ServerEntry, Servers};
-use crate::config::settings::{PqKeyExchange, Settings};
-use crate::identity::{load_client_identity, parse_endpoint_id, KeySource, PassphraseSource};
-use crate::net::relay_guard::guard_for;
-use crate::net::{build_endpoint, client_endpoint_opts};
-use crate::options::SyncOptions;
-use crate::session::reconnect::{dial_once, never_reached, ReconnectOpts, PAIRED_FIRST_DIAL};
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::dial::{Dial, DialFlags};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::{state_dir, Paths};
+use irsync_engine::config::servers::{ServerEntry, Servers};
+use irsync_engine::config::settings::{PqKeyExchange, Settings};
+use irsync_engine::identity::{
+    load_client_identity, parse_endpoint_id, KeySource, PassphraseSource,
+};
+use irsync_engine::net::relay_guard::guard_for;
+use irsync_engine::net::{build_endpoint, client_endpoint_opts};
+use irsync_engine::options::SyncOptions;
+use irsync_engine::session::reconnect::{
+    dial_once, never_reached, ReconnectOpts, PAIRED_FIRST_DIAL,
+};
 
 /// The saved server whose `ssh` value is `typed`, when `typed` is neither
 /// a server or client name nor an id: a saved server may have been set up
@@ -147,9 +151,12 @@ pub async fn connect(
     // A sync never sets a server up: it says how to.
     if config.servers.get(host).is_none() && parse_endpoint_id(host).is_err() {
         if config.clients.get(host).is_some() {
-            bail!(crate::session::reconnect::client_only(host));
+            bail!(irsync_engine::session::reconnect::client_only(host));
         }
-        bail!(crate::session::reconnect::not_paired(host, &paths.config));
+        bail!(irsync_engine::session::reconnect::not_paired(
+            host,
+            &paths.config
+        ));
     }
     let Config {
         settings,
@@ -163,7 +170,7 @@ pub async fn connect(
     opts.state_dir = Some(settings.state_dir.clone());
     // Before anything is dialled, generated or created: a sync with no
     // place for its index stops here.
-    crate::config::paths::require_state_dir(&client_state_dir(&opts))?;
+    irsync_engine::config::paths::require_state_dir(&client_state_dir(&opts))?;
     let dial = Dial::resolve(&dial_flags(&opts)?, host_entry.as_ref(), &settings.defaults)
         .map_err(anyhow::Error::msg)?;
     opts.parallel = Some(dial.parallel);
@@ -195,7 +202,7 @@ pub async fn connect(
         // Bound to every interface, the client would offer the daemon all
         // of them for extra paths; bound to the source of the dial, only
         // that one.
-        endpoint_opts.bind_addrs = crate::net::addr::source_binds(&resolved);
+        endpoint_opts.bind_addrs = irsync_engine::net::addr::source_binds(&resolved);
         tracing::debug!(binds = ?endpoint_opts.bind_addrs, "isolated mode: binding");
     }
     let endpoint = build_endpoint(endpoint_opts).await?;
@@ -266,7 +273,10 @@ pub fn client_key(
     let (secret, source) = client_identity(explicit, settings, pass)?;
     if let KeySource::Generated(path) = &source {
         eprintln!("irsync: generated identity {}", path.display());
-        eprintln!("{}", crate::identity::public_key_line(&secret, "irsync"));
+        eprintln!(
+            "{}",
+            irsync_engine::identity::public_key_line(&secret, "irsync")
+        );
         eprintln!("{}", secret.public());
     }
     Ok(secret)
@@ -275,13 +285,13 @@ pub fn client_key(
 /// The transport addresses to dial: the fault layer's custom ones when it is on.
 fn dial_addrs(resolved: Vec<std::net::SocketAddr>) -> anyhow::Result<Vec<TransportAddr>> {
     #[cfg(feature = "netsim")]
-    if crate::net::netsim::active()?.is_some() {
+    if irsync_engine::net::netsim::active()?.is_some() {
         return resolved
             .into_iter()
             .map(|a| match a {
-                std::net::SocketAddr::V4(v4) => {
-                    Ok(TransportAddr::Custom(crate::net::netsim::custom_addr(v4)))
-                }
+                std::net::SocketAddr::V4(v4) => Ok(TransportAddr::Custom(
+                    irsync_engine::net::netsim::custom_addr(v4),
+                )),
                 std::net::SocketAddr::V6(_) => bail!("netsim dials IPv4 addresses only, got {a}"),
             })
             .collect();
@@ -313,7 +323,7 @@ pub fn use_state_dir(dir: PathBuf) {
 /// generated at the default path. Says where it came from.
 pub fn client_identity(
     explicit: Option<&std::path::Path>,
-    settings: &crate::config::settings::Settings,
+    settings: &irsync_engine::config::settings::Settings,
     pass: &PassphraseSource,
 ) -> anyhow::Result<(iroh::SecretKey, KeySource)> {
     let (path, ssh) = match explicit {
@@ -324,7 +334,7 @@ pub fn client_identity(
         ),
     };
     // Name the file actually read: with nothing at `path`, the ssh key.
-    let key = crate::identity::client_key_path(path, ssh);
+    let key = irsync_engine::identity::client_key_path(path, ssh);
     let (secret, source) = load_client_identity(path, ssh, pass, "irsync")
         .with_context(|| format!("loading identity {}", key.display()))?;
     if let KeySource::Ssh(p) = &source {
@@ -340,7 +350,7 @@ pub async fn dial(c: &Connected) -> anyhow::Result<iroh::endpoint::Connection> {
     let conn = dial_once(&c.endpoint, &c.target, c.first_dial())
         .await
         .map_err(|msg| never_reached(anyhow::anyhow!(msg), c.paired()))?;
-    crate::session::reconnect::check_pq_key_exchange(
+    irsync_engine::session::reconnect::check_pq_key_exchange(
         &conn,
         c.dial.pq_key_exchange == PqKeyExchange::Require,
         &c.target.id,

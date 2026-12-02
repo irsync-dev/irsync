@@ -2,9 +2,9 @@
 
 use super::init::OtlpConfig;
 use super::otel_bridge::OtelRecorder;
-use crate::config::settings::OtlpProtocol;
-use crate::side::Side;
 use anyhow::Context as _;
+use irsync_engine::config::settings::OtlpProtocol;
+use irsync_engine::side::Side;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::KeyValue;
@@ -269,7 +269,7 @@ mod tests {
             .with_sampler(sampler(Side::Daemon).unwrap())
             .build();
         // The client's context, its sampled flag off.
-        let parent = crate::telemetry::extract(
+        let parent = irsync_engine::telemetry::extract(
             "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
             "",
         );

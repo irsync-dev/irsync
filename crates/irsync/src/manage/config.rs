@@ -4,18 +4,18 @@
 
 use super::{id_bytes, ManageError};
 use crate::authz::Access;
-use crate::config::clients::RIGHTS;
-use crate::config::file::Config;
-use crate::config::keys;
-use crate::config::paths::Paths;
-use crate::config::settings::{Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled};
-use crate::config::{duration, reader, writer};
-use crate::net::addr::HostPort;
 use anyhow::Context;
+use irsync_engine::config::clients::RIGHTS;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::keys;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::settings::{Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled};
+use irsync_engine::config::{duration, reader, writer};
+use irsync_engine::net::addr::HostPort;
 use irsync_proto::config as pb;
 use std::collections::BTreeMap;
 
-pub use crate::config::keys::Kind;
+pub use irsync_engine::config::keys::Kind;
 
 /// The kind of a key path, or `None` for a key the file does not know.
 pub fn kind_of(path: &[String]) -> Option<Kind> {
@@ -170,7 +170,7 @@ pub fn parse_value(kind: Kind, values: &[String]) -> Result<Value, ManageError> 
         }
         Kind::Id => {
             let v = one()?;
-            crate::identity::parse_endpoint_id(v).map_err(|e| bad(e.to_string()))?;
+            irsync_engine::identity::parse_endpoint_id(v).map_err(|e| bad(e.to_string()))?;
             Value::Text(v.to_string())
         }
         Kind::StrArray => strings(&|_| Ok(()))?,
@@ -729,7 +729,7 @@ fn assign(field: Field, value: Value) -> Result<(), String> {
             *f = Some(s);
         }
         (Field::Id(f), Value::Text(s)) => {
-            let id = crate::identity::parse_endpoint_id(&s).map_err(|e| e.to_string())?;
+            let id = irsync_engine::identity::parse_endpoint_id(&s).map_err(|e| e.to_string())?;
             *f = id_bytes(id);
         }
         (Field::Spelled(f, spelling), Value::Text(s)) => *f = Some((spelling.parse)(&s)?),

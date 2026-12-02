@@ -25,13 +25,13 @@ use prost::Message;
 use super::indexing::{Runs, StartedBy};
 use super::Shared;
 use crate::authz::{lock_config_waiting, Access, Snapshot};
-use crate::config::clients::Clients;
-use crate::config::file::Config;
 use crate::manage::admin::{self as engine, escape_controls, Committer, NOT_ALLOWED};
 use crate::manage::{load_message, ManageError};
-use crate::net::finish_answer;
-use crate::net::frame::{read_msg_max_tapped, write_msg_tapped, FrameTooLarge};
-use crate::net::tap::StreamTap;
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::file::Config;
+use irsync_engine::net::finish_answer;
+use irsync_engine::net::frame::{read_msg_max_tapped, write_msg_tapped, FrameTooLarge};
+use irsync_engine::net::tap::StreamTap;
 
 /// The most changes one transaction holds. A transaction that passes it
 /// is dropped: the changes after it are discarded, and its COMMIT is
@@ -505,7 +505,7 @@ async fn close_refused(
 
 /// Writes `last`, the session's last frame, and closes the connection once
 /// the client has it ([`finish_answer`]).
-async fn close_with<M: crate::net::tap::WireMsg>(
+async fn close_with<M: irsync_engine::net::tap::WireMsg>(
     conn: &Connection,
     send: &mut SendStream,
     tap: &StreamTap,

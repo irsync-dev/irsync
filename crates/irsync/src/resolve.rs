@@ -3,11 +3,11 @@
 //! that contains it.
 
 use crate::authz::{Access, Permissions};
-use crate::config::exports::Export;
-use crate::fs::paths::RelPath;
-use crate::location::is_drive_path;
-use crate::path_parts::{parts_of, split_path, Start};
-use crate::platform::{bytes_to_os, Platform};
+use irsync_engine::config::exports::Export;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::location::is_drive_path;
+use irsync_engine::path_parts::{parts_of, split_path, Start};
+use irsync_engine::platform::{bytes_to_os, Platform};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -40,7 +40,7 @@ fn components(path: &[u8], platform: Platform) -> Result<(Start, Vec<&[u8]>), Re
     // The name rule of `fs::names` (on Unix it refuses nothing).
     if parts
         .iter()
-        .any(|c| *c == b".." || crate::fs::names::refused(c, platform).is_some())
+        .any(|c| *c == b".." || irsync_engine::fs::names::refused(c, platform).is_some())
     {
         return Err(ResolveError::BadPath);
     }

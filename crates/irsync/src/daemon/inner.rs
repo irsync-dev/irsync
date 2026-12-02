@@ -15,8 +15,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::fs::names::same_ignoring_case;
-use crate::fs::paths::RelPath;
+use irsync_engine::fs::names::same_ignoring_case;
+use irsync_engine::fs::paths::RelPath;
 
 /// Another export a request may reach, as [`reached_export`] compares it:
 /// the identity (device, inode) of the deepest directory of its configured
@@ -28,7 +28,7 @@ pub(crate) struct OtherRoot {
     pub ancestor: (u64, u64),
     pub rest: Vec<Vec<u8>>,
     /// Whether `rest` is compared ignoring case: unless `ancestor` is
-    /// known to keep case apart ([`crate::platform::Dir::ignores_case`]),
+    /// known to keep case apart ([`irsync_engine::platform::Dir::ignores_case`]),
     /// a name made there in another case may be the export's root.
     pub fold: bool,
 }
@@ -54,7 +54,7 @@ impl OtherRoot {
     /// is an error, logged here with the export's name and path, and the
     /// caller refuses the request.
     fn find(name: &str, path: &Path) -> io::Result<Option<OtherRoot>> {
-        use crate::platform::{cause, os_to_bytes, Cause, Dir};
+        use irsync_engine::platform::{cause, os_to_bytes, Cause, Dir};
         for (i, ancestor) in path.ancestors().enumerate() {
             if ancestor.as_os_str().is_empty() {
                 break;
@@ -149,7 +149,7 @@ pub(crate) fn reached_export<'a>(
 /// What [`reached_export`] compares for each of `others` (name,
 /// configured path), seen from a walk that starts at `start`.
 fn other_roots(start: &Path, others: &[(String, PathBuf)]) -> io::Result<Vec<OtherRoot>> {
-    use crate::platform::{Dir, Platform};
+    use irsync_engine::platform::{Dir, Platform};
     let mut roots = Vec::new();
     for (name, path) in others {
         // Windows only (on Unix every path starts at `/`).
@@ -199,8 +199,8 @@ fn other_roots(start: &Path, others: &[(String, PathBuf)]) -> io::Result<Vec<Oth
 /// `\\.\…` start (a volume by its GUID, `GLOBALROOT`) is a local name, not
 /// a share.
 fn on_a_share(path: &Path) -> bool {
-    use crate::path_parts::{split_path, Start};
-    use crate::platform::{os_to_bytes, Platform};
+    use irsync_engine::path_parts::{split_path, Start};
+    use irsync_engine::platform::{os_to_bytes, Platform};
     match split_path(&os_to_bytes(path.as_os_str()), Platform::CURRENT).0 {
         Start::Prefix(p) => {
             p.starts_with(br"\\") && !p.starts_with(br"\\?\") && !p.starts_with(br"\\.\")
@@ -215,8 +215,8 @@ fn on_a_share(path: &Path) -> bool {
 /// `\\server\share`); a share's server and name compared ignoring ASCII
 /// case, as Windows names them.
 fn same_start(a: &Path, b: &Path) -> bool {
-    use crate::path_parts::{split_path, Start};
-    use crate::platform::{os_to_bytes, Platform};
+    use irsync_engine::path_parts::{split_path, Start};
+    use irsync_engine::platform::{os_to_bytes, Platform};
     let start = |p: &Path| split_path(&os_to_bytes(p.as_os_str()), Platform::CURRENT).0;
     match (start(a), start(b)) {
         (Start::Prefix(x), Start::Prefix(y)) => x.eq_ignore_ascii_case(&y),
@@ -247,7 +247,7 @@ pub(crate) fn inner_export(
     rel: &RelPath,
     others: &[(String, PathBuf)],
 ) -> io::Result<Option<String>> {
-    use crate::platform::{cause, Cause, Dir};
+    use irsync_engine::platform::{cause, Cause, Dir};
     // With no component only the root is met, and it is no other
     // export's inside (see `reached_export`).
     if rel.as_bytes().is_empty() || others.is_empty() {
@@ -290,7 +290,7 @@ pub(crate) fn inner_export(
 /// a file, moves on to the next shorter one; any other error is returned
 /// (the caller refuses). `None`: nothing of `base` exists.
 pub(crate) fn real_place(base: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
-    use crate::platform::{cause, native_path, Cause};
+    use irsync_engine::platform::{cause, native_path, Cause};
     for ancestor in base.ancestors() {
         if ancestor.as_os_str().is_empty() {
             break;
@@ -326,7 +326,7 @@ pub(crate) fn real_place(base: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> 
 /// disk's keeps that case, and is still served only in its own spelling.
 /// On Unix there are no short names: always empty.
 pub(crate) fn long_spellings(exports: &[(String, PathBuf)]) -> Vec<(String, PathBuf)> {
-    use crate::platform::Platform;
+    use irsync_engine::platform::Platform;
     if Platform::CURRENT != Platform::Windows {
         return Vec::new();
     }
@@ -349,7 +349,7 @@ pub(crate) fn long_spellings(exports: &[(String, PathBuf)]) -> Vec<(String, Path
 /// Every short name Windows makes holds a `~`; other names are kept with
 /// nothing looked up. A name that cannot be looked up is kept.
 fn long_names(path: &Path) -> PathBuf {
-    use crate::platform::{lstat, native_path, os_to_bytes};
+    use irsync_engine::platform::{lstat, native_path, os_to_bytes};
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -400,7 +400,7 @@ pub(crate) fn auto_export_reaches(
     rel: &RelPath,
     others: &[(String, PathBuf)],
 ) -> io::Result<Option<String>> {
-    use crate::platform::{os_to_bytes, Dir};
+    use irsync_engine::platform::{os_to_bytes, Dir};
     use std::path::Component;
     if others.is_empty() {
         return Ok(None);
@@ -502,14 +502,14 @@ pub(crate) fn walk_resolved(
 
 /// [`Walker`] over the real file system: `Dir` below `volume`'s root.
 struct RealWalker<'a> {
-    dir: crate::platform::Dir,
+    dir: irsync_engine::platform::Dir,
     volume: &'a Path,
     names: &'a [&'a [u8]],
 }
 
 impl Walker for RealWalker<'_> {
     fn child(&mut self, i: usize) -> Step {
-        use crate::platform::{cause, Cause};
+        use irsync_engine::platform::{cause, Cause};
         let opened = self
             .dir
             .open_dir(self.names[i])
@@ -529,7 +529,7 @@ impl Walker for RealWalker<'_> {
     }
 
     fn follow(&mut self, i: usize) -> io::Result<(u64, u64)> {
-        use crate::platform::{bytes_to_os, Dir};
+        use irsync_engine::platform::{bytes_to_os, Dir};
         let mut path = self.volume.to_path_buf();
         for n in &self.names[..=i] {
             path.push(bytes_to_os(n)?);
@@ -838,7 +838,7 @@ mod tests {
     #[test]
     fn an_export_on_a_share_that_is_away_is_skipped_without_waiting() {
         use super::{inner_export, on_a_share};
-        use crate::fs::paths::RelPath;
+        use irsync_engine::fs::paths::RelPath;
         use std::path::{Path, PathBuf};
         for (p, share) in [
             (r"\\192.0.2.1\share\x", true),

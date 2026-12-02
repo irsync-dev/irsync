@@ -23,31 +23,31 @@ use tokio_util::sync::CancellationToken;
 
 use crate::authz::{Access, Authorizer, AuthzError, FileAuthorizer, Permissions, Snapshot};
 use crate::autoexport::{auto_export_dir, check_root, recreate_root, AutoExportError};
-use crate::config::exports::Export;
-use crate::config::file::Config;
-use crate::config::paths::Paths;
-use crate::config::settings::{
+use crate::resolve::{containing, resolve, resolve_path, ResolveError, Resolved};
+use irsync_engine::config::exports::Export;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::settings::{
     listen_sockets, DaemonSettings, PqKeyExchange, Relay, Settings, TelemetrySettings,
 };
-use crate::fs::paths::{escape_os_path, RelPath};
-use crate::gc::{gc_if_due_skipping, nested_roots};
-use crate::identity::PassphraseSource;
-use crate::index::{Index, IndexHandle};
-use crate::net::addr::HostPort;
-use crate::net::frame::{read_msg_tapped, write_msg_tapped};
+use irsync_engine::fs::paths::{escape_os_path, RelPath};
+use irsync_engine::gc::{gc_if_due_skipping, nested_roots};
+use irsync_engine::identity::PassphraseSource;
+use irsync_engine::index::{Index, IndexHandle};
+use irsync_engine::net::addr::HostPort;
+use irsync_engine::net::frame::{read_msg_tapped, write_msg_tapped};
 #[cfg(feature = "test-hooks")]
-use crate::net::relay_guard::PublicRelays;
-use crate::net::relay_guard::{guard_for, selected_classes, wait_allowed, RelayGuard};
-use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
-use crate::net::{build_endpoint, daemon_endpoint_opts, finish_answer};
-use crate::options::Direction;
-use crate::resolve::{containing, resolve, resolve_path, ResolveError, Resolved};
-use crate::session::engine::{serve_daemon, Place, HELLO_TIMEOUT};
-use crate::session::reconnect::close_on_public;
-use crate::session::single::{is_one_component, place_single, probe_kind};
+use irsync_engine::net::relay_guard::PublicRelays;
+use irsync_engine::net::relay_guard::{guard_for, selected_classes, wait_allowed, RelayGuard};
+use irsync_engine::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
+use irsync_engine::net::{build_endpoint, daemon_endpoint_opts, finish_answer};
+use irsync_engine::options::Direction;
+use irsync_engine::session::engine::{serve_daemon, Place, HELLO_TIMEOUT};
+use irsync_engine::session::reconnect::close_on_public;
+use irsync_engine::session::single::{is_one_component, place_single, probe_kind};
 #[cfg(feature = "test-hooks")]
-use crate::session::FaultInjector;
-use crate::session::{DaemonSessions, SyncHello, HASH_WORKERS};
+use irsync_engine::session::FaultInjector;
+use irsync_engine::session::{DaemonSessions, SyncHello, HASH_WORKERS};
 
 mod admin;
 mod indexing;
@@ -245,7 +245,12 @@ impl Daemon {
         authz: Arc<dyn Authorizer>,
         endpoint: Endpoint,
     ) -> Result<Daemon> {
-        Self::with_home(settings, authz, endpoint, crate::config::paths::home_dir())
+        Self::with_home(
+            settings,
+            authz,
+            endpoint,
+            irsync_engine::config::paths::home_dir(),
+        )
     }
 
     /// As [`Daemon::new`], with `home` as the directory relative remote
@@ -373,7 +378,7 @@ impl Daemon {
 
     /// The event log every daemon receiver writes to.
     #[cfg(feature = "test-hooks")]
-    pub fn receiver_events(&self) -> crate::session::EventLog {
+    pub fn receiver_events(&self) -> irsync_engine::session::EventLog {
         self.shared.hosting().events
     }
 
@@ -397,7 +402,7 @@ impl Daemon {
 
     /// Hooks for the daemon's side of every session.
     #[cfg(feature = "test-hooks")]
-    pub fn daemon_hooks(&self) -> Arc<std::sync::Mutex<crate::session::SideHooks>> {
+    pub fn daemon_hooks(&self) -> Arc<std::sync::Mutex<irsync_engine::session::SideHooks>> {
         self.shared.hosting().daemon_hooks
     }
 
@@ -563,7 +568,7 @@ fn spawn_run(
         // Ends the run however this task ends, a panic included.
         let end = indexing::Finish::new(&shared.runs, &key);
         let indexing =
-            crate::warm::index_root_tracked(index, &root, HASH_WORKERS, false, &progress);
+            irsync_engine::warm::index_root_tracked(index, &root, HASH_WORKERS, false, &progress);
         let result = tokio::select! {
             _ = stop.cancelled() => return,
             r = indexing => r,
@@ -663,16 +668,17 @@ async fn handle(
         conn.close(1u32.into(), b"unauthorized");
         return Ok(());
     }
-    let key_exchange = crate::net::key_exchange(&conn);
+    let key_exchange = irsync_engine::net::key_exchange(&conn);
     let key_exchange = key_exchange.as_deref().unwrap_or("unknown");
     // After the grant check, so a stranger learns nothing about the setting.
-    if shared.require_pq.load(Ordering::Relaxed) && !crate::net::has_pq_key_exchange(&conn) {
+    if shared.require_pq.load(Ordering::Relaxed) && !irsync_engine::net::has_pq_key_exchange(&conn)
+    {
         tracing::warn!(
             peer = %id.fmt_short(),
             key_exchange,
             "rejecting a connection without post-quantum key exchange (pq_key_exchange = \"require\")"
         );
-        let (code, reason) = crate::net::PQ_REQUIRED_CLOSE;
+        let (code, reason) = irsync_engine::net::PQ_REQUIRED_CLOSE;
         conn.close(code.into(), reason);
         return Ok(());
     }
@@ -789,7 +795,7 @@ async fn handle(
                     .is_err()
                 {
                     tracing::info!(peer = %id.fmt_short(), "rejecting a relayed sync: no direct path");
-                    let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
+                    let (code, reason) = irsync_engine::net::DIRECT_REQUIRED_CLOSE;
                     conn.close(code.into(), reason);
                     #[cfg(feature = "test-hooks")]
                     shared
@@ -1037,7 +1043,7 @@ fn list_exports_for(snap: &Snapshot, grants: &Permissions) -> ExportList {
             };
             Some(ExportEntry {
                 name: name.clone(),
-                path: crate::platform::os_to_bytes(e.path.as_os_str()),
+                path: irsync_engine::platform::os_to_bytes(e.path.as_os_str()),
                 access: access as i32,
             })
         })
@@ -1063,15 +1069,15 @@ fn protocol_check(hello: &Hello) -> Result<(), (Code, String)> {
 /// Every Hello states what its client runs on (a peer of this protocol
 /// version always does); one that does not is malformed.
 fn platform_check(hello: &Hello) -> Result<(), (Code, String)> {
-    crate::session::family::Families::from_wire(
-        crate::platform::Platform::CURRENT,
+    irsync_engine::session::family::Families::from_wire(
+        irsync_engine::platform::Platform::CURRENT,
         hello.platform(),
     )
     .map(|_| ())
     .map_err(|_| {
         (
             Code::BadRequest,
-            crate::session::family::CLIENT_PLATFORM_UNSAID.into(),
+            irsync_engine::session::family::CLIENT_PLATFORM_UNSAID.into(),
         )
     })
 }
@@ -1152,7 +1158,8 @@ async fn serve_all_paths(
         .map(|(name, e)| (name.clone(), e.clone()))
         .collect();
     // On Windows only a path on a local drive (on Unix every path).
-    if !crate::resolve::auto_export_path_allowed(t.path, crate::platform::Platform::CURRENT) {
+    if !crate::resolve::auto_export_path_allowed(t.path, irsync_engine::platform::Platform::CURRENT)
+    {
         return Err((
             Code::BadPath,
             "automatic exports need a path on a local drive (like C:\\dir)".into(),
@@ -1258,7 +1265,7 @@ fn below_long_spelling(
     let r = containing(real, &at_real, grants, None)?;
     let mut configured = snap.exports.get(r.name)?.path.clone();
     for c in r.rel.components() {
-        configured.push(crate::platform::bytes_to_os(c).ok()?);
+        configured.push(irsync_engine::platform::bytes_to_os(c).ok()?);
     }
     Some(configured)
 }
@@ -1284,16 +1291,16 @@ fn add_auto_export(
     };
     let root = auto_export_dir(&abs, push, file_dest).map_err(refuse)?;
     // A symlink may lead to `/` or to a name that is not UTF-8.
-    let canonical = crate::platform::native_path(&root)
+    let canonical = irsync_engine::platform::native_path(&root)
         .and_then(std::fs::canonicalize)
         .map_err(|_| refuse(AutoExportError::NotFound))?;
     check_root(&canonical).map_err(refuse)?;
     // The rule for the typed path, again for where it leads: a link on a
     // local drive may lead to a network share (on Unix every root may).
-    let canonical_bytes = crate::platform::os_to_bytes(canonical.as_os_str());
+    let canonical_bytes = irsync_engine::platform::os_to_bytes(canonical.as_os_str());
     if !crate::resolve::auto_export_root_allowed(
         &canonical_bytes,
-        crate::platform::Platform::CURRENT,
+        irsync_engine::platform::Platform::CURRENT,
     ) {
         return Err((
             Code::BadPath,
@@ -1343,7 +1350,9 @@ fn admit<'a>(
     // A single file's name is placed by `place_single`, not joined here.
     // A name Windows cannot hold (`..\x`, `a:b`) is an invalid name; on
     // Unix `refused` is `None` for every name.
-    if crate::fs::names::refused(t.name, crate::platform::Platform::CURRENT).is_some() {
+    if irsync_engine::fs::names::refused(t.name, irsync_engine::platform::Platform::CURRENT)
+        .is_some()
+    {
         return Err((Code::BadPath, "invalid name".into()));
     }
     let rel = if t.single_file {
@@ -1384,8 +1393,8 @@ async fn reject(
 
 /// Probes what the kernel grants a UDP socket, as the endpoint's sockets
 /// just got, and logs the warning when that is less than irsync asks for.
-fn probe_socket_buffers() -> Option<crate::net::udp_buffers::BufferProbe> {
-    use crate::net::udp_buffers::{probe, warning_lines, Machine};
+fn probe_socket_buffers() -> Option<irsync_engine::net::udp_buffers::BufferProbe> {
+    use irsync_engine::net::udp_buffers::{probe, warning_lines, Machine};
     let p = probe()?;
     for line in warning_lines(&p, Machine::ThisDaemon) {
         tracing::warn!("{line}");
@@ -1394,8 +1403,9 @@ fn probe_socket_buffers() -> Option<crate::net::udp_buffers::BufferProbe> {
 }
 
 fn load_or_generate_identity(path: &Path, pass: &PassphraseSource) -> Result<SecretKey> {
-    let (secret, generated) = crate::identity::load_or_generate(path, pass, "irsync-daemon")
-        .with_context(|| format!("identity {}", path.display()))?;
+    let (secret, generated) =
+        irsync_engine::identity::load_or_generate(path, pass, "irsync-daemon")
+            .with_context(|| format!("identity {}", path.display()))?;
     if generated {
         tracing::info!(path = %path.display(), "generated daemon identity");
     }
@@ -1445,7 +1455,7 @@ pub async fn run_from_settings(
     // With --passphrase-file and no key the daemon refuses below; refuse
     // here instead, before the lock writes anything.
     let identity = &settings.daemon.identity;
-    crate::identity::refuse_to_generate_with_passphrase_file(identity, pass)
+    irsync_engine::identity::refuse_to_generate_with_passphrase_file(identity, pass)
         .with_context(|| format!("identity {}", identity.display()))?;
     // Held until this function returns; a second daemon on the same state
     // dir fails here, before it binds anything.
@@ -1475,7 +1485,7 @@ pub async fn run_from_settings(
     if std::io::stdout().is_terminal() {
         print!(
             "{}",
-            startup_banner(crate::build_info::LONG_VERSION.as_str(), &settings)
+            startup_banner(irsync_engine::build_info::LONG_VERSION.as_str(), &settings)
         );
     }
     let announce: Arc<dyn Fn(&Endpoint) + Send + Sync> = Arc::new(move |ep: &Endpoint| {
@@ -1498,7 +1508,7 @@ pub async fn run_from_settings(
     #[cfg(feature = "test-hooks")]
     {
         daemon.daemon_hooks().lock().unwrap().no_change_checks =
-            crate::session::no_change_checks_from_env();
+            irsync_engine::session::no_change_checks_from_env();
     }
     announce(daemon.endpoint());
     daemon.run(shutdown).await
@@ -1532,7 +1542,7 @@ pub(crate) fn startup_banner(version: &str, settings: &Settings) -> String {
 /// The sockets the daemon announces: the fault layer's when it is on.
 fn listen_addrs(ep: &Endpoint) -> Vec<SocketAddr> {
     #[cfg(feature = "netsim")]
-    if let Some(a) = crate::net::netsim::bound_addr() {
+    if let Some(a) = irsync_engine::net::netsim::bound_addr() {
         return vec![a.into()];
     }
     ep.bound_sockets()

@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use irsync_proto::v1;
 
 use crate::manage::admin::escape_controls;
-use crate::warm::{Progress, WarmReport};
+use irsync_engine::warm::{Progress, WarmReport};
 
 /// Who started a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,7 @@ fn unix(t: SystemTime) -> u64 {
 /// symlinks resolved, so that two exports of one folder share their runs.
 /// A path that cannot be resolved is its own key.
 pub(super) fn run_key(path: &Path) -> PathBuf {
-    crate::platform::native_path(path)
+    irsync_engine::platform::native_path(path)
         .and_then(std::fs::canonicalize)
         .unwrap_or_else(|_| path.to_path_buf())
 }
@@ -366,7 +366,7 @@ mod tests {
         let real = d.path().join("real");
         std::fs::create_dir(&real).unwrap();
         let link = d.path().join("link");
-        crate::platform::symlink_path(&real, &link).unwrap();
+        irsync_engine::platform::symlink_path(&real, &link).unwrap();
         assert_eq!(run_key(&link), run_key(&real));
         // A path that cannot be resolved is its own key.
         let gone = d.path().join("gone");
