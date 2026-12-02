@@ -1759,16 +1759,20 @@ mod tests {
             "irsync_telemetry_sinks::init" => {
                 tracing::enabled!(target: "irsync_telemetry_sinks::init", tracing::Level::TRACE)
             }
+            "irsync_cli::program" => {
+                tracing::enabled!(target: "irsync_cli::program", tracing::Level::TRACE)
+            }
             _ => tracing::enabled!(target: "irsync::session", tracing::Level::TRACE),
         })
     }
 
     /// The log targets of the crates split out of `irsync`.
-    const SPLIT_TARGETS: [&str; 4] = [
+    const SPLIT_TARGETS: [&str; 5] = [
         "irsync_engine::session",
         "irsync_client::connect",
         "irsync_daemon::daemon",
         "irsync_telemetry_sinks::init",
+        "irsync_cli::program",
     ];
 
     #[test]
