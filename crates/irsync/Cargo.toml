@@ -9,14 +9,15 @@ publish = false
 
 [features]
 default = ["otel"]
-test-hooks = ["irsync-engine/test-hooks"]
+test-hooks = ["irsync-engine/test-hooks", "irsync-client/test-hooks"]
 # Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
-netsim = ["irsync-engine/netsim"]
+netsim = ["irsync-engine/netsim", "irsync-client/netsim"]
 # OTLP export of spans and metrics.
 otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel"]
 
 [dependencies]
 irsync-engine = { workspace = true }
+irsync-client = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
@@ -26,7 +27,6 @@ ssh-key = { workspace = true }
 thiserror = { workspace = true }
 minisign-verify = { workspace = true }
 tracing = { workspace = true }
-metrics = { workspace = true }
 tempfile = { workspace = true }
 clap = { workspace = true }
 url = { workspace = true }
@@ -73,6 +73,8 @@ rusqlite = { workspace = true }
 blake3 = { workspace = true }
 prost-reflect = { workspace = true }
 futures-util = { workspace = true }
+# What the tests name themselves.
+metrics = { workspace = true }
 
 # Index throughput and lookups, and a whole pull: run by hand, see the file.
 [[bench]]

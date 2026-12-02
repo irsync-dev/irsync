@@ -11,7 +11,7 @@ pub use irsync_engine::{
 pub mod authz;
 pub mod autoexport;
 pub mod cli;
-pub mod client;
+pub use irsync_client as client;
 pub mod daemon;
 pub(crate) mod daemon_addr;
 pub mod daemon_lock;

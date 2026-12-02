@@ -1,3 +1,9 @@
+//! Starts the irsync engine as a client: connects to a server and runs a sync.
+
+// Unsafe code calls into the operating system, which is irsync-platform's
+// work. Anywhere else it needs its own allow and a reason.
+#![deny(unsafe_code)]
+
 //! The client side of irsync: reaching a server ([`connect`]), running a
 //! sync of one or more sources ([`sync`]) and listing a server's exports
 //! ([`list_exports`]). The command line, logging and exit codes stay in

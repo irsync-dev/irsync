@@ -2393,6 +2393,7 @@ dependencies = [
  "indicatif",
  "iroh",
  "irsync",
+ "irsync-client",
  "irsync-engine",
  "irsync-platform",
  "irsync-proto",
@@ -2424,6 +2425,19 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "irsync-client"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "irsync-engine",
+ "irsync-proto",
+ "prost",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

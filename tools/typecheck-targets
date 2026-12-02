@@ -7,11 +7,11 @@
 # irsync-engine: ring builds its C code there with clang itself, which the
 # stand-in compiler cannot replace. tools/ci.sh check on Windows runs
 # clippy on them.
-x86_64-unknown-linux-musl   irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
-aarch64-unknown-linux-musl  irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
-x86_64-apple-darwin         irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
-aarch64-apple-darwin        irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
-x86_64-unknown-freebsd      irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
-aarch64-unknown-freebsd     irsync irsync-engine irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+x86_64-unknown-linux-musl   irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+aarch64-unknown-linux-musl  irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+x86_64-apple-darwin         irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+aarch64-apple-darwin        irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+x86_64-unknown-freebsd      irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
+aarch64-unknown-freebsd     irsync irsync-engine irsync-client irsync-telemetry-sinks irsync-proto irsync-platform irsync-telemetry
 x86_64-pc-windows-msvc      filegen fileset irsync irsync-engine irsync-glob irsync-platform irsync-telemetry
 aarch64-pc-windows-msvc     filegen fileset irsync-glob irsync-platform irsync-telemetry
