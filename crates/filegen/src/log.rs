@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert!(lines[0].starts_with("# run seed=42 start_step=0 steps=10 log=\""));
         assert!(lines[0].ends_with(
-            "state=\"s.yaml\" config=\"-\" dry_run=0 started=2026-10-20T12:00:00.123456Z platform=unix caps=symlinks,sparse"
+            "state=\"s.yaml\" config=\"-\" dry_run=0 started=2026-10-20T12:00:00.123456Z platform=unix caps=symlinks,hardlinks,sparse"
         ));
         assert!(lines[1].starts_with("step=0 "));
         assert_eq!(lines[2], "# end steps_done=1 outcome=ok elapsed_ms=5");

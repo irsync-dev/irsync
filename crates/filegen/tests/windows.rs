@@ -417,7 +417,7 @@ fn without_the_symlink_capability_the_kinds_are_off() {
         Platform::Windows,
         Caps {
             symlinks: false,
-            sparse: true,
+            ..Caps::ALL
         },
     );
     let chain = Chain::from_weights(&caps::without(&default_weights(), &off)).unwrap();

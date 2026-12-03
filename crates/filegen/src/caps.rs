@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 pub struct Caps {
     /// This user may create symlinks.
     pub symlinks: bool,
+    /// The filesystem takes hard links. A state written before this key
+    /// existed was always made with them.
+    #[serde(default = "yes")]
+    pub hardlinks: bool,
     /// The filesystem takes sparse files (holes can be punched).
     pub sparse: bool,
 }
@@ -19,22 +23,32 @@ impl Caps {
     /// Every capability: what Unix always has.
     pub const ALL: Caps = Caps {
         symlinks: true,
+        hardlinks: true,
         sparse: true,
     };
 
     /// The capabilities for the log: their names joined with `,`, or `-`
     /// for none.
     pub fn log_value(self) -> String {
-        let names: Vec<&str> = [("symlinks", self.symlinks), ("sparse", self.sparse)]
-            .into_iter()
-            .filter_map(|(name, on)| on.then_some(name))
-            .collect();
+        let names: Vec<&str> = [
+            ("symlinks", self.symlinks),
+            ("hardlinks", self.hardlinks),
+            ("sparse", self.sparse),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
+        .collect();
         if names.is_empty() {
             "-".to_string()
         } else {
             names.join(",")
         }
     }
+}
+
+/// For `#[serde(default)]`: a capability a state from before its key had.
+fn yes() -> bool {
+    true
 }
 
 /// The kinds that cannot run on `platform` with `caps`, in
@@ -47,6 +61,7 @@ pub fn disabled(platform: Platform, caps: Caps) -> Vec<OpKind> {
                 platform == Platform::Windows
             }
             OpKind::Symlink | OpKind::RepointSymlink | OpKind::DeleteSymlink => !caps.symlinks,
+            OpKind::Hardlink => !caps.hardlinks,
             OpKind::PunchHole => !caps.sparse,
             _ => false,
         })
@@ -95,7 +110,7 @@ mod tests {
     fn missing_capabilities_disable_their_kinds() {
         let no_links = Caps {
             symlinks: false,
-            sparse: true,
+            ..Caps::ALL
         };
         let d = disabled(Platform::Windows, no_links);
         for k in [
@@ -108,11 +123,18 @@ mod tests {
         assert!(!d.contains(&OpKind::PunchHole));
         assert_eq!(d.len(), 8);
         let no_sparse = Caps {
-            symlinks: true,
             sparse: false,
+            ..Caps::ALL
         };
         let d = disabled(Platform::Windows, no_sparse);
         assert!(d.contains(&OpKind::PunchHole));
+        assert_eq!(d.len(), 6);
+        let no_hardlinks = Caps {
+            hardlinks: false,
+            ..Caps::ALL
+        };
+        let d = disabled(Platform::Windows, no_hardlinks);
+        assert!(d.contains(&OpKind::Hardlink));
         assert_eq!(d.len(), 6);
         // The order is OpKind::ALL's.
         assert!(d.windows(2).all(|w| w[0].index() < w[1].index()));
@@ -137,10 +159,29 @@ mod tests {
 
     #[test]
     fn log_values() {
-        let caps = |symlinks, sparse| Caps { symlinks, sparse };
-        assert_eq!(Caps::ALL.log_value(), "symlinks,sparse");
-        assert_eq!(caps(true, false).log_value(), "symlinks");
-        assert_eq!(caps(false, true).log_value(), "sparse");
-        assert_eq!(caps(false, false).log_value(), "-");
+        let caps = |symlinks, hardlinks, sparse| Caps {
+            symlinks,
+            hardlinks,
+            sparse,
+        };
+        assert_eq!(Caps::ALL.log_value(), "symlinks,hardlinks,sparse");
+        assert_eq!(caps(true, false, true).log_value(), "symlinks,sparse");
+        assert_eq!(caps(true, false, false).log_value(), "symlinks");
+        assert_eq!(caps(false, true, false).log_value(), "hardlinks");
+        assert_eq!(caps(false, false, true).log_value(), "sparse");
+        assert_eq!(caps(false, false, false).log_value(), "-");
+    }
+
+    #[test]
+    fn a_state_without_hardlinks_has_them() {
+        let caps: Caps = serde_saphyr::from_str("symlinks: false\nsparse: true\n").unwrap();
+        assert_eq!(
+            caps,
+            Caps {
+                symlinks: false,
+                hardlinks: true,
+                sparse: true,
+            }
+        );
     }
 }

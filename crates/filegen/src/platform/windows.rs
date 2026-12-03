@@ -526,7 +526,8 @@ pub fn remove_xattr(_path: &Path, _name: &str) -> io::Result<()> {
 }
 
 /// The capabilities of this machine in `dir`: `symlinks` if this user may
-/// create a symlink there, `sparse` if the filesystem takes sparse files.
+/// create a symlink there, `hardlinks` if the filesystem takes hard links
+/// (FAT32 and exFAT do not), `sparse` if it takes sparse files.
 /// Each is found by trying, with a file `.filegen-probe-{pid}` that is
 /// removed again. If that file is there already, left by a run that was
 /// killed (by a process that had this pid), the error names it; it is not
@@ -552,18 +553,34 @@ pub fn probe_caps(dir: &Path) -> io::Result<Caps> {
             true
         }
         Err(e) if e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32) => false,
+        // FAT32 and exFAT have no reparse points, so no symlinks.
+        Err(e) if sparse_unsupported(&e) => false,
         Err(e) => return Err(left_behind(e)),
     };
     let file = File::create_new(&probe).map_err(left_behind)?;
     let marked = set_sparse(&file);
     drop(file);
+    let link = dir.join(format!(".filegen-probe-{}-link", std::process::id()));
+    let linked = fs::hard_link(&probe, &link);
     fs::remove_file(&probe)?;
+    let hardlinks = match linked {
+        Ok(()) => {
+            fs::remove_file(&link)?;
+            true
+        }
+        Err(e) if sparse_unsupported(&e) => false,
+        Err(e) => return Err(left_behind(e)),
+    };
     let sparse = match marked {
         Ok(()) => true,
         Err(e) if sparse_unsupported(&e) => false,
         Err(e) => return Err(e),
     };
-    Ok(Caps { symlinks, sparse })
+    Ok(Caps {
+        symlinks,
+        hardlinks,
+        sparse,
+    })
 }
 
 /// The effective user id: none on Windows.
@@ -1024,6 +1041,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let caps = probe_caps(d.path()).unwrap();
         assert!(caps.sparse);
+        assert!(caps.hardlinks);
         assert_eq!(caps.symlinks, testutil::symlinks_available(d.path()));
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
     }
