@@ -117,15 +117,16 @@ pub fn cannot_open(loc: &Location) -> String {
     format!("cannot open manifest at {}{hint}", loc.path.display())
 }
 
-/// Whether a manifest made on `manifest` can be used on `running`.
-/// The one place that decides; step 3 of the Windows work replaces the refusal.
-pub fn usable_here(manifest: Platform, running: Platform) -> anyhow::Result<()> {
+/// Whether `update` may add to a manifest made on `manifest` when running on
+/// `running`: only on the same family, so that one manifest never mixes the
+/// entries of two systems. `check` and `list` read a manifest of either.
+pub fn updatable_here(manifest: Platform, running: Platform) -> anyhow::Result<()> {
     if manifest == running {
         return Ok(());
     }
     anyhow::bail!(
-        "this manifest was made on {}, and this is {}; fileset cannot use a manifest across the \
-         two yet",
+        "this manifest was made on {}, and this is {}; update needs a manifest made on \
+         this system",
         manifest.as_str(),
         running.as_str()
     )
@@ -161,20 +162,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn usable_here_allows_the_same_family_only() {
-        usable_here(Platform::Unix, Platform::Unix).unwrap();
-        usable_here(Platform::Windows, Platform::Windows).unwrap();
-        let e = usable_here(Platform::Unix, Platform::Windows).unwrap_err();
+    fn updatable_here_allows_the_same_family_only() {
+        updatable_here(Platform::Unix, Platform::Unix).unwrap();
+        updatable_here(Platform::Windows, Platform::Windows).unwrap();
+        let e = updatable_here(Platform::Unix, Platform::Windows).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "this manifest was made on unix, and this is windows; fileset cannot use a manifest \
-             across the two yet"
+            "this manifest was made on unix, and this is windows; update needs a manifest made on \
+             this system"
         );
-        let e = usable_here(Platform::Windows, Platform::Unix).unwrap_err();
+        let e = updatable_here(Platform::Windows, Platform::Unix).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "this manifest was made on windows, and this is unix; fileset cannot use a manifest \
-             across the two yet"
+            "this manifest was made on windows, and this is unix; update needs a manifest made on \
+             this system"
         );
     }
 }

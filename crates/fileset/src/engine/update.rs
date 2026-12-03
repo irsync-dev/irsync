@@ -8,7 +8,8 @@ use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    canonical_root, store_parent, usable_here, walk_config, CommonOpts, Outcome, Report, Warnings,
+    canonical_root, store_parent, updatable_here, walk_config, CommonOpts, Outcome, Report,
+    Warnings,
 };
 use crate::compare::{diff, Selection, Tier};
 use crate::escape::escape;
@@ -112,7 +113,7 @@ pub fn update(
     let store = RefCell::new(store::open(&loc.path, loc.backend, mode)?);
     let old_meta = store.borrow().meta()?;
     if matches!(opts.mode, Mode::Update { .. }) {
-        usable_here(old_meta.platform, Platform::CURRENT)?;
+        updatable_here(old_meta.platform, Platform::CURRENT)?;
     }
     let generation = old_meta.generation + 1;
     // Claim the generation before writing any entry with it, so no two runs, finished or
