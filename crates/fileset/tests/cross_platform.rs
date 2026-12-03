@@ -247,6 +247,34 @@ fn a_fifo_from_unix_is_not_possible_here() {
 
 #[cfg(windows)]
 #[test]
+fn a_case_only_clash_is_deleted() {
+    let dir = tree(&[("readme", "content")]);
+    settle_times(dir.path(), &["readme"]);
+    record_as_other(dir.path(), |_, _| {});
+    let mut other = stored(dir.path(), b"readme");
+    other.ino += 1;
+    add(dir.path(), &[(b"README", other)]);
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(out, "DEL README\n");
+    assert_eq!(outcome, Outcome::Differences, "{err}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_directory_case_clash_takes_its_contents() {
+    let dir = tree(&[("docs/a", "content")]);
+    settle_times(dir.path(), &["docs/a", "docs"]);
+    record_as_other(dir.path(), |_, _| {});
+    let d = stored(dir.path(), b"docs");
+    let a = stored(dir.path(), b"docs/a");
+    add(dir.path(), &[(b"Docs", d), (b"Docs/a", a)]);
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(out, "DEL Docs\nDEL Docs/a\n");
+    assert_eq!(outcome, Outcome::Differences, "{err}");
+}
+
+#[cfg(windows)]
+#[test]
 fn a_name_windows_cannot_hold_is_deleted() {
     let dir = tree(&[("f", "content")]);
     settle_times(dir.path(), &["f"]);

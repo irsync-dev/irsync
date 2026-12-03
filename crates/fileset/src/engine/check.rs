@@ -81,8 +81,9 @@ pub fn check(
     // them; they are not differences.
     let mut excluded: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut excluded_below: BTreeSet<Vec<u8>> = BTreeSet::new();
-    // Prefixes of stored paths this system cannot name (a manifest of the other platform
-    // only): nothing stored below them can be here.
+    // Prefixes of stored paths this system cannot name, or finds only under a name that
+    // differs by case (a manifest of the other platform only): nothing stored below them
+    // can be here.
     let mut unnamable: BTreeSet<Vec<u8>> = BTreeSet::new();
 
     let decide = |obs: &mut Observed| hash_or_skip(obs, &sel);
@@ -185,6 +186,20 @@ pub fn check(
         // The walk's own stat, so that the two agree on what can be seen: on Windows,
         // std's falls back to the directory listing where the walk's is refused.
         match platform::lstat(&abs) {
+            // From the other platform, NTFS may have found the path under a name that
+            // differs only by case: a different entry, and this one is missing.
+            Ok(_) if across => match platform::name_matches_on_disk(&abs) {
+                Ok(true) => {}
+                Ok(false) => {
+                    report.line(&line_del(path))?;
+                    summary.deleted += 1;
+                    unnamable.insert(unobserved_prefix(path));
+                }
+                Err(_) => {
+                    report.line(&unverified())?;
+                    summary.changed += 1;
+                }
+            },
             Ok(_) => {}
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                 if across && cross::not_possible(Platform::CURRENT, stored.kind) {

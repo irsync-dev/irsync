@@ -14,12 +14,12 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
+use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    FileAttributeTagInfo, FileBasicInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS,
-    FILE_READ_ATTRIBUTES,
+    FileAttributeTagInfo, FileBasicInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+    FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
 
@@ -100,6 +100,30 @@ fn open_for_metadata(abs: &Path) -> io::Result<File> {
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(abs)
+}
+
+/// Whether the last component of `abs` is spelled on disk exactly as given.
+/// NTFS finds a name whatever its case, so a lookup of `README` succeeds
+/// where only `Readme` exists; the directory entry tells them apart.
+pub fn name_matches_on_disk(abs: &Path) -> io::Result<bool> {
+    let Some(want) = abs.file_name() else {
+        return Ok(true);
+    };
+    let wide: Vec<u16> = abs.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut data = std::mem::MaybeUninit::<WIN32_FIND_DATAW>::zeroed();
+    // SAFETY: `wide` is NUL-terminated and outlives the call, and `data` points to
+    // writable memory the size of a WIN32_FIND_DATAW.
+    let h = unsafe { FindFirstFileW(wide.as_ptr(), data.as_mut_ptr()) };
+    if h == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `h` is the search handle FindFirstFileW just returned, closed once here.
+    unsafe { FindClose(h) };
+    // SAFETY: FindFirstFileW succeeded, so it filled `data` (which started zeroed).
+    let data = unsafe { data.assume_init() };
+    let name = &data.cFileName;
+    let len = name.iter().position(|&u| u == 0).unwrap_or(name.len());
+    Ok(name[..len].iter().copied().eq(want.encode_wide()))
 }
 
 /// Reads the metadata of `abs` without following a reparse point.
@@ -439,6 +463,22 @@ pub mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_matches_on_disk_sees_case() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Readme"), "x").unwrap();
+        std::fs::create_dir(d.path().join("Docs")).unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        assert!(name_matches_on_disk(&root.join("Readme")).unwrap());
+        assert!(!name_matches_on_disk(&root.join("README")).unwrap());
+        assert!(name_matches_on_disk(&root.join("Docs")).unwrap());
+        assert!(!name_matches_on_disk(&root.join("docs")).unwrap());
+        assert_eq!(
+            name_matches_on_disk(&root.join("gone")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 
     #[test]
     fn filetime_conversion() {

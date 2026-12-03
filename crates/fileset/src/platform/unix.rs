@@ -11,6 +11,12 @@ use std::time::Duration;
 use super::{Stat, Xattrs};
 use crate::model::{Kind, Timespec};
 
+/// Whether the last component of `abs` is spelled on disk exactly as given:
+/// always, where a lookup tells names apart by case.
+pub fn name_matches_on_disk(_abs: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
 /// Reads the metadata of `abs` without following a final symlink.
 pub fn lstat(abs: &Path) -> io::Result<Stat> {
     let md = std::fs::symlink_metadata(abs)?;
