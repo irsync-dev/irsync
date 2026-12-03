@@ -464,7 +464,8 @@ FreeBSD) or Windows. `check` and `list` read a manifest of either family;
 | `kind` | `dir`, `file` or `symlink`; any other reparse point, a junction included, is `other` |
 | `size` | the size in bytes; 0 for a directory and for a symlink |
 | `mtime` | the last write time, in steps of 100 ns |
-| `blake3`, `target` | as on Unix |
+| `blake3` | as on Unix |
+| `target` | the target as it was given when the link was made (its print name), which is what `irsync` writes and reads |
 | `ino`, `dev`, `nlink` | the file index, the volume serial number and the link count |
 | `ctime` | the NTFS change time |
 | `mode`, `uid`, `gid`, `rdev`, extended attributes | zero or empty, so never a difference |

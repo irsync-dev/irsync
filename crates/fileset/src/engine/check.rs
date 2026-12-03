@@ -190,6 +190,13 @@ pub fn check(
             // differs only by case: a different entry, and this one is missing.
             Ok(_) if across => match platform::name_matches_on_disk(&abs) {
                 Ok(true) => {}
+                // irsync skips a special file before it looks for a case clash.
+                Ok(false) if cross::not_possible(Platform::CURRENT, stored.kind) => {
+                    report.line(&line_nop(path, stored.kind))?;
+                    if let Some(n) = &mut summary.not_possible {
+                        *n += 1;
+                    }
+                }
                 Ok(false) => {
                     report.line(&line_del(path))?;
                     summary.deleted += 1;

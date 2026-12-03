@@ -247,6 +247,53 @@ fn a_fifo_from_unix_is_not_possible_here() {
 
 #[cfg(windows)]
 #[test]
+fn a_rooted_unix_symlink_as_irsync_makes_it_is_clean() {
+    let dir = tree(&[("g", "x")]);
+    if !symlinks_available(dir.path()) {
+        eprintln!("skipping: this user may not create symlinks");
+        return;
+    }
+    // irsync writes /nowhere/x as given in the print name; Windows follows \nowhere\x.
+    if let Err(e) = fileset::platform::testutil::symlink_as_irsync(
+        &dir.path().join("l"),
+        "\\nowhere\\x",
+        "/nowhere/x",
+    ) {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "cannot make the link: {e}"
+        );
+        eprintln!("skipping: cannot make the link as irsync does: {e}");
+        return;
+    }
+    settle_times(dir.path(), &["g"]);
+    record_as_other(dir.path(), |p, e| {
+        if p == b"l" {
+            e.size = b"/nowhere/x".len() as u64;
+        }
+    });
+    assert_eq!(
+        stored(dir.path(), b"l").target.as_deref(),
+        Some(&b"/nowhere/x"[..])
+    );
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(outcome, Outcome::Clean, "{out}{err}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_fifo_that_clashes_by_case_is_not_possible_here() {
+    let dir = tree(&[("P", "content")]);
+    settle_times(dir.path(), &["P"]);
+    record_as_other(dir.path(), |_, _| {});
+    add(dir.path(), &[(b"p", unix_entry(Kind::Fifo))]);
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(out, "NOP p kind=fifo\n");
+    assert_eq!(outcome, Outcome::Clean, "{err}");
+}
+
+#[cfg(windows)]
+#[test]
 fn a_case_only_clash_is_deleted() {
     let dir = tree(&[("readme", "content")]);
     settle_times(dir.path(), &["readme"]);

@@ -21,7 +21,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, WIN32_FIND_DATAW,
 };
+use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+use windows_sys::Win32::System::IO::DeviceIoControl;
 
 use super::{Stat, Xattrs};
 use crate::model::{Kind, Timespec};
@@ -160,8 +162,35 @@ pub fn lstat(abs: &Path) -> io::Result<Stat> {
 }
 
 /// The target of the symlink `abs`, as the bytes it holds.
+/// The target of the symlink at `abs` as it was given: the print name of its
+/// reparse buffer (see [`super::reparse`]), which is what irsync writes and
+/// compares. `std::fs::read_link` gives the substitute name, which differs
+/// for a target such as `/x`.
 pub fn read_link(abs: &Path) -> io::Result<Vec<u8>> {
-    Ok(os_to_bytes(std::fs::read_link(abs)?.as_os_str()))
+    let file = open_for_metadata(abs)?;
+    // MAXIMUM_REPARSE_DATA_BUFFER_SIZE: no reparse buffer is larger.
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut returned = 0u32;
+    // SAFETY: the handle is open for the call's duration; no input buffer is
+    // passed; `buf` is writable for the length given, and `returned` is a
+    // valid u32. The call is synchronous (no OVERLAPPED).
+    let ok = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle() as HANDLE,
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    buf.truncate(returned as usize);
+    Ok(wtf8::encode(&super::reparse::link_target(&buf)?))
 }
 
 /// Extended attributes are not recorded on Windows.
@@ -317,6 +346,57 @@ pub mod testutil {
         }
     }
 
+    /// A file symlink at `link` laid out as irsync makes one: `substitute` is
+    /// what Windows follows, `print` the target as given, marked relative
+    /// unless `substitute` starts with `\??\`.
+    pub fn symlink_as_irsync(link: &Path, substitute: &str, print: &str) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let flags = if substitute.starts_with("\\??\\") {
+            0
+        } else {
+            1
+        };
+        let buf = crate::platform::reparse::reparse_buffer(
+            crate::platform::reparse::TAG_SYMLINK,
+            &units(substitute),
+            &units(print),
+            flags,
+        );
+        File::create(link)?;
+        let f = OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | super::FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(link)?;
+        let mut returned = 0u32;
+        // SAFETY: the handle is open for the call's duration; `buf` is readable
+        // for the length given; no output buffer; `returned` is a valid u32;
+        // synchronous (no OVERLAPPED).
+        let ok = unsafe {
+            DeviceIoControl(
+                f.as_raw_handle() as HANDLE,
+                FSCTL_SET_REPARSE_POINT,
+                buf.as_ptr().cast(),
+                buf.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            let e = io::Error::last_os_error();
+            drop(f);
+            let _ = std::fs::remove_file(link);
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// False when this user may not create symlinks (that needs Developer
     /// Mode, an elevated process or the symlink privilege); panics instead
     /// when the environment variable `CI` is set.
@@ -463,6 +543,26 @@ pub mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_link_gives_the_target_as_irsync_wrote_it() {
+        let d = tempfile::tempdir().unwrap();
+        if !testutil::symlinks_available(d.path()) {
+            return;
+        }
+        let l = d.path().join("l");
+        if let Err(e) = testutil::symlink_as_irsync(&l, "\\nowhere\\x", "/nowhere/x") {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "cannot make the link: {e}"
+            );
+            return;
+        }
+        assert_eq!(read_link(&l).unwrap(), b"/nowhere/x");
+        let r = d.path().join("r");
+        testutil::symlink(Path::new("a\\b"), &r).unwrap();
+        assert_eq!(read_link(&r).unwrap(), b"a\\b");
+    }
 
     #[test]
     fn name_matches_on_disk_sees_case() {
