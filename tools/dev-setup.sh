@@ -92,14 +92,15 @@ version_in_cargo_bin() {
 }
 
 sha256_of() {
-    # sha256 is FreeBSD's own; -q prints only the digest.
+    # sha256 is FreeBSD's own; -q prints only the digest. sha256sum puts a
+    # \ before the hash when the path has a \ in it, as a Windows path does.
     if have sha256sum; then
         sha256sum "$1"
     elif have shasum; then
         shasum -a 256 "$1"
     else
         sha256 -q "$1"
-    fi | awk '{print $1}'
+    fi | awk '{ sub(/^\\/, "", $1); print $1 }'
 }
 
 # The directory a download is unpacked in. It goes away when the script
@@ -159,11 +160,26 @@ fetch_tool() {
     return $rc
 }
 
+# uname -m, except on Windows: Git Bash is an x86_64 program on arm64
+# Windows too, and uname names what it runs as, not the machine. The
+# registry names the machine. tools/dev-setup.py does the same.
+machine() {
+    if [ "$os" = Windows ] && have reg; then
+        case $(MSYS2_ARG_CONV_EXCL='*' reg query \
+            'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' \
+            /v PROCESSOR_ARCHITECTURE 2>/dev/null) in
+            *ARM64*) echo aarch64; return ;;
+            *AMD64*) echo x86_64; return ;;
+        esac
+    fi
+    uname -m
+}
+
 # The Rust target whose release binaries run here, or nothing. Linux takes
 # the static musl builds, so the host's libc does not matter.
 # tools/dev-setup.py has the same.
 tool_target() {
-    case $os:$(uname -m) in
+    case $os:$(machine) in
         Linux:x86_64) echo x86_64-unknown-linux-musl ;;
         Linux:aarch64 | Linux:arm64) echo aarch64-unknown-linux-musl ;;
         Darwin:x86_64) echo x86_64-apple-darwin ;;

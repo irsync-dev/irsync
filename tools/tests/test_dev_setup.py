@@ -83,6 +83,9 @@ MAC = 'case "$1" in -m) echo arm64 ;; *) echo Darwin ;; esac'
 RISCV = 'case "$1" in -m) echo riscv64 ;; *) echo Linux ;; esac'
 # Git Bash on Windows.
 WINDOWS = 'case "$1" in -m) echo x86_64 ;; *) echo MINGW64_NT-10.0-26100 ;; esac'
+# Git Bash's uname says x86_64 on arm64 Windows too; reg query names the
+# machine.
+ARM64_REG = 'echo "    PROCESSOR_ARCHITECTURE    REG_SZ    ARM64"'
 
 # The part of its download URL that tells a tool apart.
 URL_KEY = {"cargo-nextest": "nextest-rs", "cargo-deny": "cargo-deny",
@@ -795,6 +798,31 @@ cat "$HOME/dl/$file.sha" > "$HOME/expected-hash"
         # Only the binaries land there, not the rest of the archives.
         self.assertNotIn("README.md", os.listdir(bin_dir))
 
+    def test_windows_sha256sum_escaping_the_path_is_no_mismatch(self):
+        # On Windows, sha256sum puts a \ before the hash when the path has
+        # a \ in it, as the temporary directory's does.
+        downloads, archives = self.windows_downloads()
+        downloads["sha256sum"] = "printf '\\\\%s  %s\\n' \"$(cat \"$HOME/expected-hash\")\" \"$1\""
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        out, calls = self.setup(uname=WINDOWS, cl="exit 0", **downloads)
+        self.assertNotIn("refused", out)
+        bin_dir = os.path.join(self.tmp, ".cargo", "bin")
+        for file, member, name, pin, _ in archives:
+            self.assertTrue(os.path.exists(os.path.join(bin_dir, os.path.basename(member))), member)
+
+    def test_windows_on_arm_takes_the_arm64_downloads(self):
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        out, calls = self.setup(uname=WINDOWS, reg=ARM64_REG, cl="exit 0", curl="exit 22")
+        self.assertRegex(out, r"running +download cargo-nextest \S+ \(aarch64-pc-windows-msvc\)")
+        self.assertRegex(out, r"running +download actionlint \S+ \(windows_arm64\)")
+        self.assertNotIn("x86_64-pc-windows-msvc", out)
+
+    def test_windows_on_arm_downloads_the_arm64_uv(self):
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        out, calls = self.setup(uname=WINDOWS, reg=ARM64_REG, uv=None, unzip="exit 0", cl="exit 0",
+                                curl="exit 22")
+        self.assertRegex(out, r"running +download uv \S+ \(aarch64-pc-windows-msvc\)")
+
     @unittest.skipUnless(shutil.which("unzip"), "needs unzip, as Git Bash has")
     def test_windows_setup_downloads_uv_as_a_zip(self):
         import zipfile
@@ -818,8 +846,9 @@ case $url in
   *) exit 22 ;;
 esac
 """
+        # With the \ that sha256sum puts before the hash for a path with a \.
         out, calls = self.setup(uname=WINDOWS, uv=None, cl="exit 0", curl=curl,
-                                sha256sum=f'echo "{hashes[t]}  $1"')
+                                sha256sum=f"printf '\\\\%s  %s\\n' {hashes[t]} \"$1\"")
         self.assertRegex(out, rf"running +download uv {re.escape(version)} \({t}\)")
         bin_dir = os.path.join(self.tmp, ".cargo", "bin")
         self.assertTrue(os.path.exists(os.path.join(bin_dir, "uv.exe")))

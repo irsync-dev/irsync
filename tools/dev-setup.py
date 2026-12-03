@@ -191,6 +191,24 @@ def uname(flag):
     return platform.system() if flag == "-s" else platform.machine()
 
 
+# Where Windows keeps the processor type of the machine itself.
+WINDOWS_ENV_KEY = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+
+def machine():
+    """uname -m, except on Windows: Git Bash is an x86_64 program on arm64
+    Windows too, and uname names what it runs as, not the machine. The
+    registry names the machine. tools/dev-setup.sh does the same."""
+    if OS == "Windows" and have("reg"):
+        rc, out = output(["reg", "query", WINDOWS_ENV_KEY, "/v", "PROCESSOR_ARCHITECTURE"],
+                         stderr=subprocess.DEVNULL)
+        if rc == 0 and "ARM64" in out.upper():
+            return "aarch64"
+        if rc == 0 and "AMD64" in out.upper():
+            return "x86_64"
+    return uname("-m")
+
+
 def ok(what):
     print(f"  ok       {what}")
 
@@ -330,7 +348,9 @@ def sha256_of(path):
     rc, out = output(args)
     if rc:
         sys.exit(rc)
-    return field(out, 1)
+    # sha256sum puts a \ before the hash when the path has a \ in it, as
+    # a Windows path does.
+    return field(out, 1).lstrip("\\")
 
 
 def exe(name):
@@ -426,7 +446,7 @@ def tool_target():
         "Windows:x86_64": "x86_64-pc-windows-msvc",
         "Windows:aarch64": "aarch64-pc-windows-msvc",
         "Windows:arm64": "aarch64-pc-windows-msvc",
-    }.get(f"{OS}:{uname('-m')}", "")
+    }.get(f"{OS}:{machine()}", "")
 
 
 def tool_archive(crate, v, t):
@@ -535,7 +555,7 @@ def pinned_tool(name, pin, have_v, fetched, why, how):
 def install_actionlint():
     """Returns False if it cannot install; the caller reports."""
     cpu = {"x86_64": "amd64", "amd64": "amd64",  # FreeBSD says amd64
-           "aarch64": "arm64", "arm64": "arm64"}.get(uname("-m"))
+           "aarch64": "arm64", "arm64": "arm64"}.get(machine())
     if cpu is None:
         return False
     plat = f"{OS.lower()}_{cpu}"
@@ -549,7 +569,7 @@ def install_actionlint():
 
 
 def shellcheck_plat():
-    cpu = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(uname("-m"))
+    cpu = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine())
     return f"{OS.lower()}.{cpu}" if cpu else ""
 
 
@@ -774,7 +794,7 @@ def install_rustup_windows():
     host, which the shell script would get wrong for Git Bash. It adds
     ~/.cargo/bin to the user's PATH."""
     global fetch_dir
-    cpu = "aarch64" if uname("-m") in ("aarch64", "arm64") else "x86_64"
+    cpu = "aarch64" if machine() in ("aarch64", "arm64") else "x86_64"
     fetch_dir = tempfile.mkdtemp()
     init = os.path.join(fetch_dir, "rustup-init.exe")
     try:
