@@ -36,7 +36,7 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
 
 /// Overwrites `bytes` at `offset` in place (same size, mtime moves).
 fn patch(p: &Path, offset: u64, bytes: &[u8]) {
-    irsync::platform::write_all_at(
+    irsync_engine::platform::write_all_at(
         &fs::OpenOptions::new().write(true).open(p).unwrap(),
         bytes,
         offset,
@@ -69,7 +69,7 @@ async fn delta_requests_remote_chunks_before_copying_local_ones() {
 
         // The tail changes: the head's chunks are local, the tail's are not.
         patch(&src, 3 * MIB as u64, &data(MIB, 2));
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         // Every local copy takes this long: the network chunks must land
@@ -276,7 +276,7 @@ async fn delta_hashes_the_old_file_once_starting_at_plan_time() {
         patch(&src, 3 * MIB as u64, &data(MIB, 6));
         // A cold index: the receiver knows nothing about its own x.bin.
         let fresh_state = tempfile::tempdir().unwrap();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = Harness::side_for(h.local.path(), fresh_state.path());
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&opts, flow, local).await.unwrap();

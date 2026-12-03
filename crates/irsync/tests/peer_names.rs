@@ -6,16 +6,16 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
-use irsync::session::SyncHello;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
+use irsync_engine::session::SyncHello;
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
@@ -206,7 +206,7 @@ async fn a_listed_name_windows_cannot_hold_fails_that_entry() {
 /// target is made as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_to_a_network_or_device_path_is_not_created() {
-    if !irsync::platform::testutil::symlinks_available() {
+    if !irsync_engine::platform::testutil::symlinks_available() {
         eprintln!("skipping: this process may not make symlinks");
         return;
     }
@@ -270,7 +270,7 @@ async fn a_link_to_a_network_or_device_path_is_not_created() {
 /// arrive.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pulled_link_to_a_network_path_is_not_created() {
-    if !irsync::platform::testutil::symlinks_available() {
+    if !irsync_engine::platform::testutil::symlinks_available() {
         assert!(
             std::env::var_os("CI").is_none(),
             "CI must be able to make symlinks"

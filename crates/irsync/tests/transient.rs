@@ -8,16 +8,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[cfg(unix)]
-use irsync::fs::paths::RelPath;
+use irsync_engine::fs::paths::RelPath;
 #[cfg(unix)]
-use irsync::fs::transient::{is_transient, retry_with};
-use irsync::fs::transient::{waits, RETRIES};
+use irsync_engine::fs::transient::{is_transient, retry_with};
+use irsync_engine::fs::transient::{waits, RETRIES};
 #[cfg(unix)]
-use irsync::index::Index;
+use irsync_engine::index::Index;
 #[cfg(unix)]
-use irsync::part_file::FileWriter;
+use irsync_engine::part_file::FileWriter;
 #[cfg(unix)]
-use irsync::platform::testutil::errno;
+use irsync_engine::platform::testutil::errno;
 #[cfg(unix)]
 use irsync_proto::chunk::digest_bytes;
 
@@ -126,7 +126,7 @@ static EXHAUSTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// and returns the files holding it full.
 #[cfg(unix)]
 fn exhaust_descriptors() -> Vec<std::fs::File> {
-    use irsync::platform::testutil::{open_file_limits, set_open_file_limits};
+    use irsync_engine::platform::testutil::{open_file_limits, set_open_file_limits};
     let (soft, hard) = open_file_limits().unwrap();
     let low = soft.min(256);
     set_open_file_limits(low, hard).unwrap();
@@ -220,7 +220,7 @@ async fn an_inplace_writer_opens_its_directory_once_descriptors_free_up() {
     let held = exhaust_descriptors();
     let opener = tokio::task::spawn_blocking(move || {
         let rel = RelPath::new(b"dir/f.bin").unwrap();
-        let src = irsync::part_file::CloneSource {
+        let src = irsync_engine::part_file::CloneSource {
             file: &old,
             digest: &cl,
         };

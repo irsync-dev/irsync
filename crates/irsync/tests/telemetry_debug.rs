@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use irsync::platform::testutil::{send_signal, Signal};
+use irsync_engine::platform::testutil::{send_signal, Signal};
 
 /// Kills the child when the test ends, pass or fail.
 struct Guard(Child);
@@ -96,7 +96,7 @@ fn start_daemon(tmp: &Path, debug_addr: Option<&str>) -> Daemon {
         .unwrap()
         .to_string();
     let debug = debug_addr.map_or(String::new(), |a| format!("debug_addr = {a:?}\n"));
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &config,
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n{debug}\

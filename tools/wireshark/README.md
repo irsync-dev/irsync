@@ -2,7 +2,7 @@
 
 `IRSYNC_CAPTURE=<file>` makes irsync write every protocol message to a
 pcapng file. It opens in stock Wireshark, with no plugin. Each packet is one
-`irsync.capture.v1.Record` (`proto/irsync/capture/v1/record.proto`), which
+`irsync.capture.v1.Record` (`crates/irsync-proto/proto/irsync/capture/v1/record.proto`), which
 Wireshark decodes with its built-in protobuf dissector. Fake addresses: the
 daemon is `fd69:7273::1:0:0`, clients are `fd69:7273::<connection>`.
 
@@ -13,7 +13,7 @@ of a capture with its size.
 ## Files
 
 - `open-capture.sh FILE` starts `wireshark` with the two settings below and
-  the `proto/` directory found relative to the script. Nothing is saved.
+  the `crates/irsync-proto/proto/` directory found relative to the script. Nothing is saved.
   On macOS, `wireshark` may not be on `PATH`; use
   `/Applications/Wireshark.app/Contents/MacOS/Wireshark` (put it on `PATH`
   or edit the script).
@@ -21,7 +21,7 @@ of a capture with its size.
   settings kept. In Wireshark: Configuration Profiles, Import, From
   Directory, pick `profile/`. Then edit the one line in
   Preferences, Protocols, Protobuf, Protobuf search paths so it points to
-  `proto/` in your clone (the shipped line is `~/irsync/proto`, which
+  `crates/irsync-proto/proto/` in your clone (the shipped line is `~/irsync/crates/irsync-proto/proto`, which
   Wireshark does not expand; use the full path).
 
 The two settings, also usable with `tshark`. The search path must be
@@ -30,23 +30,23 @@ directory.
 
 ```sh
 -o protobuf.default_type:irsync.capture.v1.Record
--o 'uat:protobuf_search_paths:"/full/path/to/irsync/proto","TRUE"'
+-o 'uat:protobuf_search_paths:"/full/path/to/irsync/crates/irsync-proto/proto","TRUE"'
 ```
 
 ## tshark on Ubuntu
 
 Ubuntu ships an AppArmor profile for `tshark` (`/etc/apparmor.d/tshark`)
 that lets it read `/tmp` but not your home directory. With the clone in your
-home, tshark cannot read `proto/`, says nothing, and shows every packet as
+home, tshark cannot read `crates/irsync-proto/proto/`, says nothing, and shows every packet as
 `Message: <UNKNOWN>`. `sudo journalctl -k | grep 'profile="tshark"'` shows
 the denials. Copy the protos out first:
 
 ```sh
-cp -r proto /tmp/irsync-proto
+cp -r crates/irsync-proto/proto /tmp/irsync-proto
 ```
 
 and give `/tmp/irsync-proto` as the search path. The Wireshark GUI has no
-such profile and reads `proto/` in place.
+such profile and reads `crates/irsync-proto/proto/` in place.
 
 ## Checking the layout by hand
 

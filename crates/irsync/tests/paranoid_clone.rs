@@ -9,7 +9,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -22,16 +22,16 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use common::{Flow, Harness};
-use irsync::fs::paths::RelPath;
-use irsync::hasher::HashHook;
-use irsync::platform::clone::Clones;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::hasher::HashHook;
+use irsync_engine::platform::clone::Clones;
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::set_mode;
 #[cfg(unix)]
-use irsync::platform::{mtime_of, write_all_at};
-use irsync::session::EventLog;
+use irsync_engine::platform::{mtime_of, write_all_at};
+use irsync_engine::session::EventLog;
 #[cfg(unix)]
-use irsync::session::PartsFault;
+use irsync_engine::session::PartsFault;
 
 const MIB: usize = 1024 * 1024;
 const SIZE: usize = 8 * MIB;
@@ -68,11 +68,13 @@ fn set_mtime(p: &Path, secs: u64) {
         .unwrap();
 }
 
-fn paranoid_opts(extra: &[&str]) -> irsync::options::SyncOptions {
+fn paranoid_opts(extra: &[&str]) -> irsync_engine::options::SyncOptions {
     let mut argv = vec!["irsync"];
     argv.extend_from_slice(extra);
     argv.extend(["--paranoid", "src/", "host:m/"]);
-    irsync::options::SyncOptions::from_args(&irsync::cli::Args::try_parse_from(argv).unwrap())
+    irsync_engine::options::SyncOptions::from_args(
+        &irsync_cli::cli::Args::try_parse_from(argv).unwrap(),
+    )
 }
 
 fn uid() -> u32 {
@@ -104,7 +106,7 @@ fn reflinks(dir: &Path) -> bool {
         let clones = Clones::new("probe").within(dir.to_path_buf());
         let cloned = clones
             .clone_file(&probe, || {
-                irsync::fs::safe::open_regular_nofollow_stat(&probe)
+                irsync_engine::fs::safe::open_regular_nofollow_stat(&probe)
             })
             .ok()
             .flatten();
@@ -137,7 +139,7 @@ fn sending_side(
     base: &Path,
     hook: Option<HashHook>,
     events: &EventLog,
-) -> irsync::session::LocalSide {
+) -> irsync_engine::session::LocalSide {
     let mut local = h.local_side();
     match flow {
         Flow::Push => {
@@ -256,7 +258,7 @@ async fn run_rewritten(
     tempfile::TempDir,
     Harness,
     Arc<Seen>,
-    irsync::session::Outcome,
+    irsync_engine::session::Outcome,
     Vec<String>,
 )> {
     let (base, h) = reflink_harness().await?;
@@ -481,9 +483,9 @@ async fn walk_skips_clone_folders() {
         fs::create_dir_all(dst.join(".irsync-clones-1000")).unwrap();
         fs::write(dst.join(".irsync-clones-1000/keep"), b"keep").unwrap();
         let args =
-            irsync::cli::Args::try_parse_from(["irsync", "-a", "--delete", "src/", "host:m/"])
+            irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--delete", "src/", "host:m/"])
                 .unwrap();
-        let opts = irsync::options::SyncOptions::from_args(&args);
+        let opts = irsync_engine::options::SyncOptions::from_args(&args);
         let out = h.run(&opts, flow).await.unwrap();
         assert_eq!(out.exit_code(), 0, "{:?}", out.errors);
         assert_eq!(fs::read(dst.join("d/real")).unwrap(), b"real");

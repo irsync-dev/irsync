@@ -9,7 +9,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
@@ -18,8 +18,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use common::{Flow, Harness};
-use irsync::platform::testutil::{is_fifo, mkfifo, set_mode, set_times, symlink};
-use irsync::platform::{file_id, mode_of, mtime_of, nlink_of};
+use irsync_engine::platform::testutil::{is_fifo, mkfifo, set_mode, set_times, symlink};
+use irsync_engine::platform::{file_id, mode_of, mtime_of, nlink_of};
 
 fn data(n: usize, seed: u32) -> Vec<u8> {
     let mut x = seed.wrapping_mul(2654435761).wrapping_add(1);
@@ -206,10 +206,11 @@ fn compare(label: &str, a: &Path, b: &Path) {
     assert!(!ga.is_empty(), "{label}: fixture lost its hard-link pair");
 }
 
-fn opts() -> irsync::options::SyncOptions {
-    let args = irsync::cli::Args::try_parse_from(["irsync", "-aH", "--delete", "src/", "host:m/"])
-        .unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+fn opts() -> irsync_engine::options::SyncOptions {
+    let args =
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-aH", "--delete", "src/", "host:m/"])
+            .unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 /// True for GNU rsync >= 3.1 (nanosecond mtimes). Apple's bundled rsync 2.6.9

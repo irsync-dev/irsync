@@ -2,9 +2,9 @@
 
 use anyhow::bail;
 
-use crate::config::clients::Clients;
-use crate::config::servers::Servers;
-use crate::identity::parse_endpoint_id;
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::servers::Servers;
+use irsync_engine::identity::parse_endpoint_id;
 
 /// What the host is to the saved config, before the pairing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub struct PairTarget {
 pub fn target(servers: &Servers, clients: &Clients, host: &str) -> anyhow::Result<PairTarget> {
     let typed = host.strip_suffix(':').unwrap_or(host);
     let is_id = parse_endpoint_id(typed).is_ok();
-    let by_ssh = crate::client::saved_by_ssh(servers, clients, typed)?;
+    let by_ssh = irsync_client::saved_by_ssh(servers, clients, typed)?;
     let found_as = by_ssh.as_ref().map(|_| typed.to_string());
     let name = by_ssh.as_deref().unwrap_or(typed);
     let saved = servers.get(name);
@@ -79,7 +79,7 @@ mod tests {
 
     fn target_in(toml: &str, host: &str) -> anyhow::Result<PairTarget> {
         let path = std::path::Path::new("irsync.toml");
-        let c = crate::config::file::Config::parse(toml, path).unwrap();
+        let c = irsync_engine::config::file::Config::parse(toml, path).unwrap();
         target(&c.servers, &c.clients, host)
     }
 

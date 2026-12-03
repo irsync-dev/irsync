@@ -4,13 +4,13 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
 use common::{Flow, Harness};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(30), f)
@@ -99,7 +99,7 @@ async fn dry_run_verbose_push_lists_files() {
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         let mut listed = Vec::new();
         while let Ok(e) = rx.try_recv() {
-            if let irsync::session::Event::WouldTransfer(p) = e {
+            if let irsync_engine::session::Event::WouldTransfer(p) = e {
                 listed.push(String::from_utf8_lossy(p.as_bytes()).into_owned());
             }
         }
@@ -121,7 +121,7 @@ async fn push_with_a_partial_dir_outside_the_destination_is_refused() {
                 .connect(h.daemon.addr.clone(), irsync_proto::ALPN)
                 .await
                 .unwrap();
-            let err = irsync::session::engine::run_client(
+            let err = irsync_engine::session::engine::run_client(
                 conn.clone(),
                 Harness::hello(Flow::Push),
                 h.local_side(),
@@ -171,7 +171,7 @@ async fn push_with_a_relative_partial_dir_keeps_parts_under_the_destination_root
             fs::write(h.local.path().join(format!("f{i}")), vec![i; 2 << 20]).unwrap();
         }
         h.daemon.fault.drop_after_bytes(3 << 20);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             max: Duration::ZERO,
             ..Default::default()
         };
@@ -215,7 +215,7 @@ async fn push_with_a_relative_partial_dir_keeps_parts_under_the_destination_root
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn push_without_perms_or_times_leaves_them_to_the_daemon() {
-    use irsync::platform::{mode_of, mtime_of, testutil::set_mode};
+    use irsync_engine::platform::{mode_of, mtime_of, testutil::set_mode};
     within30(async {
         let h = Harness::new().await;
         let (src, dst) = (h.local.path().join("f"), h.export.path().join("f"));
@@ -243,7 +243,7 @@ async fn push_without_perms_or_times_leaves_them_to_the_daemon() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn push_without_links_or_specials_skips_them() {
-    use irsync::platform::testutil::{is_fifo, mkfifo, symlink};
+    use irsync_engine::platform::testutil::{is_fifo, mkfifo, symlink};
     within30(async {
         let h = Harness::new().await;
         fs::write(h.local.path().join("f"), b"x").unwrap();
@@ -280,7 +280,7 @@ async fn push_without_links_or_specials_skips_them() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_hard_links_only_with_h() {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     within30(async {
         let h = Harness::new().await;
         fs::write(h.local.path().join("a"), b"same").unwrap();

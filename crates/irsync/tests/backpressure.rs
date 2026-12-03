@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{archive_opts, assert_trees_equal, with_stream_window, Flow, Harness};
-use irsync::options::DeleteMode;
-use irsync::session::reconnect::ReconnectOpts;
-use irsync::session::PartsFault;
+use irsync_engine::options::DeleteMode;
+use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::session::PartsFault;
 use irsync_proto::v1::control::Msg;
 use irsync_proto::v1::file_entry::Kind;
 use irsync_proto::v1::listing_frame::Frame;
@@ -223,7 +223,7 @@ async fn slow_planner(flow: Flow) {
         for i in 0..2000 {
             let target = format!("{}/t{i:05}", "x".repeat(3500 / SHORTER as usize));
             let link = h.src(flow).join(format!("d{:02}/l{i:05}", i % 50));
-            irsync::platform::testutil::symlink(Path::new(&target), &link).unwrap();
+            irsync_engine::platform::testutil::symlink(Path::new(&target), &link).unwrap();
         }
         let peak = Arc::new(AtomicUsize::new(0));
         let waits = Arc::new(AtomicU64::new(0));
@@ -433,7 +433,7 @@ fn deep_tree(root: &Path, dirs: u32) -> std::path::PathBuf {
 /// Sets the mode of every directory and file below `base`.
 #[cfg(unix)]
 fn chmod_all(base: &Path, dirs: u32, files: u32) {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     for d in fs::read_dir(base).unwrap() {
         let dir = d.unwrap().path();
         for f in fs::read_dir(&dir).unwrap() {
@@ -1084,7 +1084,7 @@ async fn a_peer_that_stops_reading_control_fails_the_session() {
             .connect(h.daemon.addr.clone(), irsync_proto::ALPN)
             .await
             .unwrap();
-        let out = irsync::session::engine::run_client(
+        let out = irsync_engine::session::engine::run_client(
             conn.clone(),
             Harness::hello(flow),
             local,
@@ -1546,7 +1546,7 @@ async fn a_sender_failing_before_its_listing_reports_its_own_error() {
 // Not on Windows: NTFS gives a file at most 1023 names, and this needs 3000.
 #[cfg(unix)]
 async fn link_checks_wait_on_the_receiver_not_in_the_sender() {
-    use irsync::platform::testutil::file_id;
+    use irsync_engine::platform::testutil::file_id;
     const LINKS: usize = 3000;
     const LIMIT: usize = 4 * 1024;
     within120(async {

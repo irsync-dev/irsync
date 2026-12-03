@@ -4,6 +4,8 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Stress tests irsync by running it against a daemon under load and checking the copy"
 
 [[bin]]
 name = "irsync-stress"
@@ -21,7 +23,7 @@ rand_chacha = { workspace = true }
 serde_json = { workspace = true }
 jiff = { workspace = true }
 anyhow = { workspace = true }
-filegen = { path = "../filegen" }
+filegen = { workspace = true }
 xattr = { workspace = true }
 
 [dev-dependencies]

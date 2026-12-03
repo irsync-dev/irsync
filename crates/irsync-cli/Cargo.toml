@@ -1,0 +1,48 @@
+[package]
+name = "irsync-cli"
+description = "irsync's command line: arguments, output, progress, and pairing and setup over ssh"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["otel"]
+test-hooks = ["irsync-engine/test-hooks", "irsync-client/test-hooks", "irsync-daemon/test-hooks"]
+# Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
+netsim = ["irsync-engine/netsim", "irsync-client/netsim", "irsync-daemon/netsim"]
+# OTLP export of spans and metrics.
+otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel"]
+
+[dependencies]
+irsync-engine = { workspace = true }
+irsync-client = { workspace = true }
+irsync-daemon = { workspace = true }
+irsync-platform = { workspace = true }
+irsync-telemetry = { workspace = true }
+irsync-telemetry-sinks = { workspace = true }
+irsync-proto = { workspace = true }
+iroh = { workspace = true }
+ssh-key = { workspace = true }
+minisign-verify = { workspace = true }
+tracing = { workspace = true }
+tempfile = { workspace = true }
+clap = { workspace = true }
+url = { workspace = true }
+# Only to check a downloaded release tarball against sha256.sum.
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+anyhow = { workspace = true }
+indicatif = { workspace = true }
+console = { workspace = true }
+
+[dev-dependencies]
+# Runs the test-hooks tests under a plain `cargo test -p irsync-cli`.
+# No default features: `--no-default-features` must reach the test builds too.
+irsync-cli = { path = ".", default-features = false, features = ["test-hooks"] }
+
+[lints]
+workspace = true

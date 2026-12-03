@@ -1,15 +1,15 @@
 #[path = "common/bin.rs"]
 mod bin;
 
-use irsync::identity::{
+use irsync_engine::identity::{
     endpoint_id_of_public_key, generate_openssh, generate_openssh_with, load_client_identity,
     load_identity_interactive, load_or_generate, load_secret_key, parse_endpoint_id,
     public_key_line, read_passphrase_file, write_new, IdentityError, KeySource, PassphraseSource,
 };
 #[cfg(unix)]
-use irsync::platform::mode_of;
+use irsync_engine::platform::mode_of;
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::set_mode;
 use ssh_key::getrandom::SysRng;
 use ssh_key::rand_core::UnwrapErr;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
@@ -62,7 +62,7 @@ fn encrypted_key_needs_passphrase() {
 fn rsa_key_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rsa");
-    irsync::fs::private::write(&path, include_str!("fixtures/rsa_test_key")).unwrap();
+    irsync_engine::fs::private::write(&path, include_str!("fixtures/rsa_test_key")).unwrap();
     assert!(matches!(
         load_secret_key(&path, None),
         Err(IdentityError::NotEd25519)
@@ -102,7 +102,7 @@ fn keys_from_earlier_versions_keep_their_endpoint_id() {
         ),
     ] {
         let path = dir.path().join(name);
-        irsync::fs::private::write(&path, key).unwrap();
+        irsync_engine::fs::private::write(&path, key).unwrap();
         let want = parse_endpoint_id(id).unwrap();
         let src = PassphraseSource {
             env: Some(pass.into()),
@@ -142,7 +142,7 @@ fn keys_from_earlier_versions_keep_their_endpoint_id() {
 fn generate_refuses_existing_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("id");
-    irsync::fs::private::write(&path, "precious").unwrap();
+    irsync_engine::fs::private::write(&path, "precious").unwrap();
     assert!(matches!(
         generate_openssh(&path, "c"),
         Err(IdentityError::AlreadyExists(_))
@@ -206,7 +206,7 @@ fn encrypted_identity_via_env_and_file() {
     assert_eq!(sk.public().as_bytes(), &want);
     // From a file (first line, trailing newline ignored); it wins over env.
     let file = dir.path().join("pass");
-    irsync::fs::private::write(&file, "hunter2\n").unwrap();
+    irsync_engine::fs::private::write(&file, "hunter2\n").unwrap();
     let from_file = PassphraseSource {
         file: Some(file),
         env: Some("wrong".into()),
@@ -240,7 +240,7 @@ fn id_daemon_unlocks_encrypted_identity_from_env_without_tty() {
         .write_openssh_file(&id, LineEnding::LF)
         .unwrap();
     let cfg = dir.path().join("d.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &cfg,
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n",
@@ -282,7 +282,7 @@ fn id_daemon_unlocks_encrypted_identity_from_env_without_tty() {
     );
     // --passphrase-file, as for a sync and the daemon, on `id show` and `show`.
     let pf = dir.path().join("pass");
-    irsync::fs::private::write(&pf, "s3cret\n").unwrap();
+    irsync_engine::fs::private::write(&pf, "s3cret\n").unwrap();
     // `show` also needs the client key, which the flag will not generate on
     // the side: make it (encrypted) first.
     let o = bin::irsync_command(&home)
@@ -333,13 +333,13 @@ fn an_ssh_key_that_does_not_unlock_is_named_in_the_error() {
         .write_openssh_file(&ssh, LineEnding::LF)
         .unwrap();
     let cfg = dir.path().join("c.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &cfg,
         format!("state_dir = {:?}\n", dir.path().join("state")),
     )
     .unwrap();
     let pf = dir.path().join("pass");
-    irsync::fs::private::write(&pf, "another\n").unwrap();
+    irsync_engine::fs::private::write(&pf, "another\n").unwrap();
     let o = bin::irsync_command(&home)
         .args(["show", "--config"])
         .arg(&cfg)
@@ -538,7 +538,7 @@ fn generate_without_a_passphrase_is_unencrypted_as_before() {
 fn nothing_is_generated_on_the_side_with_a_passphrase_file() {
     let d = tempfile::tempdir().unwrap();
     let pf = d.path().join("p");
-    irsync::fs::private::write(&pf, "hunter2\n").unwrap();
+    irsync_engine::fs::private::write(&pf, "hunter2\n").unwrap();
     let with_file = PassphraseSource {
         file: Some(pf.clone()),
         ..PassphraseSource::default()
@@ -598,7 +598,7 @@ fn the_passphrase_file_is_read_up_to_its_first_line_ending() {
         ("", ""),
         ("\nhunter2\n", ""),
     ] {
-        irsync::fs::private::write(&f, text).unwrap();
+        irsync_engine::fs::private::write(&f, text).unwrap();
         assert_eq!(read_passphrase_file(&f, false).unwrap(), want, "{text:?}");
     }
     assert!(read_passphrase_file(&d.path().join("missing"), false).is_err());
@@ -608,8 +608,8 @@ fn the_passphrase_file_is_read_up_to_its_first_line_ending() {
 fn a_key_made_with_one_line_ending_unlocks_with_the_other() {
     let d = tempfile::tempdir().unwrap();
     let (unix, windows) = (d.path().join("unix"), d.path().join("windows"));
-    irsync::fs::private::write(&unix, "hunter2\n").unwrap();
-    irsync::fs::private::write(&windows, "hunter2\r\n").unwrap();
+    irsync_engine::fs::private::write(&unix, "hunter2\n").unwrap();
+    irsync_engine::fs::private::write(&windows, "hunter2\r\n").unwrap();
     for (made_with, opened_with) in [(&unix, &windows), (&windows, &unix)] {
         let path = d.path().join(format!(
             "key-{}",
@@ -635,12 +635,14 @@ fn a_key_other_users_can_read_is_noticed() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("id");
     generate_openssh(&p, "test@irsync").unwrap();
-    assert!(!irsync::identity::open_to_others(&p));
+    assert!(!irsync_engine::identity::open_to_others(&p));
     for open in [0o640, 0o604, 0o620] {
         set_mode(&p, open).unwrap();
-        assert!(irsync::identity::open_to_others(&p), "{open:o}");
+        assert!(irsync_engine::identity::open_to_others(&p), "{open:o}");
     }
-    assert!(!irsync::identity::open_to_others(&d.path().join("missing")));
+    assert!(!irsync_engine::identity::open_to_others(
+        &d.path().join("missing")
+    ));
 }
 
 /// A private key and a passphrase file are for their owner only. One that
@@ -691,7 +693,7 @@ fn a_key_or_passphrase_file_open_to_other_users_is_refused() {
         .unwrap()
         .public();
     let pf = d.path().join("pf");
-    irsync::fs::private::write(&pf, "hunter2\n").unwrap();
+    irsync_engine::fs::private::write(&pf, "hunter2\n").unwrap();
     let with = |allow_open| PassphraseSource {
         file: Some(pf.clone()),
         allow_open,

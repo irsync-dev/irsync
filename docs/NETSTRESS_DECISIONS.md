@@ -10,7 +10,7 @@ Where the code and the spec differ, the code is what shipped.
 ## Calls
 
 1. **Profile numbers.** They are a proposal, not measurements, and live in
-   `crates/irsync/src/net/netsim/profile.rs`.
+   `crates/irsync-engine/src/net/netsim/profile.rs`.
    - `4g-vehicle`: down 2 to 30 Mbit/s, up 0.7 to 10 Mbit/s, the rate
      redrawn every 2 to 6 s; queue 512 KiB down and 256 KiB up; 30 ms one
      way, 20 ms jitter; bursty loss (good state 0.2%, bad state 20%, 0.4%
@@ -61,7 +61,7 @@ Where the code and the spec differ, the code is what shipped.
    client is stream i. Each generator's seed is the run seed, the side, the
    stream number and the purpose (link or outages) folded together through
    splitmix64, one part after another (`fault_seed` in
-   `crates/irsync/src/net/netsim/mod.rs`). Why: the processes must not make
+   `crates/irsync-engine/src/net/netsim/mod.rs`). Why: the processes must not make
    correlated decisions, and an iteration's faults should not depend on how
    many earlier iterations ran. The first version XORed the parts with fixed
    tags, which made streams collide: client iteration 3's uplink drew the
@@ -298,7 +298,8 @@ failure left behind.
 The timing is exact. Under `dsl-video` push every failing sync takes 61
 to 62 s, and the files fail 60.0 s after `session started`. Under
 `4g-vehicle` push the files fail 60 s after the session resumes from its
-dead zone. That is `STOPPED_TIMEOUT` in `crates/irsync/src/send.rs`: after
+dead zone. That was the `STOPPED_TIMEOUT` wait (since removed) in
+`crates/irsync-engine/src/data_stream.rs`: after
 writing a range and calling `finish()`, the sender waits at most 60 s for
 the receiver to confirm it.
 

@@ -4,13 +4,13 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::platform::testutil::{nlink, symlink};
+use irsync_engine::platform::testutil::{nlink, symlink};
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
@@ -42,7 +42,7 @@ async fn push_with(
     h: &Harness,
     after: &'static [u8],
     extra: Vec<FileEntry>,
-) -> irsync::session::Outcome {
+) -> irsync_engine::session::Outcome {
     let mut local = h.local_side();
     local.hooks.inject_listing = Some(Arc::new(move |e: &FileEntry| {
         if e.path == after {
@@ -56,7 +56,7 @@ async fn push_with(
         .expect("session")
 }
 
-fn has_error(out: &irsync::session::Outcome, path: &[u8], needle: &str) -> bool {
+fn has_error(out: &irsync_engine::session::Outcome, path: &[u8], needle: &str) -> bool {
     out.errors
         .iter()
         .any(|(p, m)| p.as_bytes() == path && m.contains(needle))
@@ -150,7 +150,7 @@ async fn single_file_session_takes_only_its_file() {
     fs::write(&src, b"the one file").unwrap();
     fs::write(h.export.path().join("kept"), b"already here").unwrap();
 
-    let (parent, name) = irsync::session::single::split_last(&src);
+    let (parent, name) = irsync_engine::session::single::split_last(&src);
     let mut hello = Harness::hello(Flow::Push);
     hello.req.path = b"m".to_vec();
     hello.req.contents_only = true;
@@ -203,7 +203,7 @@ async fn single_file_session_takes_no_directory_under_its_name() {
     let src = h.local.path().join("one");
     fs::write(h.export.path().join("one"), b"already here").unwrap();
 
-    let (parent, name) = irsync::session::single::split_last(&src);
+    let (parent, name) = irsync_engine::session::single::split_last(&src);
     let mut hello = Harness::hello(Flow::Push);
     hello.req.single_file = true;
     hello.req.name = name.clone();
@@ -232,8 +232,8 @@ async fn single_file_session_takes_no_directory_under_its_name() {
 /// already in the destination must stay as it is.
 #[tokio::test]
 async fn excluded_paths_in_the_peers_listing_are_refused() {
-    use irsync::cli::Args;
-    use irsync::options::SyncOptions;
+    use irsync_cli::cli::Args;
+    use irsync_engine::options::SyncOptions;
     let h = Harness::new().await;
     let outside = tempfile::tempdir().unwrap();
     fs::write(h.local.path().join("real.txt"), b"real content").unwrap();
@@ -253,7 +253,7 @@ async fn excluded_paths_in_the_peers_listing_are_refused() {
         .unwrap(),
     );
     let mut local = h.local_side();
-    local.filters = Arc::new(irsync::filter::FilterSet::from_rules(&opts.filters).unwrap());
+    local.filters = Arc::new(irsync_engine::filter::FilterSet::from_rules(&opts.filters).unwrap());
     let target = outside.path().as_os_str().as_encoded_bytes().to_vec();
     local.hooks.inject_listing = Some(Arc::new(move |e: &FileEntry| {
         if e.path.is_empty() {
@@ -304,12 +304,14 @@ mod attack {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use irsync::delete::DeletePass;
-    use irsync::fs::paths::RelPath;
-    use irsync::fs::safe::{create_dir_all_beneath, open_regular_beneath, Beneath, DirStack};
-    use irsync::options::DeleteMode;
-    use irsync::platform::testutil::swap_for_link;
-    use irsync::platform::{Create, Open};
+    use irsync_engine::delete::DeletePass;
+    use irsync_engine::fs::paths::RelPath;
+    use irsync_engine::fs::safe::{
+        create_dir_all_beneath, open_regular_beneath, Beneath, DirStack,
+    };
+    use irsync_engine::options::DeleteMode;
+    use irsync_engine::platform::testutil::swap_for_link;
+    use irsync_engine::platform::{Create, Open};
     use irsync_proto::v1::file_entry::Kind;
 
     /// Tries of the operation per test at the least, each racing the

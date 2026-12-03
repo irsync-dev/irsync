@@ -542,7 +542,9 @@ is in a password manager. Nothing of it is on GitHub. The public key is in
 
 **A second key.** Another maintainer makes their own key, as in
 [A second key](release-signing-key.md#a-second-key), and a pull request
-adds their public key to [`release-keys.pub`](../../../packaging/signing/release-keys.pub) below the first one. A release
+adds their public key to [`release-keys.pub`](../../../packaging/signing/release-keys.pub) below the first one. Change the copy in
+`crates/irsync-engine/src/release-keys.pub` too, and the `packed_copies` test
+fails until they match. A release
 signed with either key passes. The new key can sign from the first release
 that lists it.
 

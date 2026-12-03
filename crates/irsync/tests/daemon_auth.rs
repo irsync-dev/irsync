@@ -8,11 +8,11 @@ use common::{
     spawn_daemon_with_state, within, DaemonHandle,
 };
 use iroh::Endpoint;
-use irsync::authz::{Access, FileAuthorizer, MemoryAuthorizer, Permissions};
-use irsync::config::paths::Paths;
-use irsync::net::frame::{read_body, read_msg, write_msg};
-use irsync::options::Direction;
-use irsync::session::SyncHello;
+use irsync_daemon::authz::{Access, FileAuthorizer, MemoryAuthorizer, Permissions};
+use irsync_engine::config::paths::Paths;
+use irsync_engine::net::frame::{read_body, read_msg, write_msg};
+use irsync_engine::options::Direction;
+use irsync_engine::session::SyncHello;
 use irsync_proto::v1::{
     error::Code, hello as wire_hello, hello_reply, Error, Hello, HelloAck, HelloReply, ListExports,
     SyncRequest,
@@ -61,7 +61,7 @@ async fn exchange_with(g: Permissions, h: impl Into<Hello>) -> Result<HelloAckOr
 /// A fresh temp dir: itself, its file name (home-relative from its parent)
 /// and its absolute path, as bytes.
 fn export_dir() -> (tempfile::TempDir, Vec<u8>, Vec<u8>) {
-    use irsync::platform::os_to_bytes;
+    use irsync_engine::platform::os_to_bytes;
     let dir = tempfile::tempdir().unwrap();
     let rel = os_to_bytes(dir.path().file_name().unwrap());
     let abs = os_to_bytes(dir.path().as_os_str());
@@ -69,7 +69,10 @@ fn export_dir() -> (tempfile::TempDir, Vec<u8>, Vec<u8>) {
 }
 
 fn no_access(path: &[u8]) -> String {
-    format!("no access to {}", irsync::fs::paths::escape_os_path(path))
+    format!(
+        "no access to {}",
+        irsync_engine::fs::paths::escape_os_path(path)
+    )
 }
 
 fn reply(r: Result<HelloAckOrError, String>) -> (i32, String) {
@@ -258,7 +261,7 @@ async fn outer_grant_reaches_paths_inside_an_ungranted_inner_export() {
     )
     .await;
     for path in [
-        &irsync::platform::os_to_bytes(inner.as_os_str())[..],
+        &irsync_engine::platform::os_to_bytes(inner.as_os_str())[..],
         &b"srv/photos"[..],
         &b"srv/other"[..],
     ] {
@@ -286,7 +289,7 @@ fn names_ignore_case(dir: &std::path::Path) -> bool {
 #[tokio::test]
 #[cfg(unix)]
 async fn another_spelling_of_an_inner_export_keeps_its_rules() {
-    use irsync::platform::testutil::name_bytes;
+    use irsync_engine::platform::testutil::name_bytes;
     let tmp = tempfile::tempdir().unwrap();
     if !names_ignore_case(tmp.path()) {
         eprintln!(
@@ -473,9 +476,9 @@ async fn a_hello_without_a_platform_is_refused() {
 #[tokio::test]
 async fn the_ack_says_the_daemons_platform() {
     use irsync_proto::v1::PlatformFamily;
-    let here = match irsync::platform::Platform::CURRENT {
-        irsync::platform::Platform::Unix => PlatformFamily::Unix,
-        irsync::platform::Platform::Windows => PlatformFamily::Windows,
+    let here = match irsync_engine::platform::Platform::CURRENT {
+        irsync_engine::platform::Platform::Unix => PlatformFamily::Unix,
+        irsync_engine::platform::Platform::Windows => PlatformFamily::Windows,
     };
     for client in [PlatformFamily::Unix, PlatformFamily::Windows] {
         let mut h: Hello = hello(b"rw", Direction::DaemonSends).into();
@@ -506,20 +509,20 @@ async fn exports_file_is_read_on_every_connection() {
         d.path().join("data"),
         client.id()
     );
-    irsync::fs::private::write(&exports, &grant).unwrap();
+    irsync_engine::fs::private::write(&exports, &grant).unwrap();
     std::fs::create_dir_all(d.path().join("data")).unwrap();
     assert!(matches!(
         exchange_against(&daemon, &client, h.clone()).await,
         Ok(HelloAckOrError::Ack(_))
     ));
-    irsync::fs::private::write(&exports, "[x\n").unwrap(); // broken: fail closed, daemon alive
+    irsync_engine::fs::private::write(&exports, "[x\n").unwrap(); // broken: fail closed, daemon alive
     assert!(exchange_against(&daemon, &client, h.clone()).await.is_err());
-    irsync::fs::private::write(&exports, &grant).unwrap(); // fixed again: still serving
+    irsync_engine::fs::private::write(&exports, &grant).unwrap(); // fixed again: still serving
     assert!(matches!(
         exchange_against(&daemon, &client, h.clone()).await,
         Ok(HelloAckOrError::Ack(_))
     ));
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &exports,
         format!("[exports.data]\npath = {:?}\n", d.path().join("data")),
     )
@@ -545,7 +548,7 @@ async fn index_open_failure_is_an_internal_error_reply() {
     std::fs::write(state.path().join("index"), b"").unwrap();
     let authz = Arc::new(FileAuthorizer::new(Paths::resolve(Some(&exports))));
     let daemon = spawn_daemon_with_state(authz, state).await;
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &exports,
         format!(
             "[exports.data]\npath = {:?}\nro = [\"{}\"]\n",
@@ -738,7 +741,7 @@ async fn list_against(
 async fn list_exports_names_only_what_the_key_may_use() {
     use irsync_proto::v1::export_entry::Access as A;
     let (dir, ..) = export_dir();
-    let path = irsync::platform::os_to_bytes(dir.path().as_os_str());
+    let path = irsync_engine::platform::os_to_bytes(dir.path().as_os_str());
     let client = client_endpoint().await;
     let spawn = |g: Permissions| {
         spawn_daemon_home(
@@ -784,7 +787,7 @@ async fn list_exports_names_only_what_the_key_may_use() {
 /// list: the reply's oneof says which it is.
 #[tokio::test]
 async fn a_refused_listing_reaches_the_client_as_a_refusal() {
-    use irsync::session::engine::{list_exports, SessionRefused};
+    use irsync_engine::session::engine::{list_exports, SessionRefused};
     let (dir, ..) = export_dir();
     let client = client_endpoint().await;
     let d = spawn_daemon_home(
@@ -813,7 +816,7 @@ fn all_paths() -> Permissions {
 }
 
 fn bytes(p: &std::path::Path) -> Vec<u8> {
-    irsync::platform::os_to_bytes(p.as_os_str())
+    irsync_engine::platform::os_to_bytes(p.as_os_str())
 }
 
 /// A daemon with no home whose exports and grants are `authz`'s, kept
@@ -824,7 +827,7 @@ async fn spawn_memory(authz: &Arc<MemoryAuthorizer>) -> DaemonHandle {
 
 #[tokio::test]
 async fn all_paths_push_creates_auto_export() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("dest");
     std::fs::create_dir(&dest).unwrap();
@@ -847,7 +850,7 @@ async fn all_paths_push_creates_auto_export() {
 
 #[tokio::test]
 async fn all_paths_reuses_containing_auto_export() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("dest");
     std::fs::create_dir(&dest).unwrap();
@@ -869,7 +872,7 @@ async fn all_paths_reuses_containing_auto_export() {
 /// the same export (#374).
 #[tokio::test]
 async fn a_push_recreates_a_deleted_auto_export_root() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("dest");
     let client = client_endpoint().await;
@@ -941,7 +944,7 @@ async fn a_push_does_not_recreate_a_missing_hand_made_export_root() {
         exports: [("disk".to_string(), Access::ReadWrite)].into(),
         ..Permissions::default()
     };
-    let export = irsync::config::exports::Export {
+    let export = irsync_engine::config::exports::Export {
         path: root.clone(),
         read_only: false,
         index_at_start: false,
@@ -966,7 +969,7 @@ async fn a_push_does_not_recreate_a_missing_hand_made_export_root() {
 
 #[tokio::test]
 async fn all_paths_off_rejects_unexported_path() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let (exported, elsewhere) = (tmp.path().join("exported"), tmp.path().join("elsewhere"));
     std::fs::create_dir(&exported).unwrap();
@@ -976,7 +979,7 @@ async fn all_paths_off_rejects_unexported_path() {
         exports: [("other".to_string(), Access::ReadWrite)].into(),
         ..Permissions::default()
     };
-    let export = irsync::config::exports::Export {
+    let export = irsync_engine::config::exports::Export {
         path: exported,
         read_only: false,
         index_at_start: false,
@@ -1005,7 +1008,7 @@ async fn all_paths_off_rejects_unexported_path() {
 
 #[tokio::test]
 async fn all_paths_push_to_missing_dir_creates_and_exports_it() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let new = tmp.path().join("new");
     let client = client_endpoint().await;
@@ -1023,7 +1026,7 @@ async fn all_paths_push_to_missing_dir_creates_and_exports_it() {
 
 #[tokio::test]
 async fn all_paths_refuses_root_and_non_utf8_roots() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let mut bad = bytes(tmp.path());
     // A name that is not UTF-8: any bytes on Unix; on Windows, where names
@@ -1059,7 +1062,7 @@ async fn all_paths_refuses_root_and_non_utf8_roots() {
 
 #[tokio::test]
 async fn all_paths_missing_path_is_bad_path() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let client = client_endpoint().await;
     let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
@@ -1072,7 +1075,7 @@ async fn all_paths_missing_path_is_bad_path() {
             Code::BadPath as i32,
             format!(
                 "no such file or directory: {}",
-                irsync::fs::paths::escape_os_path(&path)
+                irsync_engine::fs::paths::escape_os_path(&path)
             )
         )
     );
@@ -1085,8 +1088,8 @@ fn export_at(
     path: &std::path::Path,
     auto: bool,
     rw: Vec<String>,
-) -> irsync::config::exports::Export {
-    irsync::config::exports::Export {
+) -> irsync_engine::config::exports::Export {
+    irsync_engine::config::exports::Export {
         path: path.to_path_buf(),
         read_only: false,
         index_at_start: false,
@@ -1147,7 +1150,7 @@ async fn all_grant_does_not_reach_auto_exports() {
 /// resolves under the home instead and the shared export is untouched.
 #[tokio::test]
 async fn all_paths_relative_path_does_not_take_another_clients_export() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let tmp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (home, shared) = (base.join("home"), base.join("srv/shared/photos"));
@@ -1204,9 +1207,9 @@ async fn all_paths_relative_path_does_not_take_another_clients_export() {
 #[tokio::test]
 #[cfg(unix)]
 async fn all_paths_push_under_unwritable_parent_says_why() {
-    use irsync::authz::Authorizer;
-    use irsync::platform::testutil::set_mode;
-    if irsync::platform::is_root() {
+    use irsync_daemon::authz::Authorizer;
+    use irsync_engine::platform::testutil::set_mode;
+    if irsync_engine::platform::is_root() {
         eprintln!("skipped: root may write anywhere");
         return;
     }
@@ -1245,7 +1248,7 @@ async fn spawn_from_file(
 ) -> (DaemonHandle, std::path::PathBuf) {
     let path = dir.join("irsync.toml");
     let state = dir.join("state").display().to_string();
-    irsync::fs::private::write(&path, format!("state_dir = {state:?}\n{config}")).unwrap();
+    irsync_engine::fs::private::write(&path, format!("state_dir = {state:?}\n{config}")).unwrap();
     let authz = Arc::new(FileAuthorizer::new(Paths::resolve(Some(&path))));
     let d = spawn_daemon_full(
         authz,
@@ -1279,7 +1282,7 @@ fn read_only_reply() -> (i32, String) {
 
 #[tokio::test]
 async fn all_paths_ro_pulls_any_path_and_makes_a_ro_export() {
-    use irsync::authz::Authorizer;
+    use irsync_daemon::authz::Authorizer;
     let (tmp, home) = temp_home();
     std::fs::create_dir(home.join("data")).unwrap();
     let client = client_endpoint().await;
@@ -1347,7 +1350,7 @@ async fn lowering_all_paths_takes_effect_on_existing_auto_exports() {
     assert!(text.contains("auto = true"), "{text}");
     let lowered = text.replace("all_paths = \"rw\"", "all_paths = \"ro\"");
     assert_ne!(lowered, text);
-    irsync::fs::private::write(&config, &lowered).unwrap();
+    irsync_engine::fs::private::write(&config, &lowered).unwrap();
     let e = reply(exchange_against(&d, &client, push).await);
     assert_eq!(e, read_only_reply());
     let r = exchange_against(&d, &client, hello(b"~/dest", Direction::DaemonSends)).await;
@@ -1496,7 +1499,7 @@ async fn a_refused_sync_ends_promptly() {
         .run_reconnect_hello(
             &common::archive_opts(),
             refused,
-            irsync::session::reconnect::ReconnectOpts::default(),
+            irsync_engine::session::reconnect::ReconnectOpts::default(),
             h.local_side(),
         )
         .await;
@@ -1514,8 +1517,8 @@ async fn a_refused_sync_ends_promptly() {
 #[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn the_daemon_waits_for_the_client_to_close_up_to_a_bound() {
-    use irsync::net::netsim::ProfileName;
-    use irsync::net::ANSWER_WAIT;
+    use irsync_engine::net::netsim::ProfileName;
+    use irsync_engine::net::ANSWER_WAIT;
     common::with_netsim(ProfileName::TestWan, 1, async {
         let client = client_endpoint().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1567,8 +1570,8 @@ const CUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// closes the connection, as every client does.
 #[cfg(feature = "netsim")]
 async fn exchange_through_a_cut(h: Hello) -> Result<HelloReply, String> {
-    use irsync::net::netsim::ProfileName;
-    use irsync::net::ANSWER_WAIT;
+    use irsync_engine::net::netsim::ProfileName;
+    use irsync_engine::net::ANSWER_WAIT;
     common::with_netsim(ProfileName::TestWan, 1, async {
         let client = client_endpoint().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1643,8 +1646,8 @@ async fn a_listing_survives_a_cut_link() {
 #[tokio::test]
 #[cfg(unix)]
 async fn all_paths_in_another_spelling_keeps_an_exports_rules() {
-    use irsync::authz::Authorizer;
-    use irsync::config::exports::Export;
+    use irsync_daemon::authz::Authorizer;
+    use irsync_engine::config::exports::Export;
     let tmp = tempfile::tempdir().unwrap();
     if !names_ignore_case(tmp.path()) {
         eprintln!(
@@ -1704,7 +1707,7 @@ async fn another_case_below_a_case_sensitive_directory_is_another_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let srv = tmp.path().join("srv");
     std::fs::create_dir(&srv).unwrap();
-    let said = irsync::platform::Dir::open_root(&srv)
+    let said = irsync_engine::platform::Dir::open_root(&srv)
         .unwrap()
         .ignores_case();
     if said != Some(false) {

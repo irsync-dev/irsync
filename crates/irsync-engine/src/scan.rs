@@ -3,7 +3,7 @@
 use crate::filter::{FilterSet, Verdict};
 use crate::fs::meta::lstat_entry_with_ctime;
 use crate::fs::paths::RelPath;
-pub use crate::platform::clone::is_clone_dir;
+pub use crate::platform::is_clone_dir;
 use crate::platform::os_to_bytes;
 use crate::telemetry::meter::{Activity, Meter};
 use irsync_proto::v1::FileEntry;

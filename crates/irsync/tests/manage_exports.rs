@@ -1,16 +1,16 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::authz::Access;
-use irsync::config::file::Config;
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::manage::exports::parse_add_target;
-use irsync::manage::exports::{
+use irsync_daemon::authz::Access;
+use irsync_daemon::manage::exports::parse_add_target;
+use irsync_daemon::manage::exports::{
     add_auto_export, add_export, export_set, parse_setting, remove_export, rename_export, set_line,
     ExportFlags,
 };
-use irsync::manage::{ClientSpec, ManageError};
+use irsync_daemon::manage::{ClientSpec, ManageError};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -293,8 +293,8 @@ fn add_target_of_an_absolute_path_with_a_colon_in_a_name() {
 /// `C:` before the path is a name.
 #[test]
 fn a_drive_path_is_a_bare_path_on_windows_only() {
-    use irsync::manage::exports::parse_add_target_on;
-    use irsync::platform::Platform::{Unix, Windows};
+    use irsync_daemon::manage::exports::parse_add_target_on;
+    use irsync_engine::platform::Platform::{Unix, Windows};
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(d.path().join("srv").join("photos")).unwrap();
     let photos = d.path().join("srv").join("photos");
@@ -369,8 +369,9 @@ const INJECTED: &str = "laptop\n]\n[etc]\npath = \"/etc\"\nrw = [\"x\"";
 
 #[test]
 fn peer_spec_refuses_a_key_line_whose_comment_has_a_newline() {
-    let c = irsync::config::file::Config::parse("", Path::new("h")).unwrap();
-    let line = irsync::identity::public_key_line(&iroh::SecretKey::from_bytes(&[7; 32]), "x");
+    let c = irsync_engine::config::file::Config::parse("", Path::new("h")).unwrap();
+    let line =
+        irsync_engine::identity::public_key_line(&iroh::SecretKey::from_bytes(&[7; 32]), "x");
     let key = line.rsplit_once(' ').unwrap().0;
     let r = ClientSpec::parse(&format!("{key} {INJECTED}"), &c.clients, &c.servers);
     assert!(matches!(r, Err(ManageError::BadComment(_))), "{r:?}");
@@ -428,10 +429,10 @@ fn save_config_refuses_an_export_message_that_does_not_load() {
     let path = d.path().join("irsync.toml");
     std::fs::write(&path, "[exports.p]\npath = \"/p\"\n").unwrap();
     // save_config reads the file first, and refuses one open to others.
-    irsync::platform::testutil::set_mode(&path, 0o600).unwrap();
+    irsync_engine::platform::testutil::set_mode(&path, 0o600).unwrap();
     let mut bad = msg("[exports.p]\npath = \"/p\"\n");
     bad.exports[0].path = "rel/p".into();
-    let e = irsync::manage::save_config(&path, &mut bad).unwrap_err();
+    let e = irsync_daemon::manage::save_config(&path, &mut bad).unwrap_err();
     assert!(e.to_string().contains(path.to_str().unwrap()), "{e}");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -442,7 +443,7 @@ fn save_config_refuses_an_export_message_that_does_not_load() {
     let state = d.path().join("state").display().to_string();
     let mut ok = msg("[exports.q]\npath = \"/q\"\n");
     ok.state_dir = Some(state.clone());
-    irsync::manage::save_config(&path, &mut ok).unwrap();
+    irsync_daemon::manage::save_config(&path, &mut ok).unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!("config_version = 2\nstate_dir = {state:?}\n\n[exports.q]\npath = \"/q\"\n")

@@ -9,16 +9,16 @@ use std::time::{Duration, Instant};
 
 use common::irsync_bin;
 use iroh::{EndpointId, SecretKey};
-use irsync::authz::Access;
-use irsync::config::clients::Right;
-use irsync::config::file::Config;
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::daemon_lock::probe;
-use irsync::platform::testutil::{send_signal, Signal};
-use irsync::ssh::setup::{
+use irsync_cli::ssh::setup::{
     check_client_name, grant_client, Created, DaemonOutcome, Dht, GrantOutcome, SetupReport,
 };
+use irsync_daemon::authz::Access;
+use irsync_daemon::daemon_lock::probe;
+use irsync_engine::config::clients::Right;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
+use irsync_engine::platform::testutil::{send_signal, Signal};
 use irsync_proto::config as pb;
 
 /// `name` as `--client-name-hex` takes it.
@@ -42,7 +42,7 @@ impl Home {
              listen = [\"127.0.0.1:0\"]\n{extra_daemon}\
              dht = false\ndns = false\nmdns = false\n"
         );
-        irsync::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
+        irsync_engine::fs::private::write(cfg.join("irsync.toml"), text).unwrap();
         Home { dir }
     }
 
@@ -151,7 +151,7 @@ fn report_roundtrips() {
                     } else {
                         Vec::new()
                     },
-                    service: irsync::ssh::service::ServiceOutcome::Skipped,
+                    service: irsync_cli::ssh::service::ServiceOutcome::Skipped,
                 };
                 let text = r.to_lines();
                 assert_eq!(SetupReport::parse(&text).unwrap(), r, "{text}");
@@ -171,7 +171,7 @@ fn fresh_home_generates_grants_starts() {
     assert_eq!(r.identity, Created::Generated);
     assert_eq!(r.grant, GrantOutcome::Added);
     assert_eq!(r.daemon, DaemonOutcome::Started);
-    assert_eq!(r.version, *irsync::build_info::LONG_VERSION);
+    assert_eq!(r.version, *irsync_engine::build_info::LONG_VERSION);
     assert_eq!(r.log, home.state().join("daemon.log"));
     let doc = read_config(&home);
     // The client is saved under its host name, with all_paths = "rw".
@@ -211,7 +211,8 @@ fn second_run_changes_nothing() {
 /// nothing ever publishes).
 fn dht_on(home: &Home) {
     let text = std::fs::read_to_string(home.config()).unwrap();
-    irsync::fs::private::write(home.config(), text.replace("dht = false", "dht = true")).unwrap();
+    irsync_engine::fs::private::write(home.config(), text.replace("dht = false", "dht = true"))
+        .unwrap();
 }
 
 /// Without `--no-dht` the setting is only reported. (With it on, the
@@ -322,7 +323,7 @@ fn home_with_exports(extra_daemon: &str) -> Home {
             dir.display().to_string()
         ));
     }
-    irsync::fs::private::write(home.config(), text).unwrap();
+    irsync_engine::fs::private::write(home.config(), text).unwrap();
     home
 }
 
@@ -494,7 +495,7 @@ fn setup_restarts_own_stale_daemon() {
         "helper still running"
     );
     let info = probe(&home.state()).expect("new daemon running");
-    assert_eq!(info.version, *irsync::build_info::LONG_VERSION);
+    assert_eq!(info.version, *irsync_engine::build_info::LONG_VERSION);
 }
 
 #[test]
@@ -524,7 +525,7 @@ fn a_client_with_an_name_gets_all_paths_under_it() {
     let client = client_id();
     let mut text = std::fs::read_to_string(home.config()).unwrap();
     text.push_str(&format!("[clients.laptop]\nclient_id = \"{client}\"\n"));
-    irsync::fs::private::write(home.config(), text).unwrap();
+    irsync_engine::fs::private::write(home.config(), text).unwrap();
     assert_eq!(home.setup(&client).grant, GrantOutcome::Added);
     let doc = read_config(&home);
     assert_eq!(doc["clients"]["laptop"]["all_paths"].as_str(), Some("rw"));
@@ -556,7 +557,7 @@ fn config_from(text: &str) -> Config {
 }
 
 /// The message of `text`.
-fn read(text: &str, path: &Path) -> Result<pb::Config, irsync::config::ConfigError> {
+fn read(text: &str, path: &Path) -> Result<pb::Config, irsync_engine::config::ConfigError> {
     reader::read(text, path)
 }
 
@@ -712,7 +713,7 @@ fn a_taken_client_name_changes_nothing() {
     let home = Home::new("");
     let mut text = std::fs::read_to_string(home.config()).unwrap();
     text.push_str(&format!("[clients.myclient]\nclient_id = \"{}\"\n", id(1)));
-    irsync::fs::private::write(home.config(), &text).unwrap();
+    irsync_engine::fs::private::write(home.config(), &text).unwrap();
     let out = home.try_setup(&id(2), "myclient", &[]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
@@ -761,7 +762,7 @@ fn recheck_does_not_revive_a_leftover_grant() {
     let home = Home::new("");
     let mut text = std::fs::read_to_string(home.config()).unwrap();
     text.push_str("[exports.photos]\npath = \"/p\"\nrw = [\"myclient\"]\n");
-    irsync::fs::private::write(home.config(), &text).unwrap();
+    irsync_engine::fs::private::write(home.config(), &text).unwrap();
     for extra in [&["--recheck"][..], &[]] {
         let out = home.try_setup(&id(2), "myclient", extra);
         assert_eq!(out.status.code(), Some(1), "{extra:?}");

@@ -6,17 +6,17 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Flow, Harness};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
-use irsync::platform::Platform;
-use irsync::session::{Event, EventLog, LocalSide};
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
+use irsync_engine::platform::Platform;
+use irsync_engine::session::{Event, EventLog, LocalSide};
 use irsync_proto::v1::{control::Msg, file_entry::Kind, listing_frame::Frame, FileEntry};
 
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
@@ -171,7 +171,7 @@ async fn mtime_is_compared_at_the_session_grain() {
 /// shows it; elsewhere the file system's own range decides what it keeps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_mtime_before_1601_is_clamped_and_not_sent_again() {
-    use irsync::session::family::NTFS_MIN;
+    use irsync_engine::session::family::NTFS_MIN;
     if Platform::CURRENT != Platform::Windows {
         eprintln!("skipping: only a real NTFS volume holds what is clamped here");
         return;
@@ -194,7 +194,10 @@ async fn an_mtime_before_1601_is_clamped_and_not_sent_again() {
     assert!(first.errors.is_empty(), "{:?}", first.errors);
     assert_eq!(first.files_transferred, 1);
     let dst = h.local.path().join("f");
-    assert_eq!(irsync::platform::lstat(&dst).unwrap().mtime, NTFS_MIN);
+    assert_eq!(
+        irsync_engine::platform::lstat(&dst).unwrap().mtime,
+        NTFS_MIN
+    );
 
     let log = EventLog::default();
     let local = sides(&h, Platform::Unix, Platform::Windows, &log);
@@ -264,7 +267,8 @@ async fn symlinks_are_translated_and_looked_at_again() {
     }
     let h = Harness::new().await;
     std::fs::create_dir_all(h.export.path().join("d").join("e")).unwrap();
-    irsync::platform::testutil::symlink(Path::new("d/e"), &h.export.path().join("a")).unwrap();
+    irsync_engine::platform::testutil::symlink(Path::new("d/e"), &h.export.path().join("a"))
+        .unwrap();
     // As a Unix sender lists it (a link made on Windows holds `d\e`).
     tamper_entry(&h, b"a", |e| e.link_target = b"d/e".to_vec());
     let log = EventLog::default();
@@ -275,7 +279,7 @@ async fn symlinks_are_translated_and_looked_at_again() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     // The target as stored and listed (on Windows the name the system
     // follows is backslashed in any case; this is the one irsync reads).
-    let dir = irsync::platform::Dir::open_root(h.local.path()).unwrap();
+    let dir = irsync_engine::platform::Dir::open_root(h.local.path()).unwrap();
     assert_eq!(dir.read_link(b"a").unwrap(), b"d\\e");
     assert!(
         log.lock().unwrap().iter().any(|e| e == "second-look:a"),
@@ -377,7 +381,7 @@ async fn a_file_link_to_a_directory_is_made_a_directory_link_on_the_next_run() {
     }
     let h = Harness::new().await;
     std::fs::create_dir(h.export.path().join("d")).unwrap();
-    irsync::platform::testutil::symlink(Path::new("d"), &h.export.path().join("a")).unwrap();
+    irsync_engine::platform::testutil::symlink(Path::new("d"), &h.export.path().join("a")).unwrap();
     // No times: a link remade by hand differs in nothing else. On a Unix
     // host acting as Windows, `Dir::link_kind` always says File (Unix links
     // have no kind), so this directory link is made again on every run

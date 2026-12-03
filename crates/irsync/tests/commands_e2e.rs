@@ -25,7 +25,7 @@ fn grant_remove_all_removes_a_name_that_left_the_clients_table() {
     std::fs::create_dir_all(&cfg).unwrap();
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public();
     let host = format!("[clients.laptop]\nclient_id = \"{id}\"\n");
-    irsync::fs::private::write(cfg.join("irsync.toml"), &host).unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), &host).unwrap();
     let target = format!("p:{}", home.join("srv").join("p").display());
     assert!(irsync(&home, &["export", "add", &target]).status.success());
     assert!(irsync(&home, &["grant", "add", "p", "laptop"])
@@ -34,7 +34,7 @@ fn grant_remove_all_removes_a_name_that_left_the_clients_table() {
     // The client entry goes by hand; the grant still names it.
     let text = std::fs::read_to_string(cfg.join("irsync.toml")).unwrap();
     assert!(text.contains(&host), "{text}");
-    irsync::fs::private::write(cfg.join("irsync.toml"), text.replace(&host, "")).unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), text.replace(&host, "")).unwrap();
     let o = irsync(&home, &["grant", "remove", "all", "laptop"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!std::fs::read_to_string(cfg.join("irsync.toml"))
@@ -51,7 +51,7 @@ fn export_add_grant_add_grant_remove_export_remove_round_trip_with_default_paths
     let o = irsync(&home, &["export", "add", &target]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let out = String::from_utf8(o.stdout).unwrap();
-    irsync::identity::parse_endpoint_id(out.trim()).expect("stdout is the daemon id");
+    irsync_engine::identity::parse_endpoint_id(out.trim()).expect("stdout is the daemon id");
     assert!(home
         .join(".config")
         .join("irsync")
@@ -198,7 +198,7 @@ fn id_generates_and_prints_client_then_daemon_then_both() {
     assert_eq!(lines.len(), 3);
     assert_eq!(lines[0], "client:");
     assert!(lines[1].starts_with("ssh-ed25519 "));
-    let client = irsync::identity::parse_endpoint_id(lines[2]).unwrap();
+    let client = irsync_engine::identity::parse_endpoint_id(lines[2]).unwrap();
     assert!(common::bin::client_key(&home).exists());
     // `id show --daemon` never creates the identity.
     let o = irsync(&home, &["id", "show", "--daemon"]);
@@ -217,18 +217,18 @@ fn id_generates_and_prints_client_then_daemon_then_both() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 3);
     assert_eq!(lines[0], "daemon:");
-    let daemon = irsync::identity::parse_endpoint_id(lines[2]).unwrap();
+    let daemon = irsync_engine::identity::parse_endpoint_id(lines[2]).unwrap();
     assert_ne!(client, daemon);
     let o = irsync(&home, &["id", "show", "--all"]);
     let out = String::from_utf8(o.stdout).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!((lines[0], lines[3]), ("client:", "daemon:"));
     assert_eq!(
-        irsync::identity::parse_endpoint_id(lines[2]).unwrap(),
+        irsync_engine::identity::parse_endpoint_id(lines[2]).unwrap(),
         client
     );
     assert_eq!(
-        irsync::identity::parse_endpoint_id(lines[5]).unwrap(),
+        irsync_engine::identity::parse_endpoint_id(lines[5]).unwrap(),
         daemon
     );
     assert!(!String::from_utf8_lossy(&irsync(&home, &["id", "show"]).stderr).contains("generated"));
@@ -290,9 +290,9 @@ fn id_show_uses_the_ssh_key_until_an_irsync_key_exists() {
     // The key irsync falls back to: the ssh key (`~/.ssh`).
     let fallback = common::bin::locations(&home).key.unwrap();
     std::fs::create_dir_all(fallback.parent().unwrap()).unwrap();
-    let ssh = irsync::identity::generate_openssh(&fallback, "me@laptop").unwrap();
+    let ssh = irsync_engine::identity::generate_openssh(&fallback, "me@laptop").unwrap();
     let endpoint_of = |o: &std::process::Output| {
-        irsync::identity::parse_endpoint_id(
+        irsync_engine::identity::parse_endpoint_id(
             String::from_utf8_lossy(&o.stdout).lines().last().unwrap(),
         )
         .unwrap()
@@ -311,7 +311,7 @@ fn id_show_uses_the_ssh_key_until_an_irsync_key_exists() {
     assert_ne!(own, ssh.public());
     // A named identity is the whole answer: generated beside the ssh key.
     let named = home.join("elsewhere").join("key");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         home.join(".config").join("irsync").join("irsync.toml"),
         format!("[defaults]\nidentity = {:?}\n", named.display().to_string()),
     )
@@ -336,10 +336,10 @@ fn id_derives_the_key_line_from_the_key_not_a_pub_file() {
     let out = String::from_utf8(o.stdout).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     let pk = ssh_key::PublicKey::from_openssh(lines[1]).unwrap();
-    let from_line = irsync::identity::endpoint_id_of_public_key(&pk).unwrap();
+    let from_line = irsync_engine::identity::endpoint_id_of_public_key(&pk).unwrap();
     assert_eq!(
         from_line,
-        irsync::identity::parse_endpoint_id(lines[2]).unwrap()
+        irsync_engine::identity::parse_endpoint_id(lines[2]).unwrap()
     );
     assert!(irsync(&home, &["show"]).status.success());
 }
@@ -366,7 +366,7 @@ fn show_lists_files_identities_exports_and_flags_unknown_names() {
     let config = home.join(".config").join("irsync").join("irsync.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     assert!(text.contains("rw = [\"laptop\"]"), "{text}");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &config,
         text.replace("rw = [\"laptop\"]", "rw = [\"laptop\", \"ghost\"]"),
     )
@@ -444,7 +444,7 @@ fn sync_generates_the_client_identity_on_first_run() {
 #[test]
 #[cfg(unix)]
 fn an_unreadable_daemon_key_is_named_in_the_error() {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     assert!(irsync(&home, &["id", "generate", "--daemon"])
@@ -521,7 +521,7 @@ fn id_list_prints_the_client_and_the_daemon_when_there_is_one() {
 #[test]
 #[cfg(unix)]
 fn id_list_names_a_daemon_key_it_cannot_read() {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     ok(&home, &["id", "generate", "--daemon"]);
@@ -544,7 +544,8 @@ fn grant_add_refuses_a_pasted_key_line_with_a_multi_line_comment() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     let exports = home.join(".config").join("irsync").join("irsync.toml");
-    let line = irsync::identity::public_key_line(&iroh::SecretKey::from_bytes(&[7; 32]), "x");
+    let line =
+        irsync_engine::identity::public_key_line(&iroh::SecretKey::from_bytes(&[7; 32]), "x");
     let key = line.rsplit_once(' ').unwrap().0;
     let other = iroh::SecretKey::from_bytes(&[8; 32]).public();
     let evil = format!("{key} laptop\n]\n[etc]\npath = \"/etc\"\nrw = [\"{other}\"");
@@ -754,7 +755,7 @@ fn server_list_refuses_an_unknown_table() {
     let cfg = home.join(".config").join("irsync");
     std::fs::create_dir_all(&cfg).unwrap();
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         cfg.join("irsync.toml"),
         format!("[home]\nendpoint_id = \"{id}\"\n"),
     )
@@ -817,7 +818,7 @@ fn index_export_hashes_the_named_export_into_the_daemon_state() {
     let state = home.join("xdg").join("irsync");
     let config = home.join(".config").join("irsync").join("irsync.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    irsync::fs::private::write(&config, format!("state_dir = {:?}\n{text}", state)).unwrap();
+    irsync_engine::fs::private::write(&config, format!("state_dir = {:?}\n{text}", state)).unwrap();
     // A dry run reads nothing and creates no index.
     let o = irsync(&home, &["index", "-n", "--export", "all"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -875,7 +876,7 @@ fn id_generate_writes_the_configured_identity_and_refuses_a_second_time() {
         lines[0].starts_with("ssh-ed25519 ") && lines[0].ends_with(" irsync"),
         "{out}"
     );
-    let client = irsync::identity::parse_endpoint_id(lines[1]).unwrap();
+    let client = irsync_engine::identity::parse_endpoint_id(lines[1]).unwrap();
     // `id show` finds it rather than generating another.
     let o = irsync(&home, &["id", "show"]);
     assert!(!String::from_utf8_lossy(&o.stderr).contains("generated"));
@@ -903,7 +904,7 @@ fn id_generate_writes_the_configured_identity_and_refuses_a_second_time() {
     // The paths come from the settings file.
     let other = home.join("elsewhere").join("client_key");
     std::fs::create_dir_all(&cfg).unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         cfg.join("irsync.toml"),
         format!("[defaults]\nidentity = {:?}\n", other),
     )
@@ -944,7 +945,7 @@ fn id_generate_force_replaces_an_existing_identity() {
         let out = String::from_utf8(o.stdout).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 2, "{out}");
-        let new_id = irsync::identity::parse_endpoint_id(lines[1]).unwrap();
+        let new_id = irsync_engine::identity::parse_endpoint_id(lines[1]).unwrap();
         assert_ne!(new_id.to_string(), old_id);
         assert_ne!(std::fs::read(&key).unwrap(), old_key);
         assert_ne!(std::fs::read(&pub_key).unwrap(), old_pub);
@@ -1191,7 +1192,7 @@ fn set_with_a_bad_value_leaves_the_file_untouched() {
     let cfg = home.join(".config").join("irsync");
     std::fs::create_dir_all(&cfg).unwrap();
     let config = cfg.join("irsync.toml");
-    irsync::fs::private::write(&config, "[defaults]\nparallel = 4\n").unwrap();
+    irsync_engine::fs::private::write(&config, "[defaults]\nparallel = 4\n").unwrap();
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public().to_string();
     for (args, needle) in [
         (
@@ -1370,7 +1371,7 @@ fn index_and_gc_use_the_configured_state_dir() {
     std::fs::write(root.join("f"), b"data").unwrap();
     let state = d.path().join("state");
     let config = d.path().join("irsync.toml");
-    irsync::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
+    irsync_engine::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
     let c = config.to_str().unwrap();
     let o = irsync(&home, &["index", "--config", c, root.to_str().unwrap()]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1397,7 +1398,7 @@ fn gc_removes_an_older_builds_index_file_unless_it_is_open() {
     std::fs::create_dir_all(&home).unwrap();
     let state = d.path().join("state");
     let config = d.path().join("irsync.toml");
-    irsync::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
+    irsync_engine::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
     let c = config.to_str().unwrap();
     let o = irsync(&home, &["index", "--config", c, root.to_str().unwrap()]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1520,7 +1521,8 @@ fn a_bare_noun_runs_its_list() {
     }
     // The flag after a bare noun names the file.
     let other = d.path().join("other.toml");
-    irsync::fs::private::write(&other, format!("[servers.nas]\nendpoint_id = \"{id}\"\n")).unwrap();
+    irsync_engine::fs::private::write(&other, format!("[servers.nas]\nendpoint_id = \"{id}\"\n"))
+        .unwrap();
     let c = other.to_str().unwrap();
     assert_eq!(
         ok(&home, &["server", "--config", c]),
@@ -1564,13 +1566,13 @@ fn a_bare_noun_changes_nothing_and_takes_no_list_arguments() {
 #[test]
 #[cfg(unix)]
 fn id_list_names_a_daemon_key_in_a_directory_it_cannot_enter() {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     let locked = d.path().join("locked");
     let key = locked.join("key");
     std::fs::create_dir_all(home.join(".config").join("irsync")).unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         home.join(".config").join("irsync").join("irsync.toml"),
         format!("[daemon]\nidentity = \"{}\"\n", key.display()),
     )
@@ -1599,7 +1601,7 @@ fn home_with(d: &tempfile::TempDir, text: &str) -> (std::path::PathBuf, std::pat
     std::fs::create_dir_all(&cfg).unwrap();
     let file = cfg.join("irsync.toml");
     if !text.is_empty() {
-        irsync::fs::private::write(&file, text).unwrap();
+        irsync_engine::fs::private::write(&file, text).unwrap();
     }
     (home, file)
 }
@@ -1702,7 +1704,7 @@ fn key_comment_stays_beside_the_name() {
     let secret = iroh::SecretKey::from_bytes(&[5; 32]);
     let id = secret.public().to_string();
     ok(&home, &["config", "set", "clients.box.client_id", &id]);
-    let line = irsync::identity::public_key_line(&secret, "mike@laptop");
+    let line = irsync_engine::identity::public_key_line(&secret, "mike@laptop");
     std::fs::create_dir_all(home.join("p")).unwrap();
     ok(
         &home,
@@ -2002,7 +2004,7 @@ fn passphrase_home(d: &tempfile::TempDir, text: &str) -> (std::path::PathBuf, st
     let home = d.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let pf = home.join("pf");
-    irsync::fs::private::write(&pf, text).unwrap();
+    irsync_engine::fs::private::write(&pf, text).unwrap();
     (home, pf)
 }
 
@@ -2043,7 +2045,7 @@ fn id_generate_encrypts_the_key_with_the_passphrase_file() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("is encrypted"));
     // A wrong passphrase is refused.
     let wrong = home.join("wrong");
-    irsync::fs::private::write(&wrong, "hunter3\n").unwrap();
+    irsync_engine::fs::private::write(&wrong, "hunter3\n").unwrap();
     assert!(!irsync(
         &home,
         &["id", "show", "--passphrase-file", wrong.to_str().unwrap()]
@@ -2148,9 +2150,9 @@ fn id_generate_with_a_bad_passphrase_file_writes_and_removes_nothing() {
     let key = common::bin::client_key(&home);
     let pub_key = common::bin::client_key(&home).with_extension("pub");
     let empty = home.join("empty");
-    irsync::fs::private::write(&empty, "").unwrap();
+    irsync_engine::fs::private::write(&empty, "").unwrap();
     let blank_first = home.join("blank");
-    irsync::fs::private::write(&blank_first, "\nhunter2\n").unwrap();
+    irsync_engine::fs::private::write(&blank_first, "\nhunter2\n").unwrap();
     let missing = home.join("missing");
     for (f, msg) in [
         (&empty, "is empty"),
@@ -2293,7 +2295,7 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
     // Any valid endpoint id: the sync and the listing must fail on the key
     // before they dial.
     let other = d.path().join("other");
-    let id = irsync::identity::generate_openssh(&other, "x")
+    let id = irsync_engine::identity::generate_openssh(&other, "x")
         .unwrap()
         .public()
         .to_string();
@@ -2324,8 +2326,9 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
     ]
     .into_iter()
     // `ssh-setup` is refused before anything on Windows (`windows.rs`).
-    .filter(|a| a[0] != "ssh-setup" || irsync::platform::Platform::CURRENT.onboards_over_ssh())
-    {
+    .filter(|a| {
+        a[0] != "ssh-setup" || irsync_engine::platform::Platform::CURRENT.onboards_over_ssh()
+    }) {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr).to_string();
@@ -2381,7 +2384,7 @@ fn server_and_client_rename_take_their_grants_in_the_file() {
          [exports.b]\npath = \"/b\"\nrw = [\"laptop\"]\n\
          [exports.p]\npath = \"/p\"\nrw = [\"laptop\", \"work\"]\n"
     ));
-    irsync::fs::private::write(cfg.join("irsync.toml"), &text).unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), &text).unwrap();
     let o = irsync(&home, &["server", "rename", "laptop", "work"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(
@@ -2750,7 +2753,7 @@ fn client_add_sets_the_id_and_says_when_grants_move() {
 #[test]
 #[cfg(unix)]
 fn a_config_open_to_other_users_stops_every_command_at_once() {
-    use irsync::platform::testutil::set_mode;
+    use irsync_engine::platform::testutil::set_mode;
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     let cfg = home.join(".config").join("irsync");
@@ -2826,9 +2829,9 @@ fn a_key_or_passphrase_file_open_to_other_users_stops_the_command() {
     let home = d.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let pf = home.join("pf");
-    irsync::fs::private::write(&pf, "hunter2\n").unwrap();
+    irsync_engine::fs::private::write(&pf, "hunter2\n").unwrap();
     let pf_s = pf.to_str().unwrap();
-    let chmod = |p: &Path, mode: u32| irsync::platform::testutil::set_mode(p, mode).unwrap();
+    let chmod = |p: &Path, mode: u32| irsync_engine::platform::testutil::set_mode(p, mode).unwrap();
     let cfg = home.join(".config").join("irsync");
     let key = cfg.join("id_ed25519");
     let config = cfg.join("irsync.toml");
@@ -2865,7 +2868,7 @@ fn a_key_or_passphrase_file_open_to_other_users_stops_the_command() {
     fails(&["show", "--passphrase-file", pf_s], "a private key");
 
     // With the config's word, both are.
-    irsync::fs::private::write(&config, "unsafe_config_allowed = true\n").unwrap();
+    irsync_engine::fs::private::write(&config, "unsafe_config_allowed = true\n").unwrap();
     chmod(&pf, 0o644);
     assert_eq!(ok(&home, &["id", "show", "--passphrase-file", pf_s]), shown);
 }

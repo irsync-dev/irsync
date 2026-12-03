@@ -1,5 +1,5 @@
-use irsync::fs::paths::RelPath;
-use irsync::index::{Index, IndexError, Partial, SessionRow, Updated};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::index::{Index, IndexError, Partial, SessionRow, Updated};
 use irsync_proto::chunk::{digest_bytes, CHUNK_PARAMS};
 use irsync_proto::v1::{FileEntry, Hash, Range, RangeSet};
 use std::time::Duration;
@@ -341,7 +341,7 @@ fn a_root_opens_one_index_however_it_is_named() {
     let root = real.join("a/b");
     drop(Index::open(state.path(), &root).unwrap());
     std::fs::create_dir_all(&root).unwrap();
-    irsync::platform::testutil::symlink(&real, &d.path().join("link")).unwrap();
+    irsync_engine::platform::testutil::symlink(&real, &d.path().join("link")).unwrap();
     drop(Index::open(state.path(), &root).unwrap());
     drop(Index::open(state.path(), &d.path().join("link/a/b")).unwrap());
     drop(Index::open(state.path(), &d.path().join("link/a/./b")).unwrap());
@@ -373,9 +373,9 @@ fn an_unresolvable_root_refuses_to_open() {
 
 #[test]
 fn metered_handle_times_only_contended_locks() {
-    use irsync::side::Side;
-    use irsync::telemetry::meter::{Activity, Meter};
-    use irsync::telemetry::Role;
+    use irsync_engine::side::Side;
+    use irsync_engine::telemetry::meter::{Activity, Meter};
+    use irsync_engine::telemetry::Role;
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("root");
     std::fs::create_dir(&root).unwrap();
@@ -437,7 +437,13 @@ fn remove_entry_forgets_the_entry_and_its_chunks() {
     ix.remove_entry(&rp("b")).unwrap();
 }
 
-fn handle_with(paths: &[&str]) -> (tempfile::TempDir, irsync::index::IndexHandle, [u8; 32]) {
+fn handle_with(
+    paths: &[&str],
+) -> (
+    tempfile::TempDir,
+    irsync_engine::index::IndexHandle,
+    [u8; 32],
+) {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("root");
     std::fs::create_dir(&root).unwrap();
@@ -502,7 +508,7 @@ fn queued_entries_from_many_threads_land_by_flush() {
                 let path = format!("f{i:02}");
                 let mut e = entry(&path, Some(digest.hash));
                 e.size = digest.size;
-                h.queue_entry(irsync::index::NewEntry {
+                h.queue_entry(irsync_engine::index::NewEntry {
                     path: rp(&path),
                     entry: e,
                     ctime: (1, 2),
@@ -530,7 +536,7 @@ fn queueing_never_waits_for_the_index_lock() {
     let (tx, rx) = std::sync::mpsc::channel();
     let queuer = h.clone();
     std::thread::spawn(move || {
-        queuer.queue_entry(irsync::index::NewEntry {
+        queuer.queue_entry(irsync_engine::index::NewEntry {
             path: rp("q"),
             entry: e,
             ctime: (1, 2),
@@ -554,7 +560,7 @@ fn a_bad_entry_does_not_cost_its_batch() {
     for (p, whole) in [("a", digest.hash), ("bad", [0u8; 32]), ("c", digest.hash)] {
         let mut e = entry(p, Some(whole));
         e.size = digest.size;
-        h.queue_entry(irsync::index::NewEntry {
+        h.queue_entry(irsync_engine::index::NewEntry {
             path: rp(p),
             entry: e,
             ctime: (1, 2),
@@ -679,7 +685,7 @@ fn queued_removals_and_entries_land_in_order() {
     h.queue_removal(rp("a"), 9, digest.size);
     h.queue_removal(rp("b"), 9, digest.size);
     // A new file at `b`, recorded after it was judged stale: it stays.
-    h.queue_entry(irsync::index::NewEntry {
+    h.queue_entry(irsync_engine::index::NewEntry {
         path: rp("b"),
         entry: e,
         ctime: (1, 2),

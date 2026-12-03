@@ -4,18 +4,18 @@
 mod common;
 
 #[cfg(unix)]
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use common::{archive_opts, assert_trees_equal, sync_trees, Flow, Harness};
-use irsync::fs::paths::RelPath;
-use irsync::platform::testutil::symlink;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::platform::testutil::symlink;
 #[cfg(unix)]
-use irsync::platform::testutil::{mkfifo, name_from_bytes, set_mode};
-use irsync::session::SideHooks;
+use irsync_engine::platform::testutil::{mkfifo, name_from_bytes, set_mode};
+use irsync_engine::session::SideHooks;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
@@ -338,8 +338,8 @@ async fn directory_mtimes_preserved() {
                     fs::metadata(h.dst(flow).join(d)).unwrap(),
                 );
                 assert_eq!(
-                    irsync::platform::mtime_of(&s),
-                    irsync::platform::mtime_of(&t),
+                    irsync_engine::platform::mtime_of(&s),
+                    irsync_engine::platform::mtime_of(&t),
                     "{flow:?}: mtime of {d:?}"
                 );
             }
@@ -352,7 +352,7 @@ async fn directory_mtimes_preserved() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn exit_code_23_on_partial_failure() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         eprintln!("skipping: root can read a mode-000 file");
         return;
     }
@@ -380,7 +380,7 @@ async fn exit_code_23_on_partial_failure() {
 
 #[cfg(unix)]
 fn is_root() -> bool {
-    irsync::platform::is_root()
+    irsync_engine::platform::is_root()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -495,14 +495,14 @@ async fn daemon_index_rows_are_export_relative() {
         hello.req.path = b"m/sub".to_vec();
         let pulled = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
-        let index = irsync::index::Index::open(state.path(), pulled.path())
+        let index = irsync_engine::index::Index::open(state.path(), pulled.path())
             .unwrap()
             .into_handle();
-        let side = irsync::session::LocalSide::new(
+        let side = irsync_engine::session::LocalSide::new(
             pulled.path().to_path_buf(),
             true,
             index,
-            Arc::new(irsync::filter::FilterSet::new(vec![])),
+            Arc::new(irsync_engine::filter::FilterSet::new(vec![])),
         );
         let out = h.run_hello(&opts, hello, side).await.unwrap();
         assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -581,10 +581,10 @@ async fn rename_and_chunk_reuse_work_below_an_export_prefix() {
 /// itemize codes on a pull, and the connection state.
 #[cfg(unix)]
 async fn events_during_sync(flow: Flow) {
-    use irsync::session::reconnect::{ConnState, ReconnectOpts};
-    use irsync::session::Event;
-    let opts = irsync::options::SyncOptions::from_args(
-        &irsync::cli::Args::try_parse_from(["irsync", "-a", "-i", "src/", "host:m/"]).unwrap(),
+    use irsync_engine::session::reconnect::{ConnState, ReconnectOpts};
+    use irsync_engine::session::Event;
+    let opts = irsync_engine::options::SyncOptions::from_args(
+        &irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "-i", "src/", "host:m/"]).unwrap(),
     );
     let h = Harness::new().await;
     mixed_tree(h.src(flow));
@@ -715,7 +715,7 @@ async fn all_paths_push_then_resume_uses_index() {
         let config = config_dir.path().join("irsync.toml");
         // The automatic export saves the file; its own state_dir keeps that
         // save from looking for a daemon in the real default one (#275).
-        irsync::fs::private::write(
+        irsync_engine::fs::private::write(
             &config,
             format!(
                 "state_dir = {:?}\n[clients.c]\nclient_id = \"{}\"\nall_paths = \"rw\"\n",
@@ -724,8 +724,8 @@ async fn all_paths_push_then_resume_uses_index() {
             ),
         )
         .unwrap();
-        let paths = irsync::config::paths::Paths::resolve(Some(&config));
-        let authz = Arc::new(irsync::authz::FileAuthorizer::new(paths));
+        let paths = irsync_engine::config::paths::Paths::resolve(Some(&config));
+        let authz = Arc::new(irsync_daemon::authz::FileAuthorizer::new(paths));
         let h = Harness {
             daemon: common::spawn_daemon_with(authz).await,
             client,
@@ -735,7 +735,7 @@ async fn all_paths_push_then_resume_uses_index() {
         };
         mixed_tree(h.local.path());
         let mut hello = Harness::hello(Flow::Push);
-        hello.req.path = irsync::platform::os_to_bytes(h.export.path().as_os_str());
+        hello.req.path = irsync_engine::platform::os_to_bytes(h.export.path().as_os_str());
 
         let first = h
             .run_hello(&opts, hello.clone(), h.local_side())
@@ -793,8 +793,8 @@ async fn a_windows_receiver_places_files_with_and_without_p() {
                     );
                     assert_eq!(s.len(), t.len(), "{what}: size of {name}");
                     assert_eq!(
-                        irsync::platform::mtime_of(&s),
-                        irsync::platform::mtime_of(&t),
+                        irsync_engine::platform::mtime_of(&s),
+                        irsync_engine::platform::mtime_of(&t),
                         "{what}: mtime of {name}"
                     );
                     assert_eq!(

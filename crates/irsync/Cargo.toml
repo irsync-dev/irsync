@@ -4,49 +4,49 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-# It reads packaging/signing/release-keys.pub from outside the crate.
-publish = false
+repository.workspace = true
+description = "Fast file sync over flaky networks: the irsync program"
 
 [features]
 default = ["otel"]
-test-hooks = ["irsync-engine/test-hooks", "irsync-client/test-hooks", "irsync-daemon/test-hooks"]
+test-hooks = ["irsync-engine/test-hooks", "irsync-client/test-hooks", "irsync-daemon/test-hooks", "irsync-cli/test-hooks"]
 # Network-fault test rig: a fault-injecting iroh custom transport. Never in a release build.
-netsim = ["irsync-engine/netsim", "irsync-client/netsim", "irsync-daemon/netsim"]
+netsim = ["irsync-engine/netsim", "irsync-client/netsim", "irsync-daemon/netsim", "irsync-cli/netsim"]
 # OTLP export of spans and metrics.
-otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel"]
+otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel", "irsync-cli/otel"]
 
 [dependencies]
+irsync-cli = { workspace = true, default-features = false }
 irsync-engine = { workspace = true }
 irsync-client = { workspace = true }
 irsync-daemon = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
-irsync-proto = { path = "../irsync-proto" }
-iroh = { workspace = true }
+
+[dev-dependencies]
+# What the tests and examples name themselves; the code that uses them is
+# in irsync-cli.
+irsync-proto = { workspace = true }
 ssh-key = { workspace = true }
-minisign-verify = { workspace = true }
 tracing = { workspace = true }
-tempfile = { workspace = true }
-clap = { workspace = true }
 url = { workspace = true }
-# Only to check a downloaded release tarball against sha256.sum.
 sha2 = { workspace = true }
-tokio = { workspace = true }
 tokio-util = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 anyhow = { workspace = true }
-indicatif = { workspace = true }
 console = { workspace = true }
-
-[dev-dependencies]
 # `test-utils`: iroh's own relay server, for tests/relay_guard.rs. Never in a release build.
 iroh = { workspace = true, features = ["test-utils"] }
 # `test-util`: tests that pause tokio's clock and let it jump ahead.
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 # No default features: `--no-default-features` must reach the test builds too.
-irsync = { path = ".", default-features = false, features = ["test-hooks"] }
+irsync-cli = { workspace = true, default-features = false, features = ["test-hooks"] }
+irsync-engine = { workspace = true, features = ["test-hooks"] }
+irsync-client = { workspace = true, features = ["test-hooks"] }
+irsync-daemon = { workspace = true, features = ["test-hooks"] }
+irsync-telemetry-sinks = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # What the otel tests and examples name themselves; the code that uses them
 # is in irsync-telemetry-sinks.
@@ -58,10 +58,10 @@ rustls = { workspace = true, features = ["aws-lc-rs"] }
 minisign = { workspace = true }
 ct-codecs = { workspace = true }
 # Checks its totals against a real capture (tests/capture.rs).
-pbwalk = { path = "../pbwalk" }
+pbwalk = { workspace = true }
 # What the tests and examples name themselves; the code that uses them is
 # in irsync-engine.
-pbcap = { path = "../pbcap" }
+pbcap = { workspace = true }
 noq-proto = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

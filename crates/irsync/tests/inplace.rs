@@ -6,14 +6,14 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::platform::testutil::file_id;
+use irsync_engine::platform::testutil::file_id;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
@@ -38,7 +38,7 @@ fn data(n: usize, seed: u32) -> Vec<u8> {
 }
 
 fn patch(p: &Path, offset: u64, bytes: &[u8]) {
-    irsync::platform::write_all_at(
+    irsync_engine::platform::write_all_at(
         &fs::OpenOptions::new().write(true).open(p).unwrap(),
         bytes,
         offset,
@@ -57,7 +57,7 @@ async fn reflink_harness() -> Option<Harness> {
     fs::create_dir_all(base).unwrap();
     let a = fs::File::create(base.join(".probe-a")).unwrap();
     let b = fs::File::create(base.join(".probe-b")).unwrap();
-    let ok = irsync::part_file::reflink(&a, &b).is_ok();
+    let ok = irsync_engine::part_file::reflink(&a, &b).is_ok();
     let _ = fs::remove_file(base.join(".probe-a"));
     let _ = fs::remove_file(base.join(".probe-b"));
     if !ok {
@@ -85,7 +85,7 @@ async fn a_cloned_part_writes_only_the_changed_chunk() {
         let dst = h.dst(flow).join("x.bin");
         patch(&src, 2 * MIB as u64 + 999, &[0x77]);
         let before = file_id(&dst).unwrap().1;
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
@@ -104,10 +104,11 @@ async fn a_cloned_part_writes_only_the_changed_chunk() {
     .await;
 }
 
-fn inplace_opts() -> irsync::options::SyncOptions {
-    let args = irsync::cli::Args::try_parse_from(["irsync", "-a", "--inplace", "src/", "host:m/"])
-        .unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+fn inplace_opts() -> irsync_engine::options::SyncOptions {
+    let args =
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "--inplace", "src/", "host:m/"])
+            .unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 fn inode(p: &Path) -> u64 {
@@ -130,7 +131,7 @@ async fn inplace_keeps_the_inode_and_writes_only_the_changed_chunk() {
         let dst = h.dst(flow).join("x.bin");
         patch(&src, 2 * MIB as u64 + 999, &[0x77]);
         let before = inode(&dst);
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&inplace_opts(), flow, local).await.unwrap();
@@ -166,7 +167,7 @@ async fn inplace_deletion_near_the_start_reuses_chunks_from_above() {
         new.extend_from_slice(&old[MIB + 100 * KIB..]);
         fs::write(&src, &new).unwrap();
         let before = inode(&dst);
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&inplace_opts(), flow, local).await.unwrap();
@@ -253,7 +254,7 @@ async fn inplace_resumes_after_a_connection_loss() {
         }
         let before = inode(&dst);
         h.daemon.fault.drop_after_bytes(3 * KIB as u64);
-        let ropts = irsync::session::reconnect::ReconnectOpts {
+        let ropts = irsync_engine::session::reconnect::ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..Default::default()
         };
@@ -271,15 +272,15 @@ async fn inplace_resumes_after_a_connection_loss() {
     .await;
 }
 
-fn append_opts(verify: bool) -> irsync::options::SyncOptions {
+fn append_opts(verify: bool) -> irsync_engine::options::SyncOptions {
     let flag = if verify {
         "--append-verify"
     } else {
         "--append"
     };
     let args =
-        irsync::cli::Args::try_parse_from(["irsync", "-a", flag, "src/", "host:m/"]).unwrap();
-    irsync::options::SyncOptions::from_args(&args)
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", flag, "src/", "host:m/"]).unwrap();
+    irsync_engine::options::SyncOptions::from_args(&args)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -295,7 +296,7 @@ async fn append_sends_only_the_tail_and_reads_only_the_tail() {
         new.extend_from_slice(&data(MIB, 32));
         fs::write(&src, &new).unwrap();
         let hashed_before = h.daemon_files_hashed();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&append_opts(false), flow, local).await.unwrap();
@@ -370,7 +371,7 @@ async fn append_trusts_the_prefix_and_append_verify_does_not() {
         // --append-verify from the old content treats the file as a delta:
         // the changed head is fixed along with the append.
         fs::write(&dst, &old).unwrap();
-        let log: irsync::session::EventLog = Arc::default();
+        let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = h.local_side();
         local.hooks.events = Some(log.clone());
         let out = h.run_side(&append_opts(true), flow, local).await.unwrap();

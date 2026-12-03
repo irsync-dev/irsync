@@ -7,7 +7,6 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::build_info::BuildInfo;
 use crate::cli::progress::render::Geometry;
 use crate::cli::progress::screen::{LogWriter, Screen, WriterTerm};
 use crate::cli::progress::Reporter;
@@ -16,25 +15,26 @@ use crate::cli::{
     FilesArgs, GrantArgs, GrantCmd, IdArgs, IdCmd, IndexArgs, LogArgs, PairArgs, RemoteArgs,
     ServerAddArgs, ServerArgs, ServerCmd,
 };
-use crate::config::clients::Clients;
-use crate::config::dial::{Dial, DialFlags};
-use crate::config::file::Config;
-use crate::config::paths::Paths;
-use crate::config::settings::Settings;
-use crate::fs::paths::{escape_os_path, escape_path, escape_text};
-use crate::identity::{load_or_generate, parse_endpoint_id, KeySource, PassphraseSource};
-use crate::index::Index;
-use crate::location::Location;
-use crate::manage;
-use crate::options::{Direction, SyncOptions};
-use crate::platform::Platform;
-use crate::session::{EventBus, Outcome, Party, HASH_WORKERS};
-use crate::side::Side;
 use crate::ssh::onboard::SetupFlags;
-use crate::telemetry::init::trace_files_from_env;
-use crate::telemetry::{self, OtlpConfig, Telemetry, TelemetryConfig};
 use anyhow::{bail, Context};
+use irsync_daemon::manage;
+use irsync_engine::build_info::BuildInfo;
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::dial::{Dial, DialFlags};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::Paths;
+use irsync_engine::config::settings::Settings;
+use irsync_engine::fs::paths::{escape_os_path, escape_path, escape_text};
+use irsync_engine::identity::{load_or_generate, parse_endpoint_id, KeySource, PassphraseSource};
+use irsync_engine::index::Index;
+use irsync_engine::location::Location;
+use irsync_engine::options::{Direction, SyncOptions};
+use irsync_engine::platform::Platform;
+use irsync_engine::session::{EventBus, Outcome, Party, HASH_WORKERS};
+use irsync_engine::side::Side;
 use irsync_proto::v1::export_entry;
+use irsync_telemetry_sinks::init::trace_files_from_env;
+use irsync_telemetry_sinks::{self as telemetry, OtlpConfig, Telemetry, TelemetryConfig};
 
 mod remote;
 
@@ -63,9 +63,9 @@ pub fn main() {
     args.local_paths();
     // The receiver holds a descriptor per file in flight; see
     // `platform::raise_handle_limit`.
-    let _ = crate::platform::raise_handle_limit();
+    let _ = irsync_engine::platform::raise_handle_limit();
     // Read the umask now, while this is the only thread.
-    let _ = crate::fs::meta::default_file_mode();
+    let _ = irsync_engine::fs::meta::default_file_mode();
     let (log, files) = (args.log, &args.files);
     if !matches!(
         args.cmd,
@@ -155,7 +155,7 @@ fn not_available(platform: Platform, what: &str) -> String {
 /// Exits with `code` once the protocol capture, if one is open, is on disk.
 /// The daemon gets here after SIGTERM or SIGINT too.
 fn exit_after_capture(code: i32) -> ! {
-    crate::net::tap::drain_capture(std::time::Duration::from_secs(2));
+    irsync_engine::net::tap::drain_capture(std::time::Duration::from_secs(2));
     std::process::exit(code)
 }
 
@@ -201,10 +201,10 @@ where
 /// happen before it is refused.
 fn early_settings(
     config: Option<&std::path::Path>,
-) -> Result<Settings, crate::config::ConfigError> {
+) -> Result<Settings, irsync_engine::config::ConfigError> {
     match Config::load(&Paths::resolve(config)) {
         Ok(c) => Ok(c.settings),
-        Err(e @ crate::config::ConfigError::TooOpen { .. }) => Err(e),
+        Err(e @ irsync_engine::config::ConfigError::TooOpen { .. }) => Err(e),
         Err(_) => Ok(Settings::default()),
     }
 }
@@ -298,7 +298,7 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
         };
         let start = Instant::now();
         let operands = args.sync_args().operands();
-        let result = crate::client::sync(&operands, opts, &bus, &|line| log.eprintln(line)).await;
+        let result = irsync_client::sync(&operands, opts, &bus, &|line| log.eprintln(line)).await;
         // Every session has dropped its sender clone: the reporter drains and stops.
         drop(bus);
         let reporter = task.await.ok();
@@ -313,12 +313,12 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
         r.clear();
     }
     let code = match result {
-        Ok(crate::client::Totals {
+        Ok(irsync_client::Totals {
             outcome,
             sessions,
             failed,
         }) => {
-            crate::file_report::record_outcome(&outcome);
+            irsync_engine::file_report::record_outcome(&outcome);
             for path in &outcome.vanished {
                 eprintln!(
                     "irsync: {}: vanished during the sync",
@@ -366,9 +366,9 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
         telemetry.flush();
         if let (Some(addr), false) = (debug_port, opts.debug_no_wait) {
             // Listen before saying so: a signal sent on seeing the line ends the wait.
-            let signals = crate::platform::exit_signals();
+            let signals = irsync_engine::platform::exit_signals();
             eprintln!("irsync: debug port open at {addr}; Ctrl-C to exit");
-            crate::platform::wait_for_exit_signal(signals).await;
+            irsync_engine::platform::wait_for_exit_signal(signals).await;
         }
         telemetry.shutdown().await;
     });
@@ -397,7 +397,7 @@ fn combine_exit_codes(outcomes: &[Outcome], failed: usize, total: usize) -> i32 
 fn run_gc(dry_run: bool, log: LogArgs, files: &FilesArgs) -> i32 {
     let result = (|| -> anyhow::Result<usize> {
         let dir = Config::load(&file_paths(files))?.settings.state_dir;
-        crate::config::paths::require_state_dir(&dir)?;
+        irsync_engine::config::paths::require_state_dir(&dir)?;
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(async {
             let (mut parts, mut sessions, mut entries) = (0usize, 0u32, 0usize);
@@ -454,7 +454,8 @@ fn run_gc(dry_run: bool, log: LogArgs, files: &FilesArgs) -> i32 {
             }
             for root in &roots {
                 // A root inside this one has its own index: leave it to that.
-                let skip = crate::gc::nested_roots(root, roots.iter().map(PathBuf::as_path));
+                let skip =
+                    irsync_engine::gc::nested_roots(root, roots.iter().map(PathBuf::as_path));
                 let root = root.clone();
                 let index = match Index::open(&dir, &root) {
                     Ok(i) => i.into_handle(),
@@ -464,10 +465,10 @@ fn run_gc(dry_run: bool, log: LogArgs, files: &FilesArgs) -> i32 {
                         continue;
                     }
                 };
-                match crate::gc::gc_skipping(
+                match irsync_engine::gc::gc_skipping(
                     index,
                     &root,
-                    crate::client::CLIENT_GC_AGE,
+                    irsync_client::CLIENT_GC_AGE,
                     dry_run,
                     &skip,
                 )
@@ -566,7 +567,7 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 None => crate::ssh::onboard::check_dest(&t.dest)?,
             }
             let secret =
-                crate::client::client_key(files.identity.as_deref(), &config.settings, &pass)?;
+                irsync_client::client_key(files.identity.as_deref(), &config.settings, &pass)?;
             let rsh = crate::ssh::client::Rsh::from_opts(a.rsh.as_deref());
             say(&format!("irsync: pairing with {} over ssh", t.host));
             let flags = SetupFlags {
@@ -609,7 +610,7 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 report_onboarded(&log, &o);
             }
             if o.report.grant == crate::ssh::setup::GrantOutcome::Missing {
-                bail!(crate::session::reconnect::no_access_hint(
+                bail!(irsync_engine::session::reconnect::no_access_hint(
                     &format!("{}:", o.name),
                     &secret.public()
                 ));
@@ -617,15 +618,15 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
             // Last, the daemon is dialled as a sync will dial it (#312).
             let name = &o.name;
             say(&format!("irsync: checking that {name} answers over iroh"));
-            let limit = crate::client::pair_check_limit();
+            let limit = irsync_client::pair_check_limit();
             let rt = tokio::runtime::Runtime::new()?;
-            let checked = rt.block_on(crate::client::check_paired(name, opts, limit, &|line| {
+            let checked = rt.block_on(irsync_client::check_paired(name, opts, limit, &|line| {
                 log.eprintln(line)
             }));
             match checked {
                 Ok(()) => say(&format!("irsync: {name} answers over iroh")),
                 Err(e)
-                    if e.downcast_ref::<crate::session::reconnect::NeverReached>()
+                    if e.downcast_ref::<irsync_engine::session::reconnect::NeverReached>()
                         .is_some() =>
                 {
                     tracing::info!(error = %format!("{e:#}"), "pair check gave up");
@@ -666,7 +667,7 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
                 return 1;
             }
         };
-        crate::client::use_state_dir(tmp.path().join("state"));
+        irsync_client::use_state_dir(tmp.path().join("state"));
         // With the slash a listed file keeps its own name.
         let dest = format!("{}/", tmp.path().join("list").display());
         // The listing is a dry-run pull into the temporary directory.
@@ -696,7 +697,7 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
         }
     };
     let say = |line: &str| log.eprintln(line);
-    match rt.block_on(crate::client::list_exports(&operand, opts, &say)) {
+    match rt.block_on(irsync_client::list_exports(&operand, opts, &say)) {
         Ok(entries) => {
             // An empty list would print nothing at all, which looks like
             // nothing happened (#353).
@@ -750,7 +751,7 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         }
     };
     let done = rt.block_on(async {
-        let c = crate::client::connect(&r.server, opts, &|line| log.eprintln(line)).await?;
+        let c = irsync_client::connect(&r.server, opts, &|line| log.eprintln(line)).await?;
         let work = remote::run_remote(&c, plan.request);
         // Ctrl-C ends the wait for an indexing run, not the run.
         let done = if matches!(plan.shape, remote::Shape::Indexed) {
@@ -780,13 +781,13 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
 }
 
 /// `irsync index`: hashes every regular file under each target into its
-/// index (see `crate::warm`). Exit code 23 when something could not be
+/// index (see `irsync_engine::warm`). Exit code 23 when something could not be
 /// read or listed, 1 when a target could not be resolved at all.
 fn run_index(a: &IndexArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     let result = (|| -> anyhow::Result<i32> {
         let config = Config::load(&file_paths(files))?;
         let state = config.settings.state_dir;
-        crate::config::paths::require_state_dir(&state)?;
+        irsync_engine::config::paths::require_state_dir(&state)?;
         let mut targets: Vec<(PathBuf, PathBuf)> = a
             .targets
             .iter()
@@ -809,7 +810,7 @@ fn run_index(a: &IndexArgs, log: LogArgs, files: &FilesArgs) -> i32 {
 /// The paths of the exports `names` gives (`all`: every export), each
 /// once, in the order given.
 fn export_roots(
-    exports: &crate::config::exports::Exports,
+    exports: &irsync_engine::config::exports::Exports,
     names: &[String],
 ) -> anyhow::Result<Vec<PathBuf>> {
     let names: Vec<&str> = if names.iter().any(|n| n == "all") {
@@ -849,7 +850,7 @@ fn index_roots(
             let index = Index::open(&state, &root)
                 .with_context(|| format!("open index for {}", root.display()))?
                 .into_handle();
-            let r = crate::warm::index_root(index, &root, HASH_WORKERS, dry_run)
+            let r = irsync_engine::warm::index_root(index, &root, HASH_WORKERS, dry_run)
                 .await
                 .with_context(|| format!("indexing {}", root.display()))?;
             for (p, msg) in &r.errors {
@@ -886,7 +887,7 @@ fn running_as_root() -> bool {
     if std::env::var("IRSYNC_TEST_EUID_ROOT").as_deref() == Ok("1") {
         return true;
     }
-    crate::platform::is_root()
+    irsync_engine::platform::is_root()
 }
 
 fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
@@ -962,7 +963,7 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
             let shutdown = tokio_util::sync::CancellationToken::new();
             let token = shutdown.clone();
             // Listening from here on, before the daemon says it is ready.
-            let stop = crate::platform::stop_signal();
+            let stop = irsync_engine::platform::stop_signal();
             tokio::spawn(async move {
                 stop.await;
                 token.cancel();
@@ -971,9 +972,9 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
             let reload = std::sync::Arc::new(tokio::sync::Notify::new());
             let hup = reload.clone();
             tokio::spawn(async move {
-                crate::platform::on_each_reload_signal(|| hup.notify_one()).await;
+                irsync_engine::platform::on_each_reload_signal(|| hup.notify_one()).await;
             });
-            let res = crate::daemon::run_from_settings(
+            let res = irsync_daemon::daemon::run_from_settings(
                 &paths,
                 &pass,
                 d.listen.clone(),
@@ -996,7 +997,7 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
 }
 
 fn run_config(c: &ConfigArgs, log: LogArgs, files: &FilesArgs) -> i32 {
-    use crate::manage::config as cfg;
+    use irsync_daemon::manage::config as cfg;
     let paths = file_paths(files);
     // A noun alone lists.
     let list = ConfigCmd::List;
@@ -1100,11 +1101,11 @@ fn run_verify_signature(
         return 2;
     }
     let keys = if public_keys.is_empty() {
-        crate::signature::release_keys()
+        irsync_engine::signature::release_keys()
     } else {
         match public_keys
             .iter()
-            .map(|k| crate::signature::parse_keys(k))
+            .map(|k| irsync_engine::signature::parse_keys(k))
             .collect::<Result<Vec<_>, _>>()
         {
             Ok(v) => v.into_iter().flatten().collect(),
@@ -1119,7 +1120,7 @@ fn run_verify_signature(
         name.push(".minisig");
         name.into()
     });
-    match crate::signature::verify_file(file, &sig, &keys, trusted_comment) {
+    match irsync_engine::signature::verify_file(file, &sig, &keys, trusted_comment) {
         Ok(v) => {
             println!(
                 "good signature: {}, key {}, trusted comment: {}",
@@ -1129,7 +1130,7 @@ fn run_verify_signature(
             );
             0
         }
-        Err(crate::signature::SignatureError::Io { path, source }) if path == file => {
+        Err(irsync_engine::signature::SignatureError::Io { path, source }) if path == file => {
             eprintln!("irsync: cannot read {}: {source}", file.display());
             1
         }
@@ -1175,7 +1176,7 @@ fn run_ssh_setup(
                     files.passphrase_file.clone(),
                     settings.unsafe_config_allowed,
                 );
-                crate::identity::refuse_to_generate_with_passphrase_file(&key, &pass)
+                irsync_engine::identity::refuse_to_generate_with_passphrase_file(&key, &pass)
                     .with_context(|| format!("identity {}", key.display()))?;
             }
             let name =
@@ -1222,7 +1223,7 @@ fn run_export(e: &ExportArgs, log: LogArgs, files: &FilesArgs) -> i32 {
                 let daemon_key = &settings.daemon.identity;
                 // With --passphrase-file and no daemon key, refuse before the
                 // config lock creates anything.
-                crate::identity::refuse_to_generate_with_passphrase_file(daemon_key, &pass)
+                irsync_engine::identity::refuse_to_generate_with_passphrase_file(daemon_key, &pass)
                     .with_context(|| format!("identity {}", daemon_key.display()))?;
                 let flags = manage::exports::ExportFlags {
                     read_only: a.read_only,
@@ -1316,7 +1317,7 @@ fn run_grant(g: &GrantArgs, log: LogArgs, files: &FilesArgs) -> i32 {
 /// one peer may reach. `place` names where the clients are kept, for the
 /// error of a target that is none of those.
 fn grant_list_text(
-    exports: &crate::config::exports::Exports,
+    exports: &irsync_engine::config::exports::Exports,
     clients: &Clients,
     allow_all_paths: bool,
     target: Option<&str>,
@@ -1470,21 +1471,21 @@ fn id_generate(
                 None => None,
                 Some(p) => {
                     // `File` already names the path; say it once.
-                    let pass = crate::identity::read_passphrase_file(p, allow_open).map_err(
-                        |e| match e {
-                            crate::identity::IdentityError::File { path, source } => {
+                    let pass = irsync_engine::identity::read_passphrase_file(p, allow_open)
+                        .map_err(|e| match e {
+                            irsync_engine::identity::IdentityError::File { path, source } => {
                                 anyhow::anyhow!(
                                     "reading passphrase file: {}: {source}",
                                     path.display()
                                 )
                             }
                             e => e.into(),
-                        },
-                    )?;
+                        })?;
                     if pass.is_empty() {
-                        return Err(
-                            crate::identity::IdentityError::EmptyPassphraseFile(p.clone()).into(),
-                        );
+                        return Err(irsync_engine::identity::IdentityError::EmptyPassphraseFile(
+                            p.clone(),
+                        )
+                        .into());
                     }
                     Some(pass)
                 }
@@ -1504,8 +1505,11 @@ fn id_generate(
                     }
                 }
             }
-            let secret =
-                crate::identity::generate_openssh_with(&path, comment, passphrase.as_deref())?;
+            let secret = irsync_engine::identity::generate_openssh_with(
+                &path,
+                comment,
+                passphrase.as_deref(),
+            )?;
             let line = std::fs::read_to_string(&pub_path)
                 .with_context(|| format!("reading {}", pub_path.display()))?;
             say!(log, "wrote {} and {}", path.display(), pub_path.display());
@@ -1547,7 +1551,7 @@ fn print_identity(secret: &iroh::SecretKey, role: IdRole) {
     println!("{}:", role.label());
     println!(
         "{}",
-        crate::identity::public_key_line(secret, role.comment())
+        irsync_engine::identity::public_key_line(secret, role.comment())
     );
     println!("{}", secret.public());
 }
@@ -1559,7 +1563,7 @@ fn print_client_identity(
     settings: &Settings,
     pass: &PassphraseSource,
 ) -> anyhow::Result<()> {
-    let (secret, source) = crate::client::client_identity(explicit, settings, pass)?;
+    let (secret, source) = irsync_client::client_identity(explicit, settings, pass)?;
     if let KeySource::Generated(p) = &source {
         eprintln!("irsync: generated identity {}", p.display());
     }
@@ -1659,11 +1663,11 @@ fn run_show(f: &FilesArgs) -> i32 {
                 settings.unsafe_config_allowed,
             );
             let (client, source) =
-                crate::client::client_identity(f.identity.as_deref(), settings, &pass)?;
+                irsync_client::client_identity(f.identity.as_deref(), settings, &pass)?;
             if let KeySource::Generated(p) = &source {
                 eprintln!("irsync: generated identity {}", p.display());
             }
-            let client_line = crate::identity::public_key_line(&client, "irsync");
+            let client_line = irsync_engine::identity::public_key_line(&client, "irsync");
             // Read-only, like `id show`: the daemon's key is never made here.
             let daemon = if has_daemon_identity(settings) {
                 let comment = IdRole::Daemon.comment();
@@ -1698,7 +1702,8 @@ fn server_add(a: &ServerAddArgs, log: LogArgs, paths: &Paths) -> anyhow::Result<
             .reconnect
             .as_deref()
             .map(|r| {
-                crate::config::duration::parse(r).with_context(|| format!("--reconnect {r:?}"))
+                irsync_engine::config::duration::parse(r)
+                    .with_context(|| format!("--reconnect {r:?}"))
             })
             .transpose()?,
         dial_retries: a.dial_retries,
@@ -1754,16 +1759,20 @@ mod tests {
             "irsync_telemetry_sinks::init" => {
                 tracing::enabled!(target: "irsync_telemetry_sinks::init", tracing::Level::TRACE)
             }
+            "irsync_cli::program" => {
+                tracing::enabled!(target: "irsync_cli::program", tracing::Level::TRACE)
+            }
             _ => tracing::enabled!(target: "irsync::session", tracing::Level::TRACE),
         })
     }
 
     /// The log targets of the crates split out of `irsync`.
-    const SPLIT_TARGETS: [&str; 4] = [
+    const SPLIT_TARGETS: [&str; 5] = [
         "irsync_engine::session",
         "irsync_client::connect",
         "irsync_daemon::daemon",
         "irsync_telemetry_sinks::init",
+        "irsync_cli::program",
     ];
 
     #[test]
@@ -1820,7 +1829,7 @@ mod tests {
         Outcome {
             max_delete_reached: max_delete,
             errors: (0..errors)
-                .map(|_| (crate::fs::paths::RelPath::root(), "e".to_string()))
+                .map(|_| (irsync_engine::fs::paths::RelPath::root(), "e".to_string()))
                 .collect(),
             ..Outcome::default()
         }
@@ -1829,7 +1838,7 @@ mod tests {
     /// `out`, with a source file that vanished during the sync.
     fn vanished(max_delete: bool, errors: usize) -> Outcome {
         Outcome {
-            vanished: vec![crate::fs::paths::RelPath::new(b"v").unwrap()],
+            vanished: vec![irsync_engine::fs::paths::RelPath::new(b"v").unwrap()],
             ..out(max_delete, errors)
         }
     }

@@ -6,13 +6,13 @@ use std::path::Path;
 use bin::{irsync_command, StateHome};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use irsync::fs::paths::RelPath;
-use irsync::gc::gc;
-use irsync::identity::endpoint_id_of_public_key;
-use irsync::index::{Index, Partial, SessionRow};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::gc::gc;
+use irsync_engine::identity::endpoint_id_of_public_key;
+use irsync_engine::index::{Index, Partial, SessionRow};
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
-use irsync::platform::testutil::{set_times, symlink};
+use irsync_engine::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::{set_times, symlink};
 use irsync_proto::v1::{plan_item::Action, PlanEntry, RangeSet, SessionPlan};
 use prost::Message;
 
@@ -68,7 +68,7 @@ fn session(id: u8, path: &str, age_days: i64) -> SessionRow {
 struct Fixture {
     _state: tempfile::TempDir,
     root: tempfile::TempDir,
-    ix: irsync::index::IndexHandle,
+    ix: irsync_engine::index::IndexHandle,
 }
 
 fn fixture() -> Fixture {
@@ -239,7 +239,7 @@ fn id_generate_prints_endpoint_id_matching_pub() {
 fn id_daemon_prints_the_key_line_and_the_id_of_the_configured_identity() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("d.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &cfg,
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n",
@@ -265,7 +265,7 @@ fn id_daemon_prints_the_key_line_and_the_id_of_the_configured_identity() {
     assert_eq!(lines.len(), 3, "{out}");
     assert_eq!(lines[0], "daemon:", "{out}");
     assert!(lines[1].starts_with("ssh-ed25519 "), "{out}");
-    irsync::identity::parse_endpoint_id(lines[2]).unwrap();
+    irsync_engine::identity::parse_endpoint_id(lines[2]).unwrap();
     assert!(
         dir.path().join("id").exists(),
         "generated at the configured path"
@@ -275,7 +275,7 @@ fn id_daemon_prints_the_key_line_and_the_id_of_the_configured_identity() {
 #[tokio::test]
 #[cfg(unix)]
 async fn gc_continues_after_one_removal_failure() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         return;
     }
     let f = fixture();
@@ -370,7 +370,7 @@ async fn gc_dry_run_counts_sessions() {
 
 #[test]
 fn client_gc_skipped_within_24h() {
-    use irsync::gc::gc_due;
+    use irsync_engine::gc::gc_due;
     let t = 1_700_000_000;
     assert!(gc_due(None, t, false), "never collected");
     assert!(!gc_due(Some(t), t + 3600, false));
@@ -383,7 +383,7 @@ fn client_gc_skipped_within_24h() {
 
 #[tokio::test]
 async fn gc_if_due_records_and_skips() {
-    use irsync::gc::gc_if_due;
+    use irsync_engine::gc::gc_if_due;
     let f = fixture();
     let (age, stale) = (Duration::from_secs(7 * DAY), Duration::from_secs(3600));
     let first = gc_if_due(f.ix.clone(), f.root.path(), age, stale)
@@ -425,7 +425,11 @@ fn long_name(c: u8) -> Vec<u8> {
 }
 
 fn long_part(c: u8) -> RelPath {
-    RelPath::new(&irsync::fs::temp_name::temp_name(&long_name(c), b".part")).unwrap()
+    RelPath::new(&irsync_engine::fs::temp_name::temp_name(
+        &long_name(c),
+        b".part",
+    ))
+    .unwrap()
 }
 
 #[tokio::test]
@@ -495,8 +499,8 @@ async fn gc_handles_shortened_part_names() {
 }
 
 /// Indexes `root/path` as it is on disk now.
-fn index_file(ix: &irsync::index::IndexHandle, root: &Path, path: &str) {
-    let (e, ctime) = irsync::fs::meta::lstat_entry_with_ctime(root, &rel(path)).unwrap();
+fn index_file(ix: &irsync_engine::index::IndexHandle, root: &Path, path: &str) {
+    let (e, ctime) = irsync_engine::fs::meta::lstat_entry_with_ctime(root, &rel(path)).unwrap();
     ix.lock()
         .unwrap()
         .put_entry(&rel(path), &e, ctime, None)
@@ -603,7 +607,7 @@ fn irsync_gc_end_to_end() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(root.join("d")).unwrap();
     let config = d.path().join("irsync.toml");
-    irsync::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
+    irsync_engine::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
     std::fs::write(root.join("d/.irsync.old.part"), b"x").unwrap();
     touch_ago(&root.join("d/.irsync.old.part"), 8);
     std::fs::write(root.join(".irsync.new.part"), b"x").unwrap();
@@ -667,7 +671,7 @@ fn irsync_gc_end_to_end() {
 #[cfg(unix)]
 #[test]
 fn irsync_gc_exits_23_after_an_error() {
-    if irsync::platform::is_root() {
+    if irsync_engine::platform::is_root() {
         return;
     }
     let d = tempfile::tempdir().unwrap();
@@ -679,7 +683,7 @@ fn irsync_gc_exits_23_after_an_error() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(root.join("ro")).unwrap();
     let config = d.path().join("irsync.toml");
-    irsync::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
+    irsync_engine::fs::private::write(&config, format!("state_dir = {state:?}\n")).unwrap();
     std::fs::write(root.join("ro/.irsync.stuck.part"), b"x").unwrap();
     touch_ago(&root.join("ro/.irsync.stuck.part"), 8);
     drop(Index::open(&state, &root).unwrap());
@@ -701,8 +705,8 @@ fn irsync_gc_exits_23_after_an_error() {
 /// inner export's own GC: its parts and their records stay.
 #[tokio::test]
 async fn outer_gc_leaves_a_nested_export_alone() {
-    use irsync::config::exports::Export;
-    use irsync::gc::{gc_skipping, nested_roots};
+    use irsync_engine::config::exports::Export;
+    use irsync_engine::gc::{gc_skipping, nested_roots};
     let f = fixture();
     let r = f.root.path();
     std::fs::create_dir_all(r.join("photos/sub")).unwrap();

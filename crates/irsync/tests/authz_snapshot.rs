@@ -1,7 +1,7 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::authz::{Access, Authorizer, FileAuthorizer, Snapshot};
+use irsync_daemon::authz::{Access, Authorizer, FileAuthorizer, Snapshot};
 use std::path::Path;
 
 fn id(n: u8) -> iroh::EndpointId {
@@ -75,9 +75,9 @@ fn unresolvable_entry_matches_nobody() {
 fn file_authorizer_reads_fresh_each_call_and_fails_closed() {
     let d = tempfile::tempdir().unwrap();
     let e = d.path().join("irsync.toml");
-    let a = FileAuthorizer::new(irsync::config::paths::Paths::resolve(Some(&e)));
+    let a = FileAuthorizer::new(irsync_engine::config::paths::Paths::resolve(Some(&e)));
     assert!(a.snapshot().unwrap().exports.is_empty()); // missing = empty
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &e,
         fixture::toml(&format!(
             "[exports.x]\npath = \"/x\"\nrw = [\"{}\"]\n",
@@ -86,9 +86,9 @@ fn file_authorizer_reads_fresh_each_call_and_fails_closed() {
     )
     .unwrap();
     assert!(a.snapshot().unwrap().allows(&id(1), "x", true));
-    irsync::fs::private::write(&e, "[x\n").unwrap();
+    irsync_engine::fs::private::write(&e, "[x\n").unwrap();
     assert!(a.snapshot().is_err()); // broken = error, not stale
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &e,
         fixture::toml(&format!(
             "[exports.x]\npath = \"/x\"\nrw = [\"lap\"]\n[clients.lap]\nclient_id = \"{}\"\n",
@@ -254,15 +254,15 @@ fn two_names_for_one_id_take_the_higher_level() {
 fn parse_clients(
     text: &str,
     path: &std::path::Path,
-) -> Result<irsync::config::clients::Clients, irsync::config::ConfigError> {
-    irsync::config::file::Config::parse(text, path).map(|c| c.clients)
+) -> Result<irsync_engine::config::clients::Clients, irsync_engine::config::ConfigError> {
+    irsync_engine::config::file::Config::parse(text, path).map(|c| c.clients)
 }
 
 fn parse_exports(
     text: &str,
     path: &std::path::Path,
-) -> Result<irsync::config::exports::Exports, irsync::config::ConfigError> {
-    irsync::config::file::Config::parse(&fixture::toml(text), path).map(|c| c.exports)
+) -> Result<irsync_engine::config::exports::Exports, irsync_engine::config::ConfigError> {
+    irsync_engine::config::file::Config::parse(&fixture::toml(text), path).map(|c| c.exports)
 }
 
 #[test]

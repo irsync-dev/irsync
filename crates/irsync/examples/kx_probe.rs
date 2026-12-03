@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl};
-use irsync::config::settings::Congestion;
+use irsync_engine::config::settings::Congestion;
 use rustls::crypto::aws_lc_rs::{self, kx_group};
 
 const ALPN: &[u8] = b"irsync/kx-probe";
@@ -54,8 +54,8 @@ async fn endpoint(kx: &str, mode: &str, bind: Option<SocketAddr>) -> Endpoint {
     // KX_CC: bbr or cubic for irsync's own transport config; unset for
     // iroh's default (Cubic, without irsync's windows and ACK settings).
     let b = match std::env::var("KX_CC").as_deref() {
-        Ok("bbr") => b.transport_config(irsync::net::transport_config(Congestion::Bbr)),
-        Ok("cubic") => b.transport_config(irsync::net::transport_config(Congestion::Cubic)),
+        Ok("bbr") => b.transport_config(irsync_engine::net::transport_config(Congestion::Bbr)),
+        Ok("cubic") => b.transport_config(irsync_engine::net::transport_config(Congestion::Cubic)),
         Ok(other) => panic!("unknown KX_CC {other}"),
         Err(_) => b,
     };

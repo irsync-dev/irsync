@@ -9,6 +9,7 @@ version = "0.1.0-beta.7"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
+repository = "https://github.com/irsync-dev/irsync"
 
 # unsafe code must say why it is sound: an unsafe call inside an unsafe fn
 # needs its own unsafe block, and every unsafe block a SAFETY comment.
@@ -25,6 +26,14 @@ irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.7" }
 irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.7" }
 irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.7" }
 irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.7" }
+irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.7", default-features = false }
+irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.7" }
+irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.7" }
+pbcap = { path = "crates/pbcap", version = "0.1.0-beta.7" }
+pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.7" }
+fileset = { path = "crates/fileset", version = "0.1.0-beta.7" }
+filegen = { path = "crates/filegen", version = "0.1.0-beta.7" }
+irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.7" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"

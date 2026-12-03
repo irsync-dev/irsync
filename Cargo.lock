@@ -2385,14 +2385,12 @@ version = "0.1.0-beta.7"
 dependencies = [
  "anyhow",
  "blake3",
- "clap",
  "console",
  "ct-codecs",
  "dirs",
  "futures-util",
- "indicatif",
  "iroh",
- "irsync",
+ "irsync-cli",
  "irsync-client",
  "irsync-daemon",
  "irsync-engine",
@@ -2402,7 +2400,6 @@ dependencies = [
  "irsync-telemetry-sinks",
  "metrics",
  "minisign",
- "minisign-verify",
  "noq-proto",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -2422,6 +2419,34 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-opentelemetry",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "irsync-cli"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyhow",
+ "clap",
+ "console",
+ "indicatif",
+ "iroh",
+ "irsync-cli",
+ "irsync-client",
+ "irsync-daemon",
+ "irsync-engine",
+ "irsync-platform",
+ "irsync-proto",
+ "irsync-telemetry",
+ "irsync-telemetry-sinks",
+ "minisign-verify",
+ "sha2 0.11.1",
+ "ssh-key",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "tracing-subscriber",
  "url",
 ]
@@ -2518,7 +2543,7 @@ version = "0.1.0-beta.7"
 dependencies = [
  "filegen",
  "fileset",
- "irsync",
+ "irsync-cli",
  "pbwalk",
 ]
 
@@ -2529,7 +2554,7 @@ dependencies = [
  "anyhow",
  "clap",
  "filegen",
- "irsync",
+ "irsync-engine",
  "irsync-stress",
  "jiff",
  "nix 0.32.0",

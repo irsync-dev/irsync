@@ -1,9 +1,9 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::manage::{load_message, lock_config, save_config, ClientSpec, ManageError};
+use irsync_daemon::manage::{load_message, lock_config, save_config, ClientSpec, ManageError};
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -68,7 +68,7 @@ fn load_missing_is_empty_and_save_creates_parent_atomically() {
 fn save_preserves_comments_and_order() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("e.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &p,
         fixture::toml(&format!(
             "{}# top\n[exports.b]\npath = \"/b\" # keep\n\n[exports.a]\npath = \"/a\"\n",
@@ -92,7 +92,7 @@ fn save_preserves_comments_and_order() {
 fn a_save_keeps_comments_and_writes_the_writers_form() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("irsync.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &path,
         fixture::toml(&format!(
             "{}[exports.p]\npath=\"/p\"\nrw=[]   # nobody yet\n\n\n# the daemon\n[daemon]\nportmap=false\n",
@@ -116,7 +116,8 @@ fn a_save_keeps_comments_and_writes_the_writers_form() {
 fn a_save_that_would_not_load_leaves_the_file_and_frees_the_lock() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("irsync.toml");
-    irsync::fs::private::write(&path, fixture::toml("[exports.p]\npath = \"/p\"\n")).unwrap();
+    irsync_engine::fs::private::write(&path, fixture::toml("[exports.p]\npath = \"/p\"\n"))
+        .unwrap();
     let mut lock = lock_config(&path).unwrap();
     let mut m = lock.load().unwrap();
     m.exports[0].path = "rel".into();
@@ -135,14 +136,14 @@ fn a_save_that_would_not_load_leaves_the_file_and_frees_the_lock() {
 fn a_file_that_does_not_load_cannot_be_edited() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("irsync.toml");
-    irsync::fs::private::write(&path, "[servers.nas]\nendpoint_id = \"nope\"\n").unwrap();
+    irsync_engine::fs::private::write(&path, "[servers.nas]\nendpoint_id = \"nope\"\n").unwrap();
     let e = lock_config(&path).unwrap().load().unwrap_err();
     assert!(e.to_string().contains("irsync.toml:2:"), "{e}");
 }
 
 #[test]
 fn peer_spec_forms() {
-    let c = irsync::config::file::Config::parse(
+    let c = irsync_engine::config::file::Config::parse(
         &format!(
             "[clients.laptop]\nclient_id = \"{}\"\n[servers.nas]\nendpoint_id = \"{}\"\n",
             id(1),
@@ -163,7 +164,7 @@ fn peer_spec_forms() {
     let mut pk = key.public_key().clone();
     pk.set_comment("mike@laptop");
     let line = pk.to_openssh().unwrap();
-    let want = irsync::identity::endpoint_id_of_public_key(&pk).unwrap();
+    let want = irsync_engine::identity::endpoint_id_of_public_key(&pk).unwrap();
     assert!(
         matches!(ClientSpec::parse(&line, hosts.0, hosts.1).unwrap(), ClientSpec::Id { id, comment: Some(ref c) } if id == want && c == "mike@laptop")
     );
@@ -228,7 +229,7 @@ fn lock_config_excludes_a_second_editor_until_save_or_drop() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("sub/irsync.toml");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &p,
         format!("{}# keep\n[defaults]\nparallel = 4\n", state_line(d.path())),
     )
@@ -273,8 +274,8 @@ fn lock_config_excludes_a_second_editor_until_save_or_drop() {
 fn parse_clients(
     text: &str,
     path: &std::path::Path,
-) -> Result<irsync::config::clients::Clients, irsync::config::ConfigError> {
-    irsync::config::file::Config::parse(text, path).map(|c| c.clients)
+) -> Result<irsync_engine::config::clients::Clients, irsync_engine::config::ConfigError> {
+    irsync_engine::config::file::Config::parse(text, path).map(|c| c.clients)
 }
 
 #[test]
@@ -299,7 +300,7 @@ fn save_writes_names_for_ids() {
 
 #[test]
 fn canonicalize_doc_uses_the_clients_of_the_message() {
-    use irsync::manage::canonicalize_doc;
+    use irsync_daemon::manage::canonicalize_doc;
     let path = Path::new("irsync.toml");
     let mut m = msg(&fixture::toml(&format!(
         "[clients.box]\nclient_id = \"{0}\"\n[exports.p]\npath = \"/p\"\nrw = [\"{0}\"]\n",
@@ -342,7 +343,7 @@ fn written_is_the_name_of_an_id_that_has_one() {
 #[test]
 #[cfg(unix)]
 fn save_keeps_the_files_mode_and_a_new_file_is_private() {
-    use irsync::platform::{mode_of, testutil::set_mode};
+    use irsync_engine::platform::{mode_of, testutil::set_mode};
     let d = tempfile::tempdir().unwrap();
     let mode = |p: &std::path::Path| mode_of(&std::fs::metadata(p).unwrap()) & 0o7777;
 
@@ -383,7 +384,7 @@ fn save_keeps_the_files_mode_and_a_new_file_is_private() {
 fn a_save_writes_config_version() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("irsync.toml");
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         &path,
         format!("{}[defaults]\nparallel = 2\n", state_line(d.path())),
     )

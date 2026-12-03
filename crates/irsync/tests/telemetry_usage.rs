@@ -7,9 +7,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{archive_opts, assert_trees_equal, sync_trees, Flow, Harness};
-use irsync::fs::paths::RelPath;
-use irsync::session::SideHooks;
-use irsync::telemetry::meter::{Activity, Counter};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::session::SideHooks;
+use irsync_engine::telemetry::meter::{Activity, Counter};
 use std::sync::Arc;
 
 const FILES: u64 = 20;
@@ -35,7 +35,7 @@ fn tree(root: &Path) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_usage_counts_walk_hash_read_send() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (out, h) = sync_trees(tree, |_| {}, &opts, Flow::Push).await;
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -55,7 +55,7 @@ async fn push_usage_counts_walk_hash_read_send() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pull_usage_counts_recv_write_place() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (out, h) = sync_trees(tree, |_| {}, &opts, Flow::Pull).await;
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -76,7 +76,7 @@ async fn pull_usage_counts_recv_write_place() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delta_counts_matched_bytes() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let big = 2 * 1024 * 1024;
     let (first, h) = sync_trees(
@@ -107,7 +107,7 @@ async fn delta_counts_matched_bytes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn renamed_files_count_as_matched_on_the_sender() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (first, h) = sync_trees(tree, |_| {}, &opts, Flow::Push).await;
     assert!(first.errors.is_empty(), "{:?}", first.errors);
@@ -130,7 +130,7 @@ async fn renamed_files_count_as_matched_on_the_sender() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn matched_and_literal_add_up_when_indexed_copies_are_gone() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (first, h) = sync_trees(tree, |_| {}, &opts, Flow::Pull).await;
     assert!(first.errors.is_empty(), "{:?}", first.errors);
@@ -157,9 +157,9 @@ async fn matched_and_literal_add_up_when_indexed_copies_are_gone() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_pass_is_timed() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let mut opts = archive_opts();
-    opts.delete = irsync::options::DeleteMode::After;
+    opts.delete = irsync_engine::options::DeleteMode::After;
     let (out, _h) = sync_trees(
         tree,
         |r| {
@@ -180,7 +180,7 @@ async fn delete_pass_is_timed() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_usage_samples_process_and_rtt() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (out, _h) = sync_trees(tree, |_| {}, &opts, Flow::Push).await;
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -192,7 +192,7 @@ async fn push_usage_samples_process_and_rtt() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_resent_in_the_same_session_is_not_counted_as_matched() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     const MIB: usize = 1024 * 1024;
     let opts = archive_opts();
     let flow = Flow::Push;
@@ -232,17 +232,18 @@ async fn a_file_resent_in_the_same_session_is_not_counted_as_matched() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg(unix)]
 async fn links_and_specials_are_timed_as_place() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let opts = archive_opts();
     let (out, _h) = sync_trees(
         |r| {
             for i in 0..50 {
-                irsync::platform::testutil::symlink(
+                irsync_engine::platform::testutil::symlink(
                     std::path::Path::new(&format!("target{i}")),
                     &r.join(format!("l{i:02}")),
                 )
                 .unwrap();
-                irsync::platform::testutil::mkfifo(&r.join(format!("p{i:02}")), 0o700).unwrap();
+                irsync_engine::platform::testutil::mkfifo(&r.join(format!("p{i:02}")), 0o700)
+                    .unwrap();
             }
         },
         |_| {},
@@ -257,7 +258,7 @@ async fn links_and_specials_are_timed_as_place() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bwlimit_pause_is_timed_as_send() {
-    irsync::telemetry::set_enabled(true);
+    irsync_engine::telemetry::set_enabled(true);
     let mut opts = archive_opts();
     // The sender's bucket starts empty and fills while nothing is sent, up
     // to its burst: the lesser of one second of rate and 1 MiB. So only

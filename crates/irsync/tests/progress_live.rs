@@ -1,7 +1,7 @@
-use irsync::cli::progress::state::{Live, RowState, ROW_EXPIRY, STALL_AFTER};
-use irsync::fs::paths::RelPath;
-use irsync::options::DeleteMode;
-use irsync::session::{Event, Party};
+use irsync_cli::cli::progress::state::{Live, RowState, ROW_EXPIRY, STALL_AFTER};
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::DeleteMode;
+use irsync_engine::session::{Event, Party};
 use std::time::{Duration, Instant};
 
 /// Session `index` of `of`: source `src0`, `src1`… to `nas:/backup`.
@@ -105,7 +105,7 @@ fn restarted_file_refreshes_its_row() {
 
 #[test]
 fn matched_before_start_is_kept() {
-    use irsync::cli::progress::render::{render, Geometry};
+    use irsync_cli::cli::progress::render::{render, Geometry};
     let (mut l, t) = (live(), Instant::now());
     l.apply(
         &Event::Total {
@@ -240,7 +240,7 @@ fn walks_never_go_backwards_and_delete_finishes_at_total() {
 
 #[test]
 fn second_session_resets_counters_but_keeps_connection() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = (live(), Instant::now());
     l.apply(&Event::Conn(ConnState::Relay), t);
     l.apply(&Event::FileDone(rp("a"), 7), t);
@@ -249,7 +249,7 @@ fn second_session_resets_counters_but_keeps_connection() {
     assert_eq!(l.conn, ConnState::Relay);
 }
 
-use irsync::cli::progress::render::{bar, goodput_text, render, truncate_middle, Geometry};
+use irsync_cli::cli::progress::render::{bar, goodput_text, render, truncate_middle, Geometry};
 
 fn mid_sync() -> (Live, Instant) {
     let t = Instant::now();
@@ -437,7 +437,7 @@ fn ascii_glyphs_without_utf8_locale() {
 
 #[test]
 fn stalled_and_reconnecting_are_shown() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = mid_sync();
     l.apply(&Event::Conn(ConnState::Reconnecting { attempt: 3 }), t);
     let later = t + Duration::from_secs(8);
@@ -479,7 +479,7 @@ fn phase_bars_are_dropped_when_they_do_not_fit() {
 
 #[test]
 fn connection_state_survives_at_80_columns() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = mid_sync();
     l.apply(&Event::Conn(ConnState::Reconnecting { attempt: 2 }), t);
     let lines = render(&l, &Geometry::fixed(80, 30), t);
@@ -489,7 +489,7 @@ fn connection_state_survives_at_80_columns() {
 
 #[test]
 fn skips_re_reported_after_a_reconnect_are_not_counted_twice() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = (live(), Instant::now());
     l.apply(
         &Event::Total {
@@ -518,7 +518,7 @@ fn skips_re_reported_after_a_reconnect_are_not_counted_twice() {
 
 #[test]
 fn a_reconnect_shows_the_listing_walking_again() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = (live(), Instant::now());
     l.apply(
         &Event::Total {
@@ -825,7 +825,7 @@ fn done_line_shows_averages_and_goodput() {
 
 #[test]
 fn reconnecting_and_done_transfer_lines_fit_every_width() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = mid_sync();
     l.apply(
         &Event::FileMatched(rp("2024/trip/clip_0007.mov"), 1_000_000_000),
@@ -868,7 +868,7 @@ fn a_resumed_plan_starts_the_percent_at_what_is_settled() {
 /// finished files itself, and the resumed plan's settled bytes take them in.
 #[test]
 fn settled_bytes_are_not_added_to_what_the_block_counted_itself() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let (mut l, t) = (live(), Instant::now());
     l.apply(
         &Event::Total {
@@ -911,7 +911,7 @@ fn settled_bytes_are_not_added_to_what_the_block_counted_itself() {
 /// planner reports them again. Within one run, nothing is counted twice.
 #[test]
 fn placed_before_takes_in_the_finished_files_and_adds_to_the_skips() {
-    use irsync::session::reconnect::ConnState;
+    use irsync_engine::session::reconnect::ConnState;
     let total = Event::Total {
         party: Party::Local,
         files: 4,

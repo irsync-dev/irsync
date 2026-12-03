@@ -2024,7 +2024,7 @@ fn walk_admits(root: &Path, path: &RelPath, filters: &FilterSet) -> bool {
         let kind_ok = if last {
             st.kind == FsKind::File
         } else {
-            st.kind == FsKind::Dir && !crate::platform::clone::is_clone_dir(c)
+            st.kind == FsKind::Dir && !crate::platform::is_clone_dir(c)
         };
         if !kind_ok || filters.matches(&r, !last) == FilterVerdict::Exclude {
             return false;

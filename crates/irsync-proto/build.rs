@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use prost::Message;
 
 fn main() {
-    // The protos live at the workspace root, two levels above this crate.
+    // The protos live inside this crate, so that it packs alone.
     let root = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
     )
-    .join("../../proto");
+    .join("proto");
     let mut files: Vec<PathBuf> = ["irsync/v1", "irsync/capture/v1", "irsync/config"]
         .iter()
         .flat_map(|sub| {

@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{connect_pair, loopback_pair, within};
-use irsync::data_stream::Sender;
-use irsync::fs::paths::RelPath;
-use irsync::hasher::Hasher;
-use irsync::index::Index;
-use irsync::net::frame::read_msg;
+use irsync_engine::data_stream::Sender;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::hasher::Hasher;
+use irsync_engine::index::Index;
+use irsync_engine::net::frame::read_msg;
 use irsync_proto::chunk::{digest_bytes, FileDigest};
 use irsync_proto::v1::{DataChunk, DataStreamHeader};
 use irsync_proto::DATA_PIECE;
@@ -318,7 +318,7 @@ async fn sender_refuses_symlink() {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("secret"), &bytes).unwrap();
     std::fs::remove_file(f.root.path().join("s.bin")).unwrap();
-    irsync::platform::testutil::symlink(
+    irsync_engine::platform::testutil::symlink(
         &outside.path().join("secret"),
         &f.root.path().join("s.bin"),
     )
@@ -343,7 +343,7 @@ async fn sender_does_not_send_through_a_swapped_directory() {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("s.bin"), &bytes).unwrap();
     std::fs::remove_dir_all(f.root.path().join("d")).unwrap();
-    irsync::platform::testutil::symlink(outside.path(), &f.root.path().join("d")).unwrap();
+    irsync_engine::platform::testutil::symlink(outside.path(), &f.root.path().join("d")).unwrap();
     assert_eq!(std::fs::read(f.root.path().join("d/s.bin")).unwrap(), bytes);
     let e = within(sender(&f, 4, 64 << 20, None).send_chunks(1, &p, &d, &idxs))
         .await

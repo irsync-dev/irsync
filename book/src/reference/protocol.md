@@ -1,8 +1,8 @@
 # Protocol
 
 The protobuf definitions in
-[`proto/irsync/v1/`](../../../proto/irsync/v1)
-([`common.proto`](../../../proto/irsync/v1/common.proto), [`control.proto`](../../../proto/irsync/v1/control.proto), [`data.proto`](../../../proto/irsync/v1/data.proto), [`admin.proto`](../../../proto/irsync/v1/admin.proto), [`session.proto`](../../../proto/irsync/v1/session.proto)) are
+[`crates/irsync-proto/proto/irsync/v1/`](../../../crates/irsync-proto/proto/irsync/v1)
+([`common.proto`](../../../crates/irsync-proto/proto/irsync/v1/common.proto), [`control.proto`](../../../crates/irsync-proto/proto/irsync/v1/control.proto), [`data.proto`](../../../crates/irsync-proto/proto/irsync/v1/data.proto), [`admin.proto`](../../../crates/irsync-proto/proto/irsync/v1/admin.proto), [`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto)) are
 normative. This page summarises the constants, the streams and the messages;
 where it disagrees with the `.proto` files, they win. The Rust types are
 generated from them in the `irsync-proto` crate.
@@ -17,7 +17,7 @@ Any change to the wire format bumps `PROTOCOL_VERSION`
 ([`src/lib.rs`](../../../crates/irsync-proto/src/lib.rs)), in the same change: a message or field
 added, removed or renumbered, a field's type changed, an enum value added or
 renumbered, or a field's meaning changed. Two peers of one version always
-read each other's frames the same way. [`session.proto`](../../../proto/irsync/v1/session.proto) is not on the wire;
+read each other's frames the same way. [`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto) is not on the wire;
 a change to it needs no new version.
 
 ## Constants
@@ -194,7 +194,7 @@ directory, a symlink included), then closes. A client uses it to learn
 whether a pull without a trailing slash names a file.
 
 An `admin` request turns the control stream into an admin session, defined
-in [`admin.proto`](../../../proto/irsync/v1/admin.proto). A key without `admin` gets an `error` with
+in [`admin.proto`](../../../crates/irsync-proto/proto/irsync/v1/admin.proto). A key without `admin` gets an `error` with
 `UNAUTHORIZED` and the message `not allowed`. Otherwise the daemon answers
 with `admin_ready`; the client then sends `AdminRequest` frames and the
 daemon answers each with an `AdminReply`:
@@ -367,7 +367,7 @@ a new process that never saw them acknowledged. See
 
 ## Persisted state
 
-[`session.proto`](../../../proto/irsync/v1/session.proto) describes what each side stores in its index for a session
+[`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto) describes what each side stores in its index for a session
 that may resume: the plan (`SessionPlan`, with `PlanEntry` per file) and the
 progress (`SessionProgress`). These messages never go on the wire. Partial
 files are stored as `PartialRanges` (of `Range`s): the verified bytes, and the

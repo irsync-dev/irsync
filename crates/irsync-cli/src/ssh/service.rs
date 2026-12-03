@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The kind of user service manager.
-pub use crate::platform::ServiceManager as Manager;
+pub use irsync_engine::platform::ServiceManager as Manager;
 
 /// What `irsync pair` did about the user service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,11 +294,11 @@ fn run(name: &str, args: &[&str]) -> Result<String, String> {
 }
 
 /// The user service manager this session can talk to, if any: the one the
-/// platform has ([`crate::platform::service_manager`]), when it answers. A
+/// platform has ([`irsync_engine::platform::service_manager`]), when it answers. A
 /// systemd user instance answers when `systemctl --user show-environment`
 /// works; launchd when `launchctl` is there.
 pub fn detect() -> Option<Manager> {
-    match crate::platform::service_manager()? {
+    match irsync_engine::platform::service_manager()? {
         Manager::Systemd => run("systemctl", &["--user", "show-environment"])
             .ok()
             .map(|_| Manager::Systemd),
@@ -316,7 +316,7 @@ fn launchd_domains() -> [String; 2] {
 
 /// This user's id, as the service managers name the user.
 fn uid() -> u32 {
-    crate::platform::euid()
+    irsync_engine::platform::euid()
 }
 
 /// The domain the launchd job is loaded in, if it is loaded.
@@ -357,10 +357,11 @@ fn write_unit(
         return Ok(());
     }
     if let Some(dir) = path.parent() {
-        crate::fs::private::create_dir_all(dir)
+        irsync_engine::fs::private::create_dir_all(dir)
             .map_err(|e| format!("creating {}: {e}", dir.display()))?;
     }
-    crate::fs::private::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))
+    irsync_engine::fs::private::write(&path, text)
+        .map_err(|e| format!("writing {}: {e}", path.display()))
 }
 
 /// Gets the user service of `m` ready to run `exe daemon --config

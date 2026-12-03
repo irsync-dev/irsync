@@ -1,9 +1,9 @@
-use irsync::fs::meta::lstat_entry_with_ctime;
-use irsync::fs::paths::RelPath;
-use irsync::hasher::Hasher;
-use irsync::index::Index;
-use irsync::platform::testutil::{set_times, symlink};
-use irsync::scan::ScanItem;
+use irsync_engine::fs::meta::lstat_entry_with_ctime;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::hasher::Hasher;
+use irsync_engine::index::Index;
+use irsync_engine::platform::testutil::{set_times, symlink};
+use irsync_engine::scan::ScanItem;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
@@ -132,7 +132,7 @@ async fn a_forced_hasher_reports_no_cached_digest() {
 /// (a spinning disk seeks between long sequential reads).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn large_files_are_read_a_few_at_a_time() {
-    use irsync::hasher::{HashEvent, LARGE_FILE, LARGE_WORKERS};
+    use irsync_engine::hasher::{HashEvent, LARGE_FILE, LARGE_WORKERS};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
     const WORKERS: usize = 16;

@@ -5,7 +5,7 @@
 
 use std::io;
 
-use irsync::delta::{
+use irsync_engine::delta::{
     block_len, decode, encode, encoded_len, Basis, Op, Rolling, MAX_BLOCK, MIN_BLOCK,
 };
 

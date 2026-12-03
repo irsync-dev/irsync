@@ -4,6 +4,8 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The messages irsync's two ends send each other, and the content-defined chunking they share"
 
 [dependencies]
 prost.workspace = true
@@ -19,7 +21,7 @@ protox.workspace = true
 [dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
-pbcap = { path = "../pbcap" }
+pbcap = { workspace = true }
 prost-reflect.workspace = true
 
 [lints]

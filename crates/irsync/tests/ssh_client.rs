@@ -4,16 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use irsync::build_info::LONG_VERSION;
-use irsync::config::names::short_host_name;
-use irsync::platform::testutil::{set_mode, symlink};
-use irsync::platform::{is_root, mode_of};
-use irsync::ssh::client::{
+use irsync_cli::ssh::client::{
     client_host_name, decode_name, ensure_installed, parse_uname, probe, set_exe_override,
     setup_command, Install, Rsh, REMOTE_BIN,
 };
-use irsync::ssh::onboard::SetupFlags;
-use irsync::ssh::payload::Contents;
+use irsync_cli::ssh::onboard::SetupFlags;
+use irsync_cli::ssh::payload::Contents;
+use irsync_engine::build_info::LONG_VERSION;
+use irsync_engine::config::names::short_host_name;
+use irsync_engine::platform::testutil::{set_mode, symlink};
+use irsync_engine::platform::{is_root, mode_of};
 
 #[path = "common/release.rs"]
 mod release;
@@ -112,7 +112,7 @@ fn this_binary() -> Vec<u8> {
 /// or `None` where no release exists for this machine (Intel Mac, FreeBSD).
 fn this_platform() -> Option<(&'static str, String)> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    let target = irsync::ssh::release::target_for(Some(os), Some(arch))?;
+    let target = irsync_cli::ssh::release::target_for(Some(os), Some(arch))?;
     Some((target, format!("{os} {arch}")))
 }
 
@@ -685,8 +685,8 @@ fn client_name_travels_as_hex() {
 /// back as the access asked for.
 #[test]
 fn limited_access_travels_as_hex() {
-    use irsync::ssh::client::decode_limited;
-    use irsync::ssh::setup::Limited;
+    use irsync_cli::ssh::client::decode_limited;
+    use irsync_cli::ssh::setup::Limited;
     let id = iroh::SecretKey::from_bytes(&[1; 32]).public();
     let nasty = "x'; touch \"$HOME/pwned\"; echo `id`=";
     let limited = Limited::from_flags(
@@ -908,7 +908,7 @@ fn probe_keeps_its_lines_apart_when_one_is_empty() {
     assert_eq!(p.installed, None);
     assert!(!p.root || is_root());
     // With irsync there, its version is the version, not the host name.
-    let exe = f.home.join(irsync::ssh::client::REMOTE_BIN);
+    let exe = f.home.join(irsync_cli::ssh::client::REMOTE_BIN);
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, "#!/bin/sh\necho irsync 9.9.9\necho more\n").unwrap();
     set_mode(&exe, 0o755).unwrap();

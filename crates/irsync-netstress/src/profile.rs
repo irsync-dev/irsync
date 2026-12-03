@@ -86,7 +86,7 @@ mod tests {
     /// here.
     #[test]
     fn profile_names_match_irsync() {
-        use irsync::net::netsim::ProfileName;
+        use irsync_engine::net::netsim::ProfileName;
         for p in Profile::value_variants() {
             let parsed: ProfileName = p
                 .name()

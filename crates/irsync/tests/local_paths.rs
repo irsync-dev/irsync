@@ -30,7 +30,7 @@ fn index_roots(state: &Path) -> Vec<PathBuf> {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "sqlite"))
-        .filter_map(|p| irsync::index::Index::root_of_file(&p).unwrap())
+        .filter_map(|p| irsync_engine::index::Index::root_of_file(&p).unwrap())
         .collect()
 }
 
@@ -44,7 +44,7 @@ async fn a_typed_destination_with_a_trailing_dot_is_the_directory_windows_names(
         let parent = tempfile::tempdir().unwrap();
         let typed = PathBuf::from(format!("{}{tail}", parent.path().join("dst").display()));
         // What the command line does with a local operand.
-        let root = irsync::platform::local_path(&typed);
+        let root = irsync_engine::platform::local_path(&typed);
         let state = tempfile::tempdir().unwrap();
         let local = Harness::side_for(&root, state.path());
         let out = within30(h.run_side(&archive_opts(), Flow::Pull, local))
@@ -74,7 +74,7 @@ async fn a_typed_source_with_a_trailing_dot_is_the_directory_windows_names() {
     fs::create_dir(&src).unwrap();
     fs::write(src.join("f"), b"pushed").unwrap();
     let typed = PathBuf::from(format!("{}.", src.display()));
-    let root = irsync::platform::local_path(&typed);
+    let root = irsync_engine::platform::local_path(&typed);
     let state = tempfile::tempdir().unwrap();
     let local = Harness::side_for(&root, state.path());
     let out = within30(h.run_side(&archive_opts(), Flow::Push, local))

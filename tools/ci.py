@@ -96,7 +96,7 @@ SWITCH = "/" if NATIVE_WINDOWS else "//"
 # make (opening a file, for one). So this is the code that needs neither:
 #   irsync-glob             the wildcard matcher
 #   irsync-proto            the wire messages and the chunker
-#   irsync --test sub_chunk the delta codec (irsync::delta) on its own
+#   irsync --test sub_chunk the delta codec (irsync_engine::delta) on its own
 #   fileset --lib -- ...    fileset's comparison, escaping and wildcards
 #   fileset --lib wtf8::    its name conversion for Windows, which is plain
 #                           code and is tested on every platform
@@ -557,12 +557,10 @@ def job_check():
          "--run-ignored", "all", *target_args])
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
-    # Packs each crate that can be packed and builds it from its packed
-    # files, so a file that reaches outside its crate fails here and not at
-    # publish time. The list grows with each step of the crate split, until
-    # it is --workspace.
-    run(["cargo", "package", "--locked", "--allow-dirty", "-p", "irsync-platform", "-p", "irsync-telemetry",
-         "-p", "irsync-tui", "-p", "irsync-glob", "-p", "pbcap"])
+    # Packs every crate and builds it from its packed files, so a file that
+    # reaches outside its crate fails here and not at publish time. On
+    # Windows, without the harnesses that need Unix, like the runs above.
+    run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()

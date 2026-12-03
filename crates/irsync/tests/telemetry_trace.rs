@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use common::{archive_opts, Flow, Harness};
-use irsync::session::reconnect::ReconnectOpts;
+use irsync_engine::session::reconnect::ReconnectOpts;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use tracing_subscriber::layer::SubscriberExt;
@@ -34,7 +34,7 @@ async fn setup() -> (
         let layer = tracing_opentelemetry::layer().with_tracer(provider.tracer("test"));
         tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
             .expect("no other global subscriber in this test binary");
-        irsync::telemetry::set_exporting(true);
+        irsync_engine::telemetry::set_exporting(true);
         (exporter, provider)
     });
     let guard = SERIAL.get_or_init(Default::default).lock().await;

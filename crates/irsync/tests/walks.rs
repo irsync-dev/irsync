@@ -1,13 +1,13 @@
 //! How often receiving a file opens its directory from the root (a
-//! "walk", see `irsync::fs::safe::walks`). The counter is one for the
+//! "walk", see `irsync_engine::fs::safe::walks`). The counter is one for the
 //! whole process, so these tests live in a binary of their own and take
 //! turns.
 
-use irsync::fs::meta::ApplyOpts;
-use irsync::fs::paths::RelPath;
-use irsync::fs::safe::walks;
-use irsync::index::Index;
-use irsync::part_file::{FileWriter, PartialDir};
+use irsync_engine::fs::meta::ApplyOpts;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::fs::safe::walks;
+use irsync_engine::index::Index;
+use irsync_engine::part_file::{FileWriter, PartialDir};
 use irsync_proto::chunk::digest_bytes;
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
 use std::fs;
@@ -21,7 +21,7 @@ const OPTS: ApplyOpts = ApplyOpts {
     times: true,
     owner: false,
     group: false,
-    local: irsync::platform::Platform::CURRENT,
+    local: irsync_engine::platform::Platform::CURRENT,
 };
 
 /// Receives `a/b/f.bin` into a fresh root whose `dirs` (the planner's

@@ -6,7 +6,7 @@
 mod common;
 
 use common::{irsync_bin as irsync, irsync_bin_in, spawn_daemon_binary};
-use irsync::authz::Access;
+use irsync_daemon::authz::Access;
 #[cfg(unix)]
 use std::collections::BTreeMap;
 use std::fs;
@@ -99,8 +99,8 @@ impl Setup {
 /// The automatic exports' paths, from the server's config.
 fn auto_exports(s: &Setup) -> Vec<PathBuf> {
     let config = s.server.join(".config/irsync/irsync.toml");
-    let paths = irsync::config::paths::Paths::resolve(Some(&config));
-    let config = irsync::config::file::Config::load(&paths).unwrap();
+    let paths = irsync_engine::config::paths::Paths::resolve(Some(&config));
+    let config = irsync_engine::config::file::Config::load(&paths).unwrap();
     let mut v: Vec<PathBuf> = config
         .exports
         .exports
@@ -325,17 +325,22 @@ fn snapshot(root: &Path) -> Tree {
             if m.is_dir() {
                 out.insert(
                     rel,
-                    ("dir", irsync::platform::mode_of(&m) & 0o7777, None, vec![]),
+                    (
+                        "dir",
+                        irsync_engine::platform::mode_of(&m) & 0o7777,
+                        None,
+                        vec![],
+                    ),
                 );
                 walk(root, &p, out);
             } else {
-                let (sec, nsec) = irsync::platform::mtime_of(&m);
+                let (sec, nsec) = irsync_engine::platform::mtime_of(&m);
                 let mtime = Some((sec, i64::from(nsec)));
                 out.insert(
                     rel,
                     (
                         "file",
-                        irsync::platform::mode_of(&m) & 0o7777,
+                        irsync_engine::platform::mode_of(&m) & 0o7777,
                         mtime,
                         fs::read(&p).unwrap(),
                     ),
@@ -400,7 +405,7 @@ fn placement_rows() -> [Row; 7] {
 #[cfg(unix)]
 fn placement_source(src: &Path) {
     fs::write(src, b"new image").unwrap();
-    irsync::platform::testutil::set_mode(src, 0o640).unwrap();
+    irsync_engine::platform::testutil::set_mode(src, 0o640).unwrap();
     set_mtime(src, 1_500_000_000);
 }
 

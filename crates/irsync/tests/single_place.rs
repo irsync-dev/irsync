@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use irsync::platform::testutil::symlink;
-use irsync::session::single::{place_file, source_is_single, split_last, PlaceError};
+use irsync_engine::platform::testutil::symlink;
+use irsync_engine::session::single::{place_file, source_is_single, split_last, PlaceError};
 
 fn parent_name(t: &Path) -> (PathBuf, Vec<u8>) {
     split_last(t)
@@ -116,7 +116,7 @@ fn split_last_bare_name() {
 
 #[test]
 fn one_component_names() {
-    use irsync::session::single::is_one_component as ok;
+    use irsync_engine::session::single::is_one_component as ok;
     assert!(ok(b"a"));
     assert!(!ok(b""));
     assert!(!ok(b"."));

@@ -48,7 +48,7 @@ pub fn irsync_command(home: impl AsRef<Path>) -> Command {
 /// the config file, the state directory and the key it falls back to
 /// (`~/.ssh/id_ed25519` on Unix; `%USERPROFILE%\.irsync\id_ed25519` on
 /// Windows, which does not look in `.ssh`).
-pub fn locations(home: impl AsRef<Path>) -> irsync::platform::Locations {
+pub fn locations(home: impl AsRef<Path>) -> irsync_engine::platform::Locations {
     let home = home.as_ref().to_path_buf();
     let env = |k: &str| -> Option<std::ffi::OsString> {
         match k {
@@ -58,7 +58,7 @@ pub fn locations(home: impl AsRef<Path>) -> irsync::platform::Locations {
             _ => None,
         }
     };
-    irsync::platform::default_locations(&env)
+    irsync_engine::platform::default_locations(&env)
 }
 
 /// The client key a command from [`irsync_command`] with `home` loads or

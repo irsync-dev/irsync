@@ -1,10 +1,10 @@
 #[path = "common/bin.rs"]
 mod bin;
 
-use irsync::cli::FromArgs;
-use irsync::cli::{validate, Args, Command};
-use irsync::location::Location;
-use irsync::options::{DeleteMode, Direction, FilterRule, SyncOptions};
+use irsync_cli::cli::FromArgs;
+use irsync_cli::cli::{validate, Args, Command};
+use irsync_engine::location::Location;
+use irsync_engine::options::{DeleteMode, Direction, FilterRule, SyncOptions};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -144,7 +144,7 @@ fn filters_keep_order_under_the_sync_command() {
 
 #[test]
 fn a_listing_takes_the_list_flags_only() {
-    use irsync::options::FilterRule;
+    use irsync_engine::options::FilterRule;
     // Connection flags, filters and --no-recursive go with a listing.
     for args in [
         vec![
@@ -594,8 +594,8 @@ fn remote_path_is_passed_as_typed() {
 /// drive path; everywhere else, and on Unix always, the usual rule holds.
 #[test]
 fn a_drive_path_is_local_on_windows_only() {
-    use irsync::location::is_drive_path;
-    use irsync::platform::Platform::{Unix, Windows};
+    use irsync_engine::location::is_drive_path;
+    use irsync_engine::platform::Platform::{Unix, Windows};
     let remote = |s: &str, p| match Location::parse_on(s, p).unwrap() {
         Location::Remote { host, path, .. } => Some((host, String::from_utf8(path).unwrap())),
         Location::Local { .. } => None,
@@ -691,7 +691,7 @@ fn a_drive_path_is_local_on_windows_only() {
     // `parse` is `parse_on` this system.
     assert_eq!(
         Location::parse(r"C:\x").unwrap(),
-        Location::parse_on(r"C:\x", irsync::platform::Platform::CURRENT).unwrap()
+        Location::parse_on(r"C:\x", irsync_engine::platform::Platform::CURRENT).unwrap()
     );
 }
 
@@ -700,7 +700,8 @@ fn a_drive_path_is_local_on_windows_only() {
 /// `irsync list h:` list the host `h` everywhere.
 #[test]
 fn a_lone_drive_is_no_listing_on_windows_but_list_h_is() {
-    let windows = irsync::platform::Platform::CURRENT == irsync::platform::Platform::Windows;
+    let windows =
+        irsync_engine::platform::Platform::CURRENT == irsync_engine::platform::Platform::Windows;
     let lone = Args::try_parse_from(["irsync", "C:"]);
     if windows {
         assert!(lone.is_err());
@@ -725,7 +726,7 @@ fn usage_names_the_program_as_each_system_expects() {
             .unwrap_err()
             .to_string()
     };
-    if irsync::platform::Platform::CURRENT == irsync::platform::Platform::Windows {
+    if irsync_engine::platform::Platform::CURRENT == irsync_engine::platform::Platform::Windows {
         assert!(usage(r"C:\x\irsync.exe").contains("Usage: irsync list"));
         assert!(usage(r"C:\x\irsync-beta.exe").contains("Usage: irsync list"));
     } else {
@@ -886,7 +887,7 @@ fn address_flag_repeats_and_conflicts_with_relay() {
 
 #[test]
 fn relay_takes_connect_transfer_disabled_or_a_url() {
-    use irsync::config::settings::Relay;
+    use irsync_engine::config::settings::Relay;
     assert_eq!(
         opts(&["--relay", "disabled", "a", "h:m"]).relay,
         Some(Relay::Disabled)
@@ -921,7 +922,7 @@ fn relay_takes_connect_transfer_disabled_or_a_url() {
     .unwrap();
     match a.cmd {
         Some(Command::Server(h)) => match h.cmd.unwrap() {
-            irsync::cli::ServerCmd::Add(add) => {
+            irsync_cli::cli::ServerCmd::Add(add) => {
                 assert_eq!(add.relay, Some(Relay::Disabled));
                 assert_eq!(add.dial_retries, Some(1));
             }
@@ -977,7 +978,7 @@ fn index_parses_exports_and_roots_together() {
 
 #[test]
 fn nouns_share_add_remove_list() {
-    use irsync::cli::{ClientCmd, ExportCmd, GrantCmd, ServerCmd};
+    use irsync_cli::cli::{ClientCmd, ExportCmd, GrantCmd, ServerCmd};
     assert!(matches!(
         parse(&["export", "add", "photos:/srv/photos", "--read-only", "--index-at-start"]).cmd,
         Some(Command::Export(ref e))
@@ -1089,7 +1090,7 @@ fn nouns_share_add_remove_list() {
             && h.address.len() == 2
             && h.dht == Some(false)
             && h.mdns == Some(true)
-            && h.pq_key_exchange == Some(irsync::config::settings::PqKeyExchange::Require)
+            && h.pq_key_exchange == Some(irsync_engine::config::settings::PqKeyExchange::Require)
     );
     assert!(
         Args::try_parse_from(["irsync", "server", "add", "home", "abc", "--dht", "maybe"]).is_err()
@@ -1148,7 +1149,7 @@ fn file_flags_are_accepted_after_the_noun_in_either_position() {
 
 #[test]
 fn id_and_show_parse() {
-    use irsync::cli::IdCmd;
+    use irsync_cli::cli::IdCmd;
     assert!(matches!(
         parse(&["id", "show"]).cmd,
         Some(Command::Id(ref i)) if matches!(i.cmd, Some(IdCmd::Show { daemon: false, all: false, .. }))
@@ -1241,7 +1242,7 @@ fn one_remote_operand_is_a_listing() {
 
 #[test]
 fn config_noun_parses() {
-    use irsync::cli::ConfigCmd;
+    use irsync_cli::cli::ConfigCmd;
     assert!(matches!(
         parse(&["config", "get", "daemon.listen"]).cmd,
         Some(Command::Config(ref c)) if matches!(c.cmd, Some(ConfigCmd::Get { ref key }) if key == "daemon.listen")
@@ -1509,7 +1510,7 @@ fn a_flag_between_paths_does_not_turn_a_later_path_into_a_command() {
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/minisign")
+        .join("../irsync-engine/tests/fixtures/minisign")
         .join(name)
 }
 
@@ -1653,7 +1654,7 @@ fn verify_signature_hidden_from_help() {
 #[test]
 fn parallel_help_names_the_default() {
     let home = tempfile::tempdir().unwrap();
-    let want = format!("else {})", irsync::data_stream::DEFAULT_PARALLEL);
+    let want = format!("else {})", irsync_engine::data_stream::DEFAULT_PARALLEL);
     for args in [&["--help"][..], &["server", "add", "--help"]] {
         let o = bin::irsync_command(home.path())
             .args(args)
@@ -1685,7 +1686,7 @@ fn verify_signature_help_mentions_minisign() {
 
 #[test]
 fn remote_export_set_and_rename_parse() {
-    use irsync::cli::{RemoteCmd, RemoteExportCmd};
+    use irsync_cli::cli::{RemoteCmd, RemoteExportCmd};
     let a = parse(&[
         "remote",
         "myserver",
@@ -1748,7 +1749,7 @@ fn local_paths_keeps_a_relative_partial_dir_and_reads_a_rooted_one() {
         assert!(got.is_absolute(), "{got:?}");
         assert_eq!(
             got,
-            irsync::platform::local_path(std::path::Path::new(r"\tmp"))
+            irsync_engine::platform::local_path(std::path::Path::new(r"\tmp"))
         );
         assert!(!got.to_string_lossy().ends_with('.'), "{got:?}");
     }

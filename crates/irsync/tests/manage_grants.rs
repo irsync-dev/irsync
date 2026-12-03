@@ -1,17 +1,17 @@
 #[path = "common/fixture.rs"]
 mod fixture;
 
-use irsync::config::clients::Clients;
-use irsync::config::exports::Exports;
-use irsync::config::file::Config;
-use irsync::config::reader;
-use irsync::config::writer::write;
-use irsync::manage::canonical::canonicalize;
-use irsync::manage::grants::{
+use irsync_daemon::manage::canonical::canonicalize;
+use irsync_daemon::manage::grants::{
     grant_add, grant_remove, list_all, list_client, list_export, lists_naming, remove_named,
     rename_named,
 };
-use irsync::manage::{ClientSpec, ManageError};
+use irsync_daemon::manage::{ClientSpec, ManageError};
+use irsync_engine::config::clients::Clients;
+use irsync_engine::config::exports::Exports;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::reader;
+use irsync_engine::config::writer::write;
 use irsync_proto::config as pb;
 use std::path::Path;
 
@@ -739,15 +739,15 @@ fn list_client_marks_inherited_and_capped_grants() {
 fn parse_clients(
     text: &str,
     path: &std::path::Path,
-) -> Result<Clients, irsync::config::ConfigError> {
-    irsync::config::file::Config::parse(text, path).map(|c| c.clients)
+) -> Result<Clients, irsync_engine::config::ConfigError> {
+    irsync_engine::config::file::Config::parse(text, path).map(|c| c.clients)
 }
 
 fn parse_exports(
     text: &str,
     path: &std::path::Path,
-) -> Result<irsync::config::exports::Exports, irsync::config::ConfigError> {
-    irsync::config::file::Config::parse(&fixture::toml(text), path).map(|c| c.exports)
+) -> Result<irsync_engine::config::exports::Exports, irsync_engine::config::ConfigError> {
+    irsync_engine::config::file::Config::parse(&fixture::toml(text), path).map(|c| c.exports)
 }
 
 #[test]

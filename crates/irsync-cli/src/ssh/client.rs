@@ -12,8 +12,8 @@ use super::payload::{Contents, Packed, Staged};
 use super::release;
 use super::setup::Limited;
 use super::setup::SetupReport;
-use crate::build_info::{BuildInfo, LONG_VERSION};
-use crate::config::names::short_host_name;
+use irsync_engine::build_info::{BuildInfo, LONG_VERSION};
+use irsync_engine::config::names::short_host_name;
 
 /// irsync on the server, relative to the remote home: where the release
 /// installer puts it.
@@ -429,7 +429,7 @@ fn raw_host_name() -> Result<String> {
     if let Ok(name) = std::env::var("IRSYNC_TEST_HOSTNAME") {
         return Ok(name);
     }
-    crate::platform::host_name().context("cannot read this machine's host name")
+    irsync_engine::platform::host_name().context("cannot read this machine's host name")
 }
 
 /// `name` as hex digits, for a command line that several shells read.
@@ -437,7 +437,7 @@ fn encode_name(name: &str) -> String {
     name.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The name [`encode_name`] wrote.
+/// The name `encode_name` wrote.
 pub fn decode_name(hex: &str) -> Result<String> {
     if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.is_ascii() {
         bail!("not a hex-encoded name: {hex:?}");

@@ -107,7 +107,7 @@ once sent, once received.
 
 Each packet holds one `irsync.capture.v1.Record`, a protobuf message that
 exists only in the capture and is never sent. It is defined in
-[`record.proto`](../../../proto/irsync/capture/v1/record.proto). It holds:
+[`record.proto`](../../../crates/irsync-proto/proto/irsync/capture/v1/record.proto). It holds:
 
 - the irsync message exactly as sent or received, in the `msg` field, or a
   stream event or a path change instead;
@@ -169,7 +169,7 @@ tools/wireshark/open-capture.sh ~/push.pcapng
 
 The script starts Wireshark with two settings, nothing saved: decode every
 packet as `irsync.capture.v1.Record`, and load the `.proto` files from
-[`proto/`](../../../proto). Wireshark's own protobuf decoder does the rest; no plugin is
+[`proto/`](../../../crates/irsync-proto/proto). Wireshark's own protobuf decoder does the rest; no plugin is
 needed. To keep the settings, import the profile in [`tools/wireshark/profile/`](../../../tools/wireshark/profile);
 [`wireshark/README.md`](../../../tools/wireshark/README.md)
 says how, and gives the same two settings for `tshark`.

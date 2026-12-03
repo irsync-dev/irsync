@@ -775,7 +775,7 @@ fn expected(field: &Field) -> &'static str {
 // The commands that change the file, from its lock to the notes they say.
 
 /// `config set KEY VALUE...`; notes on grants that now apply to another
-/// id (see [`super::clients::moved_grant_notes`]).
+/// id (see `super::clients::moved_grant_notes`).
 pub fn set_in_file(paths: &Paths, key: &str, values: &[String]) -> anyhow::Result<Vec<String>> {
     let path = parse_key(key)?;
     let kind = kind_of(&path).ok_or_else(|| unknown_key(key))?;

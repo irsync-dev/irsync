@@ -5,7 +5,7 @@
 mod common;
 
 use common::{irsync_command, StateHome};
-use irsync::telemetry::otel_bridge::OtelRecorder;
+use irsync_telemetry_sinks::otel_bridge::OtelRecorder;
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
@@ -295,7 +295,7 @@ fn dead_collector_does_not_delay_much() {
 fn no_trace_context_without_otel() {
     // No exporting layer in this binary: nothing to put in `Hello`.
     assert_eq!(
-        irsync::telemetry::inject(&tracing::info_span!("session")),
+        irsync_engine::telemetry::inject(&tracing::info_span!("session")),
         (String::new(), String::new())
     );
 }

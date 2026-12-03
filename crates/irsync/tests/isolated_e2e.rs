@@ -147,7 +147,7 @@ fn start_daemon(tmp: &Path) -> Daemon {
         .unwrap()
         .to_string();
 
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         tmp.join("irsync.toml"),
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n\
@@ -191,7 +191,7 @@ fn start_daemon(tmp: &Path) -> Daemon {
             .recv_timeout(Duration::from_secs(15))
             .expect("daemon printed no 'listening on:' line within 15 s");
         if let Some(rest) = line.strip_prefix("endpoint id: ") {
-            id = Some(irsync::identity::parse_endpoint_id(rest.trim()).unwrap());
+            id = Some(irsync_engine::identity::parse_endpoint_id(rest.trim()).unwrap());
         } else if let Some(rest) = line.strip_prefix("listening on: ") {
             assert!(id.is_some(), "'listening on:' came before 'endpoint id:'");
             listen = Some(rest.trim().parse::<SocketAddr>().unwrap());
@@ -253,7 +253,7 @@ fn client_and_daemon_sync_over_localhost_with_no_relay_or_lookup() {
         String::from_utf8_lossy(&o.stderr)
     );
     // Both ends announce their own build at startup, at info (-vv on the client).
-    let build = irsync::build_info::BuildInfo::current();
+    let build = irsync_engine::build_info::BuildInfo::current();
     let own = format!(
         "version={} commit={} dirty={}",
         build.version,
@@ -369,7 +369,7 @@ fn index_roots(state: &Path) -> Vec<std::path::PathBuf> {
     };
     rd.filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "sqlite"))
-        .filter_map(|p| irsync::index::Index::root_of_file(&p).unwrap())
+        .filter_map(|p| irsync_engine::index::Index::root_of_file(&p).unwrap())
         .collect()
 }
 
@@ -429,7 +429,7 @@ fn unresolvable_address_fails_before_the_identity_is_needed() {
     for d in ["src", "home", "xdg"] {
         std::fs::create_dir_all(tmp.join(d)).unwrap();
     }
-    irsync::fs::private::write(tmp.join("empty_config"), b"").unwrap();
+    irsync_engine::fs::private::write(tmp.join("empty_config"), b"").unwrap();
     // An encrypted key: loading it without a passphrase would fail, so the
     // address error can only come first if resolution runs before loading.
     let key = tmp.join("enc_key");
@@ -500,7 +500,7 @@ fn no_listening_line_when_startup_fails_after_bind() {
     std::fs::create_dir_all(tmp.join("dst")).unwrap();
     // state_dir is a regular file, so opening the export index fails.
     std::fs::write(tmp.join("state"), b"not a directory").unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         tmp.join("irsync.toml"),
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n\
@@ -537,7 +537,7 @@ fn no_exports_warning_names_the_config_file() {
     let dir = tempfile::tempdir().unwrap();
     let tmp = dir.path();
     std::fs::create_dir_all(tmp.join("state")).unwrap();
-    irsync::fs::private::write(
+    irsync_engine::fs::private::write(
         tmp.join("irsync.toml"),
         format!(
             "state_dir = {:?}\n[daemon]\nidentity = {:?}\n\
@@ -683,7 +683,7 @@ fn push_unreadable_with(tmp: &Path, report: Option<&Path>, flags: &[&str]) -> st
     std::fs::write(tmp.join("src/ok.txt"), b"fine").unwrap();
     let bad = tmp.join("src/bad.bin");
     std::fs::write(&bad, bytes(4096)).unwrap();
-    irsync::platform::testutil::set_mode(&bad, 0o000).unwrap();
+    irsync_engine::platform::testutil::set_mode(&bad, 0o000).unwrap();
     let d = start_daemon(tmp);
     let address = format!("localhost:{}", d.listen.port());
     let src = format!("{}/", tmp.join("src").display());
@@ -701,7 +701,7 @@ fn push_unreadable_with(tmp: &Path, report: Option<&Path>, flags: &[&str]) -> st
     args.extend_from_slice(flags);
     args.extend([src.as_str(), dest.as_str()]);
     let env: Vec<(&str, &Path)> = report
-        .map(|p| vec![(irsync::file_report::ENV, p)])
+        .map(|p| vec![(irsync_engine::file_report::ENV, p)])
         .unwrap_or_default();
     run_client_env(&args, tmp, &env)
 }
@@ -709,7 +709,7 @@ fn push_unreadable_with(tmp: &Path, report: Option<&Path>, flags: &[&str]) -> st
 #[cfg(unix)]
 fn running_as_root() -> bool {
     // Mode 000 does not stop root from reading.
-    irsync::platform::is_root()
+    irsync_engine::platform::is_root()
 }
 
 #[test]

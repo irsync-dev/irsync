@@ -1,6 +1,6 @@
-use irsync::authz::{Access, Permissions};
-use irsync::config::exports::Export;
-use irsync::resolve::{containing, resolve, resolve_path, ResolveError};
+use irsync_daemon::authz::{Access, Permissions};
+use irsync_daemon::resolve::{containing, resolve, resolve_path, ResolveError};
+use irsync_engine::config::exports::Export;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

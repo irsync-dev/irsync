@@ -9,7 +9,7 @@ use crate::fs::paths::RelPath;
 use crate::index::{IndexHandle, SessionRow};
 
 /// A session as persisted in the index: plan and progress are protobuf
-/// messages (`proto/irsync/v1/session.proto`) stored as opaque blobs.
+/// messages (`crates/irsync-proto/proto/irsync/v1/session.proto`) stored as opaque blobs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionRecord {
     pub id: [u8; 16],

@@ -5,13 +5,13 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::time::Duration;
 
 use common::{Flow, Harness};
-use irsync::cli::Args;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::options::SyncOptions;
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(30), f)
@@ -28,7 +28,7 @@ fn opts(flags: &[&str]) -> SyncOptions {
 
 fn seed(src: &std::path::Path) {
     fs::write(src.join("top.txt"), b"t").unwrap();
-    irsync::platform::testutil::symlink(std::path::Path::new("top.txt"), &src.join("link"))
+    irsync_engine::platform::testutil::symlink(std::path::Path::new("top.txt"), &src.join("link"))
         .unwrap();
     fs::create_dir_all(src.join("sub/deeper")).unwrap();
     fs::write(src.join("sub/inner.txt"), b"i").unwrap();

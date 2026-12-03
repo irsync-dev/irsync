@@ -4,15 +4,15 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{assert_trees_equal, Flow, Harness};
-use irsync::cli::Args;
-use irsync::filter::FilterSet;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::filter::FilterSet;
+use irsync_engine::options::SyncOptions;
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(30), f)
@@ -28,7 +28,7 @@ fn opts(extra: &[&str]) -> SyncOptions {
 }
 
 /// Runs one session with the CLI's filters compiled on the client side.
-async fn run(h: &Harness, o: &SyncOptions, flow: Flow) -> irsync::session::Outcome {
+async fn run(h: &Harness, o: &SyncOptions, flow: Flow) -> irsync_engine::session::Outcome {
     let mut local = Harness::side_for(h.local.path(), h.client_state.path());
     local.filters = Arc::new(FilterSet::from_rules(&o.filters).unwrap());
     h.run_side(o, flow, local)
@@ -120,7 +120,7 @@ async fn exclude_from_is_read_on_the_client_not_the_daemon() {
 /// compiles them, in both directions.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn daemon_refuses_rules_over_the_limits() {
-    use irsync::filter::{Rule, MAX_PATTERN, MAX_RULES};
+    use irsync_engine::filter::{Rule, MAX_PATTERN, MAX_RULES};
     within30(async {
         let h = Harness::new().await;
         fs::write(h.local.path().join("a"), b"a").unwrap();
@@ -135,7 +135,7 @@ async fn daemon_refuses_rules_over_the_limits() {
                 local.filters = Arc::new(FilterSet::new(rules.clone()));
                 let err = h.run_side(&o, flow, local).await.unwrap_err();
                 let refused = err
-                    .downcast_ref::<irsync::session::engine::SessionRefused>()
+                    .downcast_ref::<irsync_engine::session::engine::SessionRefused>()
                     .unwrap_or_else(|| panic!("{flow:?}: not a refusal: {err:#}"));
                 assert!(refused.to_string().contains(needle), "{flow:?}: {err:#}");
             }

@@ -4,7 +4,7 @@
 
 mod common;
 
-use irsync::cli::FromArgs;
+use irsync_cli::cli::FromArgs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{assert_trees_equal, Flow, Harness};
-use irsync::cli::Args;
-use irsync::filter::FilterSet;
-use irsync::fs::paths::RelPath;
-use irsync::options::SyncOptions;
+use irsync_cli::cli::Args;
+use irsync_engine::filter::FilterSet;
+use irsync_engine::fs::paths::RelPath;
+use irsync_engine::options::SyncOptions;
 #[cfg(unix)]
-use irsync::platform::testutil::set_mode;
-use irsync::platform::testutil::symlink;
-use irsync::session::{LocalSide, Outcome};
+use irsync_engine::platform::testutil::set_mode;
+use irsync_engine::platform::testutil::symlink;
+use irsync_engine::session::{LocalSide, Outcome};
 
 async fn within30<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(30), f)
@@ -37,7 +37,7 @@ fn opts(extra: &[&str]) -> SyncOptions {
 
 #[cfg(unix)]
 fn is_root() -> bool {
-    irsync::platform::is_root()
+    irsync_engine::platform::is_root()
 }
 
 /// The client's side with the CLI's filters and an event log.
@@ -572,8 +572,8 @@ async fn excluded_dst_files_are_protected_without_delete_excluded() {
 
 #[tokio::test]
 async fn delete_pass_reports_progress_per_candidate() {
-    use irsync::delete::DeletePass;
-    use irsync::options::DeleteMode;
+    use irsync_engine::delete::DeletePass;
+    use irsync_engine::options::DeleteMode;
     use irsync_proto::v1::file_entry::Kind;
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("a"), b"a").unwrap();
@@ -596,7 +596,7 @@ async fn delete_pass_reports_progress_per_candidate() {
 /// reuse, and GC has nothing to prune.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_forgets_the_index_rows_of_what_it_removed() {
-    use irsync::index::Index;
+    use irsync_engine::index::Index;
     use irsync_proto::v1::FileEntry;
     within30(async {
         let o = opts(&["--delete"]);

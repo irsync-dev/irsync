@@ -1,29 +1,29 @@
 //! `irsync remote SERVER COMMAND`: the command line of the admin service.
 //!
 //! Each call plans one change and a commit, or one read, from the command
-//! line, asks the server ([`crate::client::admin`]) and prints what the
+//! line, asks the server ([`irsync_client::admin`]) and prints what the
 //! same command prints on the server. It never sets a server up: the
 //! server must be saved or named by its EndpointId, and its daemon must be
 //! running.
 
 use std::path::Path;
 
-use crate::authz::Access;
 use crate::cli::{ClientCmd, GrantCmd, RemoteCmd, RemoteConfigCmd, RemoteExportCmd};
-use crate::config::clients::{Clients, RIGHTS};
-use crate::config::exports::Exports;
-use crate::config::file::Config;
-use crate::config::servers::Servers;
-use crate::fs::paths::escape_text;
-use crate::manage::{self, ClientSpec};
 use anyhow::{bail, Context};
+use irsync_daemon::authz::Access;
+use irsync_daemon::manage::{self, ClientSpec};
+use irsync_engine::config::clients::{Clients, RIGHTS};
+use irsync_engine::config::exports::Exports;
+use irsync_engine::config::file::Config;
+use irsync_engine::config::servers::Servers;
+use irsync_engine::fs::paths::escape_text;
 use irsync_proto::config as pb;
 use irsync_proto::v1::{
     change::Op, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, ExportAdd, ExportRemove,
     ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, View,
 };
 
-pub use crate::client::admin::{run_remote, RemoteOutcome, RemoteRequest};
+pub use irsync_client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
 /// The wait of `remote index NAME` was interrupted (Ctrl-C); the run goes
 /// on on the server.
@@ -73,7 +73,7 @@ pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
                 refuse_expanded_home(
                     server,
                     &a.target,
-                    crate::config::paths::home_dir().as_deref(),
+                    irsync_engine::config::paths::home_dir().as_deref(),
                 )?;
                 change(Op::ExportAdd(ExportAdd {
                     target: a.target.clone(),
@@ -165,7 +165,7 @@ fn refuse_expanded_home(server: &str, target: &str, home: Option<&Path>) -> anyh
     };
     let tilde = if rest.as_os_str().is_empty() {
         "~".to_string()
-    } else if crate::platform::Platform::CURRENT.separator() == b'/' {
+    } else if irsync_engine::platform::Platform::CURRENT.separator() == b'/' {
         format!("~/{}", rest.display())
     } else {
         // Windows: Git Bash expands `~` too, into a path with `\`; the
@@ -205,7 +205,7 @@ fn client_id_of(id: &str) -> anyhow::Result<iroh::EndpointId> {
     let servers = Servers::from_message(&[], empty)?;
     match ClientSpec::parse(id, &clients, &servers) {
         Ok(ClientSpec::Id { id, .. }) => Ok(id),
-        _ => Err(crate::identity::parse_endpoint_id(id)
+        _ => Err(irsync_engine::identity::parse_endpoint_id(id)
             .map_or_else(anyhow::Error::from, |_| anyhow::anyhow!("not an ID"))
             .context(format!("ID {id:?}"))),
     }
@@ -393,7 +393,7 @@ pub fn print(
                     }
                 }
                 Shape::Show => {
-                    match crate::manage::id_of(&v.daemon_id) {
+                    match irsync_daemon::manage::id_of(&v.daemon_id) {
                         Some(id) => println!("daemon identity: {id}"),
                         None => println!("daemon identity: (unknown)"),
                     }

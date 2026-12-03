@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{archive_opts, assert_trees_equal, Flow, Harness};
-use irsync::session::engine::SessionRefused;
-use irsync::session::reconnect::ReconnectOpts;
+use irsync_engine::session::engine::SessionRefused;
+use irsync_engine::session::reconnect::ReconnectOpts;
 use irsync_proto::v1::error::Code;
 
 const MIB: usize = 1024 * 1024;
@@ -255,7 +255,7 @@ async fn foreign_client_cannot_resume_session() {
             .unwrap();
         let mut hello = Harness::hello(flow);
         hello.req.session_id = id.to_vec();
-        let err = irsync::session::engine::run_client(conn.clone(), hello, side, &opts)
+        let err = irsync_engine::session::engine::run_client(conn.clone(), hello, side, &opts)
             .await
             .expect_err("foreign client resumed a session");
         conn.close(0u32.into(), b"done");
@@ -293,9 +293,10 @@ async fn incomplete_plan_resumes_with_fresh_listing() {
         let id = h.daemon.session_ids()[0];
 
         // As if the connection had dropped before planning finished.
-        let mut ix = irsync::index::Index::open(h.client_state.path(), h.local.path()).unwrap();
+        let mut ix =
+            irsync_engine::index::Index::open(h.client_state.path(), h.local.path()).unwrap();
         let row = ix.load_session_by_id(&id).unwrap().expect("stored session");
-        let mut rec = irsync::session::SessionRecord::from_row(&row).unwrap();
+        let mut rec = irsync_engine::session::SessionRecord::from_row(&row).unwrap();
         assert!(rec.plan.plan_complete);
         assert!(
             !rec.progress.done_file_ids.is_empty(),
@@ -381,8 +382,8 @@ async fn daemon_that_drops_after_ack_respects_max() {
 
 /// Pushes one multi-chunk file with the client's data streams cut short by `hook`.
 async fn push_with_truncation(
-    hook: std::sync::Arc<irsync::data_stream::TruncateHook>,
-) -> (anyhow::Result<irsync::session::Outcome>, Harness) {
+    hook: std::sync::Arc<irsync_engine::data_stream::TruncateHook>,
+) -> (anyhow::Result<irsync_engine::session::Outcome>, Harness) {
     let opts = archive_opts();
     let flow = Flow::Push;
     let h = Harness::new().await;
@@ -397,7 +398,7 @@ async fn push_with_truncation(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn short_stream_is_re_requested_and_completes() {
     within60(async {
-        let hook = irsync::data_stream::TruncateHook::once(2);
+        let hook = irsync_engine::data_stream::TruncateHook::once(2);
         let (out, h) = push_with_truncation(hook.clone()).await;
         let out = out.unwrap();
         assert_eq!(hook.fired(), 1, "the stream was never cut");
@@ -421,7 +422,7 @@ async fn short_stream_is_re_requested_and_completes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn four_short_streams_give_write_error() {
     within60(async {
-        let hook = irsync::data_stream::TruncateHook::always(2);
+        let hook = irsync_engine::data_stream::TruncateHook::always(2);
         let (out, h) = push_with_truncation(hook.clone()).await;
         let out = out.unwrap();
         // The first stream and three re-requests, all cut short.
@@ -520,7 +521,7 @@ async fn sender_fault_counts_bytes_on_the_wire_not_finished_sends() {
 /// up (the default, none at all, and a custom count).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unreachable_server_gives_up_after_dial_retries() {
-    use irsync::session::reconnect::{run_with_reconnect, ConnState};
+    use irsync_engine::session::reconnect::{run_with_reconnect, ConnState};
     within60(async {
         let h = Harness::new().await;
         // Nobody holds this key and the client has no way to look it up.
@@ -568,7 +569,7 @@ async fn unreachable_server_gives_up_after_dial_retries() {
 /// dial is bounded by `first_dial_timeout` (instead of iroh's 60 s).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn never_reached_is_marked_and_first_dial_is_bounded() {
-    use irsync::session::reconnect::{run_with_reconnect, NeverReached};
+    use irsync_engine::session::reconnect::{run_with_reconnect, NeverReached};
     within60(async {
         let h = Harness::new().await;
         let nobody = iroh::SecretKey::from_bytes(&[43; 32]).public();

@@ -6,7 +6,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{archive_opts, sync_trees, Flow};
-use irsync::telemetry::meter::{Activity, Counter};
+use irsync_engine::telemetry::meter::{Activity, Counter};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disabled_usage_is_zero() {

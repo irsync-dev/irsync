@@ -3,8 +3,8 @@
 #![cfg(feature = "netsim")]
 
 use iroh::{SecretKey, TransportAddr};
-use irsync::net::netsim::TRANSPORT_ID;
-use irsync::net::{build_endpoint, EndpointOpts};
+use irsync_engine::net::netsim::TRANSPORT_ID;
+use irsync_engine::net::{build_endpoint, EndpointOpts};
 
 #[tokio::test]
 async fn a_netsim_endpoint_has_only_netsim_addresses() {
@@ -16,7 +16,7 @@ async fn a_netsim_endpoint_has_only_netsim_addresses() {
         .await
         .unwrap();
     assert!(ep.bound_sockets().is_empty(), "{:?}", ep.bound_sockets());
-    assert!(irsync::net::netsim::bound_addr().is_some());
+    assert!(irsync_engine::net::netsim::bound_addr().is_some());
     // Every address it advertises is a netsim one: no IP, no relay. iroh 1.3
     // lists only IP and relay addresses here, so for a netsim endpoint the
     // set is empty; the loop catches either kind appearing.

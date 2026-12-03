@@ -476,7 +476,7 @@ This is the normal way. [`site.yml`](../../../.github/workflows/site.yml) has tw
 
 The `staging` job runs on every push to `main` that touches [`book/`](../../../book),
 [`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the checker reads beyond them
-([`crates/`](../../../crates), [`proto/`](../../../proto), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks), [`tools/`](../../../tools)). It also runs when
+([`crates/`](../../../crates), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks), [`tools/`](../../../tools)). It also runs when
 [`Cargo.toml`](../../../Cargo.toml) changes: the merge of a version bump is such a push, and
 staging then shows the new version. It checks out the full history, for
 the release tags the build reads. It runs the tool

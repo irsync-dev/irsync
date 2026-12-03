@@ -433,7 +433,7 @@ network chunk written), `copied` (the local copy task finished), `basis`,
 request leaves before the local copies, which a 150 ms delay per copy makes
 visible), a stale local chunk that is re-requested, and that the old file is
 hashed once from plan time; [`sub_chunk.rs`](../../../crates/irsync/tests/sub_chunk.rs) tests the block codec in
-`irsync::delta` on its own; [`sub_chunk_delta.rs`](../../../crates/irsync/tests/sub_chunk_delta.rs) measures the bytes of the
+`irsync_engine::delta` on its own; [`sub_chunk_delta.rs`](../../../crates/irsync/tests/sub_chunk_delta.rs) measures the bytes of the
 sub-chunk delta and its fallbacks; [`inplace.rs`](../../../crates/irsync/tests/inplace.rs) covers the cloned `.part`,
 `--inplace` and `--append` (the clone tests skip, and say so, where `target/`
 is on a filesystem that cannot clone); [`content_equal.rs`](../../../crates/irsync/tests/content_equal.rs) covers settling in

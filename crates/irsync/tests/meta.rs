@@ -1,20 +1,20 @@
 mod common;
 
 #[cfg(unix)]
-use irsync::fs::meta::create_special;
-use irsync::fs::meta::lstat_entry;
+use irsync_engine::fs::meta::create_special;
+use irsync_engine::fs::meta::lstat_entry;
 #[cfg(unix)]
-use irsync::fs::meta::{apply_metadata, ApplyOpts};
-use irsync::fs::paths::{is_contained, RelPath};
+use irsync_engine::fs::meta::{apply_metadata, ApplyOpts};
+use irsync_engine::fs::paths::{is_contained, RelPath};
 #[cfg(unix)]
-use irsync::platform::file_id;
+use irsync_engine::platform::file_id;
 #[cfg(unix)]
-use irsync::platform::testutil::set_times;
-use irsync::platform::testutil::symlink;
+use irsync_engine::platform::testutil::set_times;
+use irsync_engine::platform::testutil::symlink;
 #[cfg(unix)]
-use irsync::platform::testutil::{real_gid, real_uid, set_mode};
+use irsync_engine::platform::testutil::{real_gid, real_uid, set_mode};
 #[cfg(unix)]
-use irsync::platform::{mode_of, mtime_of};
+use irsync_engine::platform::{mode_of, mtime_of};
 use irsync_proto::v1::file_entry::Kind;
 use std::fs;
 use std::path::Path;
@@ -34,7 +34,7 @@ const ALL: ApplyOpts = ApplyOpts {
     times: true,
     owner: false,
     group: false,
-    local: irsync::platform::Platform::CURRENT,
+    local: irsync_engine::platform::Platform::CURRENT,
 };
 
 #[test]
@@ -241,8 +241,8 @@ fn supplementary_groups_lists_every_group() {
     // `id -G` lists them all; old macOS getgroups stops at 16.
     let out = std::process::Command::new("id").arg("-G").output().unwrap();
     assert!(out.status.success());
-    let primary = [real_gid(), irsync::platform::egid()];
-    let got = irsync::fs::meta::supplementary_groups();
+    let primary = [real_gid(), irsync_engine::platform::egid()];
+    let got = irsync_engine::fs::meta::supplementary_groups();
     for g in String::from_utf8(out.stdout).unwrap().split_whitespace() {
         let g: u32 = g.parse().unwrap();
         assert!(

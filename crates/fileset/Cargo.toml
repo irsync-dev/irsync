@@ -4,13 +4,15 @@ version.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Records a file tree in a manifest and compares trees, to check what a sync copied"
 
 [[bin]]
 name = "fileset"
 path = "src/main.rs"
 
 [dependencies]
-irsync-glob = { path = "../irsync-glob" }
+irsync-glob = { workspace = true }
 clap = { workspace = true }
 blake3 = { workspace = true }
 rusqlite = { workspace = true }

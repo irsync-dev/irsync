@@ -264,7 +264,7 @@ fn load_client_key(
     client_key(opts.identity.as_deref(), settings, pass)
 }
 
-/// As [`load_client_key`], for the identity file named on the command line.
+/// As `load_client_key`, for the identity file named on the command line.
 pub fn client_key(
     explicit: Option<&Path>,
     settings: &Settings,

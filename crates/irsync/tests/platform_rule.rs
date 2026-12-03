@@ -89,7 +89,7 @@ fn only_the_platform_crate_names_a_platform_api() {
     }
     files.sort();
     assert!(
-        files.contains(&crate_dir.join("src").join("lib.rs")),
+        files.contains(&crate_dir.join("src").join("main.rs")),
         "found no sources in {}",
         crate_dir.display()
     );

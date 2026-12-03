@@ -9,8 +9,8 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 
-use crate::build_info::BuildInfo;
-use crate::signature::{release_keys, verify_file};
+use irsync_engine::build_info::BuildInfo;
+use irsync_engine::signature::{release_keys, verify_file};
 
 /// Where GitHub serves a release's files, without the tag.
 const RELEASES: &str = "https://github.com/irsync-dev/irsync/releases/download";
@@ -70,7 +70,7 @@ fn test_keys() -> Result<Option<Vec<minisign_verify::PublicKey>>> {
     let path = PathBuf::from(path);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
-    let keys = crate::signature::parse_keys(&text)
+    let keys = irsync_engine::signature::parse_keys(&text)
         .with_context(|| format!("bad key file {}", path.display()))?;
     Ok(Some(keys))
 }
