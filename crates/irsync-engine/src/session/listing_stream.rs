@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use super::control::{view_of, Ev, Listed, PeerTx, DRAIN_TIMEOUT};
+use super::control::{view_of, Ev, Listed, PeerTx, DRAIN_TIMEOUT, MAX_DONE_ERRORS};
 use super::limits::LISTING_QUEUE;
 use super::SideHooks;
 use crate::fs::ids::IdMap;
@@ -263,6 +263,8 @@ async fn read_listing<R: tokio::io::AsyncRead + Unpin>(
     let mut last: Option<RelPath> = None;
     // Entries received, against `ListingEnd.count`.
     let mut entries = 0u64;
+    // The gaps below the root, for the receiver to name in its errors.
+    let mut gaps: Vec<(RelPath, String)> = Vec::new();
     // Why the listing stopped short, if it did.
     let failure = loop {
         let frame = read_msg_tapped::<ListingFrame, _>(&mut recv, &tap).await;
@@ -358,6 +360,10 @@ async fn read_listing<R: tokio::io::AsyncRead + Unpin>(
                         break Some(out_of_order(&path, l));
                     }
                     last = Some(path.clone());
+                    // A directory may have two gaps under its path.
+                    if gaps.len() < MAX_DONE_ERRORS && gaps.last().is_none_or(|(p, _)| *p != path) {
+                        gaps.push((path.clone(), e.message.clone()));
+                    }
                 }
                 if let Some(tx) = &planner {
                     let _ = tx.send(Listed::Gap(path)).await;
@@ -379,7 +385,9 @@ async fn read_listing<R: tokio::io::AsyncRead + Unpin>(
                 planner = None;
                 ended = true;
                 scan.ended.store(true, Ordering::Relaxed);
-                events.send(Ev::PeerListingEnd(e)).await;
+                events
+                    .send(Ev::PeerListingEnd(e, std::mem::take(&mut gaps)))
+                    .await;
             }
         }
     };

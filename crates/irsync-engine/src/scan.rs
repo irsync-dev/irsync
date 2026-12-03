@@ -440,7 +440,10 @@ fn run_walk(
                     // `.`, `..`, or a name with `/` or NUL): missing from
                     // the listing, so a gap, at the root since it has no
                     // place in path order.
-                    let msg = format!("{}: invalid file name", e.path().display());
+                    let msg = format!(
+                        "{}: invalid file name",
+                        crate::fs::paths::escape_path(&os_to_bytes(e.file_name()))
+                    );
                     if !gap(&mut sum, RelPath::root(), msg) {
                         return sum;
                     }
@@ -450,7 +453,7 @@ fn run_walk(
                     .read_children
                     .as_ref()
                     .and_then(|r| r.error())
-                    .map(|err| err.to_string());
+                    .map(walk_reason);
                 if e.depth() > 0 && !send(&mut sum, rel.clone()) {
                     return sum;
                 }
@@ -466,13 +469,24 @@ fn run_walk(
                     .path()
                     .and_then(|p| rel_of(&root, p))
                     .unwrap_or_default();
-                if !gap(&mut sum, rel, err.to_string()) {
+                if !gap(&mut sum, rel, walk_reason(&err)) {
                     return sum;
                 }
             }
         }
     }
     sum
+}
+
+/// Why the walk could not read a path, without the path: the gap names it
+/// below the root, and the full path says where the source lives on its
+/// machine, which a gap sent to the peer must not tell.
+fn walk_reason(err: &jwalk::Error) -> String {
+    match (err.io_error(), err.loop_ancestor()) {
+        (Some(io), _) => io.to_string(),
+        (None, Some(_)) => "a directory loop".to_string(),
+        (None, None) => err.to_string(),
+    }
 }
 
 #[cfg(test)]
