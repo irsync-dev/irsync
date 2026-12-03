@@ -17,6 +17,94 @@ const FILES: usize = 20;
 const FILE_SIZE: usize = 2 * MIB;
 const TOTAL: u64 = (FILES * FILE_SIZE) as u64;
 
+/// The files under `root`, partial files included, one line each: path,
+/// size and modification time (nanoseconds since the epoch).
+fn tree_listing(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(md) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if md.is_dir() {
+                walk(root, &p, out);
+                continue;
+            }
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            let rel = p.strip_prefix(root).unwrap_or(&p).display();
+            out.push(format!("{rel} {} {mtime}", md.len()));
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+/// What the client's side of a session reported, per file: the literal
+/// bytes it moved, and the files its planner found up to date (a pulling
+/// client only). Collected while the session runs; [`SentLog::finish`]
+/// ends it.
+struct SentLog {
+    stop: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<String>,
+}
+
+impl SentLog {
+    fn start(local: &irsync_engine::session::LocalSide) -> SentLog {
+        use irsync_engine::session::Event;
+        use tokio::sync::broadcast::error::RecvError;
+        let mut rx = local.bus.subscribe();
+        let (stop, mut stopped) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let mut sent = std::collections::BTreeMap::<String, u64>::new();
+            let mut skipped = Vec::new();
+            let mut lagged = 0;
+            let mut note = |e: Event| match e {
+                Event::FileBytes(p, n) => {
+                    *sent
+                        .entry(String::from_utf8_lossy(p.as_bytes()).into_owned())
+                        .or_default() += n;
+                }
+                Event::Skipped(p, _) => {
+                    skipped.push(String::from_utf8_lossy(p.as_bytes()).into_owned())
+                }
+                _ => {}
+            };
+            loop {
+                tokio::select! {
+                    biased;
+                    r = rx.recv() => match r {
+                        Ok(e) => note(e),
+                        Err(RecvError::Lagged(n)) => lagged += n,
+                        Err(RecvError::Closed) => break,
+                    },
+                    _ = &mut stopped => {
+                        while let Ok(e) = rx.try_recv() {
+                            note(e);
+                        }
+                        break;
+                    }
+                }
+            }
+            skipped.sort();
+            let sent: Vec<String> = sent.iter().map(|(p, n)| format!("{p} {n}")).collect();
+            format!("sent: {sent:?}\nskipped: {skipped:?}\nevents missed: {lagged}")
+        });
+        SentLog { stop, task }
+    }
+
+    async fn finish(self) -> String {
+        let _ = self.stop.send(());
+        self.task.await.unwrap()
+    }
+}
+
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(60), f)
         .await
@@ -209,9 +297,13 @@ async fn no_resume_flag_starts_fresh() {
                 .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
                 .await;
             assert!(first.is_err(), "{flow:?}: first run should fail");
+            let after_first = tree_listing(h.dst(flow));
 
             opts.no_resume = true;
-            let (second, _) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
+            let local = h.local_side();
+            let log = SentLog::start(&local);
+            let (second, _) = h.run_reconnect(&opts, flow, fast(), local).await;
+            let log = log.finish().await;
             opts.no_resume = false;
             let second = second.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert!(!second.resumed, "{flow:?}: --no-resume resumed");
@@ -220,8 +312,11 @@ async fn no_resume_flag_starts_fresh() {
             // Placed files are up to date and partial files are adopted.
             assert!(
                 second.bytes_transferred < TOTAL / 2,
-                "{flow:?}: fresh session sent {} of {TOTAL} bytes",
-                second.bytes_transferred
+                "{flow:?}: fresh session sent {} of {TOTAL} bytes\n\
+                 {log}\n\
+                 destination after the first run:\n{}",
+                second.bytes_transferred,
+                after_first.join("\n")
             );
             assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
         }
