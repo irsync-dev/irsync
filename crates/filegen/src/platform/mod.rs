@@ -49,6 +49,31 @@ impl Platform {
     }
 }
 
+/// The volume a tree is on: its file system, what that can store, and how
+/// much room is left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    /// The file system's name as the system gives it (`NTFS`, `ReFS`,
+    /// `FAT32`, `exFAT`); `None` on Unix, where filegen does not look.
+    pub fs: Option<String>,
+    pub limits: Limits,
+    /// The bytes this user may still write there.
+    pub free: u64,
+}
+
+/// What a volume can store, where that differs between file systems.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// mtimes are stored in steps of this many nanoseconds.
+    pub mtime_step_ns: u64,
+    /// The earliest mtime stored, in seconds since the epoch.
+    pub min_mtime_sec: i64,
+    /// The latest mtime stored, in seconds since the epoch.
+    pub max_mtime_sec: i64,
+    /// The largest file, in bytes.
+    pub max_file_size: u64,
+}
+
 /// The type of a file system object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {

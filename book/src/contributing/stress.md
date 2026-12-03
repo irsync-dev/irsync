@@ -125,7 +125,7 @@ irsync-stress [OPTIONS] --direction <DIRECTION> <ROOT> [-- <CLIENT_ARGS>...]
 | `--iterations <N>` | Sync-and-verify rounds. | `10` |
 | `--seed <S>` | Seed for filegen, printed in the header. | random |
 | `--steps <N>` | filegen operations per fill or mutation. | `100` |
-| `--max-total-size <SIZE>`, `--max-file-size <SIZE>` | Passed to filegen verbatim. filegen refuses a per-file limit above the total, so a small `--max-total-size` needs a `--max-file-size` as well. | filegen's: `25G`, `256M` |
+| `--max-total-size <SIZE>`, `--max-file-size <SIZE>` | Passed to filegen verbatim. filegen refuses a per-file limit above the total, so a small `--max-total-size` needs a `--max-file-size` as well. | filegen's: `4G`, `256M` |
 | `--filegen-set <KEY=VALUE>` | An extra `--set` for every filegen run; repeatable. Example: `--filegen-set names.max_len=200`. | none |
 | `--log-level <LEVEL>` | Log level for the daemon and the client. | `debug` |
 | `--keep-going` | Carry on after a failed iteration instead of stopping. | off |

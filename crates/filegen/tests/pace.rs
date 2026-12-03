@@ -27,6 +27,7 @@ fn pace_sleep_ends_on_signal() {
         set: Vec::new(),
         dry_run: false,
         force: false,
+        no_space_check: false,
         quiet: true,
         verbose: false,
         max_total_size: None,

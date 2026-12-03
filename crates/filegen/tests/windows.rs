@@ -437,6 +437,7 @@ fn without_the_symlink_capability_the_kinds_are_off() {
             anchor,
             dry: false,
             fsync: false,
+            limits: platform::NATIVE_LIMITS,
         };
         if let OpOutcome::Done(a) = dispatch(kind)(&mut ctx).unwrap() {
             last = kind;
@@ -593,4 +594,57 @@ fn a_row_left_empty_names_the_kinds_not_available_here() {
         err.contains(&format!("were set to 0: {POSIX_ONLY}")),
         "{err}"
     );
+}
+
+/// Runs filegen in a fresh directory under `$var`, a directory on a
+/// `fs_name` volume, with the output on the temp dir. Checks the `# run`
+/// line's file system and capabilities (`caps`, or with `symlinks,` in
+/// front where this user may create them), and that every mtime logged is
+/// the one on disk. Skips, saying so, when `var` is not set; CI has no
+/// such volumes. "On Windows" in `book/src/contributing/filegen.md` says
+/// how to make them.
+fn runs_on_volume(var: &str, fs_name: &str, caps: &str) {
+    let Some(base) = std::env::var_os(var) else {
+        eprintln!("skipping: {var} is not set (it names a directory on {fs_name})");
+        return;
+    };
+    let t = tempfile::TempDir::new_in(&base).unwrap();
+    let out = tempfile::TempDir::new().unwrap();
+    let o = run(t.path(), out.path(), 1, 2000, &[]);
+    assert_ok(&o);
+    let log = out.path().join("filegen-1.log");
+    let text = fs::read_to_string(&log).unwrap();
+    let header = text.lines().find(|l| l.starts_with("# run")).unwrap();
+    let caps = if testutil::symlinks_available(t.path()) && caps != "-" {
+        format!("symlinks,{caps}")
+    } else {
+        caps.to_string()
+    };
+    assert!(
+        header.ends_with(&format!(" caps={caps} fs={fs_name}")),
+        "{header}"
+    );
+    let mut seen = 0;
+    for s in steps(&log).iter().filter(|s| s.op == OpKind::SetMtime) {
+        let logged: jiff::Timestamp = s.details["mtime"].parse().unwrap();
+        let post = s.post.flatten().expect("set_mtime leaves the entry");
+        assert_eq!(post.mtime_ns, logged.as_nanosecond(), "step {}", s.step);
+        seen += 1;
+    }
+    assert!(seen > 0, "no set_mtime in 2000 steps");
+}
+
+#[test]
+fn runs_on_refs() {
+    runs_on_volume("FILEGEN_TEST_REFS", "ReFS", "hardlinks,sparse");
+}
+
+#[test]
+fn runs_on_fat32() {
+    runs_on_volume("FILEGEN_TEST_FAT32", "FAT32", "-");
+}
+
+#[test]
+fn runs_on_exfat() {
+    runs_on_volume("FILEGEN_TEST_EXFAT", "exFAT", "-");
 }

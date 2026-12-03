@@ -19,6 +19,7 @@ macro_rules! ctx {
             anchor: 0,
             dry: false,
             fsync: false,
+            limits: $crate::platform::NATIVE_LIMITS,
         }
     };
 }
@@ -42,7 +43,7 @@ use crate::log::OpRecord;
 use crate::model::{Model, NodeId, NodeKind};
 use crate::names::draw_name;
 use crate::pick::{anchor_of, pick};
-use crate::platform;
+use crate::platform::{self, Limits};
 
 /// Everything one operation needs.
 pub struct OpCtx<'a> {
@@ -54,6 +55,8 @@ pub struct OpCtx<'a> {
     pub anchor: NodeId,
     pub dry: bool,
     pub fsync: bool,
+    /// What the tree's volume can store.
+    pub limits: Limits,
 }
 
 /// What an operation did.
@@ -405,6 +408,7 @@ pub(crate) mod testutil {
             anchor: *anchor,
             dry,
             fsync: false,
+            limits: crate::platform::NATIVE_LIMITS,
         };
         match dispatch(kind)(&mut ctx).unwrap() {
             OpOutcome::Done(a) => {
