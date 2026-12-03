@@ -5,10 +5,7 @@
 # tools/typecheck-target.sh: clippy with warnings as errors, all targets,
 # all features.
 #
-# Windows: irsync-stress and irsync-netstress need Unix. On arm64 also
-# irsync, irsync-engine and the crates built on it: ring builds its C code
-# there with clang itself, which the stand-in compiler cannot replace.
-# tools/ci.sh check on Windows runs clippy on them.
+# Windows: irsync-stress and irsync-netstress need Unix.
 x86_64-unknown-linux-musl
 aarch64-unknown-linux-musl
 x86_64-apple-darwin
@@ -16,4 +13,4 @@ aarch64-apple-darwin
 x86_64-unknown-freebsd
 aarch64-unknown-freebsd
 x86_64-pc-windows-msvc      irsync-stress irsync-netstress
-aarch64-pc-windows-msvc     irsync-stress irsync-netstress irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-multicall
+aarch64-pc-windows-msvc     irsync-stress irsync-netstress
