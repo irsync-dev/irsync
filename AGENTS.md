@@ -151,8 +151,9 @@ tools/ci.sh typecheck
 It runs clippy for every platform in `tools/typecheck-targets` (Linux
 musl, macOS, FreeBSD and Windows, x86_64 and arm64 each) from this
 machine, and takes a few minutes. It is not part of `check` or of a bare
-`tools/ci.sh`, so run it by name. Add a platform there, with the crates
-to check on it; `tools/dev-setup.sh` installs its Rust target.
+`tools/ci.sh`, so run it by name. It checks the whole workspace; each
+line names a platform, then the crates to leave out there. Add a platform
+there; `tools/dev-setup.sh` installs its Rust target.
 
 This is the script CI runs: formatting, the tests of `tools/dev-setup.sh`
 and of the man page build (it builds the pages and checks them), clippy

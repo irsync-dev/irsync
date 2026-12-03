@@ -289,7 +289,7 @@ def needs_miri():
 
 def typecheck_lines():
     """The lines of tools/typecheck-targets, without comments, as
-    (TARGET, [CRATE, ...])."""
+    (TARGET, [CRATE TO LEAVE OUT, ...])."""
     with open("tools/typecheck-targets") as f:
         words = [line.split("#")[0].split() for line in f]
     return [(w[0], w[1:]) for w in words if w]
@@ -684,13 +684,13 @@ def job_miri():
 
 
 def job_typecheck():
-    """Clippy for each platform in tools/typecheck-targets, with the crates
-    its line names, through tools/typecheck-target.sh, which needs no C
+    """Clippy for each platform in tools/typecheck-targets, on the whole
+    workspace but the crates its line leaves out, through tools/typecheck-target.sh, which needs no C
     compiler for the platform. Every platform runs, also after one has
     failed. It runs nothing, so CI still has to run the tests there."""
     failed = ""
-    for target, crates in typecheck_lines():
-        args = [w for c in crates for w in ("-p", c)]
+    for target, leave_out in typecheck_lines():
+        args = ["--workspace", *[w for c in leave_out for w in ("--exclude", c)]]
         if run([stand_in("tools/typecheck-target.sh"), target, *args, "--all-targets",
                 "--all-features"], check=False, stdin=subprocess.DEVNULL):
             failed += f" {target}"

@@ -1,18 +1,19 @@
 # The platforms `tools/ci.sh typecheck` checks, and `tools/dev-setup.sh`
 # installs the Rust targets for. One per line: the Rust target, then the
-# crates to check there. Each is checked with tools/typecheck-target.sh:
-# clippy with warnings as errors, all targets, all features.
+# crates to leave out there; every other crate of the workspace is checked,
+# so a new crate is checked everywhere. Each is checked with
+# tools/typecheck-target.sh: clippy with warnings as errors, all targets,
+# all features.
 #
-# Windows: irsync-proto is left out, and on arm64 also irsync, irsync-engine
-# and the crates built on it (irsync-client, irsync-daemon,
-# irsync-telemetry-sinks, irsync-cli): ring builds its C code there with clang itself,
-# which the stand-in compiler cannot replace. tools/ci.sh check on Windows
-# runs clippy on them.
-x86_64-unknown-linux-musl   irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-aarch64-unknown-linux-musl  irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-x86_64-apple-darwin         irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-aarch64-apple-darwin        irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-x86_64-unknown-freebsd      irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-aarch64-unknown-freebsd     irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-proto irsync-platform irsync-telemetry
-x86_64-pc-windows-msvc      filegen fileset irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-glob irsync-platform irsync-telemetry
-aarch64-pc-windows-msvc     filegen fileset irsync-glob irsync-platform irsync-telemetry
+# Windows: irsync-stress and irsync-netstress need Unix. On arm64 also
+# irsync, irsync-engine and the crates built on it: ring builds its C code
+# there with clang itself, which the stand-in compiler cannot replace.
+# tools/ci.sh check on Windows runs clippy on them.
+x86_64-unknown-linux-musl
+aarch64-unknown-linux-musl
+x86_64-apple-darwin
+aarch64-apple-darwin
+x86_64-unknown-freebsd
+aarch64-unknown-freebsd
+x86_64-pc-windows-msvc      irsync-stress irsync-netstress
+aarch64-pc-windows-msvc     irsync-stress irsync-netstress irsync irsync-engine irsync-client irsync-daemon irsync-telemetry-sinks irsync-cli irsync-multicall
