@@ -1751,6 +1751,20 @@ fn is_volume_guid_root(path: &str) -> bool {
         && path[11..path.len() - 2].bytes().all(|b| b != b'\\')
 }
 
+/// `path` with each 8.3 short name in it replaced by its long name, as
+/// `GetLongPathNameW` gives it; the other names are kept as written. A
+/// short name is any an entry has, with a `~` or not (`fsutil file
+/// setshortname` sets one without). Every name of `path` must exist.
+/// Names are looked up as directory entries, so a link is not followed;
+/// the answer is only a spelling, and the caller must check that a name
+/// changed here is the same entry.
+pub fn long_path_name(path: &Path) -> io::Result<std::path::PathBuf> {
+    let p = native_path(path)?;
+    let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let long = native::long_path_name(&wide)?;
+    Ok(std::path::PathBuf::from(OsString::from_wide(&long)))
+}
+
 // ---------------------------------------------------------------------------
 // Test helpers.
 

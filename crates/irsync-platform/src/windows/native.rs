@@ -35,8 +35,8 @@ use windows_sys::Win32::Foundation::{
     UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, LockFileEx,
-    ReOpenFile, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    GetDriveTypeW, GetFinalPathNameByHandleW, GetLongPathNameW, GetVolumeInformationByHandleW,
+    LockFileEx, ReOpenFile, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
     MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
 };
 use windows_sys::Win32::System::Ioctl::{FSCTL_GET_REPARSE_POINT, FSCTL_SET_REPARSE_POINT};
@@ -668,6 +668,31 @@ pub(super) fn drive_type(root: &[u16]) -> u32 {
     // SAFETY: `z` is a NUL-terminated UTF-16 string that lives across the
     // call, which only reads it.
     unsafe { GetDriveTypeW(z.as_ptr()) }
+}
+
+/// `GetLongPathNameW` of `path`, given without its NUL: the path with
+/// each 8.3 short name in it replaced by its long name, without its NUL.
+pub(super) fn long_path_name(path: &[u16]) -> io::Result<Vec<u16>> {
+    let mut z = path.to_vec();
+    z.push(0);
+    let mut buf = vec![0u16; z.len().max(260)];
+    loop {
+        let len = u32::try_from(buf.len()).map_err(io::Error::other)?;
+        // SAFETY: `z` is a NUL-terminated UTF-16 string and `buf` a buffer
+        // of `len` UTF-16 units; both live across the call, which reads the
+        // one and writes at most `len` units into the other.
+        let n = unsafe { GetLongPathNameW(z.as_ptr(), buf.as_mut_ptr(), len) } as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Success gives the length without the NUL; a buffer too small,
+        // the size it needs, NUL included.
+        if n < buf.len() {
+            buf.truncate(n);
+            return Ok(buf);
+        }
+        buf.resize(n, 0);
+    }
 }
 
 #[cfg(test)]

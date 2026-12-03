@@ -341,43 +341,73 @@ pub(crate) fn long_spellings(exports: &[(String, PathBuf)]) -> Vec<(String, Path
 }
 
 /// `path` with each name that is an 8.3 short name of an existing entry
-/// replaced by that entry's long name, the rest as written. A name is
-/// taken as a short name when the entry it opens has another name, not
-/// only another case (from `canonicalize`), and that name in the same
-/// directory is the very same entry (the same identity, links not
-/// followed): so a link, whose resolved name is its target's, is kept.
-/// Every short name Windows makes holds a `~`; other names are kept with
-/// nothing looked up. A name that cannot be looked up is kept.
+/// replaced by that entry's long name, the rest as written. The system
+/// spells the deepest part of `path` that exists long in one call
+/// ([`long_path_name`]), which knows every short name, with a `~` or
+/// without (`fsutil file setshortname` sets any). A name it spells
+/// otherwise, not only in another case, is taken as a short name only
+/// when that long name in the same directory is the very same entry (the
+/// same identity, links not followed): so a link is kept. A name that
+/// cannot be looked up is kept.
 fn long_names(path: &Path) -> PathBuf {
-    use irsync_engine::platform::{lstat, native_path, os_to_bytes};
+    use irsync_engine::platform::{bytes_to_os, lstat, os_to_bytes};
     use std::path::Component;
+    let longs = existing_long_names(path);
     let mut out = PathBuf::new();
+    let mut i = 0;
     for c in path.components() {
         let Component::Normal(name) = c else {
             out.push(c.as_os_str());
             continue;
         };
         let typed = out.join(name);
-        let long = os_to_bytes(name)
-            .contains(&b'~')
-            .then(|| {
-                native_path(&typed)
-                    .and_then(|p| std::fs::canonicalize(&*p))
-                    .ok()
-            })
-            .flatten()
-            .and_then(|real| real.file_name().map(|n| out.join(n)))
+        let long = longs
+            .get(i)
+            .filter(|l| !same_ignoring_case(l, &os_to_bytes(name)))
+            .and_then(|l| bytes_to_os(l).ok())
+            .map(|l| out.join(l))
             .filter(|long| {
-                let n = long.file_name().map(os_to_bytes).unwrap_or_default();
-                !same_ignoring_case(&n, &os_to_bytes(name))
-                    && matches!(
-                        (lstat(long), lstat(&typed)),
-                        (Ok(a), Ok(b)) if (a.dev, a.ino) == (b.dev, b.ino)
-                    )
+                matches!(
+                    (lstat(long), lstat(&typed)),
+                    (Ok(a), Ok(b)) if (a.dev, a.ino) == (b.dev, b.ino)
+                )
             });
+        i += 1;
         out = long.unwrap_or(typed);
     }
     out
+}
+
+/// The names of the deepest part of `path` that exists, as
+/// [`long_path_name`] spells them, one for each name of that part in
+/// order; empty when nothing exists or the spelling has another number of
+/// names (it resolved a `..`, say), so nothing is taken from it.
+fn existing_long_names(path: &Path) -> Vec<Vec<u8>> {
+    use irsync_engine::platform::{long_path_name, os_to_bytes};
+    use std::path::Component;
+    let names = |p: &Path| -> Vec<Vec<u8>> {
+        p.components()
+            .filter_map(|c| match c {
+                Component::Normal(n) => Some(os_to_bytes(n)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut at = path;
+    loop {
+        if let Ok(long) = long_path_name(at) {
+            let (typed, long) = (names(at), names(&long));
+            return if typed.len() == long.len() {
+                long
+            } else {
+                Vec::new()
+            };
+        }
+        match at.parent() {
+            Some(p) => at = p,
+            None => return Vec::new(),
+        }
+    }
 }
 
 /// For an automatic export (one made for, or matched by, a request by
