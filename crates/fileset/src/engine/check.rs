@@ -10,12 +10,15 @@ use super::{
     cannot_open, canonical_root, store_parent, walk_config, CommonOpts, Outcome, Report, Warnings,
 };
 use crate::compare::{diff, Field, Selection, Tier};
+use crate::cross;
 use crate::escape::escape;
 use crate::model::{Flags, Kind};
 use crate::pipeline::{self, Decision};
-use crate::platform;
+use crate::platform::{self, Platform};
 use crate::progress::Progress;
-use crate::report::{line_add, line_chg, line_del, line_entry, line_skp, CheckSummary, FieldDiff};
+use crate::report::{
+    line_add, line_chg, line_del, line_entry, line_nop, line_skp, CheckSummary, FieldDiff,
+};
 use crate::store::{self, OpenMode};
 use crate::walk::{self, Observed, WalkEvent};
 
@@ -37,7 +40,21 @@ pub fn check(
     let loc = store::locate(&root, common.manifest.as_deref(), None, false)?;
     let store = store::open(&loc.path, loc.backend, OpenMode::ReadOnly)
         .with_context(|| cannot_open(&loc))?;
-    let sel = Selection::new(opts.tier, &opts.ignore, &opts.require);
+    // A manifest made on the other platform is held to what irsync carries between the
+    // two (see `cross`), and to no more.
+    let manifest_platform = store.meta()?.platform;
+    let across = manifest_platform != Platform::CURRENT;
+    let sel = if across {
+        let ignore: Vec<Field> = opts
+            .ignore
+            .iter()
+            .chain(&cross::NEVER_CARRIED)
+            .copied()
+            .collect();
+        Selection::new(opts.tier, &ignore, &opts.require)
+    } else {
+        Selection::new(opts.tier, &opts.ignore, &opts.require)
+    };
 
     let mut cfg = walk_config(common, &root, &loc);
     // The walk threads look every entry up themselves, in batches: a lookup of its own
@@ -50,7 +67,10 @@ pub fn check(
 
     let mut warnings = Warnings::new(err);
     let mut report = Report::new(out, common.verbose);
-    let mut summary = CheckSummary::default();
+    let mut summary = CheckSummary {
+        not_possible: across.then_some(0),
+        ..CheckSummary::default()
+    };
     // Prefixes (see `unobserved_prefix`) of what the walk could not observe; one per
     // directory not descended or object not stat'ed, never one per tree entry.
     let mut not_descended: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -61,6 +81,9 @@ pub fn check(
     // them; they are not differences.
     let mut excluded: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut excluded_below: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // Prefixes of stored paths this system cannot name (a manifest of the other platform
+    // only): nothing stored below them can be here.
+    let mut unnamable: BTreeSet<Vec<u8>> = BTreeSet::new();
 
     let decide = |obs: &mut Observed| hash_or_skip(obs, &sel);
     let sink = |ev: WalkEvent| -> anyhow::Result<()> {
@@ -105,7 +128,13 @@ pub fn check(
             replaced.insert(unobserved_prefix(&obs.path));
         }
         let mtime_exempt = obs.path == b"." || store_parent.as_deref() == Some(&obs.path[..]);
-        let diffs = diff(mtime_exempt, stored, &obs.entry, &sel);
+        let diffs = if across {
+            let mut stored = stored.clone();
+            cross::as_on(manifest_platform, Platform::CURRENT, &mut stored);
+            diff(mtime_exempt, &stored, &obs.entry, &sel)
+        } else {
+            diff(mtime_exempt, stored, &obs.entry, &sel)
+        };
         if diffs.is_empty() {
             report.verbose_line(|| line_entry("EQL", &obs.path, &obs.entry))?;
             summary.unchanged += 1;
@@ -134,13 +163,20 @@ pub fn check(
             summary.changed += 1;
             return Ok(());
         }
-        if is_under(&replaced, path) {
+        if is_under(&replaced, path) || is_under(&unnamable, path) {
             report.line(&line_del(path))?;
             summary.deleted += 1;
             return Ok(());
         }
-        // A stored path this system cannot name is an error, never a deleted file.
+        // A stored path this system cannot name is an error, never a deleted file; but
+        // from the other platform it is a name irsync could not make here: missing.
         let Ok(abs) = platform::rel_to_path(&root, path) else {
+            if across {
+                report.line(&line_del(path))?;
+                summary.deleted += 1;
+                unnamable.insert(unobserved_prefix(path));
+                return Ok(());
+            }
             anyhow::bail!(
                 "manifest path {} is not a valid name on this platform",
                 escape(path)
@@ -151,6 +187,13 @@ pub fn check(
         match platform::lstat(&abs) {
             Ok(_) => {}
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                if across && cross::not_possible(Platform::CURRENT, stored.kind) {
+                    report.line(&line_nop(path, stored.kind))?;
+                    if let Some(n) = &mut summary.not_possible {
+                        *n += 1;
+                    }
+                    return Ok(());
+                }
                 report.line(&line_del(path))?;
                 summary.deleted += 1;
             }
