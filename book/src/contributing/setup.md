@@ -321,10 +321,11 @@ compiler for those platforms: [`typecheck-target.sh`](../../../tools/typecheck-t
 build scripts a stand-in that writes empty files, since a check never
 links. It finds code that does not compile there, such as a mistake behind
 `#[cfg(windows)]`, in a few minutes instead of a CI round. It runs
-nothing, so CI still runs the tests. The list of platforms, and the crates
-each one checks, is [`typecheck-targets`](../../../tools/typecheck-targets); on Windows it
-leaves out `irsync-proto`, and on arm64 Windows also `irsync`,
-`irsync-engine` and the crates built on it; the `windows` job checks them
-there with clippy.
+nothing, so CI still runs the tests. It checks every crate of the workspace, so a new crate is checked
+everywhere. The list of platforms, and the crates each one leaves out, is
+[`typecheck-targets`](../../../tools/typecheck-targets); on Windows it
+leaves out `irsync-stress` and `irsync-netstress`, which need Unix, and on
+arm64 Windows also `irsync`, `irsync-engine` and the crates built on it;
+the `windows` job checks them there with clippy.
 [`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. A run of every job leaves
 `typecheck` out.

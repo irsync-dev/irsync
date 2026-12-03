@@ -385,7 +385,7 @@ class CiScriptTests(unittest.TestCase):
         self.assertLess(build, pack)
 
     def typecheck_lines(self):
-        """tools/typecheck-targets as (target, [crate, ...]) pairs."""
+        """tools/typecheck-targets as (target, [crate to leave out, ...]) pairs."""
         with open(os.path.join(ROOT, "tools", "typecheck-targets")) as f:
             words = [l.split("#")[0].split() for l in f]
         return [(w[0], w[1:]) for w in words if w]
@@ -425,12 +425,22 @@ esac"""
             for rest in ("unknown-linux-musl", "apple-darwin", "unknown-freebsd", "pc-windows-msvc"):
                 self.assertIn(f"{cpu}-{rest}", targets)
 
-    def test_typecheck_runs_each_target_with_its_crates(self):
+    def test_typecheck_runs_the_workspace_without_what_each_target_leaves_out(self):
         r, calls = self.run_typecheck()
         self.assertEqual(r.returncode, 0, r.stderr)
-        want = [f"cargo clippy --locked {' '.join('-p ' + c for c in crates)} --all-targets --all-features "
-                f"--target {t} -- -D warnings" for t, crates in self.typecheck_lines()]
+        want = [f"cargo clippy --locked --workspace {''.join('--exclude ' + c + ' ' for c in out)}"
+                f"--all-targets --all-features --target {t} -- -D warnings" for t, out in self.typecheck_lines()]
         self.assertEqual(calls, want)
+
+    def test_typecheck_leaves_out_only_on_windows(self):
+        # A new crate is checked everywhere unless a line leaves it out, and
+        # only Windows has crates it cannot check.
+        for t, out in self.typecheck_lines():
+            if "windows" in t:
+                self.assertIn("irsync-stress", out, t)
+                self.assertIn("irsync-netstress", out, t)
+            else:
+                self.assertEqual(out, [], t)
 
     def test_typecheck_goes_on_after_a_failure_and_names_it(self):
         r, calls = self.run_typecheck(fail="--target x86_64-apple-darwin ")
