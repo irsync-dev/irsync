@@ -105,6 +105,24 @@ permissions differ between the two systems. Leave them out:
 fileset check --ignore mode /srv/photos
 ```
 
+### Between Unix and Windows
+
+If one machine runs Windows and the other Linux, macOS or FreeBSD, check the
+copy the same way. `fileset` sees that the manifest came from the other
+system and compares only what `irsync` carries between the two: content,
+type, size, times in steps of 100 ns, and symlink targets with their `/` and
+`\` as `irsync` writes them. Permissions and owners are left out.
+
+A FIFO or device from Unix cannot exist on Windows. `irsync` skips it, and
+the check lists it as `NOP` without failing. A name Windows cannot hold, or
+one that differs from another only by case, fails in `irsync` and shows up as
+`DEL`. The [reference](reference.md#manifests-from-the-other-platform-family)
+has the details.
+
+To check the copy again later, as for [bitrot](bitrot.md), record a manifest
+of its own on that machine with `fileset init`. `update` adds only to a
+manifest made on the same kind of system.
+
 ## Repair a damaged copy
 
 If a later [bitrot check](bitrot.md) finds a damaged file, `fileset` repairs
