@@ -451,6 +451,13 @@ async fn unreadable_source_subdir_exits_23() {
                 .filter(|(p, _)| p.as_bytes() == b"locked")
                 .count();
             assert_eq!(named, 1, "{flow:?}: {:?}", out.errors);
+            // Only the reason: never where the source lives on its machine.
+            let src_text = src.to_string_lossy();
+            assert!(
+                out.errors.iter().all(|(_, why)| !why.contains(&*src_text)),
+                "{flow:?}: {:?}",
+                out.errors
+            );
             assert_eq!(out.exit_code(), 23, "{flow:?}");
             assert_eq!(fs::read(h.dst(flow).join("ok.txt")).unwrap(), b"fine");
         }
