@@ -14,6 +14,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
 };
 
+/// The name of the file system (`NTFS`, `ReFS`, `exFAT`, `FAT32`, ...)
+/// of the volume the directory `dir` lies on.
+pub fn file_system_name(dir: &Path) -> io::Result<String> {
+    let d = super::Dir::open_root(dir)?;
+    let name = super::native::file_system_name(d.0.as_handle())?;
+    Ok(String::from_utf16_lossy(&name))
+}
+
 /// Makes `link` a symlink to `target`: a directory symlink if `target` is
 /// a directory now, else a file symlink. Needs the symlink privilege or
 /// Developer Mode; see [`symlinks_available`].

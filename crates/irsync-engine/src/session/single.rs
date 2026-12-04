@@ -408,7 +408,8 @@ fn source_single(
     hello: &SyncRequest,
 ) -> Result<(RelPath, SingleFile), (Code, String)> {
     let parent = rel.parent();
-    let dir = prepare_root(export_root, &parent, Missing::Refuse).map_err(bad_session_path)?;
+    // The sending side: what its volume keeps of times does not matter.
+    let (dir, _) = prepare_root(export_root, &parent, Missing::Refuse).map_err(bad_session_path)?;
     let invalid = || (Code::BadPath, "invalid name".to_string());
     let Some(name) = rel.components().last() else {
         return Err((Code::BadPath, PlaceError::IsADirectory(dir).to_string()));

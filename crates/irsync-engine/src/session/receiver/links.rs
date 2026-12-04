@@ -149,7 +149,9 @@ impl Receiver {
         let ctx = self.ctx.clone();
         let failed = std::mem::take(&mut self.failed);
         let unlinked = std::mem::take(&mut self.unlinked);
-        let link = ctx.opts.preserve.hard_links;
+        // A volume without links (FAT32, exFAT) gets a copy, as a side
+        // without `-H` does.
+        let link = ctx.opts.preserve.hard_links && !ctx.families.volume.no_links;
         let results = blocking(move || {
             Ok(links
                 .into_iter()

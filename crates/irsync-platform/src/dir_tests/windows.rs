@@ -923,3 +923,134 @@ fn a_name_held_without_sharing_can_be_stat_but_not_opened() {
     drop(held);
     d.remove_file(b"f").unwrap();
 }
+
+/// The volumes named by `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and
+/// `IRSYNC_TEST_FAT32`, each a directory on a volume of that file
+/// system, with the file system's name. One not set is left out, said so.
+fn test_volumes() -> Vec<(&'static str, PathBuf)> {
+    let mut v = Vec::new();
+    for (var, fs) in [
+        ("IRSYNC_TEST_REFS", "ReFS"),
+        ("IRSYNC_TEST_EXFAT", "exFAT"),
+        ("IRSYNC_TEST_FAT32", "FAT32"),
+    ] {
+        match std::env::var_os(var) {
+            Some(p) if !p.is_empty() => v.push((fs, PathBuf::from(p))),
+            _ => eprintln!("skipping: {fs}, as {var} names no directory on such a volume"),
+        }
+    }
+    v
+}
+
+/// A tree on ReFS, exFAT and FAT32 (see [`test_volumes`]): the root check
+/// takes it, noting coarse times on the last two, and the operations irsync
+/// uses work as on NTFS, but for what FAT32 and exFAT lack: links of any
+/// kind, and times finer than 2 s.
+#[test]
+fn every_operation_on_refs_exfat_and_fat32() {
+    for (fs, base) in test_volumes() {
+        let t = tempfile::tempdir_in(&base).unwrap();
+        let d = Dir::open_root(t.path()).unwrap();
+        assert_eq!(
+            testutil::file_system_name(t.path()).unwrap(),
+            fs,
+            "{base:?}"
+        );
+        let fat = fs != "ReFS";
+        let volume = Volume {
+            fat_times: fat,
+            no_links: fat,
+        };
+        assert_eq!(crate::check_root(t.path()).unwrap(), volume, "{fs}");
+        let later = t.path().join("not").join("yet");
+        assert_eq!(crate::check_root(&later).unwrap(), volume, "{fs}");
+        let put = |name: &[u8], bytes: &[u8]| {
+            let f = d.open_file(name, NEW).unwrap();
+            write_all_at(&f, bytes, 0).unwrap();
+        };
+        let read = |name: &str| std::fs::read(t.path().join(name)).unwrap();
+        let read_only = |name: &str| {
+            let p = t.path().join(name);
+            let mut perm = std::fs::metadata(&p).unwrap().permissions();
+            perm.set_readonly(true);
+            std::fs::set_permissions(&p, perm).unwrap();
+        };
+        put(b"a", b"one");
+        let st = d.stat(b"a").unwrap();
+        assert_eq!((st.kind, st.size, st.nlink), (Kind::File, 3, 1), "{fs}");
+        assert_ne!(st.dev, 0, "{fs}");
+        // A rename replaces a file, a read-only one too, and onto its own
+        // name does nothing.
+        put(b"b", b"two");
+        d.rename(b"a", &d, b"b").unwrap();
+        assert_eq!(read("b"), b"one", "{fs}");
+        put(b"a", b"three");
+        read_only("b");
+        d.rename(b"a", &d, b"b").unwrap();
+        assert_eq!(read("b"), b"three", "{fs}");
+        assert_eq!(cause_of(d.stat(b"a")), Cause::NotThere, "{fs}");
+        d.rename(b"b", &d, b"b").unwrap();
+        assert_eq!(read("b"), b"three", "{fs}");
+        // A directory moves with what is in it and replaces an empty one,
+        // never one with entries; a file and a directory never replace
+        // each other.
+        d.create_dir(b"x", 0).unwrap();
+        drop(d.open_dir(b"x").unwrap().open_file(b"in", NEW).unwrap());
+        d.create_dir(b"empty", 0).unwrap();
+        d.rename(b"x", &d, b"empty").unwrap();
+        assert_eq!(
+            d.open_dir(b"empty").unwrap().list().unwrap(),
+            [b("in")],
+            "{fs}"
+        );
+        d.create_dir(b"y", 0).unwrap();
+        assert_eq!(
+            cause_of(d.rename(b"y", &d, b"empty")),
+            Cause::NotEmpty,
+            "{fs}"
+        );
+        assert_eq!(
+            cause_of(d.rename(b"y", &d, b"b")),
+            Cause::NotADirectory,
+            "{fs}"
+        );
+        assert_eq!(
+            cause_of(d.rename(b"b", &d, b"y")),
+            Cause::IsADirectory,
+            "{fs}"
+        );
+        assert_eq!(read("b"), b"three", "{fs}");
+        // Removed: a read-only file, an empty directory; one with entries
+        // stays.
+        put(b"c", b"c");
+        read_only("c");
+        d.remove_file(b"c").unwrap();
+        assert_eq!(cause_of(d.stat(b"c")), Cause::NotThere, "{fs}");
+        assert_eq!(cause_of(d.remove_dir(b"empty")), Cause::NotEmpty, "{fs}");
+        d.remove_dir(b"y").unwrap();
+        assert_eq!(cause_of(d.stat(b"y")), Cause::NotThere, "{fs}");
+        // Times: in steps of 100 ns, or of 2 s rounded up.
+        d.set_mtime(b"b", (1_500_000_001, 500)).unwrap();
+        let want = if fat {
+            (1_500_000_002, 0)
+        } else {
+            (1_500_000_001, 500)
+        };
+        assert_eq!(d.stat(b"b").unwrap().mtime, want, "{fs}");
+        if fat {
+            // No links: refused as not supported, and nothing is left.
+            let link = d.symlink(b"l", b"b", LinkKind::File);
+            assert_eq!(cause_of(link), Cause::NotSupported, "{fs}");
+            assert_eq!(cause_of(d.stat(b"l")), Cause::NotThere, "{fs}");
+            assert_eq!(
+                cause_of(d.hard_link(b"h", &d, b"b")),
+                Cause::NotSupported,
+                "{fs}"
+            );
+            assert_eq!(cause_of(d.stat(b"h")), Cause::NotThere, "{fs}");
+        } else {
+            d.hard_link(b"h", &d, b"b").unwrap();
+            assert_eq!(d.stat(b"h").unwrap().nlink, 2, "{fs}");
+        }
+    }
+}

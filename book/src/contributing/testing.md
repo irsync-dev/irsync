@@ -148,6 +148,23 @@ process or the symlink privilege lets those tests run
 `chown`, FIFOs, devices, extended attributes) are compiled on Unix only. A
 test that needs a file nobody can read holds it open with sharing denied.
 
+irsync on ReFS, exFAT and FAT32 is tested on real volumes, and only when
+`IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` each name
+a directory on such a volume, for example `R:\`. Each test checks that the
+directory is on that file system. One whose variable is not set prints a
+`skipping:` line and passes; CI has no such volumes. The tests are
+`every_operation_on_refs_exfat_and_fat32` in
+[`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs)
+and those in [`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
+
+```sh
+IRSYNC_TEST_REFS='R:\' IRSYNC_TEST_EXFAT='E:\' IRSYNC_TEST_FAT32='F:\' \
+  cargo test -p irsync-platform -p irsync --all-features exfat_and_fat32
+```
+
+"Testing on other file systems" in [filegen](filegen.md) says how to make
+such volumes.
+
 The macOS CI job leaves out [`backpressure.rs`](../../../crates/irsync/tests/backpressure.rs),
 [`blocking_pool.rs`](../../../crates/irsync/tests/blocking_pool.rs) and [`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs),
 through the `ci-macos` profile in [`nextest.toml`](../../../.config/nextest.toml). The macOS runners

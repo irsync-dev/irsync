@@ -48,24 +48,24 @@ use windows_sys::Wdk::System::SystemServices::FILE_ATTRIBUTE_TAG_INFORMATION;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_CANT_RESOLVE_FILENAME, ERROR_DELETE_PENDING,
     ERROR_DIRECTORY, ERROR_DIRECTORY_NOT_SUPPORTED, ERROR_DIR_NOT_EMPTY, ERROR_DISK_FULL,
-    ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_LOCK_VIOLATION,
-    ERROR_NOT_A_REPARSE_POINT, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED,
+    ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+    ERROR_LOCK_VIOLATION, ERROR_NOT_A_REPARSE_POINT, ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED,
     ERROR_NO_SYSTEM_RESOURCES, ERROR_PATH_NOT_FOUND, ERROR_REPARSE_POINT_ENCOUNTERED,
     ERROR_SHARING_VIOLATION, ERROR_STOPPED_ON_SYMLINK, ERROR_TOO_MANY_OPEN_FILES,
     ERROR_USER_MAPPED_FILE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
-    FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
-    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, SYNCHRONIZE,
+    DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES,
+    FILE_WRITE_DATA, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::SystemServices::{
     IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
 };
 
-use super::{Cause, Create, Kind, LinkKind, Open, Stat};
+use super::{Cause, Create, Kind, LinkKind, Open, Stat, Volume};
 use crate::wtf8;
 
 #[allow(unsafe_code)]
@@ -135,6 +135,20 @@ fn not_a_directory() -> io::Error {
 /// is not supported on a directory".
 fn is_a_directory() -> io::Error {
     io::Error::from_raw_os_error(ERROR_DIRECTORY_NOT_SUPPORTED as i32)
+}
+
+/// What a volume without links (FAT32, exFAT) answers for one, which
+/// Windows says as `ERROR_INVALID_FUNCTION`: [`Cause::NotSupported`], in
+/// words.
+fn no_links(what: &str, e: io::Error) -> io::Error {
+    if e.raw_os_error() == Some(ERROR_INVALID_FUNCTION as i32) {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("this volume cannot hold {what} (exFAT and FAT32 have none)"),
+        )
+    } else {
+        e
+    }
 }
 
 /// What Windows does not have: modes, owners, FIFOs, devices.
@@ -398,10 +412,26 @@ const RENAME_FLAGS: u32 = FILE_RENAME_REPLACE_IF_EXISTS
     | FILE_RENAME_POSIX_SEMANTICS
     | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
 
-/// The attributes and reparse tag of the open `h`.
+/// Whether `e` is what FAT32 and exFAT answer for an information class
+/// they lack (`ERROR_INVALID_PARAMETER`): the newer classes NTFS and ReFS
+/// have, for which an older class then stands in. NTFS and ReFS never take
+/// that path, so they keep the newer classes' meaning.
+fn class_missing(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32)
+}
+
+/// The attributes and reparse tag of the open `h`. FAT32 and exFAT have
+/// no reparse points, nor the class that gives both: there the attributes
+/// alone, and no tag.
 fn attribute_tag(h: BorrowedHandle<'_>) -> io::Result<(u32, u32)> {
-    let t: FILE_ATTRIBUTE_TAG_INFORMATION = native::query(h)?;
-    Ok((t.FileAttributes, t.ReparseTag))
+    match native::query::<FILE_ATTRIBUTE_TAG_INFORMATION>(h) {
+        Ok(t) => Ok((t.FileAttributes, t.ReparseTag)),
+        Err(e) if class_missing(&e) => {
+            let b: FILE_BASIC_INFORMATION = native::query(h)?;
+            Ok((b.FileAttributes, 0))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn is_reparse(attributes: u32) -> bool {
@@ -415,14 +445,55 @@ fn is_dir(attributes: u32) -> bool {
 /// Deletes the file `h` is open on, by handle: POSIX semantics (the name
 /// goes when `h` is closed, even while others have the file open) and the
 /// read-only attribute ignored. A directory with entries is
-/// [`Cause::NotEmpty`].
+/// [`Cause::NotEmpty`]. FAT32 and exFAT have neither: there the name goes
+/// when the last handle to the file is closed, and a read-only file is
+/// refused.
 fn delete(h: BorrowedHandle<'_>) -> io::Result<()> {
-    native::set(
+    match native::set(
         h,
         &FILE_DISPOSITION_INFORMATION_EX {
             Flags: FILE_DISPOSITION_DELETE
                 | FILE_DISPOSITION_POSIX_SEMANTICS
                 | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE,
+        },
+    ) {
+        Err(e) if class_missing(&e) => delete_plain(h),
+        r => r,
+    }
+}
+
+/// [`delete`] on a volume without the POSIX delete (FAT32, exFAT): the
+/// older one, which refuses a read-only file. As NTFS ignores the
+/// attribute, it is cleared first, through a second handle to the same
+/// file that may write attributes.
+fn delete_plain(h: BorrowedHandle<'_>) -> io::Result<()> {
+    let (attributes, _) = attribute_tag(h)?;
+    if !is_dir(attributes) && attributes & FILE_ATTRIBUTE_READONLY != 0 {
+        let w = native::reopen(
+            h,
+            FILE_WRITE_ATTRIBUTES,
+            SHARE_ALL,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        )?;
+        clear_read_only(w.as_handle(), attributes)?;
+    }
+    native::set(h, &native::DispositionInfo { delete_file: 1 })
+}
+
+/// Sets the attributes of `h` (open to write them) to `attributes`
+/// without the read-only one.
+fn clear_read_only(h: BorrowedHandle<'_>, attributes: u32) -> io::Result<()> {
+    let rest = attributes & !FILE_ATTRIBUTE_READONLY;
+    native::set(
+        h,
+        &FILE_BASIC_INFORMATION {
+            // 0 would mean "leave them"; none is `NORMAL`.
+            FileAttributes: if rest == 0 {
+                FILE_ATTRIBUTE_NORMAL
+            } else {
+                rest
+            },
+            ..Default::default()
         },
     )
 }
@@ -711,7 +782,49 @@ impl Dir {
     pub fn rename(&self, name: &[u8], to: &Dir, to_name: &[u8]) -> io::Result<()> {
         let (name, to_name) = (one_name(name)?, one_name(to_name)?);
         let h = self.open_existing(&name, DELETE)?;
-        native::rename_to(h.as_handle(), to.0.as_handle(), &to_name, RENAME_FLAGS)
+        match native::rename_to(h.as_handle(), to.0.as_handle(), &to_name, RENAME_FLAGS) {
+            Err(e) if class_missing(&e) => Self::rename_plain(h.as_handle(), to, &to_name),
+            r => r,
+        }
+    }
+
+    /// [`Dir::rename`] of the open `h` on a volume without the POSIX
+    /// rename (FAT32, exFAT). The older rename there replaces a file, but
+    /// neither an empty directory nor a read-only file, and lets a
+    /// directory replace a file. So the destination is looked at first, and
+    /// what Unix `rename` refuses is refused; what it replaces is made
+    /// replaceable (the empty directory removed, the read-only attribute
+    /// cleared). Two steps, not one as on NTFS: a name made again in
+    /// between fails the rename. A destination open elsewhere is not
+    /// replaced.
+    fn rename_plain(h: BorrowedHandle<'_>, to: &Dir, to_name: &[u16]) -> io::Result<()> {
+        let (from, _) = attribute_tag(h)?;
+        match to.open_existing(to_name, DELETE | FILE_WRITE_ATTRIBUTES) {
+            Err(e) if cause(&e) == Cause::NotThere => {}
+            Err(e) => return Err(e),
+            Ok(there) => {
+                let at = there.as_handle();
+                // The same file under the same name: nothing to do, as Unix.
+                let same = |h| native::query::<FILE_INTERNAL_INFORMATION>(h).map(|i| i.IndexNumber);
+                if same(h)? == same(at)? {
+                    return Ok(());
+                }
+                let (attributes, _) = attribute_tag(at)?;
+                match (is_dir(from), is_dir(attributes)) {
+                    (false, true) => return Err(is_a_directory()),
+                    (true, false) => return Err(not_a_directory()),
+                    // A directory with entries stays: `Cause::NotEmpty`.
+                    (true, true) => delete(at)?,
+                    (false, false) if attributes & FILE_ATTRIBUTE_READONLY != 0 => {
+                        clear_read_only(at, attributes)?
+                    }
+                    (false, false) => {}
+                }
+                // Closed before the rename: a removed directory's name goes
+                // only then, and an open handle would stop the replace.
+            }
+        }
+        native::rename_to_plain(h, to.0.as_handle(), to_name, true)
     }
 
     /// Makes `name` a second name of the file `from_name` in `from`. A
@@ -723,6 +836,7 @@ impl Dir {
         let (name, from_name) = (one_name(name)?, one_name(from_name)?);
         let h = from.open_existing(&from_name, 0)?;
         native::link_to(h.as_handle(), self.0.as_handle(), &name)
+            .map_err(|e| no_links("hard links", e))
     }
 
     /// Makes `name` a symlink to `target`: a file symlink or a directory
@@ -763,6 +877,7 @@ impl Dir {
             FILE_ATTRIBUTE_NORMAL,
         )?;
         if let Err(e) = native::set_reparse(h.as_handle(), &data) {
+            let e = no_links("symlinks", e);
             // Not a link after all: what was made goes again.
             return match delete(h.as_handle()) {
                 Ok(()) => Err(e),
@@ -946,7 +1061,12 @@ fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
     let standard: native::StandardInfo = native::query(h)?;
     let (attributes, tag) = attribute_tag(h)?;
     let index: FILE_INTERNAL_INFORMATION = native::query(h)?;
-    let id: FILE_ID_INFORMATION = native::query(h)?;
+    // FAT32 and exFAT lack the class that carries the volume's serial.
+    let dev = match native::query::<FILE_ID_INFORMATION>(h) {
+        Ok(id) => id.VolumeSerialNumber,
+        Err(e) if class_missing(&e) => u64::from(native::volume_serial(h)?),
+        Err(e) => return Err(e),
+    };
     let kind = kind_of(attributes, tag);
     Ok(Stat {
         kind,
@@ -960,7 +1080,7 @@ fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
         },
         nlink: u64::from(standard.number_of_links),
         ino: index.IndexNumber as u64,
-        dev: id.VolumeSerialNumber,
+        dev,
         rdev: 0,
         mtime: unix_time(basic.LastWriteTime),
         ctime: unix_time(basic.ChangeTime),
@@ -1622,18 +1742,29 @@ pub enum DriveKind {
     Unknown,
 }
 
-/// Whether a tree may lie on a volume with the file system `fs_name` (as
-/// `GetVolumeInformationByHandleW` gives it) on a drive of kind `drive`:
-/// only NTFS, and only on a drive of this machine. The rest of this module
-/// relies on NTFS (handle-relative opens, reparse points, file ids, the
-/// rename and delete options); a network share may run anything behind
-/// its name.
-pub fn local_ntfs(fs_name: &str, drive: DriveKind) -> bool {
-    fs_name.eq_ignore_ascii_case("NTFS")
-        && matches!(
-            drive,
-            DriveKind::Fixed | DriveKind::Removable | DriveKind::RamDisk
-        )
+/// The file systems a tree may lie on, as `GetVolumeInformationByHandleW`
+/// names them. NTFS and ReFS have everything this module uses. FAT32 and
+/// exFAT lack some newer calls, for which an older one stands in (see
+/// [`class_missing`]); they have no links, and keep times coarsely
+/// ([`Volume::fat_times`]).
+const FILE_SYSTEMS: [&str; 4] = ["NTFS", "ReFS", "exFAT", "FAT32"];
+
+/// Whether a tree may lie on a volume with the file system `fs_name` on a
+/// drive of kind `drive`, and what to note about it: one of
+/// [`FILE_SYSTEMS`], on a drive of this machine. A network share may run
+/// anything behind its name; FAT12 and FAT16 (`FAT`) are left out, as too
+/// small to matter.
+pub fn local_volume(fs_name: &str, drive: DriveKind) -> Option<Volume> {
+    let known = FILE_SYSTEMS.iter().any(|n| fs_name.eq_ignore_ascii_case(n));
+    let local = matches!(
+        drive,
+        DriveKind::Fixed | DriveKind::Removable | DriveKind::RamDisk
+    );
+    let fat = fs_name.eq_ignore_ascii_case("exFAT") || fs_name.eq_ignore_ascii_case("FAT32");
+    (known && local).then_some(Volume {
+        fat_times: fat,
+        no_links: fat,
+    })
 }
 
 /// The kind of drive the open directory `d` lies on, from its final path:
@@ -1669,12 +1800,13 @@ fn drive_kind(d: &Dir) -> io::Result<DriveKind> {
     })
 }
 
-/// Fails unless `root` lies on a local NTFS volume ([`local_ntfs`]), with
-/// the message `{root} is not on a local NTFS volume`. A root that does
+/// Fails unless `root` lies on a volume a tree may lie on
+/// ([`local_volume`]), with the message `{root} is not on a local NTFS,
+/// ReFS, exFAT or FAT32 volume`; else what to note about it. A root that does
 /// not exist yet is judged by the nearest directory above it that does,
 /// where it will be made. The volume is read through the open directory,
 /// so the answer is about where the name leads.
-pub fn check_root(root: &Path) -> io::Result<()> {
+pub fn check_root(root: &Path) -> io::Result<Volume> {
     let full = std::path::absolute(native_path(root)?)?;
     let mut at: &Path = &full;
     let dir = loop {
@@ -1692,16 +1824,17 @@ pub fn check_root(root: &Path) -> io::Result<()> {
 
 /// [`check_root`] for a root already open as `dir`, so the check and the
 /// use are of one directory; `shown` names it in the message.
-pub fn check_root_dir(dir: &Dir, shown: &Path) -> io::Result<()> {
+pub fn check_root_dir(dir: &Dir, shown: &Path) -> io::Result<Volume> {
     let fs_name = String::from_utf16_lossy(&native::file_system_name(dir.0.as_handle())?);
-    if local_ntfs(&fs_name, drive_kind(dir)?) {
-        Ok(())
-    } else {
-        Err(io::Error::new(
+    local_volume(&fs_name, drive_kind(dir)?).ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::Unsupported,
-            format!("{} is not on a local NTFS volume", shown.display()),
-        ))
-    }
+            format!(
+                "{} is not on a local NTFS, ReFS, exFAT or FAT32 volume",
+                shown.display()
+            ),
+        )
+    })
 }
 
 /// Whether `e`, from receiving a datagram, says it was larger than the

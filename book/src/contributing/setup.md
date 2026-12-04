@@ -109,9 +109,9 @@ What you need:
   fails on a path over 260 characters. CI sets `CARGO_TARGET_DIR` to
   `C:\t`. Clone somewhere like `C:\w\irsync`.
 - **Trees on an NTFS drive.** The tests make their trees in the temporary
-  directory, so that drive has to be NTFS too. ReFS, FAT, exFAT, network
-  shares and the folders a virtual machine shares with its host are not
-  supported.
+  directory, so that drive has to be NTFS too: many tests make links or
+  set times finer than exFAT and FAT32 keep. The tests of ReFS, exFAT and
+  FAT32 run on volumes you name ([Platform skips](testing.md#platform-skips)).
 
 The full regression, in Git Bash:
 
