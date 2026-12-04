@@ -195,7 +195,7 @@ class CiScriptTests(unittest.TestCase):
         self.assertIn("check", ci_constant("ALL_JOBS"))
         self.assertNotIn("miri", ci_constant("ALL_JOBS"))
 
-    def run_check(self, args, uname, fakes=None, fail=None):
+    def run_check(self, args, uname, fakes=None, fail=None, env=None):
         """Runs ci.sh with a fake cargo that succeeds and logs each call as
         one line. Returns the result and the logged calls, cargo's and the
         other fakes' (`python3 ...`), in order. With fail, a
@@ -215,7 +215,7 @@ class CiScriptTests(unittest.TestCase):
                   f'*" id show") echo {CLIENT_ID} ;; '
                   'esac; ')
         r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}{prints}exit 0', uname=uname,
-                          fakes={**quiet, **logging})
+                          fakes={**quiet, **logging}, env=env)
         calls = []
         if os.path.exists(log):
             with open(log) as f:
@@ -345,6 +345,17 @@ class CiScriptTests(unittest.TestCase):
         self.assertEqual(len(packs), 1, calls)
         self.assertIn("--workspace", packs[0])
         self.assertNotIn("--no-verify", packs[0])
+
+    def test_check_on_githubs_macos_does_not_pack(self):
+        # Linux packs on GitHub; on the slow macOS runner it took eight
+        # minutes. A Mac of your own still packs.
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        r, calls = self.run_check(["check"], "echo Darwin", fakes, env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse([c for c in calls if c.startswith("cargo package")], calls)
+        r, calls = self.run_check(["check"], "echo Darwin", fakes)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len([c for c in calls if c.startswith("cargo package")]), 1, calls)
 
     def test_check_on_windows_does_not_pack(self):
         # Packing is the same on every system, and its second build of every

@@ -576,11 +576,12 @@ def job_check():
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
     show_free_space()
     # Packs every crate and builds it from its packed files, so a file that
-    # reaches outside its crate fails here and not at publish time. Not on
-    # Windows: whether a crate packs is the same on every system, and its
-    # second build of every crate filled the disk of GitHub's Windows runner
-    # (#490).
-    if os_name != "Windows":
+    # reaches outside its crate fails here and not at publish time. Whether
+    # a crate packs is the same on every system, so on GitHub only Linux
+    # runs it: on Windows its second build of every crate filled the disk
+    # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
+    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
+    if os_name != "Windows" and not (on_github and os_name == "Darwin"):
         run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
         smoke_tools()
