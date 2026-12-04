@@ -34,6 +34,11 @@ jobs:
       # As in ci.yml's fuzz-build job.
       - name: Install Rust (the nightly in fuzz/rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           nightly=$(sed -n 's/^channel = "\(.*\)"/\1/p' fuzz/rust-toolchain.toml)
           rustup toolchain install "$nightly" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"

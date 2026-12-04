@@ -64,7 +64,14 @@ jobs:
           # release-X.Y branches (site/tools/versions.py).
           fetch-depth: 0
       - name: Install Rust (the version in rust-toolchain.toml)
-        run: rustup toolchain install && rustc --version
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

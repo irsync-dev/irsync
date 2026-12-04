@@ -185,7 +185,7 @@ cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` 
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;
 Developer Mode lets them run. Keep the checkout path and `CARGO_TARGET_DIR`
-short (CI uses `C:\t`), because the MSVC linker fails on a path over 260
+short (CI uses `D:\t`), because the MSVC linker fails on a path over 260
 characters.
 
 `tools/ci.sh typecheck` is built on `tools/typecheck-target.sh TARGET`,

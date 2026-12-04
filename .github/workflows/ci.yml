@@ -95,6 +95,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
           rustc --version
@@ -157,19 +162,29 @@ jobs:
       run:
         shell: bash
     env:
-      # The MSVC linker fails on a path over 260 characters.
-      CARGO_TARGET_DIR: C:\t
+      # The MSVC linker fails on a path over 260 characters. On the
+      # checkout's drive (D:\a\irsync\irsync), so rust-cache can cache it:
+      # it takes the target as a path relative to the workspace (#498).
+      CARGO_TARGET_DIR: D:\t
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.os }}
+          # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
+          # holds the unused ./target and every run builds every dependency.
+          workspaces: '. -> ..\..\..\t'
       # No fallback: cargo-binstall would be handed the GitHub token, and a
       # runner without a prebuilt cargo-nextest should fail loudly.
       - name: Install cargo-nextest and uv
@@ -210,6 +225,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustup target add "${{ matrix.target }}"
           rustc --version
@@ -358,6 +378,11 @@ jobs:
       # makes every step below use it instead of the stable one.
       - name: Install Rust (the nightly in fuzz/rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           nightly=$(sed -n 's/^channel = "\(.*\)"/\1/p' fuzz/rust-toolchain.toml)
           rustup toolchain install "$nightly" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"

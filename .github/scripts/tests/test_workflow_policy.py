@@ -144,6 +144,26 @@ class DependabotTests(unittest.TestCase):
             self.assertEqual(groups[0]["patterns"], ["*"], key)
 
 
+class RustCacheTests(unittest.TestCase):
+    def test_an_empty_rustup_home_before_the_cache(self):
+        # rust-cache hashes every installed toolchain into its key, so each
+        # job gives rustup a new, empty home before the cache step, and the
+        # runner image's own Rust stays out of the key (#498).
+        found = 0
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                steps = job.get("steps", [])
+                for i, s in enumerate(steps):
+                    if not step_uses(s, "Swatinem/rust-cache"):
+                        continue
+                    found += 1
+                    before = "\n".join(p.get("run", "") for p in steps[:i])
+                    with self.subTest(workflow=name, job=job_id):
+                        self.assertIn('export RUSTUP_HOME="$RUNNER_TEMP/rustup"', before)
+                        self.assertIn('echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"', before)
+        self.assertGreater(found, 0)
+
+
 class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
@@ -166,7 +186,11 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIs(win["strategy"]["fail-fast"], False)
         self.assertEqual(win["runs-on"], "${{ matrix.os }}")
         self.assertEqual(win["defaults"]["run"]["shell"], "bash")
-        self.assertEqual(win["env"]["CARGO_TARGET_DIR"], "C:\\t")
+        # A short target dir, on the checkout's drive, and cached (#498).
+        self.assertEqual(win["env"]["CARGO_TARGET_DIR"], "D:\\t")
+        cache = [s for s in win["steps"] if step_uses(s, "Swatinem/rust-cache")]
+        self.assertEqual(len(cache), 1)
+        self.assertEqual(cache[0]["with"]["workspaces"], ". -> ..\\..\\..\\t")
         self.assertEqual(win["needs"], "changes")
         # Left out of a release run, like release-build, so it never holds
         # up a release.
