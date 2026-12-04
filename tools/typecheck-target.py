@@ -49,9 +49,13 @@ def main(argv):
               "setting cannot carry", file=sys.stderr)
         return 2
     # The cc crate reads CC_<target> and AR_<target>, with - written as _.
+    # The compiler is named as a file, not as "sh cc.sh": the cc crate runs
+    # its probe for the kind of compiler on the first word alone, and the
+    # stub has to answer it (see cc.sh). A Windows cargo cannot start a .sh
+    # file, so it gets cc.cmd, which runs cc.sh with sh.
     key = target.replace("-", "_")
-    env = dict(os.environ, **{f"CC_{key}": f"sh {stubs}/cc.sh", f"CXX_{key}": f"sh {stubs}/cc.sh",
-                              f"AR_{key}": f"sh {stubs}/ar.sh"})
+    cc = f"{stubs}/cc.cmd" if os.name == "nt" else f"{stubs}/cc.sh"
+    env = dict(os.environ, **{f"CC_{key}": cc, f"CXX_{key}": cc, f"AR_{key}": f"sh {stubs}/ar.sh"})
     env["CARGO_TARGET_DIR"] = os.environ.get("TYPECHECK_TARGET_DIR") or "target/typecheck"
     if not rest:
         rest = ["-p", "irsync", "-p", "irsync-proto", "--all-targets", "--all-features"]

@@ -2,7 +2,7 @@
 stand-ins, all pin the same Python, and each answers --help (#389).
 
 tools/dev-setup.py has a bootstrap instead: tools/dev-setup.sh gets uv and
-then runs it. It has no .cmd, as dev-setup does not run on Windows."""
+then runs it. It has no .cmd: on Windows it runs in Git Bash."""
 import os
 import re
 import shutil

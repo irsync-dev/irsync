@@ -35,8 +35,8 @@ to install. `tools/dev-setup.sh --check` reports without changing anything.
 Run it again whenever you like.
 
 It works on Linux, macOS and FreeBSD, and names the package for each one's
-package manager (`apt`, `brew`, `pkg`). It does not run on Windows; see
-[Windows](#windows).
+package manager (`apt`, `brew`, `pkg`). On Windows it runs in Git Bash and
+checks other things; see [Windows](#windows).
 
 - **uv**, which runs the repository's Python programs and fetches the Python
   they pin (see [The scripts](#the-scripts)). [`dev-setup.sh`](../../../tools/dev-setup.sh)
@@ -85,19 +85,29 @@ cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --a
 
 What you need:
 
-- **The MSVC Rust toolchain and the MSVC build tools.** Only the
-  `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` targets are used, not
-  the GNU toolchain and not 32-bit Windows. Install rustup, and Visual Studio
-  Build Tools with the C++ tools and a Windows SDK. rustup picks up the
-  version in [`rust-toolchain.toml`](../../../rust-toolchain.toml).
-- **Git Bash,** which comes with Git for Windows, to run [`ci.sh`](../../../tools/ci.sh). The
+- **Git Bash,** which comes with Git for Windows, to run
+  [`dev-setup.sh`](../../../tools/dev-setup.sh) and [`ci.sh`](../../../tools/ci.sh). The
   repository's [`.gitattributes`](../../../.gitattributes) keeps the shell scripts with LF line
   endings in the working tree, which bash needs.
-- **cargo-nextest and uv,** which `tools/ci.sh check` runs. Install them by
-  hand: cargo-nextest with `cargo install --locked cargo-nextest` or a
-  release download, uv with `winget install astral-sh.uv` or uv's own
-  installer. [`dev-setup.sh`](../../../tools/dev-setup.sh) does not run on Windows. `tools/ci.sh check` there needs
-  no Python (uv fetches the one the scripts pin), pandoc, mandoc or rsync.
+- **The MSVC build tools.** Install Visual Studio Build Tools with the C++
+  tools and a Windows SDK:
+
+  ```sh
+  winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  ```
+
+  Only the `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` targets
+  are used, not the GNU toolchain and not 32-bit Windows.
+- **The rest from `tools/dev-setup.sh`,** run in Git Bash. It installs
+  rustup for the MSVC toolchain, the toolchain in
+  [`rust-toolchain.toml`](../../../rust-toolchain.toml), the targets for `tools/ci.sh typecheck`, uv,
+  cargo-nextest and the other tools that have Windows builds, each checked
+  against its SHA-256 as on the other platforms. It leaves out cargo-fuzz
+  and the nightly, which only the Linux fuzz jobs use. Instead of the Unix
+  system tools it checks the MSVC build tools, git, curl, Developer Mode
+  and a short target directory, and says what to do about each one that is
+  missing. `tools/ci.sh check` needs no Python there (uv fetches the one the
+  scripts pin), pandoc, mandoc or rsync.
 - **Developer Mode,** for the symlink tests. Making a symlink needs Developer
   Mode, an elevated process or the symlink privilege. Without it, a test that
   needs a symlink prints a line that starts `skipping:` and passes. With the
@@ -178,7 +188,7 @@ which stays shell, and [`tools/dev-setup.sh`](../../../tools/dev-setup.sh).
 FreeBSD, it asks for uv and Python from `pkg`), then hands over to
 [`tools/dev-setup.py`](../../../tools/dev-setup.py), which checks and
 installs the rest. It is the one program without the standard stand-ins,
-and it has no `.cmd`, because it does not run on Windows.
+and it has no `.cmd`: on Windows it runs in Git Bash.
 
 [`tools/ci.sh`](../../../tools/ci.sh) is a stand-in too: the jobs are the
 `job_*` functions in [`tools/ci.py`](../../../tools/ci.py). uv puts its
@@ -324,8 +334,7 @@ links. It finds code that does not compile there, such as a mistake behind
 nothing, so CI still runs the tests. It checks every crate of the workspace, so a new crate is checked
 everywhere. The list of platforms, and the crates each one leaves out, is
 [`typecheck-targets`](../../../tools/typecheck-targets); on Windows it
-leaves out `irsync-stress` and `irsync-netstress`, which need Unix, and on
-arm64 Windows also `irsync`, `irsync-engine` and the crates built on it;
-the `windows` job checks them there with clippy.
-[`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. A run of every job leaves
+leaves out `irsync-stress` and `irsync-netstress`, which need Unix.
+[`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. On Windows, run it in Git
+Bash, as `ci.sh`. A run of every job leaves
 `typecheck` out.

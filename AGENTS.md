@@ -100,8 +100,8 @@ nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
 cargo-fuzz, zizmor, dist, mdbook), actionlint and shellcheck, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
 reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
-which does the rest. It does not run on Windows; see "Windows" in
-`book/src/contributing/setup.md`.
+which does the rest. On Windows it runs in Git Bash and checks only what
+the Windows jobs need; see "Windows" in `book/src/contributing/setup.md`.
 
 ## Scripts
 
@@ -197,9 +197,8 @@ gives those build scripts a stand-in compiler that writes empty files, and
 runs clippy with warnings as errors on irsync and all its tests. Install the
 target first (`rustup target add TARGET`). It finds what does not compile or
 lint there; it runs nothing, so CI still has to run the tests. Run it
-alone to check one platform quickly. On Windows, where `tools/dev-setup.sh`
-does not run, install the targets in `tools/typecheck-targets` by hand
-before `tools/ci.sh typecheck`.
+alone to check one platform quickly. `tools/dev-setup.sh` installs the
+targets in `tools/typecheck-targets`, on Windows too (in Git Bash).
 
 `FUZZ_SECONDS=300 tools/ci.sh fuzz` fuzzes each target for that long; it
 runs only when named. See "Fuzzing" in `book/src/contributing/testing.md`.

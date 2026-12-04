@@ -398,7 +398,7 @@ class CiScriptTests(unittest.TestCase):
             words = [l.split("#")[0].split() for l in f]
         return [(w[0], w[1:]) for w in words if w]
 
-    def run_typecheck(self, fail=None, missing=()):
+    def run_typecheck(self, fail=None, missing=(), uname=None):
         """Runs the typecheck job with a fake cargo that logs each call as
         one line, and a rustup with every listed target installed but those
         in missing. With fail, a substring of a cargo call: that call exits 1."""
@@ -410,7 +410,8 @@ class CiScriptTests(unittest.TestCase):
   "target list --installed") printf '{targets}\\n' ;;
   *) echo "rustc 1.0.0" ;;
 esac"""
-        r = self.run_with(["typecheck"], f'echo "cargo $*" >> {log}; {stop}exit 0', rustup=rustup)
+        r = self.run_with(["typecheck"], f'echo "cargo $*" >> {log}; {stop}exit 0', rustup=rustup,
+                          uname=uname, fakes=WINDOWS_FAKES if uname == WINDOWS else None)
         calls = []
         if os.path.exists(log):
             with open(log) as f:
@@ -440,15 +441,22 @@ esac"""
                 f"--all-targets --all-features --target {t} -- -D warnings" for t, out in self.typecheck_lines()]
         self.assertEqual(calls, want)
 
-    def test_typecheck_leaves_out_only_on_windows(self):
+    def test_typecheck_leaves_out_only_the_unix_harnesses_on_windows(self):
         # A new crate is checked everywhere unless a line leaves it out, and
-        # only Windows has crates it cannot check.
+        # only Windows has crates it cannot check: the harnesses that need
+        # Unix. arm64 Windows checks the crates that build ring too.
         for t, out in self.typecheck_lines():
             if "windows" in t:
-                self.assertIn("irsync-stress", out, t)
-                self.assertIn("irsync-netstress", out, t)
+                self.assertEqual(sorted(out), ["irsync-netstress", "irsync-stress"], t)
             else:
                 self.assertEqual(out, [], t)
+
+    def test_typecheck_runs_on_windows_when_named(self):
+        # A bare ci.sh runs only check there; typecheck has to be named.
+        r, calls = self.run_typecheck(uname=WINDOWS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(calls), len(self.typecheck_lines()))
+        self.assertTrue(all(c.startswith("cargo clippy --locked ") for c in calls), calls)
 
     def test_typecheck_goes_on_after_a_failure_and_names_it(self):
         r, calls = self.run_typecheck(fail="--target x86_64-apple-darwin ")
