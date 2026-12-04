@@ -247,10 +247,9 @@ class CiScriptTests(unittest.TestCase):
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(calls[7].startswith("cargo package "), calls[7])
-        smoke = calls[8:20]
+        smoke = calls[7:19]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[20:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(calls[19:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 12, smoke)
         for c in smoke:
             self.assertRegex(c, r"^cargo run --locked -q --all-features -p (filegen|fileset|irsync) -- ")
@@ -347,14 +346,12 @@ class CiScriptTests(unittest.TestCase):
         self.assertIn("--workspace", packs[0])
         self.assertNotIn("--no-verify", packs[0])
 
-    def test_check_on_windows_packs_without_the_unix_harnesses(self):
-        # irsync-stress and irsync-netstress need Unix; building them from
-        # their packed files fails on Windows, as their tests would.
+    def test_check_on_windows_does_not_pack(self):
+        # Packing is the same on every system, and its second build of every
+        # crate filled the disk of GitHub's Windows runner (#490).
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        packs = [c for c in calls if c.startswith("cargo package")]
-        self.assertEqual(len(packs), 1, calls)
-        self.assertIn("--exclude irsync-stress --exclude irsync-netstress", packs[0])
+        self.assertFalse([c for c in calls if c.startswith("cargo package")], calls)
 
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")
