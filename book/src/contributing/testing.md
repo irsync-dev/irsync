@@ -67,7 +67,9 @@ tools/ci.sh check
 ```
 
 `tools/ci.sh check` also runs `cargo package`, which reads the crates.io
-index, so it needs the network.
+index, so it needs the network. It does not run it on Windows, where the
+second build fills the disk of GitHub's runner, nor on GitHub's slow macOS
+runner; Linux checks it there.
 
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.

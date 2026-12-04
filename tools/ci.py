@@ -187,6 +187,21 @@ def show(words):
     print("\n== " + " ".join(words), flush=True)
 
 
+def show_free_space():
+    """On GitHub's Windows runners, the free space on the drives of the
+    build folder and of the temporary files, after each big build: their
+    disk is small, and running out of it breaks the build (#490)."""
+    if os_name != "Windows" or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    places = {os.environ.get("CARGO_TARGET_DIR") or "target", tempfile.gettempdir()}
+    for place in sorted(places):
+        try:
+            free = shutil.disk_usage(place).free
+        except OSError:
+            continue
+        print(f"== free space at {place}: {free / 2**30:.1f} GiB", flush=True)
+
+
 def run(cmd, check=True, **kw):
     """Prints a command, then runs it. A failure stops the run, unless check
     is False: then it returns the exit code."""
@@ -544,6 +559,7 @@ def job_check():
             env=dict(os.environ, MAN_TESTS_REQUIRED="1", UV_TESTS_REQUIRED="1"))
     run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
          "--", "-D", "warnings"])
+    show_free_space()
     # Keeps the build without the otel feature compiling. Not on Windows,
     # whose runners are slow: what the feature turns off is the same code on
     # every system, and the other runs check it.
@@ -555,12 +571,18 @@ def job_check():
     # --run-ignored all adds the slow netstress tests.
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
          "--run-ignored", "all", *target_args])
+    show_free_space()
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
+    show_free_space()
     # Packs every crate and builds it from its packed files, so a file that
-    # reaches outside its crate fails here and not at publish time. On
-    # Windows, without the harnesses that need Unix, like the runs above.
-    run(["cargo", "package", "--locked", "--allow-dirty", *scope])
+    # reaches outside its crate fails here and not at publish time. Whether
+    # a crate packs is the same on every system, so on GitHub only Linux
+    # runs it: on Windows its second build of every crate filled the disk
+    # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
+    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
+    if os_name != "Windows" and not (on_github and os_name == "Darwin"):
+        run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
         smoke_tools()
         smoke_cmd_stand_ins()
