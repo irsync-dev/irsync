@@ -217,6 +217,11 @@ tools/ci.sh --help
 
 To change what CI checks, change [`ci.sh`](../../../tools/ci.sh).
 
+The jobs that build Rust keep their build in GitHub's Actions cache, but
+only a run on `main` saves it. A pull request starts from `main`'s newest
+cache for each job, so one that changes `Cargo.lock` builds its new
+dependencies on every run until it is merged.
+
 The `check` job installs GNU rsync and runs, in this order:
 
 ```sh

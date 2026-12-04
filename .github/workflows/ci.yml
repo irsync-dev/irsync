@@ -112,6 +112,10 @@ jobs:
           echo "CARGO_BUILD_TARGET=${{ matrix.target }}" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: ${{ matrix.target }}
       # uv runs the Python programs (tools/*.py) and fetches the Python
       # they pin. tools/dev-setup.sh reads its version from here.
@@ -181,6 +185,10 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: ${{ matrix.os }}
           # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
           # holds the unused ./target and every run builds every dependency.
@@ -239,6 +247,10 @@ jobs:
           pandoc --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: release-build-${{ matrix.target }}
       # uv runs packaging/dist/build.py and packaging/installer/build-installer.py (#389).
       - name: Install uv
@@ -389,6 +401,10 @@ jobs:
           rustup run "$nightly" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz
       # install-action has no release binary of its own for cargo-fuzz;
       # cargo-install builds it from crates.io instead of the default

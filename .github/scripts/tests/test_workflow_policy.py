@@ -164,6 +164,24 @@ class RustCacheTests(unittest.TestCase):
         self.assertGreater(found, 0)
 
 
+class RustCacheSaveTests(unittest.TestCase):
+    def test_caches_are_saved_on_main_only(self):
+        # A pull request's cache helps that pull request only, and over the
+        # repo's 10 GB limit it pushes out main's, which every pull request
+        # restores (#502).
+        found = 0
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                for s in job.get("steps", []):
+                    if not step_uses(s, "Swatinem/rust-cache"):
+                        continue
+                    found += 1
+                    with self.subTest(workflow=name, job=job_id):
+                        self.assertEqual(s.get("with", {}).get("save-if"),
+                                         "${{ github.ref == 'refs/heads/main' }}")
+        self.assertGreater(found, 0)
+
+
 class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]

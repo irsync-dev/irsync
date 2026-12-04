@@ -45,6 +45,10 @@ jobs:
           rustup run "$nightly" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
