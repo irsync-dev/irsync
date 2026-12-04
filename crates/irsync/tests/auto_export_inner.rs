@@ -348,6 +348,7 @@ async fn a_short_name_and_its_long_spelling_are_one_export() {
     }
     // Only the short name is made long: configured in another case than
     // the disk's (`Ro`), the export is still not the disk's spelling.
+    // (See below for a short name with no `~`.)
     let s = setup(short.join("Ro")).await;
     refused_naming(
         s.ask(&long.join("ro"), Direction::ClientSends).await,
@@ -355,5 +356,35 @@ async fn a_short_name_and_its_long_spelling_are_one_export() {
         "the disk's spelling of a short-named export in another case",
     );
     assert_eq!(s.exports(), ["ro"], "an export was added");
+    s.stop().await;
+}
+
+/// A short name set by hand (`fsutil file setshortname`) need not hold a
+/// `~`: an export configured with one is still the same directory as its
+/// long spelling. Needs admin rights to set the name; skips without.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_name_without_a_tilde_and_its_long_spelling_are_one_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let long = tmp.path().join("a long directory name");
+    std::fs::create_dir_all(long.join("ro")).unwrap();
+    if !common::set_short_name(&long, "NOTILDE") {
+        eprintln!("skipping: cannot set a short name here (needs admin rights)");
+        return;
+    }
+    let short = tmp.path().join("NOTILDE");
+    assert!(short.join("ro").is_dir(), "{short:?}");
+    let s = setup(short.join("ro")).await;
+    for asked in [long.join("ro"), long.join("RO")] {
+        let e = s
+            .ask(&asked, Direction::ClientSends)
+            .await
+            .expect_err(&format!("{asked:?}: a push into the read-only export"));
+        assert_eq!(e.code, Code::ReadOnly as i32, "{asked:?}: {}", e.message);
+        s.ask(&asked, Direction::DaemonSends)
+            .await
+            .unwrap_or_else(|e| panic!("{asked:?}: {}", e.message));
+    }
+    assert_eq!(s.exports(), ["ro"], "an export was added");
+    assert!(listed(&long.join("ro")).is_empty());
     s.stop().await;
 }

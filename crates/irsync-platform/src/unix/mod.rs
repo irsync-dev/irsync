@@ -107,6 +107,11 @@ pub fn native_path(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
     Ok(std::borrow::Cow::Borrowed(path))
 }
 
+/// `path` as it is: Unix has no 8.3 short names. See the Windows version.
+pub fn long_path_name(path: &Path) -> io::Result<std::path::PathBuf> {
+    Ok(path.to_path_buf())
+}
+
 /// Whether `e`, from receiving a datagram, says it was larger than the
 /// buffer: never on Unix, which cuts such a datagram short instead.
 pub fn is_datagram_too_large(_e: &io::Error) -> bool {

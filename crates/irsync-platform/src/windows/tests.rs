@@ -613,3 +613,43 @@ fn relative_variables_are_unset() {
     assert_eq!(l.state, None);
     assert_eq!(l.key, None);
 }
+
+#[test]
+fn long_path_name_keeps_long_names_and_needs_every_name() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("a long directory name");
+    std::fs::create_dir(&dir).unwrap();
+    let long = long_path_name(&dir).unwrap();
+    assert_eq!(long.file_name(), dir.file_name(), "{long:?}");
+    let e = long_path_name(&dir.join("missing")).unwrap_err();
+    assert_eq!(cause(&e), Cause::NotThere, "{e}");
+}
+
+/// A short name set by hand, with no `~`, is spelled long. Needs admin
+/// rights to set it; skips without.
+#[test]
+fn long_path_name_expands_a_short_name_without_a_tilde() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("a long directory name");
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let set = std::process::Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(&dir)
+        .arg("NOTILDE")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !set {
+        eprintln!("skipping: cannot set a short name here (needs admin rights)");
+        return;
+    }
+    let long = long_path_name(&t.path().join("NOTILDE").join("in")).unwrap();
+    let names: Vec<_> = long.components().rev().take(2).collect();
+    assert_eq!(
+        names,
+        [
+            std::path::Component::Normal("in".as_ref()),
+            std::path::Component::Normal("a long directory name".as_ref())
+        ],
+        "{long:?}"
+    );
+}

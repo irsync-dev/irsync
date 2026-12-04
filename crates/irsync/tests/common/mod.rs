@@ -1047,6 +1047,20 @@ pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     (short.file_name() != dir.file_name()).then_some(short)
 }
 
+/// Gives `entry` the 8.3 short name `short` with `fsutil file
+/// setshortname`, which takes any short name, with no `~` too. False
+/// when it cannot: it needs admin rights and a volume that keeps short
+/// names.
+#[cfg(windows)]
+pub fn set_short_name(entry: &std::path::Path, short: &str) -> bool {
+    std::process::Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(entry)
+        .arg(short)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 /// Sets the modification time of `p`, a file or a directory, a final link
 /// followed.
 pub fn set_modified(p: &std::path::Path, t: std::time::SystemTime) -> std::io::Result<()> {
