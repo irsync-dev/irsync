@@ -1,8 +1,9 @@
-//! The process as a whole: its handle window, its resource usage, the
-//! machine's name, and the console events that stop it.
+//! The process as a whole: its handle window, its timer resolution, its
+//! resource usage, the machine's name, and the console events that stop it.
 
 use std::io;
 
+use super::native;
 use crate::Usage;
 
 // ---------------------------------------------------------------------------
@@ -23,6 +24,22 @@ pub fn raise_handle_limit() -> io::Result<u64> {
 /// The fixed [`HANDLE_WINDOW`].
 pub fn handle_limit() -> u64 {
     HANDLE_WINDOW
+}
+
+// ---------------------------------------------------------------------------
+// Timers.
+
+/// Raises the system timer resolution for this process to 1 ms.
+///
+/// At Windows' default of ~15.6 ms, every tokio sleep lasts a whole tick,
+/// however short it asked for. The QUIC library's pacer (`noq-proto`)
+/// sleeps about 2 ms between bursts and drops the sending credit of a late
+/// wake-up, so a Windows sender ran at a fraction of its rate, and BBR then
+/// measured that as the link's speed: about 4 MB/s where Linux reached
+/// 30 MB/s (#416). A kludge until the pacer copes with a coarse timer
+/// (irsync-dev/noq-perf#1); a refusal is ignored, and leaves the default.
+pub fn raise_timer_resolution() {
+    let _ = native::time_begin_period(1);
 }
 
 // ---------------------------------------------------------------------------

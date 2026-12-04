@@ -34,6 +34,7 @@ use windows_sys::Win32::Foundation::{
     STATUS_FILE_IS_A_DIRECTORY, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, STATUS_PENDING,
     UNICODE_STRING,
 };
+use windows_sys::Win32::Media::{timeBeginPeriod, TIMERR_NOERROR};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDriveTypeW, GetFinalPathNameByHandleW, GetLongPathNameW, GetVolumeInformationByHandleW,
     LockFileEx, ReOpenFile, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
@@ -693,6 +694,13 @@ pub(super) fn long_path_name(path: &[u16]) -> io::Result<Vec<u16>> {
         }
         buf.resize(n, 0);
     }
+}
+
+/// `timeBeginPeriod(ms)`: asks for a system timer resolution of `ms`
+/// milliseconds for this process, until it exits. Whether it was granted.
+pub(super) fn time_begin_period(ms: u32) -> bool {
+    // SAFETY: takes a plain integer and touches no memory of ours.
+    unsafe { timeBeginPeriod(ms) == TIMERR_NOERROR }
 }
 
 #[cfg(test)]
