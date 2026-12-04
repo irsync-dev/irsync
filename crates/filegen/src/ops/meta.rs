@@ -89,18 +89,20 @@ pub fn set_mtime(ctx: &mut OpCtx) -> io::Result<OpOutcome> {
     };
     let offset = ctx.rng.random_range(0..=span);
     let nanos: i32 = ctx.rng.random_range(0..1_000_000_000);
-    // Within what the platform can store. A drawn time is never before
-    // the epoch (`max(0)`), so the clamp to the platform's first second
-    // after it never changes anything, on any platform; it states the
-    // limit, which clippy sees through the constant. The nanoseconds are
-    // a multiple of the platform's step, which does nothing on Unix, where
-    // the step is 1 ns.
-    #[allow(clippy::unnecessary_min_or_max)]
+    // Within what the volume can store, so the time logged is the time on
+    // disk. A drawn time is never before the epoch (`max(0)`); FAT32 and
+    // exFAT store none before 1980 or after 2107, so the clamp moves a time
+    // only there. The time is then rounded down to the volume's step: 1 ns
+    // on Unix, 100 ns on NTFS and ReFS, 2 s on FAT32 and exFAT.
+    // Each limit is a multiple of its step, so rounding stays within them.
+    let lim = ctx.limits;
     let secs = (MTIME_REFERENCE.as_second() + sign * offset)
         .max(0)
-        .max(platform::MIN_MTIME_SEC);
-    let step = platform::MTIME_STEP_NS as i32;
-    let nanos = nanos / step * step;
+        .clamp(lim.min_mtime_sec, lim.max_mtime_sec);
+    let ns = i128::from(secs) * 1_000_000_000 + i128::from(nanos);
+    let ns = ns - ns.rem_euclid(i128::from(lim.mtime_step_ns));
+    let secs = i64::try_from(ns.div_euclid(1_000_000_000)).expect("within the clamp");
+    let nanos = ns.rem_euclid(1_000_000_000) as i32;
     let ts = jiff::Timestamp::new(secs, nanos).expect("within jiff's range");
     let path = ctx.model.abs_path(ctx.root, id);
     let ((), dur) = syscalls(ctx, &path, None, |_| {
@@ -241,7 +243,7 @@ mod tests {
     };
     #[cfg(unix)]
     use crate::ops::Applied;
-    use crate::platform::{testutil, FileKind, Stat};
+    use crate::platform::{testutil, FileKind, Limits, Stat};
     use crate::walk::from_disk;
 
     fn caps(extra: &[(&'static str, &'static str)]) -> Config {
@@ -410,6 +412,45 @@ mod tests {
             assert!(mtime_of(&md) > MTIME_REFERENCE);
         }
         assert_matches_disk(tmp.path(), &m);
+    }
+
+    #[test]
+    fn set_mtime_keeps_to_the_volumes_limits() {
+        // FAT32's and exFAT's: 2 s steps, from 1980 to 2107. Drawn up to
+        // 100 years back, a distant time is often before 1980, so the
+        // clamp is reached.
+        let limits = Limits {
+            mtime_step_ns: 2_000_000_000,
+            min_mtime_sec: 315_619_200,
+            max_mtime_sec: 4_354_732_800,
+            max_file_size: u64::MAX,
+        };
+        let tmp = tempdir();
+        let cfg = caps(&[("mtime.distant_years", "100")]);
+        let mut m = Model::new();
+        let mut rng = ChaCha8Rng::seed_from_u64(4);
+        put_file(tmp.path(), &mut m, "f", b"x");
+        let mut clamped = false;
+        for _ in 0..200 {
+            let mut ctx = ctx!(tmp, cfg, m, rng);
+            ctx.limits = limits;
+            let a = done(set_mtime(&mut ctx).unwrap());
+            let logged: jiff::Timestamp = detail(&a.rec, "mtime").unwrap().parse().unwrap();
+            assert_eq!(
+                logged.as_nanosecond().rem_euclid(2_000_000_000),
+                0,
+                "{logged}"
+            );
+            let secs = logged.as_second();
+            assert!(
+                (limits.min_mtime_sec..=limits.max_mtime_sec).contains(&secs),
+                "{logged}"
+            );
+            clamped |= secs == limits.min_mtime_sec;
+            let md = platform::lstat(&abs(tmp.path(), &a.rec.path)).unwrap();
+            assert_eq!(mtime_of(&md), logged);
+        }
+        assert!(clamped, "no time reached 1980");
     }
 
     #[cfg(unix)]

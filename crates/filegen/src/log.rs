@@ -118,6 +118,8 @@ pub struct Header {
     pub started: jiff::Timestamp,
     pub platform: Platform,
     pub caps: Caps,
+    /// The tree's file system; `None` on Unix, where filegen does not look.
+    pub fs: Option<String>,
 }
 
 /// Run outcome written as the `# end` line.
@@ -246,7 +248,7 @@ impl LogWriter {
             None => "\"-\"".to_string(),
         };
         let s = format!(
-            "# run seed={} start_step={} steps={} log={} state={} config={} dry_run={} started={} platform={} caps={}",
+            "# run seed={} start_step={} steps={} log={} state={} config={} dry_run={} started={} platform={} caps={} fs={}",
             h.seed,
             h.start_step,
             h.steps,
@@ -257,6 +259,7 @@ impl LogWriter {
             fmt_ts(h.started),
             h.platform.as_str(),
             h.caps.log_value(),
+            h.fs.as_deref().unwrap_or("-"),
         );
         self.line(&s)
     }
@@ -573,6 +576,7 @@ mod tests {
             started: ts(),
             platform: Platform::Unix,
             caps: Caps::ALL,
+            fs: None,
         };
         {
             let mut w = LogWriter::open_append(&p, false).unwrap();
@@ -617,7 +621,7 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert!(lines[0].starts_with("# run seed=42 start_step=0 steps=10 log=\""));
         assert!(lines[0].ends_with(
-            "state=\"s.yaml\" config=\"-\" dry_run=0 started=2026-10-20T12:00:00.123456Z platform=unix caps=symlinks,sparse"
+            "state=\"s.yaml\" config=\"-\" dry_run=0 started=2026-10-20T12:00:00.123456Z platform=unix caps=symlinks,hardlinks,sparse fs=-"
         ));
         assert!(lines[1].starts_with("step=0 "));
         assert_eq!(lines[2], "# end steps_done=1 outcome=ok elapsed_ms=5");

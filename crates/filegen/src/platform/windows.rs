@@ -20,7 +20,8 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_PRIVILEGE_NOT_HELD, HANDLE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
+    FileAttributeTagInfo, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandleEx,
+    GetVolumeInformationByHandleW, GetVolumePathNameW, FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS,
     FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
@@ -29,18 +30,46 @@ use windows_sys::Win32::System::Ioctl::{
     FILE_ZERO_DATA_INFORMATION, FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA,
 };
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
-use super::{FileKind, LinkTarget, Stat};
+use super::{FileKind, Limits, LinkTarget, Stat, Volume};
 use crate::caps::Caps;
 use crate::wtf8;
 
 /// The longest path the system takes, in 16-bit units (the extended form).
 pub const PATH_MAX: usize = 32_767;
-/// mtimes are stored in steps of 100 ns.
-pub const MTIME_STEP_NS: u32 = 100;
-/// The earliest mtime stored: 1601-01-01, the start of a FILETIME.
-pub const MIN_MTIME_SEC: i64 = -11_644_473_600;
+/// The start of a FILETIME, 1601-01-01, in seconds since the Unix epoch.
+const FILETIME_EPOCH_SEC: i64 = -11_644_473_600;
+/// What NTFS and ReFS store: times in the 100 ns steps of a FILETIME, from
+/// its first step after 1601 to its end in the year 30828, and files of
+/// any size filegen reaches.
+pub const NATIVE_LIMITS: Limits = Limits {
+    mtime_step_ns: 100,
+    min_mtime_sec: FILETIME_EPOCH_SEC,
+    max_mtime_sec: i64::MAX / 10_000_000 + FILETIME_EPOCH_SEC,
+    max_file_size: u64::MAX,
+};
+/// 1980-01-02 and 2107-12-31 (00:00 UTC): FAT32 and exFAT store local
+/// times from 1980 to 2107, and a day's margin keeps every time zone in.
+const FAT_MIN_MTIME_SEC: i64 = 315_619_200;
+const FAT_MAX_MTIME_SEC: i64 = 4_354_732_800;
+/// FAT32: times in steps of 2 seconds, files up to 4 GiB - 1.
+const FAT32_LIMITS: Limits = Limits {
+    mtime_step_ns: 2_000_000_000,
+    min_mtime_sec: FAT_MIN_MTIME_SEC,
+    max_mtime_sec: FAT_MAX_MTIME_SEC,
+    max_file_size: (1 << 32) - 1,
+};
+/// exFAT: files of any size filegen reaches, and times in steps of 2
+/// seconds like FAT32. exFAT has a field for 10 ms steps, but Windows
+/// rounds a write time up to the next even second (found on Windows 11).
+const EXFAT_LIMITS: Limits = Limits {
+    mtime_step_ns: 2_000_000_000,
+    min_mtime_sec: FAT_MIN_MTIME_SEC,
+    max_mtime_sec: FAT_MAX_MTIME_SEC,
+    max_file_size: u64::MAX,
+};
 /// NTFS takes at most 1023 names of one file.
 pub const MAX_LINKS: u64 = 1023;
 /// The separator of the components of a symlink target.
@@ -205,7 +234,7 @@ fn stat_of(file: &File) -> io::Result<Stat> {
             info.file_size()
         },
         mode: 0,
-        mtime_ns: (i128::from(filetime) + i128::from(MIN_MTIME_SEC) * 10_000_000) * 100,
+        mtime_ns: (i128::from(filetime) + i128::from(FILETIME_EPOCH_SEC) * 10_000_000) * 100,
         ino: info.file_index(),
         dev: info.volume_serial_number(),
         nlink: info.number_of_links(),
@@ -526,7 +555,8 @@ pub fn remove_xattr(_path: &Path, _name: &str) -> io::Result<()> {
 }
 
 /// The capabilities of this machine in `dir`: `symlinks` if this user may
-/// create a symlink there, `sparse` if the filesystem takes sparse files.
+/// create a symlink there, `hardlinks` if the filesystem takes hard links
+/// (FAT32 and exFAT do not), `sparse` if it takes sparse files.
 /// Each is found by trying, with a file `.filegen-probe-{pid}` that is
 /// removed again. If that file is there already, left by a run that was
 /// killed (by a process that had this pid), the error names it; it is not
@@ -552,18 +582,117 @@ pub fn probe_caps(dir: &Path) -> io::Result<Caps> {
             true
         }
         Err(e) if e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32) => false,
+        // FAT32 and exFAT have no reparse points, so no symlinks.
+        Err(e) if sparse_unsupported(&e) => false,
         Err(e) => return Err(left_behind(e)),
     };
     let file = File::create_new(&probe).map_err(left_behind)?;
     let marked = set_sparse(&file);
     drop(file);
+    let link = dir.join(format!(".filegen-probe-{}-link", std::process::id()));
+    let linked = fs::hard_link(&probe, &link);
     fs::remove_file(&probe)?;
+    let hardlinks = match linked {
+        Ok(()) => {
+            fs::remove_file(&link)?;
+            true
+        }
+        Err(e) if sparse_unsupported(&e) => false,
+        Err(e) => return Err(left_behind(e)),
+    };
     let sparse = match marked {
         Ok(()) => true,
         Err(e) if sparse_unsupported(&e) => false,
         Err(e) => return Err(e),
     };
-    Ok(Caps { symlinks, sparse })
+    Ok(Caps {
+        symlinks,
+        hardlinks,
+        sparse,
+    })
+}
+
+/// The limits of the file system named `fs`, as Windows names it; `None`
+/// for one filegen does not support.
+fn limits_of(fs: &str) -> Option<Limits> {
+    match fs {
+        "NTFS" | "ReFS" => Some(NATIVE_LIMITS),
+        "FAT32" => Some(FAT32_LIMITS),
+        "exFAT" => Some(EXFAT_LIMITS),
+        _ => None,
+    }
+}
+
+/// `path` as a NUL-terminated wide string.
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// The volume `dir` is on: its file system, which must be NTFS, ReFS,
+/// FAT32 or exFAT on a local disk, and the bytes this user may still write
+/// there. A network share is refused whatever file system it reports.
+pub fn volume(dir: &Path) -> io::Result<Volume> {
+    let unsupported = |what: String| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "{} is on {what}; filegen runs on local NTFS, ReFS, FAT32 and exFAT volumes",
+                dir.display()
+            ),
+        )
+    };
+    let path = wide(dir);
+    let mut root = vec![0u16; path.len() + 1];
+    // SAFETY: `path` is NUL-terminated, and `root` is a buffer of the
+    // length passed, which is longer than `path` and so than its volume.
+    if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `root` is NUL-terminated, written by `GetVolumePathNameW`.
+    if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE {
+        return Err(unsupported("a network share".into()));
+    }
+    let handle = winapi_util::Handle::from_path_any(dir)?;
+    let mut name = [0u16; 261];
+    // SAFETY: `handle` is open; `name` is a buffer of the length passed;
+    // every other out pointer is null, which the call allows.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            handle.as_raw_handle() as HANDLE,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    let fs = String::from_utf16_lossy(&name[..len]);
+    let limits = limits_of(&fs).ok_or_else(|| unsupported(format!("a {fs} volume")))?;
+    let mut free = 0u64;
+    // SAFETY: `path` is NUL-terminated and `free` is a u64 to write; the
+    // other out pointers are null, which the call allows.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Volume {
+        fs: Some(fs),
+        limits,
+        free,
+    })
 }
 
 /// The effective user id: none on Windows.
@@ -711,6 +840,26 @@ mod tests {
     use std::io::{Read, Seek, SeekFrom, Write};
 
     use super::*;
+
+    #[test]
+    fn limits_follow_the_file_system() {
+        assert_eq!(limits_of("NTFS"), Some(NATIVE_LIMITS));
+        assert_eq!(limits_of("ReFS"), Some(NATIVE_LIMITS));
+        assert_eq!(limits_of("FAT32"), Some(FAT32_LIMITS));
+        assert_eq!(limits_of("exFAT"), Some(EXFAT_LIMITS));
+        assert_eq!(FAT32_LIMITS.max_file_size, 4_294_967_295);
+        for fs in ["FAT", "UDF", "CDFS", "ntfs", ""] {
+            assert_eq!(limits_of(fs), None, "{fs}");
+        }
+        // Each limit is a multiple of its step, so rounding a time down to
+        // the step keeps it within them.
+        for l in [NATIVE_LIMITS, FAT32_LIMITS, EXFAT_LIMITS] {
+            for s in [l.min_mtime_sec, l.max_mtime_sec] {
+                let ns = i128::from(s) * 1_000_000_000;
+                assert_eq!(ns.rem_euclid(i128::from(l.mtime_step_ns)), 0, "{l:?}");
+            }
+        }
+    }
 
     #[test]
     fn names_round_trip_through_the_os() {
@@ -913,7 +1062,7 @@ mod tests {
             (-1, 100),
             // The first step after the start of a FILETIME: its zero means
             // "leave unchanged", and std refuses it.
-            (MIN_MTIME_SEC, 100),
+            (FILETIME_EPOCH_SEC, 100),
         ] {
             set_mtime(&f, sec, nsec).unwrap();
             let want = i128::from(sec) * 1_000_000_000 + i128::from(nsec);
@@ -1024,6 +1173,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let caps = probe_caps(d.path()).unwrap();
         assert!(caps.sparse);
+        assert!(caps.hardlinks);
         assert_eq!(caps.symlinks, testutil::symlinks_available(d.path()));
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
     }

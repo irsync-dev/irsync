@@ -91,6 +91,8 @@ filegen run [OPTIONS] --steps <N> (--seed <S> | --resume <STATEFILE>) <PATH>
 - `--dry-run`: draw and log every step, update the model, but touch nothing
 - `--force`: with `--seed`, truncate an existing log and state file for this
   prefix instead of refusing
+- `--no-space-check`: warn instead of refusing when the tree's volume has
+  less room than `max_total_size` still allows (see below)
 - `-q, --quiet`: no progress line and no file paths on stderr
 - `-v, --verbose`: echo every log line to stderr (hides the progress line)
 - `--max-total-size <SIZE>`, `--max-file-size <SIZE>`, `--max-depth <N>`,
@@ -105,6 +107,18 @@ Sizes are plain bytes or carry a `K`, `M`, `G` or `T` suffix (powers of
 are an error, `max_file_size` may not exceed `max_total_size`, the
 `names.classes` weights may not all be 0, and no `names.extensions` entry
 may contain `/` or NUL.
+
+Before the first step, a run also checks the tree's volume:
+
+- `max_file_size` must fit in one file there. On FAT32 a file holds at most
+  4 GiB - 1 bytes, so a larger `max_file_size` is refused.
+- The volume must have room for what the tree may still grow by:
+  `max_total_size` less the bytes the tree holds now. If it has less free,
+  the run is refused before it writes anything, and the message says how
+  much is missing. With `--no-space-check` it warns instead and runs; it
+  then stops with an error when the volume is full. The check counts the
+  bytes of the files, not the room the file system needs to store them, so
+  leave some to spare. A dry run writes nothing and is not checked.
 
 ### Output files
 
@@ -151,10 +165,12 @@ One line per step, `key=value` pairs in a fixed order:
 step=<n> ts=<RFC 3339, µs, UTC> op=<kind> path="<rel>" [to="<rel>"] [dry=1] [bytes=<n>] [<detail>=<v> ...] [post=<stat>] [post_to=<stat>] [pressure=<0.xx>] dur_us=<n> [gen_us=<n>]
 ```
 
-The `# run` header line ends in `platform=<unix|windows>` and
-`caps=<list>`: the system that made the run and the capabilities found there,
-`symlinks` and `sparse` joined with `,`, or `-` for none. On Unix it ends in
-`platform=unix caps=symlinks,sparse`.
+The `# run` header line ends in `platform=<unix|windows>`, `caps=<list>`
+and `fs=<name>`: the system that made the run, the capabilities found there
+(`symlinks`, `hardlinks` and `sparse` joined with `,`, or `-` for none),
+and the tree's file system (`NTFS`, `ReFS`, `FAT32` or `exFAT`; `-` on
+Unix, where filegen does not look). On Unix it ends in
+`platform=unix caps=symlinks,hardlinks,sparse fs=-`.
 
 `step` counts across resumes. Paths are relative to the root, quoted and
 escaped (`\"`, `\\`, and `\xhh` for control bytes and invalid UTF-8) so any
@@ -185,7 +201,7 @@ From a real run (paths shortened; `post` is `f:44002:664:...`, a 44002-byte
 file with mode 0664 whose mtime is 2026-10-20T14:24:51.571Z):
 
 ```
-# run seed=42 start_step=0 steps=1000 log="/tmp/fg/filegen-42.log" state="/tmp/fg/filegen-42.state.yaml" config="-" dry_run=0 started=2026-10-20T14:24:51.569059Z platform=unix caps=symlinks,sparse
+# run seed=42 start_step=0 steps=1000 log="/tmp/fg/filegen-42.log" state="/tmp/fg/filegen-42.state.yaml" config="-" dry_run=0 started=2026-10-20T14:24:51.569059Z platform=unix caps=symlinks,hardlinks,sparse fs=-
 step=6 ts=2026-10-20T14:24:51.571654Z op=append path="2yg5uow38.jpg/f4rx i3iipl66u7pmc1e.bin" bytes=30165 size=44002 content=random post=f:44002:664:1792506291571000000 dur_us=1208 gen_us=12
 ...
 # end steps_done=1000 outcome=ok elapsed_ms=7638
@@ -223,8 +239,11 @@ A YAML document, written to a temporary file and renamed into place:
   escaped relative path of the directory it touched; `''` is the root)
 - `dry_run`: whether a dry run wrote it
 - `platform` and `caps`: the system the history started on, `unix` or
-  `windows`, and the capabilities found there (`symlinks` and `sparse`, each
-  true or false). A resume must find the same.
+  `windows`, and the capabilities found there (`symlinks`, `hardlinks` and
+  `sparse`, each true or false). A resume must find the same. A state
+  without `hardlinks`, written before it was a capability, has them.
+- `fs`: on Windows, the tree's file system. A resume must be on the same
+  one. Missing on Unix and in older states, and then not checked.
 - `config`: the effective configuration, fully expanded, with `out_dir` the
   absolute output directory used; usable as `--config`
 - `tree`: `entries` and `total_bytes` as filegen last knew them (advisory)
@@ -293,7 +312,7 @@ link.
 ### On Windows
 
 `filegen` builds and runs on Windows, on x86_64 and ARM64, with the tree on
-NTFS. `cargo build -p filegen` makes `target\debug\filegen.exe`. `irsync` does
+a local NTFS, ReFS, FAT32 or exFAT volume. `cargo build -p filegen` makes `target\debug\filegen.exe`. `irsync` does
 not run on Windows yet, so neither `irsync-stress` nor `irsync-netstress` does.
 
 The default output directory is `/tmp` on every system, which on Windows is
@@ -307,20 +326,21 @@ The default output directory is `/tmp` on every system, which on Windows is
 | Sparse | `punch_hole` | yes, if the volume takes sparse files |
 | Tree | `mkdir`, `rmdir`, `remove_tree`, `delete_file`, `rename` | yes |
 | Replace | `rename_over` | regular files only |
-| Links | `hardlink` | yes, up to 1023 links to a file |
+| Links | `hardlink` | if the volume takes hard links, up to 1023 links to a file |
 | Symlinks | `symlink`, `repoint_symlink`, `delete_symlink` | if this user may create symlinks |
-| Time | `set_mtime` | yes, in steps of 100 ns |
+| Time | `set_mtime` | yes, in the volume's steps (see "File systems") |
 | POSIX only | `mkfifo`, `chmod`, `set_xattr`, `chown`, `mknod` | never |
 
 `rename_over` takes regular files only, on every system. On Windows a rename
 cannot replace a directory, and `filegen` never asks it to.
 
-**Capabilities.** Two things depend on the machine and the volume, not only on
+**Capabilities.** Three things depend on the machine and the volume, not only on
 the system. At the start of a run `filegen` finds them by trying, with a
 file named `.filegen-probe-<pid>` that it removes again:
 
 - `symlinks`: this user may create a symlink. That needs Developer Mode, an
   elevated process or the symlink privilege.
+- `hardlinks`: the volume takes hard links. FAT32 and exFAT do not.
 - `sparse`: the volume takes sparse files.
 
 If the probe file is there already, left by a run that was killed, the run
@@ -340,17 +360,38 @@ filegen: not available here, weight set to 0: mkfifo, chmod, set_xattr, chown, m
 
 The always-disabled kinds on Windows are `mkfifo`, `chmod`, `set_xattr`,
 `chown` and `mknod`. Without the symlink capability `symlink`,
-`repoint_symlink` and `delete_symlink` join them, and without sparse support
-`punch_hole`. So one YAML config runs on both systems. If zeroing these kinds
+`repoint_symlink` and `delete_symlink` join them, without hard links
+`hardlink`, and without sparse support `punch_hole`. So one YAML config runs on both systems. If zeroing these kinds
 leaves a row of the weight table with nothing to draw, the configuration is
 refused and the message says so.
 
-**Reproducibility** holds per platform family and capability set. The same
-seed gives the same run on any Windows machine that has the same
-capabilities, and a different run from Unix. The log's `# run` line and the
-state file record both, and a `--resume` refuses a state written on the other
-family or with other capabilities, because the run would no longer be the one
-the seed gave. A state file of version 3 is read as a Unix state with every
+**File systems.** At the start of a run `filegen` reads the tree's file
+system and keeps to what it can store:
+
+| File system | Symlinks | Hard links | Sparse files | Times | Largest file |
+| --- | --- | --- | --- | --- | --- |
+| NTFS | yes | yes | yes | 100 ns steps, from 1601 | no limit filegen reaches |
+| ReFS | yes | yes | yes | 100 ns steps, from 1601 | no limit filegen reaches |
+| FAT32 | no | no | no | 2 s steps, 1980 to 2107 | 4 GiB - 1 |
+| exFAT | no | no | no | 2 s steps, 1980 to 2107 | no limit filegen reaches |
+
+The table is what Windows 11 did on real volumes. The ReFS row is a
+current ReFS; older versions lacked hard links, and the probe finds that.
+exFAT has a field for 10 ms steps, but Windows rounds a write time up to the
+next even second, as on FAT32. `set_mtime` draws its time as everywhere,
+moves it into the volume's years and rounds it down to the volume's step,
+so the `mtime=` it logs is the time on disk. A tree on any other file
+system, or on a network share, is refused with a message that says so.
+
+USB sticks and SD cards are often smaller than `max_total_size`; the run
+then stops before it starts, as described under "Command".
+
+**Reproducibility** holds per platform family, capability set and file
+system. The same seed gives the same run on any Windows machine that has the
+same capabilities and file system, and a different run from Unix. The log's
+`# run` line and the state file record all three, and a `--resume` refuses a
+state written on the other family, with other capabilities or on another
+file system, because the run would no longer be the one the seed gave. A state file of version 3 is read as a Unix state with every
 capability, so a run in progress resumes as before.
 
 **Names.** `filegen` never makes a name NTFS forbids (`<`, `>`, `:`, `"`, `|`,
@@ -402,11 +443,24 @@ Windows treats the events differently once the handler returns:
 There is no polite stop from another process yet: nothing like SIGTERM asks a
 `filegen` in the background to finish its step and save.
 
-**`unsafe`.** The Windows code has two `unsafe` blocks, each with its
+**`unsafe`.** The Windows code has six `unsafe` blocks, each with its
 `// SAFETY:` comment: `GetFileInformationByHandleEx` reads a reparse point's
-tag, and `DeviceIoControl` marks a file sparse and zeroes a range. `punch_hole`
+tag, `DeviceIoControl` marks a file sparse and zeroes a range, and four calls
+read the tree's volume (`GetVolumePathNameW`, `GetDriveTypeW`,
+`GetVolumeInformationByHandleW` and `GetDiskFreeSpaceExW`). `punch_hole`
 is crate-private, because the second block is sound only for the files the crate
 opens itself.
+
+**Testing on other file systems.** `cargo test -p filegen` runs filegen on
+ReFS, FAT32 and exFAT when `FILEGEN_TEST_REFS`, `FILEGEN_TEST_FAT32` and
+`FILEGEN_TEST_EXFAT` each name a directory on such a volume, for example
+`R:\`. It checks the `# run` line's capabilities and file system, and that
+every `mtime=` logged is the time on disk. A test whose variable is not set
+prints a `skipping:` line and passes; CI has no such volumes. To make them,
+create a Dev Drive (Settings, System, Storage, Disks & volumes, which makes
+ReFS on a virtual disk), or virtual disks formatted FAT32 and exFAT with
+`diskpart` or `New-VHD` and `Format-Volume` (both need an administrator).
+Windows formats FAT32 only up to 32 GB.
 
 ### Configuration
 
@@ -421,7 +475,7 @@ used); it loads as `--config` and yields the default configuration:
 ```yaml
 out_dir: null
 prefix: null
-max_total_size: 25G
+max_total_size: 4G
 max_file_size: 256M
 max_depth: 32
 max_path_len: 900

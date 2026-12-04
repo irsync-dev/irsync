@@ -15,15 +15,19 @@ use nix::sys::stat::{utimensat, Mode, SFlag, UtimensatFlags};
 use nix::sys::time::TimeSpec;
 use nix::unistd::{fchownat, Gid, Uid};
 
-use super::{FileKind, Stat};
+use super::{FileKind, Limits, Stat, Volume};
 use crate::caps::Caps;
 
 /// The longest path the system takes, in bytes.
 pub const PATH_MAX: usize = libc::PATH_MAX as usize;
-/// mtimes are stored to the nanosecond.
-pub const MTIME_STEP_NS: u32 = 1;
-/// Any mtime in seconds is stored.
-pub const MIN_MTIME_SEC: i64 = i64::MIN;
+/// What every Unix file system filegen runs on stores: times to the
+/// nanosecond, of any second, and files of any size it reaches.
+pub const NATIVE_LIMITS: Limits = Limits {
+    mtime_step_ns: 1,
+    min_mtime_sec: i64::MIN,
+    max_mtime_sec: i64::MAX,
+    max_file_size: u64::MAX,
+};
 /// No limit on the names of one file that filegen could reach.
 pub const MAX_LINKS: u64 = u64::MAX;
 /// The separator of the components of a symlink target.
@@ -283,6 +287,21 @@ pub fn remove_xattr(path: &Path, name: &str) -> io::Result<()> {
 /// without touching anything.
 pub fn probe_caps(_dir: &Path) -> io::Result<Caps> {
     Ok(Caps::ALL)
+}
+
+/// The volume `dir` is on. filegen does not name Unix file systems; the
+/// limits are [`NATIVE_LIMITS`] and the room is what `statvfs` gives this
+/// user.
+pub fn volume(dir: &Path) -> io::Result<Volume> {
+    let st = nix::sys::statvfs::statvfs(dir)?;
+    // The widths of these fields differ between systems.
+    #[allow(clippy::useless_conversion)]
+    let free = u64::from(st.blocks_available()).saturating_mul(u64::from(st.fragment_size()));
+    Ok(Volume {
+        fs: None,
+        limits: NATIVE_LIMITS,
+        free,
+    })
 }
 
 /// The effective user id.

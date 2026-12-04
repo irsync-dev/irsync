@@ -55,6 +55,9 @@ pub struct RunArgs {
     /// With --seed, truncate an existing log and state file for this prefix instead of refusing
     #[arg(long)]
     pub force: bool,
+    /// Warn instead of refusing when the tree's volume has less free space than max_total_size still allows
+    #[arg(long)]
+    pub no_space_check: bool,
     /// Suppress progress output
     #[arg(short = 'q', long)]
     pub quiet: bool,

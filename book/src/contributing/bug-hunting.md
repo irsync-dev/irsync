@@ -276,8 +276,10 @@ the cap with deletions boosted. Choose the cap for the regime you want:
   seeds per hour.
 - **Large cap, few files** (`--max-total-size 50G --max-file-size 8G`):
   chunking, resume, sparse handling, hashing time, watchdogs.
-- **Default** (25G and 256M): the steady state of the acceptance run, about
-  3 s per sync and 30 minutes for 300 iterations on a disk-backed root.
+- **Acceptance** (`--max-total-size 25G`, files up to filegen's default
+  256M): the steady state of the acceptance run, about 3 s per sync and 30
+  minutes for 300 iterations on a disk-backed root. filegen's own default
+  is 4G.
 
 A root on tmpfs is fast but competes with RAM; cap each concurrent run at a
 quarter of the free tmpfs space.

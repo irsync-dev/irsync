@@ -29,6 +29,11 @@ pub struct State {
     pub platform: Platform,
     /// The capabilities the run found; a resume must find the same ones.
     pub caps: Caps,
+    /// The tree's file system, on Windows; a resume must be on the same
+    /// one. Missing on Unix and in a state written before the key existed,
+    /// and then not checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fs: Option<String>,
     pub config: Config,
     pub tree: TreeInfo,
     pub last_run: LastRun,
@@ -59,6 +64,7 @@ impl StateV3 {
             dry_run: self.dry_run,
             platform: Platform::Unix,
             caps: Caps::ALL,
+            fs: None,
             config: self.config,
             tree: self.tree,
             last_run: self.last_run,
@@ -163,6 +169,7 @@ mod tests {
             dry_run: false,
             platform: Platform::CURRENT,
             caps: Caps::ALL,
+            fs: None,
             config: Config::default(),
             tree: TreeInfo {
                 entries: 1,
@@ -215,7 +222,7 @@ mod tests {
         for want in [
             "seed: 42",
             "steps_done:",
-            "max_total_size: 25G",
+            "max_total_size: 4G",
             "last_kind: mkdir",
         ] {
             assert!(y.contains(want), "missing {want} in:\n{y}");

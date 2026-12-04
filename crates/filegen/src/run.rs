@@ -22,7 +22,7 @@ use crate::ops::file::create_file;
 use crate::ops::{dispatch, Applied, OpCtx, OpError, OpOutcome};
 use crate::pace::Pace;
 use crate::pick::anchor_of;
-use crate::platform::{self, Platform};
+use crate::platform::{self, Limits, Platform};
 use crate::state::{self, ChainState, LastRun, State, StateError, TreeInfo, FORMAT_VERSION};
 use crate::walk;
 
@@ -135,6 +135,10 @@ pub struct Runner {
     dry: bool,
     platform: Platform,
     caps: Caps,
+    /// The tree's file system, as the state records it.
+    fs: Option<String>,
+    /// What the tree's volume can store.
+    limits: Limits,
     log: LogWriter,
     log_path: PathBuf,
     state_path: PathBuf,
@@ -282,7 +286,32 @@ impl Runner {
                 ),
             ))
         })?;
+        let volume = platform::volume(probe_dir).map_err(|e| match e.kind() {
+            io::ErrorKind::Unsupported => RunError::Usage(e.to_string()),
+            _ => RunError::Io(io::Error::new(
+                e.kind(),
+                format!("reading the volume of {}: {e}", probe_dir.display()),
+            )),
+        })?;
+        let fs_name = volume.fs.as_deref().unwrap_or("this file system");
+        if cfg.max_file_size.0 > volume.limits.max_file_size {
+            return Err(RunError::Usage(format!(
+                "max_file_size {} is more than {fs_name} stores in one file ({} bytes); \
+                 lower max_file_size",
+                cfg.max_file_size, volume.limits.max_file_size
+            )));
+        }
         if let (Some(s), Start::Resume(path)) = (&resumed, &opts.start) {
+            if let (Some(was), Some(now)) = (&s.fs, &volume.fs) {
+                if was != now {
+                    return Err(RunError::Usage(format!(
+                        "{} was written on a {was} volume, but {} is on {now}: \
+                         the run would no longer be the one the seed gave",
+                        path.display(),
+                        probe_dir.display()
+                    )));
+                }
+            }
             if s.platform != platform {
                 return Err(RunError::Usage(format!(
                     "{} was written on {}, but this machine is {}: \
@@ -307,6 +336,15 @@ impl Runner {
             .map_err(|e| RunError::Config(name_disabled(e, &disabled)))?;
 
         let model = walk::from_disk(&root).map_err(RunError::Io)?;
+        if !opts.dry_run {
+            space_check(
+                &root,
+                &cfg,
+                model.total_bytes(),
+                volume.free,
+                opts.flags.no_space_check,
+            )?;
+        }
         // Only now that the walk succeeded: a failed start must not
         // destroy the previous history.
         if truncate {
@@ -337,6 +375,7 @@ impl Runner {
             started,
             platform,
             caps,
+            fs: volume.fs.clone(),
         })
         .map_err(RunError::Io)?;
         if !opts.quiet {
@@ -360,6 +399,8 @@ impl Runner {
             dry: opts.dry_run,
             platform,
             caps,
+            fs: volume.fs,
+            limits: volume.limits,
             log,
             log_path,
             state_path,
@@ -415,6 +456,7 @@ impl Runner {
             anchor: self.anchor,
             dry: self.dry,
             fsync: self.cfg.fsync,
+            limits: self.limits,
         };
         for _ in 0..REDRAWS {
             let kind = self.chain.next(ctx.rng, self.last_kind, pressure);
@@ -542,6 +584,7 @@ impl Runner {
             dry_run: self.dry,
             platform: self.platform,
             caps: self.caps,
+            fs: self.fs.clone(),
             config: self.cfg.clone(),
             tree: TreeInfo {
                 entries: self.model.entries() as u64,
@@ -566,6 +609,37 @@ fn kind_names(disabled: &[OpKind]) -> String {
 
 /// The startup notice naming the kinds that cannot run here; `None` when
 /// every kind can (always on Unix).
+/// Refuses a run whose tree may grow by more than its volume has free:
+/// `max_total_size` less what the tree holds now. With `warn_only`
+/// (`--no-space-check`) it warns on stderr instead. The check counts file
+/// bytes, not the room the file system takes to store them.
+fn space_check(
+    root: &Path,
+    cfg: &Config,
+    total_bytes: u64,
+    free: u64,
+    warn_only: bool,
+) -> Result<(), RunError> {
+    let room = cfg.max_total_size.0.saturating_sub(total_bytes);
+    if room <= free {
+        return Ok(());
+    }
+    let msg = format!(
+        "the tree at {} may grow by {room} bytes (max_total_size {} less the \
+         {total_bytes} it holds), but its volume has {free} bytes free",
+        root.display(),
+        cfg.max_total_size
+    );
+    if warn_only {
+        eprintln!("filegen: warning: {msg}; the run stops when the volume is full");
+        Ok(())
+    } else {
+        Err(RunError::Usage(format!(
+            "{msg}; lower max_total_size, or pass --no-space-check to run anyway"
+        )))
+    }
+}
+
 fn disabled_notice(disabled: &[OpKind]) -> Option<String> {
     (!disabled.is_empty()).then(|| {
         format!(
@@ -733,6 +807,7 @@ mod tests {
             set: Vec::new(),
             dry_run: false,
             force: false,
+            no_space_check: false,
             quiet: true,
             verbose: false,
             max_total_size: None,
@@ -1111,15 +1186,81 @@ mod tests {
             .to_string();
         assert!(
             header.ends_with(&format!(
-                " platform={} caps={}",
+                " platform={} caps={} fs={}",
                 s.platform.as_str(),
-                s.caps.log_value()
+                s.caps.log_value(),
+                s.fs.as_deref().unwrap_or("-")
             )),
             "{header}"
         );
         // The state keeps the config as the user gave it, whatever the
         // chain was built from.
         assert_eq!(s.config.weights, config::default_weights());
+    }
+
+    #[test]
+    fn the_volume_of_a_temp_dir_has_room_and_this_platforms_limits() {
+        let t = tempdir();
+        let v = platform::volume(t.path()).unwrap();
+        assert_eq!(v.limits, platform::NATIVE_LIMITS);
+        assert!(v.free > 0);
+        // Windows names it (NTFS, or ReFS on a Dev Drive); Unix does not.
+        assert_eq!(
+            v.fs.is_some(),
+            Platform::CURRENT == Platform::Windows,
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn space_check_refuses_warns_or_passes() {
+        let cfg = config::load(
+            None,
+            None,
+            &[
+                ("max_total_size".into(), "10K".into()),
+                ("max_file_size".into(), "1K".into()),
+            ],
+        )
+        .unwrap();
+        let root = Path::new("root");
+        let refused = |r: Result<(), RunError>| match r {
+            Err(RunError::Usage(msg)) => msg,
+            other => panic!("{other:?}"),
+        };
+        assert!(space_check(root, &cfg, 0, 10 << 10, false).is_ok());
+        // What the tree holds already needs no room.
+        assert!(space_check(root, &cfg, 4 << 10, 6 << 10, false).is_ok());
+        // A tree above the cap may not grow at all.
+        assert!(space_check(root, &cfg, 20 << 10, 0, false).is_ok());
+        let msg = refused(space_check(root, &cfg, 4 << 10, (6 << 10) - 1, false));
+        assert!(msg.contains("may grow by 6144 bytes"), "{msg}");
+        assert!(msg.contains("6143 bytes free"), "{msg}");
+        assert!(msg.contains("--no-space-check"), "{msg}");
+        assert!(space_check(root, &cfg, 4 << 10, (6 << 10) - 1, true).is_ok());
+    }
+
+    #[test]
+    fn resume_refuses_a_state_from_another_file_system() {
+        let (t, root) = base();
+        let out = t.path().join("out");
+        run_ok(opts(&root, &out, 5, Start::Seed(34)));
+        let state_path = out.join("filegen-34.state.yaml");
+        let Some(here) = state::read(&state_path).unwrap().fs else {
+            // Unix records no file system, so there is nothing to compare.
+            return;
+        };
+        edit_state(&state_path, |l| {
+            if l == format!("fs: {here}") {
+                "fs: UDF".to_string()
+            } else {
+                l.to_string()
+            }
+        });
+        assert_eq!(state::read(&state_path).unwrap().fs.as_deref(), Some("UDF"));
+        let msg = usage(run(opts(&root, &out, 5, Start::Resume(state_path))));
+        assert!(msg.contains("was written on a UDF volume"), "{msg}");
+        assert!(msg.contains(&format!("is on {here}")), "{msg}");
     }
 
     #[test]

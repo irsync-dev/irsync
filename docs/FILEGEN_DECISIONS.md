@@ -525,6 +525,49 @@ What the book says is in `book/src/contributing/filegen.md` ("On Windows") and
     use `/` on both platforms. Cost if wrong: none; a log reader sees one
     path form.
 
+60. **Hard links are a capability.** FAT32 and exFAT have none, and older
+    ReFS versions neither. `probe_caps` tries one, as it tries a sparse
+    file, and `hardlink` gets weight 0 without it. The symlink probe takes
+    "Incorrect function" (FAT's answer) as no symlinks, as it takes a
+    missing privilege. A state without the `hardlinks` key was written
+    when every run made hard links, so it reads as having them. Cost if
+    wrong: none; the key is new.
+
+61. **The file system is recorded, and each has its limits.** On Windows a
+    run reads the tree's file system, writes it as `fs=` in the `# run`
+    line and as `fs` in the state, and a resume on another one is refused.
+    NTFS, ReFS, FAT32 and exFAT are taken; anything else, and a network
+    share whatever it reports, is refused. Each brings its limits: the
+    step and years of an mtime (100 ns from 1601 on NTFS and ReFS; 2 s from
+    1980 to 2107 on FAT32 and exFAT, since Windows does not use exFAT's
+    10 ms field for write times) and the largest file (4 GiB - 1 on FAT32).
+    `set_mtime` rounds a drawn time down to the step and clamps it into
+    the years, so the logged time is the one on disk. The draws do not
+    change, so a seed on NTFS gives the run it gave before. Unix records no
+    file system: `fs` is left out of the state and `fs=-` logged.
+    Cost if wrong: a file system with other limits than its name suggests
+    logs times that differ from the disk; `runs_on_volume` in
+    `tests/windows.rs` checks that on real volumes.
+
+62. **Limits the volume cannot meet refuse the run.** A `max_file_size`
+    above what one file holds there is refused, always: such a file could
+    never be written. A `max_total_size` less what the tree holds that is
+    more than the volume has free is refused too, before the first step;
+    `--no-space-check` turns that into a warning, for a run meant to stop
+    at a full volume or one whose space is freed elsewhere. Lowering the
+    limit to fit instead was rejected: the same seed would give different
+    runs on different volumes. Cost if wrong: one more flag to pass.
+
+63. **The default `max_total_size` is 4G, not 25G.** With the space check,
+    25G refused every run with default settings on a disk with less free,
+    which is common on laptops and CI runners and is every USB stick. The
+    cap changes how the chain draws near it, so a default run of a seed
+    now makes a different tree than before; a state keeps its own config,
+    so a run in progress resumes as it was. The stress harness's acceptance
+    run was measured with the old default; repeating it needs
+    `--max-total-size 25G`, as `bug-hunting.md` now says. Cost if wrong: a
+    larger default is one config key away.
+
 ## Process notes
 
 - Every commit on the branch ends with the trailer

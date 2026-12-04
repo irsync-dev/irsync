@@ -69,7 +69,7 @@ impl Default for Config {
         Config {
             out_dir: None,
             prefix: None,
-            max_total_size: Size(25 << 30),
+            max_total_size: Size(4 << 30),
             max_file_size: Size(256 << 20),
             max_depth: 32,
             max_path_len: 900,
@@ -681,7 +681,7 @@ mod tests {
         let d = Config::default();
         let s = serde_saphyr::to_string(&d).unwrap();
         assert_eq!(serde_saphyr::from_str::<Config>(&s).unwrap(), d);
-        assert!(s.contains("max_total_size: 25G"));
+        assert!(s.contains("max_total_size: 4G"));
         // A mode is written quoted, so it reads back as a string and not
         // as a number.
         assert!(s.contains("- \"0644\""), "{s}");
@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(c.max_file_size.0, 1 << 20);
         assert_eq!(c.names.classes.unicode, 0.0);
         assert_eq!(c.names.classes.plain, 70.0);
-        assert_eq!(c.max_total_size.0, 25 << 30);
+        assert_eq!(c.max_total_size.0, 4 << 30);
     }
 
     #[test]
