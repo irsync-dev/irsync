@@ -592,11 +592,13 @@ fn ignores_case_agrees_with_a_lookup_in_another_case() {
 
 // ---------------------------------------------------------------------------
 // The process's timers. Not a `Dir` operation, but the platform crate's one
-// test file that runs everywhere.
+// test file for its own calls. Windows only: on Unix the raise does nothing,
+// and a busy macOS CI runner stretches a 2 ms sleep past 15 ms on its own.
 
 /// After [`raise_timer_resolution`], a short tokio sleep is about as short
 /// as asked. On Windows it otherwise lasts a whole ~15.6 ms system tick,
 /// which starves the QUIC pacer (see the function's doc).
+#[cfg(windows)]
 #[test]
 fn a_short_sleep_is_short_after_raise_timer_resolution() {
     raise_timer_resolution();
