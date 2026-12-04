@@ -118,16 +118,18 @@ pub fn is_datagram_too_large(_e: &io::Error) -> bool {
     false
 }
 
-/// Whether a tree may lie at `root`: on Unix always, with no call made.
-/// See the Windows version, which refuses a volume that is not local NTFS.
-pub fn check_root(_root: &Path) -> io::Result<()> {
-    Ok(())
+/// Whether a tree may lie at `root`, and on what kind of volume: on Unix
+/// always, with no call made, and nothing to note. See the Windows
+/// version, which refuses a network share and a file system it does not
+/// know.
+pub fn check_root(_root: &Path) -> io::Result<crate::Volume> {
+    Ok(crate::Volume::default())
 }
 
 /// [`check_root`] for a root already open as `_dir`: on Unix always Ok,
 /// with no call made.
-pub fn check_root_dir(_dir: &Dir, _shown: &Path) -> io::Result<()> {
-    Ok(())
+pub fn check_root_dir(_dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
+    Ok(crate::Volume::default())
 }
 
 /// Whether `name` at the top of a volume is one the system keeps there for

@@ -66,13 +66,25 @@ macOS in both directions. What is different there:
   tools and a Windows SDK). "Windows" in [Set up a development
   checkout](../contributing/setup.md#windows) says how, and warns about paths over 260
   characters.
-- **Local NTFS only.** Each root, the source, the destination or an export,
-  must be on an NTFS volume of this machine: a fixed or removable disk, or a
-  RAM disk. Any other root is refused at the start with `ROOT is not on a
-  local NTFS volume`. That leaves out network shares, mapped network
-  drives, ReFS, FAT and exFAT. At the top of a volume, `System Volume
-  Information` and `$RECYCLE.BIN` are left out: never synced, never
-  deleted.
+- **Local NTFS, ReFS, exFAT and FAT32 only.** Each root, the source, the
+  destination or an export, must be on a volume of this machine (a fixed
+  or removable disk, or a RAM disk) formatted NTFS, ReFS (a Dev Drive),
+  exFAT or FAT32 (most USB sticks and SD cards). Any other root is refused
+  at the start with `ROOT is not on a local NTFS, ReFS, exFAT or FAT32
+  volume`. That leaves out network shares, mapped network drives, and
+  older or rarer file systems such as FAT16 and UDF. At the top of a
+  volume, `System Volume Information` and `$RECYCLE.BIN` are left out:
+  never synced, never deleted.
+- **exFAT and FAT32 keep less than NTFS.** They keep a file's time in
+  steps of 2 seconds, and only from 1980 to 2107. irsync writes a time
+  there rounded up to the next even second, and a time outside those
+  years as the nearest one inside, and compares with that, so the next
+  run sends nothing again. They hold no links: each symlink fails by
+  itself with `this volume cannot hold symlinks (exFAT and FAT32 have
+  none)`, and with `-H` each name of a hard-linked file arrives as a
+  copy of its own. A file there that another program has open is not
+  replaced, even if that program lets others delete it; it fails by
+  itself. FAT32 cannot hold a file of 4 GiB or more.
 - **No ssh onboarding.** `irsync pair` stops at once with exit code 2 and
   `irsync: ssh onboarding is not available on Windows yet`. So `pair` cannot
   set up a Windows server either. Install irsync on both machines and set the server up by hand.

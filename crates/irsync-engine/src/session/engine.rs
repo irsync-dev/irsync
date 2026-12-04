@@ -782,9 +782,10 @@ pub(super) async fn run_client_inner(
             .await
             .with_context(|| format!("creating {}", local.root.display()))?;
     }
-    // On Windows only a local NTFS volume takes a tree (a root still to be
-    // made, on a dry run, is judged where it would be); Unix checks nothing.
-    crate::platform::check_root(&local.root)?;
+    // On Windows only a local NTFS, ReFS, exFAT or FAT32 volume takes a
+    // tree (a root still to be made, on a dry run, is judged where it would
+    // be), and what it keeps is noted; Unix checks nothing.
+    let families = families.on(crate::platform::check_root(&local.root)?);
     // Local work (hashing, writing, finalizing) bumps the same marker the
     // inactivity watchdog reads, as received and sent traffic does.
     let activity = local.hasher.activity().clone();
@@ -907,11 +908,14 @@ pub(crate) enum Missing {
 /// symlink, and a missing one is made in that open directory. So a
 /// directory swapped for a symlink while this runs is refused, and nothing
 /// is made behind it.
+///
+/// Returns the session root and what the export root's volume keeps
+/// ([`crate::platform::check_root_dir`]).
 pub(crate) fn prepare_root(
     export_root: &Path,
     rel: &RelPath,
     missing: Missing,
-) -> io::Result<PathBuf> {
+) -> io::Result<(PathBuf, crate::platform::Volume)> {
     use crate::platform::{cause, Cause, Dir};
     let refused = |e: io::Error, p: &Path| -> io::Error {
         if matches!(cause(&e), Cause::LinkRefused | Cause::NotADirectory) {
@@ -934,9 +938,9 @@ pub(crate) fn prepare_root(
         }
         Err(e) => return Err(refused(e, &p)),
     };
-    // On Windows only a local NTFS volume takes a tree, judged on the root
-    // just opened; Unix checks nothing.
-    crate::platform::check_root_dir(&dir, export_root)?;
+    // On Windows only a local NTFS, ReFS, exFAT or FAT32 volume takes a
+    // tree, judged on the root just opened; Unix checks nothing.
+    let volume = crate::platform::check_root_dir(&dir, export_root)?;
     for c in rel.components() {
         p.push(crate::platform::bytes_to_os(c)?);
         let next = match dir.open_dir(c) {
@@ -971,14 +975,14 @@ pub(crate) fn prepare_root(
                         }
                         p.push(crate::platform::bytes_to_os(c)?);
                     }
-                    return Ok(p);
+                    return Ok((p, volume));
                 }
             },
             r => r,
         };
         dir = next.map_err(|e| refused(e, &p))?;
     }
-    Ok(p)
+    Ok((p, volume))
 }
 
 /// Serves one session on the daemon after `Hello` was validated: replies
@@ -1311,8 +1315,8 @@ async fn accept_session(
         let (m, r) = (export_root.clone(), rel.clone());
         blocking(move || prepare_root(&m, &r, missing)).await
     };
-    let root = match prepared {
-        Ok(r) => r,
+    let (root, families) = match prepared {
+        Ok((r, volume)) => (r, families.on(volume)),
         Err(e) => {
             let msg = format!("bad session path: {e}");
             return refuse(conn, send, tap, Code::BadPath, msg).await;
@@ -2034,10 +2038,7 @@ pub(super) async fn test_ctx() -> TestCtx {
         cold: Arc::default(),
         filters: Arc::new(FilterSet::new(vec![])),
         single: None,
-        families: Families {
-            local: Platform::CURRENT,
-            peer: Platform::CURRENT,
-        },
+        families: Families::both(Platform::CURRENT),
         opts: RoleOpts {
             preserve: Preserve::default(),
             checksum: false,
@@ -2104,14 +2105,16 @@ mod tests {
         assert!(!outside.path().join("sub").exists());
         // Missing components are created only when receiving, and not on a dry run.
         assert!(prepare_root(m.path(), &rel(b"new/dir"), Missing::Refuse).is_err());
-        let p = prepare_root(m.path(), &rel(b"new/dir"), Missing::Allow).unwrap();
+        let (p, _) = prepare_root(m.path(), &rel(b"new/dir"), Missing::Allow).unwrap();
         assert_eq!(p, m.path().join("new/dir"));
         assert!(!m.path().join("new").exists());
-        let p = prepare_root(m.path(), &rel(b"new/dir"), Missing::Create).unwrap();
+        let (p, _) = prepare_root(m.path(), &rel(b"new/dir"), Missing::Create).unwrap();
         assert_eq!(p, m.path().join("new/dir"));
         assert!(p.is_dir());
         assert_eq!(
-            prepare_root(m.path(), &RelPath::root(), Missing::Refuse).unwrap(),
+            prepare_root(m.path(), &RelPath::root(), Missing::Refuse)
+                .unwrap()
+                .0,
             m.path()
         );
         // A file where a directory should be, and an export root that is

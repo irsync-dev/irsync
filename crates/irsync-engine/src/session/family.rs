@@ -8,7 +8,7 @@
 use irsync_proto::v1::{file_entry::Kind, FileEntry, PlatformFamily, SourceStat};
 
 use crate::options::Preserve;
-use crate::platform::Platform;
+use crate::platform::{Platform, Volume};
 
 /// A peer that did not say what it runs on, or said something this build
 /// does not know.
@@ -33,6 +33,24 @@ pub fn clamp_to_ntfs(mtime: (i64, u32)) -> (i64, u32) {
     cut.clamp(NTFS_MIN, NTFS_MAX)
 }
 
+/// The earliest time FAT32 and exFAT take in every time zone, as
+/// `(sec, nsec)` since the Unix epoch: 1980-01-02. Windows refuses a
+/// time before 1980-01-01 in local time.
+pub const FAT_MIN: (i64, u32) = (315_619_200, 0);
+
+/// The latest time FAT32 and exFAT take in every time zone: 2107-12-30.
+/// Windows refuses a time after 2107-12-31 in local time.
+pub const FAT_MAX: (i64, u32) = (4_354_646_400, 0);
+
+/// `mtime` as FAT32 and exFAT on Windows keep it: moved into the range
+/// they take, then rounded up to a whole even second, as Windows does
+/// when it stores a time there.
+pub fn fat_time(mtime: (i64, u32)) -> (i64, u32) {
+    let (sec, nsec) = mtime.clamp(FAT_MIN, FAT_MAX);
+    let sec = sec + i64::from(nsec > 0);
+    (sec + sec.rem_euclid(2), 0)
+}
+
 /// The two sides of a session. Decisions about which metadata a session
 /// applies or sends read `local` from here, not from `Platform::CURRENT`,
 /// so a test can pretend to be the other platform.
@@ -40,6 +58,9 @@ pub fn clamp_to_ntfs(mtime: (i64, u32)) -> (i64, u32) {
 pub struct Families {
     pub local: Platform,
     pub peer: Platform,
+    /// What the root check found about this side's volume. Only the
+    /// receiver sets it ([`Families::on`]): it is where times are kept.
+    pub volume: Volume,
 }
 
 impl Families {
@@ -48,12 +69,25 @@ impl Families {
     /// always say.
     pub fn from_wire(local: Platform, peer: PlatformFamily) -> Result<Families, UnknownFamily> {
         let peer = platform_of(peer).ok_or(UnknownFamily)?;
-        Ok(Families { local, peer })
+        Ok(Families {
+            local,
+            peer,
+            volume: Volume::default(),
+        })
     }
 
     /// Both sides of kind `p`.
     pub fn both(p: Platform) -> Families {
-        Families { local: p, peer: p }
+        Families {
+            local: p,
+            peer: p,
+            volume: Volume::default(),
+        }
+    }
+
+    /// These families, with this side's tree on `volume`.
+    pub fn on(self, volume: Volume) -> Families {
+        Families { volume, ..self }
     }
 
     /// Whether the two sides run on different kinds of system.
@@ -120,9 +154,12 @@ impl Families {
     }
 
     /// A peer's mtime as this side keeps it: on Windows, as NTFS can hold
-    /// it ([`clamp_to_ntfs`]); elsewhere as it came.
+    /// it ([`clamp_to_ntfs`]), or as FAT32 and exFAT do ([`fat_time`]) on
+    /// such a volume; elsewhere as it came. So a time just set compares
+    /// equal to the peer's on the next run.
     pub fn mtime_in(self, mtime: (i64, u32)) -> (i64, u32) {
         match self.local {
+            Platform::Windows if self.volume.fat_times => fat_time(clamp_to_ntfs(mtime)),
             Platform::Windows => clamp_to_ntfs(mtime),
             Platform::Unix => mtime,
         }
@@ -278,7 +315,13 @@ mod tests {
     const W: Platform = Platform::Windows;
 
     fn of(local: Platform, peer: Platform) -> Families {
-        Families { local, peer }
+        Families::both(local).with_peer(peer)
+    }
+
+    impl Families {
+        fn with_peer(self, peer: Platform) -> Families {
+            Families { peer, ..self }
+        }
     }
 
     #[test]
@@ -335,6 +378,36 @@ mod tests {
             of(U, W).mtime_in((-20_000_000_000, 7)),
             (-20_000_000_000, 7)
         );
+    }
+
+    /// FAT32 and exFAT keep a time rounded up to an even second, from 1980
+    /// to 2107: a receiver on such a volume takes in times so, and only a
+    /// Windows one.
+    #[test]
+    fn fat_times() {
+        assert_eq!(fat_time((1_500_000_000, 0)), (1_500_000_000, 0));
+        assert_eq!(fat_time((1_500_000_000, 1)), (1_500_000_002, 0));
+        assert_eq!(fat_time((1_500_000_001, 0)), (1_500_000_002, 0));
+        assert_eq!(fat_time((1_500_000_001, 999_999_999)), (1_500_000_002, 0));
+        assert_eq!(fat_time((0, 0)), FAT_MIN);
+        assert_eq!(fat_time((-20_000_000_000, 0)), FAT_MIN);
+        assert_eq!(fat_time((i64::MAX, 0)), FAT_MAX);
+        let fat = Volume {
+            fat_times: true,
+            no_links: true,
+        };
+        assert_eq!(of(W, U).on(fat).mtime_in((1, 5)), FAT_MIN);
+        // 100 ns steps first, as NTFS: 50 ns past a second is that second.
+        assert_eq!(
+            of(W, W).on(fat).mtime_in((1_500_000_000, 50)),
+            (1_500_000_000, 0)
+        );
+        assert_eq!(
+            of(W, U).on(fat).mtime_in((1_500_000_000, 150)),
+            (1_500_000_002, 0)
+        );
+        assert_eq!(of(W, U).mtime_in((1, 5)), (1, 0));
+        assert_eq!(of(U, W).on(fat).mtime_in((1, 5)), (1, 5));
     }
 
     #[test]

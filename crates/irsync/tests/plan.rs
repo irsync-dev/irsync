@@ -315,7 +315,11 @@ fn with_a_windows_side_a_difference_below_100_ns_is_none() {
         (Platform::Windows, Platform::Windows),
     ] {
         let o = PlanOpts {
-            families: irsync_engine::session::family::Families { local, peer },
+            families: irsync_engine::session::family::Families {
+                local,
+                peer,
+                volume: Default::default(),
+            },
             ..opts()
         };
         assert_eq!(

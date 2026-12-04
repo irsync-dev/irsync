@@ -344,7 +344,8 @@ pub(crate) fn parse_remote_target(
     if !on_a_local_drive(&path, platform) {
         return Err(ManageError::BadValue(REMOTE_NOT_LOCAL.to_string()));
     }
-    // On Windows only a local NTFS volume takes a tree; Unix checks nothing.
+    // On Windows only a local NTFS, ReFS, exFAT or FAT32 volume takes a
+    // tree; Unix checks nothing.
     irsync_engine::platform::check_root(&path).map_err(|e| ManageError::BadValue(e.to_string()))?;
     let rest = home
         .filter(|_| tilde)

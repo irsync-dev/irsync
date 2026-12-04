@@ -338,6 +338,18 @@ pub struct Usage {
     pub minor_faults: u64,
 }
 
+/// What a session needs to know about the volume its tree lies on, as
+/// [`check_root`] finds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Volume {
+    /// The volume keeps modification times in steps of 2 seconds, rounding
+    /// up, and only from 1980 to 2107 (FAT32 and exFAT on Windows).
+    pub fat_times: bool,
+    /// The volume holds no links of any kind, hard or symbolic (FAT32 and
+    /// exFAT on Windows).
+    pub no_links: bool,
+}
+
 /// What [`Dir::stat`] and [`fstat`] say about a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stat {

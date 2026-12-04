@@ -502,23 +502,38 @@ fn device_names_and_long_paths_are_ordinary_paths() {
     assert_eq!(lstat(&long.join("f")).unwrap().mtime, (1_600_000_000, 0));
 }
 
-/// Only NTFS on a drive of this machine takes a tree; the decision, on
-/// volume information given as data.
+/// NTFS, ReFS, exFAT and FAT32 on a drive of this machine take a tree,
+/// the last two with coarse times; the decision, on volume information
+/// given as data.
 #[test]
-fn a_root_that_is_not_ntfs_is_refused() {
-    use super::{local_ntfs, DriveKind::*};
+fn which_volumes_take_a_tree() {
+    use super::{local_volume, DriveKind::*};
+    let fine = Some(Volume::default());
+    let fat = Some(Volume {
+        fat_times: true,
+        no_links: true,
+    });
     for drive in [Fixed, Removable, RamDisk] {
-        assert!(local_ntfs("NTFS", drive), "{drive:?}");
-        assert!(local_ntfs("ntfs", drive), "{drive:?}");
+        for (fs, v) in [
+            ("NTFS", fine),
+            ("ntfs", fine),
+            ("ReFS", fine),
+            ("exFAT", fat),
+            ("FAT32", fat),
+        ] {
+            assert_eq!(local_volume(fs, drive), v, "{fs} on {drive:?}");
+        }
     }
     // A share is refused whatever it says it runs (a mapped drive
     // resolves to one too); so is a drive the system cannot name.
     for drive in [Remote, CdRom, Unknown] {
-        assert!(!local_ntfs("NTFS", drive), "{drive:?}");
+        for fs in ["NTFS", "ReFS", "exFAT", "FAT32"] {
+            assert_eq!(local_volume(fs, drive), None, "{fs} on {drive:?}");
+        }
     }
-    for fs in ["ReFS", "FAT", "FAT32", "exFAT", "UDF", "CDFS", ""] {
+    for fs in ["FAT", "UDF", "CDFS", ""] {
         for drive in [Fixed, Removable, Remote] {
-            assert!(!local_ntfs(fs, drive), "{fs} on {drive:?}");
+            assert_eq!(local_volume(fs, drive), None, "{fs} on {drive:?}");
         }
     }
 }

@@ -20,12 +20,13 @@ use std::ptr;
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileAttributeTagInformation, FileBasicInformation, FileDispositionInformationEx,
-    FileIdInformation, FileInternalInformation, FileLinkInformation, FileNamesInformation,
-    FileRenameInformationEx, FileStandardInformation, NtCreateFile, NtFsControlFile,
-    NtQueryDirectoryFile, NtQueryInformationFile, NtSetInformationFile, FILE_BASIC_INFORMATION,
-    FILE_DISPOSITION_INFORMATION_EX, FILE_ID_INFORMATION, FILE_INFORMATION_CLASS,
-    FILE_INTERNAL_INFORMATION, FILE_RENAME_INFORMATION,
+    FileAttributeTagInformation, FileBasicInformation, FileDispositionInformation,
+    FileDispositionInformationEx, FileIdInformation, FileInternalInformation, FileLinkInformation,
+    FileNamesInformation, FileRenameInformation, FileRenameInformationEx, FileStandardInformation,
+    NtCreateFile, NtFsControlFile, NtQueryDirectoryFile, NtQueryInformationFile,
+    NtSetInformationFile, FILE_BASIC_INFORMATION, FILE_DISPOSITION_INFORMATION_EX,
+    FILE_ID_INFORMATION, FILE_INFORMATION_CLASS, FILE_INTERNAL_INFORMATION,
+    FILE_RENAME_INFORMATION,
 };
 use windows_sys::Wdk::System::SystemServices::FILE_ATTRIBUTE_TAG_INFORMATION;
 use windows_sys::Win32::Foundation::{
@@ -93,6 +94,16 @@ info!(
     FILE_DISPOSITION_INFORMATION_EX,
     FileDispositionInformationEx
 );
+info!(DispositionInfo, FileDispositionInformation);
+
+/// `FILE_DISPOSITION_INFORMATION` (ntddk.h), with its `BOOLEAN` as `u8`,
+/// as [`StandardInfo`] has them: the older delete class, for the file
+/// systems that lack `FileDispositionInformationEx` (FAT32, exFAT).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct DispositionInfo {
+    pub delete_file: u8,
+}
 
 /// The `io::Error` of a failed native status, as a Win32 error code.
 /// `RtlNtStatusToDosError` gives `ERROR_ACCESS_DENIED` for both "delete
@@ -322,8 +333,8 @@ fn name_info(flags: u32, root: BorrowedHandle<'_>, name: &[u16]) -> io::Result<(
     Ok((words, len))
 }
 
-/// `NtSetInformationFile` with a name-carrying class: `FileRenameInformationEx`
-/// or `FileLinkInformation`, the only two callers.
+/// `NtSetInformationFile` with a name-carrying class: `FileRenameInformationEx`,
+/// `FileRenameInformation` or `FileLinkInformation`, the only callers.
 fn set_name_info(
     h: BorrowedHandle<'_>,
     class: FILE_INFORMATION_CLASS,
@@ -368,6 +379,19 @@ pub(super) fn rename_to(
     flags: u32,
 ) -> io::Result<()> {
     set_name_info(h, FileRenameInformationEx, flags, to, name)
+}
+
+/// [`rename_to`] with the older class (`FileRenameInformation`), for the
+/// file systems that lack `FileRenameInformationEx` (FAT32, exFAT): an
+/// existing `name` is replaced when `replace`, and only that.
+pub(super) fn rename_to_plain(
+    h: BorrowedHandle<'_>,
+    to: BorrowedHandle<'_>,
+    name: &[u16],
+    replace: bool,
+) -> io::Result<()> {
+    // The first field is `ReplaceIfExists`, a BOOLEAN: 1 or 0.
+    set_name_info(h, FileRenameInformation, u32::from(replace), to, name)
 }
 
 /// Makes `name` in the directory `to` a second name of the file `h` is
@@ -634,6 +658,32 @@ pub(super) fn file_system_name(h: BorrowedHandle<'_>) -> io::Result<Vec<u16>> {
     }
     let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     Ok(name[..n].to_vec())
+}
+
+/// `GetVolumeInformationByHandleW`: the serial number of the volume that
+/// holds what `h` has open, for the file systems that lack
+/// `FileIdInformation` (FAT32, exFAT), which carries it otherwise.
+pub(super) fn volume_serial(h: BorrowedHandle<'_>) -> io::Result<u32> {
+    let mut serial = 0u32;
+    // SAFETY: `h` is open for the borrow; `serial` is a local the call
+    // writes one u32 to; every other out pointer is null with size 0,
+    // which the call allows (it then leaves that value out).
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            h.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            &mut serial,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(serial)
 }
 
 /// `GetFinalPathNameByHandleW` with `flags`: the path of what `h` has

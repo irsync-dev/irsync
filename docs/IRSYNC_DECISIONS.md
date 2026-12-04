@@ -511,7 +511,8 @@ in its limitations page.
   operations run below it) cover them on real NTFS in CI. The design
   allowed only local NTFS: a root on anything else (a network share, a
   mapped drive, ReFS, FAT) is refused at the start, because the handle
-  calls, reparse points, file ids and rename options are NTFS's. Cost if
+  calls, reparse points, file ids and rename options are NTFS's. ReFS,
+  exFAT and FAT32 are allowed since R55. Cost if
   wrong: the Windows half of `platform/` is rewritten; the rest of the
   crate only sees `Dir`.
 - **R50 — Each side says its platform, and the Windows side adapts**
@@ -571,6 +572,32 @@ in its limitations page.
   network drive letter cannot be told from a local one and is looked up.
   Open: the repair at the end of a resumed session has no test. Cost if
   wrong: a link's kind carried in the protocol, a later step.
+- **R55 — ReFS, exFAT and FAT32 roots on Windows** (2026-12-04). R49 took
+  only local NTFS. ReFS (Windows 11's Dev Drive) has every call the
+  Windows module makes. exFAT and FAT32 (USB sticks, SD cards) lack four
+  newer information classes and answer `ERROR_INVALID_PARAMETER`; for each
+  an older class stands in, only after that answer, so NTFS and ReFS keep
+  the newer meaning: the attributes without a reparse tag (they have no
+  reparse points), the volume serial from `GetVolumeInformationByHandleW`,
+  the plain delete (which needs a read-only file's attribute cleared
+  first) and the plain rename (which replaces neither an empty directory
+  nor a read-only file, and lets a directory replace a file, so the
+  destination is looked at first and Unix `rename`'s rules applied: two
+  steps instead of one). A file open elsewhere is not replaced there. The
+  root check (`check_root`) now also says what the volume keeps
+  (`Volume`); the receiver keeps it in `Families`, and on exFAT and FAT32
+  takes each incoming time as Windows stores it there (`fat_time`: 2 s
+  steps, rounded up, clamped to 1980-01-02..2107-12-30, inside the range
+  Windows takes in every time zone), so the comparison stays exact and a
+  second run is quiet, and makes a hard link (`-H`) as a copy. A symlink
+  fails by itself, in words. Tested on real volumes named by
+  `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32`; CI has
+  none, so they skip there. Not chosen: a time window in the comparison,
+  as rsync's `--modify-window` (equal times after rounding need none).
+  Open: FAT32 keeps local time, so a change to or from daylight saving
+  time shifts the times Windows reports there by an hour, and the next run
+  takes those files as changed. Cost if wrong: the fallbacks are in
+  `windows/mod.rs` and the time rule in `session/family.rs`.
 
 ---
 
