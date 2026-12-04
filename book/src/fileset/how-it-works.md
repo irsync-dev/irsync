@@ -57,10 +57,11 @@ symlinks. A Windows manifest holds these values:
   point, so a link swapped in after the walk is an error and not another
   file's hash. A manifest that came with a tree is held to the same rule: a
   symlink or a junction in its place is refused.
-- **A manifest belongs to one family.** It records whether Unix or Windows
-  made it, in a `platform` key. `check`, `update` and `list` refuse a manifest
-  from the other family, and a manifest without the key. The message and the
-  details are in the [reference](reference.md#windows).
+- **A manifest knows its family.** It records whether Unix or Windows made
+  it, in a `platform` key. `check` and `list` read a manifest from the other
+  family; `check` then holds the tree to what `irsync` carries between the
+  two. `update` refuses one, and every command refuses a manifest without the
+  key. The details are in the [reference](reference.md#manifests-from-the-other-platform-family).
 - **The path may be long.** The tree's root is resolved to the extended form
   (`\\?\`), so the 260-character limit does not apply.
 - **The volume's own folders are skipped.** At the root of the tree,

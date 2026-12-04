@@ -203,6 +203,11 @@ CHG docs/a.txt mode=0644→0600 size=12→13
   read or a mount point that was not crossed, or it could not be stat'ed.
   Content that cannot be verified counts as a difference (exit 1), not just a
   warning.
+- `NOP <path> kind=<kind>`: only when the manifest was made on the other
+  platform family. A FIFO, socket or device recorded on Unix that cannot
+  exist on Windows, so it is not on disk. It is not a difference: `irsync`
+  skips such files on its way to Windows, and the sync succeeds. See
+  [Manifests from the other platform family](#manifests-from-the-other-platform-family).
 
 Field values:
 
@@ -340,6 +345,9 @@ added=1 deleted=1 changed=1 unchanged=40 warnings=0 (check)
 entries=43 hashed=3 reused=40 warnings=0            (init, update)
 ```
 
+A `check` against a manifest made on the other platform family adds the
+number of `NOP` lines: `... warnings=0 notpossible=2`.
+
 ## Built-in excludes
 
 The system keeps some names at the top of a volume for itself, and ordinary
@@ -427,9 +435,9 @@ a root that is not a directory; a manifest schema newer than this `fileset`;
 it); more than one manifest at the root without `--manifest`; a manifest at the root
 that is a symbolic link; `init` on a tree that
 already has a manifest, lies inside a fileset or contains a nested one;
-`update` on a tree that has none; `check`, `update` or `list` on a manifest
-made on the other platform family, and `check` on a stored path that is not a
-valid name on this platform (see [Windows](#windows)).
+`update` on a tree that has none; `update` on a manifest made on the other
+platform family, and `check` on a stored path that is not a valid name on
+this platform, when the manifest was made on this one (see [Windows](#windows)).
 
 ## Read-only media
 
@@ -446,8 +454,8 @@ A manifest made with `--store redb` does not need this: it
 
 `fileset` runs on Windows, on x86_64 and ARM64, with the tree on NTFS. A
 manifest records which family of systems made it, Unix (Linux, macOS,
-FreeBSD) or Windows, and `fileset` uses a manifest only on the family that
-made it. `irsync` itself does not run on Windows yet.
+FreeBSD) or Windows. `check` and `list` read a manifest of either family;
+`update` adds only to a manifest of its own. `irsync` itself does not run on Windows yet.
 
 ### What a Windows manifest records
 
@@ -456,7 +464,8 @@ made it. `irsync` itself does not run on Windows yet.
 | `kind` | `dir`, `file` or `symlink`; any other reparse point, a junction included, is `other` |
 | `size` | the size in bytes; 0 for a directory and for a symlink |
 | `mtime` | the last write time, in steps of 100 ns |
-| `blake3`, `target` | as on Unix |
+| `blake3` | as on Unix |
+| `target` | the target as it was given when the link was made (its print name), which is what `irsync` writes and reads |
 | `ino`, `dev`, `nlink` | the file index, the volume serial number and the link count |
 | `ctime` | the NTFS change time |
 | `mode`, `uid`, `gid`, `rdev`, extended attributes | zero or empty, so never a difference |
@@ -538,12 +547,36 @@ A manifest has a `platform` key, `unix` or `windows`. `init` writes it and
 `update` keeps it, in all three backends. A manifest without the key is
 refused: `manifest meta key 'platform' missing`.
 
-`check`, `update` and `list` refuse a manifest made on the other family, with
-exit code 2 and a message that starts `this manifest was made on unix, and
-this is windows` (or `made on windows, and this is unix`) and ends
-`fileset cannot use a manifest across the two yet`. A `platform`
-value other than `unix` or `windows` is refused too: `manifest platform
-'<value>' is not known to this fileset`.
+A `platform` value other than `unix` or `windows` is refused: `manifest
+platform '<value>' is not known to this fileset`.
+
+`check` works on a manifest made on the other family, so a copy `irsync`
+made between Unix and Windows can be checked against the manifest that came
+with it. It holds the tree to what `irsync` carries between the two (see
+[Between Unix and Windows](../reference/limitations.md#between-unix-and-windows)),
+and to no more:
+
+- **Times** are compared in steps of 100 ns on Windows, the finest NTFS
+  holds. On Unix, a time from a Windows manifest is compared as it is.
+- **Symlink targets** are compared as `irsync` writes them: a relative
+  target's `/` becomes `\` on Windows, and its `\` becomes `/` on Unix. An
+  absolute target is compared as it is. A symlink's `size` is that of this
+  system: the target's length on Unix, 0 on Windows.
+- **Permissions, owners, link counts and extended attributes** are not
+  compared, whatever the tier, because `irsync` does not carry them. Add
+  one back with `--require`, for example `--require mode`.
+- **FIFOs, sockets and devices** recorded on Unix and checked on Windows are
+  listed as `NOP` and do not count as differences.
+- **Names Windows cannot hold** (with `< > : " | ? * \` or a control
+  character) and **names that differ only by case** from another are missing
+  on Windows: `DEL`, with everything recorded below them. `irsync` fails
+  those entries too, so the copy is incomplete.
+
+`update` refuses a manifest made on the other family, so that one manifest
+never holds the entries of two systems. It exits 2 with a message that starts
+`this manifest was made on unix, and this is windows` (or `made on windows,
+and this is unix`) and ends `update needs a manifest made on this system`.
+Record a new manifest with `init` instead.
 
 ### What is not recorded
 

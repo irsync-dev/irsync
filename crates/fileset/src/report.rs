@@ -47,6 +47,11 @@ pub fn line_add(path: &[u8], kind: Kind) -> String {
     format!("ADD {} kind={}", escape(path), kind.name())
 }
 
+/// An entry of the other platform that cannot exist on this one.
+pub fn line_nop(path: &[u8], kind: Kind) -> String {
+    format!("NOP {} kind={}", escape(path), kind.name())
+}
+
 pub fn line_del(path: &[u8]) -> String {
     format!("DEL {}", escape(path))
 }
@@ -123,6 +128,9 @@ pub struct CheckSummary {
     pub changed: u64,
     pub unchanged: u64,
     pub warnings: u64,
+    /// Entries of the other platform that cannot exist on this one; `None` on a check
+    /// against a manifest of this platform, where the count is not printed.
+    pub not_possible: Option<u64>,
 }
 
 impl fmt::Display for CheckSummary {
@@ -131,7 +139,11 @@ impl fmt::Display for CheckSummary {
             f,
             "added={} deleted={} changed={} unchanged={} warnings={}",
             self.added, self.deleted, self.changed, self.unchanged, self.warnings
-        )
+        )?;
+        match self.not_possible {
+            Some(n) => write!(f, " notpossible={n}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -336,11 +348,24 @@ mod tests {
             changed: 3,
             unchanged: 4,
             warnings: 5,
+            not_possible: None,
         };
         assert_eq!(
             s.to_string(),
             "added=1 deleted=2 changed=3 unchanged=4 warnings=5"
         );
+        let across = CheckSummary {
+            not_possible: Some(6),
+            ..s
+        };
+        assert_eq!(
+            across.to_string(),
+            "added=1 deleted=2 changed=3 unchanged=4 warnings=5 notpossible=6"
+        );
+    }
+    #[test]
+    fn nop_line_has_kind() {
+        assert_eq!(line_nop(b"a/p", Kind::Fifo), "NOP a/p kind=fifo");
     }
     #[test]
     fn update_summary_display() {

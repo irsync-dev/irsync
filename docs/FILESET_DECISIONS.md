@@ -563,6 +563,22 @@ What the book says is in `book/src/fileset/reference.md` ("Windows").
     for the NTFS step; none of this has been tested with OneDrive. Cost if
     wrong: the content of such files is not verified.
 
+54. **`check` across the families: translate the stored entry, then
+    compare.** (#408; replaces the refusal of 46 for `check` and `list`.)
+    Each stored entry is first made what `irsync` would have made of it on
+    this system (`cross::as_on`): its time cut to 100 ns and moved into the
+    NTFS range on Windows, a relative symlink target's separators swapped, a
+    symlink's size as this system reports it. `mode`, `uid`, `gid`, `nlink`
+    and xattrs leave the selection whatever the tier (`--require` puts one
+    back). Special files from Unix that are not on a Windows tree are `NOP`,
+    not `DEL`, and do not fail the check, because `irsync` skips them and the
+    sync succeeds; names Windows cannot hold and case-only clashes (decision
+    52) are `DEL`, because `irsync` fails them. The rules are written again in
+    fileset, not shared with irsync, to keep the two independent. `update`
+    still refuses (`updatable_here`): a manifest must not mix entries of two
+    systems. Cost if wrong: a check passes where `irsync` carried something
+    it should not have, or fails on what it never could carry.
+
 ## Parked (real, deferred, not fixed)
 
 15. **An unreadable fjall manifest directory reports "not a manifest"

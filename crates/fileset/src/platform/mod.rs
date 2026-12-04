@@ -7,6 +7,7 @@
 
 use crate::model::{Kind, Timespec};
 
+pub(crate) mod reparse;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

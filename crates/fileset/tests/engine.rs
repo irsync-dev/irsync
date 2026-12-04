@@ -1624,7 +1624,7 @@ fn set_platform(root: &Path, b: Backend, platform: platform::Platform) {
     s.close().unwrap();
 }
 
-fn a_manifest_of_the_other_family_is_refused(b: Backend) {
+fn a_manifest_of_the_other_family_is_read_but_not_updated(b: Backend) {
     let dir = tree(&[("f", "x")]);
     run_update(dir.path(), b, false, false);
     let (made, here) = match platform::Platform::CURRENT {
@@ -1634,24 +1634,26 @@ fn a_manifest_of_the_other_family_is_refused(b: Backend) {
     let other = platform::Platform::parse(made).unwrap();
     set_platform(dir.path(), b, other);
     let want = format!(
-        "this manifest was made on {made}, and this is {here}; fileset cannot use a manifest \
-         across the two yet"
+        "this manifest was made on {made}, and this is {here}; update needs a manifest made \
+         on this system"
     );
-    let e = run_check_opts(&check_opts(dir.path(), Tier::Default, &[], &[], false))
-        .expect_err("check must refuse");
-    assert!(format!("{e:#}").contains(&want), "{e:#}");
     let e =
         run_update_opts(&update_opts(dir.path(), b, false, false)).expect_err("update must refuse");
     assert!(format!("{e:#}").contains(&want), "{e:#}");
+    run_check_opts(&check_opts(dir.path(), Tier::Default, &[], &[], false))
+        .expect("check reads a manifest of the other family");
     let opts = fileset::engine::list::ListOpts {
         root: dir.path().to_path_buf(),
         manifest: None,
         pattern: None,
         verbose: false,
     };
-    let e = fileset::engine::list::list(&opts, &mut Vec::new()).expect_err("list must refuse");
-    assert!(format!("{e:#}").contains(&want), "{e:#}");
-    // The refusals wrote nothing: not even the generation update claims.
+    let mut out = Vec::new();
+    fileset::engine::list::list(&opts, &mut out)
+        .expect("list reads a manifest of the other family");
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.lines().any(|l| l.starts_with("f ")), "{out}");
+    // The refusal wrote nothing: not even the generation update claims.
     let m = open_ro(dir.path(), b).meta().unwrap();
     assert_eq!((m.platform, m.generation), (other, 1));
 }
@@ -1668,6 +1670,6 @@ fn update_keeps_the_platform(b: Backend) {
 }
 
 for_every_backend! {
-    a_manifest_of_the_other_family_is_refused => a_manifest_of_the_other_family_is_refused_sqlite, a_manifest_of_the_other_family_is_refused_fjall, a_manifest_of_the_other_family_is_refused_redb;
+    a_manifest_of_the_other_family_is_read_but_not_updated => a_manifest_of_the_other_family_is_read_but_not_updated_sqlite, a_manifest_of_the_other_family_is_read_but_not_updated_fjall, a_manifest_of_the_other_family_is_read_but_not_updated_redb;
     update_keeps_the_platform => update_keeps_the_platform_sqlite, update_keeps_the_platform_fjall, update_keeps_the_platform_redb;
 }
