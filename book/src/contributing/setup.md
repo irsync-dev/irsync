@@ -232,7 +232,8 @@ cargo test --locked --workspace --all-features --doc
 build would.
 
 The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
-`windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `C:\t`.
+`windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `D:\t`,
+on the checkout's drive so that the cache can hold it.
 It covers the workspace without `stress` and `netstress`, as above. `CI result`
 needs it, so a failure there blocks a merge, as on Linux and macOS. A release
 run leaves it out.

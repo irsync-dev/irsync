@@ -157,8 +157,10 @@ jobs:
       run:
         shell: bash
     env:
-      # The MSVC linker fails on a path over 260 characters.
-      CARGO_TARGET_DIR: C:\t
+      # The MSVC linker fails on a path over 260 characters. On the
+      # checkout's drive (D:\a\irsync\irsync), so rust-cache can cache it:
+      # it takes the target as a path relative to the workspace (#498).
+      CARGO_TARGET_DIR: D:\t
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,6 +172,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.os }}
+          # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
+          # holds the unused ./target and every run builds every dependency.
+          workspaces: '. -> ..\..\..\t'
       # No fallback: cargo-binstall would be handed the GitHub token, and a
       # runner without a prebuilt cargo-nextest should fail loudly.
       - name: Install cargo-nextest and uv

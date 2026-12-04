@@ -166,7 +166,11 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIs(win["strategy"]["fail-fast"], False)
         self.assertEqual(win["runs-on"], "${{ matrix.os }}")
         self.assertEqual(win["defaults"]["run"]["shell"], "bash")
-        self.assertEqual(win["env"]["CARGO_TARGET_DIR"], "C:\\t")
+        # A short target dir, on the checkout's drive, and cached (#498).
+        self.assertEqual(win["env"]["CARGO_TARGET_DIR"], "D:\\t")
+        cache = [s for s in win["steps"] if step_uses(s, "Swatinem/rust-cache")]
+        self.assertEqual(len(cache), 1)
+        self.assertEqual(cache[0]["with"]["workspaces"], ". -> ..\\..\\..\\t")
         self.assertEqual(win["needs"], "changes")
         # Left out of a release run, like release-build, so it never holds
         # up a release.
