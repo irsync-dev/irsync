@@ -64,6 +64,8 @@ pub fn main() {
     // The receiver holds a descriptor per file in flight; see
     // `platform::raise_handle_limit`.
     let _ = irsync_engine::platform::raise_handle_limit();
+    // Short sleeps for the QUIC pacer; see `platform::raise_timer_resolution`.
+    irsync_engine::platform::raise_timer_resolution();
     // Read the umask now, while this is the only thread.
     let _ = irsync_engine::fs::meta::default_file_mode();
     let (log, files) = (args.log, &args.files);

@@ -26,6 +26,8 @@ windows-sys = { workspace = true, features = [
     "Wdk_Storage_FileSystem",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
+    # `timeBeginPeriod`, for `raise_timer_resolution`.
+    "Win32_Media",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",

@@ -39,6 +39,10 @@ fn as_u64(limit: rlim_t) -> u64 {
     u64::try_from(limit).unwrap_or(u64::MAX)
 }
 
+/// Nothing to raise on Unix: its timers already wake within a fraction of
+/// a millisecond (Windows needs this; see its version).
+pub fn raise_timer_resolution() {}
+
 /// Raises the soft open-file limit to [`nofile_target`] and returns the
 /// soft limit in force afterwards (unchanged when it is already there or
 /// the raise is refused).

@@ -589,3 +589,43 @@ fn ignores_case_agrees_with_a_lookup_in_another_case() {
         tmp.path().display()
     );
 }
+
+// ---------------------------------------------------------------------------
+// The process's timers. Not a `Dir` operation, but the platform crate's one
+// test file for its own calls. Windows only: on Unix the raise does nothing,
+// and a busy macOS CI runner stretches a 2 ms sleep past 15 ms on its own.
+
+/// After [`raise_timer_resolution`], a short tokio sleep is about as short
+/// as asked. On Windows it otherwise lasts a whole ~15.6 ms system tick,
+/// which starves the QUIC pacer (see the function's doc).
+#[cfg(windows)]
+#[test]
+fn a_short_sleep_is_short_after_raise_timer_resolution() {
+    raise_timer_resolution();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let median_sleep = || {
+        let mut took: Vec<Duration> = rt.block_on(async {
+            let mut took = Vec::new();
+            for _ in 0..51 {
+                let start = Instant::now();
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                took.push(start.elapsed());
+            }
+            took
+        });
+        took.sort();
+        took[took.len() / 2]
+    };
+    // A 2 ms sleep takes about 3.5 ms at a 1 ms resolution, 16 ms at the
+    // Windows default. The best median of a few rounds, so that a machine
+    // busy with the other tests does not fail it: at the default
+    // resolution no round comes near.
+    let best = (0..5).map(|_| median_sleep()).min().unwrap();
+    assert!(
+        best < Duration::from_millis(8),
+        "a 2 ms sleep took {best:?} (best median of 5 rounds): the timer resolution was not raised"
+    );
+}
