@@ -95,6 +95,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
           rustc --version
@@ -167,6 +172,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -215,6 +225,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustup target add "${{ matrix.target }}"
           rustc --version
@@ -363,6 +378,11 @@ jobs:
       # makes every step below use it instead of the stable one.
       - name: Install Rust (the nightly in fuzz/rust-toolchain.toml)
         run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           nightly=$(sed -n 's/^channel = "\(.*\)"/\1/p' fuzz/rust-toolchain.toml)
           rustup toolchain install "$nightly" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"
