@@ -411,14 +411,18 @@ What was checked before building, and what came of it:
   drop a page of keys at a time and removes them one by one, which left
   the file the size it was.
 - **Damaged and crafted files.** This is where redb is weakest. It verifies
-  page checksums when it repairs a file or checks it on an open for
-  writing, never on a read. Of 4,000 random corruptions of a manifest, a
-  read-only open handed back altered entries in about one in ten, and redb
-  panicked in about 170. So:
+  page checksums only when it repairs a file or is asked to check it on
+  open, never on a plain read. Of 4,000 random corruptions of a manifest, a
+  plain read-only open handed back altered entries in about one in ten, and
+  redb panicked in about 170. So:
   - every entry is stored with four bytes of the BLAKE3 hash of its path
     and content, checked on every read (4 bytes an entry, 4 MB a million);
-  - an open for writing turns on redb's integrity check, which reads the
-    whole file;
+  - every open, for reading too, turns on redb's integrity check, which
+    reads the whole file and reports a failure as a damaged manifest. redb
+    has allowed this on a read-only open since 5.0.1 (cberner/redb#1713).
+    On a manifest of 200,000 entries (21 MB) it made no difference that
+    could be measured to `list` (0.41 s) or `check` (1.03 s), since those
+    read every page anyway;
   - every read through redb runs under `catch_unwind`, and a panic is
     reported as a damaged manifest. redb's own panic message is kept off
     stderr (issue #206): a panic hook drops it when the panic comes from
@@ -435,10 +439,17 @@ What was checked before building, and what came of it:
     migration.
 
   With these, the same 4,000 corruptions gave an error or the stored
-  entries, every time. A smaller run of them is a test. What is not
-  covered: a file crafted to make redb loop. Nothing bounds a read, and
-  none has been seen to loop: the fuzz target below fails on an input that
-  takes over 10 seconds.
+  entries, every time. A smaller run of them is a test; with the check on
+  every open, its cases now fail at the open, before redb reads a damaged
+  page.
+
+  A file can also be crafted to make a plain read-only scan run for ever:
+  branch pages that list the same child again and again, ending in a leaf
+  with no entries (issue #250). The scan walks every path, 2^40 leaves at
+  40 levels, about 18 hours, and returns neither an entry nor an error, so
+  the guard in `for_each` never fires. The integrity check visits each
+  page at most once and refuses such a file. A test builds one, and the
+  fuzz target below fails on an input that takes over 10 seconds.
 
   There was no fuzz target at first, because under the fuzzer a panic
   inside redb is a crash whatever `fileset` does with it. The panic hook
