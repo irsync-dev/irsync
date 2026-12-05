@@ -5,7 +5,7 @@ exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 edition = "2021"
 rust-version = "1.96"
 license = "MIT"
@@ -20,20 +20,20 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
-irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.7" }
-irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.7" }
-irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.7" }
-irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.7" }
-irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.7" }
-irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.7" }
-irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.7", default-features = false }
-irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.7" }
-irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.7" }
-pbcap = { path = "crates/pbcap", version = "0.1.0-beta.7" }
-pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.7" }
-fileset = { path = "crates/fileset", version = "0.1.0-beta.7" }
-filegen = { path = "crates/filegen", version = "0.1.0-beta.7" }
-irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.7" }
+irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.8" }
+irsync-telemetry = { path = "crates/irsync-telemetry", version = "0.1.0-beta.8" }
+irsync-engine = { path = "crates/irsync-engine", version = "0.1.0-beta.8" }
+irsync-client = { path = "crates/irsync-client", version = "0.1.0-beta.8" }
+irsync-daemon = { path = "crates/irsync-daemon", version = "0.1.0-beta.8" }
+irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.1.0-beta.8" }
+irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.8", default-features = false }
+irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.8" }
+irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.8" }
+pbcap = { path = "crates/pbcap", version = "0.1.0-beta.8" }
+pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.8" }
+fileset = { path = "crates/fileset", version = "0.1.0-beta.8" }
+filegen = { path = "crates/filegen", version = "0.1.0-beta.8" }
+irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.8" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"
