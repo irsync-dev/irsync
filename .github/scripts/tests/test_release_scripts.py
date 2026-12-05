@@ -490,7 +490,8 @@ class ResumeTests(FakeGh):
     def test_resume_accepts_matching_tag_ref(self):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED,
                                               ref="refs/tags/v1.2.3")),
-                         {"packages": "true", "homebrew": "true", "notes": "true"})
+                         {"packages": "true", "homebrew": "true", "winget": "true",
+                          "notes": "true"})
 
     def test_bad_tag_fails_before_gh(self):
         r = self.resume("v1.2.3;id", True, self.PUBLISHED)
