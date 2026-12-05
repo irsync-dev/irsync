@@ -5,6 +5,114 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## v0.1.0-beta.8
+
+The Windows release. irsync now runs on Windows and syncs between Windows,
+Linux and macOS in either direction, and the release comes with Windows
+downloads and an install script. Sync data also stays off n0's relays
+unless you allow it, so read "Upgrading" first.
+
+### Upgrading
+
+- The protocol changed. An older irsync cannot talk to this one, so update
+  the client and every server together.
+- Sync data no longer goes through n0's relays by default. `relay` (in
+  `[defaults]`, a server's entry and `[daemon]`, and `--relay`) now
+  defaults to `connect`: n0's relays help the two sides connect, and the
+  data takes a direct path, or a relay you run yourself. Set `relay = "transfer"` to let the data go
+  through the relay as before. `relay = "default"` is refused. A sync fails
+  when no direct path appears within `direct_timeout` (`--direct-timeout`,
+  default 15 s). A daemon applies its own setting too, and the stricter
+  side wins. [#433]
+- On a machine with no home folder (or, on Windows, no app data folder),
+  irsync no longer falls back to the current directory. It asks for
+  `--config PATH` to write the config, for `state_dir` to sync, run the
+  daemon, `irsync index` or `irsync gc`, and for `--identity` or
+  `identity` for keys. A `~` with no home folder is refused. [#394]
+- A session interrupted under this version saves its plan in a new way.
+  Resume it with this version or a later one, not with beta.7. [#445]
+- `filegen` makes trees of at most 4 GB by default, down from 25 GB, so a
+  seed makes a different tree than before. `--max-total-size 25G` gives
+  the old size. [#484]
+
+### New
+
+- irsync runs on Windows (x86_64 and arm64):
+  - Download the zip from the release, or install with
+    `irm https://irsync.org/install.ps1 | iex`. It puts `irsync.exe` and
+    `fileset.exe` in `%LOCALAPPDATA%\Programs\irsync` and adds that
+    folder to your `PATH`. `-Beta`, `-Alpha`, `-RequireSignature`,
+    `-NoModifyPath` and `-Uninstall` work as their names say. [#369]
+  - Syncs work in either direction between Windows and Unix. Owners and
+    groups are not sent, special files and junctions are skipped with a
+    warning, and symlink targets are translated.
+  - A sync root can be on NTFS, ReFS, exFAT or FAT32. On exFAT and FAT32,
+    times are rounded to 2 seconds, a symlink fails with a clear message,
+    and with `-H` a hard-linked file arrives as a copy. [#399]
+  - The client key is `%USERPROFILE%\.irsync\id_ed25519`. `irsync pair`
+    and `irsync ssh-setup` are not available on Windows yet.
+  - The daemon stops on Ctrl-C, Ctrl-Break or when its console closes.
+- `fileset check` and `fileset list` read a manifest made on the other
+  kind of system, Unix or Windows, and say what cannot be compared there
+  (`notpossible=N`). On Windows, a manifest records a symlink's target as
+  Windows shows it. [#408]
+- `irsync remote myserver index` starts an indexing run on the server and
+  follows it to the end. `irsync remote` also runs `export set` and
+  `export rename`.
+- `irsync pair` can set up a client that may only sync:
+  `--export NAME=rw|ro`, `--all-exports rw|ro` and `--admin` give it
+  exactly those rights. [#286]
+- irsync warns when the kernel allows smaller UDP buffers than irsync asks
+  for, on the client and on the daemon's machine, and says how to raise
+  the limit. The book has a new section, "Tune the kernel for
+  long-distance links". [#375]
+- `irsync myserver:` says so when the server shares no exports with this
+  client, instead of printing nothing. [#353]
+- The client prints the daemon's warnings as `irsync: warning: …`. `-q`
+  hides them.
+- New metrics: `process_minor_page_faults_total`,
+  `irsync_piece_buffers_total` and `irsync_piece_buffers_freed_total`.
+
+### Fixed
+
+- On a volume that ignores case, such as the default on macOS, a client
+  can no longer reach an inner export by spelling its path in another
+  case, so the inner export's `read_only` and read-only grants hold.
+  [#295]
+- `fileset check` and `fileset list` check a redb manifest when they
+  open it, so a damaged or crafted one gives an error instead of a scan
+  that never ends. [#250]
+- A resumed sync counts what earlier runs already placed, so its progress
+  percent is right. [#310]
+- A push into an automatic export whose folder was deleted on the server
+  makes the folder again, instead of failing. [#374]
+- A pull names each path the server could not list, instead of only
+  saying the listing is incomplete. [#475]
+- `irsync remote` says "request too large" for a change over 64 KiB, and
+  gives up after 60 s on a server that does not answer. [#299]
+- The receiving side uses less CPU: it opens fewer folders per file,
+  copies data less often, checks a chunk in memory and writes the index
+  much faster.
+- On Windows:
+  - Sending is several times faster. [#416]
+  - An export set up with a short folder name (such as `RUNNER~1`)
+    matches a request that spells the folder in full. [#395]
+  - The daemon no longer fails with "Access is denied" while the lock on
+    its config is being removed. [#489]
+
+### Behind the scenes
+
+- The code is split into crates: `irsync-engine`, `irsync-cli`,
+  `irsync-client`, `irsync-daemon`, `irsync-platform` and others. Log
+  lines of the moved code are named after their new crate;
+  `RUST_LOG=irsync=debug` still works.
+- CI tests every change on Windows, and the scripts in the repository
+  run on Python under uv.
+- curve25519-dalek is updated to 5.1.0 (RUSTSEC-2026-0620). The faulty
+  code is not part of irsync's build.
+- `tools/bench-link.sh` times a push against rsync and `tar | nc`.
+- Several flaky tests are fixed.
+
 ## v0.1.0-beta.7
 
 A release about safety and a cleaner setup. A review of everything the
