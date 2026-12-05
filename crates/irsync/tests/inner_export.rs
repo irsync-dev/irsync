@@ -7,19 +7,12 @@ mod common;
 
 use irsync_cli::cli::FromArgs;
 use std::fs;
-use std::time::Duration;
 
-use common::{subst_of, Flow, Harness, Subst};
+use common::{subst_of, within30, Flow, Harness, Subst};
 use irsync_cli::cli::Args;
 use irsync_engine::options::SyncOptions;
 
 const DIR: &str = "readonly-inner";
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts() -> SyncOptions {
     SyncOptions::from_args(&Args::try_parse_from(["irsync", "-a", "src/", "host:m/"]).unwrap())

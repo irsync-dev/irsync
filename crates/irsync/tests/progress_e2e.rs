@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;
 
-use common::{Flow, Harness};
+use common::{within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::options::SyncOptions;
@@ -16,12 +16,6 @@ use irsync_engine::platform::testutil::set_mode;
 use irsync_engine::platform::testutil::symlink;
 use irsync_engine::session::reconnect::ReconnectOpts;
 use irsync_engine::session::{Event, Outcome, Party};
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts(extra: &[&str]) -> SyncOptions {
     let mut v = vec!["irsync", "-a"];

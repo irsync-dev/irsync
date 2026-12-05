@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::time::SystemTime;
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::options::SyncOptions;
@@ -25,12 +25,6 @@ use irsync_proto::v1::path_info::Kind;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts(args: &[&str]) -> SyncOptions {
     let mut v = vec!["irsync"];

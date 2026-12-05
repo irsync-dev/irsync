@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::hasher::HashHook;
 use irsync_engine::platform::write_all_at;
@@ -24,13 +24,6 @@ const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
 const SIZE: usize = 8 * MIB;
 const TEAR: usize = 256 * KIB;
-
-/// Every test must finish well inside this.
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 /// Deterministic pseudo-random bytes.
 fn data(n: usize, seed: u32) -> Vec<u8> {

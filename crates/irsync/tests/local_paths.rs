@@ -7,15 +7,8 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use common::{archive_opts, Flow, Harness};
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
+use common::{archive_opts, within30, Flow, Harness};
 
 /// `path` in the verbatim form, so the test sees a name exactly as it is.
 fn verbatim(path: &Path) -> PathBuf {

@@ -8,15 +8,9 @@ use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-use common::{Flow, Harness};
+use common::{within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::options::SyncOptions;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts(extra: &[&str]) -> SyncOptions {
     opts_with("-a", extra)

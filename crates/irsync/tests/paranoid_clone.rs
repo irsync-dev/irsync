@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::time::SystemTime;
 
-use common::{Flow, Harness};
+use common::{within30, Flow, Harness};
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::hasher::HashHook;
 use irsync_engine::platform::clone::Clones;
@@ -39,12 +39,6 @@ const SIZE: usize = 8 * MIB;
 const TEAR: usize = 256 * 1024;
 /// The source's mtime when it is cloned.
 const T1: u64 = 1_000_000_005;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 /// Deterministic pseudo-random bytes.
 fn data(n: usize, seed: u32) -> Vec<u8> {

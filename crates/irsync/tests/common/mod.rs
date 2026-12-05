@@ -4,6 +4,9 @@
 pub mod bin;
 pub use bin::{irsync_command, StateHome};
 pub mod fixture;
+pub mod limit;
+#[allow(unused_imports)] // used by most test files, not all
+pub use limit::within30;
 
 /// Creates a file named with raw non-UTF-8 `name` bytes in `dir`. Returns `None`
 /// (after a note on stderr) when the filesystem refuses such names, so callers
@@ -738,11 +741,27 @@ impl Harness {
             &std::path::Path,
         ) -> Vec<(&'static str, irsync_engine::config::exports::Export)>,
     ) -> (Harness, Endpoint) {
+        limit::step(
+            "setting up a harness".into(),
+            Box::pin(Self::build_now(base, configure, seed, extra)),
+        )
+        .await
+    }
+
+    async fn build_now(
+        base: Option<&std::path::Path>,
+        configure: impl FnOnce(&mut irsync_engine::config::exports::Export),
+        seed: impl FnOnce(&std::path::Path),
+        extra: impl FnOnce(
+            &std::path::Path,
+        ) -> Vec<(&'static str, irsync_engine::config::exports::Export)>,
+    ) -> (Harness, Endpoint) {
         let tmp = || match base {
             Some(b) => tempfile::tempdir_in(b).unwrap(),
             None => tempfile::tempdir().unwrap(),
         };
         use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
+        limit::doing("making the client endpoints");
         let client = client_endpoint().await;
         let guest = client_endpoint().await;
         let export = tmp();
@@ -764,6 +783,7 @@ impl Harness {
         configure(&mut m);
         let mut exports = vec![("m", m)];
         exports.extend(extra(export.path()));
+        limit::doing("starting the daemon");
         let daemon = spawn_daemon_exports(exports, authz).await;
         let h = Harness {
             daemon,
@@ -849,7 +869,20 @@ impl Harness {
         ropts: irsync_engine::session::reconnect::ReconnectOpts,
         local: irsync_engine::session::LocalSide,
     ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
+        let what = format!("{} with reconnects", Self::describe(&hello));
+        let run = Box::pin(self.run_reconnect_now(opts, hello, ropts, local));
+        limit::step(what, run).await
+    }
+
+    async fn run_reconnect_now(
+        &self,
+        opts: &irsync_engine::options::SyncOptions,
+        hello: irsync_engine::session::SyncHello,
+        ropts: irsync_engine::session::reconnect::ReconnectOpts,
+        local: irsync_engine::session::LocalSide,
+    ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         use irsync_engine::session::reconnect::{run_with_reconnect, ConnState};
+        limit::doing("running the client's session");
         let mut reconnects = 0;
         let out = run_with_reconnect(
             &self.client,
@@ -870,6 +903,7 @@ impl Harness {
             },
         )
         .await;
+        limit::doing("waiting for the daemon to finish");
         self.daemon.settle().await;
         (out, reconnects)
     }
@@ -902,6 +936,15 @@ impl Harness {
         &self,
         remote_path: &[u8],
     ) -> anyhow::Result<irsync_proto::v1::path_info::Kind> {
+        let what = format!("probe of {}", String::from_utf8_lossy(remote_path));
+        limit::step(what, Box::pin(self.probe_now(remote_path))).await
+    }
+
+    async fn probe_now(
+        &self,
+        remote_path: &[u8],
+    ) -> anyhow::Result<irsync_proto::v1::path_info::Kind> {
+        limit::doing("connecting");
         let conn = self
             .client
             .connect(self.daemon.addr.clone(), irsync_proto::ALPN)
@@ -973,16 +1016,40 @@ impl Harness {
         hello: irsync_engine::session::SyncHello,
         local: irsync_engine::session::LocalSide,
     ) -> anyhow::Result<irsync_engine::session::Outcome> {
+        let what = Self::describe(&hello);
+        let run = Box::pin(self.run_hello_now(opts, hello, local));
+        limit::step(what, run).await
+    }
+
+    /// "push to m" or "pull from m", for a time limit's report.
+    fn describe(hello: &irsync_engine::session::SyncHello) -> String {
+        use irsync_engine::options::Direction;
+        let path = String::from_utf8_lossy(&hello.req.path);
+        match hello.direction {
+            Direction::ClientSends => format!("push to {path}"),
+            Direction::DaemonSends => format!("pull from {path}"),
+        }
+    }
+
+    async fn run_hello_now(
+        &self,
+        opts: &irsync_engine::options::SyncOptions,
+        hello: irsync_engine::session::SyncHello,
+        local: irsync_engine::session::LocalSide,
+    ) -> anyhow::Result<irsync_engine::session::Outcome> {
         use std::sync::atomic::Ordering;
+        limit::doing("connecting");
         let before = self.daemon.sessions.load(Ordering::SeqCst);
         let conn = self
             .client
             .connect(self.daemon.addr.clone(), irsync_proto::ALPN)
             .await?;
         irsync_engine::net::tap::ConnTap::of(&conn).set_local_id(self.client.id());
+        limit::doing("running the client's session");
         let out =
             irsync_engine::session::engine::run_client(conn.clone(), hello, local, opts).await;
         conn.close(0u32.into(), b"done");
+        limit::doing("waiting for the daemon's side to end");
         // The daemon's side ends after ours, once it has written what it
         // queued for its index: seconds for a large tree on a busy disk
         // (over 10 s for two 20,000-file pulls on a CI runner).

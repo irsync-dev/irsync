@@ -7,18 +7,11 @@ mod common;
 use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
-use std::time::Duration;
 
-use common::{assert_trees_equal, Flow, Harness};
+use common::{assert_trees_equal, within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::filter::FilterSet;
 use irsync_engine::options::SyncOptions;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts(extra: &[&str]) -> SyncOptions {
     let mut v = vec!["irsync", "-a"];
