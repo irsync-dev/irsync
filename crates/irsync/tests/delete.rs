@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{assert_trees_equal, Flow, Harness};
+use common::{assert_trees_equal, within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::filter::FilterSet;
 use irsync_engine::fs::paths::RelPath;
@@ -20,12 +20,6 @@ use irsync_engine::options::SyncOptions;
 use irsync_engine::platform::testutil::set_mode;
 use irsync_engine::platform::testutil::symlink;
 use irsync_engine::session::{LocalSide, Outcome};
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 /// `irsync -a <extra> src/ host:m/` as the CLI would build it.
 fn opts(extra: &[&str]) -> SyncOptions {

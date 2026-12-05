@@ -7,17 +7,10 @@ mod common;
 use irsync_cli::cli::FromArgs;
 use std::fs;
 use std::sync::Arc;
-use std::time::Duration;
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 use irsync_engine::platform::testutil::{nlink, symlink};
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn entry(path: &[u8], kind: Kind, size: u64, link_target: &[u8]) -> FileEntry {
     let mode = match kind {

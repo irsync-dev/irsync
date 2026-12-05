@@ -9,19 +9,13 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::index::Index;
 use irsync_engine::warm::{index_root, CANDIDATES, MIN_SIZE};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 /// Deterministic pseudo-random bytes.
 fn data(n: usize, seed: u32) -> Vec<u8> {

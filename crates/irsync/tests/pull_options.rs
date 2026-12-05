@@ -5,15 +5,9 @@ mod common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 
 const MIB: usize = 1024 * 1024;
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 /// Deterministic pseudo-random bytes.
 fn data(n: usize, seed: u32) -> Vec<u8> {

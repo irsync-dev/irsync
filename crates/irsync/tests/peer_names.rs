@@ -12,17 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{archive_opts, Flow, Harness};
+use common::{archive_opts, within30, Flow, Harness};
 use irsync_cli::cli::Args;
 use irsync_engine::options::SyncOptions;
 use irsync_engine::session::SyncHello;
 use irsync_proto::v1::{file_entry::Kind, FileEntry};
-
-async fn within30<F: std::future::Future>(f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(30), f)
-        .await
-        .expect("test timed out after 30 s")
-}
 
 fn opts(extra: &[&str]) -> SyncOptions {
     let mut v = vec!["irsync", "-a"];
