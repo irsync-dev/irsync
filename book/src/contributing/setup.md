@@ -254,8 +254,9 @@ would break a release fails here, before anyone tags it. On your machine it
 builds the one musl target that matches it and needs dist and `musl-gcc`.
 On Windows, `tools/ci.sh release-build` (by name: a bare `tools/ci.sh`
 runs `check` only) builds the zip for the machine's own target and checks
-that it holds `irsync.exe`, `fileset.exe` and the man pages; it needs dist
-and pandoc. `build.py` builds the Windows programs with the C runtime
+that it holds `irsync.exe` and `fileset.exe` and no man pages (Windows has
+no man; its `man/` folder is empty, as dist puts the folder in every
+archive); it needs dist. `build.py` builds the Windows programs with the C runtime
 inside (`crt-static`), so they run without the Visual C++ Redistributable,
 and refuses a program that still needs its DLLs.
 

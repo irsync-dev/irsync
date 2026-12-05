@@ -332,7 +332,6 @@ def needs_release_build():
     global missing
     if os_name == "Windows":
         need("dist (cargo-dist)", ["dist", "--version"])
-        need("pandoc", ["pandoc", "--version"])
         return
     if os_name != "Linux":
         err("ci.sh: release-build runs on Linux and Windows only")
@@ -751,7 +750,7 @@ def job_release_build_windows(target):
     both programs carry their C runtime."""
     run([stand_in(".github/scripts/release-yml.sh"), "check"])
     run(["dist", "build", "--artifacts=local", f"--target={target}"])
-    print("\n== the zip holds both programs and the man pages, at its top", flush=True)
+    print("\n== the zip holds both programs at its top, and no man pages", flush=True)
     path = f"target/distrib/irsync-{target}.zip"
     try:
         with zipfile.ZipFile(path) as z:
@@ -760,11 +759,16 @@ def job_release_build_windows(target):
         err(f"ci.sh: cannot read {path}: {e}")
         raise Failed(1)
     print("\n".join(sorted(names)), flush=True)
-    for name in ["irsync.exe", "fileset.exe", "man/man1/irsync.1", "man/man1/fileset.1",
-                 "man/man5/irsync.toml.5"]:
+    for name in ["irsync.exe", "fileset.exe"]:
         if name not in names:
             err(f"ci.sh: {name} is not in {path}")
             raise Failed(1)
+    # Windows has no man; the winget manifest links to the online book. dist
+    # includes man/ in every archive, so it is there, but empty.
+    pages = sorted(n for n in names if n.startswith("man/") and n != "man/")
+    if pages:
+        err(f"ci.sh: {path} holds man pages: {' '.join(pages)}")
+        raise Failed(1)
 
 
 def job_release_build():

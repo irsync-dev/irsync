@@ -68,7 +68,7 @@ class BuildScriptTests(unittest.TestCase):
 
     def test_builds_man_pages_into_package_dir(self):
         # Run a copy of build.sh in a fake checkout, with a fake cargo that
-        # succeeds and a fake tools/build-man.py that records its argument.
+        # succeeds and a fake tools/build-man.sh that records its argument.
         repo = os.path.realpath(os.path.join(self.tmp, "repo"))
         pkg = os.path.join(repo, "packaging", "dist")
         os.makedirs(pkg)
@@ -90,11 +90,11 @@ printf '#!/bin/sh\necho "irsync {version} (fake)"\n' > "{out}/irsync"
 printf '#!/bin/sh\n' > "{out}/fileset"
 chmod +x "{out}/irsync" "{out}/fileset"
 """)
-        write(os.path.join(repo, "tools", "build-man.py"), f"""import os, sys
-with open({man_log!r}, "w") as f:
-    f.write(sys.argv[1] + "\\n")
-os.makedirs(os.path.join(sys.argv[1], "man1"))
-open(os.path.join(sys.argv[1], "man1", "irsync.1"), "w").close()
+        write(os.path.join(repo, "tools", "build-man.sh"), f"""#!/bin/sh
+echo "$1" > "{man_log}"
+ls "$1" > "{man_log}.before" 2>&1
+mkdir -p "$1/man1"
+touch "$1/man1/irsync.1"
 """)
         # A leftover from an earlier build must not survive.
         os.makedirs(os.path.join(pkg, "man"))

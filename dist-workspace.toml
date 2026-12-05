@@ -82,10 +82,6 @@ pandoc = "*"
 [dist.dependencies.homebrew]
 pandoc = "*"
 
-# For tools/build-man.sh on the Windows build runners.
-[dist.dependencies.chocolatey]
-pandoc = "*"
-
 # Pin the Actions in the generated release.yml to commits; a version tag can
 # be moved by the Action's owner. Dependabot does not update this table: bump
 # it with the pins in the other workflows (same versions).

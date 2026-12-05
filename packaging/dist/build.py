@@ -68,11 +68,14 @@ def build(target):
 
     # The man pages come from the book (tools/build-man.sh), into man/ here.
     # include = ["packaging/dist/man"] in dist-workspace.toml puts that
-    # directory in the tarball.
+    # directory in the archive. Windows has no man, and the winget manifest
+    # links to the online book, so there man/ stays empty: dist cannot leave
+    # an include out for one target, and stops when it is missing.
     shutil.rmtree(os.path.join(PKG_DIR, "man"), ignore_errors=True)
-    # build-man.py with this same Python (uv's), not through build-man.sh,
-    # which Windows cannot start.
-    run([sys.executable, os.path.join(REPO_ROOT, "tools", "build-man.py"), os.path.join(PKG_DIR, "man")])
+    if windows:
+        os.mkdir(os.path.join(PKG_DIR, "man"))
+    else:
+        run([os.path.join(REPO_ROOT, "tools", "build-man.sh"), os.path.join(PKG_DIR, "man")])
 
     if target.endswith("-linux-musl"):
         for b in ("irsync", "fileset"):
