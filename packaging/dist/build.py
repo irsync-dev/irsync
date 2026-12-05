@@ -48,6 +48,15 @@ def build(target):
     # target (musl-gcc from musl-tools), just as in CI.
     env = {k: v for k, v in os.environ.items() if k not in ("CC", "CXX")}
 
+    # On Windows, put the C runtime into the programs (crt-static), so they
+    # run without Microsoft's Visual C++ Redistributable installed. RUSTFLAGS
+    # applies to the target only, as --target is given: build scripts stay as
+    # they are.
+    windows = target.endswith("-windows-msvc")
+    if windows:
+        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
+    exe = ".exe" if windows else ""
+
     # Run from the repo root, a real git checkout, so irsync's build.rs bakes
     # in the commit. Default features only: never netsim or test-hooks.
     run(["cargo", "build", "--locked", "--profile", "dist", "--target", target,
@@ -55,13 +64,18 @@ def build(target):
 
     out = os.path.join(REPO_ROOT, "target", target, "dist")
     for b in ("irsync", "fileset"):
-        shutil.copy(os.path.join(out, b), os.path.join(PKG_DIR, b))
+        shutil.copy(os.path.join(out, b + exe), os.path.join(PKG_DIR, b + exe))
 
     # The man pages come from the book (tools/build-man.sh), into man/ here.
     # include = ["packaging/dist/man"] in dist-workspace.toml puts that
-    # directory in the tarball.
+    # directory in the archive. Windows has no man, and the winget manifest
+    # links to the online book, so there man/ stays empty: dist cannot leave
+    # an include out for one target, and stops when it is missing.
     shutil.rmtree(os.path.join(PKG_DIR, "man"), ignore_errors=True)
-    run([os.path.join(REPO_ROOT, "tools", "build-man.sh"), os.path.join(PKG_DIR, "man")])
+    if windows:
+        os.mkdir(os.path.join(PKG_DIR, "man"))
+    else:
+        run([os.path.join(REPO_ROOT, "tools", "build-man.sh"), os.path.join(PKG_DIR, "man")])
 
     if target.endswith("-linux-musl"):
         for b in ("irsync", "fileset"):
@@ -70,8 +84,18 @@ def build(target):
             if "statically linked" not in info and "static-pie linked" not in info:
                 raise Fail(f"{b} is not statically linked: {info}")
 
+    # A program that needs the C runtime DLLs names them in its imports.
+    if windows:
+        for b in ("irsync", "fileset"):
+            with open(os.path.join(PKG_DIR, b + exe), "rb") as f:
+                data = f.read().lower()
+            for dll in (b"vcruntime140.dll", b"msvcp140.dll", b"ucrtbase.dll",
+                        b"api-ms-win-crt-"):
+                if dll in data:
+                    raise Fail(f"{b}{exe} needs {dll.decode()}: the C runtime is not built in")
+
     # Every release runner builds for its own platform, so the binary runs here.
-    reported = subprocess.run([os.path.join(PKG_DIR, "irsync"), "--version"],
+    reported = subprocess.run([os.path.join(PKG_DIR, "irsync" + exe), "--version"],
                               capture_output=True, text=True, check=True).stdout.strip()
     if "unknown" in reported:
         raise Fail(f"irsync --version reports an unknown build: {reported}")

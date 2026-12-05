@@ -111,7 +111,8 @@ same Python as the others), plus the stand-ins `foo.sh` and `foo.cmd` that
 run it. `tools/tests/test_uv_programs.py` holds them to that; "The
 scripts" in `book/src/contributing/setup.md` describes it. Shell stays
 only where uv may be missing: the installers (`site/install.sh`,
-`packaging/installer/`, plain `/bin/sh`), `.github/scripts/freebsd-vm.sh`
+`packaging/installer/`, plain `/bin/sh`, and their PowerShell twins for
+Windows), `.github/scripts/freebsd-vm.sh`
 and the first stage of `tools/dev-setup.sh` (both install uv), and the
 fake programs the tests use.
 
@@ -166,8 +167,8 @@ pandoc and mandoc.
 `workflows` (after a change under `.github/`; actionlint and zizmor),
 `shell-scripts` (shellcheck on every shell script), `fuzz-build` (builds
 the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
-`release-build` (after a change to the release build or packaging; Linux
-only).
+`release-build` (after a change to the release build or packaging; Linux,
+or on Windows by name: `tools/ci.sh release-build`).
 
 On Windows, CI builds and tests the workspace without `stress` and
 `netstress`, the harnesses that need Unix. The Unix-only tests are behind

@@ -1584,11 +1584,13 @@ class SignTests(FakeGh):
             self.env["FAKE_MINISIGN_REAL"] = self.REAL_MINISIGN
         self.files = {}
         for t in release_targets():
-            self.files[f"irsync-{t}.tar.xz"] = f"tarball for {t}"
+            ext = "zip" if t.endswith("-windows-msvc") else "tar.xz"
+            self.files[f"irsync-{t}.{ext}"] = f"archive for {t}"
         self.files["source.tar.gz"] = "source"
         for name in list(self.files):
             self.files[name + ".sha256"] = f"{sha256(self.files[name])} *{name}\n"
         self.files["irsync-installer.sh"] = "#!/bin/sh\n"
+        self.files["irsync-installer.ps1"] = "param()\n"
         self.files["irsync.rb"] = "class Irsync\nend\n"
         self.files["dist-manifest.json"] = "{}"
         self.files["sha256.sum"] = "".join(

@@ -210,11 +210,8 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(cache), 1)
         self.assertEqual(cache[0]["with"]["workspaces"], ". -> ..\\..\\..\\t")
         self.assertEqual(win["needs"], "changes")
-        # Left out of a release run, like release-build, so it never holds
-        # up a release.
-        self.assertEqual(win["if"], j["release-build"]["if"])
-        self.assertEqual(win["if"],
-                         "${{ !inputs.plan && needs.changes.outputs.code == 'true' }}")
+        # In a release run too: the release ships Windows builds (#369).
+        self.assertEqual(win["if"], "needs.changes.outputs.code == 'true'")
         runs = [s.get("run", "").strip() for s in win["steps"]]
         self.assertIn("tools/ci.sh check", runs)
         nextest = [s for s in win["steps"] if step_uses(s, "taiki-e/install-action")]
@@ -624,10 +621,13 @@ class AttestationTests(unittest.TestCase):
         # so it can install the man pages too.
         dist = dist_config()["dist"]
         self.assertEqual(dist["installers"], ["homebrew"])
+        # The PowerShell one is ours too, for Windows.
         extra = dist["extra-artifacts"]
-        self.assertEqual(len(extra), 1)
-        self.assertEqual(extra[0]["artifacts"], ["irsync-installer.sh"])
-        self.assertEqual(extra[0]["build"][0], "packaging/installer/build-installer.sh")
+        self.assertEqual([e["artifacts"] for e in extra],
+                         [["irsync-installer.sh"], ["irsync-installer.ps1"]])
+        for e in extra:
+            self.assertEqual(e["build"], ["packaging/installer/build-installer.sh", "target/distrib",
+                                          e["artifacts"][0]])
 
     def test_packages_attested_not_uploaded(self):
         self.assertNotIn("gh release upload", read("packages.yml"))

@@ -11,7 +11,7 @@ someone promotes.
 
 | Path | What it holds |
 | --- | --- |
-| [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html), [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`install.sh`](../../../site/install.sh) | The landing page, the page served for an unknown URL outside `/book/`, and the files served next to them, copied as they are. |
+| [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html), [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The landing page, the page served for an unknown URL outside `/book/`, and the files served next to them, copied as they are. |
 | [`tailwind.css`](../../../site/tailwind.css) | The landing page's stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |

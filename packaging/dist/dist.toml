@@ -14,4 +14,6 @@ repository = "https://github.com/irsync-dev/irsync"
 homepage = "https://irsync.org"
 description = "irsync is a one-way directory synchroniser in the mould of rsync, rebuilt for today's networks."
 binaries = ["irsync", "fileset"]
-build-command = ["./build.sh"]
+# uv runs build.py directly, not through build.sh: dist starts the command
+# itself, and Windows cannot start a .sh file.
+build-command = ["uv", "run", "--script", "build.py"]

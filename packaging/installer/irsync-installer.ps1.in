@@ -1,0 +1,290 @@
+# Install irsync @VERSION@ for this account on Windows: irsync.exe and
+# fileset.exe into %LOCALAPPDATA%\Programs\irsync, which it adds to your user
+# PATH.
+#
+#   & .\irsync-installer.ps1                  install
+#   & .\irsync-installer.ps1 -NoModifyPath    install, but leave PATH alone
+#   & .\irsync-installer.ps1 -Uninstall       remove what the installer placed
+#   & .\irsync-installer.ps1 -From DIR        install from an unpacked release zip
+#   & .\irsync-installer.ps1 -Help
+#
+# https://irsync.org/install.ps1 checks this file's signature and runs it.
+# It downloads the release zip for this machine over HTTPS, checks its SHA-256
+# against the value written in below, and changes nothing until that check has
+# passed. It runs in Windows PowerShell 5.1 and in PowerShell 7. It never
+# calls exit, which would close a window that runs it through Invoke-Expression;
+# a failure is an error thrown.
+#
+# For tests only: IRSYNC_INSTALLER_ARCHIVE_DIR=DIR reads
+# DIR\irsync-<target>.zip instead of downloading it, and
+# IRSYNC_INSTALLER_ENVIRONMENT_KEY names a registry key (as HKCU:\Software\X)
+# that holds the user PATH instead of HKCU:\Environment; Windows is not told
+# of a change to it.
+[CmdletBinding()]
+param(
+    [switch]$Uninstall,
+    [switch]$NoModifyPath,
+    [string]$From,
+    [switch]$Help
+)
+
+# HTTPS only, also after a redirect: a redirect to plain HTTP would let anyone
+# on the network path swap the download.
+function Save-IrsyncHttps([string]$url, [string]$file) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    for ($i = 0; $i -lt 10; $i++) {
+        $uri = [Uri]$url
+        if ($uri.Scheme -ne 'https') { throw "refusing a download that is not HTTPS: $url" }
+        $req = [Net.HttpWebRequest]::Create($uri)
+        $req.AllowAutoRedirect = $false
+        $req.UserAgent = 'irsync-installer'
+        try { $resp = $req.GetResponse() }
+        catch [Net.WebException] {
+            if ($_.Exception.Response) { $resp = $_.Exception.Response } else { throw }
+        }
+        try {
+            $code = [int]$resp.StatusCode
+            if ($code -ge 300 -and $code -lt 400) {
+                $url = (New-Object Uri($uri, $resp.Headers['Location'])).AbsoluteUri
+                continue
+            }
+            if ($code -ne 200) { throw "HTTP $code" }
+            $out = [IO.File]::Create($file)
+            try { $resp.GetResponseStream().CopyTo($out) } finally { $out.Dispose() }
+            return
+        } finally { $resp.Close() }
+    }
+    throw "too many redirects"
+}
+
+# Everything runs inside the function, called on the last line, so a download
+# cut short runs nothing: a script without its closing brace does not parse.
+function Install-Irsync {
+    param([switch]$Uninstall, [switch]$NoModifyPath, [string]$From, [switch]$Help,
+          [bool]$FromGiven)
+    Set-StrictMode -Version 2.0
+    $ErrorActionPreference = 'Stop'
+
+    $version = '@VERSION@'
+    $baseUrl = '@BASE_URL@'
+    $page = 'https://github.com/irsync-dev/irsync/releases'
+    $cleanup = 'https://irsync.org/book/how-to/clean-up'
+
+    function Say([string]$msg) { [Console]::Error.WriteLine("irsync: $msg") }
+    # The message as one plain line; the error thrown after it, which
+    # PowerShell shows in its own colours and wrapping, only points to it.
+    function Die([string]$msg) {
+        [Console]::Error.WriteLine("irsync: $msg")
+        throw "irsync: stopped (see the message above)"
+    }
+
+    if ($Help) {
+        Write-Output "usage: irsync-installer.ps1 [-Uninstall | -Help] [-NoModifyPath] [-From DIR]"
+        Write-Output ""
+        Write-Output "Installs irsync $version into %LOCALAPPDATA%\Programs\irsync and adds that"
+        Write-Output "folder to your user PATH. -NoModifyPath leaves PATH alone. -Uninstall removes"
+        Write-Output "the programs and the PATH entry again; your config and state stay in place."
+        Write-Output "-From DIR installs from an unpacked release zip instead of downloading."
+        return
+    }
+    if ($Uninstall -and $FromGiven) { Die "-From installs, so it cannot go with -Uninstall" }
+    if ($FromGiven -and -not $From) { Die "-From needs a directory" }
+
+    # Windows PowerShell 5.1 has no $IsWindows; it only runs on Windows.
+    $onWindows = $true
+    if ($PSVersionTable.PSEdition -eq 'Core') { $onWindows = $IsWindows }
+    if (-not $onWindows) {
+        Die "this installer is for Windows. On Linux and macOS run: curl -LsSf https://irsync.org/install.sh | sh"
+    }
+
+    if (-not $env:LOCALAPPDATA) { Die "LOCALAPPDATA is not set" }
+    $dir = Join-Path $env:LOCALAPPDATA 'Programs\irsync'
+    $programs = @('irsync.exe', 'fileset.exe')
+
+    $envKey = 'HKCU:\Environment'
+    $broadcast = $true
+    if ($env:IRSYNC_INSTALLER_ENVIRONMENT_KEY) {
+        $envKey = $env:IRSYNC_INSTALLER_ENVIRONMENT_KEY
+        $broadcast = $false
+    }
+
+    # The user PATH as stored, with %VARIABLES% unexpanded, and its kind.
+    function Get-UserPath {
+        $key = Get-Item -LiteralPath $envKey -ErrorAction SilentlyContinue
+        $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+        if (-not $key) { return @('', $kind) }
+        $value = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }
+        return @([string]$value, $kind)
+    }
+    function Set-UserPath([string]$value, $kind) {
+        if (-not (Test-Path -LiteralPath $envKey)) { New-Item -Path $envKey -Force | Out-Null }
+        Set-ItemProperty -LiteralPath $envKey -Name 'Path' -Value $value -Type $kind
+        if ($broadcast) {
+            # Setting a user variable through .NET tells running programs
+            # (Explorer, new terminals) that the environment changed.
+            [Environment]::SetEnvironmentVariable('IRSYNC_INSTALLER_REFRESH', '1', 'User')
+            [Environment]::SetEnvironmentVariable('IRSYNC_INSTALLER_REFRESH', $null, 'User')
+        }
+    }
+    function Test-SameDir([string]$entry) {
+        $e = [Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"')).TrimEnd('\')
+        return $e -ieq $dir.TrimEnd('\')
+    }
+    function Test-OnPath([string]$list) {
+        return @($list -split ';' | Where-Object { $_ -ne '' -and (Test-SameDir $_) }).Count -gt 0
+    }
+
+    # Leftovers from an earlier install that replaced a running program.
+    function Remove-Leftovers {
+        if (Test-Path -LiteralPath $dir) {
+            Get-ChildItem -LiteralPath $dir -Filter '*.irsync-installer-*' -Force -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if ($Uninstall) {
+        foreach ($p in $programs) {
+            $f = Join-Path $dir $p
+            if (Test-Path -LiteralPath $f) {
+                # A running program cannot be deleted, but it can be renamed.
+                try { Remove-Item -LiteralPath $f -Force }
+                catch {
+                    $old = "$f.irsync-installer-old$PID"
+                    Move-Item -LiteralPath $f -Destination $old -Force
+                    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+                }
+                Say "removed $f"
+            }
+        }
+        Remove-Leftovers
+        if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+            Remove-Item -LiteralPath $dir -Force
+        }
+        $userPath, $kind = Get-UserPath
+        $entries = @($userPath -split ';' | Where-Object { $_ -ne '' })
+        $kept = @($entries | Where-Object { -not (Test-SameDir $_) })
+        if ($kept.Count -ne $entries.Count) {
+            Set-UserPath ($kept -join ';') $kind
+            Say "removed $dir from your user PATH"
+        }
+        Say "left your config and state in place; to remove them too, see $cleanup"
+        return
+    }
+
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("irsync-installer." + [Guid]::NewGuid().ToString('N'))
+    $noFileset = $false
+    try {
+        if ($FromGiven) {
+            $src = $From
+            if (-not (Test-Path -LiteralPath (Join-Path $src 'irsync.exe') -PathType Leaf)) {
+                Die "$From has no irsync.exe; nothing was installed"
+            }
+        } else {
+            # The machine's own architecture, also from an x64 PowerShell that
+            # runs emulated on ARM64: the registry has the native one.
+            $arch = $null
+            try {
+                $arch = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
+            } catch { $arch = $null }
+            if (-not $arch) {
+                $arch = $env:PROCESSOR_ARCHITEW6432
+                if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
+            }
+            if ($arch -eq 'AMD64') {
+                $target = 'x86_64-pc-windows-msvc'; $sha = '@SHA256_X86_64_PC_WINDOWS_MSVC@'
+            } elseif ($arch -eq 'ARM64') {
+                $target = 'aarch64-pc-windows-msvc'; $sha = '@SHA256_AARCH64_PC_WINDOWS_MSVC@'
+            } else {
+                Die "there is no irsync build for Windows on $arch. Builds exist for x86_64 and ARM64. Releases are listed at $page"
+            }
+            $name = "irsync-$target.zip"
+            $url = "$baseUrl/$name"
+            New-Item -ItemType Directory -Path $work | Out-Null
+            $zip = Join-Path $work $name
+            if ($env:IRSYNC_INSTALLER_ARCHIVE_DIR) {
+                $local = Join-Path $env:IRSYNC_INSTALLER_ARCHIVE_DIR $name
+                try { Copy-Item -LiteralPath $local -Destination $zip }
+                catch { Die "could not read $local" }
+            } else {
+                Say "downloading $url"
+                try { Save-IrsyncHttps $url $zip }
+                catch { Die "could not download $($url): $($_.Exception.Message)" }
+            }
+            # .NET itself, not Get-FileHash or Expand-Archive: a Windows
+            # PowerShell started from PowerShell 7 inherits a module path
+            # where it cannot load them.
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            $stream = [IO.File]::OpenRead($zip)
+            try { $got = -join ($hasher.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) }
+            finally { $stream.Dispose(); $hasher.Dispose() }
+            if ($got -ne $sha) {
+                Die "checksum mismatch for $($name): expected $sha, got $got. Nothing was installed. Try again; if it keeps failing, report it at https://github.com/irsync-dev/irsync/issues"
+            }
+            $src = Join-Path $work 'x'
+            try {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip, $src)
+            }
+            catch { Die "could not unpack $($name): $($_.Exception.Message)" }
+            foreach ($p in $programs) {
+                if (-not (Test-Path -LiteralPath (Join-Path $src $p) -PathType Leaf)) {
+                    Die "$name has no $p; nothing was installed"
+                }
+            }
+        }
+
+        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        catch { Die "cannot create $($dir): $($_.Exception.Message); nothing was installed" }
+        Remove-Leftovers
+
+        # Copy to a temporary name beside the target, then move it in. A
+        # running program cannot be overwritten, but it can be renamed: the
+        # old file moves aside first and is removed once it is free.
+        foreach ($p in $programs) {
+            $s = Join-Path $src $p
+            if (-not (Test-Path -LiteralPath $s -PathType Leaf)) { $noFileset = $true; continue }
+            $t = Join-Path $dir $p
+            $part = "$t.irsync-installer-part$PID"
+            try {
+                Copy-Item -LiteralPath $s -Destination $part -Force
+                if (Test-Path -LiteralPath $t) {
+                    $old = "$t.irsync-installer-old$PID"
+                    Move-Item -LiteralPath $t -Destination $old -Force
+                    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+                }
+                Move-Item -LiteralPath $part -Destination $t -Force
+            } catch {
+                Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+                Die "could not install $($t): $($_.Exception.Message)"
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    if ($NoModifyPath) {
+        $userPath, $kind = Get-UserPath
+        if (-not (Test-OnPath $userPath)) {
+            Say "$dir is not on your PATH (-NoModifyPath). Add it to run irsync by name."
+        }
+    } else {
+        $userPath, $kind = Get-UserPath
+        if (-not (Test-OnPath $userPath)) {
+            $new = $dir
+            if ($userPath.TrimEnd(';')) { $new = $userPath.TrimEnd(';') + ';' + $dir }
+            Set-UserPath $new $kind
+            Say "added $dir to your user PATH; new terminals find irsync"
+        }
+        # This session finds it at once.
+        if (-not (Test-OnPath $env:Path)) { $env:Path = $env:Path.TrimEnd(';') + ';' + $dir }
+    }
+
+    Say "installed irsync $version"
+    if ($noFileset) { Say "installed without fileset: $From has none" }
+    Say "the manual is online: https://irsync.org/book/"
+}
+
+# In braces: cut short anywhere in this line, the script does not parse.
+$fromGiven = $PSBoundParameters.ContainsKey('From')
+& { Install-Irsync -Uninstall:$Uninstall -NoModifyPath:$NoModifyPath -From $From -Help:$Help -FromGiven:$fromGiven }

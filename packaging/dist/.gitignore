@@ -1,4 +1,6 @@
-# Binaries copied here by build.sh for cargo dist to package.
+# Binaries copied here by build.py for cargo dist to package (.exe on Windows).
 /irsync
 /fileset
+/irsync.exe
+/fileset.exe
 /man/

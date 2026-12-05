@@ -207,8 +207,11 @@ def run(argv):
         die("found no targets in dist-workspace.toml.")
     files = []
     for t in targets:
-        files += [f"irsync-{t}.tar.xz", f"irsync-{t}.tar.xz.sha256"]
-    files += ["source.tar.gz", "source.tar.gz.sha256", "irsync-installer.sh", "irsync.rb",
+        # dist packs Windows builds as zips, the others as tarballs.
+        archive = f"irsync-{t}.zip" if t.endswith("-windows-msvc") else f"irsync-{t}.tar.xz"
+        files += [archive, archive + ".sha256"]
+    files += ["source.tar.gz", "source.tar.gz.sha256", "irsync-installer.sh",
+              "irsync-installer.ps1", "irsync.rb",
               "sha256.sum", "dist-manifest.json"]
 
     want = sorted(files)

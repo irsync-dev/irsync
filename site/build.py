@@ -152,7 +152,7 @@ def build(out, local):
 
     # The landing page files and install.sh. Everything else in site/ (the
     # tools, the sources, the scripts, the deploy settings) stays behind.
-    for name in ("404.html", "robots.txt", "_headers", "install.sh", "favicon.svg"):
+    for name in ("404.html", "robots.txt", "_headers", "install.sh", "install.ps1", "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
     # The landing page itself, with the release versions from git written in.
     tool("versions.py", "render", ROOT, os.path.join(SITE, "index.html"),

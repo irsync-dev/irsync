@@ -29,7 +29,8 @@ local run and CI run the same commands.
   workflows      the workflow rule tests, actionlint and zizmor
   shell-scripts  shellcheck on every shell script in the repository
   release-build  the release build for this machine's Linux musl target,
-                 dist's global build, and our installer run on the result
+                 dist's global build, and our installer run on the result;
+                 on Windows, the zip for this machine's Windows target
   freebsd-build  the FreeBSD tarball; FreeBSD x86_64 only
   fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
                  seeds (fuzz/seeds), with the nightly in
@@ -44,8 +45,9 @@ local run and CI run the same commands.
 
 With no job it runs all of them but fuzz, miri and typecheck, the quick
 ones first.
-fuzz-build and release-build run on Linux only, freebsd-build on FreeBSD
-only; a run of everything leaves each out elsewhere.
+fuzz-build runs on Linux only, release-build on Linux and Windows (by
+name only), freebsd-build on FreeBSD only; a run of everything leaves each
+out elsewhere.
 
 tools/dev-setup.sh installs or names the tools this needs. Two things only
 GitHub does: the macOS and arm64 runs, and the dependency review of a pull
@@ -55,7 +57,8 @@ Environment:
   CARGO_BUILD_TARGET  check builds and tests for this target (CI sets it
                       for the musl runs of a release)
   CI_RELEASE_TARGET   release-build builds this target instead of
-                      $(uname -m)-unknown-linux-musl
+                      $(uname -m)-unknown-linux-musl, or on Windows
+                      this machine's ARCH-pc-windows-msvc
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import filecmp
@@ -67,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -326,8 +330,12 @@ def needs_typecheck():
 
 def needs_release_build():
     global missing
+    if os_name == "Windows":
+        need("dist (cargo-dist)", ["dist", "--version"])
+        need("pwsh (PowerShell 7)", ["pwsh", "-NoProfile", "-Command", "exit 0"])
+        return
     if os_name != "Linux":
-        err("ci.sh: release-build runs on Linux only")
+        err("ci.sh: release-build runs on Linux and Windows only")
         missing = True
         return
     need("dist (cargo-dist)", ["dist", "--version"])
@@ -728,9 +736,91 @@ def tar_list(target):
     return set(contents.split("\n"))
 
 
+def version_of_dist():
+    """The version in packaging/dist/dist.toml."""
+    with open("packaging/dist/dist.toml") as f:
+        for line in f:
+            if line.startswith('version = "'):
+                return line.split('"')[1]
+    return ""
+
+
+def windows_target():
+    """This machine's Windows release target. platform.machine() names the
+    Windows architecture (AMD64, ARM64); Git Bash's uname -m does not, as it
+    runs emulated on ARM64."""
+    machine = platform.machine().upper()
+    arch = {"AMD64": "x86_64", "X86_64": "x86_64", "ARM64": "aarch64"}.get(machine, machine.lower())
+    return f"{arch}-pc-windows-msvc"
+
+
+def job_release_build_windows(target):
+    """The Windows release build: dist and packaging/dist/build.py, then a
+    look inside the zip. build.py has already run irsync.exe and checked that
+    both programs carry their C runtime."""
+    run([stand_in(".github/scripts/release-yml.sh"), "check"])
+    run(["dist", "build", "--artifacts=local", f"--target={target}"])
+    print("\n== the zip holds both programs at its top, and no man pages", flush=True)
+    path = f"target/distrib/irsync-{target}.zip"
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+    except (OSError, zipfile.BadZipFile) as e:
+        err(f"ci.sh: cannot read {path}: {e}")
+        raise Failed(1)
+    print("\n".join(sorted(names)), flush=True)
+    for name in ["irsync.exe", "fileset.exe"]:
+        if name not in names:
+            err(f"ci.sh: {name} is not in {path}")
+            raise Failed(1)
+    # Windows has no man; the winget manifest links to the online book. dist
+    # includes man/ in every archive, so it is there, but empty.
+    pages = sorted(n for n in names if n.startswith("man/") and n != "man/")
+    if pages:
+        err(f"ci.sh: {path} holds man pages: {' '.join(pages)}")
+        raise Failed(1)
+
+    print("\n== our PowerShell installer installs from the zip", flush=True)
+    # The other Windows zip was not built here; a stand-in fills in its
+    # checksum. The installer picks this machine's own.
+    other = [t for t in ("aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc") if t != target][0]
+    tmp = tempfile.mkdtemp()
+    try:
+        standin = f"{tmp}/irsync-{other}.zip.sha256"
+        with open(standin, "w", newline="\n") as f:
+            f.write(f"{0:064d}  irsync-{other}.zip\n")
+        shutil.copy(f"target/distrib/irsync-{target}.zip.sha256", tmp)
+        run([sys.executable, "packaging/installer/build-installer.py", tmp, f"{tmp}/irsync-installer.ps1"])
+        # Its own user PATH key, so the test never touches yours.
+        key = f"Software\\irsync-ci-{os.getpid()}"
+        env = dict(os.environ, LOCALAPPDATA=f"{tmp}\\local",
+                   IRSYNC_INSTALLER_ARCHIVE_DIR=os.path.abspath("target/distrib"),
+                   IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{key}")
+        os.mkdir(f"{tmp}/local")
+        try:
+            run(["pwsh", "-NoProfile", "-NonInteractive", "-File", f"{tmp}/irsync-installer.ps1"], env=env)
+            reported = output([f"{tmp}/local/Programs/irsync/irsync.exe", "--version"])
+            if version_of_dist() not in reported:
+                err(f"ci.sh: the installed irsync reports '{reported}'")
+                raise Failed(1)
+            print(reported, flush=True)
+        finally:
+            subprocess.run(["reg", "delete", f"HKCU\\{key}", "/f"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\n== the PowerShell installer's own tests", flush=True)
+    run([sys.executable, "-m", "unittest", "discover", "-s", "packaging/tests",
+         "-p", "test_installer_ps1.py"])
+
+
 def job_release_build():
     """The release build itself (dist and packaging/dist/build.sh), so a
     broken release build shows up before a tag is pushed."""
+    if os_name == "Windows":
+        job_release_build_windows(os.environ.get("CI_RELEASE_TARGET") or windows_target())
+        return
     target = os.environ.get("CI_RELEASE_TARGET") or f"{uname('-m')}-unknown-linux-musl"
     # release.yml must be what release-yml.sh makes from dist-workspace.toml.
     run([".github/scripts/release-yml.sh", "check"])
@@ -777,13 +867,16 @@ def job_release_build():
     # source tarball and sha256.sum; with the stand-ins they are not the
     # release's, so they go too.
     standins = []
-    for t in ("aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"):
-        path = f"target/distrib/irsync-{t}.tar.xz.sha256"
+    for archive in ("aarch64-apple-darwin.tar.xz", "aarch64-unknown-linux-musl.tar.xz",
+                    "x86_64-unknown-linux-musl.tar.xz", "aarch64-pc-windows-msvc.zip",
+                    "x86_64-pc-windows-msvc.zip"):
+        path = f"target/distrib/irsync-{archive}.sha256"
         if not os.path.isfile(path):
             with open(path, "w", newline="\n") as f:
-                f.write(f"{0:064d}  irsync-{t}.tar.xz\n")
+                f.write(f"{0:064d}  irsync-{archive}\n")
             standins.append(path)
     global_ = ["irsync-installer.sh", "target/distrib/irsync-installer.sh",
+               "irsync-installer.ps1", "target/distrib/irsync-installer.ps1",
                "target/distrib/irsync.rb", "target/distrib/source.tar.gz",
                "target/distrib/source.tar.gz.sha256", "target/distrib/sha256.sum"]
 
