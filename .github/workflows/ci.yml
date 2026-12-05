@@ -262,9 +262,9 @@ jobs:
       - name: Install pandoc
         if: runner.os == 'Windows'
         run: |
+          # Chocolatey's shim for it is on PATH already.
           choco install pandoc --no-progress -y
-          echo "C:\Program Files\Pandoc" >> "$GITHUB_PATH"
-          "/c/Program Files/Pandoc/pandoc" --version | head -1
+          pandoc --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Saved on main only: a pull request restores main's caches, but
