@@ -1129,24 +1129,27 @@ mod tests {
         let len = 1 << 20;
         fs::write(&p, vec![0x5A; len]).unwrap();
         let dense = fsutil_sparse("queryflag", &p);
-        let mut f = OpenOptions::new().read(true).write(true).open(&p).unwrap();
+        let f = OpenOptions::new().read(true).write(true).open(&p).unwrap();
         assert!(punch_hole(&f, 262_144, 524_288).unwrap());
-        let mut back = Vec::new();
-        f.read_to_end(&mut back).unwrap();
-        assert!(back[..262_144].iter().all(|&b| b == 0x5A));
-        assert!(back[262_144..786_432].iter().all(|&b| b == 0));
-        assert!(back[786_432..].iter().all(|&b| b == 0x5A));
         drop(f);
-        assert_eq!(lstat(&p).unwrap().size, len as u64);
-        // The flag's text is in the system's language: it differs from the
-        // one for the file before, whatever the language.
-        assert_ne!(fsutil_sparse("queryflag", &p), dense);
+        // The hole is checked before the file is read. Reading the hole
+        // through a handle that can write, then flushing or closing it, has
+        // been seen to write the zeros back as data on CI runners (#500),
+        // which is about the read, not the punch.
         let ranges = fsutil_sparse("queryrange", &p);
         assert_eq!(
             ranges.lines().filter(|l| l.contains("0x")).count(),
             2,
             "{ranges}"
         );
+        // The flag's text is in the system's language: it differs from the
+        // one for the file before, whatever the language.
+        assert_ne!(fsutil_sparse("queryflag", &p), dense);
+        assert_eq!(lstat(&p).unwrap().size, len as u64);
+        let back = fs::read(&p).unwrap();
+        assert!(back[..262_144].iter().all(|&b| b == 0x5A));
+        assert!(back[262_144..786_432].iter().all(|&b| b == 0));
+        assert!(back[786_432..].iter().all(|&b| b == 0x5A));
     }
 
     #[test]
