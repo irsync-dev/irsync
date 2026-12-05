@@ -179,10 +179,12 @@ fn a_killed_update_is_repaired_by_the_next_update() {
     assert_eq!((outcome, out.as_str()), (Outcome::Clean, ""));
 }
 
-/// redb panics on some damaged files. `fileset` reports the manifest as damaged, and
-/// redb's own panic message stays off stderr.
+/// A damaged manifest is reported as damaged, in one line. Every open checks the
+/// file first, so redb never gets to read a damaged page, where it could panic;
+/// a panic would still be reported the same way, with redb's message kept off
+/// stderr.
 #[test]
-fn a_panic_inside_redb_is_reported_as_damage_and_nothing_else() {
+fn a_damaged_manifest_is_reported_as_damage_and_nothing_else() {
     let dir = many_files(200);
     run_update(dir.path(), Backend::Redb, false, false);
     let manifest = dir.path().join(REDB_NAME);
@@ -213,12 +215,12 @@ fn a_panic_inside_redb_is_reported_as_damage_and_nothing_else() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!err.contains("panicked"), "case {case}: {err}");
-        if err.contains("its redb database cannot be read") {
+        if err.contains("the manifest is damaged") {
             assert_eq!(out.status.code(), Some(2), "case {case}: {err}");
             assert_eq!(err.lines().count(), 1, "case {case}: {err}");
             caught += 1;
         }
     }
-    // Without a case where redb panicked, this would have shown nothing.
+    // Without a case where the damage was found, this would have shown nothing.
     assert!(caught > 0);
 }

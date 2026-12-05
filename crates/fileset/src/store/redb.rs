@@ -16,7 +16,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use prost::Message;
 use redb::{
     Builder, CompactionMode, Database, DatabaseError, Durability, ReadOnlyDatabase,
-    ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction,
+    ReadTransaction, ReadableDatabase, ReadableTable, StorageError, TableDefinition,
+    WriteTransaction,
 };
 use std::cell::Cell;
 use std::io::Read;
@@ -78,6 +79,10 @@ fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     let caught = catch_unwind(AssertUnwindSafe(f));
     GUARDED.set(GUARDED.get() - 1);
     match caught {
+        // redb found the file unsound while reading it.
+        Ok(Err(e)) if matches!(e.downcast_ref(), Some(StorageError::Corrupted(_))) => {
+            Err(e.context("the manifest is damaged"))
+        }
         Ok(r) => r,
         Err(_) => bail!("the manifest is damaged: its redb database cannot be read"),
     }
@@ -271,6 +276,11 @@ fn read_meta(db: &Db) -> Result<Meta> {
 /// What an open says about a file redb will not open as it is.
 fn open_error(path: &Path, mode: OpenMode, e: DatabaseError) -> anyhow::Error {
     match e {
+        // The integrity check on open found a page that does not match its checksum, or a
+        // tree that does not hold together, and could not repair it.
+        DatabaseError::Storage(StorageError::Corrupted(why)) => {
+            anyhow!("the manifest is damaged: it failed redb's integrity check ({why})")
+        }
         // An open for reading repairs nothing, and the file lacks what a clean close
         // writes last.
         DatabaseError::RepairAborted if mode == OpenMode::ReadOnly => anyhow!(
@@ -325,8 +335,12 @@ impl RedbStore {
                         .open(path)
                         .map_err(|e| open_error(path, mode, e))?,
                 ),
+                // A read trusts the page numbers in branch pages, so a crafted file could
+                // make a scan walk the same pages for ever (#250). The integrity check
+                // verifies every page first, and visits each at most once.
                 OpenMode::ReadOnly => Db::Read(
                     Builder::new()
+                        .set_check_integrity_on_open(true)
                         .open_read_only(path)
                         .map_err(|e| open_error(path, mode, e))?,
                 ),
