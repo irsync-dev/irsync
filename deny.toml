@@ -66,10 +66,9 @@ allow = [
 confidence-threshold = 0.9
 
 [sources]
-# crates.io, and upstream iroh (pinned to a commit in Cargo.toml). Nothing else.
+# crates.io only. Nothing else.
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/n0-computer/iroh"]
 
 [bans]
 # A second version of a crate fails the check. A crate may have more than one

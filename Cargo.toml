@@ -43,8 +43,8 @@ protox = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util", "parking_lot"] }
 # No default features: they bring `tls-ring`. aws-lc-rs has the ML-KEM that the
 # hybrid key exchange needs (net/endpoint.rs); ring has none.
-iroh = { version = "1.5", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
-iroh-base = "1.5"
+iroh = { version = "1.6", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
+iroh-base = "1.6"
 # For the UDP buffer probe (net/udp_buffers.rs); netwatch already uses it.
 socket2 = "0.6"
 n0-watcher = "1"
@@ -123,17 +123,6 @@ cpu-time = "1"
 # which no target builds but cargo-deny counts once Windows is among its
 # targets; move to 3.5.3 after 2026-11-25 to drop it.
 ctrlc = "=3.5.2"
-
-# iroh 1.5.0 plus one commit, taken from upstream: noq reads tokio's
-# clock, so tests on tokio's paused clock can skip ahead
-# (n0-computer/iroh#4677, merged right after 1.5.0). Drop this once a
-# release has it. The other crates come from the same commit so that each
-# has one source.
-[patch.crates-io]
-iroh = { git = "https://github.com/n0-computer/iroh", rev = "970c5690e7358f92d393c33ad373094004bdca46" }
-iroh-base = { git = "https://github.com/n0-computer/iroh", rev = "970c5690e7358f92d393c33ad373094004bdca46" }
-iroh-dns = { git = "https://github.com/n0-computer/iroh", rev = "970c5690e7358f92d393c33ad373094004bdca46" }
-iroh-relay = { git = "https://github.com/n0-computer/iroh", rev = "970c5690e7358f92d393c33ad373094004bdca46" }
 
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries
