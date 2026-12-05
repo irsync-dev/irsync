@@ -668,3 +668,27 @@ fn long_path_name_expands_a_short_name_without_a_tilde() {
         "{long:?}"
     );
 }
+
+/// A file still being deleted the old way takes its name until the last
+/// handle closes; creating a file there is refused with "access denied",
+/// which says nothing. `open_private` says it is in use instead, so a
+/// caller can wait for the name to come free.
+#[test]
+fn creating_over_a_file_being_deleted_is_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.lock");
+    std::fs::write(&path, b"").unwrap();
+    let held = testutil::start_deleting(&path).unwrap();
+    let how = Open {
+        read: false,
+        write: true,
+        create: Create::New,
+        truncate: false,
+        nonblock: false,
+        mode: 0o600,
+    };
+    let e = open_private(&path, how).unwrap_err();
+    assert_eq!(cause(&e), Cause::InUse, "{e}");
+    drop(held);
+    open_private(&path, how).unwrap();
+}

@@ -140,6 +140,42 @@ fn file_authorizer_waits_for_the_config_lock() {
     assert!(!lock.exists());
 }
 
+/// A lock that another editor is just releasing does not fail the add
+/// either: on Windows the lock file can linger for a moment as "being
+/// deleted", where creating a new one is refused with "access denied".
+#[test]
+#[cfg(windows)]
+fn file_authorizer_waits_for_a_config_lock_being_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("irsync.toml");
+    irsync_engine::fs::private::write(
+        &config,
+        format!(
+            "{}[clients.c]\nclient_id = \"{}\"\nall_paths = \"rw\"\n",
+            state_line(dir.path()),
+            id(1)
+        ),
+    )
+    .unwrap();
+    let lock = dir.path().join("irsync.toml.lock");
+    std::fs::write(&lock, b"").unwrap();
+    let deleting = irsync_engine::platform::testutil::start_deleting(&lock).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(deleting);
+    });
+    let authz = FileAuthorizer::new(Paths::resolve(Some(&config)));
+    let root = dir.path().join("data");
+    std::fs::create_dir(&root).unwrap();
+    authz
+        .add_auto_export(&root, id(1), Access::ReadWrite)
+        .expect("add after the lock is released");
+    release.join().unwrap();
+    let snap = authz.snapshot().unwrap();
+    assert_eq!(snap.exports.values().filter(|e| e.auto).count(), 1);
+    assert!(!lock.exists());
+}
+
 #[test]
 fn auto_export_dir_missing_pull_is_not_found() {
     let tmp = tempfile::tempdir().unwrap();

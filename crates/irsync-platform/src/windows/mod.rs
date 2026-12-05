@@ -967,6 +967,22 @@ pub fn open_read_nofollow(path: &Path) -> io::Result<File> {
     open_nofollow(options, path)
 }
 
+/// [`ERROR_DELETE_PENDING`] when `path` names a file being deleted, which
+/// keeps its name until its last handle closes: the standard library
+/// reports opening or creating one as "access denied", as it does an ACL.
+/// The native open says which it is. `None` when it is not that.
+fn delete_pending(path: &Path) -> Option<io::Error> {
+    let name: Vec<u16> = path.file_name()?.encode_wide().collect();
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let e = Dir::open_root(parent)
+        .and_then(|d| d.open_existing(&name, 0))
+        .err()?;
+    (e.raw_os_error() == Some(ERROR_DELETE_PENDING as i32)).then_some(e)
+}
+
 /// Opens `path` as `options` say (std's default sharing: read, write and
 /// delete), as [`open_read_nofollow`] does: a final link is opened itself
 /// and refused, a directory refused, links before it followed. `options`
@@ -982,7 +998,8 @@ fn open_nofollow(mut options: std::fs::OpenOptions, path: &Path) -> io::Result<F
             return Err(match lstat(path) {
                 Ok(st) if matches!(st.kind, Kind::Symlink | Kind::Other) => link_refused(),
                 Ok(st) if st.kind == Kind::Dir => is_a_directory(),
-                _ => e,
+                Ok(_) => e,
+                Err(_) => delete_pending(path).unwrap_or(e),
             })
         }
         Err(e) => return Err(e),
