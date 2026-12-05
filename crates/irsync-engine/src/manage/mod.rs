@@ -196,20 +196,34 @@ pub fn lock_config(path: &Path) -> Result<ConfigLock, ManageError> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".lock");
     let lock = parent.join(name);
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-    {
+    let how = crate::platform::Open {
+        read: false,
+        write: true,
+        create: crate::platform::Create::New,
+        truncate: false,
+        nonblock: false,
+        mode: 0o600,
+    };
+    match crate::platform::open_private(&lock, how) {
         Ok(file) => Ok(ConfigLock {
             path: path.to_path_buf(),
             lock,
             file: Some(file),
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ManageError::Locked {
-            path: path.to_path_buf(),
-            lock,
-        }),
+        // In use: a lock file that another editor is just releasing, on
+        // Windows, where it can keep its name for a moment while it is
+        // deleted. Still held, then, for anyone who waits.
+        Err(e)
+            if matches!(
+                crate::platform::cause(&e),
+                crate::platform::Cause::AlreadyThere | crate::platform::Cause::InUse
+            ) =>
+        {
+            Err(ManageError::Locked {
+                path: path.to_path_buf(),
+                lock,
+            })
+        }
         Err(source) => Err(ManageError::Io { path: lock, source }),
     }
 }

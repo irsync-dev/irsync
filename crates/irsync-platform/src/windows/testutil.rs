@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
     FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
 };
 
@@ -258,6 +258,24 @@ impl Drop for Swap {
             }
         }
     }
+}
+
+/// Starts deleting the file `path` the old way, which Windows still uses
+/// where a file system or an older system lacks the POSIX way: the name
+/// stays until the returned handle closes, and until then opening or
+/// creating a file of that name fails with "access denied" (the file is
+/// "delete pending"). Dropping the handle finishes the delete.
+pub fn start_deleting(path: &Path) -> io::Result<std::fs::File> {
+    let held = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | DELETE)
+        .share_mode(super::SHARE_ALL)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    super::native::set(
+        held.as_handle(),
+        &super::native::DispositionInfo { delete_file: 1 },
+    )?;
+    Ok(held)
 }
 
 /// Sets the modification time of `p`, a file or a directory, a final link
