@@ -743,7 +743,7 @@ impl Harness {
     ) -> (Harness, Endpoint) {
         limit::step(
             "setting up a harness".into(),
-            Self::build_now(base, configure, seed, extra),
+            Box::pin(Self::build_now(base, configure, seed, extra)),
         )
         .await
     }
@@ -870,7 +870,8 @@ impl Harness {
         local: irsync_engine::session::LocalSide,
     ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         let what = format!("{} with reconnects", Self::describe(&hello));
-        limit::step(what, self.run_reconnect_now(opts, hello, ropts, local)).await
+        let run = Box::pin(self.run_reconnect_now(opts, hello, ropts, local));
+        limit::step(what, run).await
     }
 
     async fn run_reconnect_now(
@@ -936,7 +937,7 @@ impl Harness {
         remote_path: &[u8],
     ) -> anyhow::Result<irsync_proto::v1::path_info::Kind> {
         let what = format!("probe of {}", String::from_utf8_lossy(remote_path));
-        limit::step(what, self.probe_now(remote_path)).await
+        limit::step(what, Box::pin(self.probe_now(remote_path))).await
     }
 
     async fn probe_now(
@@ -1016,7 +1017,8 @@ impl Harness {
         local: irsync_engine::session::LocalSide,
     ) -> anyhow::Result<irsync_engine::session::Outcome> {
         let what = Self::describe(&hello);
-        limit::step(what, self.run_hello_now(opts, hello, local)).await
+        let run = Box::pin(self.run_hello_now(opts, hello, local));
+        limit::step(what, run).await
     }
 
     /// "push to m" or "pull from m", for a time limit's report.
