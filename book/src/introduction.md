@@ -71,7 +71,39 @@ brew install irsync-dev/tap/irsync
 Debian, Ubuntu, Fedora and RHEL, from v0.1.0 on: the apt and dnf setup
 commands are on [dist.irsync.org](https://dist.irsync.org).
 
-You can also download a tarball from the
+On Windows 10 (version 1809 or later) and Windows 11, on x64 or ARM64,
+winget installs both programs and puts them on your `PATH`:
+
+```powershell
+winget install irsync.irsync
+```
+
+Until v0.1.0 is out, install `irsync.irsync.beta` instead.
+`irsync.irsync.alpha` takes the newest release of any kind. Install only
+one of the three: each adds the commands `irsync` and `fileset`. Open a
+new terminal afterwards, so it sees the new `PATH`. `winget upgrade`
+updates irsync and `winget uninstall` removes it, with the same name.
+Windows gets no man pages; the manual is this book.
+
+Without winget, the PowerShell install script puts both programs in
+`%LOCALAPPDATA%\Programs\irsync` and adds that folder to your user `PATH`:
+
+```powershell
+irm https://irsync.org/install.ps1 | iex
+```
+
+To give it options, such as `-Beta`, run it as a script block:
+
+```powershell
+& ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta
+```
+
+It checks the installer's signature as `install.sh` does, and
+`-RequireSignature` makes it stop when it cannot. `-NoModifyPath` leaves
+`PATH` alone, and `-Uninstall` removes what it installed. Releases before
+v0.1.0-beta.8 have no Windows files.
+
+You can also download a tarball or a Windows zip from the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases).
 
 For anything else, build from source with Rust's `cargo`. You need Rust 1.96
@@ -83,9 +115,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you h
 cargo install --git https://github.com/irsync-dev/irsync irsync
 ```
 
-Release binaries cover Linux on x86_64 and arm64, and macOS on Apple Silicon.
-Other Linux and macOS machines can build from source. All of these are
-supported, as client and as daemon.
+Release binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon,
+and Windows on x64 and ARM64. Other Linux and macOS machines can build from
+source. All of these are supported, as client and as daemon.
 
 With ssh, the client is enough: `irsync pair` installs irsync, fileset and
 the manual pages on the server. A released irsync downloads the release files
@@ -96,6 +128,8 @@ sends only its own files, so it can set up only a server with the same OS and
 CPU. For another server, and for a platform with no release files (an Intel
 Mac, for example), install irsync on both machines and set the server up by
 hand ([Your first sync](tutorial/first-sync.md#set-the-server-up-by-hand)).
+`pair` does not run on Windows yet, and cannot set up a Windows server
+either ([Windows](reference/limitations.md#windows)).
 
 ## Quick start
 

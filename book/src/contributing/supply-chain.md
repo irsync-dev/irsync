@@ -277,12 +277,20 @@ one repository with "Contents: read and write" and nothing else:
 | for `HOMEBREW_TAP_TOKEN` | `irsync-dev/homebrew-tap` |
 | for `PACKAGES_REPO_TOKEN` | `irsync-dev/packages` |
 
+The third token, for `WINGET_TOKEN`, cannot be fine-grained: komac opens
+pull requests on `microsoft/winget-pkgs` from a fork, and only a classic
+token may do that. Make it on a separate GitHub account that owns the fork
+and is not a member of `irsync-dev`, with the `public_repo` scope only
+("winget" under [One-time setup](releasing.md#one-time-setup)). Then a
+leaked token reaches that account's fork, not irsync's repositories.
+
 **4. Environments and their secrets.** Run `tools/github_settings.py apply`
 first: it creates the `release` and `site` environments. Then:
 
 ```sh
 gh secret set --env release HOMEBREW_TAP_TOKEN
 gh secret set --env release PACKAGES_REPO_TOKEN
+gh secret set --env release WINGET_TOKEN
 gh secret set --env release PACKAGES_GPG_PRIVATE_KEY < private-subkey.asc
 gh secret set --env release PACKAGES_GPG_PASSPHRASE < passphrase.txt
 gh secret set --env site CLOUDFLARE_API_TOKEN_DEV

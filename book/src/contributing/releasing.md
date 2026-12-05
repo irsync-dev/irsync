@@ -11,9 +11,9 @@ Only three kinds of version release anything:
 
 | Version | What it is | Where it goes |
 | --- | --- | --- |
-| `X.Y.Z` | A stable release | GitHub Release, Homebrew, apt, dnf |
-| `X.Y.Z-beta.N` | A beta | GitHub Release only |
-| `X.Y.Z-alpha.N` | An alpha | GitHub Release only |
+| `X.Y.Z` | A stable release | GitHub Release, Homebrew, apt, dnf, winget (`irsync.irsync`, `.beta` and `.alpha`) |
+| `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`) |
+| `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`) |
 
 The tag is the version with a `v` in front: `vX.Y.Z`. Any other version
 stops the gate with an error within seconds, before the tests. Nothing is
@@ -324,6 +324,20 @@ on a `v*` tag:
     pages where `man` looks. This happens before the tap is checked out
     with its token. The script fails if dist's formula template changed,
     so look at the formula then.
+- **winget** (every release). This job waits for the same approval of
+  `release`; for a stable release, the one click starts it with the
+  others.
+  [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) runs
+  [`winget-manifests.py`](../../../packaging/winget/winget-manifests.py),
+  which writes the winget manifests for the release's Windows zips, then
+  [komac](https://github.com/russellbanks/Komac) opens one pull request per
+  package on `microsoft/winget-pkgs`, from the `WINGET_TOKEN` account's
+  fork. A stable release goes to `irsync.irsync`, `irsync.irsync.beta` and
+  `irsync.irsync.alpha`, a beta to the last two, an alpha to the last one,
+  as `install.sh --beta` and `--alpha` pick releases. winget's moderators
+  and bots check and merge the pull requests, usually within a day or two;
+  watch them for questions. Each package links to the book of the release's
+  channel, since the zips have no man pages.
 - **Notes.** It adds GitHub's list of changes to the release notes, below
   what the draft already has, under the heading `## What's changed`. For a stable release the list starts
   at the previous stable release, so it covers the betas in between too.
@@ -460,17 +474,18 @@ Actions tab under the release workflow: it may still be running.
 start again, since the tag can't be reused. Finish the release with the
 resume workflow (see below).
 
-**The packages or Homebrew step failed.** Fix the cause (often a token in
-the `release` environment), then re-run that job from the resume run, or
-start a new resume run. Both are safe to run again. If the packages repo
-already has this version, the packages job builds nothing and changes
+**The packages, Homebrew or winget step failed.** Fix the cause (often a
+token in the `release` environment), then re-run that job from the resume
+run, or start a new resume run. Both are safe to run again. If the packages
+repo already has this version, the packages job builds nothing and changes
 nothing there. If the tap already has the formula, the Homebrew job pushes
-nothing.
+nothing. The winget job leaves out each package that `winget-pkgs` already
+has at this version, or has an open pull request for.
 
 **The notes step failed.** Re-run that job, or start a new resume run. It
 does nothing if the heading is already there.
 
-**The release is out, but the packages, Homebrew or the notes did
+**The release is out, but the packages, Homebrew, winget or the notes did
 not happen.** This is what you see if the resume run was cancelled, or
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) could not start it. Start the
 resume run by hand:
@@ -491,7 +506,7 @@ Two traps:
 [`release-resume.yml`](../../../.github/workflows/release-resume.yml) is the second half of every release:
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) starts it on the new tag. You start it yourself to
 finish a release that already exists but whose resume run failed or never
-ran. It runs the same branch, packages, Homebrew and notes steps. It never
+ran. It runs the same packages, Homebrew, winget and notes steps. It never
 builds or publishes a release. Start it **on the tag**, so the `release`
 environment opens. In the browser, go to Actions, Release resume, Run
 workflow, and pick the tag under "Use workflow from". Or run:
@@ -502,14 +517,15 @@ gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3
 
 It stops with an error if it runs on anything but that tag. It checks that
 the tag is a release tag and that its GitHub Release exists and is
-published. For a stable release it runs the packages and Homebrew steps
-(after you approve `release`) and the notes. For a pre-release it only adds
-the notes. It runs the scripts as they were at the tag. A fix to a release
+published. For a stable release it runs the packages, Homebrew and winget
+steps (after you approve `release`) and the notes. For a pre-release it
+runs winget and the notes. A stable tag whose release is marked as a
+pre-release gets only the notes. It runs the scripts as they were at the tag. A fix to a release
 script on `main` reaches the next release, not this one.
 
 With `-f dry-run=true` it builds and signs the packages, for any release,
 pre-releases too. It checks that the token may push to the packages repo,
-but publishes nothing: no push, no Homebrew, no notes. The packages and the
+but publishes nothing: no push, no Homebrew, no winget, no notes. The packages and the
 updated repo are kept as artifacts of the run, for you to look at. Use it
 on a pre-release to check the key and tokens before the first stable
 release.
@@ -664,6 +680,29 @@ in [Supply chain security](supply-chain.md#maintainer-steps), steps 2 to 5:
 | `PACKAGES_GPG_PASSPHRASE` | The key's passphrase: `passphrase.txt`, with no newline at the end |
 | `PACKAGES_REPO_TOKEN` | A token that can push to `irsync-dev/packages` and nothing else |
 | `HOMEBREW_TAP_TOKEN` | A token that can push to `irsync-dev/homebrew-tap` and nothing else |
+| `WINGET_TOKEN` | A classic token (`public_repo`) of a separate account that owns a fork of `microsoft/winget-pkgs` |
+
+**winget.** [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) opens pull requests on
+`microsoft/winget-pkgs` from a fork, which needs a classic token with the
+`public_repo` scope: a fine-grained token cannot open a pull request in a
+repository its owner does not own. A classic token reaches every public
+repository of its account, so make it on a separate GitHub account that
+is not a member of `irsync-dev`, not on yours. With that account, fork
+`microsoft/winget-pkgs`, make the token, and store it
+([Supply chain security](supply-chain.md#maintainer-steps), steps 3 and 4).
+Then send the first version of the packages by hand, from a checkout of
+`main`, with [komac](https://github.com/russellbanks/Komac) installed and
+the token in `GITHUB_TOKEN`:
+
+```sh
+packaging/winget/winget-manifests.sh v0.1.0-beta.8 winget-out
+komac submit winget-out --all
+```
+
+This opens a "New package" pull request for `irsync.irsync.beta` and
+`irsync.irsync.alpha`. Answer the moderators there if they ask. Each
+later release updates them by itself. `irsync.irsync` starts with
+v0.1.0.
 
 **Old `release-*` branches.** Before you apply the settings, delete every
 remote branch that matches `release-*` and is not a `release-X.Y` release

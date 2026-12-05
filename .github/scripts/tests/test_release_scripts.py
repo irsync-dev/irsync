@@ -435,23 +435,28 @@ class ResumeTests(FakeGh):
 
     def test_stable(self):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED)),
-                         {"packages": "true", "homebrew": "true", "notes": "true"})
+                         {"packages": "true", "homebrew": "true", "winget": "true",
+                          "notes": "true"})
 
-    def test_prerelease_tag_gets_notes_only(self):
+    def test_prerelease_tag_gets_winget_and_notes(self):
         self.assertEqual(self.out(self.resume("v1.2.3-beta.1", False, self.PRE)),
-                         {"packages": "false", "homebrew": "false", "notes": "true"})
+                         {"packages": "false", "homebrew": "false", "winget": "true",
+                          "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PRE)),
-                         {"packages": "false", "homebrew": "false", "notes": "true"})
+                         {"packages": "false", "homebrew": "false", "winget": "false",
+                          "notes": "true"})
 
     def test_dry_run_on_alpha(self):
         self.assertEqual(self.out(self.resume("v0.1.0-alpha.1", True, self.PRE)),
-                         {"packages": "true", "homebrew": "false", "notes": "false"})
+                         {"packages": "true", "homebrew": "false", "winget": "false",
+                          "notes": "false"})
 
     def test_dry_run_on_stable(self):
         self.assertEqual(self.out(self.resume("v1.2.3", True, self.PUBLISHED)),
-                         {"packages": "true", "homebrew": "false", "notes": "false"})
+                         {"packages": "true", "homebrew": "false", "winget": "false",
+                          "notes": "false"})
 
     def test_no_branch_output(self):
         for tag, rel in [("v1.3.0", self.PUBLISHED), ("v1.3.0-beta.1", self.PRE)]:

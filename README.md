@@ -48,9 +48,16 @@ is out, add `--beta`:
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta
 ```
 
-Release binaries cover Linux on x86_64 and arm64, and macOS on Apple Silicon.
-Homebrew, apt and dnf packages come from v0.1.0 on. Building from source,
-removing irsync again, and which servers `irsync pair` can set up are in
+On Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta
+```
+
+Release binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon,
+and Windows on x64 and ARM64. Homebrew, apt and dnf packages come from
+v0.1.0 on. winget, building from
+source, removing irsync again, and which servers `irsync pair` can set up are in
 [Install](https://irsync.org/book/introduction#install), in the book.
 
 ## Example

@@ -51,6 +51,9 @@ Homebrew (`brew install irsync-dev/tap/irsync`) and apt and dnf
 on. The tarballs on the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases) work
 too. All of them cover Linux on x86_64 and arm64 and macOS on Apple Silicon.
+On Windows, on x64 and ARM64, winget and the PowerShell install script
+install `fileset` with irsync; see [Install](../introduction.md#install).
+Windows gets no man pages.
 
 On other machines, build `fileset` from source. This needs Rust; get it from
 <https://rustup.rs>.
