@@ -26,7 +26,7 @@ publish-jobs = []
 # Whether to publish prereleases to package managers
 publish-prereleases = false
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+targets = ["aarch64-apple-darwin", "aarch64-pc-windows-msvc", "aarch64-unknown-linux-musl", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-musl"]
 # Signed build provenance for every artifact, checkable with
 # `gh attestation verify <file> --repo irsync-dev/irsync`
 github-attestations = true
@@ -67,6 +67,8 @@ build = ["packaging/installer/build-installer.sh", "target/distrib", "irsync-ins
 aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-latest"
 aarch64-apple-darwin = "macos-latest"
+aarch64-pc-windows-msvc = "windows-11-arm"
+x86_64-pc-windows-msvc = "windows-latest"
 
 # The musl C toolchain, for the C code in the dependencies (bundled SQLite, aws-lc).
 [dist.dependencies.apt]
@@ -78,6 +80,10 @@ pandoc = "*"
 # are not dependencies of the Homebrew formula. Keep packaging/dist/Brewfile
 # the same: dist needs one there too.
 [dist.dependencies.homebrew]
+pandoc = "*"
+
+# For tools/build-man.sh on the Windows build runners.
+[dist.dependencies.chocolatey]
 pandoc = "*"
 
 # Pin the Actions in the generated release.yml to commits; a version tag can

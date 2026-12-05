@@ -29,7 +29,8 @@ local run and CI run the same commands.
   workflows      the workflow rule tests, actionlint and zizmor
   shell-scripts  shellcheck on every shell script in the repository
   release-build  the release build for this machine's Linux musl target,
-                 dist's global build, and our installer run on the result
+                 dist's global build, and our installer run on the result;
+                 on Windows, the zip for this machine's Windows target
   freebsd-build  the FreeBSD tarball; FreeBSD x86_64 only
   fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
                  seeds (fuzz/seeds), with the nightly in
@@ -44,8 +45,9 @@ local run and CI run the same commands.
 
 With no job it runs all of them but fuzz, miri and typecheck, the quick
 ones first.
-fuzz-build and release-build run on Linux only, freebsd-build on FreeBSD
-only; a run of everything leaves each out elsewhere.
+fuzz-build runs on Linux only, release-build on Linux and Windows (by
+name only), freebsd-build on FreeBSD only; a run of everything leaves each
+out elsewhere.
 
 tools/dev-setup.sh installs or names the tools this needs. Two things only
 GitHub does: the macOS and arm64 runs, and the dependency review of a pull
@@ -55,7 +57,8 @@ Environment:
   CARGO_BUILD_TARGET  check builds and tests for this target (CI sets it
                       for the musl runs of a release)
   CI_RELEASE_TARGET   release-build builds this target instead of
-                      $(uname -m)-unknown-linux-musl
+                      $(uname -m)-unknown-linux-musl, or on Windows
+                      this machine's ARCH-pc-windows-msvc
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import filecmp
@@ -67,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -326,8 +330,12 @@ def needs_typecheck():
 
 def needs_release_build():
     global missing
+    if os_name == "Windows":
+        need("dist (cargo-dist)", ["dist", "--version"])
+        need("pandoc", ["pandoc", "--version"])
+        return
     if os_name != "Linux":
-        err("ci.sh: release-build runs on Linux only")
+        err("ci.sh: release-build runs on Linux and Windows only")
         missing = True
         return
     need("dist (cargo-dist)", ["dist", "--version"])
@@ -728,9 +736,43 @@ def tar_list(target):
     return set(contents.split("\n"))
 
 
+def windows_target():
+    """This machine's Windows release target. platform.machine() names the
+    Windows architecture (AMD64, ARM64); Git Bash's uname -m does not, as it
+    runs emulated on ARM64."""
+    machine = platform.machine().upper()
+    arch = {"AMD64": "x86_64", "X86_64": "x86_64", "ARM64": "aarch64"}.get(machine, machine.lower())
+    return f"{arch}-pc-windows-msvc"
+
+
+def job_release_build_windows(target):
+    """The Windows release build: dist and packaging/dist/build.py, then a
+    look inside the zip. build.py has already run irsync.exe and checked that
+    both programs carry their C runtime."""
+    run([stand_in(".github/scripts/release-yml.sh"), "check"])
+    run(["dist", "build", "--artifacts=local", f"--target={target}"])
+    print("\n== the zip holds both programs and the man pages, at its top", flush=True)
+    path = f"target/distrib/irsync-{target}.zip"
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+    except (OSError, zipfile.BadZipFile) as e:
+        err(f"ci.sh: cannot read {path}: {e}")
+        raise Failed(1)
+    print("\n".join(sorted(names)), flush=True)
+    for name in ["irsync.exe", "fileset.exe", "man/man1/irsync.1", "man/man1/fileset.1",
+                 "man/man5/irsync.toml.5"]:
+        if name not in names:
+            err(f"ci.sh: {name} is not in {path}")
+            raise Failed(1)
+
+
 def job_release_build():
     """The release build itself (dist and packaging/dist/build.sh), so a
     broken release build shows up before a tag is pushed."""
+    if os_name == "Windows":
+        job_release_build_windows(os.environ.get("CI_RELEASE_TARGET") or windows_target())
+        return
     target = os.environ.get("CI_RELEASE_TARGET") or f"{uname('-m')}-unknown-linux-musl"
     # release.yml must be what release-yml.sh makes from dist-workspace.toml.
     run([".github/scripts/release-yml.sh", "check"])

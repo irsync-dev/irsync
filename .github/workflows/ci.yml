@@ -151,12 +151,12 @@ jobs:
         run: tools/ci.sh check
 
   # The workspace on Windows, without the stress harnesses. `CI result` needs
-  # it, so a failure blocks a merge. A release run (inputs.plan is set) leaves
-  # it out, like release-build.
+  # it, so a failure blocks a merge. A release run (inputs.plan is set) runs
+  # it too: the release ships Windows builds (#369).
   windows:
     name: ${{ matrix.os }}
     needs: changes
-    if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -203,8 +203,8 @@ jobs:
       - name: Format, clippy, tests and the smoke run
         run: tools/ci.sh check
 
-  # Runs the release build itself (dist and packaging/dist/build.sh) for the
-  # Linux targets, on the same runners as release.yml, so a broken release
+  # Runs the release build itself (dist and packaging/dist/build.py) for the
+  # Linux and Windows targets, on the same runners as release.yml, so a broken release
   # build shows up here and not in a release run. The release gate
   # skips it: release.yml runs the same build there anyway.
   release-build:
@@ -224,6 +224,18 @@ jobs:
             runner: ubuntu-24.04-arm
             dist: cargo-dist-aarch64-unknown-linux-gnu
             dist_sha256: 58efb33edf01342875bfd0c3ce2befa9d73075579ca1b3e5dd75b98c88f92e83
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            dist: cargo-dist-x86_64-pc-windows-msvc
+            dist_sha256: 7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6
+          # dist has no ARM64 Windows build; the x86_64 one runs emulated.
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            dist: cargo-dist-x86_64-pc-windows-msvc
+            dist_sha256: 7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6
+    defaults:
+      run:
+        shell: bash
     env:
       # Keep equal to cargo-dist-version in dist-workspace.toml.
       DIST_VERSION: 0.34.0
@@ -242,9 +254,17 @@ jobs:
           rustup target add "${{ matrix.target }}"
           rustc --version
       - name: Install musl-tools, pandoc, mandoc and man-db (with groff)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y musl-tools pandoc mandoc man-db
           pandoc --version | head -1
+      # As release.yml does it ([dist.dependencies.chocolatey]).
+      - name: Install pandoc
+        if: runner.os == 'Windows'
+        run: |
+          choco install pandoc --no-progress -y
+          echo "C:\Program Files\Pandoc" >> "$GITHUB_PATH"
+          "/c/Program Files/Pandoc/pandoc" --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Saved on main only: a pull request restores main's caches, but
@@ -261,10 +281,17 @@ jobs:
       - name: Install dist
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/dist.tar.xz" \
-            "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/${{ matrix.dist }}.tar.xz"
-          echo "${{ matrix.dist_sha256 }}  $RUNNER_TEMP/dist.tar.xz" | sha256sum --check -
-          tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"
+          # A .tar.xz with a folder for Linux, a .zip with dist.exe at its top
+          # for Windows.
+          if [ "$RUNNER_OS" = Windows ]; then ext=zip; else ext=tar.xz; fi
+          curl -fsSL -o "$RUNNER_TEMP/dist.$ext" \
+            "https://github.com/axodotdev/cargo-dist/releases/download/v${DIST_VERSION}/${{ matrix.dist }}.$ext"
+          echo "${{ matrix.dist_sha256 }}  $RUNNER_TEMP/dist.$ext" | sha256sum --check -
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/dist.zip\" -DestinationPath \"$RUNNER_TEMP/${{ matrix.dist }}\""
+          else
+            tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"
+          fi
           echo "$RUNNER_TEMP/${{ matrix.dist }}" >> "$GITHUB_PATH"
       # release-yml.sh check, the build, and a look inside the tarball.
       - name: Build the release artifacts

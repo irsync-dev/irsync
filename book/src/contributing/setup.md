@@ -241,17 +241,23 @@ The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 on the checkout's drive so that the cache can hold it.
 It covers the workspace without `stress` and `netstress`, as above. `CI result`
 needs it, so a failure there blocks a merge, as on Linux and macOS. A release
-run leaves it out.
+runs it too, since it ships Windows builds.
 
 The `release-build` job runs the release build itself for the two
-Linux targets (x86_64 and arm64 musl): `dist build`, which runs
+Linux targets (x86_64 and arm64 musl) and the two Windows targets (x86_64
+and ARM64 MSVC): `dist build`, which runs
 [`build.py`](../../../packaging/dist/build.py), on the same runners as a release. It checks that [`release.yml`](../../../.github/workflows/release.yml) is what
 `.github/scripts/release-yml.sh write` makes, that each tarball holds the three man pages, and
 that our installer, run on the tarball with a temporary home, installs a
 working `irsync` and pages that `man` finds. A change that
 would break a release fails here, before anyone tags it. On your machine it
-builds the one musl target that matches it, on Linux only, and needs dist
-and `musl-gcc`.
+builds the one musl target that matches it and needs dist and `musl-gcc`.
+On Windows, `tools/ci.sh release-build` (by name: a bare `tools/ci.sh`
+runs `check` only) builds the zip for the machine's own target and checks
+that it holds `irsync.exe`, `fileset.exe` and the man pages; it needs dist
+and pandoc. `build.py` builds the Windows programs with the C runtime
+inside (`crt-static`), so they run without the Visual C++ Redistributable,
+and refuses a program that still needs its DLLs.
 
 The `freebsd-build` job builds the FreeBSD tarball with the same build
 script. It runs on FreeBSD x86_64 only, and CI does not run it. GitHub runs

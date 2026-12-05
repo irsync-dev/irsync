@@ -166,8 +166,8 @@ pandoc and mandoc.
 `workflows` (after a change under `.github/`; actionlint and zizmor),
 `shell-scripts` (shellcheck on every shell script), `fuzz-build` (builds
 the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
-`release-build` (after a change to the release build or packaging; Linux
-only).
+`release-build` (after a change to the release build or packaging; Linux,
+or on Windows by name: `tools/ci.sh release-build`).
 
 On Windows, CI builds and tests the workspace without `stress` and
 `netstress`, the harnesses that need Unix. The Unix-only tests are behind

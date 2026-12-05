@@ -210,11 +210,8 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(cache), 1)
         self.assertEqual(cache[0]["with"]["workspaces"], ". -> ..\\..\\..\\t")
         self.assertEqual(win["needs"], "changes")
-        # Left out of a release run, like release-build, so it never holds
-        # up a release.
-        self.assertEqual(win["if"], j["release-build"]["if"])
-        self.assertEqual(win["if"],
-                         "${{ !inputs.plan && needs.changes.outputs.code == 'true' }}")
+        # In a release run too: the release ships Windows builds (#369).
+        self.assertEqual(win["if"], "needs.changes.outputs.code == 'true'")
         runs = [s.get("run", "").strip() for s in win["steps"]]
         self.assertIn("tools/ci.sh check", runs)
         nextest = [s for s in win["steps"] if step_uses(s, "taiki-e/install-action")]

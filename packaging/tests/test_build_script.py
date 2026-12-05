@@ -12,7 +12,7 @@ BUILD = os.path.join(ROOT, "packaging", "dist", "build.sh")
 
 # Records what cargo was run with, then fails so build.sh stops there.
 FAKE_CARGO = """#!/bin/sh
-{ echo "args=$*"; echo "CC=${CC-<unset>}"; echo "CXX=${CXX-<unset>}"; } > "$FAKE_LOG"
+{ echo "args=$*"; echo "CC=${CC-<unset>}"; echo "CXX=${CXX-<unset>}"; echo "RUSTFLAGS=${RUSTFLAGS-<unset>}"; } > "$FAKE_LOG"
 exit 3
 """
 
@@ -50,9 +50,25 @@ class BuildScriptTests(unittest.TestCase):
             self.assertIn(f"--target {target}", got["args"], target)
             self.assertIn("--locked", got["args"], target)
 
+    def test_builds_the_c_runtime_in_on_windows_only(self):
+        # On Windows the programs carry the C runtime (crt-static), so they
+        # run without the Visual C++ Redistributable. Elsewhere RUSTFLAGS
+        # stays as it was.
+        for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]:
+            got = self.cargo_run(CARGO_DIST_TARGET=target, RUSTFLAGS="-C debuginfo=0")
+            self.assertEqual(got["RUSTFLAGS"], "-C debuginfo=0 -C target-feature=+crt-static", target)
+        got = self.cargo_run(CARGO_DIST_TARGET="x86_64-unknown-linux-musl", RUSTFLAGS="-C debuginfo=0")
+        self.assertEqual(got["RUSTFLAGS"], "-C debuginfo=0")
+
+    def test_dist_runs_build_py_with_uv(self):
+        # dist starts the build command itself, and Windows cannot start
+        # build.sh, so dist.toml names uv and build.py.
+        with open(os.path.join(os.path.dirname(BUILD), "dist.toml")) as f:
+            self.assertIn('build-command = ["uv", "run", "--script", "build.py"]', f.read())
+
     def test_builds_man_pages_into_package_dir(self):
         # Run a copy of build.sh in a fake checkout, with a fake cargo that
-        # succeeds and a fake tools/build-man.sh that records its argument.
+        # succeeds and a fake tools/build-man.py that records its argument.
         repo = os.path.realpath(os.path.join(self.tmp, "repo"))
         pkg = os.path.join(repo, "packaging", "dist")
         os.makedirs(pkg)
@@ -74,11 +90,11 @@ printf '#!/bin/sh\necho "irsync {version} (fake)"\n' > "{out}/irsync"
 printf '#!/bin/sh\n' > "{out}/fileset"
 chmod +x "{out}/irsync" "{out}/fileset"
 """)
-        write(os.path.join(repo, "tools", "build-man.sh"), f"""#!/bin/sh
-echo "$1" > "{man_log}"
-ls "$1" > "{man_log}.before" 2>&1
-mkdir -p "$1/man1"
-touch "$1/man1/irsync.1"
+        write(os.path.join(repo, "tools", "build-man.py"), f"""import os, sys
+with open({man_log!r}, "w") as f:
+    f.write(sys.argv[1] + "\\n")
+os.makedirs(os.path.join(sys.argv[1], "man1"))
+open(os.path.join(sys.argv[1], "man1", "irsync.1"), "w").close()
 """)
         # A leftover from an earlier build must not survive.
         os.makedirs(os.path.join(pkg, "man"))
