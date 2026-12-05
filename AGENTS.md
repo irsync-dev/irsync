@@ -111,7 +111,8 @@ same Python as the others), plus the stand-ins `foo.sh` and `foo.cmd` that
 run it. `tools/tests/test_uv_programs.py` holds them to that; "The
 scripts" in `book/src/contributing/setup.md` describes it. Shell stays
 only where uv may be missing: the installers (`site/install.sh`,
-`packaging/installer/`, plain `/bin/sh`), `.github/scripts/freebsd-vm.sh`
+`packaging/installer/`, plain `/bin/sh`, and their PowerShell twins for
+Windows), `.github/scripts/freebsd-vm.sh`
 and the first stage of `tools/dev-setup.sh` (both install uv), and the
 fake programs the tests use.
 

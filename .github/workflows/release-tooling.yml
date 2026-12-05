@@ -66,6 +66,11 @@ jobs:
       - name: Test the install script under bash
         run: INSTALLER_TEST_SHELL=bash python3 -m unittest discover -s site/tools -p 'test_install.py'
 
+      # install.ps1 under PowerShell 7, which the runner has. The release
+      # installer it runs is tested on Windows (tools/ci.sh release-build).
+      - name: Test install.ps1
+        run: CI=true python3 -m unittest discover -s site/tools -p 'test_install_ps1.py'
+
   dist:
     name: release.yml is up to date
     runs-on: ubuntu-latest

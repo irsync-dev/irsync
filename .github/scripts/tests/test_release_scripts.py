@@ -1590,6 +1590,7 @@ class SignTests(FakeGh):
         for name in list(self.files):
             self.files[name + ".sha256"] = f"{sha256(self.files[name])} *{name}\n"
         self.files["irsync-installer.sh"] = "#!/bin/sh\n"
+        self.files["irsync-installer.ps1"] = "param()\n"
         self.files["irsync.rb"] = "class Irsync\nend\n"
         self.files["dist-manifest.json"] = "{}"
         self.files["sha256.sum"] = "".join(

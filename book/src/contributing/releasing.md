@@ -355,6 +355,24 @@ always installs under `~/.local`. On an Apple Silicon Mac under
 Rosetta it installs the Apple Silicon build. Intel Macs are not supported.
 Its source is [`irsync-installer.sh.in`](../../../packaging/installer/irsync-installer.sh.in).
 
+Windows has the same two stages in PowerShell.
+[`install.ps1`](../../../site/install.ps1) (served as `irsync.org/install.ps1`,
+run with `irm https://irsync.org/install.ps1 | iex`) picks the release the
+same way (`-Beta`, `-Alpha`, `-RequireSignature`), refuses the releases
+from before the Windows builds, and checks the signature of
+`irsync-installer.ps1` with irsync or minisign. It then runs that installer's
+text as a script block, not as a file, so Windows' script execution policy
+does not stop it. `-NoModifyPath` and `-Uninstall` go on to it. The installer
+puts `irsync.exe` and `fileset.exe` in `%LOCALAPPDATA%\Programs\irsync`
+and adds that folder to the user `PATH` (in the registry, keeping
+`%VARIABLES%` as they are), unless `-NoModifyPath` is given. It replaces a
+running `irsync.exe` by renaming it first. `-Uninstall` removes both
+programs, the folder if it is empty, and the `PATH` entry. Both scripts run in
+Windows PowerShell 5.1 and in PowerShell 7, are ASCII only (5.1 reads a file
+without a byte order mark in the system's code page), and never call
+`exit`, which would close a window that runs them through `iex`. Its
+source is [`irsync-installer.ps1.in`](../../../packaging/installer/irsync-installer.ps1.in).
+
 ## The release workflow is generated
 
 [`release.yml`](../../../.github/workflows/release.yml) is made by
@@ -372,10 +390,10 @@ dist does not manage the file any more (`allow-dirty = ["ci"]` in
 and commit the result. `.github/scripts/release-yml.sh check` says whether
 the file is up to date; CI runs it.
 
-The installer is not dist's. [`dist-workspace.toml`](../../../dist-workspace.toml) lists
-`irsync-installer.sh` under `extra-artifacts`, and dist builds it with
-[`build-installer.py`](../../../packaging/installer/build-installer.py), which fills in the version and the
-checksums of the three tarballs. The man pages get into the tarballs through
+The installers are not dist's. [`dist-workspace.toml`](../../../dist-workspace.toml) lists
+`irsync-installer.sh` and `irsync-installer.ps1` under `extra-artifacts`, and dist builds
+them with [`build-installer.py`](../../../packaging/installer/build-installer.py), which fills in the version and the
+checksums of the three tarballs, or of the two Windows zips. The man pages get into the tarballs through
 [`build.py`](../../../packaging/dist/build.py), which runs [`build-man.py`](../../../tools/build-man.py). The build
 runners need pandoc, which [`dist-workspace.toml`](../../../dist-workspace.toml) lists as a dependency.
 They also need uv, which runs both programs: the steps in

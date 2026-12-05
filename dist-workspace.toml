@@ -63,6 +63,12 @@ include = ["packaging/dist/man"]
 artifacts = ["irsync-installer.sh"]
 build = ["packaging/installer/build-installer.sh", "target/distrib", "irsync-installer.sh"]
 
+# The same for Windows: irsync-installer.ps1, which https://irsync.org/install.ps1
+# checks and runs. It holds the two Windows zips' checksums.
+[[dist.extra-artifacts]]
+artifacts = ["irsync-installer.ps1"]
+build = ["packaging/installer/build-installer.sh", "target/distrib", "irsync-installer.ps1"]
+
 [dist.github-custom-runners]
 aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-latest"

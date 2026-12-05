@@ -210,7 +210,8 @@ def run(argv):
         # dist packs Windows builds as zips, the others as tarballs.
         archive = f"irsync-{t}.zip" if t.endswith("-windows-msvc") else f"irsync-{t}.tar.xz"
         files += [archive, archive + ".sha256"]
-    files += ["source.tar.gz", "source.tar.gz.sha256", "irsync-installer.sh", "irsync.rb",
+    files += ["source.tar.gz", "source.tar.gz.sha256", "irsync-installer.sh",
+              "irsync-installer.ps1", "irsync.rb",
               "sha256.sum", "dist-manifest.json"]
 
     want = sorted(files)

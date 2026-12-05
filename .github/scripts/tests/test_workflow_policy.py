@@ -621,10 +621,13 @@ class AttestationTests(unittest.TestCase):
         # so it can install the man pages too.
         dist = dist_config()["dist"]
         self.assertEqual(dist["installers"], ["homebrew"])
+        # The PowerShell one is ours too, for Windows.
         extra = dist["extra-artifacts"]
-        self.assertEqual(len(extra), 1)
-        self.assertEqual(extra[0]["artifacts"], ["irsync-installer.sh"])
-        self.assertEqual(extra[0]["build"][0], "packaging/installer/build-installer.sh")
+        self.assertEqual([e["artifacts"] for e in extra],
+                         [["irsync-installer.sh"], ["irsync-installer.ps1"]])
+        for e in extra:
+            self.assertEqual(e["build"], ["packaging/installer/build-installer.sh", "target/distrib",
+                                          e["artifacts"][0]])
 
     def test_packages_attested_not_uploaded(self):
         self.assertNotIn("gh release upload", read("packages.yml"))

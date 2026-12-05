@@ -332,6 +332,7 @@ def needs_release_build():
     global missing
     if os_name == "Windows":
         need("dist (cargo-dist)", ["dist", "--version"])
+        need("pwsh (PowerShell 7)", ["pwsh", "-NoProfile", "-Command", "exit 0"])
         return
     if os_name != "Linux":
         err("ci.sh: release-build runs on Linux and Windows only")
@@ -735,6 +736,15 @@ def tar_list(target):
     return set(contents.split("\n"))
 
 
+def version_of_dist():
+    """The version in packaging/dist/dist.toml."""
+    with open("packaging/dist/dist.toml") as f:
+        for line in f:
+            if line.startswith('version = "'):
+                return line.split('"')[1]
+    return ""
+
+
 def windows_target():
     """This machine's Windows release target. platform.machine() names the
     Windows architecture (AMD64, ARM64); Git Bash's uname -m does not, as it
@@ -769,6 +779,40 @@ def job_release_build_windows(target):
     if pages:
         err(f"ci.sh: {path} holds man pages: {' '.join(pages)}")
         raise Failed(1)
+
+    print("\n== our PowerShell installer installs from the zip", flush=True)
+    # The other Windows zip was not built here; a stand-in fills in its
+    # checksum. The installer picks this machine's own.
+    other = [t for t in ("aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc") if t != target][0]
+    tmp = tempfile.mkdtemp()
+    try:
+        standin = f"{tmp}/irsync-{other}.zip.sha256"
+        with open(standin, "w", newline="\n") as f:
+            f.write(f"{0:064d}  irsync-{other}.zip\n")
+        shutil.copy(f"target/distrib/irsync-{target}.zip.sha256", tmp)
+        run([sys.executable, "packaging/installer/build-installer.py", tmp, f"{tmp}/irsync-installer.ps1"])
+        # Its own user PATH key, so the test never touches yours.
+        key = f"Software\\irsync-ci-{os.getpid()}"
+        env = dict(os.environ, LOCALAPPDATA=f"{tmp}\\local",
+                   IRSYNC_INSTALLER_ARCHIVE_DIR=os.path.abspath("target/distrib"),
+                   IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{key}")
+        os.mkdir(f"{tmp}/local")
+        try:
+            run(["pwsh", "-NoProfile", "-NonInteractive", "-File", f"{tmp}/irsync-installer.ps1"], env=env)
+            reported = output([f"{tmp}/local/Programs/irsync/irsync.exe", "--version"])
+            if version_of_dist() not in reported:
+                err(f"ci.sh: the installed irsync reports '{reported}'")
+                raise Failed(1)
+            print(reported, flush=True)
+        finally:
+            subprocess.run(["reg", "delete", f"HKCU\\{key}", "/f"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\n== the PowerShell installer's own tests", flush=True)
+    run([sys.executable, "-m", "unittest", "discover", "-s", "packaging/tests",
+         "-p", "test_installer_ps1.py"])
 
 
 def job_release_build():
@@ -823,13 +867,16 @@ def job_release_build():
     # source tarball and sha256.sum; with the stand-ins they are not the
     # release's, so they go too.
     standins = []
-    for t in ("aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"):
-        path = f"target/distrib/irsync-{t}.tar.xz.sha256"
+    for archive in ("aarch64-apple-darwin.tar.xz", "aarch64-unknown-linux-musl.tar.xz",
+                    "x86_64-unknown-linux-musl.tar.xz", "aarch64-pc-windows-msvc.zip",
+                    "x86_64-pc-windows-msvc.zip"):
+        path = f"target/distrib/irsync-{archive}.sha256"
         if not os.path.isfile(path):
             with open(path, "w", newline="\n") as f:
-                f.write(f"{0:064d}  irsync-{t}.tar.xz\n")
+                f.write(f"{0:064d}  irsync-{archive}\n")
             standins.append(path)
     global_ = ["irsync-installer.sh", "target/distrib/irsync-installer.sh",
+               "irsync-installer.ps1", "target/distrib/irsync-installer.ps1",
                "target/distrib/irsync.rb", "target/distrib/source.tar.gz",
                "target/distrib/source.tar.gz.sha256", "target/distrib/sha256.sum"]
 

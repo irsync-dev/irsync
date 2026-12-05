@@ -1,0 +1,324 @@
+"""Tests for site/install.ps1, run with PowerShell 7 (pwsh) on any system.
+
+The same cases as test_install.py, for the Windows installer's first stage:
+which release it picks, and that it checks the release installer's minisign
+signature before it runs it.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "install.ps1"
+BASE = "https://github.com/irsync-dev/irsync/releases/download"
+ROOT = Path(__file__).resolve().parent.parent.parent
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "minisign"
+PWSH = shutil.which("pwsh")
+WINDOWS = sys.platform == "win32"
+
+
+def need_pwsh(test):
+    if PWSH is None:
+        if os.environ.get("CI"):
+            test.fail("pwsh is not installed, and CI is set")
+        test.skipTest("pwsh is not installed")
+
+
+def base_env(path):
+    """The environment for a run: this one without irsync's variables, with
+    PATH as given (plus, on Windows, the system folder cmd.exe is in)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("IRSYNC_")}
+    if WINDOWS:
+        path = os.pathsep.join([path, os.path.join(os.environ["SystemRoot"], "System32")])
+    env["PATH"] = path
+    return env
+
+
+def run_pwsh(args, env):
+    return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), *args],
+                          env=env, capture_output=True, text=True)
+
+
+class PickTest(unittest.TestCase):
+    def setUp(self):
+        need_pwsh(self)
+
+    def run_install(self, tags, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "releases.json"
+            path.write_text(json.dumps([{"tag_name": t, "draft": False} for t in tags]))
+            env = base_env(tmp)
+            env.update(IRSYNC_INSTALL_RELEASES_FILE=str(path), IRSYNC_INSTALL_DRY_RUN="1")
+            return run_pwsh(args, env)
+
+    def picked(self, tags, *args):
+        r = self.run_install(tags, *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        words = r.stdout.split()
+        self.assertEqual(words[:2], ["would", "install"], r.stdout)
+        return words[2]
+
+    def test_default_picks_latest_stable(self):
+        self.assertEqual(self.picked(["v0.2.1", "v0.3.0-beta.2", "v0.2.0"]), "v0.2.1")
+
+    def test_beta_newer_than_stable(self):
+        tags = ["v0.2.1", "v0.3.0-beta.2", "v0.3.0-alpha.5"]
+        self.assertEqual(self.picked(tags, "-Beta"), "v0.3.0-beta.2")
+
+    def test_beta_falls_back_when_stable_is_newer(self):
+        self.assertEqual(self.picked(["v0.3.0", "v0.3.0-beta.2"], "-Beta"), "v0.3.0")
+
+    def test_alpha_takes_newest_of_all(self):
+        tags = ["v0.2.1", "v0.3.0-beta.1", "v0.3.0-alpha.7"]
+        self.assertEqual(self.picked(tags, "-Alpha"), "v0.3.0-beta.1")
+
+    def test_alpha_newer_than_beta(self):
+        tags = ["v0.2.1", "v0.3.0-beta.1", "v0.4.0-alpha.1"]
+        self.assertEqual(self.picked(tags, "-Alpha"), "v0.4.0-alpha.1")
+
+    def test_numeric_ordering(self):
+        tags = ["v0.9.0", "v0.10.0", "v0.10.0-beta.9", "v0.10.0-beta.10"]
+        self.assertEqual(self.picked(tags), "v0.10.0")
+        self.assertEqual(self.picked(tags, "-Beta"), "v0.10.0")
+
+    def test_beta_number_ordering(self):
+        self.assertEqual(self.picked(["v0.1.0-beta.9", "v0.1.0-beta.10"], "-Beta"), "v0.1.0-beta.10")
+
+    def test_ignores_unknown_tag_shapes(self):
+        self.assertEqual(self.picked(["v0.2.1", "nightly", "v0.3.0-rc.1"], "-Alpha"), "v0.2.1")
+
+    def test_huge_version_is_ignored(self):
+        self.assertEqual(self.picked(["v0.2.1", "v1234567890.0.0"]), "v0.2.1")
+
+    def test_no_stable_release_yet(self):
+        r = self.run_install(["v0.1.0-alpha.1"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("-Alpha", r.stderr)
+
+    def test_url(self):
+        r = self.run_install(["v0.2.1"])
+        self.assertIn(f"{BASE}/v0.2.1/irsync-installer.ps1", r.stdout)
+
+    def test_flags_pass_through(self):
+        r = self.run_install(["v0.2.1"], "-NoModifyPath")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.rstrip().endswith(" -NoModifyPath"), r.stdout)
+        r = self.run_install(["v0.2.1"], "-Uninstall", "-Beta")
+        self.assertTrue(r.stdout.rstrip().endswith(" -Uninstall"), r.stdout)
+
+    def test_unknown_flag_is_refused(self):
+        r = self.run_install(["v0.2.1"], "-Bogus")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("would install", r.stdout)
+
+    def test_github_unreachable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = base_env(tmp)
+            env.update(IRSYNC_INSTALL_RELEASES_FILE=str(Path(tmp) / "missing.json"),
+                       IRSYNC_INSTALL_DRY_RUN="1")
+            r = run_pwsh([], env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("could not reach GitHub", r.stderr)
+
+
+class SignatureTest(unittest.TestCase):
+    """install.ps1 checks the installer's minisign signature before running it."""
+
+    def setUp(self):
+        need_pwsh(self)
+        # On Windows a virus scanner may still hold a program just copied
+        # here; a folder left behind in the temp dir does no harm.
+        self.tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmpdir.cleanup)
+        self.tmp = Path(self.tmpdir.name)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.test_key = (FIXTURES / "test.pub").read_text().splitlines()[1]
+
+    def add_minisign(self):
+        real = shutil.which("minisign")
+        if real is None:
+            if os.environ.get("CI"):
+                self.fail("minisign is not installed, and CI is set")
+            self.skipTest("minisign is not installed")
+        name = "minisign.exe" if WINDOWS else "minisign"
+        # Contents only: on Windows the read-only flag would block the clean-up.
+        shutil.copyfile(os.path.realpath(real), self.bin / name)
+        if not WINDOWS:
+            (self.bin / name).chmod(0o755)
+
+    def add_irsync(self, help_text, help_status, status, log=None):
+        """A stand-in irsync: verify-signature --help prints help_text and
+        exits help_status; any other call logs its arguments and exits status."""
+        if WINDOWS:
+            lines = ["@echo off",
+                     f'if "%1 %2"=="verify-signature --help" (echo {help_text}& exit /b {help_status})']
+            if log:
+                lines.append(f'echo %* > "{log}"')
+            lines.append(f"exit /b {status}")
+            (self.bin / "irsync.cmd").write_text("\r\n".join(lines) + "\r\n")
+        else:
+            body = [f'if [ "$1 $2" = "verify-signature --help" ]; then echo "{help_text}"; exit {help_status}; fi']
+            if log:
+                body.append(f"printf '%s\\n' \"$*\" > '{log}'")
+            body.append(f"exit {status}")
+            stub = self.bin / "irsync"
+            stub.write_text("#!/bin/sh\n" + "\n".join(body) + "\n")
+            stub.chmod(0o755)
+
+    def download_dir(self, sig, installer):
+        d = self.tmp / "dl"
+        d.mkdir(exist_ok=True)
+        text = installer if installer is not None else (FIXTURES / "irsync-installer.ps1").read_text()
+        (d / "irsync-installer.ps1").write_text(text, newline="\n")
+        if sig is not None:
+            shutil.copy(FIXTURES / sig, d / "irsync-installer.ps1.minisig")
+        return d
+
+    def run_install(self, *args, tag="v9.9.9", sig="irsync-installer.ps1.minisig", keys=None,
+                    installer=None):
+        releases = self.tmp / "releases.json"
+        releases.write_text(json.dumps([{"tag_name": tag, "draft": False}]))
+        env = base_env(str(self.bin))
+        env.update(IRSYNC_INSTALL_RELEASES_FILE=str(releases),
+                   IRSYNC_INSTALL_DOWNLOAD_DIR=str(self.download_dir(sig, installer)),
+                   IRSYNC_INSTALL_PUBLIC_KEYS=keys or self.test_key)
+        return run_pwsh(args, env)
+
+    def assert_ran(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("fake installer ran", r.stdout)
+
+    def assert_stopped(self, r, message):
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("fake installer ran", r.stdout)
+        self.assertIn(message, r.stderr)
+        self.assertNotIn("good signature", r.stderr)
+
+    def test_keys_match_release_keys_file(self):
+        pub = (ROOT / "packaging" / "signing" / "release-keys.pub").read_text()
+        wanted = [l for l in pub.splitlines() if l and not l.startswith("untrusted comment:")]
+        m = re.search(r"^\s*\$keys = '([^']*)'", SCRIPT.read_text(), re.MULTILINE)
+        self.assertIsNotNone(m, "no $keys = in install.ps1")
+        self.assertEqual(m.group(1).split(), wanted)
+
+    def test_ascii_only(self):
+        # Windows PowerShell 5.1 reads a file without a byte order mark in the
+        # system's code page.
+        self.assertTrue(SCRIPT.read_bytes().isascii())
+
+    def test_good_signature_with_minisign(self):
+        self.add_minisign()
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("good signature on irsync-installer.ps1 (checked with minisign), "
+                      "trusted comment: irsync v9.9.9", r.stderr)
+
+    def test_flags_reach_the_installer(self):
+        self.add_minisign()
+        r = self.run_install("-NoModifyPath")
+        self.assert_ran(r)
+        self.assertIn("NoModifyPath=True Uninstall=False", r.stdout)
+
+    def test_good_signature_with_irsync(self):
+        log = self.tmp / "irsync.log"
+        self.add_irsync("check a minisign signature", 0, 0, log)
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("good signature on irsync-installer.ps1 (checked with irsync), "
+                      "trusted comment: irsync v9.9.9", r.stderr)
+        call = log.read_text()
+        self.assertIn(f"--public-key {self.test_key}", call)
+        self.assertIn("irsync v9.9.9", call)
+        self.assertIn("--signature", call)
+
+    def test_bad_signature_fails(self):
+        self.add_minisign()
+        other = "RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ"
+        self.assert_stopped(self.run_install(keys=other), "does not match")
+
+    def test_tampered_installer_fails(self):
+        self.add_minisign()
+        r = self.run_install(installer='Write-Output "fake installer ran: evil"\n')
+        self.assert_stopped(r, "does not match")
+
+    def test_failing_irsync_stops(self):
+        self.add_irsync("minisign", 0, 1)
+        self.assert_stopped(self.run_install(), "does not match")
+
+    def test_irsync_usage_error_is_not_a_bad_signature(self):
+        self.add_irsync("minisign", 0, 2)
+        r = self.run_install()
+        self.assert_stopped(r, "irsync could not check the signature")
+        self.assertNotIn("does not match", r.stderr)
+
+    def test_missing_signature_fails(self):
+        self.add_minisign()
+        r = self.run_install(sig=None)
+        self.assert_stopped(r, "missing signature")
+        self.assertIn("irsync-installer.ps1.minisig", r.stderr)
+
+    def test_wrong_tag_comment_fails(self):
+        self.add_minisign()
+        self.assert_stopped(self.run_install(sig="irsync-installer.ps1.v9.9.8.minisig"), "does not match")
+
+    def test_legacy_signature_fails(self):
+        self.add_minisign()
+        self.assert_stopped(self.run_install(sig="irsync-installer.ps1.legacy.minisig"), "does not match")
+
+    def test_old_irsync_on_path_falls_through(self):
+        self.add_minisign()
+        self.add_irsync("error: unrecognized subcommand", 2, 0)
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("(checked with minisign)", r.stderr)
+
+    def test_no_verifier_warns(self):
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("cannot check the installer's signature", r.stderr)
+
+    def test_no_verifier_require_signature_fails(self):
+        r = self.run_install("-RequireSignature")
+        self.assert_stopped(r, "cannot check the installer's signature")
+        self.assertNotIn("installing", r.stderr)
+
+    def test_before_windows_builds_is_refused(self):
+        self.add_minisign()
+        for tag in ["v0.1.0-alpha.4", "v0.1.0-beta.1", "v0.1.0-beta.7"]:
+            self.assert_stopped(self.run_install("-Alpha", tag=tag), "has no Windows build")
+
+    def test_first_windows_release_is_checked(self):
+        self.add_minisign()
+        # Signed for v9.9.9, so the next release after beta.7 fails the check
+        # rather than being refused by name.
+        r = self.run_install("-Beta", tag="v0.1.0-beta.8")
+        self.assert_stopped(r, "does not match")
+
+    def test_truncated_script_does_nothing(self):
+        # A download cut short anywhere must run nothing: no partial work.
+        text = SCRIPT.read_text()
+        for cut in (len(text) // 3, len(text) // 2, len(text) - 3):
+            short = self.tmp / f"short{cut}.ps1"
+            short.write_text(text[:cut], newline="\n")
+            env = base_env(str(self.bin))
+            env.update(IRSYNC_INSTALL_RELEASES_FILE=str(self.tmp / "none.json"),
+                       IRSYNC_INSTALL_DRY_RUN="1")
+            r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(short)],
+                               env=env, capture_output=True, text=True)
+            self.assertNotIn("would install", r.stdout)
+            self.assertNotIn("could not reach GitHub", r.stderr, cut)
+
+    def test_downloads_are_https_only(self):
+        text = SCRIPT.read_text()
+        self.assertIn("$uri.Scheme -ne 'https'", text)
+        self.assertIn("AllowAutoRedirect = $false", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
