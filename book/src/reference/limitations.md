@@ -61,11 +61,14 @@ macOS in both directions. What is different there:
 - **Windows 10 version 1809 or later,** or Windows Server 2019 or later, on
   x86_64 or ARM64. irsync replaces and deletes files in ways that version
   brought in. It does not check the version when it starts.
-- **No release files yet.** Build irsync from source with `cargo`, which on
-  Windows needs the MSVC build tools (Visual Studio Build Tools with the C++
-  tools and a Windows SDK). "Windows" in [Set up a development
-  checkout](../contributing/setup.md#windows) says how, and warns about paths over 260
-  characters.
+- **No man pages.** From v0.1.0-beta.8 on, each release has a zip for
+  x64 and one for ARM64, which winget and `install.ps1` install. They
+  hold `irsync.exe` and `fileset.exe` but no man pages: the manual is
+  this book. To build from
+  source instead, `cargo` on Windows needs the MSVC build tools (Visual
+  Studio Build Tools with the C++ tools and a Windows SDK). "Windows" in
+  [Set up a development checkout](../contributing/setup.md#windows) says
+  how, and warns about paths over 260 characters.
 - **Local NTFS, ReFS, exFAT and FAT32 only.** Each root, the source, the
   destination or an export, must be on a volume of this machine (a fixed
   or removable disk, or a RAM disk) formatted NTFS, ReFS (a Dev Drive),

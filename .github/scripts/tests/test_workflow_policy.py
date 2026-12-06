@@ -644,7 +644,7 @@ class AttestationTests(unittest.TestCase):
         self.assertEqual(perms, {"contents": "read", **self.WRITE})
 
 
-RELEASE_SECRET = re.compile(r"secrets\.(PACKAGES_\w+|HOMEBREW_TAP_TOKEN)")
+RELEASE_SECRET = re.compile(r"secrets\.(PACKAGES_\w+|HOMEBREW_TAP_TOKEN|WINGET_TOKEN)")
 
 
 def env_name(job):
@@ -747,14 +747,16 @@ class EnvironmentTests(unittest.TestCase):
         for job_id, job in jobs(load_workflows()["release-resume.yml"]).items():
             target = job.get("uses", "")
             if target in ("./.github/workflows/packages.yml",
-                          "./.github/workflows/publish-homebrew.yml"):
+                          "./.github/workflows/publish-homebrew.yml",
+                          "./.github/workflows/publish-winget.yml"):
                 self.assertEqual(job.get("secrets"), "inherit", job_id)
 
     def test_gate_has_no_release_env_jobs(self):
         # The gate hands packages and Homebrew to the resume run it starts.
         for job_id, job in jobs(load_workflows()["release-gate.yml"]).items():
             self.assertNotIn(job.get("uses"), ("./.github/workflows/packages.yml",
-                                               "./.github/workflows/publish-homebrew.yml"),
+                                               "./.github/workflows/publish-homebrew.yml",
+                                               "./.github/workflows/publish-winget.yml"),
                              job_id)
 
     def test_cloudflare_pub_in_site_env(self):
@@ -830,6 +832,43 @@ class EnvironmentTests(unittest.TestCase):
                   and (s.get("with") or {}).get("path") == "irsync"]
         self.assertEqual(len(irsync), 1)
         self.assertIs(irsync[0]["with"].get("persist-credentials"), False)
+
+    def winget_caller(self):
+        callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
+                   if j.get("uses") == "./.github/workflows/publish-winget.yml"]
+        self.assertEqual(len(callers), 1)
+        return callers[0]
+
+    def test_winget_job_runs_when_the_check_says(self):
+        self.assertEqual(self.winget_caller()["if"], "needs.check.outputs.winget == 'true'")
+
+    def test_winget_job_in_release_env(self):
+        own = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        self.assertEqual(env_name(own), "release")
+
+    def test_winget_token_only_in_the_submit_step(self):
+        # Repo code (winget-manifests.sh) runs before komac, and the token is
+        # in the environment of the step that runs komac only, not the job's.
+        job = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        self.assertNotIn("WINGET_TOKEN", str(job.get("env")))
+        steps = job["steps"]
+        token = [i for i, s in enumerate(steps) if "secrets.WINGET_TOKEN" in str(s)]
+        self.assertEqual(len(token), 1)
+        self.assertIn("komac", steps[token[0]]["run"])
+        self.assertNotIn("irsync/", steps[token[0]]["run"])
+        script = [i for i, s in enumerate(steps) if "winget-manifests.sh" in s.get("run", "")]
+        self.assertEqual(len(script), 1)
+        self.assertLess(script[0], token[0])
+        irsync = [s for s in steps if step_uses(s, "actions/checkout")]
+        self.assertEqual(len(irsync), 1)
+        self.assertIs(irsync[0]["with"].get("persist-credentials"), False)
+
+    def test_komac_download_is_checked(self):
+        job = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        self.assertRegex(job["env"]["KOMAC_SHA256"], r"^[0-9a-f]{64}$")
+        install = [s for s in job["steps"] if "komac.tar.gz" in s.get("run", "")]
+        self.assertEqual(len(install), 1)
+        self.assertIn('sha256sum --check', install[0]["run"])
 
     def test_resume_has_no_main_guard(self):
         text = read("release-resume.yml")

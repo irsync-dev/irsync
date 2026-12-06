@@ -9,7 +9,8 @@
 #
 # It never builds or publishes a release, and creates no branch
 # (release-prepare.yml makes release-X.Y). It runs packages.yml and
-# publish-homebrew.yml (stable releases) and the notes step for a GitHub
+# publish-homebrew.yml (stable releases), publish-winget.yml (every release
+# but a stable tag marked as a pre-release) and the notes step for a GitHub
 # Release that already exists. All are safe to run again.
 #
 # Dry run: builds and signs the packages for any release, including a
@@ -47,6 +48,7 @@ jobs:
     outputs:
       packages: ${{ steps.check.outputs.packages }}
       homebrew: ${{ steps.check.outputs.homebrew }}
+      winget: ${{ steps.check.outputs.winget }}
       notes: ${{ steps.check.outputs.notes }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -90,6 +92,19 @@ jobs:
     needs: check
     if: needs.check.outputs.homebrew == 'true'
     uses: ./.github/workflows/publish-homebrew.yml
+    with:
+      tag: ${{ inputs.tag }}
+    # Environment secrets reach a called workflow's job only with `inherit`.
+    # No secret is stored repo-wide, so nothing else comes along
+    # (tools/github_settings.py checks that).
+    secrets: inherit
+    permissions:
+      contents: read
+
+  winget:
+    needs: check
+    if: needs.check.outputs.winget == 'true'
+    uses: ./.github/workflows/publish-winget.yml
     with:
       tag: ${{ inputs.tag }}
     # Environment secrets reach a called workflow's job only with `inherit`.

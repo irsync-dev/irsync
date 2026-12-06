@@ -1,0 +1,105 @@
+# Sends a published release's winget manifests to microsoft/winget-pkgs, as
+# pull requests that winget's moderators merge. release-resume.yml calls it
+# for every release tag except a stable tag marked as a pre-release, in the
+# run sign-release.sh starts after it published the release, or in a run
+# started by hand to finish a release. It runs in the `release` environment:
+# WINGET_TOKEN lives there and opens only for runs on a v* tag, after an
+# approval.
+#
+# packaging/winget/winget-manifests.py, from the release's own tag, writes
+# the manifests: a stable release goes to irsync.irsync, irsync.irsync.beta
+# and irsync.irsync.alpha, a beta to the last two, an alpha to the last one.
+# komac (https://github.com/russellbanks/Komac) opens one pull request per
+# package, from the token owner's fork of winget-pkgs.
+#
+# Safe to run again: a package whose version winget-pkgs already has, or
+# has an open pull request for, is left out.
+
+name: Publish winget manifests
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      KOMAC_VERSION: 2.17.2
+      KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+    steps:
+      # The script comes from the release's tag, so a release is always
+      # published with the script as it was then.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag }}
+          path: irsync
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
+      - name: Write the manifests
+        run: irsync/packaging/winget/winget-manifests.sh "$TAG" manifests
+
+      # Leave out what winget-pkgs has or is about to get. Its path for
+      # irsync.irsync.beta 1.2.3 is manifests/i/irsync/irsync/beta/1.2.3;
+      # komac names its pull requests "New version: ID version V" or
+      # "New package: ID version V".
+      - name: Leave out what winget-pkgs already has
+        run: |
+          set -euo pipefail
+          for dir in manifests/*/*; do
+            id=${dir#manifests/}; id=${id%/*}
+            version=${dir##*/}
+            path="manifests/i/${id//.//}/$version"
+            if gh api "repos/microsoft/winget-pkgs/contents/$path" --silent 2>/dev/null; then
+              echo "winget-pkgs already has $id $version."
+              rm -r "$dir"
+              continue
+            fi
+            prs=$(gh pr list -R microsoft/winget-pkgs --state open \
+              --search "\"$id version $version\" in:title" --json number --jq length)
+            if [ "$prs" != 0 ]; then
+              echo "winget-pkgs has an open pull request for $id $version."
+              rm -r "$dir"
+            fi
+          done
+
+      - name: Install komac
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/komac.tar.gz" \
+            "https://github.com/russellbanks/Komac/releases/download/v$KOMAC_VERSION/komac-$KOMAC_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$KOMAC_SHA256  $RUNNER_TEMP/komac.tar.gz" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/komac"
+          tar -xzf "$RUNNER_TEMP/komac.tar.gz" -C "$RUNNER_TEMP/komac" komac
+          "$RUNNER_TEMP/komac/komac" --version
+
+      # The token is only in this step's environment.
+      - name: Open the pull requests
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(find manifests -name '*.yaml')" ]; then
+            echo "Nothing to send for $TAG."
+            exit 0
+          fi
+          "$RUNNER_TEMP/komac/komac" submit manifests --yes --all
