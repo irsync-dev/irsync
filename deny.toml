@@ -82,10 +82,6 @@ multiple-versions = "deny"
 # Single entries, not `skip-tree`: skip-tree would also hide any new
 # duplicate further down the same tree, which is what this check is for.
 skip = [
-    # ctrlc is pinned to 3.5.2 (Cargo.toml), which takes nix 0.31; everything
-    # else is on nix 0.32. The Windows targets make cargo-deny see both.
-    # Remove this entry when ctrlc moves to 3.5.3 (not before 2026-11-25).
-    { crate = "nix@0.31", reason = "ctrlc 3.5.2 (pinned in Cargo.toml); ctrlc 3.5.3 uses nix 0.32, remove this entry when ctrlc moves to it" },
     # iroh's QUIC stack (noq-proto) is still on the older RustCrypto AES-GCM
     # stack; ssh-key is on the newer one.
     { crate = "aead@0.5", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
