@@ -70,7 +70,8 @@ Pull the copy back into a new directory:
 irsync -av myserver:/srv/photos/ ~/Photos-copy/
 ```
 
-List the exports this client may reach, then the files a pull would fetch:
+List the exports this client may reach, then what one of them holds (add
+`-r` for the whole tree):
 
 ```sh
 irsync myserver:
@@ -112,15 +113,16 @@ names `irsync pair`; see [irsync pair](#irsync-pair).
   `ACCESS` is `rw` or `ro` with the export's `read_only` applied. When the
   server shares no exports with this client, it prints nothing there and says
   so on stderr instead.
-  `irsync HOST:PATH` prints the files a pull would fetch (just that file, if
-  `PATH` is a file) and writes nothing; it
-  recurses unless `--no-recursive` is given. A listing does not redial: if the
+  `irsync HOST:PATH` prints what `PATH` holds, one path per line, a
+  directory with a trailing `/` (just that file, if `PATH` is a file), and
+  writes nothing. As with rsync, it lists the top level only; `-r`
+  (`--recursive`) lists the whole tree. A listing does not redial: if the
   connection fails, it exits instead of waiting out the reconnect window.
   `irsync HOST:` retries a server that has not answered yet as a pull does
   (`--dial-retries`). It
   takes the flags that say how to reach the server (`--relay`,
   `--pq-key-exchange`, `--no-dht`, `--no-dns`, `--no-mdns`, `--address`,
-  `--dial-retries`, `--idle-timeout`), the filters and `--no-recursive`. A
+  `--dial-retries`, `--idle-timeout`), the filters and `-r`. A
   sync's other flags, such as `-a` or `--delete`, are refused.
 
 The daemon honours the client's flags in both directions, filters included.

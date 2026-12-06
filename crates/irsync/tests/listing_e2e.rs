@@ -152,15 +152,36 @@ fn host_path_lists_the_directory_without_writing() {
         format!("{}:photos/", s.daemon_id),
         format!("{}:{}", s.daemon_id, s.photos.display()),
     ] {
+        // As rsync lists: the top level only, a directory with a `/`.
         let out = ok(&s.client, &["--address", &s.address, &operand]);
-        assert!(
-            out.contains("a/x.jpg") && out.contains("b.jpg"),
-            "{operand}: {out:?}"
-        );
+        assert_eq!(out, "a/\nb.jpg\n", "{operand}");
     }
     // The export is untouched and nothing was pulled anywhere.
     assert_eq!(std::fs::read(s.photos.join("b.jpg")).unwrap(), b"b");
     assert!(!s.client.join("photos").exists());
+}
+
+/// `-r` lists the whole tree, every directory on the way included
+/// (#520: a tree three levels deep).
+#[test]
+fn host_path_with_r_lists_the_whole_tree() {
+    let s = setup();
+    let deep = s.photos.join("xxx").join("foo");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("bar"), b"bar").unwrap();
+    let operand = format!("{}:photos", s.daemon_id);
+    for flag in ["-r", "--recursive"] {
+        let o = irsync(&s.client, &["--address", &s.address, flag, &operand]);
+        assert!(o.status.success(), "{flag}: {}", stderr(&o));
+        assert!(stderr(&o).is_empty(), "{flag}: {}", stderr(&o));
+        assert_eq!(
+            String::from_utf8(o.stdout).unwrap(),
+            "a/\na/x.jpg\nb.jpg\nxxx/\nxxx/foo/\nxxx/foo/bar\n",
+            "{flag}"
+        );
+    }
+    let out = ok(&s.client, &["list", "--address", &s.address, &operand]);
+    assert_eq!(out, "a/\nb.jpg\nxxx/\n");
 }
 
 #[test]
@@ -213,7 +234,16 @@ fn list_command_lists_files() {
     let s = setup();
     let operand = format!("{}:photos/", s.daemon_id);
     let out = ok(&s.client, &["list", "--address", &s.address, &operand]);
-    assert!(out.contains("a/x.jpg") && out.contains("b.jpg"), "{out:?}");
+    assert_eq!(out, "a/\nb.jpg\n");
+    let out = ok(
+        &s.client,
+        &["list", "-r", "--address", &s.address, &operand],
+    );
+    assert_eq!(out, "a/\na/x.jpg\nb.jpg\n");
+    // A file lists as itself.
+    let file = format!("{}:photos/b.jpg", s.daemon_id);
+    let out = ok(&s.client, &["list", "--address", &s.address, &file]);
+    assert_eq!(out, "b.jpg\n");
     assert!(!s.client.join("photos").exists());
 }
 

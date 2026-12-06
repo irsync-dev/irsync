@@ -145,7 +145,7 @@ fn filters_keep_order_under_the_sync_command() {
 #[test]
 fn a_listing_takes_the_list_flags_only() {
     use irsync_engine::options::FilterRule;
-    // Connection flags, filters and --no-recursive go with a listing.
+    // Connection flags, filters and -r go with a listing.
     for args in [
         vec![
             "--no-dht",
@@ -155,7 +155,8 @@ fn a_listing_takes_the_list_flags_only() {
             "5",
             "h:p/",
         ],
-        vec!["--no-recursive", "--exclude", "*.tmp", "h:p/"],
+        vec!["-r", "--exclude", "*.tmp", "h:p/"],
+        vec!["list", "--recursive", "h:p/"],
         vec!["list", "--no-mdns", "--address", "127.0.0.1:9", "h"],
     ] {
         let a = parse(&args);

@@ -216,6 +216,13 @@ fn early_settings(
 /// stopped at `--max-delete` (23, 24 and 25 as in rsync; a bad command
 /// line, operands included, has already exited 2).
 fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
+    run_sync_or_listing(args, opts, false)
+}
+
+/// A sync, or with `listing` a file listing: the dry-run pull of
+/// [`run_list`], which prints each entry once, a directory with a
+/// trailing `/`, and no trailer.
+fn run_sync_or_listing(args: &Args, opts: &SyncOptions, listing: bool) -> i32 {
     let settings = match early_settings(opts.config.as_deref()) {
         Ok(s) => s,
         Err(e) => {
@@ -295,7 +302,8 @@ fn run_sync(args: &Args, opts: &SyncOptions) -> i32 {
                     .with_quiet(opts.quiet)
                     .with_delete_mode(opts.delete)
                     .with_source(source)
-                    .with_server_name(server);
+                    .with_server_name(server)
+                    .with_listing(listing);
             tokio::spawn(r.run(bus.subscribe(), None))
         };
         let start = Instant::now();
@@ -680,13 +688,13 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
         let mut opts = opts.clone();
         opts.dry_run = true;
         opts.verbose = opts.verbose.max(1);
-        // A listing shows the tree, so it recurses unless told not to (a
-        // sync needs -r or -a for that).
-        opts.preserve.recursive = !args.sync_args().no_recursive;
+        // As rsync lists: the top level, directories included (-d), and
+        // the whole tree only with -r.
+        opts.preserve.dirs = true;
         // A listing is a question: with the daemon unreachable it fails
         // now rather than waiting out a sync's reconnect window.
         opts.reconnect = Some(std::time::Duration::ZERO);
-        return run_sync(&args, &opts);
+        return run_sync_or_listing(&args, &opts, true);
     }
     let log = LogWriter::new();
     // Counts -v as a sync does: logging starts at -vv.

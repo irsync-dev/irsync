@@ -107,6 +107,10 @@ pub struct Reporter {
     stats: bool,
     itemize: bool,
     dry_run: bool,
+    /// A file listing (`irsync HOST:PATH`): each entry the planner itemizes
+    /// is printed by its path alone, a directory with a trailing `/`, and
+    /// the transfer trailer is left out.
+    listing: bool,
     /// Events lost because this reporter lagged.
     lagged: u64,
     last_draw: Option<Instant>,
@@ -205,11 +209,18 @@ impl Reporter {
             stats,
             itemize,
             dry_run,
+            listing: false,
             lagged: 0,
             last_draw: None,
             server_name: "the server".to_string(),
             warned_buffers: [false; 2],
         }
+    }
+
+    /// A file listing: see the `listing` field.
+    pub fn with_listing(mut self, listing: bool) -> Self {
+        self.listing = listing;
+        self
     }
 
     /// The server's name as typed, for the warnings about it.
@@ -325,7 +336,7 @@ impl Reporter {
         self.live.apply(&ev, Instant::now());
         match ev {
             Event::FileDone(p, _) | Event::WouldTransfer(p) => {
-                if self.verbosity >= 1 && !self.itemize {
+                if self.verbosity >= 1 && !self.itemize && !self.listing {
                     self.line(&shown(&p));
                 }
             }
@@ -352,7 +363,17 @@ impl Reporter {
                 }
             }
             Event::Itemized(p, code) => {
-                if self.itemize {
+                if self.listing {
+                    // The root is the listed directory itself.
+                    if !p.as_bytes().is_empty() {
+                        let slash = if code.as_bytes().get(1) == Some(&b'd') {
+                            "/"
+                        } else {
+                            ""
+                        };
+                        self.line(&format!("{}{slash}", shown(&p)));
+                    }
+                } else if self.itemize {
                     // The code comes from the receiver on a push.
                     self.line(&format!("{} {}", escape_text(&code), shown(&p)));
                 }
@@ -519,7 +540,7 @@ impl Reporter {
             }
             self.line("");
         }
-        if self.verbosity >= 1 || self.stats {
+        if (self.verbosity >= 1 || self.stats) && !self.listing {
             let (sent, recv) = (o.bytes_sent, o.bytes_received);
             let rate = (sent + recv) as f64 / elapsed.as_secs_f64().max(0.001);
             let speedup = if sent + recv > 0 {
