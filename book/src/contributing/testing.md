@@ -103,11 +103,9 @@ cut the daemon off while it answers use it.
 That relies on everything with a deadline reading tokio's clock
 (`tokio::time::Instant`), not `std::time::Instant`. irsync's reconnect,
 `--bwlimit` and persistence timers do; telemetry and loops in blocking
-threads keep the real clock, since paused time stands still there. iroh
-up to 1.5.0 has QUIC read the real clock; the workspace [`Cargo.toml`](../../../Cargo.toml) takes
-iroh from the upstream commit with the fix
-([n0-computer/iroh#4677](https://github.com/n0-computer/iroh/pull/4677))
-until a release has it.
+threads keep the real clock, since paused time stands still there. So
+does QUIC inside iroh, from 1.6.0 on
+([n0-computer/iroh#4677](https://github.com/n0-computer/iroh/pull/4677)).
 [Before pushing](setup.md#before-pushing) lists the other checks.
 
 ## Cargo features
