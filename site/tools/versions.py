@@ -35,6 +35,11 @@ _WORKSPACE_VERSION = re.compile(
 
 # How the install command on the page ends, by the channel it installs.
 _TAIL = {"stable": "sh", "beta": "sh -s -- --beta", "alpha": "sh -s -- --alpha"}
+# The Windows install command, by channel, HTML-escaped. A flag needs the
+# script-block form: irm | iex passes none.
+_PS_BLOCK = "&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1)))"
+_PS = {"stable": "irm https://irsync.org/install.ps1 | iex",
+       "beta": _PS_BLOCK + " -Beta", "alpha": _PS_BLOCK + " -Alpha"}
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 # One version on the page. The label links to the channel's book, the date
@@ -300,7 +305,7 @@ def unpublished(text):
 
 
 # How often each region is on the page. prerelease: the badge and the note.
-_REGIONS = {"lines": 1, "tail": 1, "channel": 1, "Channel": 1, "prerelease": 2}
+_REGIONS = {"lines": 1, "tail": 1, "ps": 1, "channel": 1, "Channel": 1, "prerelease": 2}
 
 
 def _fill(html, name, fill):
@@ -335,6 +340,7 @@ def render(html, shown):
 
     lines       one line per shown version
     tail        the end of the install command, for the main version
+    ps          the Windows install command, for the main version
     prerelease  kept while the main version is a beta or an alpha, else dropped
     channel     the main version's channel, inside a prerelease region
     Channel     the same, capitalised
@@ -347,6 +353,7 @@ def render(html, shown):
         for s in shown)
     html = _fill(html, "lines", lambda _: lines)
     html = _fill(html, "tail", lambda _: _TAIL.get(main, "sh"))
+    html = _fill(html, "ps", lambda _: _PS.get(main, _PS["stable"]))
     # The names are checked on the whole page first: a dropped prerelease
     # region takes its channel markers with it.
     html = _fill(html, "channel", lambda _: main if pre else "")

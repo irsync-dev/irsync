@@ -187,11 +187,16 @@
               <div class="cmd mt-2">
                 <pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap" id="install-tail"><!-- versions:tail -->sh -s -- --beta<!-- /versions:tail --></span></span></pre>
               </div>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">PS&gt;</span> <span class="copy"><!-- versions:ps -->&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta<!-- /versions:ps --></span></pre>
+              </div>
               <p class="mt-2 text-small text-muted">
-                Linux and macOS. Installs <code>irsync</code> and
+                Linux and macOS, then Windows in PowerShell. Installs
+                <code>irsync</code> and
                 <a href="book/fileset/introduction.html"><code>fileset</code></a
                 >, which checks that a copy is exact, into
-                <code>~/.local/bin</code>.
+                <code>~/.local/bin</code>, or on Windows into
+                <code>%LOCALAPPDATA%\Programs\irsync</code>.
                 <a href="book/introduction.html#install"
                   >Other ways to install</a
                 >.
@@ -225,7 +230,8 @@
           >
             <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
             The command line and the protocol may still change: keep a backup.
-            Windows, extended attributes and ACLs are not supported yet.
+            Extended attributes and ACLs are not supported yet, and Windows
+            has limits of its own.
             <a href="book/reference/limitations.html">Known limitations</a>.
           </p><!-- /versions:prerelease -->
         </section>
