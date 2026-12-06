@@ -49,8 +49,8 @@ Three claims together, none leading:
 ## Operating Context
 
 - A terminal. irsync takes rsync's common flags, so its commands look like
-  rsync's. Install is `curl … | sh`; Homebrew, apt and dnf come from v0.1.0
-  on.
+  rsync's. Install is `curl … | sh`, or `install.ps1` in PowerShell on
+  Windows; Homebrew, apt and dnf come from v0.1.0 on.
 - `irsync pair` sets up the server over ssh; syncs connect over iroh.
 - Two web surfaces, built from this repository: the landing page at
   irsync.org, and the book (mdbook) once per release channel (`/book/`,
@@ -61,8 +61,8 @@ Three claims together, none leading:
 ## Capabilities and Constraints
 
 - Linux, macOS and Windows, and syncs between them. On Windows: local NTFS,
-  ReFS, exFAT and FAT32 only, no ssh onboarding (`irsync pair`), and no release build or installer
-  yet; build it from source. A sync between Unix and Windows never carries
+  ReFS, exFAT and FAT32 only, and no ssh onboarding (`irsync pair`).
+  Release zips and `install.ps1` from v0.1.0-beta.8 on; winget follows. A sync between Unix and Windows never carries
   owners or groups. No extended attributes, ACLs, `-X`, `-A` or `-z`. Both
   ends must run irsync: it is not a drop-in rsync replacement. The current
   list is `book/src/reference/limitations.md`.

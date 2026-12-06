@@ -278,6 +278,8 @@ class RenderTests(unittest.TestCase):
                       '19 Nov 2026</a></span>', out)
         self.assertEqual(out.count('class="version"'), 1)
         self.assertIn('id="install-tail">sh -s -- --beta</span>', out)
+        self.assertIn('&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta<',
+                      out)
         self.assertIn(">beta</span", out)        # the badge
         self.assertIn("Beta.</strong>", out)     # the note
         self.assertNotIn("versions:", out)       # no marker survives
@@ -291,6 +293,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn('data-tail="sh -s -- --beta">0.2.0-beta.1<', out)
         self.assertIn('data-tail="sh -s -- --alpha">0.3.0-alpha.1<', out)
         self.assertIn('id="install-tail">sh</span>', out)
+        self.assertIn('>irm https://irsync.org/install.ps1 | iex<', out)
         self.assertNotIn('role="note"', out)
         self.assertNotIn("bg-signal", out)       # the badge is gone
         self.assertNotIn("versions:", out)
@@ -305,6 +308,7 @@ class RenderTests(unittest.TestCase):
     def test_alpha_only(self):
         out = self.page("0.1.0-alpha.4")
         self.assertIn('id="install-tail">sh -s -- --alpha</span>', out)
+        self.assertIn('install.ps1))) -Alpha<', out)
         self.assertIn(">alpha</span", out)
         self.assertIn("Alpha.</strong>", out)
 
@@ -312,6 +316,7 @@ class RenderTests(unittest.TestCase):
         out = self.page()
         self.assertNotIn('class="version"', out)
         self.assertIn('id="install-tail">sh</span>', out)
+        self.assertIn('>irm https://irsync.org/install.ps1 | iex<', out)
         self.assertNotIn('role="note"', out)
         self.assertNotIn("bg-signal", out)
 
@@ -326,7 +331,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("https://irsync.org/install.sh | ", out)
 
     def test_missing_marker_fails(self):
-        for name in ["lines", "tail", "prerelease", "channel", "Channel"]:
+        for name in ["lines", "tail", "ps", "prerelease", "channel", "Channel"]:
             broken = INDEX.replace(f"<!-- versions:{name} -->", "")
             with self.assertRaisesRegex(versions.VersionsError, f"marker {name} not found"):
                 versions.render(broken, [])
