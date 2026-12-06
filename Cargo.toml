@@ -118,10 +118,7 @@ winapi-util = "0.1.11"
 windows-sys = "0.61"
 # Windows only (fileset): the CPU time of a thread.
 cpu-time = "1"
-# Windows only (filegen): Ctrl-C and the other console events. Pinned to
-# 3.5.2: 3.5.3 was under a week old on 2026-11-23. 3.5.2 asks for nix 0.31,
-# which no target builds but cargo-deny counts once Windows is among its
-# targets; move to 3.5.3 after 2026-11-25 to drop it.
+# Windows only (filegen): Ctrl-C and the other console events.
 ctrlc = "=3.5.3"
 
 # iroh 1.5.0 plus one commit, taken from upstream: noq reads tokio's
