@@ -5,7 +5,7 @@
 # Keep the install-action pin and the uv version equal to ci.yml's; dist drops
 # the version comment, and test_workflow_policy.py checks they agree.
 - name: Install uv
-  uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+  uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
   with:
     tool: uv@0.13.8
     fallback: none
