@@ -16,7 +16,7 @@ description = "irsync does something wrong. Exactly one type: label per issue."
 [[label]]
 name = "type:flaky"
 color = "d73a4a"
-description = "A test that sometimes fails. Not type:bug as well."
+description = "A test that sometimes fails. If it turns out to catch a real bug in irsync, switch to type:bug."
 
 [[label]]
 name = "type:feature"
