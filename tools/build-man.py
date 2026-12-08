@@ -7,7 +7,12 @@
 book's Markdown with pandoc.
 
 Writes OUTDIR/man1/irsync.1, OUTDIR/man1/fileset.1 and
-OUTDIR/man5/irsync.toml.5, and fails on any pandoc warning. Each page is a
+OUTDIR/man5/irsync.toml.5, and fails on any pandoc warning. With
+--format html it writes the same pages as OUTDIR/irsync.1.html and so on,
+which every release ships; with --format text, as OUTDIR/irsync.1.txt and
+so on, which the Windows build of irsync shows (packaging/man/windows).
+--platform windows keeps what the chapters mark as Windows-only, and drops
+what they mark as Unix-only (see packaging/man/filter.lua). Each page is a
 header from packaging/man (NAME, SEE ALSO and what else the book does not
 say) around one or more book chapters; packaging/man/filter.lua turns the
 chapters into man sections, and packaging/man/normalize.awk makes the result
@@ -15,7 +20,8 @@ the same from an old pandoc as from a new one.
 
 The footer names the version in packaging/dist/dist.toml. The date is that of
 the last commit, or IRSYNC_MAN_DATE=YYYY-MM-DD when set (for tests and for
-builds outside a git checkout), so two builds of one commit match.
+builds outside a git checkout), so two builds of one commit match. The text
+pages have neither, so they change only when the book does.
 """
 import argparse
 import glob
@@ -82,12 +88,36 @@ def check_directives():
                    "teach packaging/man/filter.lua to expand them")
 
 
-def build(out):
+FORMATS = ["man", "html", "text"]
+PLATFORMS = ["unix", "windows"]
+
+
+def pandoc_args(fmt, name, section, title, version, date):
+    """pandoc's arguments for the output format, less the input and output."""
+    if fmt == "man":
+        return ["--to", "man", "--standalone",
+                "-V", f"title={title}", "-V", f"section={section}",
+                "-V", f"footer=irsync {version}", "-V", f"date={date}",
+                "-V", "header=irsync manual"]
+    page = f"{name.rsplit('.', 1)[0]}({section})"
+    if fmt == "html":
+        return ["--to", "html5", "--standalone", "-M", f"title={page}",
+                "-M", f"subtitle=irsync {version}, {date}", "-M", "lang=en"]
+    return ["--to", "plain", "--columns", "78"]
+
+
+def output_path(out, fmt, name, section):
+    if fmt == "man":
+        return os.path.join(out, f"man{section}", name)
+    return os.path.join(out, name + (".html" if fmt == "html" else ".txt"))
+
+
+def build(out, fmt="man", platform="unix"):
     with open(os.path.join(ROOT, "packaging", "dist", "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
     if not version:
         raise Fail("no version found in packaging/dist/dist.toml")
-    date = man_date()
+    date = man_date() if fmt != "text" else ""
     check_directives()
     with tempfile.TemporaryDirectory() as tmp:
         for name, section, title, header, chapters in PAGES:
@@ -103,17 +133,26 @@ def build(out):
             with open(md, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             page = os.path.join(tmp, name)
-            r = subprocess.run(["pandoc", "--from", "gfm", "--to", "man", "--standalone",
-                                "--fail-if-warnings", "--lua-filter", os.path.join(MAN, "filter.lua"),
-                                "-V", f"title={title}", "-V", f"section={section}",
-                                "-V", f"footer=irsync {version}", "-V", f"date={date}",
-                                "-V", "header=irsync manual", "-o", page, md])
+            r = subprocess.run(["pandoc", "--from", "gfm", "--fail-if-warnings",
+                                "--lua-filter", os.path.join(MAN, "filter.lua"),
+                                "-M", f"platform={platform}",
+                                *pandoc_args(fmt, name, section, title, version, date),
+                                "-o", page, md])
             if r.returncode:
                 sys.exit(r.returncode)
+            dest = output_path(out, fmt, name, section)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            if fmt != "man":
+                # Line ends as Unix writes them, on every system, so that the
+                # text pages checked in compare the same everywhere.
+                with open(page, encoding="utf-8") as f:
+                    text = f.read()
+                with open(dest, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+                continue
             # Old and new pandoc write fonts and code blocks differently; this
             # makes the page the same from both.
-            os.makedirs(os.path.join(out, f"man{section}"), exist_ok=True)
-            with open(os.path.join(out, f"man{section}", name), "wb") as f:
+            with open(dest, "wb") as f:
                 r = subprocess.run(["awk", "-f", os.path.join(MAN, "normalize.awk"), page], stdout=f)
             if r.returncode:
                 sys.exit(r.returncode)
@@ -122,10 +161,14 @@ def build(out):
 def main(argv):
     p = argparse.ArgumentParser(prog="tools/build-man.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--format", choices=FORMATS, default="man",
+                   help="man pages (the default), HTML or plain text")
+    p.add_argument("--platform", choices=PLATFORMS, default="unix",
+                   help="the platform the pages are for (default: unix)")
     p.add_argument("out", metavar="OUTDIR")
-    out = p.parse_args(argv).out
+    args = p.parse_args(argv)
     try:
-        build(out)
+        build(args.out, args.format, args.platform)
     except Fail as e:
         print(f"build-man.sh: {e}", file=sys.stderr)
         return 1
