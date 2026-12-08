@@ -534,7 +534,9 @@ fn pair_fails_when_the_check_cannot_reach_the_daemon() {
     assert!(!err.contains("paired with"), "{err}");
     let cfg: toml::Table = w.client_config().parse().unwrap();
     assert!(cfg["servers"]["myserver"]["endpoint_id"].is_str(), "{cfg}");
-    // Again, reaching the daemon: the same command, now paired.
+    // Again, reaching the daemon: the same command, now paired. With the
+    // usual limits: 2 s is too short for a busy machine (#460).
+    w.env.clear();
     let err = w.pair("myserver");
     assert!(err.contains("irsync: myserver answers over iroh"), "{err}");
     assert!(err.contains("paired with myserver"), "{err}");
