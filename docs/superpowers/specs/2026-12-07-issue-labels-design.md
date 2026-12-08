@@ -133,7 +133,7 @@ the repo. (My call.) Projects need a `gh` login with the `project` scope
 
 ## The parts
 
-1. **`.github/labels.yml`**: every label: name, colour, description (the
+1. **`.github/labels.toml`**: every label: name, colour, description (the
    rule). The only place labels are defined.
 2. **`tools/labels.py`** (with `labels.sh` and `labels.cmd`, run by uv
    like the other tools; tested in `tools/tests/test_labels.py` without the
@@ -146,7 +146,7 @@ the repo. (My call.) Projects need a `gh` login with the `project` scope
    Same verbs and style as `tools/github_settings.py`.
 3. **`AGENTS.md`**: a section "Labels" (about ten lines): give every issue
    you create or change one `type:`, at least one `area:`, and the other
-   labels where they fit, from `.github/labels.yml`; leave the milestone to
+   labels where they fit, from `.github/labels.toml`; leave the milestone to
    the maintainer; add parts of a feature as sub-issues; suggest a project
    when a feature grows too large; run `tools/labels.sh check` after
    labelling. When an agent shows an issue draft before filing it (as
@@ -161,8 +161,8 @@ the repo. (My call.) Projects need a `gh` login with the `project` scope
 ## Left to the builder
 
 - Exact colours.
-- The file's format details, as long as it stays one plain YAML list. (The
-  tool runs under uv, so it may depend on a YAML library.)
+- The file's format details. (Built: TOML, which Python reads without
+  extra packages, like the other tools.)
 - The wording of the `AGENTS.md` section, in the file's style.
 - Whether `check` is wired into `tools/ci.sh`: it needs the network and a
   logged-in `gh`, so probably not.

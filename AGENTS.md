@@ -19,6 +19,24 @@ project's foundational issue: the goal the rest of the work serves. It
 stays open and has no status block on purpose. Do not suggest it, or flag
 it, when looking for the next thing to work on.
 
+## Labels
+
+The labels live in `.github/labels.toml`, and each one's description is
+its rule. Whenever you create or change an issue, give it exactly one
+`type:` and at least one `area:`, and add `os:`, `blocked:upstream`,
+`needs:hardware` or `size:` where they fit. #24 has `area:foundational`
+and nothing else. When you show an issue draft before filing it, as
+`/maw:capture` does, name its labels. Then run `tools/labels.sh check`;
+it only reads, and lists any open issue that breaks these rules.
+
+- Leave the milestone (the release) to the maintainer, unless they named
+  one.
+- The parts of a feature are sub-issues of its parent issue. When a
+  feature grows too large for one parent issue, suggest a GitHub project
+  for it, as the Windows port has.
+- A new or changed label goes through the file, in a pull request; once it
+  is merged, `tools/labels.sh apply` puts it on GitHub.
+
 ## Links to GitHub
 
 When you tell the user about an issue, pull request, repository,
