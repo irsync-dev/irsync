@@ -531,13 +531,44 @@ impl<'a> Attached<'a> {
 
 #[cfg(target_os = "macos")]
 impl Attached<'_> {
-    /// Detaches the image; an error is what `hdiutil` said.
+    /// Detaches the image; an error is what `hdiutil` said. macOS can hold the
+    /// volume for a moment after the last file on it is closed ("Resource busy"), so
+    /// it gets a few tries, and the last one forces it.
     fn detach(self) -> Result<(), String> {
-        let mut c = Command::new("hdiutil");
-        hdiutil(c.args(["detach"]).arg(self.mount))?;
+        let mut tries = 0;
+        retry(|| {
+            tries += 1;
+            let mut c = Command::new("hdiutil");
+            c.arg("detach");
+            if tries > DISK_IMAGE_RETRIES {
+                c.arg("-force");
+            }
+            hdiutil(c.arg(self.mount))
+        })?;
         // Detached: nothing left for drop to do. On an error, drop still forces it.
         std::mem::forget(self);
         Ok(())
+    }
+}
+
+/// How many times a busy disk image is tried again, a second apart.
+#[cfg(target_os = "macos")]
+const DISK_IMAGE_RETRIES: u32 = 5;
+
+/// Runs `f` until it succeeds or has been tried again `DISK_IMAGE_RETRIES` times, a
+/// second apart; the result is its last one.
+#[cfg(target_os = "macos")]
+fn retry<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let mut tries = 0;
+    loop {
+        match f() {
+            Err(e) if tries < DISK_IMAGE_RETRIES => {
+                eprintln!("retrying: {e}");
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -583,6 +614,8 @@ fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
         c.args(["create", "-quiet", "-size", "16m", "-fs", "HFS+"]);
         hdiutil(c.args(["-volname", "fileset-test"]).arg(&image))?;
         let attached = Attached::new(&image, &mount, false)?;
+        // Keeps Spotlight from indexing the new volume, which can leave it busy.
+        std::fs::write(mount.join(".metadata_never_index"), b"").map_err(|e| e.to_string())?;
         std::fs::create_dir_all(t.join("sub")).map_err(|e| e.to_string())?;
         std::fs::write(t.join("a.txt"), "hello").map_err(|e| e.to_string())?;
         std::fs::write(t.join("sub/b.txt"), "world").map_err(|e| e.to_string())?;
@@ -598,19 +631,7 @@ fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
     })();
     // The image can still be busy for a moment after the detach, so the attach for
     // reading only gets a few tries.
-    let attach_read_only = || {
-        let mut tries = 0;
-        loop {
-            match Attached::new(&image, &mount, true) {
-                Err(e) if tries < 5 => {
-                    eprintln!("retrying: {e}");
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                }
-                done => return done,
-            }
-        }
-    };
+    let attach_read_only = || retry(|| Attached::new(&image, &mount, true));
     let attached = made.and_then(|before| Ok((before, attach_read_only()?)));
     let (before, _attached) = match attached {
         Ok(a) => a,
