@@ -130,8 +130,9 @@ Pull it into a new directory on the client:
 irsync -av myserver:/srv/photos/ ~/Photos-copy/
 ```
 
-A pull is the same command with the remote side first. To see what a pull
-would fetch without writing anything, give the remote side alone:
+A pull is the same command with the remote side first. To see what is
+there without writing anything, give the remote side alone. It lists the
+top level, as rsync does; add `-r` to list the whole tree:
 
 ```sh
 irsync myserver:/srv/photos/

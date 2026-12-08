@@ -313,7 +313,7 @@ fn sync_or_list(s: SyncArgs, m: &clap::ArgMatches) -> Result<Command, clap::Erro
             let mut paths = s.paths;
             return Ok(Command::List(ListArgs {
                 operand: paths.remove(0),
-                no_recursive: s.no_recursive,
+                recursive: s.recursive,
                 conn: s.conn,
                 filter_args: s.filter_args,
                 filters: s.filters,
@@ -1362,10 +1362,9 @@ pub struct ListArgs {
     /// would fetch.
     #[arg(value_name = "HOST[:PATH]")]
     pub operand: String,
-    /// List only the top level of HOST:PATH (a listing recurses by
-    /// default).
-    #[arg(long = "no-recursive", alias = "no-r")]
-    pub no_recursive: bool,
+    /// List the whole tree under HOST:PATH, not only its top level.
+    #[arg(short = 'r', long = "recursive")]
+    pub recursive: bool,
     #[command(flatten)]
     pub conn: ConnArgs,
     #[command(flatten)]
@@ -1383,7 +1382,7 @@ impl ListArgs {
             paths,
             conn: self.conn.clone(),
             filter_args: self.filter_args.clone(),
-            no_recursive: self.no_recursive,
+            recursive: self.recursive,
             filters: self.filters.clone(),
             ..SyncArgs::default()
         }

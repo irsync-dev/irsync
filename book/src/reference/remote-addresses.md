@@ -175,5 +175,16 @@ same, and takes `myserver` for `myserver:`:
 - `irsync myserver:` prints the exports this client may reach, one
   `NAME PATH ACCESS` line each, `ACCESS` being `rw` or `ro` with `read_only`
   applied.
-- `irsync myserver:photos/` prints the files a pull would fetch, and writes
-  nothing. It recurses unless `--no-recursive` is given.
+- `irsync myserver:photos/` prints what `photos` holds, one path per line,
+  a directory with a trailing `/`, and writes nothing. As with rsync, it
+  lists the top level only; `-r` lists the whole tree:
+
+  ```console
+  $ irsync myserver:photos/
+  2024/
+  cover.jpg
+  $ irsync -r myserver:photos/
+  2024/
+  2024/beach.jpg
+  cover.jpg
+  ```

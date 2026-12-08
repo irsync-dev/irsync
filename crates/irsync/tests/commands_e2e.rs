@@ -2549,7 +2549,7 @@ fn help_names_sync_and_list_and_each_has_its_own() {
     assert!(o.status.success());
     let h = String::from_utf8_lossy(&o.stdout);
     assert!(h.contains("irsync list [OPTIONS] <HOST[:PATH]>\n"), "{h}");
-    assert!(h.contains("--no-recursive") && h.contains("--relay"), "{h}");
+    assert!(h.contains("--recursive") && h.contains("--relay"), "{h}");
     assert!(
         !h.contains("several sources") && !h.contains("--archive"),
         "{h}"
