@@ -39,7 +39,7 @@ ignore = [
 [licenses]
 version = 2
 # Keep this table the same as the one in deny-license-check.toml (a test in
-# .github/scripts/tests checks it).
+# .github/scripts/tests checks it), apart from unused-allowed-license.
 # Every license in the tree today, all compatible with irsync's MIT license.
 # Crates that offer a GPL or LGPL alternative (self_cell, r-efi) are used
 # under their MIT or Apache-2.0 option. MPL-2.0 (attohttpc, option-ext) is
@@ -64,6 +64,11 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Some licenses in the list are used only by crates for platforms this file
+# leaves out (BSD-1-Clause: fiat-crypto). Do not warn about them here;
+# deny-license-check.toml looks at every platform and still warns about a
+# license that no crate uses.
+unused-allowed-license = "allow"
 
 [sources]
 # crates.io only. Nothing else.

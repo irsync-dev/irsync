@@ -358,7 +358,12 @@ class CiWorkflowTests(unittest.TestCase):
                 return tomllib.load(f)
         narrow, wide = load("deny.toml"), load("deny-license-check.toml")
         # The same licenses are allowed whichever platforms are looked at.
-        self.assertEqual(narrow["licenses"], wide["licenses"])
+        # Only deny.toml may skip the warning for an unused license: some
+        # are used only on platforms it leaves out. The wide check keeps it.
+        narrow_licenses = dict(narrow["licenses"])
+        self.assertEqual(narrow_licenses.pop("unused-allowed-license", None), "allow")
+        self.assertNotIn("unused-allowed-license", wide["licenses"])
+        self.assertEqual(narrow_licenses, wide["licenses"])
         self.assertTrue(narrow["graph"]["all-features"])
         self.assertEqual(wide["graph"], {"all-features": True})
         # Every release target is one of the platforms deny.toml checks.
