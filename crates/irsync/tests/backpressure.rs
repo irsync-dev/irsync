@@ -336,9 +336,13 @@ async fn a_peer_flooding_heartbeats_is_throttled_not_fatal() {
 /// repeated ack is a no-op) against a sender whose main loop takes 1 ms per
 /// peer event: the sender's queue of peer events fills, its control reader
 /// waits instead of queueing without limit, and the session still succeeds.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// On tokio's paused clock, over the switchboard: the 3000 waits of 1 ms
+/// cost nothing.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
 async fn a_peer_flooding_acks_fills_the_queue_and_is_throttled() {
-    within120(async {
+    use irsync_engine::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
         let flow = Flow::Pull;
         let h = Harness::new().await;
         many_files(h.src(flow), 200);
@@ -1416,9 +1420,11 @@ async fn the_daemon_stops_waiting_for_a_writer_the_client_does_not_read() {
 /// stays connected for 60 s. The client's wait for its writer ends once
 /// nothing has moved for its quiet time (2 s here), and the session
 /// succeeds: the daemon has what it needs.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
 async fn the_client_stops_waiting_for_a_writer_the_daemon_does_not_read() {
-    within120(async {
+    use irsync_engine::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
         let flow = Flow::Pull;
         let h = Harness::new().await;
         fs::write(h.src(flow).join("f.bin"), data(MIB, 3)).unwrap();
@@ -1441,7 +1447,7 @@ async fn the_client_stops_waiting_for_a_writer_the_daemon_does_not_read() {
             }
             m => vec![m],
         }));
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let out = h
             .run_side(&archive_opts(), flow, local)
             .await
