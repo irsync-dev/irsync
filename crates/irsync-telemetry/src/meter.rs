@@ -348,11 +348,15 @@ impl Meter {
             return Timed { live: None };
         }
         let first = self.guards.fetch_add(1, Relaxed) == 0;
-        if self.per_activity[a as usize].fetch_add(1, Relaxed) == 0 || first {
-            self.reconcile(a);
-        }
+        // When the guard changes a clock, it starts at the clock's own
+        // reading, so busy and active time agree on where it began.
+        let now = if self.per_activity[a as usize].fetch_add(1, Relaxed) == 0 || first {
+            self.reconcile(a)
+        } else {
+            Instant::now()
+        };
         Timed {
-            live: Some((self, a, Instant::now())),
+            live: Some((self, a, now)),
         }
     }
 
@@ -368,20 +372,21 @@ impl Meter {
     }
 
     /// Re-decides the idle clock and `a`'s clock from the current guard
-    /// counts, under the lock.
-    fn reconcile(&self, a: Activity) {
+    /// counts, under the lock, and returns the time it read.
+    fn reconcile(&self, a: Activity) -> Instant {
         if self.global.is_none() {
-            return;
+            return Instant::now();
         }
         let mut clocks = self.clocks.lock().unwrap();
-        if clocks.ended.is_some() {
-            return;
-        }
         let now = Instant::now();
+        if clocks.ended.is_some() {
+            return now;
+        }
         let idle = self.guards.load(Relaxed) == 0;
         clocks.idle.set(idle, now);
         let running = self.per_activity[a as usize].load(Relaxed) > 0;
         clocks.active[a as usize].set(running, now);
+        now
     }
 
     pub fn usage(&self) -> Usage {
@@ -448,14 +453,18 @@ impl Drop for Timed<'_> {
         let Some((m, a, t)) = self.live.take() else {
             return;
         };
-        let ns = u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let last = m.guards.fetch_sub(1, Relaxed) == 1;
+        // As in `start`: end at the clock's own reading when the guard
+        // stops a clock.
+        let end = if m.per_activity[a as usize].fetch_sub(1, Relaxed) == 1 || last {
+            m.reconcile(a)
+        } else {
+            Instant::now()
+        };
+        let ns = u64::try_from(end.duration_since(t).as_nanos()).unwrap_or(u64::MAX);
         m.busy[a as usize].fetch_add(ns, Relaxed);
         if let Some(g) = m.global {
             g.busy[a as usize].fetch_add(ns, Relaxed);
-        }
-        let last = m.guards.fetch_sub(1, Relaxed) == 1;
-        if m.per_activity[a as usize].fetch_sub(1, Relaxed) == 1 || last {
-            m.reconcile(a);
         }
     }
 }
