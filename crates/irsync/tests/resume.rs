@@ -46,6 +46,44 @@ fn tree_listing(root: &Path) -> Vec<String> {
     out
 }
 
+/// The bytes of `src`'s files a fresh session to `dst` need not send
+/// again: a file already there with the same content whole, and of a
+/// partial (`.irsync.NAME.part`) the chunks that already hold the
+/// source's bytes at their place, but the last of them: the receiver
+/// may have written it and not yet checked it when the connection
+/// dropped, and then it is sent again.
+fn reusable_bytes(src: &Path, dst: &Path) -> u64 {
+    fn walk(src: &Path, dst: &Path, total: &mut u64) {
+        for e in fs::read_dir(src).unwrap().flatten() {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            if from.is_dir() {
+                walk(&from, &to, total);
+                continue;
+            }
+            let want = fs::read(&from).unwrap();
+            if fs::read(&to).ok().as_deref() == Some(&want[..]) {
+                *total += want.len() as u64;
+                continue;
+            }
+            let part = dst.join(format!(".irsync.{}.part", e.file_name().to_string_lossy()));
+            let Ok(have) = fs::read(part) else { continue };
+            let good: Vec<u64> = irsync_proto::chunk::digest_bytes(&want)
+                .chunks
+                .iter()
+                .filter(|c| {
+                    let r = c.offset as usize..c.offset as usize + c.len as usize;
+                    have.get(r.clone()) == Some(&want[r])
+                })
+                .map(|c| u64::from(c.len))
+                .collect();
+            *total += good.iter().rev().skip(1).sum::<u64>();
+        }
+    }
+    let mut total = 0;
+    walk(src, dst, &mut total);
+    total
+}
+
 /// What the client's side of a session reported, per file: the literal
 /// bytes it moved, and the files its planner found up to date (a pulling
 /// client only). Collected while the session runs; [`SentLog::finish`]
@@ -298,6 +336,10 @@ async fn no_resume_flag_starts_fresh() {
                 .await;
             assert!(first.is_err(), "{flow:?}: first run should fail");
             let after_first = tree_listing(h.dst(flow));
+            // How much of the first run reached the disk, not how much the
+            // daemon had sent when it dropped the connection: on a slow
+            // runner most of that can still be in flight, and is lost.
+            let reusable = reusable_bytes(h.src(flow), h.dst(flow));
 
             opts.no_resume = true;
             let local = h.local_side();
@@ -309,10 +351,12 @@ async fn no_resume_flag_starts_fresh() {
             assert!(!second.resumed, "{flow:?}: --no-resume resumed");
             assert_ne!(second.session_id, h.daemon.session_ids()[0], "{flow:?}");
             assert!(second.errors.is_empty(), "{flow:?}: {:?}", second.errors);
-            // Placed files are up to date and partial files are adopted.
+            // Placed files are up to date and partial files are adopted:
+            // nothing that was already there is sent again.
             assert!(
-                second.bytes_transferred < TOTAL / 2,
-                "{flow:?}: fresh session sent {} of {TOTAL} bytes\n\
+                second.bytes_transferred <= TOTAL - reusable,
+                "{flow:?}: fresh session sent {} of {TOTAL} bytes, \
+                 though {reusable} were there already\n\
                  {log}\n\
                  destination after the first run:\n{}",
                 second.bytes_transferred,
