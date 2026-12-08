@@ -1,8 +1,12 @@
 """Tests for tools/labels.py: the label file, the diff and the issue rules. No network."""
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location("labels", os.path.join(ROOT, "tools", "labels.py"))
@@ -138,6 +142,79 @@ class IssueTests(unittest.TestCase):
 
     def test_foundational_needs_no_type(self):
         self.assertEqual(self.problems(issue(24, "area:foundational")), [])
+
+
+class GitHubTests(unittest.TestCase):
+    """check and apply, with gh replaced: it answers from GH and records calls."""
+    WANT = [label("type:bug", "d73a4a", "wrong"), label("area:ci", "1d76db", "ci")]
+
+    def run_with(self, have, issues, fn):
+        calls = []
+
+        def fake_gh(*args):
+            calls.append(args)
+            if args[:2] == ("label", "list"):
+                return json.dumps(have)
+            if args[:2] == ("issue", "list"):
+                return json.dumps(issues)
+            return ""
+        with mock.patch.object(labels, "gh", fake_gh), \
+             mock.patch.object(labels, "load", lambda path: self.WANT):
+            result = fn()
+        return result, calls
+
+    def test_check_reports_label_and_issue_problems(self):
+        have = [label("area:ci", "1d76db", "ci"), label("bug", "d73a4a", "")]
+        lines, _ = self.run_with(have, [issue(9, "area:ci")], lambda: labels.check("o/r"))
+        self.assertIn('missing label "type:bug"', lines)
+        self.assertIn('extra label "bug"', lines)
+        self.assertIn("#9 issue 9: no type: label", lines)
+        self.assertEqual(len(lines), 3, lines)
+
+    def test_check_reports_a_differing_label(self):
+        have = [label("type:bug", "000000", "wrong"), label("area:ci", "1d76db", "ci")]
+        lines, _ = self.run_with(have, [], lambda: labels.check("o/r"))
+        self.assertEqual(lines, ['label "type:bug" differs from the file'])
+
+    def test_check_asks_for_open_issues_of_the_repo(self):
+        _, calls = self.run_with(self.WANT, [], lambda: labels.check("o/r"))
+        issue_calls = [c for c in calls if c[:2] == ("issue", "list")]
+        self.assertEqual(len(issue_calls), 1)
+        self.assertIn("--repo", issue_calls[0])
+        self.assertIn("o/r", issue_calls[0])
+        self.assertIn("open", issue_calls[0])
+
+    def test_apply_creates_and_updates_with_force(self):
+        have = [label("area:ci", "ffffff", "ci")]
+        _, calls = self.run_with(have, [], lambda: labels.apply("o/r", prune=False))
+        self.assertIn(("label", "create", "type:bug", "--repo", "o/r", "--color", "d73a4a",
+                       "--description", "wrong", "--force"), calls)
+        self.assertIn(("label", "create", "area:ci", "--repo", "o/r", "--color", "1d76db",
+                       "--description", "ci", "--force"), calls)
+
+    def test_apply_deletes_only_with_prune(self):
+        have = self.WANT + [label("bug")]
+        delete = ("label", "delete", "bug", "--repo", "o/r", "--yes")
+        _, calls = self.run_with(have, [], lambda: labels.apply("o/r", prune=False))
+        self.assertNotIn(delete, calls)
+        _, calls = self.run_with(have, [], lambda: labels.apply("o/r", prune=True))
+        self.assertIn(delete, calls)
+
+    def test_apply_never_edits_an_issue(self):
+        _, calls = self.run_with([], [issue(9)], lambda: labels.apply("o/r", prune=True))
+        self.assertFalse([c for c in calls if c[0] == "issue" and c[1] != "list"], calls)
+
+    def test_main_exit_codes(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, _ = self.run_with(self.WANT, [issue(9)], lambda: labels.main(["check"]))
+        self.assertEqual(code, 1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, _ = self.run_with(self.WANT, [issue(9, "type:bug", "area:ci")],
+                                    lambda: labels.main(["check"]))
+        self.assertEqual(code, 0)
+        self.assertIn("All labels and issues match.", out.getvalue())
 
 
 if __name__ == "__main__":

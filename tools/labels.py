@@ -20,8 +20,10 @@ apply   creates and updates GitHub's labels to match the file. With
 Needs `gh`, logged in. The rules for agents are in AGENTS.md, "Labels".
 """
 import argparse
+import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -92,14 +94,65 @@ def issue_problems(issues, known):
     return lines
 
 
+# --- GitHub, through gh ----------------------------------------------------
+
+def gh(*args):
+    """Runs gh with args (no shell) and returns its output; exits on failure."""
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"gh {' '.join(args)} failed: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def fetch_labels(repo):
+    return json.loads(gh("label", "list", "--repo", repo, "--limit", "500",
+                         "--json", "name,color,description"))
+
+
+def fetch_issues(repo):
+    """The open issues (not pull requests) with their labels."""
+    return json.loads(gh("issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
+                         "--json", "number,title,labels"))
+
+
+def check(repo):
+    """One line per difference from the file and per broken rule."""
+    want = load(LABELS)
+    lines = []
+    for action, name, _ in label_changes(want, fetch_labels(repo), prune=True):
+        lines.append({"create": f'missing label "{name}"',
+                      "update": f'label "{name}" differs from the file',
+                      "delete": f'extra label "{name}"'}[action])
+    return lines + issue_problems(fetch_issues(repo), {w["name"] for w in want})
+
+
+def apply(repo, prune):
+    """Makes GitHub's labels match the file; deletes extras only with prune."""
+    for action, name, w in label_changes(load(LABELS), fetch_labels(repo), prune):
+        print(f"{action} {name}")
+        if action == "delete":
+            gh("label", "delete", name, "--repo", repo, "--yes")
+        else:
+            gh("label", "create", name, "--repo", repo, "--color", w["color"],
+               "--description", w["description"], "--force")
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="tools/labels.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", nargs="?", choices=["check", "apply"], default="check")
     p.add_argument("--prune", action="store_true", help="apply: delete labels the file doesn't have")
     p.add_argument("--repo", default=REPO, help=f"default {REPO}")
-    p.parse_args(argv)
-    return 0
+    args = p.parse_args(argv)
+    if args.command == "apply":
+        apply(args.repo, args.prune)
+        return 0
+    lines = check(args.repo)
+    for line in lines:
+        print(line)
+    if not lines:
+        print("All labels and issues match.")
+    return 1 if lines else 0
 
 
 if __name__ == "__main__":
