@@ -1,0 +1,184 @@
+# Every label of irsync-dev/irsync's issues. This file is the only
+# definition: `tools/labels.sh apply` puts it on GitHub, and
+# `tools/labels.sh check` compares GitHub and the open issues with it.
+# Each description is the label's rule; AGENTS.md ("Labels") says when
+# agents apply them. Colours: one per dimension, six lower-case hex digits.
+# A description may be at most 100 characters (GitHub's limit).
+#
+# The last six are GitHub's and Dependabot's (Dependabot puts dependencies,
+# github_actions and rust on its pull requests); keep them.
+
+[[label]]
+name = "type:bug"
+color = "d73a4a"
+description = "irsync does something wrong. Exactly one type: label per issue."
+
+[[label]]
+name = "type:flaky"
+color = "d73a4a"
+description = "A test that sometimes fails. Not type:bug as well."
+
+[[label]]
+name = "type:feature"
+color = "d73a4a"
+description = "Something new for people who run irsync."
+
+[[label]]
+name = "type:docs"
+color = "d73a4a"
+description = "The book, the README or the site's text."
+
+[[label]]
+name = "type:chore"
+color = "d73a4a"
+description = "Tooling, CI, refactoring, dependencies."
+
+[[label]]
+name = "type:research"
+color = "d73a4a"
+description = "Find out, measure or decide; no code promised."
+
+[[label]]
+name = "area:protocol"
+color = "1d76db"
+description = "The wire protocol, sessions and resume (irsync-proto, irsync-engine)."
+
+[[label]]
+name = "area:daemon"
+color = "1d76db"
+description = "The server side and its admin service."
+
+[[label]]
+name = "area:client"
+color = "1d76db"
+description = "The command line, its output and the TUI."
+
+[[label]]
+name = "area:fileset"
+color = "1d76db"
+description = "fileset, filegen and pbwalk."
+
+[[label]]
+name = "area:book"
+color = "1d76db"
+description = "The book."
+
+[[label]]
+name = "area:site"
+color = "1d76db"
+description = "The website and the landing page."
+
+[[label]]
+name = "area:ci"
+color = "1d76db"
+description = "CI, the release workflows and the dev tools."
+
+[[label]]
+name = "area:packaging"
+color = "1d76db"
+description = "Installers, Homebrew, apt, dnf, winget, containers."
+
+[[label]]
+name = "area:perf"
+color = "1d76db"
+description = "Speed, CPU, memory, network tuning."
+
+[[label]]
+name = "area:tests"
+color = "1d76db"
+description = "Test harnesses (stress, netstress, netsim) and test code."
+
+[[label]]
+name = "area:network"
+color = "1d76db"
+description = "iroh, QUIC, the relay, UDP buffers, noq."
+
+[[label]]
+name = "area:security"
+color = "1d76db"
+description = "The handshake and key exchange, keys, SECURITY.md."
+
+[[label]]
+name = "area:platform"
+color = "1d76db"
+description = "irsync-platform: the calls that differ by system."
+
+[[label]]
+name = "area:telemetry"
+color = "1d76db"
+description = "Logs, traces and metrics."
+
+[[label]]
+name = "area:foundational"
+color = "1d76db"
+description = "The project's foundational issue (#24) and nothing else. It needs no type: label."
+
+[[label]]
+name = "os:linux"
+color = "5319e7"
+description = "Only when the problem or work is specific to Linux."
+
+[[label]]
+name = "os:macos"
+color = "5319e7"
+description = "Only when the problem or work is specific to macOS."
+
+[[label]]
+name = "os:windows"
+color = "5319e7"
+description = "Only when the problem or work is specific to Windows."
+
+[[label]]
+name = "os:freebsd"
+color = "5319e7"
+description = "Only when the problem or work is specific to FreeBSD."
+
+[[label]]
+name = "blocked:upstream"
+color = "fbca04"
+description = "Waits on another project's release or fix."
+
+[[label]]
+name = "needs:hardware"
+color = "fbca04"
+description = "Needs a machine beyond a Linux box: a real Mac, a NAS, Windows on arm64."
+
+[[label]]
+name = "size:small"
+color = "c5def5"
+description = "Optional: an afternoon or less."
+
+[[label]]
+name = "size:large"
+color = "c5def5"
+description = "Optional: several days or more, or several pull requests."
+
+[[label]]
+name = "good first issue"
+color = "7057ff"
+description = "Good for newcomers"
+
+[[label]]
+name = "help wanted"
+color = "008672"
+description = "Extra attention is needed"
+
+[[label]]
+name = "accessibility"
+color = "f143ab"
+description = "Barrier affecting people with disabilities"
+
+[[label]]
+name = "dependencies"
+color = "0366d6"
+description = "Pull requests that update a dependency file"
+
+[[label]]
+name = "github_actions"
+color = "000000"
+description = "Pull requests that update GitHub Actions code"
+
+[[label]]
+name = "rust"
+color = "000000"
+description = "Pull requests that update rust code"
