@@ -24,18 +24,37 @@ fn fake_service_bin() -> PathBuf {
 /// A free loopback UDP port (iroh listens on UDP) for a daemon that binds
 /// it later. Taken below the ports the OS hands out for `:0` (from 49152 on
 /// macOS, 32768 on Linux): such a port, released here, could go to another
-/// test's socket before the daemon binds it. A counter keeps this process's
-/// tests apart, the pid other processes.
+/// test's socket before the daemon binds it.
+///
+/// nextest runs each test in a process of its own, and those processes
+/// pick ports here at the same time. A port that is free now may already
+/// belong to another test whose daemon has not bound it yet (#466). So each
+/// port is reserved by a lock on a file named after it, which this process
+/// holds until it exits; the OS drops the lock then, even after a crash.
 fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering};
+    use std::sync::Mutex;
     const BASE: u16 = 20_000;
     const SPAN: u16 = 12_000;
     static NEXT: AtomicU16 = AtomicU16::new(0);
+    static HELD: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
+    let dir = std::env::temp_dir().join("irsync-test-ports");
+    std::fs::create_dir_all(&dir).unwrap();
     let start = (std::process::id() % u32::from(SPAN)) as u16;
     for _ in 0..SPAN {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let port = BASE + (start + n % SPAN) % SPAN;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(port.to_string()))
+            .unwrap();
+        if lock.try_lock().is_err() {
+            continue;
+        }
         if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+            HELD.lock().unwrap().push(lock);
             return port;
         }
     }
