@@ -159,7 +159,8 @@ class GitHubTests(unittest.TestCase):
                 return json.dumps(issues)
             return ""
         with mock.patch.object(labels, "gh", fake_gh), \
-             mock.patch.object(labels, "load", lambda path: self.WANT):
+             mock.patch.object(labels, "load", lambda path: self.WANT), \
+             contextlib.redirect_stdout(io.StringIO()):
             result = fn()
         return result, calls
 
@@ -205,16 +206,15 @@ class GitHubTests(unittest.TestCase):
         self.assertFalse([c for c in calls if c[0] == "issue" and c[1] != "list"], calls)
 
     def test_main_exit_codes(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code, _ = self.run_with(self.WANT, [issue(9)], lambda: labels.main(["check"]))
+        def main_printing():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                return labels.main(["check"]), out.getvalue()
+        (code, _), _ = self.run_with(self.WANT, [issue(9)], main_printing)
         self.assertEqual(code, 1)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code, _ = self.run_with(self.WANT, [issue(9, "type:bug", "area:ci")],
-                                    lambda: labels.main(["check"]))
+        (code, printed), _ = self.run_with(self.WANT, [issue(9, "type:bug", "area:ci")], main_printing)
         self.assertEqual(code, 0)
-        self.assertIn("All labels and issues match.", out.getvalue())
+        self.assertIn("All labels and issues match.", printed)
 
 
 if __name__ == "__main__":
