@@ -33,27 +33,41 @@ REPO = "irsync-dev/irsync"
 COLOR = re.compile(r"[0-9a-f]{6}")
 MAX_DESCRIPTION = 100  # GitHub refuses a longer one
 FOUNDATIONAL = "area:foundational"
+FOUNDATIONAL_ISSUE = 24
+FIELDS = ("name", "color", "description")
 
 
 def load(path):
     """The labels of the file, each {"name", "color", "description"}.
     Raises ValueError, naming the label, for one GitHub would refuse."""
     with open(path, "rb") as f:
-        entries = tomllib.load(f).get("label", [])
+        data = tomllib.load(f)
+    # A misspelt table must not read as "no labels": apply --prune would
+    # then delete every label on GitHub.
+    stray = sorted(set(data) - {"label"})
+    if stray:
+        raise ValueError(f"{path}: unknown keys {', '.join(stray)}; labels are [[label]] tables")
+    entries = data.get("label", [])
+    if not entries:
+        raise ValueError(f"{path}: no labels")
     out, seen = [], set()
     for entry in entries:
         name = entry.get("name", "?")
-        missing = [k for k in ("name", "color", "description") if not isinstance(entry.get(k), str)]
+        missing = [k for k in FIELDS if not isinstance(entry.get(k), str)]
         if missing:
             raise ValueError(f'label "{name}": missing {", ".join(missing)}')
+        unknown = sorted(set(entry) - set(FIELDS))
+        if unknown:
+            raise ValueError(f'label "{name}": unknown fields {", ".join(unknown)}')
         if not COLOR.fullmatch(entry["color"]):
             raise ValueError(f'label "{name}": color must be six lower-case hex digits, '
                              f'without #: {entry["color"]!r}')
         if len(entry["description"]) > MAX_DESCRIPTION:
             raise ValueError(f'label "{name}": description longer than {MAX_DESCRIPTION} characters')
-        if name in seen:
-            raise ValueError(f'label "{name}": named twice')
-        seen.add(name)
+        # GitHub's label names ignore case.
+        if name.casefold() in seen:
+            raise ValueError(f'label "{name}": named twice (names ignore case)')
+        seen.add(name.casefold())
         out.append({"name": name, "color": entry["color"], "description": entry["description"]})
     return out
 
@@ -62,17 +76,18 @@ def label_changes(want, have, prune):
     """What turns the labels `have` into `want`: ("create"|"update", name,
     label) and, with prune, ("delete", name, {}). GitHub gives a missing
     description as None and colours in lower case."""
-    have = {h["name"]: h for h in have}
+    have = {h["name"].casefold(): h for h in have}  # GitHub's names ignore case
     changes = []
     for w in want:
-        h = have.get(w["name"])
+        h = have.get(w["name"].casefold())
         if h is None:
             changes.append(("create", w["name"], w))
-        elif ((h.get("color") or "").lower(), h.get("description") or "") != (w["color"], w["description"]):
+        elif ((h["name"], (h.get("color") or "").lower(), h.get("description") or "")
+              != (w["name"], w["color"], w["description"])):
             changes.append(("update", w["name"], w))
     if prune:
-        names = {w["name"] for w in want}
-        changes += [("delete", name, {}) for name in have if name not in names]
+        names = {w["name"].casefold() for w in want}
+        changes += [("delete", h["name"], {}) for key, h in have.items() if key not in names]
     order = {"create": 0, "update": 1, "delete": 2}
     return sorted(changes, key=lambda c: (order[c[0]], c[1]))
 
@@ -90,6 +105,10 @@ def issue_problems(issues, known):
             lines.append(f"{where} {len(types)} type: labels")
         if not any(n.startswith("area:") for n in names):
             lines.append(f"{where} no area: label")
+        if FOUNDATIONAL in names and i["number"] != FOUNDATIONAL_ISSUE:
+            lines.append(f"{where} {FOUNDATIONAL} is for #{FOUNDATIONAL_ISSUE} only")
+        if i["number"] == FOUNDATIONAL_ISSUE and FOUNDATIONAL in names and len(names) > 1:
+            lines.append(f"{where} #{FOUNDATIONAL_ISSUE} has only {FOUNDATIONAL}")
         lines += [f'{where} unknown label "{n}"' for n in names if n not in known]
     return lines
 
@@ -132,9 +151,12 @@ def apply(repo, prune):
         print(f"{action} {name}")
         if action == "delete":
             gh("label", "delete", name, "--repo", repo, "--yes")
-        else:
+        elif action == "create":
             gh("label", "create", name, "--repo", repo, "--color", w["color"],
                "--description", w["description"], "--force")
+        else:  # GitHub finds the label whatever its case; --name sets the file's case
+            gh("label", "edit", name, "--repo", repo, "--name", name, "--color", w["color"],
+               "--description", w["description"])
 
 
 def main(argv):

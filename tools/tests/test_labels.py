@@ -190,8 +190,8 @@ class GitHubTests(unittest.TestCase):
         _, calls = self.run_with(have, [], lambda: labels.apply("o/r", prune=False))
         self.assertIn(("label", "create", "type:bug", "--repo", "o/r", "--color", "d73a4a",
                        "--description", "wrong", "--force"), calls)
-        self.assertIn(("label", "create", "area:ci", "--repo", "o/r", "--color", "1d76db",
-                       "--description", "ci", "--force"), calls)
+        self.assertIn(("label", "edit", "area:ci", "--repo", "o/r", "--name", "area:ci",
+                       "--color", "1d76db", "--description", "ci"), calls)
 
     def test_apply_deletes_only_with_prune(self):
         have = self.WANT + [label("bug")]
@@ -215,6 +215,50 @@ class GitHubTests(unittest.TestCase):
         (code, printed), _ = self.run_with(self.WANT, [issue(9, "type:bug", "area:ci")], main_printing)
         self.assertEqual(code, 0)
         self.assertIn("All labels and issues match.", printed)
+
+
+class FixTests(unittest.TestCase):
+    """From the final review."""
+    def load_text(self, text):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False, encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return labels.load(f.name)
+
+    def test_load_rejects_a_file_without_labels(self):
+        with self.assertRaisesRegex(ValueError, "no labels"):
+            self.load_text("# nothing here\n")
+
+    def test_load_rejects_an_unknown_top_level_key(self):
+        with self.assertRaisesRegex(ValueError, "labels"):
+            self.load_text('[[label]]\nname = "a"\ncolor = "abcdef"\ndescription = "d"\n'
+                           '[[labels]]\nname = "b"\ncolor = "abcdef"\ndescription = "d"\n')
+
+    def test_load_rejects_an_unknown_field(self):
+        with self.assertRaisesRegex(ValueError, "x:y"):
+            self.load_text('[[label]]\nname = "x:y"\ncolor = "abcdef"\ndescription = "d"\ncolour = "x"\n')
+
+    def test_load_rejects_names_that_differ_only_in_case(self):
+        with self.assertRaisesRegex(ValueError, "Bug"):
+            self.load_text('[[label]]\nname = "bug"\ncolor = "abcdef"\ndescription = "d"\n'
+                           '[[label]]\nname = "Bug"\ncolor = "abcdef"\ndescription = "d"\n')
+
+    def test_changes_match_names_regardless_of_case(self):
+        want = [label("Bug", "abcdef", "d")]
+        have = [label("bug", "abcdef", "d")]
+        self.assertEqual(labels.label_changes(want, have, prune=True), [("update", "Bug", want[0])])
+
+    def test_foundational_only_on_24(self):
+        known = {"area:foundational", "type:bug", "area:ci"}
+        lines = labels.issue_problems([issue(30, "type:bug", "area:ci", "area:foundational")], known)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("area:foundational is for #24 only", lines[0])
+
+    def test_24_has_only_foundational(self):
+        known = {"area:foundational", "type:bug", "area:ci"}
+        lines = labels.issue_problems([issue(24, "area:foundational", "area:ci")], known)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("#24 has only area:foundational", lines[0])
 
 
 if __name__ == "__main__":
