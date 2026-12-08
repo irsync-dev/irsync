@@ -31,6 +31,10 @@ it only reads, and lists any open issue that breaks these rules.
 
 - Leave the milestone (the release) to the maintainer, unless they named
   one.
+- A flaky test gets `type:flaky`, the `area:` of the code it tests (not
+  `area:tests`, which is for the test harnesses), and `os:` only when it
+  fails on one system alone. If it turns out to catch a real bug in
+  irsync, switch it to `type:bug`.
 - The parts of a feature are sub-issues of its parent issue. When a
   feature grows too large for one parent issue, suggest a GitHub project
   for it, as the Windows port has.
