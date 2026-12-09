@@ -1489,6 +1489,29 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertIn("'Install uv'", r.stderr)
         self.assert_untouched()
 
+    def test_write_copies_every_setup_step(self):
+        # .github/build-setup.yml has more than one step: the unzip stand-in
+        # for Windows comes before uv (#572). All of them go to
+        # build-global-artifacts, in order.
+        self.write_repo(".github/build-setup.yml",
+                        "- name: Put an unzip on PATH\n  run: x\n- name: Install uv\n  uses: o/r@x\n")
+        setup = '      - name: "Put an unzip on PATH"\n        run: "x"\n' + self.SETUP
+        local = "  build-local-artifacts:\n    steps:\n" + setup + "      - name: Install dist\n"
+        r = self.run_script("write", local=local)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("  build-global-artifacts:\n    steps:\n" + setup + "      - id: cargo-dist\n",
+                      self.read_repo(".github/workflows/release.yml"))
+
+    def test_setup_steps_apart_fail(self):
+        self.write_repo(".github/build-setup.yml",
+                        "- name: Put an unzip on PATH\n  run: x\n- name: Install uv\n  uses: o/r@x\n")
+        local = ('  build-local-artifacts:\n    steps:\n      - name: "Put an unzip on PATH"\n'
+                 '        run: "x"\n      - name: Other\n' + self.SETUP)
+        r = self.run_script("write", local=local)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not all in a row", r.stderr)
+        self.assert_untouched()
+
     def test_no_global_build_step_fails(self):
         r = self.run_script("write", global_="  build-global-artifacts:\n    steps:\n")
         self.assertEqual(r.returncode, 1)

@@ -97,21 +97,26 @@ def generate(tmp):
     # packaging/installer/build-installer.sh run their .py under uv, #389).
     # dist puts the steps of .github/build-setup.yml (github-build-setup) into
     # build-local-artifacts only; build-global-artifacts, which builds the
-    # installer, gets the same steps here, as dist wrote them.
+    # installer, gets the same steps here, all of them, as dist wrote them.
     names = [m.group(1) for l in read_lines(".github/build-setup.yml")
              if (m := re.fullmatch(r"- name: (.*)", l))]
     first = names[0] if names else ""
-    start = f'      - name: "{first}"'
-    setup, on = [], False
+    starts = [f'      - name: "{n}"' for n in names]
+    # Its steps, in a row, each starting with the name that is next.
+    setup, on, step = [], False, 0
     for l in lines:
-        if l == start:
+        if step < len(starts) and l == starts[step]:
             on = True
+            step += 1
             setup.append(l)
             continue
         if on and (l.startswith("      - ") or JOB_RE.fullmatch(l)):
             break
         if on:
             setup.append(l)
+    if setup and step != len(starts):
+        die(f"the steps of .github/build-setup.yml are not all in a row in what dist wrote "
+            f"(found {step} of {len(starts)}); did dist change its template?")
     if not setup:
         die(f"no '{first}' step from .github/build-setup.yml in what dist wrote; "
             "did dist change its template?")

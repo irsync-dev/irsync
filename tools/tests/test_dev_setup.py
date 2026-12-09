@@ -856,6 +856,39 @@ esac
         # The core ran with the uv it fetched.
         self.assertIn("System tools (Windows)", out)
 
+    def test_windows_without_unzip_unpacks_uv_with_powershell(self):
+        # Git for Windows no longer ships unzip (#572); Expand-Archive takes
+        # its place. The fake pwsh "unpacks" a uv.exe where it is told to,
+        # once it finds the archive under a name that ends in .zip.
+        version, hashes = self.uv_hashes()
+        t = "x86_64-pc-windows-msvc"
+        with open(os.path.join(self.tmp, "uv.exe"), "w") as f:
+            f.write(f"#!/bin/sh\n{fake_uv(f'uv {version} (fake)')}\n")
+        pwsh = """printf '%s\\n' "$*" > "$HOME/pwsh-args"
+zip=$(printf '%s' "$*" | sed -n "s/.*-LiteralPath '\\([^']*\\)'.*/\\1/p")
+dest=$(printf '%s' "$*" | sed -n "s/.*-DestinationPath '\\([^']*\\)'.*/\\1/p")
+case $zip in *.zip) ;; *) exit 9 ;; esac
+[ -f "$zip" ] || exit 9
+cat "$HOME/uv.exe" > "$dest/uv.exe" && chmod +x "$dest/uv.exe"
+"""
+        curl = f"""out=; url=
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+case $url in
+  *astral-sh/uv/releases/download/{version}/uv-{t}.zip) echo zip > "$out" ;;
+  *) exit 22 ;;
+esac
+"""
+        out, calls = self.setup(uname=WINDOWS, uv=None, cl="exit 0", curl=curl, pwsh=pwsh,
+                                sha256sum=f'echo "{hashes[t]}  $1"')
+        self.assertRegex(out, rf"running +download uv {re.escape(version)} \({t}\)")
+        self.assertNotIn("failed   uv", out)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", "uv.exe")), out)
+        with open(os.path.join(self.tmp, "pwsh-args")) as f:
+            self.assertIn("Expand-Archive -LiteralPath '", f.read())
+
     @unittest.skipUnless(os.environ.get("DEV_SETUP_NETWORK") == "1"
                          and os.uname().sysname == "Linux" and os.uname().machine == "x86_64",
                          "set DEV_SETUP_NETWORK=1 on Linux x86_64: downloads the real tools")

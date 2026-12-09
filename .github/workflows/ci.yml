@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: uv@0.13.8
           fallback: none
@@ -120,7 +120,7 @@ jobs:
       # uv runs the Python programs (tools/*.py) and fetches the Python
       # they pin. tools/dev-setup.sh reads its version from here.
       - name: Install cargo-nextest and uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
@@ -215,10 +215,14 @@ jobs:
           # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
           # holds the unused ./target and every run builds every dependency.
           workspaces: '. -> ..\..\..\t'
+      # Newer Windows runner images have no unzip, which install-action needs
+      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
+      - name: Put an unzip on PATH
+        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
       # No fallback: cargo-binstall would be handed the GitHub token, and a
       # runner without a prebuilt cargo-nextest should fail loudly.
       - name: Install cargo-nextest and uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
@@ -306,9 +310,14 @@ jobs:
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: release-build-${{ matrix.target }}
+      # Newer Windows runner images have no unzip, which install-action needs
+      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
+      - name: Put an unzip on PATH
+        if: runner.os == 'Windows'
+        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
       # uv runs packaging/dist/build.py and packaging/installer/build-installer.py (#389).
       - name: Install uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: uv@0.13.8
           fallback: none
@@ -367,7 +376,7 @@ jobs:
       # No fallback: cargo-binstall would be handed the GitHub token. uv
       # runs the Python programs the workflow rule tests run (#389).
       - name: Install zizmor and uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: zizmor@1.32.0,uv@0.13.8
           fallback: none
@@ -390,7 +399,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: uv@0.13.8
           fallback: none
@@ -422,7 +431,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the dependencies
@@ -443,7 +452,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: uv@0.13.8
           fallback: none
@@ -471,7 +480,7 @@ jobs:
       # cargo-install builds it from crates.io instead of the default
       # fallback, cargo-binstall, which would be handed the GitHub token.
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-fuzz@0.13.2
           fallback: cargo-install
@@ -494,7 +503,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the licenses for every platform
@@ -530,7 +539,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: uv@0.13.8
           fallback: none
