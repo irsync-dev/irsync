@@ -105,7 +105,6 @@ skip = [
     { crate = "rand@0.9", reason = "opentelemetry_sdk and metrics-util use rand 0.9" },
     { crate = "rand_chacha@0.9", reason = "rand 0.9, from opentelemetry_sdk and metrics-util" },
     { crate = "rand_core@0.9", reason = "rand 0.9, from opentelemetry_sdk and metrics-util" },
-    { crate = "rand_xoshiro@0.7", reason = "metrics-util uses rand_xoshiro 0.7" },
     # hashbrown: 0.17 is current; three older versions come from fjall,
     # prost-build and the metrics crates.
     { crate = "hashbrown@0.14", reason = "dashmap, from fjall" },
@@ -113,6 +112,11 @@ skip = [
     { crate = "hashbrown@0.16", reason = "metrics-util, and quick_cache from fjall's lsm-tree" },
     { crate = "foldhash@0.1", reason = "hashbrown 0.15, from petgraph and prost-build" },
     { crate = "spin@0.9", reason = "flume, from fjall" },
+    # windows-sys 0.101 is current (anstyle, from clap, and dirs-sys); tokio,
+    # mio, socket2, rustix, tempfile, noq-udp, ctrlc and irsync itself are
+    # still on 0.61, and chrono, jiff and parking_lot on windows-link 0.2.
+    { crate = "windows-sys@0.61", reason = "tokio, rustix, socket2 and most Windows users; anstyle and dirs-sys moved to 0.101" },
+    { crate = "windows-link@0.2", reason = "windows-sys 0.61, chrono, jiff and parking_lot" },
     { crate = "lru@0.18", reason = "n0-dns-resolver (iroh); iroh-relay is on 0.19" },
     { crate = "base64@0.22", reason = "tonic, tokio-websockets (iroh) and metrics-exporter-prometheus" },
     { crate = "unicode-width@0.1", reason = "miette, from prost-reflect and protox" },

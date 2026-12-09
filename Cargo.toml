@@ -48,31 +48,31 @@ iroh-base = "1.6"
 # For the UDP buffer probe (net/udp_buffers.rs); netwatch already uses it.
 socket2 = "0.6"
 n0-watcher = "1"
-noq-udp = { version = "1.4", default-features = false }
+noq-udp = { version = "1.6", default-features = false }
 # Not 1.4.0: it closes the connection ("too many gaps in stream buffer")
 # once about 2000 full packets wait unread on one stream, so any reader
 # that falls behind ends the session; `backpressure.rs` and
 # `blocking_pool.rs` hit it. Fixed in 1.5.0 (n0-computer/noq#866).
-noq-proto = { version = "1.5", default-features = false, features = ["rustls", "aws-lc-rs", "tracing-log", "bloom"] }
+noq-proto = { version = "1.6", default-features = false, features = ["rustls", "aws-lc-rs", "tracing-log", "bloom"] }
 iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 fastcdc = "5"
 blake3 = "1"
 # Only for the count of this process's open files (telemetry).
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
-metrics = "0.24"
-metrics-util = "0.20"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-util = "0.21"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "metrics", "grpc-tonic", "tls-aws-lc", "http-proto", "reqwest-blocking-client"] }
 tracing-opentelemetry = { version = "0.34", default-features = false, features = ["metrics"] }
 tonic = { version = "0.14", default-features = false }
 rustls = { version = "0.23", default-features = false }
-# A release candidate, pinned exactly: 0.6 drags the old `rsa` and
-# `crypto-bigint` into Cargo.lock, both with open advisories, and a second
-# copy of the curve crates beside iroh's. Move to 0.7.0 when it is released.
-ssh-key = { version = "=0.7.0-rc.12", features = ["ed25519", "encryption", "getrandom", "std"] }
+# 0.7, not 0.6: 0.6 drags the old `rsa` and `crypto-bigint` into Cargo.lock,
+# both with open advisories, and a second copy of the curve crates beside
+# iroh's.
+ssh-key = { version = "0.7", features = ["ed25519", "encryption", "getrandom", "std"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 jwalk = "0.9"
 nix = "0.32"
@@ -108,7 +108,7 @@ jiff = "1"
 rand = "0.10"
 rand_chacha = { version = "0.10", features = ["serde"] }
 rand_xoshiro = "0.8"
-serde-saphyr = { version = "2.1", default-features = false, features = ["serialize", "deserialize"] }
+serde-saphyr = { version = "3.0", default-features = false, features = ["serialize", "deserialize"] }
 unicode-normalization = "0.1"
 libc = "0.2"
 # Windows only (fileset, filegen): file identity and link count.
@@ -119,7 +119,7 @@ windows-sys = "0.61"
 # Windows only (fileset): the CPU time of a thread.
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
-ctrlc = "=3.5.3"
+ctrlc = "3.5"
 
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries
