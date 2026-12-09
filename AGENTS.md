@@ -274,6 +274,13 @@ cargo test -p irsync-netstress -- --include-ignored
   tests (`dir_tests.rs`, the `attack` module of `tests/containment.rs` and
   the receiver's planner in `session/receiver/planner.rs`) must still pass on Linux, macOS and Windows. See "The platform module" in
   `book/src/contributing/testing.md`.
+- **No new `mod.rs`.** A module `foo` lives in `foo.rs`, next to the
+  `foo/` folder for its children, so files are easy to tell apart. The
+  only `mod.rs` files are the `tests/common/mod.rs` of a crate, because a
+  `tests/common.rs` would build as a test of its own. clippy's
+  `mod_module_files` lint refuses any other, and
+  `crates/irsync/tests/module_file_rule.rs` does the same for the whole
+  repository, `fuzz/` included.
 - **GNU rsync 3.1 or newer must be on `PATH`.** Without it,
   `crates/irsync/tests/rsync_compare.rs` passes without checking anything.
   macOS ships an older rsync: `brew install rsync`.
