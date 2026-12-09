@@ -50,9 +50,10 @@ dispatch-releases = true
 # check` replaces `dist generate --check`, which now ignores the file. Never
 # edit release.yml by hand.
 allow-dirty = ["ci"]
-# Extra files for every archive. packaging/dist/build.sh writes this directory;
-# it lands in the tarball as irsync-<target>/man/.
-include = ["packaging/dist/man"]
+# Extra files for every archive. packaging/dist/build.sh writes these
+# directories; they land in the tarball as irsync-<target>/man/ (the man
+# pages, empty on Windows) and irsync-<target>/doc/ (the same pages as HTML).
+include = ["packaging/dist/man", "packaging/dist/doc"]
 
 # Our own installer, in place of dist's shell installer, so it can install
 # the man pages too (packaging/installer). Built in build-global-artifacts,
@@ -80,6 +81,10 @@ x86_64-pc-windows-msvc = "windows-latest"
 [dist.dependencies.apt]
 musl-tools = "*"
 # For tools/build-man.sh, which builds the man pages.
+pandoc = "*"
+
+# tools/build-man.sh makes the HTML pages on Windows too.
+[dist.dependencies.chocolatey]
 pandoc = "*"
 
 # For tools/build-man.sh. dist installs these on the build runners only; they

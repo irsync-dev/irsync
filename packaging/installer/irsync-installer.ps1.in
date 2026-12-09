@@ -1,6 +1,7 @@
 # Install irsync @VERSION@ for this account on Windows: irsync.exe and
 # fileset.exe into %LOCALAPPDATA%\Programs\irsync, which it adds to your user
-# PATH.
+# PATH, and the manual pages as HTML into its doc folder, where irsync man
+# finds them.
 #
 #   & .\irsync-installer.ps1                  install
 #   & .\irsync-installer.ps1 -NoModifyPath    install, but leave PATH alone
@@ -81,9 +82,10 @@ function Install-Irsync {
     if ($Help) {
         Write-Output "usage: irsync-installer.ps1 [-Uninstall | -Help] [-NoModifyPath] [-From DIR]"
         Write-Output ""
-        Write-Output "Installs irsync $version into %LOCALAPPDATA%\Programs\irsync and adds that"
-        Write-Output "folder to your user PATH. -NoModifyPath leaves PATH alone. -Uninstall removes"
-        Write-Output "the programs and the PATH entry again; your config and state stay in place."
+        Write-Output "Installs irsync $version into %LOCALAPPDATA%\Programs\irsync, with its manual"
+        Write-Output "as HTML in the doc folder there, and adds that folder to your user PATH."
+        Write-Output "-NoModifyPath leaves PATH alone. -Uninstall removes the programs, the manual"
+        Write-Output "and the PATH entry again; your config and state stay in place."
         Write-Output "-From DIR installs from an unpacked release zip instead of downloading."
         return
     }
@@ -100,6 +102,9 @@ function Install-Irsync {
     if (-not $env:LOCALAPPDATA) { Die "LOCALAPPDATA is not set" }
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\irsync'
     $programs = @('irsync.exe', 'fileset.exe')
+    # The manual pages as HTML, in doc\ in the zip and in $dir.
+    $docDir = Join-Path $dir 'doc'
+    $pages = @('irsync.1.html', 'fileset.1.html', 'irsync.toml.5.html')
 
     $envKey = 'HKCU:\Environment'
     $broadcast = $true
@@ -157,6 +162,16 @@ function Install-Irsync {
                 Say "removed $f"
             }
         }
+        foreach ($p in $pages) {
+            $f = Join-Path $docDir $p
+            if (Test-Path -LiteralPath $f) {
+                Remove-Item -LiteralPath $f -Force
+                Say "removed $f"
+            }
+        }
+        if ((Test-Path -LiteralPath $docDir) -and -not (Get-ChildItem -LiteralPath $docDir -Force)) {
+            Remove-Item -LiteralPath $docDir -Force
+        }
         Remove-Leftovers
         if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
             Remove-Item -LiteralPath $dir -Force
@@ -174,6 +189,7 @@ function Install-Irsync {
 
     $work = Join-Path ([IO.Path]::GetTempPath()) ("irsync-installer." + [Guid]::NewGuid().ToString('N'))
     $noFileset = $false
+    $noDocs = $false
     try {
         if ($FromGiven) {
             $src = $From
@@ -232,6 +248,15 @@ function Install-Irsync {
                     Die "$name has no $p; nothing was installed"
                 }
             }
+            foreach ($p in $pages) {
+                if (-not (Test-Path -LiteralPath (Join-Path $src "doc\$p") -PathType Leaf)) {
+                    Die "$name has no doc\$p; nothing was installed"
+                }
+            }
+        }
+        # The pages are all or none, as in a release.
+        foreach ($p in $pages) {
+            if (-not (Test-Path -LiteralPath (Join-Path $src "doc\$p") -PathType Leaf)) { $noDocs = $true }
         }
 
         try { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -259,6 +284,15 @@ function Install-Irsync {
                 Die "could not install $($t): $($_.Exception.Message)"
             }
         }
+        # A page is not in use as a program can be: copy it over the old one.
+        if (-not $noDocs) {
+            try {
+                New-Item -ItemType Directory -Path $docDir -Force | Out-Null
+                foreach ($p in $pages) {
+                    Copy-Item -LiteralPath (Join-Path $src "doc\$p") -Destination (Join-Path $docDir $p) -Force
+                }
+            } catch { Die "could not install the manual into $($docDir): $($_.Exception.Message)" }
+        }
     } finally {
         if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -282,7 +316,11 @@ function Install-Irsync {
 
     Say "installed irsync $version"
     if ($noFileset) { Say "installed without fileset: $From has none" }
-    Say "the manual is online: https://irsync.org/book/"
+    if ($noDocs) {
+        Say "installed without the manual: $From has none. It is online: https://irsync.org/book/"
+    } else {
+        Say "the manual is in $docDir; irsync man opens it"
+    }
 }
 
 # In braces: cut short anywhere in this line, the script does not parse.

@@ -333,6 +333,8 @@ def needs_release_build():
     if os_name == "Windows":
         need("dist (cargo-dist)", ["dist", "--version"])
         need("pwsh (PowerShell 7)", ["pwsh", "-NoProfile", "-Command", "exit 0"])
+        # The HTML pages in the zip's doc/.
+        need("pandoc", ["pandoc", "--version"])
         return
     if os_name != "Linux":
         err("ci.sh: release-build runs on Linux and Windows only")
@@ -754,13 +756,17 @@ def windows_target():
     return f"{arch}-pc-windows-msvc"
 
 
+# The man pages as HTML, which every release archive holds in doc/ (#546).
+HTML_PAGES = ["doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
+
+
 def job_release_build_windows(target):
     """The Windows release build: dist and packaging/dist/build.py, then a
     look inside the zip. build.py has already run irsync.exe and checked that
     both programs carry their C runtime."""
     run([stand_in(".github/scripts/release-yml.sh"), "check"])
     run(["dist", "build", "--artifacts=local", f"--target={target}"])
-    print("\n== the zip holds both programs at its top, and no man pages", flush=True)
+    print("\n== the zip holds both programs at its top, the HTML pages, and no man pages", flush=True)
     path = f"target/distrib/irsync-{target}.zip"
     try:
         with zipfile.ZipFile(path) as z:
@@ -769,7 +775,7 @@ def job_release_build_windows(target):
         err(f"ci.sh: cannot read {path}: {e}")
         raise Failed(1)
     print("\n".join(sorted(names)), flush=True)
-    for name in ["irsync.exe", "fileset.exe"]:
+    for name in ["irsync.exe", "fileset.exe", *HTML_PAGES]:
         if name not in names:
             err(f"ci.sh: {name} is not in {path}")
             raise Failed(1)
@@ -825,10 +831,10 @@ def job_release_build():
     # release.yml must be what release-yml.sh makes from dist-workspace.toml.
     run([".github/scripts/release-yml.sh", "check"])
     run(["dist", "build", "--artifacts=local", f"--target={target}"])
-    print("\n== the tarball holds both binaries and the man pages", flush=True)
+    print("\n== the tarball holds both binaries, the man pages and the HTML pages", flush=True)
     contents = tar_list(target)
     man = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
-    for name in ["irsync", "fileset", *man]:
+    for name in ["irsync", "fileset", *man, *HTML_PAGES]:
         if f"irsync-{target}/{name}" not in contents:
             err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
             raise Failed(1)
@@ -958,10 +964,10 @@ def job_freebsd_build():
     target = "x86_64-unknown-freebsd"
     run(["env", "CARGO_DIST_TARGET=x86_64-unknown-freebsd", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", "x86_64-unknown-freebsd", "packaging/dist", "target/distrib"])
-    print("\n== the tarball holds both binaries and the man pages", flush=True)
+    print("\n== the tarball holds both binaries, the man pages and the HTML pages", flush=True)
     contents = tar_list(target)
     for name in ("irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
-                 "man/man5/irsync.toml.5"):
+                 "man/man5/irsync.toml.5", *HTML_PAGES):
         if f"irsync-{target}/{name}" not in contents:
             err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
             raise Failed(1)

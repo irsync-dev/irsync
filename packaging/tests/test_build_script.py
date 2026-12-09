@@ -91,21 +91,29 @@ printf '#!/bin/sh\n' > "{out}/fileset"
 chmod +x "{out}/irsync" "{out}/fileset"
 """)
         write(os.path.join(repo, "tools", "build-man.sh"), f"""#!/bin/sh
-echo "$1" > "{man_log}"
-ls "$1" > "{man_log}.before" 2>&1
-mkdir -p "$1/man1"
-touch "$1/man1/irsync.1"
+echo "$*" >> "{man_log}"
+for out; do :; done
+mkdir -p "$out"
+case $1 in
+  --format) touch "$out/irsync.1.html" ;;
+  *) mkdir -p "$out/man1"; touch "$out/man1/irsync.1" ;;
+esac
 """)
         # A leftover from an earlier build must not survive.
-        os.makedirs(os.path.join(pkg, "man"))
-        open(os.path.join(pkg, "man", "stale"), "w").close()
+        for d in ("man", "doc"):
+            os.makedirs(os.path.join(pkg, d))
+            open(os.path.join(pkg, d, "stale"), "w").close()
         r = subprocess.run([os.path.join(pkg, "build.sh")], capture_output=True, text=True,
                            env=dict(self.env, CARGO_DIST_TARGET=target))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(man_log) as f:
-            self.assertEqual(f.read().strip(), os.path.join(pkg, "man"))
-        self.assertFalse(os.path.exists(os.path.join(pkg, "man", "stale")))
+            self.assertEqual(f.read().splitlines(), [
+                os.path.join(pkg, "man"),
+                f"--format html --platform unix {os.path.join(pkg, 'doc')}"])
+        for d in ("man", "doc"):
+            self.assertFalse(os.path.exists(os.path.join(pkg, d, "stale")))
         self.assertTrue(os.path.exists(os.path.join(pkg, "man", "man1", "irsync.1")))
+        self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "irsync.1.html")))
 
     def test_brewfile_lists_dists_homebrew_dependencies(self):
         # dist runs "brew bundle exec" in packaging/dist, so the Brewfile

@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Rust triple arch, deb arch, rpm arch.
 ARCHES = [("x86_64", "amd64", "x86_64"), ("aarch64", "arm64", "aarch64")]
 PAGES = ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"]
+HTML = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
 
 
 def fail(msg):
@@ -68,8 +69,13 @@ def main(argv):
                 os.makedirs(os.path.join(man_dir, os.path.dirname(page)), exist_ok=True)
                 with open(os.path.join(man_dir, page + ".gz"), "wb") as f:
                     subprocess.run(["gzip", "-9n", "-c", src], stdout=f, check=True)
+            # The same pages as HTML, in doc/ next to them.
+            for page in HTML:
+                if not os.path.isfile(os.path.join(bin_dir, "doc", page)):
+                    fail(f"{archive}: doc/{page} not found")
             env = dict(os.environ, IRSYNC_VERSION=a.version, IRSYNC_ARCH=deb_arch,
-                       IRSYNC_BIN_DIR=bin_dir, IRSYNC_MAN_DIR=man_dir)
+                       IRSYNC_BIN_DIR=bin_dir, IRSYNC_MAN_DIR=man_dir,
+                       IRSYNC_DOC_DIR=os.path.join(bin_dir, "doc"))
             config = os.path.join(HERE, "nfpm.yaml")
             for packager, release, target in [
                     ("deb", "", f"irsync_{a.version}_{deb_arch}.deb"),

@@ -5,6 +5,8 @@
 #   IRSYNC_BIN_DIR  directory holding the irsync and fileset binaries
 #   IRSYNC_MAN_DIR  directory holding the gzipped pages: man1/irsync.1.gz,
 #                   man1/fileset.1.gz and man5/irsync.toml.5.gz
+#   IRSYNC_DOC_DIR  directory holding the same pages as HTML: irsync.1.html,
+#                   fileset.1.html and irsync.toml.5.html
 name: irsync
 version: ${IRSYNC_VERSION}
 release: ${IRSYNC_RELEASE}
@@ -43,6 +45,21 @@ contents:
       mode: 0644
   - src: ${IRSYNC_MAN_DIR}/man5/irsync.toml.5.gz
     dst: /usr/share/man/man5/irsync.toml.5.gz
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_DOC_DIR}/irsync.1.html
+    dst: /usr/share/doc/irsync/irsync.1.html
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_DOC_DIR}/fileset.1.html
+    dst: /usr/share/doc/irsync/fileset.1.html
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_DOC_DIR}/irsync.toml.5.html
+    dst: /usr/share/doc/irsync/irsync.toml.5.html
     expand: true
     file_info:
       mode: 0644

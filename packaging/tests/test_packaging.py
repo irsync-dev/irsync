@@ -24,6 +24,10 @@ MAN_TEXT = ".TH TEST 1\nshort page\n"
 MAN_PAGES = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
 MAN = ["usr/share/man/man1/fileset.1.gz", "usr/share/man/man1/irsync.1.gz",
        "usr/share/man/man5/irsync.toml.5.gz"]
+HTML_TEXT = "<title>test</title>\n"
+HTML_PAGES = ["doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
+HTML = ["usr/share/doc/irsync/fileset.1.html", "usr/share/doc/irsync/irsync.1.html",
+        "usr/share/doc/irsync/irsync.toml.5.html"]
 ARCHES = {  # rust triple arch -> (deb arch, rpm arch)
     "x86_64": ("amd64", "x86_64"),
     "aarch64": ("arm64", "aarch64"),
@@ -85,6 +89,10 @@ class Base(unittest.TestCase):
                 os.makedirs(os.path.dirname(os.path.join(d, page)), exist_ok=True)
                 with open(os.path.join(d, page), "w") as f:
                     f.write(MAN_TEXT)
+            for page in HTML_PAGES:
+                os.makedirs(os.path.dirname(os.path.join(d, page)), exist_ok=True)
+                with open(os.path.join(d, page), "w") as f:
+                    f.write(HTML_TEXT)
             with tarfile.open(os.path.join(cls.archives, triple + ".tar.xz"), "w:xz") as t:
                 t.add(d, arcname=triple)
         cls.built = {}
@@ -173,13 +181,13 @@ class Tests(Base):
             files = [l.split()[-1] for l in run("dpkg-deb", "-c", deb).stdout.splitlines()
                      if not l.startswith("d")]
             self.assertEqual(sorted(files), sorted(
-                ["./usr/bin/fileset", "./usr/bin/irsync"] + ["./" + m for m in MAN]))
+                ["./usr/bin/fileset", "./usr/bin/irsync"] + ["./" + m for m in MAN + HTML]))
             self.assertEqual(run("dpkg-deb", "-f", deb, "Version").stdout.strip(), "0.2.0")
             self.assertEqual(run("dpkg-deb", "-f", deb, "Architecture").stdout.strip(), deb_arch)
             self.assertEqual(run("dpkg-deb", "-f", deb, "Maintainer").stdout.strip(), UID)
             listed = run("rpm", "-qpl", rpm).stdout.split()
             self.assertEqual(sorted(listed), sorted(
-                ["/usr/bin/fileset", "/usr/bin/irsync"] + ["/" + m for m in MAN]))
+                ["/usr/bin/fileset", "/usr/bin/irsync"] + ["/" + m for m in MAN + HTML]))
             self.assertEqual(run("rpm", "-qp", "--qf", "%{ARCH}", rpm).stdout, rpm_arch)
 
     def extract_man(self, deb, dest):

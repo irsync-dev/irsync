@@ -9,7 +9,8 @@ cargo dist runs this, through build.sh, from packaging/dist with
 CARGO_DIST_TARGET set to the target triple. It builds the `irsync` and
 `fileset` crates from the repo root, copies both binaries here (where dist
 picks up a generic package's binaries), builds the man pages, and refuses to
-hand over a broken binary.
+hand over a broken binary. Every target also gets the man pages as HTML,
+in doc/; Windows, which has no man, gets them with its own text (#546).
 """
 import argparse
 import os
@@ -31,6 +32,19 @@ def run(cmd, **kw):
     if r.returncode:
         # The tool has said what went wrong; pass its exit on.
         sys.exit(r.returncode)
+
+
+def with_pandoc(env):
+    """env, with pandoc's folder on PATH if pandoc is not there yet. On
+    Windows release.yml installs it with Chocolatey, whose pandoc package runs
+    pandoc's own installer: it adds the folder to the PATH of later processes,
+    not to that of the step that runs this."""
+    if shutil.which("pandoc", path=env.get("PATH")) or os.name != "nt":
+        return env
+    for base in (env.get("ProgramFiles"), env.get("LOCALAPPDATA")):
+        if base and os.path.isfile(os.path.join(base, "Pandoc", "pandoc.exe")):
+            return dict(env, PATH=os.path.join(base, "Pandoc") + os.pathsep + env.get("PATH", ""))
+    return env
 
 
 def build(target):
@@ -72,10 +86,18 @@ def build(target):
     # links to the online book, so there man/ stays empty: dist cannot leave
     # an include out for one target, and stops when it is missing.
     shutil.rmtree(os.path.join(PKG_DIR, "man"), ignore_errors=True)
+    # Windows cannot start a .sh file; the .cmd stand-in runs the same program.
+    build_man = os.path.join(REPO_ROOT, "tools", "build-man.cmd" if os.name == "nt" else "build-man.sh")
     if windows:
         os.mkdir(os.path.join(PKG_DIR, "man"))
     else:
-        run([os.path.join(REPO_ROOT, "tools", "build-man.sh"), os.path.join(PKG_DIR, "man")])
+        run([build_man, os.path.join(PKG_DIR, "man")])
+    # The same pages as HTML, in doc/ (include = ["packaging/dist/doc"]):
+    # the installers put them next to the programs, and irsync man opens
+    # them. The Windows pages carry what the book marks for Windows.
+    shutil.rmtree(os.path.join(PKG_DIR, "doc"), ignore_errors=True)
+    run([build_man, "--format", "html", "--platform", "windows" if windows else "unix",
+         os.path.join(PKG_DIR, "doc")], env=with_pandoc(os.environ))
 
     if target.endswith("-linux-musl"):
         for b in ("irsync", "fileset"):
