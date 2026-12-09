@@ -572,7 +572,8 @@ WINDOWS
 fileset runs on Windows, on x86_64 and ARM64, with the tree on NTFS. A
 manifest records which family of systems made it, Unix (Linux, macOS, FreeBSD)
 or Windows. check and list read a manifest of either family; update adds only
-to a manifest of its own. irsync itself does not run on Windows yet.
+to a manifest of its own. irsync runs on Windows too, with limits of its own
+(see LIMITATIONS in irsync(1)).
 
 What a Windows manifest records
 
