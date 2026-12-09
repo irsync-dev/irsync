@@ -38,10 +38,9 @@ fn open_fds() -> Option<u64> {
         ProcessRefreshKind::nothing(),
     );
     let n = sys.process(pid)?.open_files()? as u64;
-    // A rough count (FreeBSD) is left as it is: a few too high.
     match irsync_platform::FD_COUNT {
         FdCount::OneForTheReader => Some(n.saturating_sub(1)),
-        FdCount::Exact | FdCount::Rough => Some(n),
+        FdCount::Exact => Some(n),
     }
 }
 
@@ -80,16 +79,8 @@ mod tests {
         // Other tests in this process open and close descriptors too, even
         // in the middle of a sample. So take many samples, keep those where
         // the direct count was the same before and after, and ask that
-        // most of them agree: a count that is off by one never would
-        // (except on FreeBSD, where the count is only roughly right).
-        let agrees = |got: Option<u64>, direct: u64| match got {
-            // Not exact on FreeBSD (see `open_fds`): three too high in a
-            // test run, more with a terminal or in a jail.
-            Some(n) if irsync_platform::FD_COUNT == FdCount::Rough => {
-                (direct..=direct + 5).contains(&n)
-            }
-            got => got == Some(direct),
-        };
+        // most of them agree: a count that is off by one never would.
+        let agrees = |got: Option<u64>, direct: u64| got == Some(direct);
         let (mut same, mut differ) = (0, 0);
         let mut last = None;
         for _ in 0..25 {

@@ -201,17 +201,11 @@ pub enum FdCount {
     /// One too many: reading `/proc/self/fd` holds one descriptor for a
     /// moment (Linux).
     OneForTheReader,
-    /// A few too many: sysinfo also counts the current folder, the root
-    /// folder, the program's own binary and the terminal, which the kernel
-    /// lists next to the open descriptors (FreeBSD).
-    Rough,
 }
 
 /// How this system's count of open descriptors compares with the real one.
 pub const FD_COUNT: FdCount = if cfg!(target_os = "linux") {
     FdCount::OneForTheReader
-} else if cfg!(target_os = "freebsd") {
-    FdCount::Rough
 } else {
     FdCount::Exact
 };
