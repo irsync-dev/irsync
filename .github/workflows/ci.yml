@@ -356,12 +356,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # PyYAML is for the workflow rule tests. minisign is for the
-      # sign-release.sh tests with the real minisign, which fail without it
-      # when CI is set. Both come from the Ubuntu archive, like pandoc, so
-      # nothing is fetched from PyPI.
-      - name: Install PyYAML and minisign
-        run: sudo apt-get update && sudo apt-get install -y python3-yaml minisign
+      # zizmor finds security problems in the workflows. install-action
+      # checks the download against the SHA-256 it keeps for the version.
+      # No fallback: cargo-binstall would be handed the GitHub token. uv
+      # runs the Python programs the workflow rule tests run (#389), and
+      # install-minisign.sh.
+      - name: Install zizmor and uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: zizmor@1.32.0,uv@0.13.8
+          fallback: none
+      # PyYAML is for the workflow rule tests. It comes from the Ubuntu
+      # archive, like pandoc, so nothing is fetched from PyPI.
+      - name: Install PyYAML
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml
+      # minisign is for the sign-release.sh tests with the real minisign,
+      # which fail without it when CI is set. The Ubuntu 26.04 runners can't
+      # find its package, so this takes the pinned release from GitHub.
+      - name: Install minisign
+        run: .github/scripts/install-minisign.sh
       - name: Install actionlint
         run: |
           set -euo pipefail
@@ -371,15 +384,6 @@ jobs:
           mkdir "$RUNNER_TEMP/actionlint"
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
           echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-      # zizmor finds security problems in the workflows. install-action
-      # checks the download against the SHA-256 it keeps for the version.
-      # No fallback: cargo-binstall would be handed the GitHub token. uv
-      # runs the Python programs the workflow rule tests run (#389).
-      - name: Install zizmor and uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: zizmor@1.32.0,uv@0.13.8
-          fallback: none
       - name: Workflow rule tests, actionlint and zizmor
         run: tools/ci.sh workflows
 

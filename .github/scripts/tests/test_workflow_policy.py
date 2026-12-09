@@ -298,15 +298,17 @@ class CiWorkflowTests(unittest.TestCase):
     def test_jobs_running_the_script_tests_install_minisign(self):
         # The sign-release.sh tests with the real minisign fail without it
         # when CI is set, as on GitHub. Every job that runs
-        # .github/scripts/tests must install it first: itself with apt, or
-        # through install-packaging-tools.sh (its program is the .py).
+        # .github/scripts/tests must install it first: with
+        # install-minisign.sh, or through install-packaging-tools.sh (its
+        # program is the .py), which runs install-minisign.py. Not with apt:
+        # the Ubuntu 26.04 runners can't find the package.
         with open(os.path.join(ROOT, ".github", "scripts", "install-packaging-tools.py")) as f:
             packaging_tools = f.read()
-        self.assertRegex(packaging_tools, r'"apt-get", "install",[^)]*"minisign"')
+        self.assertIn('"install-minisign.py"', packaging_tools)
+        self.assertNotRegex(packaging_tools, r'"apt-get", "install",[^)]*"minisign"')
 
         def installs(run):
-            return (re.search(r"apt-get install [^\n]*\bminisign\b", run) is not None
-                    or "install-packaging-tools.sh" in run)
+            return "install-minisign.sh" in run or "install-packaging-tools.sh" in run
 
         found = []
         for name, wf in load_workflows().items():

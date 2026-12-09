@@ -5,12 +5,14 @@
 # ///
 """Installs what the packaging programs and their tests need on an Ubuntu
 runner: apt-ftparchive, createrepo_c, rpm, gpg, minisign (for the
-sign-release.sh tests in .github/scripts/tests), and nfpm at a pinned
-version, checked against its SHA-256. Puts nfpm on the PATH of later steps.
+sign-release.sh tests in .github/scripts/tests, through install-minisign.py),
+and nfpm at a pinned version, checked against its SHA-256. Puts nfpm and
+minisign on the PATH of later steps.
 """
 import hashlib
 import os
 import subprocess
+import sys
 import tarfile
 import urllib.request
 
@@ -26,7 +28,9 @@ def run(argv):
         raise rl.Usage
     rl.must("sudo", "apt-get", "update")
     rl.must("sudo", "apt-get", "install", "-y", "--no-install-recommends", "apt-utils",
-            "createrepo-c", "rpm", "gnupg", "minisign")
+            "createrepo-c", "rpm", "gnupg")
+    rl.must(sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "install-minisign.py"))
     temp = os.environ["RUNNER_TEMP"]
     url = ("https://github.com/goreleaser/nfpm/releases/download/"
            f"v{NFPM_VERSION}/nfpm_{NFPM_VERSION}_Linux_x86_64.tar.gz")
