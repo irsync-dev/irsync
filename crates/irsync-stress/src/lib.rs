@@ -13,5 +13,8 @@ pub mod run;
 pub mod run_file;
 pub mod signals;
 pub mod snapshot;
+pub mod sys;
+#[cfg(test)]
+pub mod testutil;
 pub mod tools;
 pub mod verify;

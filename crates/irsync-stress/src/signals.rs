@@ -1,9 +1,15 @@
 //! SIGINT and SIGTERM handling: pass SIGINT on to the current foreground
 //! child and to the daemon, SIGTERM to a background filegen, then exit 130.
+//!
+//! On Windows nothing is installed yet and `block` blocks nothing: Ctrl-C
+//! reaches every process of the console, the children too. Passing the
+//! harness's own Ctrl-C on to the children it started in groups of their
+//! own is #551.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+#[cfg(unix)]
 use nix::sys::signal::{
     pthread_sigmask, sigaction, SaFlags, SigAction, SigHandler, SigSet, SigmaskHow, Signal,
 };
@@ -30,6 +36,7 @@ pub fn background_slot() -> &'static AtomicI32 {
     &BACKGROUND_PID
 }
 
+#[cfg(unix)]
 extern "C" fn handler(_sig: libc::c_int) {
     // Only atomic loads (`OnceLock::get` once initialised), `kill` and
     // `_exit`: all async-signal-safe.
@@ -65,6 +72,13 @@ extern "C" fn handler(_sig: libc::c_int) {
 pub fn install() -> Arc<AtomicI32> {
     let slot = DAEMON_PID.get_or_init(|| Arc::new(AtomicI32::new(0)));
     slot.store(0, Ordering::SeqCst);
+    #[cfg(unix)]
+    install_handlers();
+    Arc::clone(slot)
+}
+
+#[cfg(unix)]
+fn install_handlers() {
     let action = SigAction::new(
         SigHandler::Handler(handler),
         SaFlags::empty(),
@@ -79,9 +93,9 @@ pub fn install() -> Arc<AtomicI32> {
         // allocate.
         unsafe { sigaction(sig, &action) }.expect("installing a signal handler");
     }
-    Arc::clone(slot)
 }
 
+#[cfg(unix)]
 fn handled() -> SigSet {
     let mut set = SigSet::empty();
     set.add(Signal::SIGINT);
@@ -96,6 +110,7 @@ fn handled() -> SigSet {
 /// signals in every child.
 #[must_use]
 pub struct Blocked {
+    #[cfg(unix)]
     old: SigSet,
 }
 
@@ -103,6 +118,7 @@ pub struct Blocked {
 /// `run` holds it from before the daemon is spawned until the daemon's pid
 /// is in the slot, so the handler never misses a daemon that exists;
 /// `process::status` and `process::output` do the same for their child.
+#[cfg(unix)]
 pub fn block() -> Blocked {
     let mut old = SigSet::empty();
     pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&handled()), Some(&mut old))
@@ -110,13 +126,20 @@ pub fn block() -> Blocked {
     Blocked { old }
 }
 
+/// Blocks nothing: Windows has no signals to hold pending.
+#[cfg(windows)]
+pub fn block() -> Blocked {
+    Blocked {}
+}
+
+#[cfg(unix)]
 impl Drop for Blocked {
     fn drop(&mut self) {
         let _ = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&self.old), None);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

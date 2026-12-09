@@ -31,10 +31,10 @@ use crate::report::{self, ConcurrentRound, Iteration};
 use crate::run::{
     direction_name, new_run_file, ping, run_filegen, start_daemon, RunningDaemon, Syncer,
 };
-use crate::signals;
 use crate::snapshot::{clone_or_copy_file, copy_tree, walk_meta};
 use crate::tools::Tools;
 use crate::verify;
+use crate::{signals, sys};
 
 /// The variable that asks irsync for its file report.
 pub const FILE_REPORT_ENV: &str = "IRSYNC_FILE_REPORT";
@@ -335,7 +335,7 @@ pub fn round(
             live_steps: &steps,
             live_src: &layout.src_data,
             dest: &layout.dst_data,
-            is_root: nix::unistd::geteuid().is_root(),
+            is_root: ::filegen::platform::is_root(),
         })
         .with_context(|| {
             format!(
@@ -404,7 +404,6 @@ pub fn round(
 /// later, so the quiet sync's exact-match check would count it as an
 /// added file.
 fn remove_orphan_parts(src: &Path, dest: &Path, gave_up: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
-    use std::os::unix::ffi::OsStrExt as _;
     let mut removed = Vec::new();
     for rel in gave_up {
         let (dir, name) = match rel.iter().rposition(|&b| b == b'/') {
@@ -414,23 +413,22 @@ fn remove_orphan_parts(src: &Path, dest: &Path, gave_up: &[Vec<u8>]) -> Result<V
         if name.is_empty() {
             continue;
         }
-        let in_src = src.join(std::ffi::OsStr::from_bytes(rel));
+        let in_src = sys::rel_path(src, rel);
         match fs::symlink_metadata(&in_src) {
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(libc::ENOTDIR) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound || sys::is_not_a_dir(&e) => {}
             Ok(_) => continue,
             Err(e) => return Err(e).with_context(|| format!("stat {}", in_src.display())),
         }
         let part_rel = [dir, b".irsync.", name, b".part"].concat();
-        let part = dest.join(std::ffi::OsStr::from_bytes(&part_rel));
+        let part = sys::rel_path(dest, &part_rel);
         match fs::remove_file(&part) {
             Ok(()) => removed.push(part_rel),
             // A name too long for its part name has a shortened one
             // (not handled here); a parent may be gone or a file now.
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound
-                    || matches!(e.raw_os_error(), Some(libc::ENAMETOOLONG | libc::ENOTDIR)) => {}
+                    || sys::is_name_too_long(&e)
+                    || sys::is_not_a_dir(&e) => {}
             Err(e) => return Err(e).with_context(|| format!("removing {}", part.display())),
         }
     }

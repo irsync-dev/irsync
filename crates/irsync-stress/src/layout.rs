@@ -158,14 +158,21 @@ impl Layout {
 mod tests {
     use super::*;
 
-    /// One `..` per component of `current_dir()`, then `abs` without its leading `/`.
+    /// One `..` per directory of `current_dir()`, then `abs` below its
+    /// root. Both must be on the same drive on Windows.
     fn relative_to_cwd(abs: &Path) -> PathBuf {
-        let depth = std::env::current_dir().unwrap().components().count() - 1;
+        use std::path::Component;
+        let below_root = |p: &Path| -> PathBuf {
+            p.components()
+                .filter(|c| matches!(c, Component::Normal(_)))
+                .collect()
+        };
+        let cwd = std::env::current_dir().unwrap();
         let mut rel = PathBuf::new();
-        for _ in 0..depth {
+        for _ in below_root(&cwd).components() {
             rel.push("..");
         }
-        rel.join(abs.strip_prefix("/").unwrap())
+        rel.join(below_root(abs))
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use crate::process;
+use crate::{process, sys};
 
 use crate::cli::Direction;
 use crate::layout::Layout;
@@ -156,17 +156,17 @@ pub fn run_sync_with_env(
     let err = out.try_clone().context("cloning log handle")?;
     let start = Instant::now();
     let status = process::status(
-        Command::new(irsync)
-            .args(args)
-            .env("HOME", &setup.home)
-            .env_remove("XDG_CONFIG_HOME")
-            .env("XDG_STATE_HOME", &setup.xdg_state)
-            .env_remove("IRSYNC_PASSPHRASE")
-            .env("RUST_LOG", log_level)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err)),
+        sys::private_profile(
+            Command::new(irsync).args(args),
+            &setup.home,
+            Some(&setup.xdg_state),
+        )
+        .env_remove("IRSYNC_PASSPHRASE")
+        .env("RUST_LOG", log_level)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err)),
     )
     .with_context(|| format!("running {}", irsync.display()))?;
     let elapsed = start.elapsed();
@@ -181,9 +181,8 @@ pub fn run_sync_with_env(
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
+    use crate::testutil::{fake_tool, Line};
 
     fn strings(a: &[OsString]) -> Vec<String> {
         a.iter().map(|o| o.to_string_lossy().into_owned()).collect()
@@ -253,9 +252,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let l = Layout::create(&t.path().join("r")).unwrap();
         let s = setup(&l.src_config, l.src_config.join("id_ed25519")).unwrap();
-        let script = t.path().join("fake.sh");
-        std::fs::write(&script, "#!/bin/sh\necho \"probe=$NETSIM_PROBE\" >&2\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = fake_tool(t.path(), "fake", &[Line::Err("probe=$NETSIM_PROBE")], 0);
         let log = t.path().join("log");
         let env = [("NETSIM_PROBE".into(), "seen".into())];
         let r = run_sync_with_env(&script, &[], &s, "info", &log, &env).unwrap();
@@ -286,9 +283,8 @@ mod tests {
         let l = Layout::create(&t.path().join("r")).unwrap();
         let s = setup(&l.src_config, l.src_config.join("id_ed25519")).unwrap();
         for n in [0, 23, 1] {
-            let script = t.path().join(format!("fake-{n}.sh"));
-            std::fs::write(&script, format!("#!/bin/sh\necho err-{n} >&2\nexit {n}\n")).unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let line = format!("err-{n}");
+            let script = fake_tool(t.path(), &format!("fake-{n}"), &[Line::Err(&line)], n);
             let log = t.path().join(format!("log-{n}"));
             let r = run_sync(&script, &[], &s, "info", &log).unwrap();
             match n {

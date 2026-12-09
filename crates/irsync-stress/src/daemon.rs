@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::process;
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
+use crate::{process, sys};
 
 /// How many trailing lines of the daemon's stderr an error message carries.
 const TAIL_LINES: usize = 20;
@@ -88,15 +86,15 @@ pub fn write_config(c: &DaemonConfig) -> Result<DaemonFiles> {
 /// Writes a config file for its owner only: irsync refuses one that other
 /// users can read.
 pub fn write_private(path: &Path, text: &str) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .with_context(|| format!("writing {}", path.display()))
+    sys::owner_only(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true),
+    )
+    .open(path)
+    .and_then(|mut f| f.write_all(text.as_bytes()))
+    .with_context(|| format!("writing {}", path.display()))
 }
 
 /// Runs `irsync id generate --out <config_dir>/id_ed25519`; returns the private
@@ -110,15 +108,17 @@ pub fn client_id_generate(irsync: &Path, config_dir: &Path) -> Result<(PathBuf, 
     let home = config_dir.join("home");
     std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
     let out = process::output(
-        Command::new(irsync)
-            .args(["id", "generate", "--out"])
-            .arg(&key)
-            .env("HOME", &home)
-            .env_remove("XDG_CONFIG_HOME")
-            .env_remove("IRSYNC_PASSPHRASE")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
+        sys::private_profile(
+            Command::new(irsync)
+                .args(["id", "generate", "--out"])
+                .arg(&key),
+            &home,
+            None,
+        )
+        .env_remove("IRSYNC_PASSPHRASE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped()),
     )
     .with_context(|| format!("cannot run {} id generate", irsync.display()))?;
     if !out.status.success() {
@@ -426,11 +426,14 @@ impl Daemon {
         self.log.path()
     }
 
-    /// SIGINT, wait up to `grace`, then SIGKILL; joins the copier (bounded). Idempotent.
+    /// SIGINT, wait up to `grace`, then SIGKILL; joins the copier (bounded).
+    /// Where the daemon cannot be asked (Windows, until #551), it is killed
+    /// at once. Idempotent.
     pub fn stop(&mut self, grace: Duration) {
         if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = kill(Pid::from_raw(self.child.id() as i32), Signal::SIGINT);
-            let deadline = Instant::now() + grace;
+            let asked = !sys::interrupt(self.child.id())
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::Unsupported);
+            let deadline = Instant::now() + if asked { grace } else { Duration::ZERO };
             while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
                 thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
             }
@@ -512,7 +515,7 @@ fn drain_after_exit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::testutil::{fake_tool, Line};
     use std::time::Instant;
 
     fn channel_of(lines: &[&str]) -> mpsc::Receiver<String> {
@@ -527,10 +530,6 @@ mod tests {
         DaemonFiles {
             config: PathBuf::from("/dev/null"),
         }
-    }
-
-    fn chmod_755(p: &Path) {
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]
@@ -643,9 +642,7 @@ mod tests {
     fn daemon_that_exits_early_is_reported_without_waiting() {
         // A fake "irsync" that ignores its arguments, prints to stderr and exits 3.
         let t = tempfile::tempdir().unwrap();
-        let fake = t.path().join("irsync");
-        std::fs::write(&fake, "#!/bin/sh\necho 'config error' >&2\nexit 3\n").unwrap();
-        chmod_755(&fake);
+        let fake = fake_tool(t.path(), "irsync", &[Line::Err("config error")], 3);
         let log = DaemonLog::create(&t.path().join("d.log")).unwrap();
         // Reported as an exit, not as the timeout running out. How long the
         // shell takes to start and exit is up to the machine (seconds on a
@@ -658,8 +655,10 @@ mod tests {
             .to_string();
         let took = started.elapsed();
         assert!(took < timeout / 2, "took {took:?}");
+        // "exit status: 3" on Unix, "exit code: 3" on Windows.
         assert!(
-            err.contains("daemon exited before startup (exit status: 3)")
+            err.contains("daemon exited before startup (exit ")
+                && err.contains(": 3)")
                 && err.contains("config error"),
             "{err}"
         );
@@ -670,7 +669,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // a child that ignores Ctrl-Break on Windows is #551
     fn stop_kills_a_child_that_ignores_sigint() {
+        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
         let fake = t.path().join("irsync");
         std::fs::write(
@@ -678,13 +679,14 @@ mod tests {
             "#!/bin/sh\ntrap '' INT\necho 'endpoint id: x'\necho 'listening on: 127.0.0.1:1'\nwhile :; do sleep 1; done\n",
         )
         .unwrap();
-        chmod_755(&fake);
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = DaemonLog::create(&t.path().join("d.log")).unwrap();
         let mut d =
             Daemon::start(&fake, &dev_null(), log, "debug", Duration::from_secs(15)).unwrap();
         let pid = d.pid();
         d.stop(Duration::from_millis(500));
-        assert!(nix::sys::signal::kill(Pid::from_raw(pid as i32), None).is_err());
+        let pid = nix::unistd::Pid::from_raw(pid as i32);
+        assert!(nix::sys::signal::kill(pid, None).is_err());
         // gone
     }
 
@@ -693,14 +695,13 @@ mod tests {
     #[test]
     fn client_id_generate_runs_with_the_clients_home() {
         let t = tempfile::tempdir().unwrap();
-        let fake = t.path().join("irsync");
         // Stands in for the endpoint id: the home the command saw.
-        std::fs::write(
-            &fake,
-            "#!/bin/sh\necho 'ssh-ed25519 AAAA'\necho \"$HOME\"\n",
-        )
-        .unwrap();
-        chmod_755(&fake);
+        let fake = fake_tool(
+            t.path(),
+            "irsync",
+            &[Line::Out("ssh-ed25519 AAAA"), Line::Out("$HOME")],
+            0,
+        );
         let config_dir = t.path().join("client");
         let (key, _, saw_home) = client_id_generate(&fake, &config_dir).unwrap();
         assert_eq!(key, config_dir.join("id_ed25519"));
@@ -711,16 +712,19 @@ mod tests {
     #[test]
     fn start_with_env_passes_the_variables_to_the_daemon() {
         let t = tempfile::tempdir().unwrap();
-        let fake = t.path().join("irsync");
-        std::fs::write(
-            &fake,
-            // The probe goes out before the startup lines: `start_with_env`
-            // returns at those, and the test then stops the child at once,
-            // which could end the shell before a later `echo` ran.
-            "#!/bin/sh\necho \"$NETSIM_PROBE\" >&2\necho 'endpoint id: x'\necho 'listening on: 127.0.0.1:1'\nexec sleep 5\n",
-        )
-        .unwrap();
-        chmod_755(&fake);
+        // The probe goes out before the startup lines: `start_with_env`
+        // returns at those, and the test then stops the child at once,
+        // which could end the script before a later line ran.
+        let fake = fake_tool(
+            t.path(),
+            "irsync",
+            &[
+                Line::Err("$NETSIM_PROBE"),
+                Line::Out("endpoint id: x"),
+                Line::Out("listening on: 127.0.0.1:1"),
+            ],
+            0,
+        );
         let log = DaemonLog::create(&t.path().join("d.log")).unwrap();
         let env = [("NETSIM_PROBE".into(), "seen".into())];
         let mut d = Daemon::start_with_env(
@@ -741,7 +745,10 @@ mod tests {
     fn startup_lines_already_sent_win_over_an_exit() {
         // The child has exited and both lines wait in the channel: the
         // daemon did start, so this is a startup, not "exited before startup".
-        let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let mut child = Command::new(fake_tool(t.path(), "done", &[], 0))
+            .spawn()
+            .unwrap();
         child.wait().unwrap();
         let rx = channel_of(&["endpoint id: x", "listening on: 127.0.0.1:1"]);
         let s = wait_for_startup(&mut child, &rx, Duration::from_secs(5))
@@ -752,13 +759,15 @@ mod tests {
     #[test]
     fn daemon_that_starts_then_exits_is_started_then_dead() {
         let t = tempfile::tempdir().unwrap();
-        let fake = t.path().join("irsync");
-        std::fs::write(
-            &fake,
-            "#!/bin/sh\necho 'endpoint id: x'\necho 'listening on: 127.0.0.1:1'\nexit 0\n",
-        )
-        .unwrap();
-        chmod_755(&fake);
+        let fake = fake_tool(
+            t.path(),
+            "irsync",
+            &[
+                Line::Out("endpoint id: x"),
+                Line::Out("listening on: 127.0.0.1:1"),
+            ],
+            0,
+        );
         let log = DaemonLog::create(&t.path().join("d.log")).unwrap();
         let mut d =
             Daemon::start(&fake, &dev_null(), log, "debug", Duration::from_secs(15)).unwrap();

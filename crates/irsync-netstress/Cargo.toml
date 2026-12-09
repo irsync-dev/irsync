@@ -25,6 +25,8 @@ anyhow = { workspace = true }
 # Only for the profile names irsync parses, checked against ours.
 irsync-engine = { workspace = true, features = ["netsim"] }
 tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["signal"] }
 
 [lints]

@@ -2,7 +2,6 @@
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::Ordering;
@@ -10,10 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
 
-use crate::{process, signals};
+use crate::{process, signals, sys};
 
 pub struct FilegenOpts<'a> {
     pub steps: u64,
@@ -140,9 +137,15 @@ impl RunningFilegen {
         }
     }
 
-    fn terminate(&self) {
-        if let Some(c) = &self.child {
-            let _ = kill(Pid::from_raw(c.id() as i32), Signal::SIGTERM);
+    /// Asks filegen to finish its step and stop; false only if this system
+    /// cannot ask (Windows, until #551), so it has to be killed instead. A
+    /// failed ask (it has just exited) is left to the wait, as before.
+    fn terminate(&self) -> bool {
+        match &self.child {
+            Some(c) => {
+                !sys::terminate(c.id()).is_err_and(|e| e.kind() == std::io::ErrorKind::Unsupported)
+            }
+            None => true,
         }
     }
 }
@@ -152,8 +155,12 @@ impl Drop for RunningFilegen {
         if self.child.is_none() {
             return;
         }
-        self.terminate();
-        if !matches!(self.wait_for(Some(DROP_GRACE)), Ok(Some(_))) {
+        let grace = if self.terminate() {
+            DROP_GRACE
+        } else {
+            Duration::ZERO
+        };
+        if !matches!(self.wait_for(Some(grace)), Ok(Some(_))) {
             if let Some(mut c) = self.child.take() {
                 let _ = c.kill();
                 let _ = c.wait();
@@ -202,13 +209,16 @@ pub fn spawn(filegen: &Path, args: &[OsString], stderr_log: &Path) -> Result<Run
 /// had not yet set up its handler, so it had taken no step); anything
 /// else, or no exit in time, is an error naming the stderr log.
 pub fn stop(mut f: RunningFilegen, wait_only: bool) -> Result<()> {
-    if !wait_only {
-        f.terminate();
+    if !wait_only && !f.terminate() {
+        // Nothing to ask it with: stop it the hard way. Its state is not
+        // saved, so the caller cannot resume from it.
+        drop(f);
+        bail!("cannot ask the background filegen to stop on this system yet (#551)");
     }
     let log = f.stderr_log.clone();
     match f.wait_for((!wait_only).then_some(STOP_WAIT))? {
         Some(status) if matches!(status.code(), Some(0) | Some(143)) => Ok(()),
-        Some(status) if !wait_only && status.signal() == Some(libc::SIGTERM) => Ok(()),
+        Some(status) if !wait_only && sys::killed_by_terminate(&status) => Ok(()),
         Some(status) => Err(anyhow!(
             "background filegen failed ({status}); see {}",
             log.display()
@@ -224,10 +234,10 @@ pub fn stop(mut f: RunningFilegen, wait_only: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     use super::*;
+    use crate::testutil::{fake_tool, Line};
 
     fn strs(v: Vec<OsString>) -> Vec<String> {
         v.into_iter()
@@ -235,7 +245,10 @@ mod tests {
             .collect()
     }
 
+    /// A `#!/bin/sh` fake with `body`, for the tests that need signals.
+    #[cfg(unix)]
     fn fake(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
         let p = dir.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -302,6 +315,7 @@ mod tests {
     }
 
     /// Waits up to 10 s for `p` to exist.
+    #[cfg(unix)]
     fn wait_for(p: &Path) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !p.exists() {
@@ -315,6 +329,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // SIGTERM; Ctrl-Break on Windows is #551
     fn stop_waits_for_the_step_to_finish() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");
@@ -337,9 +352,9 @@ mod tests {
     fn stop_wait_only_lets_the_run_end_and_a_bad_exit_names_the_log() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");
-        let done = fake(t.path(), "done.sh", "sleep 0.2; exit 0");
+        let done = fake_tool(t.path(), "done", &[], 0);
         stop(spawn(&done, &[], &log).unwrap(), true).unwrap();
-        let bad = fake(t.path(), "bad.sh", "echo broke >&2; exit 3");
+        let bad = fake_tool(t.path(), "bad", &[Line::Err("broke")], 3);
         let e = stop(spawn(&bad, &[], &log).unwrap(), true)
             .unwrap_err()
             .to_string();
@@ -348,6 +363,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // SIGTERM; Ctrl-Break on Windows is #551
     fn dropping_a_running_filegen_terminates_it() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");
@@ -369,15 +385,16 @@ mod tests {
     fn non_zero_exit_is_an_error_naming_the_code_and_the_stderr_log() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");
-        let ok = fake(t.path(), "ok.sh", "echo 'first run' >&2; exit 0");
+        let ok = fake_tool(t.path(), "ok", &[Line::Err("first run")], 0);
         run(&ok, &["run".into()], &log).unwrap();
-        let bad = fake(t.path(), "bad.sh", "echo 'no space left' >&2; exit 2");
+        let bad = fake_tool(t.path(), "bad", &[Line::Err("no space left")], 2);
         let e = run(&bad, &["run".into()], &log).unwrap_err().to_string();
         assert!(e.contains('2'), "{e}");
         assert!(e.contains(&log.display().to_string()), "{e}");
-        // appended, not truncated
+        // Appended, not truncated. A batch file's echo ends its lines
+        // with CRLF.
         assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
+            std::fs::read_to_string(&log).unwrap().replace("\r\n", "\n"),
             "first run\nno space left\n"
         );
     }

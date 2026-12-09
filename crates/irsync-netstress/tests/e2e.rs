@@ -1,6 +1,9 @@
 //! End-to-end: the built rig against fault builds of `irsync`, `filegen`
 //! and `fileset`. The dead zones are real time, so these take about a minute
-//! and are ignored by default; `-- --include-ignored` runs them.
+//! and are ignored by default; `-- --include-ignored` runs them. Unix only
+//! for now: they stop the rig with SIGINT and fake tools with shell scripts
+//! (Windows: #553).
+#![cfg(unix)]
 
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
