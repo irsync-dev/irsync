@@ -1,8 +1,41 @@
-//! Fake tools for the unit tests: scripts that print lines and exit with a
-//! code, written as `#!/bin/sh` scripts on Unix and as batch files on
-//! Windows, so one test runs on both.
+//! Helpers for the unit tests. Fake tools are scripts that print lines and
+//! exit with a code, written as `#!/bin/sh` scripts on Unix and as batch
+//! files on Windows, so one test runs on both. The other helpers give a
+//! relative path to a temporary folder.
 
 use std::path::{Path, PathBuf};
+
+/// A temporary folder that a path relative to the working folder can
+/// reach. On Windows the system's temporary folder can be on another drive
+/// than the working folder (CI checks out on D: and has its temp on C:),
+/// and no relative path leads from one drive to another; the folder is
+/// then made under the working folder instead.
+pub fn tempdir_reachable_from_cwd() -> tempfile::TempDir {
+    let cwd = std::env::current_dir().unwrap();
+    let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_owned());
+    if drive(&cwd) == drive(&std::env::temp_dir()) {
+        tempfile::tempdir().unwrap()
+    } else {
+        tempfile::tempdir_in(&cwd).unwrap()
+    }
+}
+
+/// `abs` as a path relative to the working folder, which must be on the
+/// same drive: `..` up to the root, then down to `abs`.
+pub fn relative_to_cwd(abs: &Path) -> PathBuf {
+    use std::path::Component;
+    let below_root = |p: &Path| -> PathBuf {
+        p.components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .collect()
+    };
+    let cwd = std::env::current_dir().unwrap();
+    let mut rel = PathBuf::new();
+    for _ in below_root(&cwd).components() {
+        rel.push("..");
+    }
+    rel.join(below_root(abs))
+}
 
 /// One line a fake tool prints. `$NAME` in the text is the environment
 /// variable `NAME`; the text holds no other `$`, no quotes, no backslash

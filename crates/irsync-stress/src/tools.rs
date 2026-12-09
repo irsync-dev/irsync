@@ -139,7 +139,7 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{fake_tool, Line};
+    use crate::testutil::{fake_tool, relative_to_cwd, tempdir_reachable_from_cwd, Line};
 
     /// An empty program file named `name` as `find` looks for it (with
     /// `.exe` on Windows), executable on Unix.
@@ -193,24 +193,9 @@ mod tests {
 
     /// One `..` per directory of `current_dir()`, then `abs` below its
     /// root. Both must be on the same drive on Windows.
-    fn relative_to_cwd(abs: &Path) -> PathBuf {
-        use std::path::Component;
-        let below_root = |p: &Path| -> PathBuf {
-            p.components()
-                .filter(|c| matches!(c, Component::Normal(_)))
-                .collect()
-        };
-        let cwd = std::env::current_dir().unwrap();
-        let mut rel = PathBuf::new();
-        for _ in below_root(&cwd).components() {
-            rel.push("..");
-        }
-        rel.join(below_root(abs))
-    }
-
     #[test]
     fn a_relative_override_becomes_absolute() {
-        let t = tempfile::tempdir().unwrap();
+        let t = tempdir_reachable_from_cwd();
         let tool = fake_tool(t.path(), "filegen", &[Line::Out("filegen 9")], 0);
         let rel = relative_to_cwd(&tool);
         assert!(rel.is_relative());

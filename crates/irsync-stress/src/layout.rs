@@ -157,27 +157,13 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{relative_to_cwd, tempdir_reachable_from_cwd};
 
     /// One `..` per directory of `current_dir()`, then `abs` below its
     /// root. Both must be on the same drive on Windows.
-    fn relative_to_cwd(abs: &Path) -> PathBuf {
-        use std::path::Component;
-        let below_root = |p: &Path| -> PathBuf {
-            p.components()
-                .filter(|c| matches!(c, Component::Normal(_)))
-                .collect()
-        };
-        let cwd = std::env::current_dir().unwrap();
-        let mut rel = PathBuf::new();
-        for _ in below_root(&cwd).components() {
-            rel.push("..");
-        }
-        rel.join(below_root(abs))
-    }
-
     #[test]
     fn layout_canonicalises_root() {
-        let t = tempfile::tempdir().unwrap();
+        let t = tempdir_reachable_from_cwd();
         let rel = relative_to_cwd(&t.path().join("run dir"));
         assert!(rel.is_relative());
         let l = Layout::create(&rel).unwrap();
