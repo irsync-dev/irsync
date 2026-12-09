@@ -272,17 +272,7 @@ mod tests {
     /// deep Cargo puts test binaries below it (`deps/`, or `build/<pkg>/<hash>/`
     /// since Rust 1.100).
     fn filegen_bin() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        exe.ancestors()
-            .skip(1)
-            .map(|d| d.join(format!("filegen{}", std::env::consts::EXE_SUFFIX)))
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| {
-                panic!(
-                    "no filegen above {}: run `cargo build --workspace` first",
-                    exe.display()
-                )
-            })
+        crate::testutil::workspace_bin("filegen")
     }
 
     fn opts(steps: u64) -> FilegenOpts<'static> {

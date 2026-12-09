@@ -122,6 +122,31 @@ the code disagree, the code is what shipped and the entry says so.
     the harness's `--reconnect 0` the client then fails, and the harness
     exits 2 naming the client and daemon logs.
 
+12. **Stopping on Windows** (#551). Windows has no signals, so each child
+    starts as the leader of a process group of its own
+    (`CREATE_NEW_PROCESS_GROUP`), and the harness asks it to stop with
+    Ctrl-Break sent to that group (`GenerateConsoleCtrlEvent`), which
+    reaches no other process. Ctrl-C is off in such a group, so a Ctrl-C
+    pressed in the console reaches only the harness. Its console handler
+    sends Ctrl-Break to each child in the slots, waits up to 60 s for them,
+    and exits 130; a second event exits at once. Every child is also in a
+    job object that kills its processes when it closes, which the system
+    does when the harness ends, however it ends. That is why the handler
+    waits where the Unix one does not. Meanwhile a thread that sees a child
+    exit stops there (`signals::hold_if_stopping`), so the harness neither
+    reports the stop as a failure nor returns and ends the job early. The
+    `block` guard is a lock the handler takes before it reads the slots.
+    filegen takes Ctrl-Break as "finish the step, save, exit" and exits 130,
+    which is also its code when a second event ended it at once (a
+    Ctrl-Break pressed in the console reaches it as well as the harness's
+    own), so 130 counts as a clean stop. Ctrl-Break needs a console the
+    harness and the child share; without one (a detached run), each child
+    gets a console of its own and is killed instead. Why: Ctrl-Break to a
+    group is the only polite stop one Windows console program can send
+    another, and the job is the only way to be sure nothing outlives the
+    harness. Cost if wrong: a child that needs more than 60 s to stop is
+    killed by the job when the harness exits, its state unsaved.
+
 ## Known irsync bugs found by the harness
 
 ### NAME_MAX: long file names cannot be transferred

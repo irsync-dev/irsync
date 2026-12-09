@@ -58,6 +58,10 @@ pub fn killed_by_terminate(status: &ExitStatus) -> bool {
     status.signal() == Some(libc::SIGTERM)
 }
 
+/// The exit code of a filegen stopped by `terminate`: 128 plus SIGTERM's
+/// number.
+pub const FILEGEN_STOPPED: i32 = 143;
+
 /// Opens new files for their owner only.
 pub fn owner_only(o: &mut OpenOptions) -> &mut OpenOptions {
     o.mode(0o600)

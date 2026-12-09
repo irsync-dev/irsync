@@ -65,10 +65,35 @@ pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
     }
 }
 
-/// Spawns `cmd`. Windows has no ETXTBSY race and no signal mask to reset.
+/// Spawns `cmd` in a process group of its own, which `sys::interrupt` can
+/// send Ctrl-Break to, and in the harness's job, so it ends with the
+/// harness (see `sys::spawn_in_group`). Windows has no ETXTBSY race and no
+/// signal mask to reset.
 #[cfg(windows)]
 pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
-    cmd.spawn()
+    crate::sys::spawn_in_group(cmd)
+}
+
+/// Asks `child` to stop (SIGINT, Ctrl-Break on Windows), waits up to
+/// `grace` for it to exit, then kills it, and reaps it. Where it cannot be
+/// asked (on Windows, when it shares no console with the harness) it is
+/// killed at once. Does nothing to a child that has exited.
+pub fn stop(child: &mut Child, grace: std::time::Duration) {
+    use std::time::{Duration, Instant};
+    const POLL: Duration = Duration::from_millis(10);
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    let asked =
+        !crate::sys::interrupt(child.id()).is_err_and(|e| e.kind() == io::ErrorKind::Unsupported);
+    let deadline = Instant::now() + if asked { grace } else { Duration::ZERO };
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
+    }
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
 
 /// `spawn`, then `wait` on the child, with its pid in `slot` meanwhile.
@@ -86,6 +111,8 @@ fn tracked<T>(
     slot.store(pid, Ordering::SeqCst);
     drop(blocked); // a pending signal is delivered here, with the pid set
     let result = wait(child);
+    // A child that a stop ended is the handler's to report, not ours.
+    signals::hold_if_stopping();
     let _ = slot.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
     result
 }
@@ -196,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)] // stops the child with SIGINT; Ctrl-Break on Windows is #551
+    #[cfg(unix)] // SIGINT through a shell fake; Windows: stop_asks_with_ctrl_break_first
     fn a_waited_for_child_is_in_the_slot_until_it_exits() {
         // A local slot: parallel tests share the global one. The shell
         // waits on a background sleep so a trapped SIGINT ends it at once,
@@ -249,5 +276,130 @@ mod tests {
         let missing = std::env::temp_dir().join("nonexistent").join("program");
         assert!(spawn(&mut Command::new(missing)).is_err());
         assert!(t.elapsed() < std::time::Duration::from_millis(500));
+    }
+
+    /// Tells `console_child` to act as a child, and how to take Ctrl-Break.
+    #[cfg(windows)]
+    const CONSOLE_CHILD: &str = "STRESS_TEST_CONSOLE_CHILD";
+
+    /// As a test of its own, nothing. Started by the tests below with
+    /// `CONSOLE_CHILD` set: takes console events as told (`exit`: exit 0;
+    /// `ignore`: carry on), prints `ready`, and waits a minute, then exits 3.
+    #[test]
+    #[cfg(windows)]
+    fn console_child() {
+        use std::io::Write as _;
+        let Some(mode) = std::env::var_os(CONSOLE_CHILD) else {
+            return;
+        };
+        let on_event: fn() = if mode == "exit" {
+            || std::process::exit(0)
+        } else {
+            || {}
+        };
+        crate::sys::on_console_event(on_event).unwrap();
+        let mut out = std::io::stdout();
+        // On a line of its own: libtest has printed the test's name with
+        // no line break after it.
+        writeln!(out, "\nready").unwrap();
+        out.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        std::process::exit(3);
+    }
+
+    /// This test binary as a `console_child` in `mode`, started by
+    /// `spawn` and ready; `None` (with a `skipping:` line) when it shares
+    /// no console with this process, so there is nothing to send Ctrl-Break
+    /// through. That is a fact about the machine (a detached run), not a
+    /// missing right, so it skips with `CI` set too.
+    #[cfg(windows)]
+    fn ready_console_child(mode: &str) -> Option<Child> {
+        use std::io::BufRead as _;
+        let mut child = spawn(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "process::tests::console_child",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CONSOLE_CHILD, mode)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null()),
+        )
+        .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if line == "ready" {
+                    let _ = tx.send(());
+                }
+            }
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the console child did not get ready");
+        if !crate::sys::has_console() {
+            eprintln!("skipping: no console to send Ctrl-Break through");
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        Some(child)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stop_asks_with_ctrl_break_first() {
+        let Some(mut child) = ready_console_child("exit") else {
+            return;
+        };
+        let t = std::time::Instant::now();
+        stop(&mut child, std::time::Duration::from_secs(20));
+        // Exit 0 from its handler, well before the grace ran out: not a kill.
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stop_kills_a_child_that_ignores_ctrl_break() {
+        let Some(mut child) = ready_console_child("ignore") else {
+            return;
+        };
+        let grace = std::time::Duration::from_millis(500);
+        let t = std::time::Instant::now();
+        stop(&mut child, grace);
+        // Killed after the grace: neither its own exit 0 nor its exit 3.
+        let code = child.wait().unwrap().code();
+        assert!(t.elapsed() >= grace, "{:?}", t.elapsed());
+        assert!(!matches!(code, Some(0) | Some(3)), "{code:?}");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_child_ends_with_the_job() {
+        let job = crate::sys::Job::new().unwrap();
+        let mut child = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        job.adopt(&child).unwrap();
+        drop(job);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child outlived its job"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

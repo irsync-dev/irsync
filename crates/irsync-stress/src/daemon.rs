@@ -413,11 +413,15 @@ impl Daemon {
     pub fn check_alive(&mut self) -> Result<()> {
         match self.child.try_wait().context("checking on the daemon")? {
             None => Ok(()),
-            Some(status) => bail!(
-                "daemon exited ({status}); see {}; stderr:\n{}",
-                self.log.path().display(),
-                self.log.tail(TAIL_LINES)
-            ),
+            Some(status) => {
+                // A daemon that a stop ended is the handler's to report.
+                crate::signals::hold_if_stopping();
+                bail!(
+                    "daemon exited ({status}); see {}; stderr:\n{}",
+                    self.log.path().display(),
+                    self.log.tail(TAIL_LINES)
+                )
+            }
         }
     }
 
@@ -426,22 +430,12 @@ impl Daemon {
         self.log.path()
     }
 
-    /// SIGINT, wait up to `grace`, then SIGKILL; joins the copier (bounded).
-    /// Where the daemon cannot be asked (Windows, until #551), it is killed
+    /// SIGINT (Ctrl-Break on Windows), wait up to `grace`, then SIGKILL;
+    /// joins the copier (bounded). Where the daemon cannot be asked (on
+    /// Windows, when it shares no console with the harness), it is killed
     /// at once. Idempotent.
     pub fn stop(&mut self, grace: Duration) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let asked = !sys::interrupt(self.child.id())
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::Unsupported);
-            let deadline = Instant::now() + if asked { grace } else { Duration::ZERO };
-            while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
-                thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
-            }
-            if matches!(self.child.try_wait(), Ok(None)) {
-                let _ = self.child.kill();
-            }
-            let _ = self.child.wait();
-        }
+        process::stop(&mut self.child, grace);
         if let Some(copier) = self.copier.take() {
             join_bounded(copier, DRAIN);
         }
@@ -669,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)] // a child that ignores Ctrl-Break on Windows is #551
+    #[cfg(unix)] // Windows: process::tests::stop_kills_a_child_that_ignores_ctrl_break
     fn stop_kills_a_child_that_ignores_sigint() {
         use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
