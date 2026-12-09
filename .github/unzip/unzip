@@ -1,0 +1,18 @@
+#!/bin/sh
+# A stand-in for unzip on Windows runners that have none (#572), put on
+# PATH by the Windows jobs before taiki-e/install-action, which unpacks the
+# .zip of a tool (uv) with `unzip -q ARCHIVE` in the folder it wants it in.
+# That one form is all it does, with PowerShell's Expand-Archive. It is a
+# shell script without an extension because install-action runs in Git
+# Bash, which finds `unzip` or `unzip.exe` but not unzip.cmd or unzip.ps1.
+set -eu
+if [ $# -ne 2 ] || [ "$1" != -q ]; then
+    echo "unzip (irsync's stand-in, .github/unzip): only 'unzip -q ARCHIVE' is supported" >&2
+    exit 2
+fi
+# Expand-Archive takes only a file whose name ends in .zip.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -- "$2" "$tmp/archive.zip"
+pwsh -NoProfile -NonInteractive -Command \
+    "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$(cygpath -w "$tmp/archive.zip")' -DestinationPath '$(pwd -W)'"

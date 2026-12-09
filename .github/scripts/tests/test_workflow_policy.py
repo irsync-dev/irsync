@@ -385,6 +385,27 @@ class CiWorkflowTests(unittest.TestCase):
         pin = re.compile(r"taiki-e/install-action@([0-9a-f]{40}) # (v[0-9.]+)")
         self.assertEqual(set(pin.findall(setup)), set(pin.findall(read("ci.yml"))))
 
+    def test_windows_jobs_have_unzip_for_install_action(self):
+        # install-action unpacks uv's Windows .zip with unzip, which newer
+        # Windows runner images lack; .github/unzip/unzip stands in (#572).
+        # Every job that can run on Windows puts it on PATH first.
+        def check(steps, where):
+            names = [s.get("name") for s in steps]
+            self.assertIn("Put an unzip on PATH", names, where)
+            put = names.index("Put an unzip on PATH")
+            self.assertIn(".github/unzip", steps[put]["run"], where)
+            self.assertEqual(steps[put].get("shell", "bash"), "bash", where)
+            uv = [i for i, s in enumerate(steps)
+                  if step_uses(s, "taiki-e/install-action") and "uv@" in str(s.get("with"))]
+            self.assertTrue(uv and put < uv[0], where)
+
+        j = jobs(self.ci)
+        check(j["windows"]["steps"], "ci.yml windows")
+        check(j["release-build"]["steps"], "ci.yml release-build")
+        with open(os.path.join(ROOT, ".github", "build-setup.yml")) as f:
+            check(yaml.safe_load(f), ".github/build-setup.yml")
+        self.assertTrue(os.access(os.path.join(ROOT, ".github", "unzip", "unzip"), os.X_OK))
+
     def test_jobs_install_uv_before_its_programs(self):
         # A stand-in foo.sh needs uv for its foo.py (#389). Every job that
         # runs one installs uv in an earlier step. release.yml is dist's;

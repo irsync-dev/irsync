@@ -110,10 +110,20 @@ trap '[ -z "$fetch_dir" ] || rm -rf "$fetch_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# ps_path PATH: PATH as a quoted PowerShell string, in Windows form where
+# cygpath can make one.
+ps_path() {
+    local p=$1
+    if have cygpath; then p=$(cygpath -w "$p"); fi
+    printf "'%s'" "$(printf '%s' "$p" | sed "s/'/''/g")"
+}
+
 # fetch_tool NAME VERSION PLAT URL SHA256 MEMBER
 # Downloads URL, checks it against SHA256 and puts MEMBER (a path inside the
 # archive, .tar.gz, .tar.xz or, for Windows, .zip) into $cargo_bin under its
-# base name. Nothing
+# base name. A .zip is unpacked with unzip, or with PowerShell's
+# Expand-Archive where there is no unzip: Git for Windows stopped shipping
+# it (#572). Nothing
 # else from the archive lands there. Says what it downloads, and why when
 # it fails or refuses a download with another hash. tools/dev-setup.py has
 # the same for the other tools.
@@ -121,7 +131,12 @@ trap 'exit 143' TERM
 fetch_tool() {
     local name=$1 version=$2 plat=$3 url=$4 want=$5 member=$6 d got hint="" rc=0 unpack=tar
     fetch_failed() { printf '  failed   %s download: %s\n' "$name" "$1"; }
-    case $url in *.zip) unpack=unzip ;; esac
+    case $url in *.zip)
+        unpack=unzip
+        if ! have unzip; then
+            if have pwsh; then unpack=pwsh; elif have powershell; then unpack=powershell; fi
+        fi ;;
+    esac
     if ! have curl || ! have $unpack; then
         fetch_failed "it needs curl and $unpack"
         return 1
@@ -140,11 +155,14 @@ fetch_tool() {
             rc=2
         # tar finds out by itself whether it is gzip or xz.
         elif ! { mkdir -p "$d/x" "$cargo_bin" &&
-            if [ $unpack = unzip ]; then
-                unzip -q "$d/archive" "$member" -d "$d/x"
-            else
-                tar -xf "$d/archive" -C "$d/x" "$member"
-            fi &&
+            case $unpack in
+                tar) tar -xf "$d/archive" -C "$d/x" "$member" ;;
+                unzip) unzip -q "$d/archive" "$member" -d "$d/x" ;;
+                # Expand-Archive takes only a name that ends in .zip.
+                *) mv "$d/archive" "$d/archive.zip" &&
+                    "$unpack" -NoProfile -NonInteractive -Command \
+                    "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $(ps_path "$d/archive.zip") -DestinationPath $(ps_path "$d/x")" ;;
+            esac &&
             mv -f "$d/x/$member" "$cargo_bin/${member##*/}"; }; then
             # GNU tar runs xz as a program.
             case $url in *.tar.xz) have xz || hint="; is xz installed?" ;; esac
@@ -197,7 +215,7 @@ tool_target() {
 # is replaced by the release binary, checked against the hash below and put
 # next to the cargo tools; uv has none for FreeBSD, which gets the package's
 # hint. It is never compiled. Windows gets the .zip, with uv.exe at the top,
-# which unzip unpacks (Git Bash has it). To move to a new version, change it
+# which unzip or PowerShell unpacks. To move to a new version, change it
 # in ci.yml and here, and take the hashes from the .sha256 file next to each
 # archive on the release page; tools/tests/test_dev_setup.py holds the two together.
 uv_pin=$(sed -n 's/.*[ ,:]uv@\([0-9.]*\).*/\1/p' "$root/.github/workflows/ci.yml" | sed -n 1p)

@@ -130,8 +130,12 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Put an unzip on PATH"
+        if: "runner.os == 'Windows'"
+        run: "command -v unzip || echo \"$GITHUB_WORKSPACE/.github/unzip\" >> \"$GITHUB_PATH\""
+        shell: "bash"
       - name: "Install uv"
-        uses: "taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83"
+        uses: "taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347"
         with:
           "fallback": "none"
           "tool": "uv@0.13.8"
@@ -200,8 +204,12 @@ jobs:
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
+      - name: "Put an unzip on PATH"
+        if: "runner.os == 'Windows'"
+        run: "command -v unzip || echo \"$GITHUB_WORKSPACE/.github/unzip\" >> \"$GITHUB_PATH\""
+        shell: "bash"
       - name: "Install uv"
-        uses: "taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83"
+        uses: "taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347"
         with:
           "fallback": "none"
           "tool": "uv@0.13.8"
