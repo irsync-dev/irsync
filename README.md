@@ -114,8 +114,8 @@ first sync goes wrong, see
 [Troubleshoot a first sync](https://irsync.org/book/how-to/troubleshooting).
 Before relying on it, read the
 [Known limitations](https://irsync.org/book/reference/limitations):
-Windows is not supported, extended attributes and ACLs are not copied, and
-relayed connections are much slower than direct ones.
+extended attributes and ACLs are not copied, Windows has limits of its own,
+and relayed connections are much slower than direct ones.
 
 `fileset` is a separate tool. It records and checks with code of its own, not
 irsync's; only the wildcard matcher of `fileset list` is shared. Use it to verify

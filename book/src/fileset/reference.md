@@ -455,7 +455,9 @@ A manifest made with `--store redb` does not need this: it
 `fileset` runs on Windows, on x86_64 and ARM64, with the tree on NTFS. A
 manifest records which family of systems made it, Unix (Linux, macOS,
 FreeBSD) or Windows. `check` and `list` read a manifest of either family;
-`update` adds only to a manifest of its own. `irsync` itself does not run on Windows yet.
+`update` adds only to a manifest of its own. `irsync` runs on Windows too,
+with limits of its own (see
+[Known limitations](../reference/limitations.md#windows)).
 
 ### What a Windows manifest records
 
