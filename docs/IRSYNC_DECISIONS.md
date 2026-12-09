@@ -597,7 +597,7 @@ in its limitations page.
   Open: FAT32 keeps local time, so a change to or from daylight saving
   time shifts the times Windows reports there by an hour, and the next run
   takes those files as changed. Cost if wrong: the fallbacks are in
-  `windows/mod.rs` and the time rule in `session/family.rs`.
+  `irsync-platform/src/windows.rs` and the time rule in `session/family.rs`.
 
 ---
 

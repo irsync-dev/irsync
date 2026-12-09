@@ -1,11 +1,11 @@
 //! Every `unsafe` block of the Windows platform code: one small function
 //! per native call, each with a safe signature, and the constants and
 //! plain-data structs they take. Nothing here decides anything; the rules
-//! (one name, no link followed, what an error means) are in `mod.rs`.
+//! (one name, no link followed, what an error means) are in `windows.rs`.
 //!
 //! Handles come in as `BorrowedHandle` and go out as `OwnedHandle`; no raw
 //! handle leaves this file. Variable-length results (a directory listing,
-//! a reparse buffer) leave as plain bytes, parsed in safe code in `mod.rs`.
+//! a reparse buffer) leave as plain bytes, parsed in safe code in `windows.rs`.
 //!
 //! How a native status becomes an `io::Error`: [`status_error`] turns it
 //! into a Win32 error code (`RtlNtStatusToDosError`, with two exceptions

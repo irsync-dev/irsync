@@ -208,7 +208,7 @@ streams carry on untouched, and irsync never notices.
 
 irsync only watches which path is in use: the trace and the capture record a
 `PathChange` whenever it changes (`selected_path` in
-[`tap/mod.rs`](../../../crates/irsync-engine/src/net/tap/mod.rs)).
+[`tap.rs`](../../../crates/irsync-engine/src/net/tap.rs)).
 
 ## irsync's layer
 

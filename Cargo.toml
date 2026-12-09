@@ -18,6 +18,10 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+# A module foo lives in foo.rs next to its foo/ folder, never in foo/mod.rs,
+# so files are easy to tell apart (#344). It leaves tests/common/mod.rs
+# alone, which is right: in tests/, a common.rs would build as a test.
+mod_module_files = "deny"
 
 [workspace.dependencies]
 irsync-platform = { path = "crates/irsync-platform", version = "0.1.0-beta.8" }

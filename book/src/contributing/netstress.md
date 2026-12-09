@@ -291,7 +291,7 @@ bounds updated. Record why in
 
 To add a profile:
 
-1. Add a variant to `ProfileName` in [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs),
+1. Add a variant to `ProfileName` in [`netsim.rs`](../../../crates/irsync-engine/src/net/netsim.rs),
    and its name to `FromStr` and `Display` there.
 2. Add its link and outage parameters in
    [`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs).

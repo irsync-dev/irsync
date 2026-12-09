@@ -58,7 +58,7 @@ which `Receiver::on_chunk_list_start` and `on_chunk_list_more` reassemble
 of a sequence drops the half-built list; the resumed session gets a fresh
 sequence.
 
-`Receiver::on_chunk_list` ([`receiver/mod.rs`](../../../crates/irsync-engine/src/session/receiver/mod.rs)) bumps the file's
+`Receiver::on_chunk_list` ([`receiver.rs`](../../../crates/irsync-engine/src/session/receiver.rs)) bumps the file's
 generation, retires any earlier writer for the file, so that no stale task can
 touch the `.part` afterwards, takes the hash task's handle out of the file's
 state, and spawns `open_writer`. The handle is taken, not cloned: a second
