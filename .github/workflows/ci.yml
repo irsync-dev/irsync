@@ -136,14 +136,35 @@ jobs:
       - name: Show rsync version the tests will use
         run: rsync --version | head -1
       - name: Install pandoc and mandoc (to build the man pages)
+        env:
+          # On Linux, the pandoc in packaging/man/windows/pandoc-version, from
+          # its release page: the Windows text pages checked in there are
+          # compared with what it makes (tools/tests/test_build_man_formats.py).
+          # To move to a new version, change that file and these hashes (the
+          # release's sha256 digests) and rebuild the pages.
+          PANDOC_SHA256_AMD64: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+          PANDOC_SHA256_ARM64: c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             # macOS ships /usr/bin/mandoc.
             brew install pandoc
+            pandoc --version | head -1
           else
-            sudo apt-get update && sudo apt-get install -y pandoc mandoc
+            sudo apt-get update && sudo apt-get install -y mandoc
+            v=$(cat packaging/man/windows/pandoc-version)
+            case "$(uname -m)" in
+              x86_64) arch=amd64 sum=$PANDOC_SHA256_AMD64 ;;
+              aarch64) arch=arm64 sum=$PANDOC_SHA256_ARM64 ;;
+              *) echo "no pandoc for $(uname -m)" >&2; exit 1 ;;
+            esac
+            f="pandoc-$v-linux-$arch.tar.gz"
+            curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
+            echo "$sum  $RUNNER_TEMP/$f" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/pandoc-$v/bin" >> "$GITHUB_PATH"
+            echo "MAN_TEXT_REQUIRED=1" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/pandoc-$v/bin/pandoc" --version | head -1
           fi
-          pandoc --version | head -1
       # Format, the dev-setup tests, clippy twice, the tests with nextest
       # and the doc tests. On macOS it leaves out slow tests that Linux
       # covers (the ci-macos profile).

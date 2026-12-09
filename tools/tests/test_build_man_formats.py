@@ -20,6 +20,16 @@ STAND_IN = os.path.join("tools", "build-man.cmd" if os.name == "nt" else "build-
 SCRIPT = os.path.join(ROOT, STAND_IN)
 PAGES = ["irsync.1", "fileset.1", "irsync.toml.5"]
 WINDOWS_TEXT = os.path.join(ROOT, "packaging", "man", "windows")
+# Another pandoc version wraps and indents plain text differently, so the
+# checked-in pages can only be compared with output of the version that made
+# them. CI's Linux check job installs it and sets MAN_TEXT_REQUIRED=1.
+PANDOC_PIN = os.path.join(WINDOWS_TEXT, "pandoc-version")
+
+
+def pandoc_version():
+    out = subprocess.run(["pandoc", "--version"], capture_output=True, text=True).stdout
+    words = out.split("\n", 1)[0].split()
+    return words[1] if len(words) > 1 else ""
 
 
 def setUpModule():
@@ -153,6 +163,15 @@ class CheckedInTextTests(unittest.TestCase):
     packaging/man/windows; they must match the book."""
 
     def test_windows_text_pages_are_current(self):
+        pin = read(PANDOC_PIN).strip()
+        have = pandoc_version()
+        if have != pin:
+            why = (f"packaging/man/windows was made with pandoc {pin}, "
+                   f"and this is pandoc {have}")
+            if os.environ.get("MAN_TEXT_REQUIRED") == "1":
+                self.fail(why)
+            print(f"skipping: {why}", file=sys.stderr)
+            self.skipTest(why)
         tmp = tempfile.mkdtemp(prefix="build-man-current-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         r = build(SCRIPT, tmp, "--format", "text", "--platform", "windows")
@@ -169,7 +188,7 @@ class CheckedInTextTests(unittest.TestCase):
                 have = None
             if have != want:
                 stale.append(os.path.relpath(path, ROOT))
-        self.assertEqual(stale, [], "out of date with the book; rebuild them with "
+        self.assertEqual(stale, [], f"out of date with the book; rebuild them with pandoc {pin}: "
                          "tools/build-man.sh --format text --platform windows packaging/man/windows")
 
 
