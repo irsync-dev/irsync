@@ -69,7 +69,10 @@ fn progress_for(spinner: bool, jobs: usize) -> Box<dyn Progress> {
 }
 
 pub fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(irsync_man::rewrite_args(std::env::args_os().collect()));
+    if let Command::Man(a) = &cli.command {
+        std::process::exit(irsync_man::run(a, irsync_man::Page::Fileset, "fileset"));
+    }
     let mut out = BufWriter::new(std::io::stdout().lock());
     let mut err = std::io::stderr();
     // A listing cut short by its reader (`fileset list ... | head`) is not a failure.
@@ -147,6 +150,7 @@ pub fn main() {
             };
             list(&opts, &mut out)
         }
+        Command::Man(_) => unreachable!("shown before stdout is locked"),
     };
     let flushed = match out.flush() {
         Err(e) if listing && e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),

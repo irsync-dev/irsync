@@ -49,7 +49,8 @@ command that a later irsync adds, which makes them the safer choice in
 scripts.
 
 `irsync --help` (or `-h`) lists irsync's flags, each with what it does;
-`irsync COMMAND --help` lists a subcommand's.
+`irsync COMMAND --help` lists a subcommand's. `irsync man` shows this
+page; see [irsync man](#irsync-man).
 
 ## Examples
 
@@ -367,6 +368,7 @@ the value can be changed back later the same way.
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
+| `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
 | `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). Each of the first six alone runs its `list`. They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. |
 
 ### irsync remote
@@ -496,6 +498,38 @@ irsync gc [-n] [-v] [-q] [--config PATH]
 | `-v`, `--verbose` | Nothing extra; `-vv` and up log more. |
 | `-q`, `--quiet` | Log errors only and print no summary. |
 | `--config PATH` | The config file, for `state_dir`. |
+
+### irsync man
+
+```text
+irsync man [--html] [irsync | irsync.toml | fileset]
+```
+
+Shows a page of the manual: irsync's own by default, `irsync.toml` for the
+config file, `fileset` for fileset's. `irsync --man`, `irsync help --man`
+and `irsync help --full` do the same.
+
+| Flag | Meaning |
+| --- | --- |
+| `--html` | Open the page as HTML in the default browser. |
+
+<div class="unix">
+
+On Linux, macOS and FreeBSD it runs `man`, which shows the page the
+installer put in place. `--html` opens the HTML copy instead, from
+`~/.local/share/doc/irsync` or `/usr/share/doc/irsync`.
+
+</div>
+
+<div class="windows">
+
+Windows has no `man`. There `irsync man` opens the HTML copy, which the
+installer puts in the `doc` folder beside `irsync.exe`, in the default
+browser. Over SSH, when the output is not a terminal, or when the HTML copy
+is missing, it prints the page as text instead, through `more` on a
+terminal. `irsync man > irsync.txt` saves it.
+
+</div>
 
 ## Environment
 

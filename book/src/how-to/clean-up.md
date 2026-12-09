@@ -76,6 +76,8 @@ It removes these files, and says so for each one it finds:
 - `~/.local/bin/irsync` and `~/.local/bin/fileset`
 - `~/.local/share/man/man1/irsync.1` and `~/.local/share/man/man1/fileset.1`
 - `~/.local/share/man/man5/irsync.toml.5`
+- `irsync.1.html`, `fileset.1.html` and `irsync.toml.5.html` in
+  `~/.local/share/doc/irsync`, and that directory once it is empty
 
 It leaves the directories, your config (`~/.config/irsync`) and your state
 (`~/.local/state/irsync` by default, or wherever `state_dir` points).

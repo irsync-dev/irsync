@@ -983,3 +983,59 @@ fn cli_list_stops_quietly_when_stdout_closes() {
     assert_eq!(out.status.code(), Some(0), "{e}");
     assert!(e.is_empty(), "{e}");
 }
+
+/// `man`, `--man`, `help --man` and `help --full` show the same page
+/// (#546); fileset's own by default.
+const MAN_SPELLINGS: [&[&str]; 4] = [
+    &["man"],
+    &["--man"],
+    &["help", "--man"],
+    &["help", "--full"],
+];
+
+#[cfg(windows)]
+#[test]
+fn man_prints_the_built_in_text_when_not_on_a_terminal() {
+    let outs: Vec<Vec<u8>> = MAN_SPELLINGS
+        .iter()
+        .map(|args| {
+            let o = bin().args(*args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {o:?}");
+            o.stdout
+        })
+        .collect();
+    assert!(outs.windows(2).all(|w| w[0] == w[1]));
+    let text = String::from_utf8(outs[0].clone()).unwrap();
+    assert!(text.starts_with("NAME\n\nfileset - "), "{text:.80}");
+}
+
+#[cfg(unix)]
+#[test]
+fn man_runs_man_for_fileset() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("man.log");
+    let man = dir.path().join("man");
+    std::fs::write(
+        &man,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    assert!(Command::new("chmod")
+        .arg("+x")
+        .arg(&man)
+        .status()
+        .unwrap()
+        .success());
+    for args in MAN_SPELLINGS {
+        let o = bin()
+            .args(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "1 fileset\n".repeat(4)
+    );
+}

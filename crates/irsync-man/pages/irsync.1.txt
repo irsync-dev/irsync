@@ -52,7 +52,8 @@ cannot be mistaken for a command that a later irsync adds, which makes them
 the safer choice in scripts.
 
 irsync --help (or -h) lists irsync's flags, each with what it does;
-irsync COMMAND --help lists a subcommand's.
+irsync COMMAND --help lists a subcommand's. irsync man shows this page; see
+irsync man.
 
 EXAMPLES
 
@@ -689,6 +690,11 @@ irsync gc
   Remove abandoned partial files, dormant sessions, stale index entries and
   the index files of older irsync builds. See Clean up state.
 
+irsync man
+
+  Show this page, or the page of the config file or of fileset. See
+  irsync man.
+
 irsync server, client, export, grant, id, config, show
 
   Manage servers, clients, exports, grants, identities and settings. See
@@ -864,6 +870,24 @@ irsync gc
 --config PATH
 
   The config file, for state_dir.
+
+irsync man
+
+    irsync man [--html] [irsync | irsync.toml | fileset]
+
+Shows a page of the manual: irsync's own by default, irsync.toml for the
+config file, fileset for fileset's. irsync --man, irsync help --man and
+irsync help --full do the same.
+
+--html
+
+  Open the page as HTML in the default browser.
+
+Windows has no man. There irsync man opens the HTML copy, which the installer
+puts in the doc folder beside irsync.exe, in the default browser. Over SSH,
+when the output is not a terminal, or when the HTML copy is missing, it prints
+the page as text instead, through more on a terminal. irsync man > irsync.txt
+saves it.
 
 MANAGEMENT COMMANDS
 
@@ -1799,11 +1823,12 @@ in both directions. What is different there:
 - Windows 10 version 1809 or later, or Windows Server 2019 or later, on x86_64
   or ARM64. irsync replaces and deletes files in ways that version brought in.
   It does not check the version when it starts.
-- No man pages. From v0.1.0-beta.8 on, each release has a zip for x64 and one
-  for ARM64, which winget and install.ps1 install. They hold irsync.exe and
-  fileset.exe but no man pages: the manual is this book. To build from source
-  instead, cargo on Windows needs the MSVC build tools (Visual Studio Build
-  Tools with the C++ tools and a Windows SDK). "Windows" in “Set up a
+- No man pages, but irsync man. From v0.1.0-beta.8 on, each release has a zip
+  for x64 and one for ARM64, which winget and install.ps1 install. Windows has
+  no man, so the zips hold the manual as HTML instead, and irsync man and
+  fileset man show it, or print it as text (see irsync man). To build from
+  source instead, cargo on Windows needs the MSVC build tools (Visual Studio
+  Build Tools with the C++ tools and a Windows SDK). "Windows" in “Set up a
   development checkout” in the book says how, and warns about paths over 260
   characters.
 - Local NTFS, ReFS, exFAT and FAT32 only. Each root, the source, the

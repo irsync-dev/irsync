@@ -10,7 +10,7 @@ Writes OUTDIR/man1/irsync.1, OUTDIR/man1/fileset.1 and
 OUTDIR/man5/irsync.toml.5, and fails on any pandoc warning. With
 --format html it writes the same pages as OUTDIR/irsync.1.html and so on,
 which every release ships; with --format text, as OUTDIR/irsync.1.txt and
-so on, which the Windows build of irsync shows (packaging/man/windows).
+so on, which the Windows build of irsync shows (crates/irsync-man/pages).
 --platform windows keeps what the chapters mark as Windows-only, and drops
 what they mark as Unix-only (see packaging/man/filter.lua). Each page is a
 header from packaging/man (NAME, SEE ALSO and what else the book does not

@@ -19,7 +19,7 @@ from test_build_man import DATE, ROOT, VERSION, copy_inputs, read  # noqa: E402
 STAND_IN = os.path.join("tools", "build-man.cmd" if os.name == "nt" else "build-man.sh")
 SCRIPT = os.path.join(ROOT, STAND_IN)
 PAGES = ["irsync.1", "fileset.1", "irsync.toml.5"]
-WINDOWS_TEXT = os.path.join(ROOT, "packaging", "man", "windows")
+WINDOWS_TEXT = os.path.join(ROOT, "crates", "irsync-man", "pages")
 # Another pandoc version wraps and indents plain text differently, so the
 # checked-in pages can only be compared with output of the version that made
 # them. CI's Linux check job installs it and sets MAN_TEXT_REQUIRED=1.
@@ -160,13 +160,13 @@ class PlatformTests(unittest.TestCase):
 
 class CheckedInTextTests(unittest.TestCase):
     """The Windows build of irsync shows the text pages in
-    packaging/man/windows; they must match the book."""
+    crates/irsync-man/pages; they must match the book."""
 
     def test_windows_text_pages_are_current(self):
         pin = read(PANDOC_PIN).strip()
         have = pandoc_version()
         if have != pin:
-            why = (f"packaging/man/windows was made with pandoc {pin}, "
+            why = (f"crates/irsync-man/pages was made with pandoc {pin}, "
                    f"and this is pandoc {have}")
             if os.environ.get("MAN_TEXT_REQUIRED") == "1":
                 self.fail(why)
@@ -189,7 +189,7 @@ class CheckedInTextTests(unittest.TestCase):
             if have != want:
                 stale.append(os.path.relpath(path, ROOT))
         self.assertEqual(stale, [], f"out of date with the book; rebuild them with pandoc {pin}: "
-                         "tools/build-man.sh --format text --platform windows packaging/man/windows")
+                         "tools/build-man.sh --format text --platform windows crates/irsync-man/pages")
 
 
 if __name__ == "__main__":
