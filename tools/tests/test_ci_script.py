@@ -61,6 +61,12 @@ if REAL_UV:
     for var, cmd in (("UV_CACHE_DIR", ["cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["python", "dir"])):
         UV_ENV[var] = os.environ.get(var) or subprocess.run(
             [REAL_UV, *cmd], capture_output=True, text=True, check=True).stdout.strip()
+    # The Python the programs pin, by its path, so uv never searches the
+    # tests' PATH of fakes for it. That matters where uv has no Python to
+    # download (FreeBSD: pkg's python315), and finds it on PATH otherwise.
+    _py = subprocess.run([REAL_UV, "python", "find", "==3.15.*"], capture_output=True, text=True)
+    if _py.returncode == 0 and not os.environ.get("UV_PYTHON"):
+        UV_ENV["UV_PYTHON"] = _py.stdout.strip()
 FAKE_UV = f"""case "$1" in
   --version) echo "uv 0.13.8" ;;
   *) exec "{REAL_UV}" "$@" ;;
