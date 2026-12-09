@@ -1,16 +1,15 @@
 //! Spawning child processes, surviving the Linux ETXTBSY fork race.
 
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::thread;
-use std::time::Duration;
 
 use crate::signals;
 
+#[cfg(unix)]
 const MAX_ATTEMPTS: u32 = 100;
-const RETRY_DELAY: Duration = Duration::from_millis(10);
+#[cfg(unix)]
+const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Spawns `cmd`, retrying when the kernel reports ETXTBSY (a script that
 /// another thread's fork still holds open for writing) for up to about
@@ -25,7 +24,9 @@ const RETRY_DELAY: Duration = Duration::from_millis(10);
 ///
 /// `spawn` alone leaves the signal handler's foreground child slot alone
 /// (the daemon has its own slot); `status` and `output` set it.
+#[cfg(unix)]
 pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
+    use std::os::unix::process::CommandExt;
     // SAFETY: the closure runs in the child between fork and exec, where
     // only async-signal-safe calls are allowed (another thread may have
     // held a lock at the fork). It only calls `signal`, `sigemptyset`,
@@ -57,11 +58,17 @@ pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
         match cmd.spawn() {
             Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && attempt < MAX_ATTEMPTS => {
                 attempt += 1;
-                thread::sleep(RETRY_DELAY);
+                std::thread::sleep(RETRY_DELAY);
             }
             other => return other,
         }
     }
+}
+
+/// Spawns `cmd`. Windows has no ETXTBSY race and no signal mask to reset.
+#[cfg(windows)]
+pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
+    cmd.spawn()
 }
 
 /// `spawn`, then `wait` on the child, with its pid in `slot` meanwhile.
@@ -102,8 +109,11 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::{thread, time::Duration};
 
     #[test]
+    #[cfg(unix)] // ETXTBSY is a Unix race
     fn retries_until_the_script_is_no_longer_busy() {
         // Keep a script open for writing in this thread, spawn it from another
         // thread (which fails with ETXTBSY until the handle is dropped), then
@@ -162,6 +172,7 @@ mod tests {
             assert_eq!(mask & (bit(libc::SIGINT) | bit(libc::SIGTERM)), 0, "{line}");
             return;
         }
+        use std::os::unix::process::CommandExt;
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args([
             "--exact",
@@ -185,6 +196,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // stops the child with SIGINT; Ctrl-Break on Windows is #551
     fn a_waited_for_child_is_in_the_slot_until_it_exits() {
         // A local slot: parallel tests share the global one. The shell
         // waits on a background sleep so a trapped SIGINT ends it at once,
@@ -234,7 +246,8 @@ mod tests {
     #[test]
     fn other_errors_are_not_retried() {
         let t = std::time::Instant::now();
-        assert!(spawn(&mut Command::new("/nonexistent/program")).is_err());
+        let missing = std::env::temp_dir().join("nonexistent").join("program");
+        assert!(spawn(&mut Command::new(missing)).is_err());
         assert!(t.elapsed() < std::time::Duration::from_millis(500));
     }
 }

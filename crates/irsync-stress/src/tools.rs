@@ -2,7 +2,6 @@
 //! their versions.
 
 use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -28,12 +27,14 @@ pub struct Tools {
 
 fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .map(|m| crate::sys::is_executable(&m))
         .unwrap_or(false)
 }
 
 /// The search without `--version`: an override wins, else the executable's
 /// own directory, else the first `PATH` directory holding an executable file.
+/// `name` is the tool's bare name; the search adds this system's suffix for
+/// programs (`.exe` on Windows).
 pub fn find(
     name: &str,
     override_: Option<&Path>,
@@ -43,12 +44,13 @@ pub fn find(
     if let Some(p) = override_ {
         return Some(p.to_path_buf());
     }
-    let beside = exe_dir.join(name);
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let beside = exe_dir.join(&file);
     if is_executable(&beside) {
         return Some(beside);
     }
     std::env::split_paths(path_env)
-        .map(|d| d.join(name))
+        .map(|d| d.join(&file))
         .find(|c| is_executable(c))
 }
 
@@ -96,7 +98,7 @@ fn locate_one(
 /// (or left as is if even that fails), so `run.toml` and children always
 /// see an absolute path.
 fn absolute(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| {
+    crate::sys::canonical(path).unwrap_or_else(|_| {
         std::env::current_dir()
             .map(|d| d.join(path))
             .unwrap_or_else(|_| path.to_path_buf())
@@ -137,10 +139,19 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{fake_tool, relative_to_cwd, tempdir_reachable_from_cwd, Line};
 
-    fn exec_script(path: &Path, body: &str) {
-        std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    /// An empty program file named `name` as `find` looks for it (with
+    /// `.exe` on Windows), executable on Unix.
+    fn program(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&p, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
     }
 
     #[test]
@@ -150,15 +161,15 @@ mod tests {
         for d in [&exe_dir, &path_dir] {
             std::fs::create_dir(d).unwrap();
         }
-        exec_script(&path_dir.join("filegen"), "");
+        let in_path = program(&path_dir, "filegen");
         assert_eq!(
             find("filegen", None, &exe_dir, path_dir.as_os_str()),
-            Some(path_dir.join("filegen"))
+            Some(in_path)
         );
-        exec_script(&exe_dir.join("filegen"), "");
+        let beside = program(&exe_dir, "filegen");
         assert_eq!(
             find("filegen", None, &exe_dir, path_dir.as_os_str()),
-            Some(exe_dir.join("filegen"))
+            Some(beside)
         );
         assert_eq!(
             find(
@@ -173,32 +184,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // Windows has no execute bit: a program is known by its name
     fn non_executable_files_are_skipped() {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("filegen"), b"").unwrap();
         assert_eq!(find("filegen", None, t.path(), t.path().as_os_str()), None);
     }
 
-    /// One `..` per component of `current_dir()`, then `abs` without its leading `/`.
-    fn relative_to_cwd(abs: &Path) -> PathBuf {
-        let depth = std::env::current_dir().unwrap().components().count() - 1;
-        let mut rel = PathBuf::new();
-        for _ in 0..depth {
-            rel.push("..");
-        }
-        rel.join(abs.strip_prefix("/").unwrap())
-    }
-
+    /// One `..` per directory of `current_dir()`, then `abs` below its
+    /// root. Both must be on the same drive on Windows.
     #[test]
     fn a_relative_override_becomes_absolute() {
-        let t = tempfile::tempdir().unwrap();
-        let tool = t.path().join("filegen");
-        exec_script(&tool, "#!/bin/sh\necho 'filegen 9'\n");
+        let t = tempdir_reachable_from_cwd();
+        let tool = fake_tool(t.path(), "filegen", &[Line::Out("filegen 9")], 0);
         let rel = relative_to_cwd(&tool);
         assert!(rel.is_relative());
         let found = locate_one("filegen", Some(&rel), t.path(), t.path().as_os_str()).unwrap();
         assert!(found.path.is_absolute(), "{}", found.path.display());
-        assert_eq!(found.path, tool.canonicalize().unwrap());
+        assert_eq!(found.path, absolute(&tool));
         assert_eq!(found.version, "filegen 9");
     }
 
@@ -213,17 +216,19 @@ mod tests {
     #[test]
     fn version_is_first_line_and_failures_name_the_tool() {
         let t = tempfile::tempdir().unwrap();
-        let ok = t.path().join("ok");
-        exec_script(&ok, "#!/bin/sh\necho 'tool 1.2.3'\necho second\n");
+        let ok = fake_tool(
+            t.path(),
+            "ok",
+            &[Line::Out("tool 1.2.3"), Line::Out("second")],
+            0,
+        );
         assert_eq!(version_of("ok", &ok).unwrap(), "tool 1.2.3");
-        let bad = t.path().join("bad");
-        exec_script(&bad, "#!/bin/sh\nexit 3\n");
+        let bad = fake_tool(t.path(), "bad", &[], 3);
         assert!(version_of("bad", &bad)
             .unwrap_err()
             .to_string()
             .contains("bad"));
-        let empty = t.path().join("empty");
-        exec_script(&empty, "#!/bin/sh\n");
+        let empty = fake_tool(t.path(), "empty", &[], 0);
         assert!(version_of("empty", &empty)
             .unwrap_err()
             .to_string()

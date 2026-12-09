@@ -81,12 +81,14 @@ checks other things; see [Windows](#windows).
 
 ## Windows
 
-The workspace builds and tests on Windows, on x86_64 and ARM64, without
-`stress` and `netstress`, the harnesses that need Unix. The Unix-only tests
-are behind `#[cfg(unix)]`. Leave the two harnesses out:
+The workspace builds and tests on Windows, on x86_64 and ARM64. The stress
+harnesses, `irsync-stress` and `irsync-netstress`, build and pass their
+unit tests there, but do not run yet: their end-to-end tests need Unix.
+The Unix-only tests are behind `#[cfg(unix)]`. The test run is the same
+as elsewhere:
 
 ```sh
-cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
+cargo test -q --workspace --all-features --no-fail-fast
 ```
 
 What you need:
@@ -356,8 +358,8 @@ links. It finds code that does not compile there, such as a mistake behind
 `#[cfg(windows)]`, in a few minutes instead of a CI round. It runs
 nothing, so CI still runs the tests. It checks every crate of the workspace, so a new crate is checked
 everywhere. The list of platforms, and the crates each one leaves out, is
-[`typecheck-targets`](../../../tools/typecheck-targets); on Windows it
-leaves out `irsync-stress` and `irsync-netstress`, which need Unix.
+[`typecheck-targets`](../../../tools/typecheck-targets); today none
+leaves any out.
 [`dev-setup.sh`](../../../tools/dev-setup.sh) installs the Rust targets. On Windows, run it in Git
 Bash, as `ci.sh`. A run of every job leaves
 `typecheck` out.

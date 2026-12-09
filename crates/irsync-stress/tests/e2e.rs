@@ -1,5 +1,7 @@
 //! End-to-end: the built harness against the real `irsync`, `filegen` and
-//! `fileset` binaries.
+//! `fileset` binaries. Unix only for now: they stop the harness with
+//! SIGINT and fake tools with shell scripts (Windows: #553).
+#![cfg(unix)]
 
 use std::ffi::OsStr;
 use std::io::Read;

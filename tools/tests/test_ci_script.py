@@ -222,12 +222,12 @@ class CiScriptTests(unittest.TestCase):
                 calls = f.read().splitlines()
         return r, calls
 
-    def test_windows_check_runs_the_workspace_without_the_harnesses(self):
+    def test_windows_check_runs_the_whole_workspace(self):
         # No python3, pandoc, mandoc or rsync on the path: check needs none.
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
-        scope = "--workspace --exclude irsync-stress --exclude irsync-netstress"
+        scope = "--workspace"
         self.assertEqual(calls[1:7], [
             # irsync's build script bakes in the commit, as elsewhere.
             "touch crates/irsync-engine/build.rs",
@@ -441,15 +441,12 @@ esac"""
                 f"--all-targets --all-features --target {t} -- -D warnings" for t, out in self.typecheck_lines()]
         self.assertEqual(calls, want)
 
-    def test_typecheck_leaves_out_only_the_unix_harnesses_on_windows(self):
+    def test_typecheck_leaves_out_nothing(self):
         # A new crate is checked everywhere unless a line leaves it out, and
-        # only Windows has crates it cannot check: the harnesses that need
-        # Unix. arm64 Windows checks the crates that build ring too.
+        # no platform has a crate it cannot check today. arm64 Windows checks
+        # the crates that build ring too.
         for t, out in self.typecheck_lines():
-            if "windows" in t:
-                self.assertEqual(sorted(out), ["irsync-netstress", "irsync-stress"], t)
-            else:
-                self.assertEqual(out, [], t)
+            self.assertEqual(out, [], t)
 
     def test_typecheck_runs_on_windows_when_named(self):
         # A bare ci.sh runs only check there; typecheck has to be named.

@@ -4,13 +4,11 @@
 # so a new crate is checked everywhere. Each is checked with
 # tools/typecheck-target.sh: clippy with warnings as errors, all targets,
 # all features.
-#
-# Windows: irsync-stress and irsync-netstress need Unix.
 x86_64-unknown-linux-musl
 aarch64-unknown-linux-musl
 x86_64-apple-darwin
 aarch64-apple-darwin
 x86_64-unknown-freebsd
 aarch64-unknown-freebsd
-x86_64-pc-windows-msvc      irsync-stress irsync-netstress
-aarch64-pc-windows-msvc     irsync-stress irsync-netstress
+x86_64-pc-windows-msvc
+aarch64-pc-windows-msvc

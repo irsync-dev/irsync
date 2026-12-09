@@ -74,11 +74,12 @@ runner; Linux checks it there.
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.
 
-On Windows, CI builds and tests the workspace without `stress` and
-`netstress`, the harnesses that need Unix, so leave them out:
+On Windows, CI builds and tests the whole workspace, with the same
+command. The stress harnesses pass their unit tests there; their
+end-to-end tests need Unix still:
 
 ```sh
-cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
+cargo test -q --workspace --all-features --no-fail-fast
 ```
 
 There, `tools/ci.sh check` in Git Bash is the full regression

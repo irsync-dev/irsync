@@ -6,15 +6,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{symlink, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
-use nix::fcntl::AT_FDCWD;
-use nix::sys::stat::{mknod, utimensat, Mode, SFlag, UtimensatFlags};
-use nix::sys::time::TimeSpec;
-use nix::unistd::mkfifo;
+use ::filegen::platform::{self as fgp, FileKind};
+use anyhow::{Context, Result};
+
+use crate::sys;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -44,44 +41,42 @@ pub enum CopyMode {
     Plain,
 }
 
-fn kind_of(ft: fs::FileType) -> EntryKind {
-    if ft.is_file() {
-        EntryKind::File
-    } else if ft.is_dir() {
-        EntryKind::Dir
-    } else if ft.is_symlink() {
-        EntryKind::Symlink
-    } else if ft.is_fifo() {
-        EntryKind::Fifo
-    } else {
-        EntryKind::Other
+/// The kind of an entry as filegen's `lstat` reads it. A device node, a
+/// socket, and on Windows a reparse point that is not a symlink (a
+/// junction) are `Other`.
+pub fn kind_of(k: FileKind) -> EntryKind {
+    match k {
+        FileKind::File => EntryKind::File,
+        FileKind::Dir => EntryKind::Dir,
+        FileKind::Symlink => EntryKind::Symlink,
+        FileKind::Fifo => EntryKind::Fifo,
+        _ => EntryKind::Other,
     }
 }
 
-fn mtime_ns(m: &fs::Metadata) -> i128 {
-    i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec())
-}
-
+/// The metadata of `path` as filegen reads it, so the harness and filegen
+/// agree on every field. A symlink's size is the system's (see
+/// [`sys::symlink_size`]), and a directory's is 0.
 fn meta_of(path: &Path) -> Result<Meta> {
-    let m = fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
-    let kind = kind_of(m.file_type());
+    let st = fgp::lstat(path).with_context(|| format!("stat {}", path.display()))?;
+    let kind = kind_of(st.kind);
     let target = if kind == EntryKind::Symlink {
-        Some(
-            fs::read_link(path)
-                .with_context(|| format!("readlink {}", path.display()))?
-                .into_os_string()
-                .into_vec(),
-        )
+        Some(fgp::read_link(path).with_context(|| format!("readlink {}", path.display()))?)
     } else {
         None
     };
+    let size = match (&target, kind) {
+        (Some(t), _) => sys::symlink_size(t),
+        (None, EntryKind::Dir) => 0,
+        (None, _) => st.size,
+    };
     Ok(Meta {
         kind,
-        size: if kind == EntryKind::Dir { 0 } else { m.len() },
-        mode: m.mode() & 0o7777,
-        mtime_ns: mtime_ns(&m),
+        size,
+        mode: st.mode & 0o7777,
+        mtime_ns: st.mtime_ns,
         target,
-        ino: m.ino(),
+        ino: st.ino,
     })
 }
 
@@ -95,7 +90,7 @@ pub fn walk_meta(root: &Path) -> Result<BTreeMap<Vec<u8>, Meta>> {
             if !key.is_empty() {
                 key.push(b'/');
             }
-            key.extend_from_slice(e.file_name().as_bytes());
+            key.extend_from_slice(&sys::os_bytes(&e.file_name()));
             let meta = meta_of(&e.path())?;
             let is_dir = meta.kind == EntryKind::Dir;
             out.insert(key.clone(), meta);
@@ -106,7 +101,7 @@ pub fn walk_meta(root: &Path) -> Result<BTreeMap<Vec<u8>, Meta>> {
         Ok(())
     }
     let mut out = BTreeMap::new();
-    rec(root, b"", &mut out)?;
+    rec(&sys::exact(root), b"", &mut out)?;
     Ok(out)
 }
 
@@ -130,6 +125,7 @@ fn reflink(src: &File, dst: &File) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 fn clonefile(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
     let f = CString::new(from.as_os_str().as_bytes())?;
     let t = CString::new(to.as_os_str().as_bytes())?;
     // SAFETY: `f` and `t` are CStrings, so NUL-terminated (CString::new
@@ -169,11 +165,7 @@ pub fn clone_or_copy_file(from: &Path, to: &Path) -> Result<bool> {
         }
         _ => {}
     }
-    let mut dst = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut dst = sys::owner_only(OpenOptions::new().write(true).create(true).truncate(true))
         .open(to)
         .with_context(|| format!("creating {}", to.display()))?;
     #[cfg(target_os = "linux")]
@@ -183,48 +175,6 @@ pub fn clone_or_copy_file(from: &Path, to: &Path) -> Result<bool> {
     io::copy(&mut src, &mut dst)
         .with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
     Ok(false)
-}
-
-fn set_times(path: &Path, m: &fs::Metadata) -> Result<()> {
-    utimensat(
-        AT_FDCWD,
-        path,
-        &TimeSpec::new(m.atime(), m.atime_nsec()),
-        &TimeSpec::new(m.mtime(), m.mtime_nsec()),
-        UtimensatFlags::NoFollowSymlink,
-    )
-    .with_context(|| format!("setting times of {}", path.display()))
-}
-
-/// As root, gives `to` `m`'s owner; before any chmod, since a chown
-/// clears set-id bits. Others cannot, and keep their own.
-fn copy_owner(to: &Path, m: &fs::Metadata) -> Result<()> {
-    if !nix::unistd::geteuid().is_root() {
-        return Ok(());
-    }
-    std::os::unix::fs::lchown(to, Some(m.uid()), Some(m.gid()))
-        .with_context(|| format!("chown {}", to.display()))
-}
-
-fn copy_xattrs(from: &Path, to: &Path) -> Result<()> {
-    let names = match xattr::list(from) {
-        Ok(n) => n,
-        // The filesystem has no xattrs, so there is nothing to carry.
-        Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("listing xattrs of {}", from.display())),
-    };
-    for name in names {
-        if !name.as_bytes().starts_with(b"user.") {
-            continue;
-        }
-        if let Some(v) = xattr::get(from, &name)
-            .with_context(|| format!("reading xattr of {}", from.display()))?
-        {
-            xattr::set(to, &name, &v)
-                .with_context(|| format!("setting xattr on {}", to.display()))?;
-        }
-    }
-    Ok(())
 }
 
 struct CopyState {
@@ -244,10 +194,10 @@ fn copy_entry(from: &Path, to: &Path, st: &mut CopyState) -> Result<()> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && to.is_dir() => {}
             Err(e) => return Err(e).with_context(|| format!("creating {}", to.display())),
         }
-        copy_owner(to, &m)?;
+        sys::copy_owner(to, &m)?;
         // Writable for now, whatever the source's mode.
-        fs::set_permissions(to, fs::Permissions::from_mode(0o700))?;
-        copy_xattrs(from, to)?;
+        sys::make_dir_writable(to)?;
+        sys::copy_xattrs(from, to)?;
         let mut names: Vec<_> = fs::read_dir(from)
             .with_context(|| format!("reading {}", from.display()))?
             .map(|e| e.map(|e| e.file_name()))
@@ -259,51 +209,30 @@ fn copy_entry(from: &Path, to: &Path, st: &mut CopyState) -> Result<()> {
         st.dirs.push((to.to_path_buf(), m));
         return Ok(());
     }
-    if m.nlink() > 1 {
-        if let Some(first) = st.links.get(&(m.dev(), m.ino())) {
+    // Hard links by filegen's file identity: (dev, ino) on Unix, (volume,
+    // file index) on Windows.
+    let id = fgp::lstat(from).with_context(|| format!("stat {}", from.display()))?;
+    if id.nlink > 1 {
+        if let Some(first) = st.links.get(&(id.dev, id.ino)) {
             fs::hard_link(first, to)
                 .with_context(|| format!("linking {} to {}", to.display(), first.display()))?;
             return Ok(());
         }
-        st.links.insert((m.dev(), m.ino()), to.to_path_buf());
+        st.links.insert((id.dev, id.ino), to.to_path_buf());
     }
     if ft.is_file() {
         if !clone_or_copy_file(from, to)? {
             st.all_cloned = false;
         }
-        copy_xattrs(from, to)?;
-        copy_owner(to, &m)?;
-        fs::set_permissions(to, fs::Permissions::from_mode(m.mode() & 0o7777))?;
+        sys::copy_xattrs(from, to)?;
+        sys::copy_owner(to, &m)?;
+        sys::set_mode(to, sys::mode(&m))?;
     } else if ft.is_symlink() {
-        let target = fs::read_link(from)?;
-        symlink(&target, to).with_context(|| format!("symlink {}", to.display()))?;
-        copy_owner(to, &m)?;
-    } else if ft.is_fifo() {
-        mkfifo(to, Mode::from_bits_truncate(0o600))
-            .with_context(|| format!("mkfifo {}", to.display()))?;
-        copy_owner(to, &m)?;
-        fs::set_permissions(to, fs::Permissions::from_mode(m.mode() & 0o7777))?;
-    } else if (ft.is_block_device() || ft.is_char_device()) && nix::unistd::geteuid().is_root() {
-        let sflag = if ft.is_block_device() {
-            SFlag::S_IFBLK
-        } else {
-            SFlag::S_IFCHR
-        };
-        mknod(
-            to,
-            sflag,
-            Mode::from_bits_truncate((m.mode() & 0o7777) as _),
-            m.rdev() as _,
-        )
-        .with_context(|| format!("mknod {}", to.display()))?;
-        copy_owner(to, &m)?;
+        sys::copy_symlink(from, to, &m)?;
     } else {
-        bail!(
-            "cannot copy {}: a device node or socket (device nodes need root)",
-            from.display()
-        );
+        sys::copy_special(from, to, &m)?;
     }
-    set_times(to, &m)
+    sys::copy_times(to, &m)
 }
 
 /// Copies the tree at `from` to `to` (created if missing), keeping types,
@@ -317,12 +246,12 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<CopyMode> {
         links: HashMap::new(),
         dirs: Vec::new(),
     };
-    copy_entry(from, to, &mut st)?;
+    copy_entry(&sys::exact(from), &sys::exact(to), &mut st)?;
     // Deepest last-pushed is the root; setting in push order puts children
     // first, so a child's change never moves a parent's mtime afterwards.
     for (p, m) in st.dirs {
-        fs::set_permissions(&p, fs::Permissions::from_mode(m.mode() & 0o7777))?;
-        set_times(&p, &m)?;
+        sys::set_mode(&p, sys::mode(&m))?;
+        sys::copy_times(&p, &m)?;
     }
     Ok(if st.all_cloned {
         CopyMode::Reflink
@@ -334,7 +263,6 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<CopyMode> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::os::unix::ffi::OsStrExt;
 
     use super::*;
     use crate::filegen::{self as fg, FilegenOpts};
@@ -347,7 +275,7 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         exe.ancestors()
             .skip(1)
-            .map(|d| d.join("filegen"))
+            .map(|d| d.join(format!("filegen{}", std::env::consts::EXE_SUFFIX)))
             .find(|p| p.is_file())
             .unwrap_or_else(|| {
                 panic!(
@@ -415,12 +343,12 @@ mod tests {
         // Content too.
         for (k, v) in &a {
             if v.kind == EntryKind::File {
-                let p = PathBuf::from(std::ffi::OsStr::from_bytes(k));
+                let (a, b) = (sys::rel_path(&tree, k), sys::rel_path(&copy, k));
                 assert_eq!(
-                    blake3::hash(&fs::read(tree.join(&p)).unwrap()),
-                    blake3::hash(&fs::read(copy.join(&p)).unwrap()),
+                    blake3::hash(&fs::read(&a).unwrap()),
+                    blake3::hash(&fs::read(&b).unwrap()),
                     "{}",
-                    p.display()
+                    a.display()
                 );
             }
         }
@@ -434,7 +362,7 @@ mod tests {
             .into_iter()
             .map(|(k, m)| {
                 let hash = (m.kind == EntryKind::File).then(|| {
-                    let p = root.join(std::ffi::OsStr::from_bytes(&k));
+                    let p = sys::rel_path(root, &k);
                     *blake3::hash(&fs::read(p).unwrap()).as_bytes()
                 });
                 (k, (m.kind, m.size, m.mode, m.target, hash))
@@ -476,7 +404,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn walk_meta_sees_awkward_names() {
+        use std::os::unix::ffi::OsStrExt;
         let t = tempfile::tempdir().unwrap();
         let name = std::ffi::OsStr::from_bytes(b"x\xff");
         if let Err(e) = fs::write(t.path().join(name), b"hi") {
@@ -493,8 +423,79 @@ mod tests {
         assert_eq!(m[&b"x\xff".to_vec()].size, 2);
     }
 
+    /// A name NTFS holds but that is not valid UTF-16: an unpaired
+    /// surrogate, stored as its three WTF-8 bytes.
     #[test]
+    #[cfg(windows)]
+    fn walk_meta_sees_awkward_names() {
+        use std::os::windows::ffi::OsStringExt;
+        let t = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsString::from_wide(&[u16::from(b'x'), 0xD800]);
+        fs::write(t.path().join(&name), b"hi").unwrap();
+        fs::create_dir(t.path().join("d")).unwrap();
+        fs::write(t.path().join("d").join("y"), b"").unwrap();
+        let m = walk_meta(t.path()).unwrap();
+        let keys: Vec<&[u8]> = m.keys().map(|k| k.as_slice()).collect();
+        assert_eq!(keys, vec![&b"d"[..], b"d/y", b"x\xed\xa0\x80"]);
+        assert_eq!(m[&b"x\xed\xa0\x80".to_vec()].size, 2);
+        // And the stored name leads back to the file.
+        assert_eq!(
+            fs::read(sys::rel_path(t.path(), b"x\xed\xa0\x80")).unwrap(),
+            b"hi"
+        );
+    }
+
+    /// Hard links, times and symlinks (file and directory links) survive
+    /// the copy. The symlinks need the right to make them: without it the
+    /// test says so and skips them, unless `CI` is set.
+    #[test]
+    #[cfg(windows)]
+    fn copy_keeps_links_and_times() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(src.join("d/sub")).unwrap();
+        fs::write(src.join("d/sub/f"), b"data").unwrap();
+        fs::hard_link(src.join("d/sub/f"), src.join("h")).unwrap();
+        let links = std::os::windows::fs::symlink_file("d\\sub\\f", src.join("lf"))
+            .and_then(|()| std::os::windows::fs::symlink_dir("d", src.join("ld")));
+        match &links {
+            Ok(()) => {}
+            Err(e) if std::env::var_os("CI").is_none() => {
+                eprintln!("skipping: the symlinks of copy_keeps_links_and_times: {e}");
+            }
+            Err(e) => panic!("cannot make a symlink in CI: {e}"),
+        }
+        let dst = t.path().join("dst");
+        copy_tree(&src, &dst).unwrap();
+        let a = walk_meta(&src).unwrap();
+        let b = walk_meta(&dst).unwrap();
+        assert_eq!(without_ino(&a), without_ino(&b));
+        assert_eq!(b[&b"h".to_vec()].ino, b[&b"d/sub/f".to_vec()].ino);
+        assert_ne!(b[&b"h".to_vec()].ino, a[&b"h".to_vec()].ino);
+        assert_eq!(b[&b"d".to_vec()].mtime_ns, a[&b"d".to_vec()].mtime_ns);
+        if links.is_ok() {
+            use std::os::windows::fs::FileTypeExt;
+            assert_eq!(
+                b[&b"lf".to_vec()].target.as_deref(),
+                Some(&b"d\\sub\\f"[..])
+            );
+            let kind = |p: &Path| {
+                fs::symlink_metadata(p)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink_dir()
+            };
+            assert!(!kind(&dst.join("lf")));
+            assert!(kind(&dst.join("ld")));
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn copy_keeps_links_fifos_xattrs_and_restrictive_dirs() {
+        use nix::sys::stat::Mode;
+        use nix::unistd::mkfifo;
+        use std::os::unix::fs::{symlink, PermissionsExt};
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("src");
         fs::create_dir_all(src.join("ro/sub")).unwrap();

@@ -192,12 +192,13 @@ the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
 `release-build` (after a change to the release build or packaging; Linux,
 or on Windows by name: `tools/ci.sh release-build`).
 
-On Windows, CI builds and tests the workspace without `stress` and
-`netstress`, the harnesses that need Unix. The Unix-only tests are behind
-`#[cfg(unix)]`. The everyday run is:
+On Windows, CI builds and tests the whole workspace. The stress
+harnesses build and pass their unit tests there, but do not run yet: their
+end-to-end tests are Unix-only (#549 tracks the port). The Unix-only tests
+are behind `#[cfg(unix)]`. The everyday run is the same as elsewhere:
 
 ```sh
-cargo test -q --workspace --exclude irsync-stress --exclude irsync-netstress --all-features --no-fail-fast
+cargo test -q --workspace --all-features --no-fail-fast
 ```
 
 and the full run is `tools/ci.sh check` in Git Bash, which covers the same

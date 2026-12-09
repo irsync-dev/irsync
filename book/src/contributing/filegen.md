@@ -312,8 +312,9 @@ link.
 ### On Windows
 
 `filegen` builds and runs on Windows, on x86_64 and ARM64, with the tree on
-a local NTFS, ReFS, FAT32 or exFAT volume. `cargo build -p filegen` makes `target\debug\filegen.exe`. `irsync` does
-not run on Windows yet, so neither `irsync-stress` nor `irsync-netstress` does.
+a local NTFS, ReFS, FAT32 or exFAT volume. `cargo build -p filegen` makes `target\debug\filegen.exe`. `irsync-stress`
+and `irsync-netstress` build there and pass their unit tests, but do not
+run on Windows yet.
 
 The default output directory is `/tmp` on every system, which on Windows is
 `\tmp` on the current drive. Give `--out-dir`, or set `FILEGENTMP`.

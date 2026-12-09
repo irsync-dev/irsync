@@ -9,11 +9,9 @@
 //! comes from `start_meta`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use ::filegen::cli::{Cli, Command};
@@ -29,7 +27,8 @@ use clap::Parser;
 use crate::judge::{
     in_flight_content_ok, judge, write_of, InFlight, State, StateEntry, Verdict, Write,
 };
-use crate::snapshot::{clone_or_copy_file, copy_tree, walk_meta, EntryKind, Meta};
+use crate::snapshot::{clone_or_copy_file, copy_tree, kind_of, walk_meta, EntryKind, Meta};
+use crate::sys;
 
 /// One round, as the harness kept it.
 pub struct RoundInput<'a> {
@@ -101,15 +100,23 @@ pub fn replay_and_judge(input: &RoundInput) -> Result<RoundJudgement> {
     fs::create_dir_all(replay_dir).with_context(|| format!("creating {}", replay_dir.display()))?;
     let mut runner = runner_for(input, replay_dir)?;
 
+    // Each root as filegen's absolute targets start with it: the exact
+    // path, and the form `target_bytes` writes, which on Windows drops the
+    // extended prefix (`\\?\`) where the path means the same without it.
+    // On Unix the two are one.
     let canon = |p: &Path| {
         fs::canonicalize(p)
-            .map(|c| c.into_os_string().into_encoded_bytes())
+            .map(|c| {
+                (
+                    sys::os_bytes(c.as_os_str()),
+                    ::filegen::platform::target_bytes(&c),
+                )
+            })
             .with_context(|| format!("resolving {}", p.display()))
     };
     let (work_root, live_root) = (canon(input.work)?, canon(input.live_src)?);
     let reroot = Reroot {
-        from: &work_root,
-        to: &live_root,
+        pairs: [(&work_root.0, &live_root.0), (&work_root.1, &live_root.1)],
     };
     let dest = read_tree(input.dest, input.is_root, None)?;
     let start = start_entries(input)?;
@@ -171,7 +178,7 @@ fn runner_for(input: &RoundInput, replay_dir: &Path) -> Result<Runner> {
 }
 
 fn rel_path(root: &Path, rel: &[u8]) -> PathBuf {
-    root.join(OsStr::from_bytes(rel))
+    sys::rel_path(root, rel)
 }
 
 fn hash_file(p: &Path) -> Result<blake3::Hash> {
@@ -181,35 +188,26 @@ fn hash_file(p: &Path) -> Result<blake3::Hash> {
     Ok(h.finalize())
 }
 
-fn kind_of(ft: fs::FileType) -> EntryKind {
-    use std::os::unix::fs::FileTypeExt;
-    if ft.is_file() {
-        EntryKind::File
-    } else if ft.is_dir() {
-        EntryKind::Dir
-    } else if ft.is_symlink() {
-        EntryKind::Symlink
-    } else if ft.is_fifo() {
-        EntryKind::Fifo
-    } else {
-        EntryKind::Other
-    }
-}
-
 /// Absolute symlink targets under `from` name `to` instead: filegen
 /// writes them as its root joined with a path.
 #[derive(Clone, Copy)]
 struct Reroot<'a> {
-    from: &'a [u8],
-    to: &'a [u8],
+    /// (from, to) in each form a root takes in a target, the exact form
+    /// first; on Unix both are the same.
+    pairs: [(&'a [u8], &'a [u8]); 2],
 }
 
 impl Reroot<'_> {
     fn apply(&self, target: Vec<u8>) -> Vec<u8> {
-        match target.strip_prefix(self.from) {
-            Some(rest) if rest.is_empty() || rest[0] == b'/' => [self.to, rest].concat(),
-            _ => target,
+        for (from, to) in self.pairs {
+            match target.strip_prefix(from) {
+                Some(rest) if rest.is_empty() || rest[0] == ::filegen::platform::TARGET_SEP => {
+                    return [to, rest].concat();
+                }
+                _ => {}
+            }
         }
+        target
     }
 }
 
@@ -222,18 +220,16 @@ fn entry_on_disk(
     reroot: Option<Reroot>,
 ) -> Result<Option<StateEntry>> {
     let p = rel_path(root, rel);
-    let m = match fs::symlink_metadata(&p) {
+    let m = match ::filegen::platform::lstat(&p) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("stat {}", p.display())),
     };
-    let kind = kind_of(m.file_type());
+    let kind = kind_of(m.kind);
     let target = match kind {
         EntryKind::Symlink => {
-            let t = fs::read_link(&p)
-                .with_context(|| format!("readlink {}", p.display()))?
-                .into_os_string()
-                .into_encoded_bytes();
+            let t = ::filegen::platform::read_link(&p)
+                .with_context(|| format!("readlink {}", p.display()))?;
             Some(match reroot {
                 Some(r) => r.apply(t),
                 None => t,
@@ -242,21 +238,26 @@ fn entry_on_disk(
         _ => None,
     };
     let size = match (&target, kind) {
-        (Some(t), _) => t.len() as u64,
+        (Some(t), _) => sys::symlink_size(t),
         (None, EntryKind::Dir) => 0,
-        (None, _) => m.size(),
+        (None, _) => m.size,
+    };
+    let owner = if is_root {
+        Some(sys::owner(&p).with_context(|| format!("stat {}", p.display()))?)
+    } else {
+        None
     };
     Ok(Some(StateEntry {
         kind,
         size,
-        mode: m.mode() & 0o7777,
-        mtime_ns: i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec()),
+        mode: m.mode & 0o7777,
+        mtime_ns: m.mtime_ns,
         hash: match kind {
             EntryKind::File => Some(hash_file(&p)?),
             _ => None,
         },
         target,
-        owner: is_root.then(|| (m.uid(), m.gid())),
+        owner,
     }))
 }
 
@@ -289,8 +290,7 @@ fn start_entries(input: &RoundInput) -> Result<BTreeMap<Vec<u8>, StateEntry>> {
             _ => None,
         };
         let owner = if input.is_root {
-            let sm = fs::symlink_metadata(&p).with_context(|| format!("stat {}", p.display()))?;
-            Some((sm.uid(), sm.gid()))
+            Some(sys::owner(&p).with_context(|| format!("stat {}", p.display()))?)
         } else {
             None
         };
@@ -707,7 +707,12 @@ fn same_trees(work: &Path, live: &Path, reroot: Reroot) -> Result<()> {
         .filter(|k| a.get(*k) != b.get(*k))
         .min();
     if let Some(k) = first {
-        bail!("replay diverged from the live source: {:?}", show(k));
+        bail!(
+            "replay diverged from the live source: {:?} is {:?} in the replay but {:?} live",
+            show(k),
+            a.get(k),
+            b.get(k)
+        );
     }
     Ok(())
 }
@@ -715,10 +720,7 @@ fn same_trees(work: &Path, live: &Path, reroot: Reroot) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::ffi::OsStr;
     use std::fs;
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -727,9 +729,6 @@ mod tests {
     use ::filegen::log::parse_step_line;
     use ::filegen::run::{opts_from_args, Outcome, Runner, StepResult};
     use clap::Parser;
-    use nix::fcntl::AT_FDCWD;
-    use nix::sys::stat::{utimensat, UtimensatFlags};
-    use nix::sys::time::TimeSpec;
     use tempfile::TempDir;
 
     use super::*;
@@ -763,7 +762,7 @@ mod tests {
             let pre_files: BTreeMap<Vec<u8>, Vec<u8>> = if keep_pre {
                 pre.iter()
                     .filter(|(_, m)| m.kind == EntryKind::File)
-                    .map(|(rel, _)| (rel.clone(), fs::read(root.join(p(rel))).unwrap()))
+                    .map(|(rel, _)| (rel.clone(), fs::read(sys::rel_path(root, rel)).unwrap()))
                     .collect()
             } else {
                 BTreeMap::new()
@@ -771,7 +770,7 @@ mod tests {
             if let StepResult::Done { .. } = r.step().unwrap() {
                 let l = r.last_step().unwrap();
                 let pre_content = pre_files.get(&l.path).cloned();
-                let p = root.join(OsStr::from_bytes(&l.path));
+                let p = sys::rel_path(root, &l.path);
                 let content = fs::symlink_metadata(&p)
                     .ok()
                     .filter(|m| m.is_file())
@@ -940,22 +939,16 @@ mod tests {
         }
     }
 
-    fn p(rel: &[u8]) -> &Path {
-        Path::new(OsStr::from_bytes(rel))
-    }
-
     /// Replaces `rel` in `dest` (breaking any hard link) with `bytes`,
     /// `mode` and `mtime_ns`.
     fn plant(dest: &Path, rel: &[u8], bytes: &[u8], mode: u32, mtime_ns: i128) {
-        let f = dest.join(p(rel));
+        let f = sys::rel_path(dest, rel);
         let _ = fs::remove_file(&f);
         fs::write(&f, bytes).unwrap();
-        fs::set_permissions(&f, fs::Permissions::from_mode(mode)).unwrap();
-        let ts = TimeSpec::new(
-            (mtime_ns / 1_000_000_000) as i64,
-            (mtime_ns % 1_000_000_000) as i64,
-        );
-        utimensat(AT_FDCWD, &f, &ts, &ts, UtimensatFlags::NoFollowSymlink).unwrap();
+        sys::set_mode(&f, mode).unwrap();
+        let sec = mtime_ns.div_euclid(1_000_000_000) as i64;
+        let nsec = mtime_ns.rem_euclid(1_000_000_000) as u32;
+        ::filegen::platform::set_mtime(&f, sec, nsec).unwrap();
     }
 
     fn assert_clean(j: &RoundJudgement) {
@@ -994,12 +987,11 @@ mod tests {
         assert_eq!(j.changed_and_held, 0);
     }
 
-    #[test]
-    fn replay_rejects_a_torn_file() {
-        let f = fixture(60, 60, &every_row("rewrite", 30));
+    /// Two rewrites of one path in `f`, the later one's state still a file
+    /// in the end tree: that later step, and the file torn between the two
+    /// (the first one's first half, the second one's rest).
+    fn rewritten_twice(f: &Fixture) -> Option<(StepLine, Vec<u8>)> {
         let end = walk_meta(&f.src).unwrap();
-        // Two rewrites of one path, the later one's state still a file in
-        // the end tree.
         let mut found = None;
         'outer: for (b, lb) in f.live.iter().enumerate() {
             if lb.op != OpKind::Rewrite || lb.bytes < 64 {
@@ -1024,7 +1016,20 @@ mod tests {
                 }
             }
         }
-        let (lb, torn) = found.expect("no path rewritten twice");
+        found
+    }
+
+    #[test]
+    fn replay_rejects_a_torn_file() {
+        // Which seed rewrites a path twice depends on the names and
+        // operations filegen draws, which differ between systems: the
+        // first seed that does.
+        let (f, (lb, torn)) = (7..17)
+            .find_map(|seed| {
+                let f = fixture_seeded(seed, 60, 60, &every_row("rewrite", 30), false);
+                rewritten_twice(&f).map(|found| (f, found))
+            })
+            .expect("no path rewritten twice under ten seeds");
         let post = lb.post.unwrap().unwrap();
         let dest = f.dest("dest", &f.src);
         plant(&dest, &lb.path, &torn, post.mode, post.mtime_ns);
@@ -1325,7 +1330,7 @@ mod tests {
         }
         let (f, at_end, old_mtime, mode) = found.expect("no file written, then moved");
         let dest = f.dest("dest", &f.src);
-        let bytes = fs::read(f.src.join(p(&at_end))).unwrap();
+        let bytes = fs::read(sys::rel_path(&f.src, &at_end)).unwrap();
         plant(&dest, &at_end, &bytes, mode, old_mtime);
         let j = f.judge(&dest);
         assert_eq!(j.failures.len(), 1, "{:?}", j.failures);

@@ -109,16 +109,8 @@ pub fn check(fileset: &Path, tree: &Path, report: &Path) -> Result<CheckOutcome>
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
-
-    fn fake(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
-    }
+    use crate::testutil::{fake_tool as fake, Line};
 
     #[test]
     fn summary_line_parses() {
@@ -140,8 +132,11 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let clean = fake(
             t.path(),
-            "clean.sh",
-            "echo 'added=0 deleted=0 changed=0 unchanged=7 warnings=0' >&2\nexit 0",
+            "clean",
+            &[Line::Err(
+                "added=0 deleted=0 changed=0 unchanged=7 warnings=0",
+            )],
+            0,
         );
         assert_eq!(
             check(&clean, t.path(), &t.path().join("clean.txt")).unwrap(),
@@ -153,8 +148,12 @@ mod tests {
 
         let diff = fake(
             t.path(),
-            "diff.sh",
-            "echo 'ADD x kind=file'\necho 'added=1 deleted=0 changed=0 unchanged=2 warnings=0' >&2\nexit 1",
+            "diff",
+            &[
+                Line::Out("ADD x kind=file"),
+                Line::Err("added=1 deleted=0 changed=0 unchanged=2 warnings=0"),
+            ],
+            1,
         );
         let report = t.path().join("diff.txt");
         assert_eq!(
@@ -165,12 +164,15 @@ mod tests {
                 ..Default::default()
             })
         );
+        // A batch file's echo ends its lines with CRLF; fileset's with LF.
         assert_eq!(
-            std::fs::read_to_string(&report).unwrap(),
+            std::fs::read_to_string(&report)
+                .unwrap()
+                .replace("\r\n", "\n"),
             "ADD x kind=file\nadded=1 deleted=0 changed=0 unchanged=2 warnings=0\n"
         );
 
-        let nosum = fake(t.path(), "nosum.sh", "exit 1");
+        let nosum = fake(t.path(), "nosum", &[], 1);
         assert_eq!(
             check(&nosum, t.path(), &t.path().join("n.txt")).unwrap(),
             CheckOutcome::Differences(CheckCounts::default())
@@ -180,7 +182,7 @@ mod tests {
     #[test]
     fn check_exit_2_is_a_harness_error() {
         let t = tempfile::tempdir().unwrap();
-        let bad = fake(t.path(), "bad.sh", "echo boom >&2\nexit 2");
+        let bad = fake(t.path(), "bad", &[Line::Err("boom")], 2);
         let e = check(&bad, t.path(), &t.path().join("r.txt")).unwrap_err();
         assert!(e.to_string().contains("fileset check"), "{e}");
         assert!(e.to_string().contains("boom"), "{e}");
@@ -189,10 +191,10 @@ mod tests {
     #[test]
     fn init_and_update_report_failures() {
         let t = tempfile::tempdir().unwrap();
-        let ok = fake(t.path(), "ok.sh", "exit 0");
+        let ok = fake(t.path(), "ok", &[], 0);
         init(&ok, t.path()).unwrap();
         update(&ok, t.path()).unwrap();
-        let bad = fake(t.path(), "bad.sh", "echo exists >&2\nexit 2");
+        let bad = fake(t.path(), "bad", &[Line::Err("exists")], 2);
         let e = init(&bad, t.path()).unwrap_err();
         assert!(e.to_string().contains("exists"), "{e}");
     }

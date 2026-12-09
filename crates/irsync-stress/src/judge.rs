@@ -315,16 +315,15 @@ fn matches_base(d: &Src, base: Option<&Src>, bl: u64, start: u64, end: u64) -> i
 /// How many leading bytes of `a[a_off..]` and `b[b_off..]` agree, up to
 /// `len`; `b: None` reads as zeros.
 fn common_prefix(a: &Src, a_off: u64, b: Option<&Src>, b_off: u64, len: u64) -> io::Result<u64> {
-    use std::os::unix::fs::FileExt;
     let cap = usize::try_from(len).unwrap_or(CHUNK).min(CHUNK);
     let mut ba = vec![0u8; cap];
     let mut bb = vec![0u8; cap];
     let mut done = 0u64;
     while done < len {
         let n = usize::try_from(len - done).unwrap_or(CHUNK).min(CHUNK);
-        a.f.read_exact_at(&mut ba[..n], a_off + done)?;
+        crate::sys::read_exact_at(&a.f, &mut ba[..n], a_off + done)?;
         if let Some(b) = b {
-            b.f.read_exact_at(&mut bb[..n], b_off + done)?;
+            crate::sys::read_exact_at(&b.f, &mut bb[..n], b_off + done)?;
         }
         if let Some(i) = ba[..n].iter().zip(&bb[..n]).position(|(x, y)| x != y) {
             return Ok(done + i as u64);

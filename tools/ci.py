@@ -13,9 +13,9 @@ local run and CI run the same commands.
   check          formatting, the dev-setup and man page tests, clippy
                  with and without OpenTelemetry, every test including
                  the slow ones, and the doc tests. On Windows (Git Bash)
-                 it covers the workspace without irsync-stress and irsync-netstress
-                 harnesses, which need Unix: formatting, one clippy run,
-                 the tests and doc tests, then a smoke run of filegen,
+                 it runs formatting, one clippy run, the tests and doc
+                 tests (the harnesses' end-to-end tests need Unix still,
+                 and skip there), then a smoke run of filegen,
                  fileset and irsync together. It needs only
                  cargo-nextest; the Python tests and the fuzz target
                  formatting are left out; the fuzz lock check runs. With
@@ -79,10 +79,6 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
 JOBS = [*ALL_JOBS, "freebsd-build", "fuzz", "miri", "typecheck"]
-
-# What check builds and tests on Windows: the workspace without irsync-stress and irsync-netstress
-# harnesses, which drive the fault layer and other Unix-only tools.
-WINDOWS_SCOPE = ["--workspace", "--exclude", "irsync-stress", "--exclude", "irsync-netstress"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -561,7 +557,7 @@ def job_check():
     profile = "ci"
     if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Darwin":
         profile = "ci-macos"
-    scope = WINDOWS_SCOPE if os_name == "Windows" else ["--workspace"]
+    scope = ["--workspace"]
     # Re-runs the build script, which bakes in the git commit; a test
     # compares the two. A fresh checkout does not need it, a used one does.
     touch("crates/irsync-engine/build.rs")
