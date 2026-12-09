@@ -294,9 +294,11 @@ jobs:
           f="pandoc-$v-windows-x86_64.zip"
           curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
           echo "$PANDOC_SHA256  $RUNNER_TEMP/$f" | sha256sum --check -
-          pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/$f\" -DestinationPath \"$RUNNER_TEMP\""
-          echo "$RUNNER_TEMP/pandoc-$v" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/pandoc-$v/pandoc.exe" --version | head -1
+          # Where pandoc's own installer puts it, which tools/ci.sh and
+          # packaging/dist/build.py look in. Not on GITHUB_PATH: a longer PATH
+          # made the next step's bash lose unzip on windows-11-arm.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/$f\" -DestinationPath \"$RUNNER_TEMP\"; Move-Item \"$RUNNER_TEMP/pandoc-$v\" \"$LOCALAPPDATA/Pandoc\""
+          "$LOCALAPPDATA/Pandoc/pandoc.exe" --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Saved on main only: a pull request restores main's caches, but

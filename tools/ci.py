@@ -243,6 +243,18 @@ def stand_in(path):
     return path
 
 
+def find_pandoc_on_windows():
+    """Put pandoc's folder on PATH if pandoc is not there yet: its Windows
+    installer, and CI, put it in %ProgramFiles% or %LOCALAPPDATA%, which the
+    PATH of this process may lack. packaging/dist/build.py looks there too."""
+    if os.name != "nt" or shutil.which("pandoc"):
+        return
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if base and os.path.isfile(os.path.join(base, "Pandoc", "pandoc.exe")):
+            os.environ["PATH"] = os.path.join(base, "Pandoc") + os.pathsep + os.environ.get("PATH", "")
+            return
+
+
 def need(name, cmd):
     """The command succeeds if the tool is there."""
     global missing
@@ -334,6 +346,7 @@ def needs_release_build():
         need("dist (cargo-dist)", ["dist", "--version"])
         need("pwsh (PowerShell 7)", ["pwsh", "-NoProfile", "-Command", "exit 0"])
         # The HTML pages in the zip's doc/.
+        find_pandoc_on_windows()
         need("pandoc", ["pandoc", "--version"])
         return
     if os_name != "Linux":
