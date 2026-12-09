@@ -188,8 +188,8 @@ The codec is [`delta.rs`](../../../crates/irsync-engine/src/delta.rs).
 From `book/src/contributing/`, that is three `../`; from a page directly in
 `book/src/`, two. The link text is the shortest path that is unique on the
 page: `delta.rs` alone, `tests/delta.rs` when the page also names
-`src/delta.rs`, and always with its directory for `mod.rs` and `lib.rs`
-(`receiver/mod.rs`). A directory keeps its whole path.
+`src/delta.rs`, and always with its directory for `lib.rs` and `mod.rs`
+(`common/mod.rs`). A directory keeps its whole path.
 
 [`label_book.py`](../../../site/tools/label_book.py) turns each such link into a link to GitHub at the
 book's version: the tag for a release (`blob/v0.1.0-beta.7/…`), the commit

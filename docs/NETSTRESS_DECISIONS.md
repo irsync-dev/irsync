@@ -61,7 +61,7 @@ Where the code and the spec differ, the code is what shipped.
    client is stream i. Each generator's seed is the run seed, the side, the
    stream number and the purpose (link or outages) folded together through
    splitmix64, one part after another (`fault_seed` in
-   `crates/irsync-engine/src/net/netsim/mod.rs`). Why: the processes must not make
+   `crates/irsync-engine/src/net/netsim.rs`). Why: the processes must not make
    correlated decisions, and an iteration's faults should not depend on how
    many earlier iterations ran. The first version XORed the parts with fixed
    tags, which made streams collide: client iteration 3's uplink drew the

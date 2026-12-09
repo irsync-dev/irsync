@@ -464,8 +464,8 @@ To find the code for a step: the early hash is the `Delta` arm of
 in [`file_io.rs`](../../../crates/irsync-engine/src/session/receiver/file_io.rs) (`open_writer`, `unchanged_file`, `local_sources`,
 `basis_specs`, `offer_bases`, `rebuild`, `copy_local_chunks`, `finish_unit`,
 `settle_identical`, `finalize`, the in-place `Gate`); dispatch and re-requests
-are in [`receiver/mod.rs`](../../../crates/irsync-engine/src/session/receiver/mod.rs) (`on_opened`, `on_drained`, `MAX_REREQUESTS`);
-the sender's use of a basis is [`sender/mod.rs`](../../../crates/irsync-engine/src/session/sender/mod.rs) (`on_basis`) and
+are in [`receiver.rs`](../../../crates/irsync-engine/src/session/receiver.rs) (`on_opened`, `on_drained`, `MAX_REREQUESTS`);
+the sender's use of a basis is [`sender.rs`](../../../crates/irsync-engine/src/session/sender.rs) (`on_basis`) and
 [`data_stream.rs`](../../../crates/irsync-engine/src/data_stream.rs) (`payload`); the codec is [`src/delta.rs`](../../../crates/irsync-engine/src/delta.rs); the writer, cloning and
 adoption are [`part_file.rs`](../../../crates/irsync-engine/src/part_file.rs) (`FileWriter`, `reflink`); the folded whole-file hash
 is [`tree_hash.rs`](../../../crates/irsync-engine/src/tree_hash.rs); chunk lists in parts are [`parts.rs`](../../../crates/irsync-engine/src/session/parts.rs); the test hooks

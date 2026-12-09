@@ -433,7 +433,7 @@ What the book says is in `book/src/contributing/filegen.md` ("On Windows") and
 
 51. **A platform module instead of `cfg` at call sites.** Every call into the
     operating system is in `crates/filegen/src/platform/`: `unix.rs`,
-    `windows.rs` and the interface in `mod.rs`, plain functions and constants
+    `windows.rs`, and the interface next to them in `platform.rs`, plain functions and constants
     (`MAX_LINKS`, `EDGE_NAMES`, `name_ok` and others). A build has one
     implementation, so nothing dispatches at run time. A test
     (`tests/platform_rule.rs`) fails when another file names `nix`, `libc`,

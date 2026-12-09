@@ -110,7 +110,7 @@ from the changed tree. It is still repeatable, but no longer identical.
 
 Every call into the operating system sits in one module per system:
 [`unix.rs`](../../../crates/filegen/src/platform/unix.rs) and [`windows.rs`](../../../crates/filegen/src/platform/windows.rs), behind
-the plain functions of [`platform/mod.rs`](../../../crates/filegen/src/platform/mod.rs). A build has one of them, so nothing
+the plain functions of [`platform.rs`](../../../crates/filegen/src/platform.rs). A build has one of them, so nothing
 dispatches at run time. No file outside [`crates/filegen/src/platform/`](../../../crates/filegen/src/platform) names `nix`, `libc`,
 `xattr`, `std::os::unix` or `std::os::windows`, or a Windows crate: a test
 ([`platform_rule.rs`](../../../crates/filegen/tests/platform_rule.rs)) fails when one does. Other code asks the
@@ -202,11 +202,11 @@ passing.
    `ChmodConfig` or `XattrConfig`.
 4. The operation itself, a function in [`file.rs`](../../../crates/filegen/src/ops/file.rs),
    [`tree.rs`](../../../crates/filegen/src/ops/tree.rs), [`link.rs`](../../../crates/filegen/src/ops/link.rs) or
-   [`meta.rs`](../../../crates/filegen/src/ops/meta.rs), and a line for it in `dispatch` in [`ops/mod.rs`](../../../crates/filegen/src/ops/mod.rs). It picks a target with
+   [`meta.rs`](../../../crates/filegen/src/ops/meta.rs), and a line for it in `dispatch` in [`ops.rs`](../../../crates/filegen/src/ops.rs). It picks a target with
    the functions in [`pick.rs`](../../../crates/filegen/src/pick.rs), changes the disk, and returns an `Applied`
    that says what happened, so the log and the model stay right. It must
    not touch the disk in a dry run, but it must make the same random draws and
-   the same model updates as a real run (see the top of [`ops/mod.rs`](../../../crates/filegen/src/ops/mod.rs)).
+   the same model updates as a real run (see the top of [`ops.rs`](../../../crates/filegen/src/ops.rs)).
 5. The model. If the operation creates something the model has no node
    kind for, add one to `NodeKind` in [`model.rs`](../../../crates/filegen/src/model.rs), and teach [`walk.rs`](../../../crates/filegen/src/walk.rs) to
    see it.

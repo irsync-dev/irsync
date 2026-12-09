@@ -496,7 +496,7 @@ What the book says is in `book/src/fileset/reference.md` ("Windows").
     use a current `fileset` on both sides.
 
 46. **The refusal across platforms is one function.** `usable_here`
-    (`engine/mod.rs`) takes the manifest's platform and the running one, and
+    (`engine.rs`) takes the manifest's platform and the running one, and
     `check`, `update` and `list` all call it. It refuses a manifest of the
     other family with exit code 2 and one message naming both: `this manifest
     was made on unix, and this is windows; fileset cannot use a manifest across

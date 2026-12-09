@@ -87,7 +87,7 @@ none of this code and never reads the variable.
   `irsync --version` ends with ` [netsim]`. The rig and the sweep script
   check this before doing anything.
 - **Reading the variable** (`netsim::active()` in
-  [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs)): read once per process and
+  [`netsim.rs`](../../../crates/irsync-engine/src/net/netsim.rs)): read once per process and
   remembered. Unset means off. A value that does not parse is an error
   every time it is asked for, so irsync stops instead of silently running
   without faults.
@@ -332,7 +332,7 @@ generator's seed is made from four things:
 - the stream number,
 - the purpose (link or outages).
 
-`fault_seed` in [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs) mixes these one
+`fault_seed` in [`netsim.rs`](../../../crates/irsync-engine/src/net/netsim.rs) mixes these one
 after another with splitmix64, a standard way to scramble a number so that
 inputs that differ in any part give unrelated outputs.
 
@@ -473,7 +473,7 @@ Things the model does not do, on purpose or for now:
 
 | Code | What it does |
 | --- | --- |
-| [`netsim/mod.rs`](../../../crates/irsync-engine/src/net/netsim/mod.rs) | The variable, profile names, seeds (`fault_seed`), the address format, `netsim active`. |
+| [`netsim.rs`](../../../crates/irsync-engine/src/net/netsim.rs) | The variable, profile names, seeds (`fault_seed`), the address format, `netsim active`. |
 | [`netsim/profile.rs`](../../../crates/irsync-engine/src/net/netsim/profile.rs) | The numbers of every profile. |
 | [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) | The link model: queue, speed, video, loss, delay. |
 | [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) | Handovers and the dead zone. |
