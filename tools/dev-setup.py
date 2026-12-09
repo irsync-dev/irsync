@@ -78,6 +78,8 @@ TOOL_HASHES_FOR = {
 # tool_archive picks for the musl target. On Windows, nextest has both
 # arm64 and x86_64 builds, the others x86_64 only; nextest and deny come as
 # .tar.gz there too, zizmor, dist and mdbook as .zip.
+# .github/scripts/release-yml.sh reads cargo-dist's lines too: release.yml
+# installs dist from these archives, checked against these hashes.
 TOOL_SHA256 = {
     "cargo-nextest:x86_64-unknown-linux-musl": "6b284d6fde9670dfb6ee10ea9d9abbc85f95643d3f592472d420d82e257b3a6c",
     "cargo-nextest:aarch64-unknown-linux-musl": "a9ee2d53cf0711d879f068c0ff814b6fe3af3f9be8799f8ab484e47571087160",

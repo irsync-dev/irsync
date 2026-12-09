@@ -1418,7 +1418,7 @@ class FormulaManPagesTests(unittest.TestCase):
 
 class ReleaseYmlTests(unittest.TestCase):
     """release-yml.sh, in a temp git repo, with a fake dist that writes a canned workflow."""
-    CONFIG = '[dist]\nci = "github"\nallow-dirty = ["ci"]\n'
+    CONFIG = '[dist]\ncargo-dist-version = "9.9.9"\nci = "github"\nallow-dirty = ["ci"]\n'
     OLD = "old release.yml\n"
     CREATE = ('          gh release create "$TAG" --title "$T" --notes-file n.txt'
               ' artifacts/*\n')
@@ -1435,6 +1435,8 @@ class ReleaseYmlTests(unittest.TestCase):
         self.write_repo("dist-workspace.toml", self.CONFIG)
         self.write_repo(".github/workflows/release.yml", self.OLD)
         self.write_repo(".github/build-setup.yml", "# uv\n- name: Install uv\n  uses: o/r@x\n")
+        os.makedirs(os.path.join(self.repo, "tools"))
+        self.write_repo("tools/dev-setup.py", self.dev_setup())
         bindir = os.path.join(self.repo, "fakebin")
         os.mkdir(bindir)
         # The fake dist insists that allow-dirty is gone, as dist needs it to be.
@@ -1454,18 +1456,86 @@ class ReleaseYmlTests(unittest.TestCase):
         with open(os.path.join(self.repo, name)) as f:
             return f.read()
 
-    # What dist writes for .github/build-setup.yml, in build-local-artifacts.
-    SETUP = '      - name: "Install uv"\n        uses: "o/r@x"\n'
-    LOCAL = "  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
-    GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
-
     # dist gives the whole workflow write access; release-yml.sh makes it read.
     TOP_WRITE = 'permissions:\n  "contents": "write"\n'
     TOP_READ = 'permissions:\n  "contents": "read"\n'
 
+    # The dist builds release-yml.sh installs, and fake pins for them, as
+    # tools/dev-setup.py holds them.
+    DIST_PINS = {
+        "x86_64-unknown-linux-musl": "1" * 64,
+        "aarch64-unknown-linux-musl": "2" * 64,
+        "x86_64-apple-darwin": "3" * 64,
+        "aarch64-apple-darwin": "4" * 64,
+        "x86_64-pc-windows-msvc": "5" * 64,
+    }
+
+    @classmethod
+    def dev_setup(cls, version="9.9.9", pins=None):
+        pins = cls.DIST_PINS if pins is None else pins
+        return ('TOOL_HASHES_FOR = {\n    "cargo-nextest": "1.0.0",\n'
+                f'    "cargo-dist": "{version}",\n}}\nTOOL_SHA256 = {{\n'
+                + "".join(f'    "cargo-dist:{t}": "{s}",\n' for t, s in pins.items())
+                + "}\n")
+
+    # What dist writes to install itself: a curl | sh in plan, and in
+    # build-local-artifacts the installer the plan names, after a rustup step
+    # for builds in a container.
+    PLAN = ("  plan:\n    steps:\n      - name: Install dist\n"
+            "        # we specify bash to get pipefail\n        shell: bash\n"
+            "        run: \"curl --proto '=https' --tlsv1.2 -LsSf "
+            "https://github.com/axodotdev/cargo-dist/releases/download/v9.9.9/"
+            "cargo-dist-installer.sh | sh\"\n"
+            "      - name: Cache dist\n")
+    RUSTUP = ("      - name: Install Rust non-interactively if not already installed\n"
+              "        if: ${{ matrix.container }}\n        run: |\n          curl x | sh\n")
+    MATRIX = "      - name: Install dist\n        run: ${{ matrix.install_dist.run }}\n"
+
+    @staticmethod
+    def installed(dest, pins):
+        """The Install dist step's body that release-yml.sh writes."""
+        builds = [("Linux-X64", "x86_64-unknown-linux-musl"),
+                  ("Linux-ARM64", "aarch64-unknown-linux-musl"),
+                  ("macOS-X64", "x86_64-apple-darwin"),
+                  ("macOS-ARM64", "aarch64-apple-darwin"),
+                  ("Windows-X64", "x86_64-pc-windows-msvc"),
+                  ("Windows-ARM64", "x86_64-pc-windows-msvc")]
+        cases = "".join(
+            f"            {r}) t={t} ext={'zip' if 'windows' in t else 'tar.xz'}"
+            f" sum={pins[t]} ;;\n" for r, t in builds)
+        return (
+            "        # A dist build checked against its pin in tools/dev-setup.py, in place\n"
+            "        # of dist's installer script (release-yml.sh).\n"
+            "        shell: bash\n        run: |\n"
+            '          case "$RUNNER_OS-$RUNNER_ARCH" in\n' + cases
+            + '            *) echo "no pinned dist build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;\n'
+            "          esac\n"
+            "          curl --proto '=https' --tlsv1.2 -fsSL -o \"$RUNNER_TEMP/dist.$ext\" "
+            '"https://github.com/axodotdev/cargo-dist/releases/download/v9.9.9/cargo-dist-$t.$ext"\n'
+            "          if command -v sha256sum > /dev/null; then\n"
+            '            echo "$sum  $RUNNER_TEMP/dist.$ext" | sha256sum --check -\n'
+            "          else\n"
+            '            echo "$sum  $RUNNER_TEMP/dist.$ext" | shasum -a 256 --check -\n'
+            "          fi\n"
+            f'          mkdir -p "{dest}"\n'
+            '          if [ "$ext" = zip ]; then\n'
+            '            pwsh -NoProfile -Command "Expand-Archive -LiteralPath \\"$RUNNER_TEMP/dist.zip\\"'
+            ' -DestinationPath \\"$RUNNER_TEMP/cargo-dist-$t\\""\n'
+            f'            cp "$RUNNER_TEMP/cargo-dist-$t/dist.exe" "{dest}/"\n'
+            "          else\n"
+            '            tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"\n'
+            f'            cp "$RUNNER_TEMP/cargo-dist-$t/dist" "{dest}/"\n'
+            "          fi\n"
+            f'          echo "{dest}" >> "$GITHUB_PATH"\n')
+
+    # What dist writes for .github/build-setup.yml, in build-local-artifacts.
+    SETUP = '      - name: "Install uv"\n        uses: "o/r@x"\n'
+    LOCAL = "  build-local-artifacts:\n    steps:\n" + RUSTUP + SETUP + MATRIX
+    GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
+
     def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL,
-                   top=TOP_WRITE):
-        workflow = (top + "jobs:\n" + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
+                   top=TOP_WRITE, plan=PLAN):
+        workflow = (top + "jobs:\n" + plan + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
                     + self.CREATE * create_lines + "done\n")
         env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ["PATH"],
                    FAKE_WORKFLOW=workflow)
@@ -1476,7 +1546,12 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
         self.assertEqual(self.read_repo(".github/workflows/release.yml"), self.OLD)
 
-    WRITTEN = (TOP_READ + "jobs:\n" + LOCAL + GLOBAL.replace("      - id:", SETUP + "      - id:")
+    PLAN_WRITTEN = ("  plan:\n    steps:\n      - name: Install dist\n"
+                    + installed("$HOME/.cargo/bin", DIST_PINS) + "      - name: Cache dist\n")
+    LOCAL_WRITTEN = ("  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
+                     + installed("$RUNNER_TEMP/dist-bin", DIST_PINS))
+    WRITTEN = (TOP_READ + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
+               + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + DRAFT + "done\n")
 
     def test_write_adds_draft_before_artifacts(self):
@@ -1501,7 +1576,7 @@ class ReleaseYmlTests(unittest.TestCase):
         self.write_repo(".github/build-setup.yml",
                         "- name: Put an unzip on PATH\n  run: x\n- name: Install uv\n  uses: o/r@x\n")
         setup = '      - name: "Put an unzip on PATH"\n        run: "x"\n' + self.SETUP
-        local = "  build-local-artifacts:\n    steps:\n" + setup + "      - name: Install dist\n"
+        local = "  build-local-artifacts:\n    steps:\n" + self.RUSTUP + setup + self.MATRIX
         r = self.run_script("write", local=local)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("  build-global-artifacts:\n    steps:\n" + setup + "      - id: cargo-dist\n",
@@ -1554,6 +1629,60 @@ class ReleaseYmlTests(unittest.TestCase):
                 r = self.run_script("write", top=top)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("top-level contents: write", r.stderr)
+                self.assert_untouched()
+
+    def test_dist_comes_from_a_checked_archive(self):
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        written = self.read_repo(".github/workflows/release.yml")
+        self.assertNotRegex(written, r"\| *(sh|bash|iex)\b")
+        self.assertNotIn("installer.sh", written)
+        self.assertNotIn("matrix.install_dist", written)
+        self.assertIn(self.PLAN_WRITTEN, written)
+        self.assertIn(self.LOCAL_WRITTEN, written)
+        for pin in self.DIST_PINS.values():
+            self.assertIn(f"sum={pin} ", written)
+
+    def test_rustup_step_is_dropped(self):
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Install Rust", self.read_repo(".github/workflows/release.yml"))
+
+    def test_no_hashes_for_the_dist_version_fails(self):
+        self.write_repo("tools/dev-setup.py", self.dev_setup(version="9.9.8"))
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no hashes for cargo-dist 9.9.9", r.stderr)
+        self.assert_untouched()
+
+    def test_a_missing_pin_fails(self):
+        pins = {t: s for t, s in self.DIST_PINS.items() if t != "aarch64-apple-darwin"}
+        self.write_repo("tools/dev-setup.py", self.dev_setup(pins=pins))
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("aarch64-apple-darwin", r.stderr)
+        self.assert_untouched()
+
+    def test_a_container_in_the_config_fails(self):
+        # Without the rustup step, a build in a container would have no Rust.
+        config = self.CONFIG + '[dist.github-custom-runners.x86_64-unknown-linux-musl]\ncontainer = "x"\n'
+        self.write_repo("dist-workspace.toml", config)
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("container", r.stderr)
+        self.assertEqual(self.read_repo("dist-workspace.toml"), config)
+
+    def test_a_changed_dist_install_fails(self):
+        cases = {
+            "plan": dict(plan=self.PLAN.replace("| sh", "| bash")),
+            "matrix": dict(local=self.LOCAL.replace("matrix.install_dist.run", "x")),
+            "rustup": dict(local=self.LOCAL.replace(self.RUSTUP, "")),
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                r = self.run_script("write", **kwargs)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("did dist change its template?", r.stderr)
                 self.assert_untouched()
 
     def test_no_cleanup_line_fails(self):
