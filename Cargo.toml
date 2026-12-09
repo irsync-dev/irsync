@@ -59,7 +59,7 @@ iroh-mdns-address-lookup = "0.6"
 fastcdc = "5"
 blake3 = "1"
 # Only for the count of this process's open files (telemetry).
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 metrics = "0.25"
 metrics-util = "0.21"
 metrics-exporter-prometheus = { version = "0.19", default-features = false }
