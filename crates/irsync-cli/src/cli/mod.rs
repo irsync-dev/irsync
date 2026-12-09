@@ -136,7 +136,8 @@ impl Args {
         I: IntoIterator<Item = T>,
         T: Into<OsString> + Clone,
     {
-        let argv: Vec<OsString> = it.into_iter().map(Into::into).collect();
+        let argv: Vec<OsString> =
+            irsync_man::rewrite_args(it.into_iter().map(Into::into).collect());
         let m = match Args::command_tree().try_get_matches_from(&argv) {
             // A path came first, so the line is a sync, as it always was:
             // clap only took a later path for a command because a flag
@@ -460,6 +461,14 @@ pub enum Command {
     Pair(PairArgs),
     /// Show the config files, identities, servers, clients and exports.
     Show,
+    /// Show the manual: irsync(1), or the page named, irsync.toml(5) or
+    /// fileset(1). `--man`, `help --man` and `help --full` do the same.
+    ///
+    /// On Unix this runs man; `--html` opens the HTML copy instead. On
+    /// Windows it opens the HTML copy in the default browser, and prints the
+    /// page as text when there is no desktop to show it on (over SSH) or the
+    /// output is not a terminal.
+    Man(irsync_man::ManArgs),
     /// Manage a server from this machine: its exports, grants and
     /// clients. Needs `admin = "rw"` in this client's entry on the server
     /// (`admin = "ro"` for the listings). The server must be running.

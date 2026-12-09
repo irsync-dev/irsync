@@ -29,6 +29,7 @@ irsync-telemetry-sinks = { path = "crates/irsync-telemetry-sinks", version = "0.
 irsync-cli = { path = "crates/irsync-cli", version = "0.1.0-beta.8", default-features = false }
 irsync-proto = { path = "crates/irsync-proto", version = "0.1.0-beta.8" }
 irsync-glob = { path = "crates/irsync-glob", version = "0.1.0-beta.8" }
+irsync-man = { path = "crates/irsync-man", version = "0.1.0-beta.8" }
 pbcap = { path = "crates/pbcap", version = "0.1.0-beta.8" }
 pbwalk = { path = "crates/pbwalk", version = "0.1.0-beta.8" }
 fileset = { path = "crates/fileset", version = "0.1.0-beta.8" }

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install irsync @VERSION@ for this account: the irsync and fileset programs
-# into ~/.local/bin and their manual pages into ~/.local/share/man.
+# into ~/.local/bin, their manual pages into ~/.local/share/man and the same
+# pages as HTML into ~/.local/share/doc/irsync.
 #
 #   sh irsync-installer.sh               install
 #   sh irsync-installer.sh --uninstall   remove what the installer placed
@@ -13,9 +14,10 @@
 # files.
 #
 # --from DIR skips the download and the checksum and installs from DIR, which
-# holds irsync and, optionally, fileset and man/man1/irsync.1,
-# man/man1/fileset.1 and man/man5/irsync.toml.5. It places fileset if DIR has
-# it, and the manual pages only if DIR has all three.
+# holds irsync and, optionally, fileset, man/man1/irsync.1,
+# man/man1/fileset.1 and man/man5/irsync.toml.5, and doc/irsync.1.html,
+# doc/fileset.1.html and doc/irsync.toml.5.html. It places fileset if DIR has
+# it, the manual pages only if DIR has all three, and the HTML pages the same.
 #
 # dist's installer, which earlier releases shipped, took more. Its flags
 # --no-modify-path, --quiet (-q) and --verbose (-v), and IRSYNC_NO_MODIFY_PATH,
@@ -72,8 +74,9 @@ main() {
   if [ -n "$from" ] && [ "$mode" != install ]; then usage >&2; exit 2; fi
   if [ "$mode" = help ]; then
     usage
-    printf '\n%s\n' "Installs irsync $version into ~/.local/bin and its manual pages into
-~/.local/share/man. --uninstall removes them again; your config and state
+    printf '\n%s\n' "Installs irsync $version into ~/.local/bin, its manual pages into
+~/.local/share/man and the same pages as HTML into ~/.local/share/doc/irsync.
+--uninstall removes them again; your config and state
 stay in place. --no-modify-path, --quiet and --verbose are accepted for
 compatibility with earlier installers and do nothing: this installer never
 edits shell startup files. --from DIR installs from an unpacked release
@@ -96,16 +99,20 @@ directory instead of downloading."
   bin=$home/.local/bin
   man1=$home/.local/share/man/man1
   man5=$home/.local/share/man/man5
+  doc=$home/.local/share/doc/irsync
 
   if [ "$mode" = uninstall ]; then
     # Missing files are fine. Directories stay: they may hold other things.
     for f in "$bin/irsync" "$bin/fileset" "$man1/irsync.1" "$man1/fileset.1" \
-             "$man5/irsync.toml.5"; do
+             "$man5/irsync.toml.5" "$doc/irsync.1.html" "$doc/fileset.1.html" \
+             "$doc/irsync.toml.5.html"; do
       if [ -e "$f" ] || [ -L "$f" ]; then
         rm -f "$f" || die "could not remove $f"
         say "removed $f"
       fi
     done
+    # The HTML folder is irsync's own; it goes if nothing else is in it.
+    rmdir "$doc" 2>/dev/null || :
     say "left your config (~/.config/irsync) and state (~/.local/state/irsync by
   default) in place; to remove them too, see $cleanup"
     exit 0
@@ -212,7 +219,8 @@ directory instead of downloading."
     and old tars cannot); install xz, or GNU tar with xz, and run again"
     fi
     src=$tmp/x/irsync-$target
-    for f in irsync fileset man/man1/irsync.1 man/man1/fileset.1 man/man5/irsync.toml.5; do
+    for f in irsync fileset man/man1/irsync.1 man/man1/fileset.1 man/man5/irsync.toml.5 \
+             doc/irsync.1.html doc/fileset.1.html doc/irsync.toml.5.html; do
       [ -f "$src/$f" ] || die "$name has no $f; nothing was installed"
     done
   fi
@@ -230,12 +238,17 @@ directory instead of downloading."
   usable "$bin" || die "cannot write to $bin; nothing was installed.
   Check that you own it and can write to it, then run again."
   pages=yes
+  docs=yes
   no_fileset=no
   no_pages=no
+  no_docs=no
   if [ -n "$from" ]; then
-    # Pages are all or none, as in a release.
+    # Pages are all or none, as in a release, and so are the HTML pages.
     for f in man/man1/irsync.1 man/man1/fileset.1 man/man5/irsync.toml.5; do
       [ -f "$src/$f" ] || { pages=no; no_pages=yes; }
+    done
+    for f in doc/irsync.1.html doc/fileset.1.html doc/irsync.toml.5.html; do
+      [ -f "$src/$f" ] || { docs=no; no_docs=yes; }
     done
   fi
   for dir in "$man1" "$man5"; do
@@ -246,6 +259,9 @@ directory instead of downloading."
       break
     fi
   done
+  if [ "$docs" = yes ] && ! usable "$doc"; then
+    docs=no
+  fi
 
   # Copy to a temporary name beside the target, then rename: a running irsync
   # keeps its old file, and no one sees a half-written one.
@@ -268,6 +284,11 @@ directory instead of downloading."
     place "$src/man/man1/irsync.1" "$man1" irsync.1 0644
     place "$src/man/man1/fileset.1" "$man1" fileset.1 0644
     place "$src/man/man5/irsync.toml.5" "$man5" irsync.toml.5 0644
+  fi
+  if [ "$docs" = yes ]; then
+    place "$src/doc/irsync.1.html" "$doc" irsync.1.html 0644
+    place "$src/doc/fileset.1.html" "$doc" fileset.1.html 0644
+    place "$src/doc/irsync.toml.5.html" "$doc" irsync.toml.5.html 0644
   fi
 
   # Ask the user's login shell whether it finds irsync. A terminal starts
@@ -382,6 +403,15 @@ $export_line" ;;
   say "installed irsync $version"
   if [ "$no_fileset" = yes ]; then
     say "installed without fileset: $from has none"
+  fi
+  if [ "$no_docs" = yes ]; then
+    say "installed without the HTML manual: $from has none"
+  elif [ "$docs" = no ]; then
+    say "warning: cannot write to $doc,
+  so the HTML manual was not installed. Check that you own that directory
+  and can write to it, then run again."
+  else
+    say "the manual as HTML is in $doc"
   fi
   if [ "$no_pages" = yes ]; then
     say "installed without the manual pages: $from has none"

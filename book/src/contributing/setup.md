@@ -62,7 +62,13 @@ checks other things; see [Windows](#windows).
 - **pandoc and mandoc**, for the man pages: `tools/build-man.sh OUTDIR`
   builds them from the book with pandoc, and the tests in [`tools/tests`](../../../tools/tests)
   check them with mandoc. [`dev-setup.sh`](../../../tools/dev-setup.sh) checks both and says how to
-  install them. The `check` job fails without them.
+  install them. The `check` job fails without them. The Windows build
+  shows text copies of the pages, checked in under
+  [`crates/irsync-man/pages`](../../../crates/irsync-man/pages); a test compares them with the book
+  only under the pandoc version named in its `pandoc-version` file, which
+  Linux CI installs, and skips under another. After a change to a chapter
+  the pages are built from, rebuild them with that pandoc:
+  `tools/build-man.sh --format text --platform windows crates/irsync-man/pages`.
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.

@@ -26,8 +26,9 @@ states what a completed sync promises, and how you can check it yourself.
 
 Pick one way. Every package contains both `irsync` and `fileset`.
 
-The install script puts both in `~/.local/bin` and the man pages in
-`~/.local/share/man`:
+The install script puts both in `~/.local/bin`, the man pages in
+`~/.local/share/man` and the same pages as HTML in
+`~/.local/share/doc/irsync`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh
@@ -48,7 +49,8 @@ If neither is, it warns and goes on. Add `--require-signature` (next to
 `--beta`, before any other argument) to make it stop instead. Releases before
 v0.1.0-beta.5 have no signatures, so the script never installs them.
 
-Then `man irsync`, `man fileset` and `man irsync.toml` work. The script
+Then `man irsync`, `man fileset` and `man irsync.toml` work, and so does
+`irsync man`; `irsync man --html` opens the HTML copy. The script
 never edits your shell startup files. If `~/.local/bin` is not on your
 `PATH`, it says how to add it; on Linux, logging out and in again is
 usually enough. To remove what it installed (your config
@@ -83,10 +85,12 @@ Until v0.1.0 is out, install `irsync.irsync.beta` instead.
 one of the three: each adds the commands `irsync` and `fileset`. Open a
 new terminal afterwards, so it sees the new `PATH`. `winget upgrade`
 updates irsync and `winget uninstall` removes it, with the same name.
-Windows gets no man pages; the manual is this book.
+Windows has no `man`; there `irsync man` shows the manual, as HTML in
+the browser or as text (see [irsync man](reference/command-line.md#irsync-man)).
 
 Without winget, the PowerShell install script puts both programs in
-`%LOCALAPPDATA%\Programs\irsync` and adds that folder to your user `PATH`:
+`%LOCALAPPDATA%\Programs\irsync`, with the manual as HTML in its `doc`
+folder, and adds that folder to your user `PATH`:
 
 ```powershell
 irm https://irsync.org/install.ps1 | iex

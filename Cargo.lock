@@ -1398,6 +1398,7 @@ dependencies = [
  "fjall",
  "indicatif",
  "irsync-glob",
+ "irsync-man",
  "jiff",
  "libc",
  "prost",
@@ -2440,6 +2441,7 @@ dependencies = [
  "irsync-client",
  "irsync-daemon",
  "irsync-engine",
+ "irsync-man",
  "irsync-platform",
  "irsync-proto",
  "irsync-telemetry",
@@ -2540,6 +2542,13 @@ dependencies = [
 [[package]]
 name = "irsync-glob"
 version = "0.1.0-beta.8"
+
+[[package]]
+name = "irsync-man"
+version = "0.1.0-beta.8"
+dependencies = [
+ "clap",
+]
 
 [[package]]
 name = "irsync-multicall"

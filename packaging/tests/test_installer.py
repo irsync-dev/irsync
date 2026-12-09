@@ -36,10 +36,14 @@ TARGETS = {  # target -> (uname -s, uname -m)
 FILES = [".local/bin/irsync", ".local/bin/fileset",
          ".local/share/man/man1/irsync.1", ".local/share/man/man1/fileset.1",
          ".local/share/man/man5/irsync.toml.5"]
+# The manual as HTML.
+DOCS = [".local/share/doc/irsync/irsync.1.html", ".local/share/doc/irsync/fileset.1.html",
+        ".local/share/doc/irsync/irsync.toml.5.html"]
+FILES += DOCS
 
 # What the installer runs, besides uname, a downloader and a checksum tool.
 # GNU tar runs xz to read .tar.xz; bsdtar reads it on its own.
-TOOLS = ["sh", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat", "tar", "xz",
+TOOLS = ["sh", "mktemp", "rm", "rmdir", "mkdir", "cp", "mv", "chmod", "cat", "tar", "xz",
          "grep", "printf", "sleep"]
 
 FAKE_UNAME = """#!/bin/sh
@@ -109,12 +113,15 @@ def make_tarball(path, target):
         "man/man1/irsync.1": f".TH IRSYNC 1\n.SH NAME\nirsync \\- {target}\n",
         "man/man1/fileset.1": ".TH FILESET 1\n.SH NAME\nfileset \\- test\n",
         "man/man5/irsync.toml.5": ".TH IRSYNC.TOML 5\n.SH NAME\nirsync.toml \\- test\n",
+        "doc/irsync.1.html": f"<title>irsync(1) {target}</title>\n",
+        "doc/fileset.1.html": "<title>fileset(1)</title>\n",
+        "doc/irsync.toml.5.html": "<title>irsync.toml(5)</title>\n",
         "README.md": "readme\n",
         "LICENSE": "license\n",
     }
     with tarfile.open(path, "w:xz") as tar:
         dirs = {top} | {f"{top}/{os.path.dirname(n)}" for n in members if "/" in n}
-        dirs |= {f"{top}/man"}
+        dirs |= {f"{top}/man", f"{top}/doc"}
         for d in sorted(dirs):
             info = tarfile.TarInfo(d)
             info.type = tarfile.DIRTYPE
@@ -689,10 +696,19 @@ class UnwritableTests(Base):
         man5 = self.lock(".local/share/man/man5")
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), set(FILES[:2]))
+        self.assertEqual(self.under_home(), set(FILES[:2] + DOCS))
         self.assertIn(man5, r.stderr)
         self.assertIn("manual pages were not installed", r.stderr)
         self.assertNotIn("man irsync", r.stderr)
+
+    def test_unwritable_doc_dir_skips_only_the_html(self):
+        doc = self.lock(".local/share/doc/irsync")
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertIn(doc, r.stderr)
+        self.assertIn("HTML manual was not installed", r.stderr)
+        self.assertIn("man irsync", r.stderr)
 
     def test_unwritable_bin_changes_nothing(self):
         for f in FILES:
@@ -731,9 +747,10 @@ class FromDirTests(Base):
     """--from DIR: install from an unpacked release directory."""
 
     ALL = ["irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
-           "man/man5/irsync.toml.5"]
+           "man/man5/irsync.toml.5", "doc/irsync.1.html", "doc/fileset.1.html",
+           "doc/irsync.toml.5.html"]
 
-    def test_from_installs_five_files(self):
+    def test_from_installs_every_file(self):
         r = self.install("--from", self.make_dir(self.ALL), archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES))
@@ -751,6 +768,12 @@ class FromDirTests(Base):
                          archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), {".local/bin/irsync"})
+
+    def test_from_some_html_pages_installs_none(self):
+        r = self.install("--from", self.make_dir(self.ALL[:6]), archives=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertIn("without the HTML manual", r.stderr)
 
     def test_from_without_irsync_changes_nothing(self):
         r = self.install("--from", self.make_dir(["fileset"]), archives=False)
@@ -964,8 +987,9 @@ class UninstallTests(Base):
         self.assertRegex(r.stderr, r"https://irsync\.org/book/how-to/clean-up(?!\.html)")
         self.assertIn("~/.config/irsync", r.stderr)
         self.assertIn("~/.local/state/irsync", r.stderr)
-        # Directories stay.
+        # Directories stay, except irsync's own HTML folder once it is empty.
         self.assertTrue(os.path.isdir(os.path.join(self.home, ".local/share/man/man1")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/doc/irsync")))
 
     def test_safe_to_run_twice_and_on_a_clean_home(self):
         r = self.install("--uninstall")

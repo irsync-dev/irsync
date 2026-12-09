@@ -1,6 +1,24 @@
 -- Pandoc filter for tools/build-man.sh: turns a page header and the book
 -- chapters after it into the sections of one man page.
 --
+-- The page is roff (FORMAT "man"), or the same page as HTML or plain text
+-- for Windows, which has no man, and for the HTML copies every release
+-- ships. HTML keeps its links: a link into the book goes to the released
+-- book, one to another page to that page's HTML file. Plain text gives
+-- URLs as the man page does.
+--
+-- The metadata field "platform" ("unix" unless set) picks the platform the
+-- page is for. A chapter marks what holds on one platform only as
+--
+--   <div class="windows">
+--
+--   Text for Windows.
+--
+--   </div>
+--
+-- (or class="unix"), each line on its own with blank lines around; the
+-- page keeps the blocks of its own platform and drops the others.
+--
 -- The script puts "<!-- chapter: book/src/PATH -->" before each chapter and
 -- "<!-- end of chapters -->" before the rest of the header. Blocks before the
 -- first marker and after the last one are the header's, and stay as written.
@@ -58,7 +76,44 @@ local INDENT, LINE = 7, 78
 -- pandoc writes a table column of width w as w * 70 columns.
 local PANDOC_WIDTH = 70
 
+local PLATFORMS = { unix = true, windows = true }
+
 local stringify = pandoc.utils.stringify
+
+local MAN = FORMAT == "man"
+local HTML = FORMAT:match("^html") ~= nil
+
+-- The HTML file of a man page, such as "irsync.toml.5.html" for
+-- "irsync.toml(5)".
+local function html_file(page)
+  local name, section = page:match("^(.-)%((%w+)%)$")
+  return name .. "." .. section .. ".html"
+end
+
+-- Keeps the top-level blocks of this platform and drops the others'.
+local function only_platform(blocks, platform)
+  local out = pandoc.Blocks({})
+  local inside -- the platform of the open div, or nil
+  for _, b in ipairs(blocks) do
+    local open = b.t == "RawBlock" and b.format == "html"
+      and b.text:match('^<div class="(%w+)">%s*$')
+    if open and PLATFORMS[open] then
+      if inside then
+        error("filter.lua: a <div class=\"" .. open .. "\"> inside a <div class=\""
+          .. inside .. "\">")
+      end
+      inside = open
+    elseif inside and b.t == "RawBlock" and b.format == "html" and b.text:match("^</div>%s*$") then
+      inside = nil
+    elseif not inside or inside == platform then
+      out:insert(b)
+    end
+  end
+  if inside then
+    error("filter.lua: a <div class=\"" .. inside .. "\"> without its </div>")
+  end
+  return out
+end
 
 local function upper(inlines)
   return pandoc.text.upper(stringify(inlines))
@@ -125,6 +180,9 @@ end
 local function link(el, chapter, state, notes)
   local target = el.target
   if target:match("^%a[%w+.-]*:") then
+    if HTML then
+      return el
+    end
     -- An absolute URL stays. An autolink is written as plain text: as a
     -- link with no text of its own, mandoc warns about an empty block.
     if stringify(el.content) == target then
@@ -155,16 +213,30 @@ local function link(el, chapter, state, notes)
   if spec then
     -- "See [Configuration](configuration.md)" becomes "See irsync.toml(5)",
     -- "[Remote addresses](remote-addresses.md#x)" "REMOTE ADDRESSES in
-    -- irsync(1)"; other text is followed by the page.
+    -- irsync(1)"; other text is followed by the page. In HTML the words
+    -- link to the other page's file.
+    local words
     if stringify(text) == spec.title then
       if spec.section then
-        return pandoc.Inlines({ pandoc.Str(spec.section .. " in " .. spec.page) })
+        words = pandoc.Inlines({ pandoc.Str(spec.section .. " in " .. spec.page) })
+      else
+        words = pandoc.Inlines({ pandoc.Str(spec.page) })
       end
-      return pandoc.Inlines({ pandoc.Str(spec.page) })
+    else
+      words = text
+      words:insert(pandoc.Space())
+      words:insert(pandoc.Str("(" .. spec.page .. ")"))
     end
-    text:insert(pandoc.Space())
-    text:insert(pandoc.Str("(" .. spec.page .. ")"))
-    return text
+    if HTML then
+      return pandoc.Link(words, html_file(spec.page))
+    end
+    return words
+  end
+  -- Another page of the book. The site serves x.html at x, and redirects
+  -- x.html there.
+  local url = BOOK .. path:gsub("%.md$", "") .. (anchor ~= "" and "#" .. anchor or "")
+  if HTML then
+    return pandoc.Link(text, url)
   end
   -- "See [Seed the index](...)" becomes 'See "Seed the index" in the
   -- book': the quotes keep "in the book" from reading as part of a title
@@ -179,15 +251,13 @@ local function link(el, chapter, state, notes)
       return in_book()
     end
   end
-  -- Another page of the book: the first link to it gives its URL, after
-  -- the block it is in (a URL is wider than most lines). Later links say
-  -- it is in the book, as the explanations do.
+  -- The first link to it gives its URL, after the block it is in (a URL is
+  -- wider than most lines). Later links say it is in the book, as the
+  -- explanations do.
   if state.linked[path] then
     return in_book()
   end
   state.linked[path] = true
-  -- The site serves x.html at x, and redirects x.html there.
-  local url = BOOK .. path:gsub("%.md$", "") .. (anchor ~= "" and "#" .. anchor or "")
   table.insert(notes, { text = text:clone(), url = url })
   return text
 end
@@ -284,7 +354,7 @@ local function as_list(t)
       else
         for i = 2, #cells do
           if i > 2 then
-            text:insert(pandoc.RawInline("man", "\n.br\n"))
+            text:insert(MAN and pandoc.RawInline("man", "\n.br\n") or pandoc.LineBreak())
           end
           text:extend(label[i])
           text:extend({ pandoc.Str(":"), pandoc.Space() })
@@ -323,6 +393,9 @@ end
 
 -- Roff for a synopsis: its lines as they are, at the section's indent.
 local function synopsis(code)
+  if not MAN then
+    return pandoc.CodeBlock(code.text)
+  end
   local lines = {}
   for line in (code.text .. "\n"):gmatch("(.-)\n") do
     line = line:gsub("\\", "\\e"):gsub("%-", "\\-")
@@ -477,7 +550,11 @@ local function move_before_see_also(blocks, names)
 end
 
 function Pandoc(doc)
-  local before, chapters, after = split(doc.blocks)
+  local platform = doc.meta.platform and stringify(doc.meta.platform) or "unix"
+  if not PLATFORMS[platform] then
+    error("filter.lua: unknown platform '" .. platform .. "'")
+  end
+  local before, chapters, after = split(only_platform(doc.blocks, platform))
   local state = {
     page = PAGE[chapters[1].path].page,
     headings = headings(chapters),

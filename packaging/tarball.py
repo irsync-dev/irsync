@@ -5,10 +5,10 @@
 # ///
 """Pack irsync-TARGET.tar.xz, laid out like the tarballs dist puts on a
 release: one folder, irsync-TARGET, with irsync, fileset, the man pages
-(man/), README.md and LICENSE. Writes irsync-TARGET.tar.xz.sha256 next to it.
+(man/) and the same pages as HTML (doc/), README.md and LICENSE. Writes irsync-TARGET.tar.xz.sha256 next to it.
 
-BIN_DIR holds the two built binaries and the man pages in man/, as
-packaging/dist/build.sh leaves them. OUT_DIR is created if needed.
+BIN_DIR holds the two built binaries, the man pages in man/ and the HTML
+pages in doc/, as packaging/dist/build.sh leaves them. OUT_DIR is created if needed.
 
 `tools/ci.sh freebsd-build` runs this: dist cannot build on FreeBSD yet, so
 the FreeBSD build packs its own tarball. The release targets don't use it;
@@ -23,7 +23,8 @@ import tarfile
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PAGES = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
+PAGES = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5",
+         "doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
 
 
 def die(msg):
@@ -67,6 +68,7 @@ def main(argv):
                     os.path.join(ROOT, "README.md"), os.path.join(ROOT, "LICENSE")):
             shutil.copy2(src, top)
         shutil.copytree(os.path.join(a.bin_dir, "man"), os.path.join(top, "man"))
+        shutil.copytree(os.path.join(a.bin_dir, "doc"), os.path.join(top, "doc"))
         # Pack in the temp folder and move the result over, so a failed run
         # leaves no half-written tarball. Python writes the archive itself, so
         # macOS's tar adds no "._name" entries for extended attributes.

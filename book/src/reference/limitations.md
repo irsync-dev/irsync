@@ -61,10 +61,11 @@ macOS in both directions. What is different there:
 - **Windows 10 version 1809 or later,** or Windows Server 2019 or later, on
   x86_64 or ARM64. irsync replaces and deletes files in ways that version
   brought in. It does not check the version when it starts.
-- **No man pages.** From v0.1.0-beta.8 on, each release has a zip for
-  x64 and one for ARM64, which winget and `install.ps1` install. They
-  hold `irsync.exe` and `fileset.exe` but no man pages: the manual is
-  this book. To build from
+- **No man pages, but `irsync man`.** From v0.1.0-beta.8 on, each release
+  has a zip for x64 and one for ARM64, which winget and `install.ps1`
+  install. Windows has no `man`, so the zips hold the manual as HTML
+  instead, and `irsync man` and `fileset man` show it, or print it as text
+  (see [irsync man](command-line.md#irsync-man)). To build from
   source instead, `cargo` on Windows needs the MSVC build tools (Visual
   Studio Build Tools with the C++ tools and a Windows SDK). "Windows" in
   [Set up a development checkout](../contributing/setup.md#windows) says

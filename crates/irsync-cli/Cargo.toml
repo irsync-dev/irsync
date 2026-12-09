@@ -20,6 +20,7 @@ irsync-engine = { workspace = true }
 irsync-client = { workspace = true }
 irsync-daemon = { workspace = true }
 irsync-platform = { workspace = true }
+irsync-man = { workspace = true }
 irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 irsync-proto = { workspace = true }

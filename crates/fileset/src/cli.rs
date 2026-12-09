@@ -26,6 +26,8 @@ pub enum Command {
     /// List the entries recorded in a manifest
     #[command(visible_alias = "ls")]
     List(ListArgs),
+    /// Show the manual: fileset(1), or the page named (--man, help --man and help --full do the same)
+    Man(irsync_man::ManArgs),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 GEN = ROOT / "packaging" / "installer" / "build-installer.py"
 TEMPLATE = ROOT / "packaging" / "installer" / "irsync-installer.ps1.in"
 TARGETS = ["aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"]
+# The manual pages as HTML, in doc\ in the zip and in the install folder.
+PAGES = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
 WINDOWS = sys.platform == "win32"
 PWSH = shutil.which("pwsh")
 
@@ -107,6 +109,8 @@ class InstallTest(unittest.TestCase):
             with zipfile.ZipFile(zpath, "w") as z:
                 z.writestr("irsync.exe", f"irsync for {t}")
                 z.writestr("fileset.exe", f"fileset for {t}")
+                for p in PAGES:
+                    z.writestr(f"doc/{p}", f"<title>{p} for {t}</title>")
                 z.writestr("README.md", "readme")
             sums[t] = hashlib.sha256(zpath.read_bytes()).hexdigest()
         write_sums(self.archives, sums)
@@ -156,7 +160,10 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue((self.dir / "irsync.exe").read_text().startswith("irsync for "))
             self.assertTrue((self.dir / "fileset.exe").is_file())
+            for p in PAGES:
+                self.assertTrue((self.dir / "doc" / p).read_text().startswith(f"<title>{p}"))
             self.assertFalse((self.dir / "README.md").exists())
+            self.assertIn("irsync man", r.stderr)
             value, kind = self.user_path()
             # The %VARIABLE% stays unexpanded, and the kind stays.
             self.assertEqual(value, f"%USERPROFILE%\\bin;C:\\other;{self.dir}")
@@ -170,7 +177,27 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(self.user_path()[0].count(str(self.dir)), 1)
             self.assertNotIn("added", r.stderr)
-            self.assertEqual([p.name for p in self.dir.iterdir()], ["fileset.exe", "irsync.exe"])
+            self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                             ["doc", "fileset.exe", "irsync.exe"])
+
+    def test_zip_without_the_manual_changes_nothing(self):
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        sums = {}
+        for t in TARGETS:
+            zpath = bare / f"irsync-{t}.zip"
+            with zipfile.ZipFile(zpath, "w") as z:
+                z.writestr("irsync.exe", "irsync")
+                z.writestr("fileset.exe", "fileset")
+            sums[t] = hashlib.sha256(zpath.read_bytes()).hexdigest()
+        write_sums(bare, sums)
+        r = generate(bare, self.installer)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for shell in self.each_shell():
+            r = self.run_installer(shell, archives=bare)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("has no doc\\irsync.1.html", r.stderr)
+            self.assertFalse(self.dir.exists())
 
     def test_no_modify_path_leaves_path_alone(self):
         for shell in self.each_shell():
@@ -184,6 +211,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.run_installer(shell).returncode, 0)
             r = self.run_installer(shell, "-Uninstall")
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("irsync.1.html", r.stderr)
             self.assertFalse(self.dir.exists())
             self.assertEqual(self.user_path()[0], "%USERPROFILE%\\bin;C:\\other")
             # Safe to run twice.
@@ -219,6 +247,8 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual((self.dir / "irsync.exe").read_text(), "from dir")
             self.assertIn("installed without fileset", r.stderr)
+            self.assertIn("installed without the manual", r.stderr)
+            self.assertFalse((self.dir / "doc").exists())
 
     def test_from_without_irsync_changes_nothing(self):
         for shell in self.each_shell():
@@ -264,7 +294,8 @@ class InstallTest(unittest.TestCase):
             proc.wait()
         # The old copy, once free, goes at the next run.
         self.assertEqual(self.run_installer(shell).returncode, 0)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["fileset.exe", "irsync.exe"])
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         ["doc", "fileset.exe", "irsync.exe"])
 
 
 class NotWindowsTest(unittest.TestCase):

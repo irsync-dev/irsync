@@ -19,6 +19,7 @@ fileset init   [OPTIONS] PATH
 fileset update [OPTIONS] PATH
 fileset check  [OPTIONS] PATH
 fileset list   [-v] [--manifest MPATH] PATH [PATTERN]
+fileset man    [--html] [fileset | irsync | irsync.toml]
 ```
 
 `PATH` is the root of the tree and must be a directory.
@@ -84,6 +85,26 @@ manifest can be listed without its tree.
 
 With a `PATTERN`, only the entries whose path matches it are listed. Quote the
 pattern, or the shell expands it first.
+
+### man
+
+`man` shows this page, or irsync's pages: `irsync` or `irsync.toml`.
+`fileset --man`, `fileset help --man` and `fileset help --full` do the
+same. `--html` opens the page as HTML in the default browser.
+
+<div class="unix">
+
+On Linux, macOS and FreeBSD it runs `man`.
+
+</div>
+
+<div class="windows">
+
+Windows has no `man`. There `fileset man` opens the HTML copy beside
+`fileset.exe` in the default browser, and prints the page as text over
+SSH, when the output is not a terminal, or when the HTML copy is missing.
+
+</div>
 
 ## Options
 
