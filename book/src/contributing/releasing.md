@@ -391,7 +391,13 @@ source is [`irsync-installer.ps1.in`](../../../packaging/installer/irsync-instal
 
 [`release.yml`](../../../.github/workflows/release.yml) is made by
 [`release-yml.sh`](../../../.github/scripts/release-yml.sh) from what `dist generate` writes (cargo
-dist 0.34.0), with `--draft` added so the release is created as a draft.
+dist 0.34.0), with these changes: `--draft`, so the release is created as a
+draft; a read-only token at the top of the workflow, as in every other one;
+and dist installed from its release archive, checked against the SHA-256 in
+[`dev-setup.py`](../../../tools/dev-setup.py) (`TOOL_SHA256`), in place of
+dist's installer script, which runs unchecked. dist's rustup step goes too:
+only a build in a container runs it, and `release-yml.sh` refuses a
+`container` in the config.
 dist does not manage the file any more (`allow-dirty = ["ci"]` in
 [`dist-workspace.toml`](../../../dist-workspace.toml)). Never edit it by hand. The settings are in
 [`dist-workspace.toml`](../../../dist-workspace.toml), and the package is described in
@@ -402,7 +408,9 @@ dist does not manage the file any more (`allow-dirty = ["ci"]` in
 ```
 
 and commit the result. `.github/scripts/release-yml.sh check` says whether
-the file is up to date; CI runs it.
+the file is up to date; CI runs it. When you change `cargo-dist-version`,
+update dist's hashes in [`dev-setup.py`](../../../tools/dev-setup.py) too:
+`release-yml.sh` refuses a version it has no hashes for.
 
 The installers are not dist's. [`dist-workspace.toml`](../../../dist-workspace.toml) lists
 `irsync-installer.sh` and `irsync-installer.ps1` under `extra-artifacts`, and dist builds

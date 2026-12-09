@@ -3,10 +3,12 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Keeps .github/workflows/release.yml. dist writes it, with two changes: the
+"""Keeps .github/workflows/release.yml. dist writes it, with these changes: the
 release is made as a draft (`gh release create --draft`), so a maintainer
-can sign the files before anyone sees them, and the workflow's token may only
-read the repo; the one job that writes, host, asks for its own rights.
+can sign the files before anyone sees them; the workflow's token may only
+read the repo, and the one job that writes, host, asks for its own rights;
+and dist itself is installed from a release archive checked against its pin
+in tools/dev-setup.py, not by dist's installer script, which runs unchecked.
 
 dist-workspace.toml has allow-dirty = ["ci"], so dist no longer manages
 release.yml, and `dist generate --check` ignores it. release-yml.sh does that
@@ -31,6 +33,29 @@ NAME = "release-yml.sh"
 CONFIG = "dist-workspace.toml"
 WORKFLOW = ".github/workflows/release.yml"
 JOB_RE = re.compile(r"  [A-Za-z0-9_-]+:")
+DEV_SETUP = "tools/dev-setup.py"
+# The step dist writes into plan, and the one it writes into
+# build-local-artifacts, which runs the installer the plan names
+# (curl | sh, or irm | iex on Windows).
+INSTALL_STEP = "      - name: Install dist"
+PLAN_INSTALL_RE = re.compile(
+    r"""        run: "curl --proto '=https' --tlsv1\.2 -LsSf """
+    r"""https://github\.com/axodotdev/cargo-dist/releases/download/v[^/]+/"""
+    r'cargo-dist-installer\.sh \| sh"')
+MATRIX_INSTALL = "        run: ${{ matrix.install_dist.run }}"
+# rustup by curl | sh, for a build in a container. None of ours is.
+RUSTUP_STEP = "      - name: Install Rust non-interactively if not already installed"
+# Each runner of the release ($RUNNER_OS-$RUNNER_ARCH) and the dist build it
+# runs: the musl one on Linux, x86_64 on Windows (dist has no ARM64 Windows
+# build; it runs emulated).
+DIST_BUILDS = [
+    ("Linux-X64", "x86_64-unknown-linux-musl"),
+    ("Linux-ARM64", "aarch64-unknown-linux-musl"),
+    ("macOS-X64", "x86_64-apple-darwin"),
+    ("macOS-ARM64", "aarch64-apple-darwin"),
+    ("Windows-X64", "x86_64-pc-windows-msvc"),
+    ("Windows-ARM64", "x86_64-pc-windows-msvc"),
+]
 
 
 def die(msg):
@@ -144,7 +169,107 @@ def generate(tmp):
     if not done:
         die("no '- id: cargo-dist' step in build-global-artifacts; "
             "did dist change its template?")
-    return out
+    return pin_dist(out)
+
+
+def dist_pins():
+    """dist's version and the SHA-256 of each build in DIST_BUILDS, from
+    dist-workspace.toml and tools/dev-setup.py."""
+    config = [l for l in read_lines(CONFIG) if not l.lstrip().startswith("#")]
+    if any("container" in l for l in config):
+        die(f"{CONFIG} names a container; release-yml.sh drops dist's rustup step, "
+            "which a build in a container needs")
+    version = next((m.group(1) for l in config
+                    if (m := re.fullmatch(r'cargo-dist-version = "(.*)"', l))), None)
+    if not version:
+        die(f"no cargo-dist-version in {CONFIG}")
+    try:
+        setup = "\n".join(read_lines(DEV_SETUP))
+    except OSError as e:
+        die(f"{e.filename}: {e.strerror}")
+    m = re.search(r'^ *"cargo-dist": "([^"]+)",', setup, re.M)
+    if not m or m.group(1) != version:
+        die(f"{DEV_SETUP} has no hashes for cargo-dist {version} (TOOL_HASHES_FOR); "
+            "update them with cargo-dist-version")
+    pins = {}
+    for _, target in DIST_BUILDS:
+        m = re.search(rf'^ *"cargo-dist:{re.escape(target)}": "([0-9a-f]{{64}})",', setup, re.M)
+        if not m:
+            die(f"{DEV_SETUP} has no SHA-256 for cargo-dist on {target} (TOOL_SHA256)")
+        pins[target] = m.group(1)
+    return version, pins
+
+
+def install_dist(version, pins, dest):
+    """The body of an Install dist step: download the runner's dist build,
+    check it against its pin, and put it in dest, on PATH."""
+    cases = [f"            {runner}) t={target} ext={'zip' if 'windows' in target else 'tar.xz'}"
+             f" sum={pins[target]} ;;" for runner, target in DIST_BUILDS]
+    url = f"https://github.com/axodotdev/cargo-dist/releases/download/v{version}/cargo-dist-$t.$ext"
+    return [
+        "        # A dist build checked against its pin in tools/dev-setup.py, in place",
+        "        # of dist's installer script (release-yml.sh).",
+        "        shell: bash",
+        "        run: |",
+        '          case "$RUNNER_OS-$RUNNER_ARCH" in',
+        *cases,
+        '            *) echo "no pinned dist build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;',
+        "          esac",
+        "          curl --proto '=https' --tlsv1.2 -fsSL -o \"$RUNNER_TEMP/dist.$ext\" " f'"{url}"',
+        "          if command -v sha256sum > /dev/null; then",
+        '            echo "$sum  $RUNNER_TEMP/dist.$ext" | sha256sum --check -',
+        "          else",
+        '            echo "$sum  $RUNNER_TEMP/dist.$ext" | shasum -a 256 --check -',
+        "          fi",
+        f'          mkdir -p "{dest}"',
+        '          if [ "$ext" = zip ]; then',
+        '            pwsh -NoProfile -Command "Expand-Archive -LiteralPath \\"$RUNNER_TEMP/dist.zip\\"'
+        ' -DestinationPath \\"$RUNNER_TEMP/cargo-dist-$t\\""',
+        f'            cp "$RUNNER_TEMP/cargo-dist-$t/dist.exe" "{dest}/"',
+        "          else",
+        '            tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"',
+        f'            cp "$RUNNER_TEMP/cargo-dist-$t/dist" "{dest}/"',
+        "          fi",
+        f'          echo "{dest}" >> "$GITHUB_PATH"',
+    ]
+
+
+def step_end(lines, i):
+    """The index of the line after the step that starts at lines[i]."""
+    j = i + 1
+    while j < len(lines) and not (lines[j].startswith("      - ") or JOB_RE.fullmatch(lines[j])):
+        j += 1
+    return j
+
+
+def pin_dist(lines):
+    """Installs dist from a checked archive in plan and build-local-artifacts,
+    and drops the rustup step, which only a build in a container runs."""
+    version, pins = dist_pins()
+
+    found = [i for i, l in enumerate(lines) if PLAN_INSTALL_RE.fullmatch(l)]
+    if len(found) != 1:
+        die(f"expected one dist installer (curl | sh) in plan in what dist wrote, "
+            f"found {len(found)}; did dist change its template?")
+    start = max((i for i in range(found[0]) if lines[i] == INSTALL_STEP), default=None)
+    if start is None or step_end(lines, start) != found[0] + 1:
+        die("the dist installer in plan is not in an 'Install dist' step; "
+            "did dist change its template?")
+    # plan uploads ~/.cargo/bin/dist for the later jobs (Cache dist).
+    lines[start + 1:found[0] + 1] = install_dist(version, pins, "$HOME/.cargo/bin")
+
+    found = [i for i, l in enumerate(lines) if l == MATRIX_INSTALL]
+    if len(found) != 1 or lines[found[0] - 1] != INSTALL_STEP:
+        die(f"expected one 'Install dist' step with {MATRIX_INSTALL.strip()} in what dist "
+            f"wrote, found {len(found)}; did dist change its template?")
+    lines[found[0]:found[0] + 1] = install_dist(version, pins, "$RUNNER_TEMP/dist-bin")
+
+    found = [i for i, l in enumerate(lines) if l == RUSTUP_STEP]
+    if len(found) != 1:
+        die(f"expected one rustup step in what dist wrote, found {len(found)}; "
+            "did dist change its template?")
+    del lines[found[0]:step_end(lines, found[0])]
+    return lines
 
 
 def run(argv):

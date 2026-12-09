@@ -92,6 +92,14 @@ class PinTests(unittest.TestCase):
             self.assertIsInstance(perms, dict, f"{name}: no top-level permissions block")
             self.assertNotIn("write", perms.values(), name)
 
+    def test_nothing_downloaded_is_piped_into_a_shell(self):
+        # release-yml.sh installs dist from a checked archive in place of
+        # dist's installer scripts, and drops its rustup step (OpenSSF
+        # Scorecard, Pinned-Dependencies).
+        for name in workflow_files():
+            self.assertNotRegex(read(name), r"\| *(sh|bash|iex)\b", name)
+        self.assertNotIn("matrix.install_dist", read("release.yml"))
+
     def test_no_unpinned_pip_install(self):
         for name in workflow_files():
             self.assertNotRegex(read(name), r"pip3? install(?!.*--require-hashes)", name)

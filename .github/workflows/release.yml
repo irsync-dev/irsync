@@ -64,10 +64,34 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - name: Install dist
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        # A dist build checked against its pin in tools/dev-setup.py, in place
+        # of dist's installer script (release-yml.sh).
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) t=x86_64-unknown-linux-musl ext=tar.xz sum=f274b9889e93333a52cdcab86b93ab04b875b8ef4eebc7f8589514e0aff827e6 ;;
+            Linux-ARM64) t=aarch64-unknown-linux-musl ext=tar.xz sum=aac7d48901f5283b53e136dd0498782c88a3350dfa4a5e88f4c3e0ba7e486eea ;;
+            macOS-X64) t=x86_64-apple-darwin ext=tar.xz sum=6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773 ;;
+            macOS-ARM64) t=aarch64-apple-darwin ext=tar.xz sum=d1eec30e63eed23e5a5bd48fe96eae314799811bffca254ec1d2264638ba1890 ;;
+            Windows-X64) t=x86_64-pc-windows-msvc ext=zip sum=7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6 ;;
+            Windows-ARM64) t=x86_64-pc-windows-msvc ext=zip sum=7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6 ;;
+            *) echo "no pinned dist build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/dist.$ext" "https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-$t.$ext"
+          if command -v sha256sum > /dev/null; then
+            echo "$sum  $RUNNER_TEMP/dist.$ext" | sha256sum --check -
+          else
+            echo "$sum  $RUNNER_TEMP/dist.$ext" | shasum -a 256 --check -
+          fi
+          mkdir -p "$HOME/.cargo/bin"
+          if [ "$ext" = zip ]; then
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/dist.zip\" -DestinationPath \"$RUNNER_TEMP/cargo-dist-$t\""
+            cp "$RUNNER_TEMP/cargo-dist-$t/dist.exe" "$HOME/.cargo/bin/"
+          else
+            tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"
+            cp "$RUNNER_TEMP/cargo-dist-$t/dist" "$HOME/.cargo/bin/"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Cache dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -123,13 +147,6 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Install Rust non-interactively if not already installed
-        if: ${{ matrix.container }}
-        run: |
-          if ! command -v cargo > /dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-            echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          fi
       - name: "Put an unzip on PATH"
         if: "runner.os == 'Windows'"
         run: "command -v unzip || echo \"$GITHUB_WORKSPACE/.github/unzip\" >> \"$GITHUB_PATH\""
@@ -140,7 +157,34 @@ jobs:
           "fallback": "none"
           "tool": "uv@0.13.8"
       - name: Install dist
-        run: ${{ matrix.install_dist.run }}
+        # A dist build checked against its pin in tools/dev-setup.py, in place
+        # of dist's installer script (release-yml.sh).
+        shell: bash
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) t=x86_64-unknown-linux-musl ext=tar.xz sum=f274b9889e93333a52cdcab86b93ab04b875b8ef4eebc7f8589514e0aff827e6 ;;
+            Linux-ARM64) t=aarch64-unknown-linux-musl ext=tar.xz sum=aac7d48901f5283b53e136dd0498782c88a3350dfa4a5e88f4c3e0ba7e486eea ;;
+            macOS-X64) t=x86_64-apple-darwin ext=tar.xz sum=6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773 ;;
+            macOS-ARM64) t=aarch64-apple-darwin ext=tar.xz sum=d1eec30e63eed23e5a5bd48fe96eae314799811bffca254ec1d2264638ba1890 ;;
+            Windows-X64) t=x86_64-pc-windows-msvc ext=zip sum=7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6 ;;
+            Windows-ARM64) t=x86_64-pc-windows-msvc ext=zip sum=7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6 ;;
+            *) echo "no pinned dist build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/dist.$ext" "https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-$t.$ext"
+          if command -v sha256sum > /dev/null; then
+            echo "$sum  $RUNNER_TEMP/dist.$ext" | sha256sum --check -
+          else
+            echo "$sum  $RUNNER_TEMP/dist.$ext" | shasum -a 256 --check -
+          fi
+          mkdir -p "$RUNNER_TEMP/dist-bin"
+          if [ "$ext" = zip ]; then
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/dist.zip\" -DestinationPath \"$RUNNER_TEMP/cargo-dist-$t\""
+            cp "$RUNNER_TEMP/cargo-dist-$t/dist.exe" "$RUNNER_TEMP/dist-bin/"
+          else
+            tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"
+            cp "$RUNNER_TEMP/cargo-dist-$t/dist" "$RUNNER_TEMP/dist-bin/"
+          fi
+          echo "$RUNNER_TEMP/dist-bin" >> "$GITHUB_PATH"
       # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
