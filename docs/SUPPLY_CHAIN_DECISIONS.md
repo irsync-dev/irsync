@@ -229,7 +229,7 @@ differ, the code is what shipped.
     can drift away from what protects users. Cost if wrong: a visitor may
     read a middling score as neglect. The table is there to answer that.
 
-24. **`ssh-key` is a release candidate, pinned exactly (`=0.7.0-rc.12`).**
+24. **`ssh-key` 0.7, not 0.6.**
     0.6 lists the old `rsa` and `crypto-bigint` as optional parts. We
     never build them, but they sit in `Cargo.lock` with open advisories
     (RUSTSEC-2023-0071, RUSTSEC-2026-0387), next to a second, older copy
@@ -238,10 +238,11 @@ differ, the code is what shipped.
     with the same cipher and key derivation. Checked by hand on
     2026-11-20: irsync 0.1.0-beta.3 and `ssh-keygen` read keys the new
     build writes, and the new build reads theirs, plain and encrypted. Why: fewer crates, and
-    no known-weak code in the lock file. Cost if wrong: a release
-    candidate can still change or carry a bug in how identity keys are
-    read and written. The exact pin means nothing moves until we move
-    it; go to 0.7.0 when it is released.
+    no known-weak code in the lock file. Cost if wrong: a young major
+    release can carry a bug in how identity keys are read and written. We
+    took release candidates, pinned exactly, from 2026-11-20 until 0.7.0
+    came out on 2026-12-05 (#211); since then it is an ordinary `"0.7"`
+    requirement.
 
 25. **aws-lc-rs in place of ring as the TLS crypto library** (2026-11-22,
     issue 240). The hybrid key exchange that keeps a recorded connection
@@ -330,7 +331,7 @@ differ, the code is what shipped.
     `platform/windows.rs`.
 
 30. **`ctrlc` for Ctrl-C on Windows** (2026-11-23, `filegen`, version
-    3.5.2, pinned exactly). `filegen` stops a run cleanly on an interrupt:
+    3.5). `filegen` stops a run cleanly on an interrupt:
     the step in flight finishes, the state is saved, and it exits with 130;
     a second interrupt exits at once. On Unix it installs SIGINT and SIGTERM
     handlers through `nix`; on Windows `ctrlc` registers a console control
@@ -343,12 +344,9 @@ differ, the code is what shipped.
     there. Why this crate: it is the common choice for this one job, small,
     and on Windows depends only on `windows-sys` 0.61, already in
     `Cargo.lock`. It is maintained by Antti Keränen (Detegr). Built only
-    for Windows. Why 3.5.2: 3.5.3 was under a week old on 2026-11-23.
-    3.5.2 asks for `nix` 0.31, which no single target builds (`ctrlc`
-    needs `nix` on Unix only, `filegen` needs `ctrlc` on Windows only), but
-    which appears in `Cargo.lock` and which cargo-deny counts as a second
-    `nix` version once Windows is among its targets. Move to 3.5.3 after
-    2026-11-25: it takes `nix` 0.32, which removes that entry. Cost if
+    for Windows. It was pinned to 3.5.2 at first, because 3.5.3 was under
+    a week old on 2026-11-23; since 3.5.3 it takes the same `nix` 0.32 as
+    the rest of the workspace, and the pin went on 2026-12-09. Cost if
     wrong: the replacement is one `SetConsoleCtrlHandler` call through
     `windows-sys`, with a `// SAFETY:` comment.
 
@@ -368,20 +366,16 @@ differ, the code is what shipped.
     on the entry matches nothing, and the check fails (`-D
     advisory-not-detected`) until it is removed.
 
-32. **Windows joins the targets in `deny.toml`, with a temporary skip of
-    `nix` 0.31** (2026-11-23). `filegen` and `fileset` are built for
-    `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, so an advisory,
+32. **Windows joins the targets in `deny.toml`** (2026-11-23). `filegen`
+    and `fileset` are built for `x86_64-pc-windows-msvc` and
+    `aarch64-pc-windows-msvc`, so an advisory,
     a license or a duplicate in a crate only they use would otherwise go
     unseen. The check now covers the Windows-only crates of the whole
     workspace, not only those two tools'. It also showed a second `nix`:
-    `ctrlc` is pinned to 3.5.2 (30), which asks for `nix` 0.31, while the rest
-    is on 0.32. No single target builds both, but `Cargo.lock` holds both and
-    cargo-deny counts them. The duplicate is skipped as `nix@0.31`, with
-    `ctrlc` as the reason, in the same single-entry form as the others (26).
-    Both this skip and the pin go when `ctrlc` moves to 3.5.3, which is not
-    before 2026-11-25, because 3.5.3 was under a week old on 2026-11-23. The
-    check fails on the skip once it no longer matches (`-D unmatched-skip`),
-    so it cannot be forgotten. Cost if wrong: a Windows-only crate we do not
+    `ctrlc` 3.5.2 (30) asked for `nix` 0.31 while the rest was on 0.32.
+    No single target built both, but `Cargo.lock` held both and cargo-deny
+    counted them, so `nix@0.31` was skipped until `ctrlc` moved to 3.5.3,
+    which takes 0.32. That skip is gone. Cost if wrong: a Windows-only crate we do not
     answer for can fail the check after a routine `cargo update`, and then
     needs the usual fix or entry (see "Accepting an advisory" and "Accepting
     a second version of a crate" in the book's supply chain page).

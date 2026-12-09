@@ -62,10 +62,8 @@ maintainer can do. Why each choice was made is in
 
   One advisory is accepted today: RUSTSEC-2026-0543, because `chrono` is
   unmaintained. It is built on Windows only, through `netwatch` (iroh); see
-  [issue 174](https://github.com/irsync-dev/irsync/issues/174). Among the
-  accepted duplicates, one is temporary: `nix` 0.31, which `ctrlc` 3.5.2 asks
-  for while everything else is on 0.32. It goes when `ctrlc` moves to 3.5.3,
-  which is not before 2026-11-25. The reasons are in [`deny.toml`](../../../deny.toml) and in
+  [issue 174](https://github.com/irsync-dev/irsync/issues/174). The reasons
+  are in [`deny.toml`](../../../deny.toml) and in
   [Accepting an advisory](#accepting-an-advisory) and
   [Accepting a second version of a crate](#accepting-a-second-version-of-a-crate).
 - The licenses of every crate in [`Cargo.lock`](../../../Cargo.lock), for every platform, are
