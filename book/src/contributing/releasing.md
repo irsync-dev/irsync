@@ -691,13 +691,32 @@ is not a member of `irsync-dev`, not on yours. With that account, fork
 `microsoft/winget-pkgs`, make the token, and store it
 ([Supply chain security](supply-chain.md#maintainer-steps), steps 3 and 4).
 Then send the first version of the packages by hand, from a checkout of
-`main`, with [komac](https://github.com/russellbanks/Komac) installed and
-the token in `GITHUB_TOKEN`:
+`main`, with [komac](https://github.com/russellbanks/Komac) installed
+(`winget install RussellBanks.Komac` on Windows). Write the manifests
+first, while `gh` still uses your own login, then give komac the token in
+`GITHUB_TOKEN` for this one command, typed in without echo so it stays out
+of your shell's history, and remove it afterwards. In Git Bash or another
+Unix shell:
 
 ```sh
 packaging/winget/winget-manifests.sh v0.1.0-beta.8 winget-out
+read -rs GITHUB_TOKEN && export GITHUB_TOKEN
 komac submit winget-out --all
+unset GITHUB_TOKEN
 ```
+
+In PowerShell 7:
+
+```powershell
+packaging\winget\winget-manifests.cmd v0.1.0-beta.8 winget-out
+$env:GITHUB_TOKEN = Read-Host -MaskInput "winget token"
+komac submit winget-out --all
+Remove-Item Env:GITHUB_TOKEN
+```
+
+In Windows PowerShell 5.1, which has no `-MaskInput`, read the token with
+`$env:GITHUB_TOKEN = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString "winget token")).Password`
+instead.
 
 This opens a "New package" pull request for `irsync.irsync.beta` and
 `irsync.irsync.alpha`. Answer the moderators there if they ask. Each
