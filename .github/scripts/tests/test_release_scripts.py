@@ -1459,8 +1459,13 @@ class ReleaseYmlTests(unittest.TestCase):
     LOCAL = "  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
     GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
 
-    def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL):
-        workflow = ("jobs:\n" + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
+    # dist gives the whole workflow write access; release-yml.sh makes it read.
+    TOP_WRITE = 'permissions:\n  "contents": "write"\n'
+    TOP_READ = 'permissions:\n  "contents": "read"\n'
+
+    def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL,
+                   top=TOP_WRITE):
+        workflow = (top + "jobs:\n" + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
                     + self.CREATE * create_lines + "done\n")
         env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ["PATH"],
                    FAKE_WORKFLOW=workflow)
@@ -1471,7 +1476,7 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
         self.assertEqual(self.read_repo(".github/workflows/release.yml"), self.OLD)
 
-    WRITTEN = ("jobs:\n" + LOCAL + GLOBAL.replace("      - id:", SETUP + "      - id:")
+    WRITTEN = (TOP_READ + "jobs:\n" + LOCAL + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + DRAFT + "done\n")
 
     def test_write_adds_draft_before_artifacts(self):
@@ -1535,6 +1540,21 @@ class ReleaseYmlTests(unittest.TestCase):
         r = self.run_script("write")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(self.CLEANUP + self.COPY, self.read_repo(".github/workflows/release.yml"))
+
+    def test_write_makes_the_top_level_permission_read_only(self):
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        written = self.read_repo(".github/workflows/release.yml")
+        self.assertTrue(written.startswith(self.TOP_READ), written)
+        self.assertNotIn('"contents": "write"', written)
+
+    def test_no_top_level_write_fails(self):
+        for top in ["", self.TOP_WRITE * 2]:
+            with self.subTest(top=top):
+                r = self.run_script("write", top=top)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("top-level contents: write", r.stderr)
+                self.assert_untouched()
 
     def test_no_cleanup_line_fails(self):
         for n in [0, 2]:
