@@ -88,8 +88,6 @@ def job_text(name, job_id):
 class PinTests(unittest.TestCase):
     def test_top_level_permissions_read_only(self):
         for name, wf in load_workflows().items():
-            if name == "release.yml":  # written by dist
-                continue
             perms = wf.get("permissions")
             self.assertIsInstance(perms, dict, f"{name}: no top-level permissions block")
             self.assertNotIn("write", perms.values(), name)

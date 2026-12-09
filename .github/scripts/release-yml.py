@@ -3,9 +3,10 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Keeps .github/workflows/release.yml. dist writes it, with one change: the
+"""Keeps .github/workflows/release.yml. dist writes it, with two changes: the
 release is made as a draft (`gh release create --draft`), so a maintainer
-can sign the files before anyone sees them.
+can sign the files before anyone sees them, and the workflow's token may only
+read the repo; the one job that writes, host, asks for its own rights.
 
 dist-workspace.toml has allow-dirty = ["ci"], so dist no longer manages
 release.yml, and `dist generate --check` ignores it. release-yml.sh does that
@@ -76,6 +77,18 @@ def generate(tmp):
     create = next(l for l in lines if "gh release create" in l)
     if " --draft artifacts/*" not in create:
         die("could not add --draft before artifacts/*; did dist change its template?")
+
+    # dist gives the whole workflow write access to the repo. Only the host
+    # job creates the release, and it asks for contents: write itself; plan,
+    # the builds and announce only read. OpenSSF Scorecard counts a top-level
+    # write against the repo (Token-Permissions).
+    top = ["permissions:", '  "contents": "write"']
+    found = sum(lines[i:i + 2] == top for i in range(len(lines) - 1))
+    if found != 1:
+        die(f"expected one top-level contents: write in what dist wrote, found {found}; "
+            "did dist change its template?")
+    i = next(i for i in range(len(lines) - 1) if lines[i:i + 2] == top)
+    lines[i + 1] = '  "contents": "read"'
 
     # The host job attaches artifacts/* to the release. dist-manifest.json
     # gets there through the artifact list, read seconds after the manifest is
