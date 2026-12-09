@@ -404,6 +404,15 @@ $export_line" ;;
   if [ "$no_fileset" = yes ]; then
     say "installed without fileset: $from has none"
   fi
+  if [ "$no_docs" = yes ]; then
+    say "installed without the HTML manual: $from has none"
+  elif [ "$docs" = no ]; then
+    say "warning: cannot write to $doc,
+  so the HTML manual was not installed. Check that you own that directory
+  and can write to it, then run again."
+  else
+    say "the manual as HTML is in $doc"
+  fi
   if [ "$no_pages" = yes ]; then
     say "installed without the manual pages: $from has none"
   elif [ "$pages" = no ]; then
@@ -414,15 +423,6 @@ $export_line" ;;
     say "the manual is in place: man irsync (also man fileset and man irsync.toml)"
   else
     say "the manual is in place: man irsync (also man fileset and man irsync.toml) finds it once ~/.local/bin is on your PATH"
-  fi
-  if [ "$no_docs" = yes ]; then
-    say "installed without the HTML manual: $from has none"
-  elif [ "$docs" = no ]; then
-    say "warning: cannot write to $doc,
-  so the HTML manual was not installed. Check that you own that directory
-  and can write to it, then run again."
-  else
-    say "the manual as HTML is in $doc"
   fi
 }
 

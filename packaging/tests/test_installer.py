@@ -43,7 +43,7 @@ FILES += DOCS
 
 # What the installer runs, besides uname, a downloader and a checksum tool.
 # GNU tar runs xz to read .tar.xz; bsdtar reads it on its own.
-TOOLS = ["sh", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat", "tar", "xz",
+TOOLS = ["sh", "mktemp", "rm", "rmdir", "mkdir", "cp", "mv", "chmod", "cat", "tar", "xz",
          "grep", "printf", "sleep"]
 
 FAKE_UNAME = """#!/bin/sh
