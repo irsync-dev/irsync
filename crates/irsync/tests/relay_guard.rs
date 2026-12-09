@@ -30,8 +30,28 @@ async fn relay_only(map: &RelayMap, alpns: Vec<Vec<u8>>) -> Endpoint {
         .bind()
         .await
         .expect("bind relay-only endpoint");
-    within(ep.online()).await;
+    within(online(&ep, map)).await;
     ep
+}
+
+/// Waits until `ep` is connected to its home relay. iroh picks that relay
+/// from a network report whose one probe of each relay has 3 s to answer,
+/// and after a report that finds none it waits 20 to 26 s for the next. On
+/// a busy runner the probe can miss, and the endpoint then sits offline
+/// well past [`within`]'s limit (#479). So this asks for a new report every
+/// 2 s instead: any change to the relay map starts one, and adding a relay
+/// that is already there changes nothing else.
+async fn online(ep: &Endpoint, map: &RelayMap) {
+    while tokio::time::timeout(Duration::from_secs(2), ep.online())
+        .await
+        .is_err()
+    {
+        for url in map.urls::<Vec<_>>() {
+            if let Some(config) = map.get(&url) {
+                ep.insert_relay(url, config).await;
+            }
+        }
+    }
 }
 
 /// The test relay, a daemon behind it serving export `m` with `relay` set
