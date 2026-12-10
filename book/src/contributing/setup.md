@@ -22,15 +22,16 @@ The workspace holds irsync itself and the tools that test it: `fileset`
 rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
 nightly the fuzz targets build with, uv, and cargo-nextest, cargo-deny,
-cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook and the pandoc
-that builds the text man pages. The nightly
-is a large download, and only fuzzing and Miri need it. Those nine tools
+cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2, d2
+and the pandoc that builds the text man pages. The nightly
+is a large download, and only fuzzing and Miri need it. Those eleven tools
 are downloaded from their release pages and checked against SHA-256s kept
 in the script. Cargo builds a tool only where its project has no binary for
 your machine, or when the script's hashes are for another version than
-CI's. There is no shellcheck binary for FreeBSD; there the script names the
-package. They are held to the versions CI uses: if you have another
-version, it is replaced. It points git at the repo's hooks. System tools
+CI's. There is no shellcheck or d2 binary for FreeBSD; there the script names
+what to install. They are held to the versions CI uses: if you have another
+version, it is replaced. mdbook-d2 is the exception: it prints no version,
+so a copy you already have is kept. It points git at the repo's hooks. System tools
 such as rsync, Python and a C compiler it only checks, naming the package
 to install. `tools/dev-setup.sh --check` reports without changing anything.
 Run it again whenever you like.

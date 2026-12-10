@@ -47,6 +47,13 @@ env:
   # hash is of the x86_64-unknown-linux-musl archive.
   MDBOOK_VERSION: 0.5.4
   MDBOOK_SHA256: 5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89
+  # mdbook-d2 turns each ```d2 block of the book into a drawing; it runs d2
+  # for that. Held to tools/dev-setup.sh like mdbook: its tests check the
+  # versions and hashes. Both hashes are of the Linux x86_64 archive.
+  MDBOOK_D2_VERSION: 0.3.10
+  MDBOOK_D2_SHA256: 90b67c84cd8f7b4e034109a80370ae7a23fa806b78a04819d13fd9eb958fdfc7
+  D2_VERSION: 0.11.0
+  D2_SHA256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
 
 jobs:
   staging:
@@ -96,6 +103,19 @@ jobs:
           echo "$MDBOOK_SHA256  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check -
           tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP/mdbook"
           echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
+      - name: Install mdbook-d2 and d2 (the book's diagrams)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d2"
+          curl -sSfL -o "$RUNNER_TEMP/mdbook-d2.tar.gz" \
+            "https://github.com/danieleades/mdbook-d2/releases/download/v$MDBOOK_D2_VERSION/mdbook-d2-x86_64-unknown-linux-musl.tar.gz"
+          echo "$MDBOOK_D2_SHA256  $RUNNER_TEMP/mdbook-d2.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/mdbook-d2.tar.gz" -C "$RUNNER_TEMP/d2" mdbook-d2
+          curl -sSfL -o "$RUNNER_TEMP/d2.tar.gz" \
+            "https://github.com/terrastruct/d2/releases/download/v$D2_VERSION/d2-v$D2_VERSION-linux-amd64.tar.gz"
+          echo "$D2_SHA256  $RUNNER_TEMP/d2.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/d2.tar.gz" -C "$RUNNER_TEMP/d2" --strip-components=2 "d2-v$D2_VERSION/bin/d2"
+          echo "$RUNNER_TEMP/d2" >> "$GITHUB_PATH"
       - name: Build irsync (for the flag check)
         run: cargo build -p irsync
       - name: Install minisign (the install script tests need it)

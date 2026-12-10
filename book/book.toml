@@ -11,3 +11,10 @@ additional-css = ["theme/tokens.css", "theme/irsync.css"]
 additional-js = ["theme/picker.js", "theme/home-link.js", "theme/switcher.js", "theme/a11y.js"]
 git-repository-url = "https://github.com/irsync-dev/irsync"
 edit-url-template = "https://github.com/irsync-dev/irsync/edit/main/book/{path}"
+
+# Draws each ```d2 block as an SVG drawing in the page, at build time, so it
+# needs no script in the browser. mdbook-d2 runs d2 for it; site/build.sh
+# checks both, and tools/dev-setup.sh installs them at site.yml's versions.
+# A diagram that does not draw stops the build, instead of leaving a gap.
+[preprocessor.d2]
+fail-on-error = true

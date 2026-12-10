@@ -48,11 +48,17 @@ class BuildMdbookVersionTests(unittest.TestCase):
         return subprocess.run([os.path.join(self.tmp, "site", "build.sh")],
                               env=dict(env, PATH=self.bin), capture_output=True, text=True)
 
-    def pin(self):
-        return re.search(r"^ *MDBOOK_VERSION: *([0-9.]+)$", SITE_YML.read_text(), re.M).group(1)
+    def pin(self, name="MDBOOK_VERSION"):
+        return re.search(rf"^ *{name}: *([0-9.]+)$", SITE_YML.read_text(), re.M).group(1)
+
+    def diagram_tools(self, d2=None):
+        """mdbook-d2, which prints no version, and d2, at CI's version or d2."""
+        self.fake("mdbook-d2", "exit 2")
+        self.fake("d2", f"echo v{d2 or self.pin('D2_VERSION')}")
 
     def test_ci_version_builds(self):
         self.fake("mdbook", f"echo mdbook v{self.pin()}")
+        self.diagram_tools()
         r = self.build()
         # Past the check: only the fake tool's failure.
         self.assertEqual(r.returncode, 1, r.stderr)
@@ -69,6 +75,27 @@ class BuildMdbookVersionTests(unittest.TestCase):
         r = self.build()
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("mdbook not found; tools/dev-setup.sh installs it", r.stderr)
+
+    def test_another_d2_stops_the_build(self):
+        self.fake("mdbook", f"echo mdbook v{self.pin()}")
+        self.diagram_tools(d2="0.0.1")
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"the site is built with d2 {self.pin('D2_VERSION')}, found 0.0.1", r.stderr)
+
+    def test_missing_d2_stops_the_build(self):
+        self.fake("mdbook", f"echo mdbook v{self.pin()}")
+        self.fake("mdbook-d2", "exit 2")
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("d2 not found; tools/dev-setup.sh installs it", r.stderr)
+
+    def test_missing_mdbook_d2_stops_the_build(self):
+        self.fake("mdbook", f"echo mdbook v{self.pin()}")
+        self.fake("d2", f"echo v{self.pin('D2_VERSION')}")
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("mdbook-d2 not found; tools/dev-setup.sh installs it", r.stderr)
 
 
 if __name__ == "__main__":
