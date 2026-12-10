@@ -14,7 +14,8 @@ Installs what it can without root: rustup itself, the toolchain from
 rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
 from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny, cargo-fuzz,
-zizmor, dist, actionlint, shellcheck and mdbook. Those eight are downloaded
+zizmor, dist, actionlint, shellcheck, mdbook and the pandoc that builds the
+text man pages. Those nine are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
 builds one of the crates only where it has no binary for the machine, or
 the hashes here are for another version than CI's (actionlint and
@@ -144,6 +145,24 @@ SHELLCHECK_SHA256 = {
     "darwin.x86_64": "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
     "darwin.aarch64": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
     "windows.x86_64": "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e",
+}
+
+# pandoc, for the Windows text man pages (crates/irsync-man/pages): another
+# version wraps plain text differently, so tools/build-man.sh builds and
+# checks them only with the version in that folder's pandoc-version file.
+# The release binary is downloaded, checked against the SHA-256 below and put
+# next to the cargo tools; the system's pandoc stays and builds the man
+# pages. There is none for FreeBSD. To move to a new version, change
+# pandoc-version, rebuild the pages, and take these lines from the release
+# page (ci.yml has the two Linux ones as well);
+# tools/tests/test_dev_setup.py holds them together.
+PANDOC_HASHES_FOR = "3.14"
+PANDOC_SHA256 = {
+    "linux-amd64": "c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8",
+    "linux-arm64": "c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f",
+    # .zip, not .tar.gz, and its folder is named for the CPU.
+    "arm64-macOS": "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304",
+    "x86_64-macOS": "891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270",
 }
 
 check_only = False
@@ -592,6 +611,36 @@ def install_shellcheck():
                       f"shellcheck-v{SHELLCHECK_PIN}/shellcheck") == 0
 
 
+def pandoc_plat():
+    cpu = machine()
+    if OS == "Linux":
+        cpu = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(cpu)
+        return f"linux-{cpu}" if cpu else ""
+    if OS == "Darwin":
+        cpu = {"x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(cpu)
+        return f"{cpu}-macOS" if cpu else ""
+    return ""
+
+
+def install_pandoc(pin):
+    """Returns False if it cannot install; the caller reports."""
+    plat = pandoc_plat()
+    want = PANDOC_SHA256.get(plat)
+    if not want:
+        return False
+    base = f"https://github.com/jgm/pandoc/releases/download/{pin}/pandoc-{pin}-{plat}"
+    if OS == "Darwin":
+        return fetch_tool("pandoc", pin, plat, base + ".zip", want,
+                          f"pandoc-{pin}-{plat.split('-')[0]}/bin/pandoc") == 0
+    return fetch_tool("pandoc", pin, plat, base + ".tar.gz", want, f"pandoc-{pin}/bin/pandoc") == 0
+
+
+def pandoc_version(program):
+    """It prints "pandoc 3.14" first: two numbers, where first_version wants three."""
+    out = output([program, "--version"], stderr=subprocess.DEVNULL)[1]
+    return "\n".join(sed_p(out.split("\n")[0], r"^pandoc(?:\.exe)? +([0-9][0-9.]*).*"))
+
+
 def shellcheck_version(program):
     """It prints its version on the second line: "version: 0.11.0"."""
     out = output([program, "--version"], stderr=subprocess.DEVNULL)[1]
@@ -943,6 +992,22 @@ def system_tools():
         ok("mandoc")
     else:
         bad("mandoc, for the man pages", hint("mandoc"))
+    # The pandoc the text pages are held to. tools/build-man.sh finds it on
+    # PATH or in CARGO_BIN, so a system pandoc ahead of it does no harm.
+    try:
+        pandoc_pin = pin_in("crates/irsync-man/pages/pandoc-version", r"^([0-9][0-9.]*)$")
+    except OSError:
+        pandoc_pin = ""
+    if OS != "Windows" and pandoc_pin == PANDOC_HASHES_FOR and PANDOC_SHA256.get(pandoc_plat()):
+        in_cargo_bin = os.path.join(CARGO_BIN, "pandoc")
+        found = pandoc_pin in (pandoc_version("pandoc"), pandoc_version(in_cargo_bin))
+        if not found and not check_only:
+            found = install_pandoc(pandoc_pin)
+        if found:
+            ok(f"pandoc {pandoc_pin}, for the text man pages")
+        else:
+            warn(f"pandoc {pandoc_pin}, for the text man pages (crates/irsync-man/pages)",
+                 "tools/dev-setup.sh")
 
     # Python 3.11+ (tomllib), for the release, packaging and site scripts:
     # the system's python3, not the one uv runs this program with.
@@ -1032,7 +1097,7 @@ def checkout():
         run("git", "-C", ROOT, "config", "core.hooksPath", ".githooks")
         hooks = ".githooks"
     if hooks == ".githooks":
-        ok("git hooks from .githooks (formatting checked on push)")
+        ok("git hooks from .githooks (formatting checked on push, text man pages on commit)")
     else:
         warn("git hooks", "git config core.hooksPath .githooks")
 

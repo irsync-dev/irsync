@@ -20,7 +20,7 @@ issue; see [SECURITY.md](SECURITY.md).
 git clone https://github.com/irsync-dev/irsync
 cd irsync
 cargo build --workspace
-git config core.hooksPath .githooks   # checks formatting before each push
+git config core.hooksPath .githooks   # checks formatting on push, the text man pages on commit
 ```
 
 Some tests compare irsync with rsync and need GNU rsync 3.1 or newer on your

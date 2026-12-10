@@ -1,0 +1,51 @@
+#!/bin/sh
+# Refuses a commit that leaves the Windows text man pages out of date.
+#
+# The Windows build of irsync carries its man pages as text, checked in
+# under crates/irsync-man/pages and built from book chapters. When a commit
+# touches one of those chapters, the page sources in packaging/man, the
+# build program or the pages themselves, this hook builds the pages from what
+# is staged and compares. Any other commit passes at once.
+#
+# The comparison needs the pandoc named in
+# crates/irsync-man/pages/pandoc-version, because another version wraps the
+# text differently; tools/dev-setup.sh installs it. CI checks the same, so
+# `git commit --no-verify` only moves the failure there.
+# Install once per clone:
+#
+#     git config core.hooksPath .githooks
+set -eu
+
+inputs='^(book/src/reference/|book/src/fileset/reference\.md$|packaging/man/|tools/build-man\.|crates/irsync-man/pages/)'
+if ! git diff --cached --name-only | grep -Eq "$inputs"; then
+    exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# What is staged, not what the working tree holds.
+git checkout-index --all --prefix="$tmp/"
+
+status=0
+"$tmp/tools/build-man.sh" --format text --platform windows --check "$tmp/crates/irsync-man/pages" \
+    2>"$tmp/pre-commit.err" || status=$?
+case $status in
+0) exit 0 ;;
+1)
+    sed -n "s|^build-man.sh: $tmp/\(.*\) is out of date with the book$|pre-commit: \1 is out of date with the book|p" \
+        "$tmp/pre-commit.err" >&2
+    echo "pre-commit: rebuild the pages, stage them, and commit again:" >&2
+    echo "    tools/build-man.sh --format text --platform windows crates/irsync-man/pages" >&2
+    echo "    git add crates/irsync-man/pages" >&2
+    ;;
+3)
+    echo "pre-commit: this commit changes what the text man pages are built from, and they" >&2
+    echo "pre-commit: can only be checked with pandoc $(cat "$tmp/crates/irsync-man/pages/pandoc-version")." >&2
+    echo "pre-commit: tools/dev-setup.sh installs it." >&2
+    ;;
+*)
+    cat "$tmp/pre-commit.err" >&2
+    echo "pre-commit: could not check the text man pages (see above)" >&2
+    ;;
+esac
+exit 1

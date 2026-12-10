@@ -22,8 +22,9 @@ The workspace holds irsync itself and the tools that test it: `fileset`
 rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
 nightly the fuzz targets build with, uv, and cargo-nextest, cargo-deny,
-cargo-fuzz, zizmor, dist, actionlint, shellcheck and mdbook. The nightly
-is a large download, and only fuzzing and Miri need it. Those eight tools
+cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook and the pandoc
+that builds the text man pages. The nightly
+is a large download, and only fuzzing and Miri need it. Those nine tools
 are downloaded from their release pages and checked against SHA-256s kept
 in the script. Cargo builds a tool only where its project has no binary for
 your machine, or when the script's hashes are for another version than
@@ -64,11 +65,16 @@ checks other things; see [Windows](#windows).
   check them with mandoc. [`dev-setup.sh`](../../../tools/dev-setup.sh) checks both and says how to
   install them. The `check` job fails without them. The Windows build
   shows text copies of the pages, checked in under
-  [`crates/irsync-man/pages`](../../../crates/irsync-man/pages); a test compares them with the book
-  only under the pandoc version named in its `pandoc-version` file, which
-  Linux CI installs, and skips under another. After a change to a chapter
-  the pages are built from, rebuild them with that pandoc:
+  [`crates/irsync-man/pages`](../../../crates/irsync-man/pages). Another pandoc version wraps
+  text differently, so they are built and compared with the book only
+  under the version named in its `pandoc-version` file. [`dev-setup.sh`](../../../tools/dev-setup.sh)
+  puts that pandoc next to the cargo tools, on Linux and macOS, beside
+  the system's own; `build-man.sh` finds it there. After a change to a
+  chapter the pages are built from, rebuild them:
   `tools/build-man.sh --format text --platform windows crates/irsync-man/pages`.
+  The [pre-commit hook](#the-hooks) refuses a commit that leaves them
+  out of date, and `tools/ci.sh check` fails. Without that pandoc
+  (FreeBSD has no download) the comparison is skipped, and CI makes it.
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.
@@ -319,17 +325,26 @@ The second clippy run keeps the build without the `otel` feature compiling
 For everyday work you don't need nextest: `cargo test` runs the same
 tests. `tools/ci.sh check` needs it; [`dev-setup.sh`](../../../tools/dev-setup.sh) installs it.
 
-## The pre-push hook
+## The hooks
 
-[`pre-push`](../../../.githooks/pre-push) refuses a push whose commits are not rustfmt-clean, so a
-formatting slip is caught before CI sees it. Every commit being pushed is
-checked with `cargo fmt --all -- --check` in a throwaway worktree: what counts
-is what the remote receives, not the state of the working tree. Install it
-once per clone:
+Two git hooks catch a slip before CI sees it. Install them once per clone
+([`dev-setup.sh`](../../../tools/dev-setup.sh) does it):
 
 ```sh
 git config core.hooksPath .githooks
 ```
+
+[`pre-push`](../../../.githooks/pre-push) refuses a push whose commits are not rustfmt-clean.
+Every commit being pushed is
+checked with `cargo fmt --all -- --check` in a throwaway worktree: what counts
+is what the remote receives, not the state of the working tree.
+
+[`pre-commit`](../../../.githooks/pre-commit) refuses a commit that leaves the Windows text man
+pages out of date. It only acts when the commit touches what they are built
+from (a reference chapter, `packaging/man/`, `tools/build-man.py`) or
+the pages themselves. Then it builds the pages from what is staged with
+`tools/build-man.sh --check` and compares. It needs the pinned pandoc and
+refuses without it; `tools/dev-setup.sh` installs it.
 
 ## Before pushing
 

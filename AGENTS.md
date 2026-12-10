@@ -295,3 +295,11 @@ cargo test -p irsync-netstress -- --include-ignored
   from the landing page.
 - **Formatting is checked on push** by `.githooks/pre-push`. Install it once
   per clone: `git config core.hooksPath .githooks`.
+- **The Windows text man pages are checked in** (`crates/irsync-man/pages`)
+  and must match the book. After a change to a chapter named in
+  `tools/build-man.py` or to `packaging/man/`, rebuild them with
+  `tools/build-man.sh --format text --platform windows crates/irsync-man/pages`
+  and commit them too. That needs the pandoc in
+  `crates/irsync-man/pages/pandoc-version`, which `tools/dev-setup.sh`
+  installs. `.githooks/pre-commit` refuses a commit that leaves them out
+  of date, and `tools/ci.sh check` fails.

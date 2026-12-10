@@ -22,6 +22,14 @@ The footer names the version in packaging/dist/dist.toml. The date is that of
 the last commit, or IRSYNC_MAN_DATE=YYYY-MM-DD when set (for tests and for
 builds outside a git checkout), so two builds of one commit match. The text
 pages have neither, so they change only when the book does.
+
+pandoc versions wrap plain text differently, so the text pages are built
+with the pandoc named in crates/irsync-man/pages/pandoc-version when there
+is one: on PATH, or the copy tools/dev-setup.sh puts in ~/.cargo/bin.
+With --check (text only) nothing is written: the pages are built aside and
+compared with those in OUTDIR. The exit status is then 0 when they match,
+1 when one differs (each is named), and 3 when that pandoc is not here.
+.githooks/pre-commit and the tests run it.
 """
 import argparse
 import glob
@@ -36,6 +44,10 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 MAN = os.path.join(ROOT, "packaging", "man")
 SRC = "book/src"
 MARKER = "<!-- chapters -->"
+# The pandoc version the checked-in text pages were made with.
+PANDOC_PIN = os.path.join(ROOT, "crates", "irsync-man", "pages", "pandoc-version")
+# --check's exit status when the pinned pandoc is not here.
+NO_PINNED_PANDOC = 3
 
 # File, section, title, header, chapters under book/src. packaging/man/filter.lua
 # knows each chapter too. A change to one of these chapters or to
@@ -88,6 +100,38 @@ def check_directives():
                    "teach packaging/man/filter.lua to expand them")
 
 
+def pandoc_version(program):
+    """The version a pandoc prints, such as 3.14, or nothing."""
+    try:
+        out = subprocess.run([program, "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+    words = out.split("\n", 1)[0].split()
+    return words[1] if len(words) > 1 else ""
+
+
+def pandoc_pin():
+    """The pinned version, or nothing in a tree without the text pages."""
+    try:
+        return read(PANDOC_PIN).strip()
+    except OSError:
+        return ""
+
+
+def pinned_pandoc():
+    """The pandoc of the pinned version: the one on PATH, else the one
+    tools/dev-setup.sh installs next to the cargo tools. None without one."""
+    pin = pandoc_pin()
+    if not pin:
+        return None
+    cargo_home = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+    name = "pandoc.exe" if os.name == "nt" else "pandoc"
+    for program in ("pandoc", os.path.join(cargo_home, "bin", name)):
+        if pandoc_version(program) == pin:
+            return program
+    return None
+
+
 FORMATS = ["man", "html", "text"]
 PLATFORMS = ["unix", "windows"]
 
@@ -112,7 +156,7 @@ def output_path(out, fmt, name, section):
     return os.path.join(out, name + (".html" if fmt == "html" else ".txt"))
 
 
-def build(out, fmt="man", platform="unix"):
+def build(out, fmt="man", platform="unix", pandoc="pandoc"):
     with open(os.path.join(ROOT, "packaging", "dist", "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
     if not version:
@@ -133,7 +177,7 @@ def build(out, fmt="man", platform="unix"):
             with open(md, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             page = os.path.join(tmp, name)
-            r = subprocess.run(["pandoc", "--from", "gfm", "--fail-if-warnings",
+            r = subprocess.run([pandoc, "--from", "gfm", "--fail-if-warnings",
                                 "--lua-filter", os.path.join(MAN, "filter.lua"),
                                 "-M", f"platform={platform}",
                                 *pandoc_args(fmt, name, section, title, version, date),
@@ -158,6 +202,33 @@ def build(out, fmt="man", platform="unix"):
                 sys.exit(r.returncode)
 
 
+def check(pages, platform):
+    """Builds the text pages aside and compares them with those in pages.
+    Returns the exit status: see the top of this file."""
+    pandoc = pinned_pandoc()
+    if pandoc is None:
+        print(f"build-man.sh: the text pages can only be checked with pandoc {pandoc_pin()}, "
+              "which is not here; tools/dev-setup.sh installs it", file=sys.stderr)
+        return NO_PINNED_PANDOC
+    stale = []
+    with tempfile.TemporaryDirectory() as tmp:
+        build(tmp, "text", platform, pandoc)
+        for name, *_ in PAGES:
+            with open(os.path.join(tmp, name + ".txt"), "rb") as f:
+                want = f.read()
+            try:
+                with open(os.path.join(pages, name + ".txt"), "rb") as f:
+                    have = f.read()
+            except FileNotFoundError:
+                have = None
+            if have != want:
+                stale.append(name + ".txt")
+    for name in stale:
+        print(f"build-man.sh: {os.path.join(pages, name)} is out of date with the book",
+              file=sys.stderr)
+    return 1 if stale else 0
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="tools/build-man.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -165,10 +236,20 @@ def main(argv):
                    help="man pages (the default), HTML or plain text")
     p.add_argument("--platform", choices=PLATFORMS, default="unix",
                    help="the platform the pages are for (default: unix)")
+    p.add_argument("--check", action="store_true",
+                   help="with --format text: write nothing, compare the pages in OUTDIR "
+                        "with the book (exit 1 when one differs, 3 without the pinned pandoc)")
     p.add_argument("out", metavar="OUTDIR")
     args = p.parse_args(argv)
+    if args.check and args.format != "text":
+        p.error("--check needs --format text")
     try:
-        build(args.out, args.format, args.platform)
+        if args.check:
+            return check(args.out, args.platform)
+        pandoc = "pandoc"
+        if args.format == "text":
+            pandoc = pinned_pandoc() or "pandoc"
+        build(args.out, args.format, args.platform, pandoc)
     except Fail as e:
         print(f"build-man.sh: {e}", file=sys.stderr)
         return 1

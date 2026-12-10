@@ -22,14 +22,12 @@ PAGES = ["irsync.1", "fileset.1", "irsync.toml.5"]
 WINDOWS_TEXT = os.path.join(ROOT, "crates", "irsync-man", "pages")
 # Another pandoc version wraps and indents plain text differently, so the
 # checked-in pages can only be compared with output of the version that made
-# them. CI's Linux check job installs it and sets MAN_TEXT_REQUIRED=1.
+# them: build-man.sh --check exits 3 without it. tools/dev-setup.sh installs
+# it; CI's Linux check job does too and sets MAN_TEXT_REQUIRED=1, as
+# tools/ci.sh check does on a development machine.
 PANDOC_PIN = os.path.join(WINDOWS_TEXT, "pandoc-version")
-
-
-def pandoc_version():
-    out = subprocess.run(["pandoc", "--version"], capture_output=True, text=True).stdout
-    words = out.split("\n", 1)[0].split()
-    return words[1] if len(words) > 1 else ""
+NO_PINNED_PANDOC = 3
+HOOK = os.path.join(ROOT, ".githooks", "pre-commit")
 
 
 def setUpModule():
@@ -162,34 +160,153 @@ class CheckedInTextTests(unittest.TestCase):
     """The Windows build of irsync shows the text pages in
     crates/irsync-man/pages; they must match the book."""
 
+    def needs_pinned_pandoc(self, r):
+        """Skips when build-man.sh --check had no pinned pandoc to check with,
+        or fails when MAN_TEXT_REQUIRED=1."""
+        if r.returncode != NO_PINNED_PANDOC:
+            return
+        why = r.stderr.strip()
+        if os.environ.get("MAN_TEXT_REQUIRED") == "1":
+            self.fail(why)
+        print(f"skipping: {why}", file=sys.stderr)
+        self.skipTest(why)
+
     def test_windows_text_pages_are_current(self):
         pin = read(PANDOC_PIN).strip()
-        have = pandoc_version()
-        if have != pin:
-            why = (f"crates/irsync-man/pages was made with pandoc {pin}, "
-                   f"and this is pandoc {have}")
-            if os.environ.get("MAN_TEXT_REQUIRED") == "1":
-                self.fail(why)
-            print(f"skipping: {why}", file=sys.stderr)
-            self.skipTest(why)
-        tmp = tempfile.mkdtemp(prefix="build-man-current-")
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        r = build(SCRIPT, tmp, "--format", "text", "--platform", "windows")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        stale = []
-        for name in PAGES:
-            path = os.path.join(WINDOWS_TEXT, name + ".txt")
-            with open(os.path.join(tmp, name + ".txt"), "rb") as f:
-                want = f.read()
-            try:
-                with open(path, "rb") as f:
-                    have = f.read()
-            except FileNotFoundError:
-                have = None
-            if have != want:
-                stale.append(os.path.relpath(path, ROOT))
-        self.assertEqual(stale, [], f"out of date with the book; rebuild them with pandoc {pin}: "
+        r = build(SCRIPT, WINDOWS_TEXT, "--format", "text", "--platform", "windows", "--check")
+        self.needs_pinned_pandoc(r)
+        self.assertEqual(r.returncode, 0, f"{r.stderr}rebuild them with pandoc {pin}: "
                          "tools/build-man.sh --format text --platform windows crates/irsync-man/pages")
+
+    def test_check_names_a_page_that_differs_and_writes_nothing(self):
+        pages = tempfile.mkdtemp(prefix="build-man-check-")
+        self.addCleanup(shutil.rmtree, pages, ignore_errors=True)
+        for name in PAGES:
+            shutil.copy(os.path.join(WINDOWS_TEXT, name + ".txt"), pages)
+        stale = os.path.join(pages, "fileset.1.txt")
+        with open(stale, "a") as f:
+            f.write("one line too many\n")
+        os.remove(os.path.join(pages, "irsync.toml.5.txt"))
+        before = sorted(os.listdir(pages))
+        r = build(SCRIPT, pages, "--format", "text", "--platform", "windows", "--check")
+        self.needs_pinned_pandoc(r)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("fileset.1.txt is out of date with the book", r.stderr)
+        self.assertIn("irsync.toml.5.txt is out of date with the book", r.stderr)
+        self.assertNotIn("irsync.1.txt", r.stderr)
+        self.assertEqual(sorted(os.listdir(pages)), before)
+        with open(stale) as f:
+            self.assertTrue(f.read().endswith("one line too many\n"))
+
+    def test_check_without_the_pinned_pandoc_says_so(self):
+        # A PATH whose pandoc is another version, and no copy in CARGO_HOME.
+        tmp = tempfile.mkdtemp(prefix="build-man-nopin-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        fake = os.path.join(tmp, "pandoc")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho pandoc 0.0.1\n")
+        os.chmod(fake, 0o755)
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], CARGO_HOME=tmp)
+        r = subprocess.run([SCRIPT, "--format", "text", "--platform", "windows", "--check", WINDOWS_TEXT],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, NO_PINNED_PANDOC, r.stderr)
+        self.assertIn(f"pandoc {read(PANDOC_PIN).strip()}", r.stderr)
+        self.assertIn("tools/dev-setup.sh installs it", r.stderr)
+
+    def test_check_is_for_text_only(self):
+        r = build(SCRIPT, WINDOWS_TEXT, "--format", "html", "--check")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--check needs --format text", r.stderr)
+
+
+@unittest.skipIf(os.name == "nt", "a shell script, run by git")
+class PreCommitHookTests(unittest.TestCase):
+    """.githooks/pre-commit holds a commit to the same check."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="pre-commit-")
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        copy_inputs(self.repo)
+        for rel in ("tools/build-man.sh", ".githooks/pre-commit"):
+            os.makedirs(os.path.dirname(os.path.join(self.repo, rel)), exist_ok=True)
+            shutil.copy2(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
+        shutil.copytree(WINDOWS_TEXT, os.path.join(self.repo, "crates", "irsync-man", "pages"))
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "start")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, *args], check=True, capture_output=True, text=True)
+
+    def hook(self, **env):
+        return subprocess.run([os.path.join(self.repo, ".githooks", "pre-commit")], cwd=self.repo,
+                              capture_output=True, text=True, env=dict(os.environ, **env))
+
+    def change(self, rel, text="\nOne more paragraph.\n"):
+        with open(os.path.join(self.repo, rel), "a") as f:
+            f.write(text)
+        self.git("add", rel)
+
+    def skip_without_pinned_pandoc(self, r):
+        if "can only be checked with pandoc" in r.stderr:
+            if os.environ.get("MAN_TEXT_REQUIRED") == "1":
+                self.fail(r.stderr)
+            self.skipTest("needs the pinned pandoc")
+
+    def test_a_commit_that_touches_no_input_passes_at_once(self):
+        os.makedirs(os.path.join(self.repo, "crates", "x"))
+        self.change("crates/x/lib.rs", "fn main() {}\n")
+        # No pandoc at all: the hook must not get as far as needing one.
+        tools = tempfile.mkdtemp(prefix="pre-commit-path-")
+        self.addCleanup(shutil.rmtree, tools, ignore_errors=True)
+        for name in ("git", "grep", "sh"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        r = self.hook(PATH=tools)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+
+    def test_a_changed_chapter_without_its_pages_is_refused(self):
+        self.change("book/src/fileset/reference.md")
+        r = self.hook()
+        self.skip_without_pinned_pandoc(r)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("pre-commit: crates/irsync-man/pages/fileset.1.txt is out of date with the book", r.stderr)
+        self.assertIn("tools/build-man.sh --format text --platform windows crates/irsync-man/pages", r.stderr)
+        self.assertNotIn("irsync.1.txt", r.stderr)
+
+    def test_a_changed_chapter_with_its_pages_passes(self):
+        self.change("book/src/fileset/reference.md")
+        r = subprocess.run([os.path.join(self.repo, "tools", "build-man.sh"), "--format", "text",
+                            "--platform", "windows", os.path.join(self.repo, "crates", "irsync-man", "pages")],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.git("add", "crates/irsync-man/pages")
+        r = self.hook()
+        self.skip_without_pinned_pandoc(r)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_what_is_staged_counts_not_the_working_tree(self):
+        # The chapter is staged; the rebuilt pages are in the tree, unstaged.
+        self.change("book/src/fileset/reference.md")
+        subprocess.run([os.path.join(self.repo, "tools", "build-man.sh"), "--format", "text",
+                        "--platform", "windows", os.path.join(self.repo, "crates", "irsync-man", "pages")],
+                       capture_output=True, text=True, check=True)
+        r = self.hook()
+        self.skip_without_pinned_pandoc(r)
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_without_the_pinned_pandoc_it_refuses_and_says_how(self):
+        self.change("packaging/man/fileset.md")
+        tmp = tempfile.mkdtemp(prefix="pre-commit-nopin-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        fake = os.path.join(tmp, "pandoc")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho pandoc 0.0.1\n")
+        os.chmod(fake, 0o755)
+        r = self.hook(PATH=tmp + os.pathsep + os.environ["PATH"], CARGO_HOME=tmp)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"can only be checked with pandoc {read(PANDOC_PIN).strip()}", r.stderr)
+        self.assertIn("tools/dev-setup.sh installs it", r.stderr)
 
 
 if __name__ == "__main__":
