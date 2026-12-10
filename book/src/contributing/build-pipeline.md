@@ -241,7 +241,7 @@ fmt: "1. Formatting and lock files (seconds)" {
   grid-gap: 16
   a: "cargo fmt --all --check"
   b: "rustfmt --check\nfuzz/fuzz_targets/*.rs" {style.stroke-dash: 3}
-  c: "sync-fuzz-lock.sh --check\n(fuzz/Cargo.lock\nfollows Cargo.lock)"
+  c: "sync-fuzz-lock.sh --check\n(fuzz/Cargo.lock\nfollows Cargo.lock)" {style.stroke-dash: 3}
 }
 py: "2. The Python tests" {
   grid-rows: 1
@@ -278,6 +278,7 @@ The dashed steps do not run everywhere:
 | Step | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | fuzz target formatting, `tools/tests` | yes | yes | no |
+| fuzz lock check | yes | yes | your machine yes, GitHub's no |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
 | `cargo package` | yes | your Mac yes, GitHub's no | no |
@@ -741,6 +742,7 @@ Facts from the measurements above, each a place where time goes:
   Linux. It runs `cargo metadata` on `fuzz/`, which updates the crates.io
   index and downloads the crates only the fuzz targets use (`arbitrary`,
   `libfuzzer-sys`). The Rust cache holds the workspace's crates, not those.
+  Since #600, GitHub's Windows runners leave the check to Linux.
 - **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
   2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
   build runs emulated.
