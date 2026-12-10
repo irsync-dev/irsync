@@ -67,7 +67,7 @@ TOOL_HASHES_FOR = {
     "cargo-fuzz": "0.13.2",
     "zizmor": "1.32.0",
     "cargo-dist": "0.34.0",
-    "mdbook": "0.5.2",
+    "mdbook": "0.5.4",
 }
 # The SHA-256 of a tool's release archive for a target; a pair that is not
 # here has none. nextest, deny and dist publish a .sha256 file next to each
@@ -101,16 +101,16 @@ TOOL_SHA256 = {
     "cargo-dist:aarch64-unknown-linux-musl": "aac7d48901f5283b53e136dd0498782c88a3350dfa4a5e88f4c3e0ba7e486eea",
     "cargo-dist:x86_64-apple-darwin": "6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773",
     "cargo-dist:aarch64-apple-darwin": "d1eec30e63eed23e5a5bd48fe96eae314799811bffca254ec1d2264638ba1890",
-    "mdbook:x86_64-unknown-linux-musl": "8e9d802bbecea34380aabfc65bec4fdba23c07453ef2c7e06fa34c282082e2c4",
-    "mdbook:aarch64-unknown-linux-musl": "fb229bfdc68dd6c93692e64c502a67a8d3d2fc35c37c61fc72768843e6476add",
-    "mdbook:x86_64-apple-darwin": "17cc64478ec279a73881420e850bd8f9d460552e56b50159ff465bc97eb90d6c",
-    "mdbook:aarch64-apple-darwin": "da2f55653e96e3f6e1c53e2e13e91cc0cfbce8ab971c2e0de792c0f1f8d24222",
+    "mdbook:x86_64-unknown-linux-musl": "5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89",
+    "mdbook:aarch64-unknown-linux-musl": "753e5c5c363ee8a56972344dcf91466f005a51db84a7aeffe427ae3ef83d6d44",
+    "mdbook:x86_64-apple-darwin": "a47d7bf0d5d670cff9ee6cce95537cbeb62dc10704d9e7131ffbd13e2b59a5de",
+    "mdbook:aarch64-apple-darwin": "03e8a6d8b13a2971e0b3280affd03b388373c1485e26f73407c3a76b0b1838df",
     "cargo-nextest:x86_64-pc-windows-msvc": "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
     "cargo-nextest:aarch64-pc-windows-msvc": "f41cd710db6f2e8f787ec11b7d1007aa66fbea2b8a6f59fd5fe453f5c6fe3699",
     "cargo-deny:x86_64-pc-windows-msvc": "975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc",
     "zizmor:x86_64-pc-windows-msvc": "d284a16e09d9df4ce2c000357e7b59bd531be093bea5718a1ce225b449b59d49",
     "cargo-dist:x86_64-pc-windows-msvc": "7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6",
-    "mdbook:x86_64-pc-windows-msvc": "e78fa1159bfc381d03f9c6659c48c883706497dc63c9153007a8a4c8df8da166",
+    "mdbook:x86_64-pc-windows-msvc": "8a6b2421aa522de06d746871d2b8fff9c8d71773467e310a4516d2566e7f2de4",
 }
 
 # actionlint, for tools/ci.sh workflows. Not a crate: the release binary is

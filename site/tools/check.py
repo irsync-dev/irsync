@@ -119,8 +119,8 @@ def check_links(site_dir):
 
 def check_html_links(site_dir):
     """No link inside the site ends in .html. Cloudflare serves x.html at x
-    and redirects x.html there; mdbook's sidebar only marks the current
-    chapter when the link and the address agree (site/tools/pretty_urls.py)."""
+    and redirects x.html there, so such a link costs a redirect
+    (site/tools/pretty_urls.py)."""
     site_dir = Path(site_dir).resolve()
     problems = []
     for src in sorted(site_dir.rglob("*.html")):

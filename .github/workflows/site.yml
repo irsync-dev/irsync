@@ -45,8 +45,8 @@ env:
   WRANGLER_VERSION: 4.152.0
   # Both kept in step with tools/dev-setup.sh; its tests check that. The
   # hash is of the x86_64-unknown-linux-musl archive.
-  MDBOOK_VERSION: 0.5.2
-  MDBOOK_SHA256: 8e9d802bbecea34380aabfc65bec4fdba23c07453ef2c7e06fa34c282082e2c4
+  MDBOOK_VERSION: 0.5.4
+  MDBOOK_SHA256: 5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89
 
 jobs:
   staging:
