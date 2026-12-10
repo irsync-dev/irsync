@@ -288,7 +288,8 @@ tools/sync-fuzz-lock.sh
 ```
 
 and commit both files. It writes [`fuzz/Cargo.lock`](../../../fuzz/Cargo.lock) again from a copy of
-[`Cargo.lock`](../../../Cargo.lock). `tools/ci.sh check` runs `tools/sync-fuzz-lock.sh --check`,
+[`Cargo.lock`](../../../Cargo.lock). `tools/ci.sh check` runs `tools/sync-fuzz-lock.sh --check`
+(except on GitHub's Windows runners, which leave it to the Linux run),
 which fails if the two files have a crate at different versions, or if
 [`fuzz/Cargo.lock`](../../../fuzz/Cargo.lock) is out of date. Neither needs the nightly.
 

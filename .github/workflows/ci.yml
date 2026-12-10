@@ -215,6 +215,18 @@ jobs:
           # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
           # holds the unused ./target and every run builds every dependency.
           workspaces: '. -> ..\..\..\t'
+      # rust-cache keeps the crates.io index entries of every locked package
+      # but deletes the index's config.json, so cargo's first command fetched
+      # it again: 40 to 70 s on these runners, against 0.1 s on Linux (#600).
+      # With it back, cargo needs no network here. The file is crates.io's
+      # fixed settings, as cargo itself saves them.
+      - name: Put back the crates.io index settings rust-cache deletes
+        run: |
+          for index in "${CARGO_HOME:-$HOME/.cargo}"/registry/index/index.crates.io-*/; do
+            [ -d "$index" ] && [ ! -e "$index/config.json" ] || continue
+            printf '{\n  "dl": "https://static.crates.io/crates",\n  "api": "https://crates.io"\n}' > "$index/config.json"
+            echo "wrote $index/config.json"
+          done
       # Newer Windows runner images have no unzip, which install-action needs
       # for uv's .zip: .github/unzip/unzip stands in for it (#572).
       - name: Put an unzip on PATH

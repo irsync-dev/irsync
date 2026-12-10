@@ -19,8 +19,9 @@ local run and CI run the same commands.
                  and skip there), then a smoke run of filegen,
                  fileset and irsync together. It needs only
                  cargo-nextest; the Python tests and the fuzz target
-                 formatting are left out; the fuzz lock check runs. With
-                 no job, only check runs on Windows.
+                 formatting are left out; the fuzz lock check runs, but
+                 not on GitHub, where Linux checks it. With no job,
+                 only check runs on Windows.
   deny           the dependency check (cargo deny, see deny.toml), for
                  the platforms irsync is built for
   deny-license-check
@@ -589,9 +590,16 @@ def job_check():
         # The fuzz targets are outside the workspace, so cargo fmt skips them.
         targets = sorted(f for f in os.listdir("fuzz/fuzz_targets") if f.endswith(".rs"))
         run(["rustfmt", "--edition", "2021", "--check", *(f"fuzz/fuzz_targets/{t}" for t in targets)])
+    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
     # fuzz/Cargo.lock follows Cargo.lock. Here and not only in fuzz-build,
-    # which needs a nightly and runs on Linux only.
-    run([stand_in("tools/sync-fuzz-lock.sh"), "--check"])
+    # which needs a nightly and runs on Linux only. Not on GitHub's Windows
+    # runners: the Rust cache keeps only the workspace's crates, so its
+    # cargo metadata fetches the ones only the fuzz targets use, and any
+    # network call there costs 40 s or more (#600). The answer is the same
+    # on every system, and the Linux run gives it. A Windows machine of
+    # your own still checks.
+    if not (on_github and os_name == "Windows"):
+        run([stand_in("tools/sync-fuzz-lock.sh"), "--check"])
     if os_name != "Windows":
         # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so
         # no cargo command runs them. A missing pandoc or mandoc fails here
@@ -637,7 +645,6 @@ def job_check():
     # a crate packs is the same on every system, so on GitHub only Linux
     # runs it: on Windows its second build of every crate filled the disk
     # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
-    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
     if os_name != "Windows" and not (on_github and os_name == "Darwin"):
         run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":

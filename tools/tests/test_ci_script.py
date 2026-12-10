@@ -455,6 +455,23 @@ The tests run 56.0% of the lines (28 of 50), 75.0% of the functions and 50.0% of
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse([c for c in calls if c.startswith("cargo package")], calls)
 
+    def test_check_on_githubs_windows_leaves_the_fuzz_lock_to_linux(self):
+        # On GitHub's Windows runners the check fetched the index and the
+        # fuzz-only crates, 26 to 46 s on CI's slowest job (#600); the
+        # answer is the same on every system, and Linux gives it. A Windows
+        # machine of your own still checks.
+        lock = "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml"
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(lock, calls)
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(lock, calls)
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        r, calls = self.run_check(["check"], "echo Linux", fakes, env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(lock, calls)
+
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")
         self.assertNotEqual(r.returncode, 0)
