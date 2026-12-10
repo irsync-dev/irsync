@@ -446,6 +446,58 @@ workflow runs it every night. A test that is too slow under Miri, or
 makes a system call, is marked
 `#[cfg_attr(miri, ignore = "reason")]`.
 
+## Coverage
+
+*Coverage* is the share of the code that the tests run. It shows which
+code no test reaches. It does not show that the code it counts is tested
+well: a line counts as soon as a test runs it, whether or not anything
+checks the result.
+
+```sh
+tools/ci.sh coverage
+```
+
+This runs every test, the slow ones too, in a build that counts each line
+as it runs ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)). It builds everything again, in
+`target/llvm-cov-target`, so the first run takes a few minutes and about
+10 GB. It writes two files into `target/coverage`:
+
+- `summary.md`: the share of lines, functions and regions the tests run,
+  then the lines per crate. A *region* is a piece of a line that can run
+  on its own, such as one arm of an `if`. The job prints this too.
+- `lcov.info`: the count for every line, in the lcov format that editors
+  and coverage viewers read.
+
+To see the lines themselves, with the ones no test ran in red, build the
+pages from the same run:
+
+```sh
+cargo llvm-cov report --html     # then open target/llvm-cov/html/index.html
+```
+
+The nightly workflow runs the job every night. The summary is on the
+run's page, and both files are in its `coverage` artifact. The job
+reports and fails nothing: there is no lowest allowed number, and it is
+not part of a run of every job or of a pull request.
+
+What the number leaves out, and what it counts that you might not expect:
+
+- Test code is not counted: the files under `tests/` and those named
+  `*_tests.rs`. A `mod tests` inside a source file is counted, with the
+  file it is in.
+- The doc tests are not run. Counting them needs a nightly compiler.
+- Only the Linux run is counted. Code for Windows and macOS alone is not
+  in the total at all, tested or not.
+- The fault binaries that the slow netstress tests build
+  (`target/netsim`) are not counted. The same code is counted where the
+  other tests run it; adding the fault binaries moved the total by a
+  hundredth of a percent.
+- A process that a test kills writes no counts. What a daemon ran before
+  a test killed it is missing.
+
+[`dev-setup.sh`](../../../tools/dev-setup.sh) installs cargo-llvm-cov and the `llvm-tools` component of
+Rust, which reads the counts.
+
 ## Receiving a changed file
 
 The properties described in

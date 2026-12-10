@@ -13,9 +13,10 @@ below), so the uv line here can say whether PATH leads to it.
 Installs what it can without root: rustup itself, the toolchain from
 rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
-from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny, cargo-fuzz,
-zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc
-that builds the text man pages. Those eleven are downloaded
+from fuzz/rust-toolchain.toml, the llvm-tools component, and cargo-nextest, cargo-deny,
+cargo-fuzz, cargo-llvm-cov, zizmor, dist, actionlint, shellcheck, mdbook,
+mdbook-d2, d2 and the pandoc that builds the text man pages. Those twelve
+are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
 builds one of the crates only where it has no binary for the machine, or
 the hashes here are for another version than CI's (actionlint, shellcheck
@@ -29,7 +30,8 @@ tools/ci.sh runs the CI checks here.
 On Windows it runs in Git Bash and checks only what the Windows jobs
 need: the MSVC build tools instead of the Unix system tools, Developer
 Mode for the symlink tests and a short target directory. It leaves out
-cargo-fuzz and the nightly, which only the Linux fuzz jobs use.
+cargo-fuzz and the nightly, which only the Linux fuzz jobs use, and
+cargo-llvm-cov with llvm-tools, which only tools/ci.sh coverage uses.
 
 --check changes nothing; it only reports. The exit status is 1 when
 something required is missing, else 0. Missing optional tools, and ones at
@@ -66,6 +68,7 @@ TOOL_HASHES_FOR = {
     "cargo-nextest": "0.9.151",
     "cargo-deny": "0.20.2",
     "cargo-fuzz": "0.13.2",
+    "cargo-llvm-cov": "0.9.4",
     "zizmor": "1.32.0",
     "cargo-dist": "0.34.0",
     "mdbook": "0.5.4",
@@ -81,7 +84,9 @@ TOOL_HASHES_FOR = {
 # arm64 and x86_64 builds, the others x86_64 only; nextest and deny come as
 # .tar.gz there too, zizmor, dist and mdbook as .zip. mdbook-d2 publishes
 # the SHA-256s on its release page; it comes as .tar.gz, and as .zip (the
-# hashes here) on Windows, for arm64 too.
+# hashes here) on Windows, for arm64 too. cargo-llvm-cov's are on its
+# release page; Windows, where tools/ci.sh coverage is not set up, has none
+# here.
 # .github/scripts/release-yml.sh reads cargo-dist's lines too: release.yml
 # installs dist from these archives, checked against these hashes.
 TOOL_SHA256 = {
@@ -97,6 +102,11 @@ TOOL_SHA256 = {
     "cargo-deny:aarch64-apple-darwin": "fe67d82a10d8597a3549364cb733a3f9cc1bfff9031b7ae46384a9f2a72090c3",
     "cargo-fuzz:x86_64-unknown-linux-musl": "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c",
     "cargo-fuzz:x86_64-apple-darwin": "27f1565e4d71b61ba57213e86feeb1a7adde0f6072b0bea6ffc6a1466f2e7853",
+    "cargo-llvm-cov:x86_64-unknown-linux-musl": "bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267",
+    "cargo-llvm-cov:aarch64-unknown-linux-musl": "b167ba9b715c7d250583b39e7f5c69ede91e68eafe0d40d2b447b13bb4278505",
+    "cargo-llvm-cov:x86_64-apple-darwin": "00bd9128d1212c7643f7a9251313999f38d4ffa0dc1de309b8a83e92b7c54683",
+    "cargo-llvm-cov:aarch64-apple-darwin": "9e913b05b0c9760dd1149be824af3f57aa2f5123d546f6a15f200bd24f48ae21",
+    "cargo-llvm-cov:x86_64-unknown-freebsd": "2167bb539480f6f7da503cccd3d57eb11368e58e22f193228cff529f9725f013",
     "zizmor:x86_64-unknown-linux-musl": "bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b",
     "zizmor:aarch64-unknown-linux-musl": "cb152b207f815116d7fa1c1ee4614f61578803351395052908095e79adfd9fd0",
     "zizmor:x86_64-apple-darwin": "6983143c719ada6845a69cc4dd2bacc215f971662fecd8bbd2678388e5ce5969",
@@ -516,6 +526,9 @@ def tool_archive(crate, v, t):
     if crate == "cargo-fuzz":
         return (f"https://github.com/rust-fuzz/cargo-fuzz/releases/download/{v}/cargo-fuzz-{v}-{t}.tar.gz",
                 "cargo-fuzz")
+    if crate == "cargo-llvm-cov":
+        return (f"https://github.com/taiki-e/cargo-llvm-cov/releases/download/v{v}/cargo-llvm-cov-{t}.tar.gz",
+                "cargo-llvm-cov")
     if crate == "zizmor":
         t = t.replace("-linux-musl", "-linux-gnu", 1)
         ext = "zip" if win else "tar.gz"
@@ -583,7 +596,7 @@ def cargo_tool(crate, pin, cmd, why, rust_ready):
             binary = os.path.basename(member)
             if crate in NO_VERSION:
                 there_v = pin if os.path.isfile(os.path.join(CARGO_BIN, binary)) else ""
-            elif crate in ("cargo-nextest", "cargo-deny", "cargo-fuzz"):
+            elif crate in ("cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov"):
                 there_v = version_in_cargo_bin(binary, crate.removeprefix("cargo-"), "--version")
             else:
                 there_v = version_in_cargo_bin(binary, "--version")
@@ -812,6 +825,22 @@ def rust():
             bad(f"Rust {channel} toolchain with rustfmt and clippy",
                 f"rustup toolchain install {channel} --profile minimal --component rustfmt --component clippy")
 
+    # llvm-profdata and llvm-cov, which tools/ci.sh coverage reads the
+    # tests' counts with. Not in rust-toolchain.toml: only that job needs it.
+    if rust_ready and OS != "Windows":
+        def llvm_tools_installed():
+            rc, out = output(["rustup", "component", "list", "--installed", "--toolchain", channel],
+                             stderr=subprocess.DEVNULL)
+            return rc == 0 and any(line.startswith("llvm-tools") for line in out.split("\n"))
+
+        if not llvm_tools_installed() and not check_only:
+            run("rustup", "component", "add", "--toolchain", channel, "llvm-tools-preview", fatal=False)
+        if llvm_tools_installed():
+            ok("llvm-tools, for tools/ci.sh coverage")
+        else:
+            warn("llvm-tools, for tools/ci.sh coverage",
+                 f"rustup component add --toolchain {channel} llvm-tools-preview")
+
     def installed_targets():
         return output(["rustup", "target", "list", "--installed", "--toolchain", channel])
 
@@ -882,6 +911,10 @@ def release_tools(rust_ready):
     cargo_tool("cargo-deny", deny_pin, "cargo deny --version", "for tools/ci.sh deny", rust_ready)
     if OS != "Windows":
         cargo_tool("cargo-fuzz", fuzz_pin, "cargo fuzz --version", "for tools/ci.sh fuzz-build", rust_ready)
+    if OS != "Windows":
+        llvm_cov_pin = pin_in(".github/workflows/nightly.yml", r".*cargo-llvm-cov@([0-9.]*).*")
+        cargo_tool("cargo-llvm-cov", llvm_cov_pin, "cargo llvm-cov --version", "for tools/ci.sh coverage",
+                   rust_ready)
     cargo_tool("zizmor", zizmor_pin, "zizmor --version", "for tools/ci.sh workflows", rust_ready)
     cargo_tool("cargo-dist", dist_pin, "dist --version", "for release builds and tools/ci.sh release-build",
                rust_ready)

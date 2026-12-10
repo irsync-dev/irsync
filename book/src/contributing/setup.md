@@ -21,10 +21,11 @@ The workspace holds irsync itself and the tools that test it: `fileset`
 [`dev-setup.sh`](../../../tools/dev-setup.sh) sets most of this up and checks the rest. It installs
 rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
-nightly the fuzz targets build with, uv, and cargo-nextest, cargo-deny,
-cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2, d2
-and the pandoc that builds the text man pages. The nightly
-is a large download, and only fuzzing and Miri need it. Those eleven tools
+nightly the fuzz targets build with, the `llvm-tools` component, uv, and
+cargo-nextest, cargo-deny, cargo-fuzz, cargo-llvm-cov, zizmor, dist,
+actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc that builds
+the text man pages. The nightly
+is a large download, and only fuzzing and Miri need it. Those twelve tools
 are downloaded from their release pages and checked against SHA-256s kept
 in the script. Cargo builds a tool only where its project has no binary for
 your machine, or when the script's hashes are for another version than
@@ -292,6 +293,11 @@ The `miri` job runs the tests that can run under Miri, which catches
 undefined behaviour in unsafe code. It is slow, so it runs only when you
 name it, and every night on GitHub; see
 [Static analysis](testing.md#static-analysis).
+
+The `coverage` job runs every test in a build that counts which lines
+run, and writes the share the tests reach. It only reports. It runs when
+you name it, and every night on GitHub; see
+[Coverage](testing.md#coverage).
 
 The `deny` job checks the dependencies with `cargo deny`, for the platforms
 irsync is built for and for both Windows targets, so it also checks the crates

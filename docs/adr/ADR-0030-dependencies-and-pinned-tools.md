@@ -352,9 +352,10 @@ What changed afterwards:
   the hash `ci.yml` uses. It is optional: only a change to the man pages'
   sources needs it ([ADR-0032](ADR-0032-man-pages.md)).
 
-Today ten tools are installed this way: cargo-nextest, cargo-deny,
-cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2 and
-d2, plus uv in the first stage and the pandoc for the text man pages.
+Today eleven tools are installed this way: cargo-nextest, cargo-deny,
+cargo-fuzz, cargo-llvm-cov ([#596](https://github.com/irsync-dev/irsync/issues/596), its version in `nightly.yml`), zizmor,
+dist, actionlint, shellcheck, mdbook, mdbook-d2 and d2, plus uv in the
+first stage and the pandoc for the text man pages.
 
 ### A stale advisory exception fails the check (decision 19, 2026-11-19)
 

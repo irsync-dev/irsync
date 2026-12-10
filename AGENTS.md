@@ -119,7 +119,7 @@ A test and the release gate both refuse a version without its section
 
 `tools/dev-setup.sh` installs the Rust tooling (rustup, toolchain, the
 nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
-cargo-fuzz, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck and
+cargo-fuzz, cargo-llvm-cov, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck and
 d2, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
 reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
@@ -234,6 +234,12 @@ runs only when named. See "Fuzzing" in `book/src/contributing/testing.md`.
 under Miri, which catches undefined behaviour in unsafe code. It is slow
 and runs only when named; the nightly workflow runs it too. See "Static
 analysis" in `book/src/contributing/testing.md`.
+
+`tools/ci.sh coverage` runs every test under cargo-llvm-cov and writes how
+much of the code they run into `target/coverage` (`summary.md` and
+`lcov.info`). It reports and fails nothing, and runs only when named; the
+nightly workflow runs it too. See "Coverage" in
+`book/src/contributing/testing.md`.
 
 Every `unsafe` block needs a `// SAFETY:` comment saying why that call is
 sound; clippy refuses one without.

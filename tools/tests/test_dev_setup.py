@@ -71,11 +71,11 @@ GOOD = {
     "python3": "echo 'Python 3.12.3'",
     "pandoc": "echo pandoc 3.1.3",
     "mandoc": "echo mandoc",
-    # The pinned toolchain, whatever its version, with rustfmt, clippy, both
-    # musl targets and the typecheck targets.
+    # The pinned toolchain, whatever its version, with rustfmt, clippy,
+    # llvm-tools, both musl targets and the typecheck targets.
     "rustup": f"""case "$1 $2" in
   "run "*) echo "rustc 1.97.0 (abc 2026-10-30)" ;;
-  "component list") printf 'rustfmt-x\\nclippy-x\\n' ;;
+  "component list") printf 'rustfmt-x\\nclippy-x\\nllvm-tools-x\\n' ;;
   "target list") printf '{TARGETS}\\n' ;;
   *) echo "rustup 1.29.3" ;;
 esac""",
@@ -96,6 +96,7 @@ ARM64_REG = 'echo "    PROCESSOR_ARCHITECTURE    REG_SZ    ARM64"'
 # The part of its download URL that tells a tool apart.
 URL_KEY = {"cargo-nextest": "nextest-rs", "cargo-deny": "cargo-deny",
            "cargo-dist": "cargo-dist", "mdbook": "mdBook", "cargo-fuzz": "rust-fuzz",
+           "cargo-llvm-cov": "taiki-e/cargo-llvm-cov",
            "zizmor": "zizmorcore", "mdbook-d2": "danieleades/mdbook-d2"}
 
 
@@ -299,8 +300,8 @@ class DevSetupCheckTests(unittest.TestCase):
         # What tools/ci.sh needs beyond the build: none of it is here.
         r, out = self.check(python3='case "$1" in -c) exit 1 ;; *) echo "Python 3.12.3" ;; esac')
         self.assertEqual(r.returncode, 0, out)
-        for tool in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-dist", "PyYAML", "actionlint",
-                     "zizmor"]:
+        for tool in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "cargo-dist", "PyYAML",
+                     "actionlint", "zizmor"]:
             self.assertRegex(out, rf"missing +{tool}.*tools/ci\.sh.*\(optional\)")
 
     def test_ci_tools_found(self):
@@ -462,6 +463,7 @@ echo "$sha" > "$HOME/expected-hash"
             "cargo-nextest": first(r"cargo-nextest@([0-9.]+)", *wf, "ci.yml"),
             "cargo-deny": first(r"cargo-deny@([0-9.]+)", *wf, "ci.yml"),
             "cargo-fuzz": first(r"cargo-fuzz@([0-9.]+)", *wf, "ci.yml"),
+            "cargo-llvm-cov": first(r"cargo-llvm-cov@([0-9.]+)", *wf, "nightly.yml"),
             "zizmor": first(r"zizmor@([0-9.]+)", *wf, "ci.yml"),
             "cargo-dist": first(r'^cargo-dist-version *= *"(.*)"', "dist-workspace.toml"),
             "mdbook": first(r"^ *MDBOOK_VERSION: *([0-9.]+)", *wf, "site.yml"),
@@ -474,11 +476,11 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertRegex(out, rf"running +download {crate} {re.escape(pin)} \(x86_64-unknown-linux-musl\)")
             self.assertRegex(out, rf"ok +{crate} {re.escape(pin)}\n")
         self.assertNotIn("install", calls)
-        for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "zizmor", "dist", "mdbook", "mdbook-d2",
+        for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "zizmor", "dist", "mdbook", "mdbook-d2",
                   "actionlint", "shellcheck", "d2", "pandoc"]:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
-        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 11)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 12)
 
     # The pandoc the text man pages are held to (#585): downloaded and
     # checked like the tools above, next to a system pandoc of any version.
@@ -696,7 +698,8 @@ rm -rf "$d"
             uname=LINUX, curl='echo "curl called" >&2; exit 99',
             cargo=f'case "$1" in nextest) echo "cargo-nextest {p["cargo-nextest"]}" ;; '
                   f'deny) echo "cargo-deny {p["cargo-deny"]}" ;; '
-                  f'fuzz) echo "cargo-fuzz {p["cargo-fuzz"]}" ;; esac',
+                  f'fuzz) echo "cargo-fuzz {p["cargo-fuzz"]}" ;; '
+                  f'llvm-cov) echo "cargo-llvm-cov {p["cargo-llvm-cov"]}" ;; esac',
             dist=f'echo "dist {p["cargo-dist"]}"', mdbook=f'echo "mdbook v{p["mdbook"]}"',
             zizmor=f'echo "zizmor {p["zizmor"]}"',
             actionlint=f"echo {self.actionlint_pin()}",
@@ -1132,6 +1135,36 @@ esac""")
             self.assertIn(f"toolchain install {nightly} --profile minimal --component rust-src "
                           "--component miri --component llvm-tools-preview\n", f.read())
         self.assertRegex(out, rf"ok +Rust {re.escape(nightly)} ")
+
+    # llvm-tools, which tools/ci.sh coverage needs on the pinned toolchain.
+
+    def test_llvm_tools_are_optional_and_named(self):
+        r, out = self.check(rustup="""case "$1 $2" in
+  "run "*) echo "rustc 1.97.0 (abc 2026-10-30)" ;;
+  "component list") printf 'rustfmt-x\\nclippy-x\\n' ;;
+  *) echo "rustup 1.29.3" ;;
+esac""")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertRegex(out, r"missing  llvm-tools, for tools/ci\.sh coverage \(optional\)\n"
+                              r" {15}rustup component add --toolchain \S+ llvm-tools-preview\n")
+
+    def test_llvm_tools_found(self):
+        r, out = self.check()
+        self.assertRegex(out, r"ok +llvm-tools, for tools/ci\.sh coverage\n")
+
+    def test_setup_installs_llvm_tools(self):
+        log = os.path.join(self.tmp, "rustup.log")
+        out, calls = self.setup(uname=LINUX, curl="exit 6", rustup=f"""echo "$*" >> {log}
+case "$1 $2" in
+  "run "*) echo "rustc 1.97.0 (abc 2026-10-30)" ;;
+  "component add") : > {log}.done ;;
+  "component list") printf 'rustfmt-x\\nclippy-x\\n'; [ ! -e {log}.done ] || echo llvm-tools-x ;;
+  "target list") printf 'x86_64-unknown-linux-musl\\n' ;;
+  *) echo "rustup 1.29.3" ;;
+esac""")
+        with open(log) as f:
+            self.assertRegex(f.read(), r"(?m)^component add --toolchain \S+ llvm-tools-preview$")
+        self.assertRegex(out, r"ok +llvm-tools, for tools/ci\.sh coverage\n")
 
     def test_old_rust_is_refused(self):
         r, out = self.check(rustup="""case "$1 $2" in
