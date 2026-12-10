@@ -28,9 +28,14 @@ only.
   <!-- Proposed | Accepted | Rejected | Deprecated | Superseded by [ADR-XXXX](ADR-XXXX-short-title.md) -->
 - **Date:** YYYY-MM-DD
   <!-- The date of the last change of status. -->
-- **Deciders:** names or GitHub logins of who decided
-- **Issue:** [#N](https://github.com/irsync-dev/irsync/issues/N)
-  <!-- The issue this decision belongs to, if any. Add the PR once it exists. -->
+- **Author:** Name @github-login
+- **Areas:** `irsync-engine`, `area:protocol`
+  <!-- The crates and the issue labels (.github/labels.toml) this decision
+       touches. -->
+- **Issues:** [#N](https://github.com/irsync-dev/irsync/issues/N)
+  <!-- Every issue this decision belongs to, or "none". -->
+- **Pull requests:** [#N](https://github.com/irsync-dev/irsync/pull/N)
+  <!-- Every pull request that carried it out. Add them as they are opened. -->
 - **Supersedes:** none
   <!-- Or [ADR-XXXX](ADR-XXXX-short-title.md), when this ADR replaces an older one. -->
 
