@@ -738,8 +738,9 @@ Facts from the measurements above, each a place where time goes:
   unifies features differently from the workspace build of the tests, so
   cargo builds again.
 - **`sync-fuzz-lock --check` takes 26 to 46 s on Windows**, against 2 s on
-  Linux, for a file comparison. Most of that is likely uv starting a
-  Python program there.
+  Linux. It runs `cargo metadata` on `fuzz/`, which updates the crates.io
+  index and downloads the crates only the fuzz targets use (`arbitrary`,
+  `libfuzzer-sys`). The Rust cache holds the workspace's crates, not those.
 - **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
   2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
   build runs emulated.
