@@ -603,8 +603,8 @@ def job_check():
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
     show_free_space()
     # Every --flag the book, the landing page and the README show on an
-    # irsync command line is one this irsync has. The site workflow checks
-    # the same, but only after the push to main (#588). The tests above
+    # irsync command line is one this irsync has, here as well as in the
+    # site workflow, which a developer rarely runs (#588). The tests above
     # built this binary, so the build here has nothing left to do.
     if os_name != "Windows":
         run(["cargo", "build", "--locked", "-p", "irsync", "--all-features", *target_args])

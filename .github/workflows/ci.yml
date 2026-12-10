@@ -2,7 +2,8 @@ name: CI
 
 on:
   # A change that touches only Markdown, the book or the site skips CI; the
-  # site workflow (site.yml) checks those. paths-ignore does not apply to
+  # site workflow (site.yml) checks those, on the pull request too.
+  # paths-ignore does not apply to
   # workflow_call, so the release gate always runs everything.
   push:
     branches: [main, 'release-*']

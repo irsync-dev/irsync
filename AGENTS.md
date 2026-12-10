@@ -147,8 +147,8 @@ pages are built from: the book chapters named in `tools/build-man.py` and
 `packaging/man/`. Run `python3 -m unittest discover -s tools/tests` for those;
 they need pandoc and mandoc. `tools/build-man.sh OUTDIR` builds the three
 pages into `OUTDIR` to look at. The site workflow
-(`.github/workflows/site.yml`) still builds and checks the book and site
-after the push to `main`.
+(`.github/workflows/site.yml`) still builds and checks the book and site,
+on the pull request and after the push to `main`; only the push deploys.
 
 Everyday run, while working on a change:
 

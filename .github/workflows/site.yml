@@ -4,7 +4,10 @@ name: Site
 # (the CLI's flags, files the book refers to) builds it, checks it and deploys
 # it to staging (Worker irsync-dev, dev.irsync.org). So does a push that changes
 # Cargo.toml: the landing page shows the release versions, and a version bump
-# is such a push, so staging shows a release from its bump on. Running the workflow by
+# is such a push, so staging shows a release from its bump on. A pull request
+# that touches the same files gets the build and the check, not the deploy:
+# CI skips its builds for a book- or site-only change, so without this a wrong
+# flag or a broken link showed only after the merge (#602). Running the workflow by
 # hand promotes the newest staging build to production (Worker irsync-pub,
 # irsync.org): the same files, downloaded from that run's artifact, not rebuilt,
 # less dev/: the dev book is served from dev.irsync.org only.
@@ -17,6 +20,17 @@ name: Site
 on:
   push:
     branches: [main]
+    paths:
+      - book/**
+      - site/**
+      - README.md
+      - Cargo.toml
+      - crates/**
+      - docs/**
+      - .githooks/**
+      - tools/**
+      - .github/workflows/site.yml
+  pull_request:
     paths:
       - book/**
       - site/**
@@ -56,13 +70,16 @@ env:
   D2_SHA256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
 
 jobs:
-  staging:
-    if: github.event_name == 'push'
+  # Builds and checks the site, on a push to main and on a pull request. It
+  # has no secrets: the deploy is a job of its own.
+  build:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # The deploy tokens live in the `site` environment, which opens only for
-    # runs on main.
-    environment: site
-    concurrency: site-staging
+    # A new push to a pull request cancels the check of the push before it.
+    # Every push to main gets a group of its own and runs to the end.
+    concurrency:
+      group: site-build-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,11 +145,38 @@ jobs:
           echo "$GITHUB_SHA" > target/site/BUILD
       - name: Check
         run: python3 site/tools/check.py --irsync target/debug/irsync target/site
+      # The build that staging deploys and promote takes. A pull request's
+      # build is only checked.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
         with:
           name: site
           path: target/site
           include-hidden-files: true
+
+  staging:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    # The deploy tokens live in the `site` environment, which opens only for
+    # runs on main.
+    environment: site
+    concurrency: site-staging
+    steps:
+      # Only the deploy settings; the files are the build job's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            site/wrangler.jsonc
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: target/site
       - name: Deploy to irsync-dev
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_DEV }}
