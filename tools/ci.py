@@ -12,7 +12,8 @@ local run and CI run the same commands.
 
   check          formatting, the dev-setup and man page tests, clippy
                  with and without OpenTelemetry, every test including
-                 the slow ones, and the doc tests. On Windows (Git Bash)
+                 the slow ones, the doc tests, and the check that the
+                 flags the book shows exist. On Windows (Git Bash)
                  it runs formatting, one clippy run, the tests and doc
                  tests (the harnesses' end-to-end tests need Unix still,
                  and skip there), then a smoke run of filegen,
@@ -601,6 +602,15 @@ def job_check():
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
     show_free_space()
+    # Every --flag the book, the landing page and the README show on an
+    # irsync command line is one this irsync has. The site workflow checks
+    # the same, but only after the push to main (#588). The tests above
+    # built this binary, so the build here has nothing left to do.
+    if os_name != "Windows":
+        run(["cargo", "build", "--locked", "-p", "irsync", "--all-features", *target_args])
+        binary = os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
+                              os.environ.get("CARGO_BUILD_TARGET", ""), "debug", "irsync")
+        run(["python3", "site/tools/check.py", "--irsync", binary])
     # Packs every crate and builds it from its packed files, so a file that
     # reaches outside its crate fails here and not at publish time. Whether
     # a crate packs is the same on every system, so on GitHub only Linux

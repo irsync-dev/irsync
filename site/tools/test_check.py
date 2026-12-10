@@ -3,8 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import contextlib
+import io
+
 from check import (check_flags, check_fonts, check_html_links, check_links, check_moved, cli_flags,
-                   documented_commands)
+                   documented_commands, main)
 
 
 def write(root, rel, text):
@@ -252,6 +255,39 @@ class FlagTests(TmpCase):
         # `fakebin photos --help` prints the top-level help: photos is an argument.
         binary = self.fake_cli()
         self.assertEqual(cli_flags(binary, also=["photos", "sync"]), {"-q", "--quiet", "--archive"})
+
+    def test_cli_flags_reads_the_spellings_a_description_names(self):
+        # irsync turns `--man` and `help --full` into `man` before it reads
+        # its options, so only the description of `man` names them.
+        binary = Path(self.d) / "fakebin"
+        binary.write_text(
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            "man) printf 'Show the manual. `--man` and `help --full` do the same,\\nnot --prose.\\n\\n"
+            "Usage: fakebin man [OPTIONS]\\n\\nOptions:\\n      --html  Open `--inside` it\\n' ;;\n"
+            "*) printf 'A tool, see `--top`\\n\\nUsage: fakebin [COMMAND]\\n\\nCommands:\\n  man  Show, as `--listed`\\n' ;;\n"
+            "esac\n")
+        binary.chmod(0o755)
+        self.assertEqual(cli_flags(binary), {"--top", "--man", "--full", "--html"})
+
+    def test_without_a_site_only_the_flags_are_checked(self):
+        # A CLI with no flags at all: every flag the real pages show is
+        # unknown, and nothing else is reported, with no site to look at.
+        binary = Path(self.d) / "fakebin"
+        binary.write_text("#!/bin/sh\nprintf 'Usage: fakebin\\n'\n")
+        binary.chmod(0o755)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["--irsync", str(binary)])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 1)
+        self.assertTrue(lines)
+        self.assertEqual([line for line in lines if ": unknown flag --" not in line], [])
+
+    def test_nothing_to_check_is_refused(self):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+            main([])
+        self.assertEqual(e.exception.code, 2)
 
     def test_documented_commands(self):
         p = write(self.d, "page.md",

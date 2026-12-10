@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Check the built site: links, no fonts, references to moved files, documented
-flags."""
+flags.
+
+Without SITE_DIR, only the documented flags are checked, which needs no
+build of the site: tools/ci.sh check runs that on every pull request."""
 
 import argparse
 import re
@@ -248,12 +251,26 @@ def cli_flags(binary, _path=(), also=()):
     The help does not list a hidden command, such as `irsync
     verify-signature`. `also` names words to try as top-level commands too;
     those that are not commands are ignored.
+
+    A command's description, the text above its usage line, may name other
+    spellings in backticks: `irsync man --help` says that `--man`, `help
+    --man` and `help --full` do the same. irsync turns those into the
+    command before it reads its options, so no Options section lists them;
+    they count as flags too.
     """
     text = _help(binary, _path)
     flags = set()
     commands = []
     section = None
+    described = True
     for line in text.splitlines():
+        if line.startswith("Usage:"):
+            described = False
+            continue
+        if described:
+            for span in _SPAN.findall(line):
+                flags.update(_flags_in(span))
+            continue
         if re.match(r"^[A-Z][A-Za-z ]*:$", line):
             section = line[:-1]
             continue
@@ -340,8 +357,11 @@ def check_flags(paths, flags):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--irsync", type=Path, help="irsync binary, to check documented flags")
-    ap.add_argument("site_dir", type=Path)
+    ap.add_argument("site_dir", type=Path, nargs="?",
+                    help="the built site; without it, only the flags are checked")
     args = ap.parse_args(argv)
+    if args.site_dir is None and not args.irsync:
+        ap.error("nothing to check: give SITE_DIR, --irsync, or both")
 
     repo = Path(
         subprocess.run(
@@ -351,9 +371,11 @@ def main(argv=None):
             text=True,
         ).stdout.strip()
     )
-    problems = check_links(args.site_dir) + check_html_links(args.site_dir)
-    problems += check_fonts(args.site_dir)
-    problems += check_moved(repo, MOVED_FILES)
+    problems = []
+    if args.site_dir is not None:
+        problems += check_links(args.site_dir) + check_html_links(args.site_dir)
+        problems += check_fonts(args.site_dir)
+        problems += check_moved(repo, MOVED_FILES)
     if args.irsync:
         pages = sorted((repo / "book/src").rglob("*.md"))
         pages += [repo / "site/index.html", repo / "README.md"]

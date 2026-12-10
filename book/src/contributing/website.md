@@ -393,6 +393,12 @@ It enforces five things:
   [`README.md`](../../../README.md) are checked. A released book's flags are not: that would
   need that release's irsync.
 
+Without the site directory, `check.py --irsync BINARY` checks the flags
+alone, which needs no build of the site. `tools/ci.sh check` runs that, so a
+pull request that changes irsync's flags fails there when the book still
+shows an old one. The rest waits for the site workflow, after the push to
+`main`.
+
 ## Serving locally
 
 ```sh

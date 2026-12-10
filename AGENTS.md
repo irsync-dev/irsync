@@ -181,7 +181,9 @@ there; `tools/dev-setup.sh` installs its Rust target.
 This is the script CI runs: formatting, the tests of `tools/dev-setup.sh`
 and of the man page build (it builds the pages and checks them), clippy
 with and without OpenTelemetry, every test including those five slow ones
-(no other test is ignored), and the doc tests. It needs cargo-nextest,
+(no other test is ignored), the doc tests, and the check that every flag the
+book, the landing page and the README show on an `irsync` command line
+exists (`site/tools/check.py --irsync BINARY`). It needs cargo-nextest,
 pandoc and mandoc.
 
 `tools/ci.sh` with no job runs CI's other jobs too: `deny` (dependencies),
