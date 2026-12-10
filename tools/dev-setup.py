@@ -14,13 +14,13 @@ Installs what it can without root: rustup itself, the toolchain from
 rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
 from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny, cargo-fuzz,
-zizmor, dist, actionlint, shellcheck, mdbook and the pandoc that builds the
-text man pages. Those nine are downloaded
+zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc
+that builds the text man pages. Those eleven are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
 builds one of the crates only where it has no binary for the machine, or
-the hashes here are for another version than CI's (actionlint and
-shellcheck are not crates; where there is no binary, the program names
-what to install). They are held to the versions CI uses: another version
+the hashes here are for another version than CI's (actionlint, shellcheck
+and d2 are not crates; where there is no binary, the program names what to
+install). They are held to the versions CI uses: another version
 is replaced. Points git at the repo's hooks. Checks the rest, which comes
 from the system package manager, and says which package to install (apt,
 brew, or pkg on FreeBSD). Safe to run again. With all of it in place,
@@ -69,6 +69,7 @@ TOOL_HASHES_FOR = {
     "zizmor": "1.32.0",
     "cargo-dist": "0.34.0",
     "mdbook": "0.5.4",
+    "mdbook-d2": "0.3.10",
 }
 # The SHA-256 of a tool's release archive for a target; a pair that is not
 # here has none. nextest, deny and dist publish a .sha256 file next to each
@@ -78,7 +79,9 @@ TOOL_HASHES_FOR = {
 # zizmor's are on its release page too; on Linux they are glibc builds, which
 # tool_archive picks for the musl target. On Windows, nextest has both
 # arm64 and x86_64 builds, the others x86_64 only; nextest and deny come as
-# .tar.gz there too, zizmor, dist and mdbook as .zip.
+# .tar.gz there too, zizmor, dist and mdbook as .zip. mdbook-d2 publishes
+# the SHA-256s on its release page; it comes as .tar.gz, and as .zip (the
+# hashes here) on Windows, for arm64 too.
 # .github/scripts/release-yml.sh reads cargo-dist's lines too: release.yml
 # installs dist from these archives, checked against these hashes.
 TOOL_SHA256 = {
@@ -112,6 +115,13 @@ TOOL_SHA256 = {
     "zizmor:x86_64-pc-windows-msvc": "d284a16e09d9df4ce2c000357e7b59bd531be093bea5718a1ce225b449b59d49",
     "cargo-dist:x86_64-pc-windows-msvc": "7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6",
     "mdbook:x86_64-pc-windows-msvc": "8a6b2421aa522de06d746871d2b8fff9c8d71773467e310a4516d2566e7f2de4",
+    "mdbook-d2:x86_64-unknown-linux-musl": "90b67c84cd8f7b4e034109a80370ae7a23fa806b78a04819d13fd9eb958fdfc7",
+    "mdbook-d2:aarch64-unknown-linux-musl": "5b3d4893ff9ea23a77e5acfca73f010d799c7854dc185d44175861e0901bc62b",
+    "mdbook-d2:x86_64-apple-darwin": "dd4ef8b0e9760265ec3aeb57c43c9a6a19431205ae0348e40e3ab3d13b6029c2",
+    "mdbook-d2:aarch64-apple-darwin": "8a7e81864bded75e9f9506209e4a8b2a4b0a7a3c46be63f8c909ecc6c0045c45",
+    "mdbook-d2:x86_64-unknown-freebsd": "4d711f0ee0ccc5b8969972a0f3632537d9e45397a67eb6c49a6ef9c129a8b5d8",
+    "mdbook-d2:x86_64-pc-windows-msvc": "3987677140a2ead8441fbe7d87556d3a95387dceb8802cca3f70ee4cde6cab86",
+    "mdbook-d2:aarch64-pc-windows-msvc": "43d672fc4dba1c9cbba879037c0d881400abc2dbbca62b8973a4c21141bb4a9f",
 }
 
 # actionlint, for tools/ci.sh workflows. Not a crate: the release binary is
@@ -164,6 +174,27 @@ PANDOC_SHA256 = {
     "arm64-macOS": "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304",
     "x86_64-macOS": "891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270",
 }
+
+# d2, which draws the book's diagrams: mdbook-d2 runs it for each ```d2
+# block. Not a crate (it is written in Go): the release archive is
+# downloaded, checked against the SHA-256 below and its d2 put next to the
+# cargo tools. There is none for FreeBSD, which gets the hint. To move to a
+# new version, change D2_VERSION in site.yml and take these lines from the
+# release's SHA256SUMS; tools/tests/test_dev_setup.py holds the two together.
+D2_PIN = "0.10.1"
+D2_SHA256 = {
+    "linux-amd64": "4a1660ec19c85ff359e7345524f4707bd9884fd891daeea656f5ff8640956403",
+    "linux-arm64": "028c6712ea58c40a909b448f1bbfa9fead88a07f16480bee3f6ed6db53ce2c8e",
+    "macos-amd64": "7a99bf82b7a98560236c5d0893edaf6117895d902d35d30749d5da53dcd019f5",
+    "macos-arm64": "2584f207ac2d8ccd8fb5caee1312e4dd88c8d4d00102641e3be144c9cd211bbe",
+    "windows-amd64": "4a5e0b0bae2214e431291c338c652b2fab4f0e943223faefc781161ac1903854",
+    "windows-arm64": "ce21ea13c5ce0acf34052028bada9dcdb8c1e8b94e9e6d8c6670ae6c785e516b",
+}
+
+# Tools that print no version: mdbook-d2 has no --version. They are
+# installed at the pin when missing, and any copy that is there is taken
+# as it is, since nothing tells its version.
+NO_VERSION = {"mdbook-d2"}
 
 check_only = False
 failed = False
@@ -333,7 +364,8 @@ def hint(tool):
     if OS == "FreeBSD":
         return {"cc": "sudo pkg install llvm", "node": "sudo pkg install node npm",
                 "pandoc": "sudo pkg install hs-pandoc",
-                "shellcheck": "sudo pkg install hs-ShellCheck"}.get(tool, f"sudo pkg install {tool}")
+                "shellcheck": "sudo pkg install hs-ShellCheck",
+                "d2": f"go install oss.terrastruct.com/d2@v{D2_PIN}"}.get(tool, f"sudo pkg install {tool}")
     return {"cc": "sudo apt install build-essential", "musl-gcc": "sudo apt install musl-tools",
             "xz": "sudo apt install xz-utils", "node": "sudo apt install nodejs npm",
             "apt-ftparchive": "sudo apt install apt-utils", "createrepo_c": "sudo apt install createrepo-c",
@@ -498,7 +530,19 @@ def tool_archive(crate, v, t):
     if crate == "mdbook":
         ext = "zip" if win else "tar.gz"
         return f"https://github.com/rust-lang/mdBook/releases/download/v{v}/mdbook-v{v}-{t}.{ext}", exe("mdbook")
+    if crate == "mdbook-d2":
+        ext = "zip" if win else "tar.gz"
+        return (f"https://github.com/danieleades/mdbook-d2/releases/download/v{v}/mdbook-d2-{t}.{ext}",
+                exe("mdbook-d2"))
     raise ValueError(crate)
+
+
+def installed_version(crate, cmd, pin):
+    """The version of the tool PATH finds. One that prints none (NO_VERSION)
+    counts as pin when it is there at all."""
+    if crate in NO_VERSION:
+        return pin if have(cmd.split()[0]) else ""
+    return tool_version(cmd)
 
 
 def cargo_tool(crate, pin, cmd, why, rust_ready):
@@ -514,13 +558,15 @@ def cargo_tool(crate, pin, cmd, why, rust_ready):
         warn(f"{crate}: no pinned version found, skipped")
         return
     fetched = False
+    # Installed by this run, so at the pin even if it cannot say so.
+    downloaded = False
     # --force: cargo will not replace a binary it did not install itself.
     compile_cmd = ["cargo", "install", "--locked", crate, "--version", pin, "--force"]
     fix_cmd = " ".join(compile_cmd)
     target = tool_target()
     for_v = TOOL_HASHES_FOR.get(crate, "")
     want = TOOL_SHA256.get(f"{crate}:{target}", "") if target else ""
-    have_v = tool_version(cmd)
+    have_v = installed_version(crate, cmd, pin)
     if want and for_v != pin:
         if have_v != pin and not check_only:
             if rust_ready:
@@ -535,18 +581,24 @@ def cargo_tool(crate, pin, cmd, why, rust_ready):
         if want:
             url, member = tool_archive(crate, pin, target)
             binary = os.path.basename(member)
-            if crate in ("cargo-nextest", "cargo-deny", "cargo-fuzz"):
+            if crate in NO_VERSION:
+                there_v = pin if os.path.isfile(os.path.join(CARGO_BIN, binary)) else ""
+            elif crate in ("cargo-nextest", "cargo-deny", "cargo-fuzz"):
                 there_v = version_in_cargo_bin(binary, crate.removeprefix("cargo-"), "--version")
             else:
                 there_v = version_in_cargo_bin(binary, "--version")
             # Already downloaded, but PATH does not lead to it: say so below,
             # do not download it again.
-            if there_v == pin or fetch_tool(crate, pin, target, url, want, member) == 0:
+            if there_v == pin:
                 fetched = True
+            elif fetch_tool(crate, pin, target, url, want, member) == 0:
+                fetched = downloaded = True
         elif rust_ready:
-            run(*compile_cmd, fatal=False)
-        have_v = tool_version(cmd)
-    if have_v == pin:
+            downloaded = run(*compile_cmd, fatal=False) == 0
+        have_v = installed_version(crate, cmd, pin)
+    if have_v == pin and crate in NO_VERSION and not downloaded:
+        ok(f"{crate}, which prints no version; CI uses {pin}")
+    elif have_v == pin:
         ok(f"{crate} {have_v}")
     elif fetched and not have_v:
         warn(f"{crate} {pin}, {why}; it is in {CARGO_BIN}", f"add {CARGO_BIN} to PATH")
@@ -560,7 +612,7 @@ def cargo_tool(crate, pin, cmd, why, rust_ready):
 
 
 def pinned_tool(name, pin, have_v, fetched, why, how):
-    """The report for actionlint and shellcheck, held to pin exactly."""
+    """The report for actionlint, shellcheck and d2, held to pin exactly."""
     if have_v == pin:
         ok(f"{name} {have_v}")
     elif fetched and not have_v:
@@ -639,6 +691,25 @@ def pandoc_version(program):
     """It prints "pandoc 3.14" first: two numbers, where first_version wants three."""
     out = output([program, "--version"], stderr=subprocess.DEVNULL)[1]
     return "\n".join(sed_p(out.split("\n")[0], r"^pandoc(?:\.exe)? +([0-9][0-9.]*).*"))
+
+
+def d2_plat():
+    """d2's name for this machine, as in its archives: linux-amd64 and so on."""
+    os_part = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(OS)
+    cpu = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine())
+    return f"{os_part}-{cpu}" if os_part and cpu else ""
+
+
+def install_d2():
+    """Returns False if it cannot install; the caller reports. Every archive,
+    the Windows ones too, is a .tar.gz with d2 in a bin folder."""
+    plat = d2_plat()
+    want = D2_SHA256.get(plat)
+    if not want:
+        return False
+    return fetch_tool("d2", D2_PIN, plat,
+                      f"https://github.com/terrastruct/d2/releases/download/v{D2_PIN}/"
+                      f"d2-v{D2_PIN}-{plat}.tar.gz", want, f"d2-v{D2_PIN}/bin/{exe('d2')}") == 0
 
 
 def shellcheck_version(program):
@@ -815,6 +886,8 @@ def release_tools(rust_ready):
     cargo_tool("cargo-dist", dist_pin, "dist --version", "for release builds and tools/ci.sh release-build",
                rust_ready)
     cargo_tool("mdbook", mdbook_pin, "mdbook --version", "to build the book and site", rust_ready)
+    mdbook_d2_pin = pin_in(".github/workflows/site.yml", r"^ *MDBOOK_D2_VERSION: *([0-9.]*).*")
+    cargo_tool("mdbook-d2", mdbook_d2_pin, "mdbook-d2", "to draw the book's diagrams", rust_ready)
 
     actionlint_v = tool_version("actionlint -version")
     actionlint_fetched = False
@@ -837,6 +910,17 @@ def release_tools(rust_ready):
         shellcheck_v = shellcheck_version("shellcheck")
     pinned_tool("shellcheck", SHELLCHECK_PIN, shellcheck_v, shellcheck_fetched, "for tools/ci.sh shell-scripts",
                 shellcheck_how)
+
+    # mdbook-d2 runs d2 to draw the book's diagrams. It prints "v0.10.1".
+    d2_how = "tools/dev-setup.sh" if D2_SHA256.get(d2_plat()) else hint("d2")
+    d2_v = tool_version("d2 --version")
+    d2_fetched = False
+    if d2_v != D2_PIN and not check_only:
+        # As for the cargo tools: not again when it is there and PATH hides it.
+        if version_in_cargo_bin(exe("d2"), "--version") == D2_PIN or install_d2():
+            d2_fetched = True
+        d2_v = tool_version("d2 --version")
+    pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams", d2_how)
 
 
 def install_rustup_windows():

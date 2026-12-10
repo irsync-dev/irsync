@@ -7,12 +7,12 @@
 # rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux,
 # the targets tools/ci.sh typecheck checks (tools/typecheck-targets),
 # the nightly from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny,
-# cargo-fuzz, zizmor, dist, actionlint, shellcheck and mdbook. Those eight
-# are downloaded from their release pages and checked against SHA-256s kept
-# here; cargo builds one of the crates only where it has no binary for the
-# machine, or the hashes here are for another version than CI's (actionlint
-# and shellcheck are not crates; where there is no binary, the script names
-# what to install). They are held to the versions CI uses: another version
+# cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2 and
+# d2. Those ten are downloaded from their release pages and checked against
+# SHA-256s kept here; cargo builds one of the crates only where it has no
+# binary for the machine, or the hashes here are for another version than
+# CI's (actionlint, shellcheck and d2 are not crates; where there is no
+# binary, the script names what to install). They are held to the versions CI uses: another version
 # is replaced. Points git at the repo's hooks. Checks the rest, which comes
 # from the system package manager, and says which package to install (apt,
 # brew, or pkg on FreeBSD). Safe to run again. With all of it in place,

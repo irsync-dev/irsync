@@ -94,6 +94,28 @@ def check_mdbook():
     return mdbook
 
 
+def check_d2():
+    """mdbook-d2 and d2, which draw the book's diagrams (```d2 blocks). d2
+    at exactly the version CI uses, as mdbook is: another d2 lays out the
+    same diagram differently. mdbook-d2 prints no version, so only its
+    presence is checked."""
+    with open(os.path.join(ROOT, ".github", "workflows", "site.yml"), encoding="utf-8") as f:
+        pin = re.search(r"^ *D2_VERSION: *([0-9.]+)", f.read(), re.M).group(1)
+    if not shutil.which("mdbook-d2"):
+        raise Fail("mdbook-d2 not found; tools/dev-setup.sh installs it")
+    d2 = shutil.which("d2")
+    found = None
+    if d2:
+        r = subprocess.run([d2, "--version"], capture_output=True, text=True)
+        m = re.search(r"([0-9][0-9.]*)", r.stdout.splitlines()[0] if r.stdout else "")
+        found = m and m.group(1)
+    if not found:
+        raise Fail("d2 not found; tools/dev-setup.sh installs it")
+    if found != pin:
+        raise Fail(f"the site is built with d2 {pin}, found {found}; "
+                   f"tools/dev-setup.sh installs {pin}")
+
+
 def npm_tool(name):
     """A program from site/node_modules/.bin (a .cmd on Windows)."""
     path = os.path.join(SITE, "node_modules", ".bin", name)
@@ -102,6 +124,7 @@ def npm_tool(name):
 
 def build(out, local):
     mdbook = check_mdbook()
+    check_d2()
 
     # The landing page takes its tokens from the system's light or dark
     # setting; tailwind.css imports site/tokens.css. The book takes them from

@@ -96,7 +96,7 @@ ARM64_REG = 'echo "    PROCESSOR_ARCHITECTURE    REG_SZ    ARM64"'
 # The part of its download URL that tells a tool apart.
 URL_KEY = {"cargo-nextest": "nextest-rs", "cargo-deny": "cargo-deny",
            "cargo-dist": "cargo-dist", "mdbook": "mdBook", "cargo-fuzz": "rust-fuzz",
-           "zizmor": "zizmorcore"}
+           "zizmor": "zizmorcore", "mdbook-d2": "danieleades/mdbook-d2"}
 
 
 class DevSetupCheckTests(unittest.TestCase):
@@ -409,6 +409,8 @@ exit 0""")
             arms.append(f'*shellcheck*{plat}*) name=shellcheck; pin={self.shellcheck_pin()}; sha={sha} ;;')
         for plat, sha in self.pandoc_hashes().items():
             arms.append(f'*jgm/pandoc*{plat}*) name=pandoc; pin={self.pandoc_pin()}; sha={sha} ;;')
+        for plat, sha in self.d2_hashes().items():
+            arms.append(f'*terrastruct/d2*{plat}*) name=d2; pin={self.d2_pin()}; sha={sha} ;;')
         curl = """out=; url=
 while [ $# -gt 0 ]; do
   case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
@@ -423,6 +425,7 @@ case $name in
   cargo-deny) member=${file%%.tar.gz}/cargo-deny ;;
   cargo-dist) member=${file%%.tar.xz}/dist ;;
   shellcheck) member=shellcheck-v$pin/shellcheck ;;
+  d2) member=d2-v$pin/bin/d2 ;;
   pandoc) case $file in
       *-macOS.zip) cpu=${file#pandoc-$pin-}; member=pandoc-$pin-${cpu%%-macOS.zip}/bin/pandoc ;;
       *) member=pandoc-$pin/bin/pandoc ;;
@@ -433,6 +436,8 @@ d=$(mktemp -d)
 mkdir -p "$(dirname "$d/$member")"
 if [ "$name" = shellcheck ]; then
   printf '#!/bin/sh\\necho ShellCheck\\necho "version: %%s"\\n' "$pin" > "$d/$member"
+elif [ "$name" = d2 ]; then
+  printf '#!/bin/sh\\necho "v%%s"\\n' "$pin" > "$d/$member"
 else
   printf '#!/bin/sh\\necho "%%s %%s"\\n' "$name" "$pin" > "$d/$member"
 fi
@@ -460,6 +465,7 @@ echo "$sha" > "$HOME/expected-hash"
             "zizmor": first(r"zizmor@([0-9.]+)", *wf, "ci.yml"),
             "cargo-dist": first(r'^cargo-dist-version *= *"(.*)"', "dist-workspace.toml"),
             "mdbook": first(r"^ *MDBOOK_VERSION: *([0-9.]+)", *wf, "site.yml"),
+            "mdbook-d2": first(r"^ *MDBOOK_D2_VERSION: *([0-9.]+)", *wf, "site.yml"),
         })
 
     def test_setup_downloads_the_tools_and_does_not_compile(self):
@@ -468,11 +474,11 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertRegex(out, rf"running +download {crate} {re.escape(pin)} \(x86_64-unknown-linux-musl\)")
             self.assertRegex(out, rf"ok +{crate} {re.escape(pin)}\n")
         self.assertNotIn("install", calls)
-        for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "zizmor", "dist", "mdbook", "actionlint",
-                  "shellcheck", "pandoc"]:
+        for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "zizmor", "dist", "mdbook", "mdbook-d2",
+                  "actionlint", "shellcheck", "d2", "pandoc"]:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
-        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 9)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 11)
 
     # The pandoc the text man pages are held to (#585): downloaded and
     # checked like the tools above, next to a system pandoc of any version.
@@ -480,6 +486,33 @@ echo "$sha" > "$HOME/expected-hash"
     def pandoc_pin(self):
         with open(os.path.join(ROOT, "crates", "irsync-man", "pages", "pandoc-version")) as f:
             return f.read().strip()
+
+    def d2_pin(self):
+        with open(CORE) as f:
+            return re.search(r'^D2_PIN = "(.*)"$', f.read(), re.M).group(1)
+
+    def d2_hashes(self):
+        with open(CORE) as f:
+            body = re.search(r"^D2_SHA256 = \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
+        return dict(re.findall(r'^ +"(\S+)": "([0-9a-f]{64})",$', body, re.M))
+
+    def test_site_workflow_installs_the_same_diagram_tools(self):
+        # The site build is held to the same d2 and mdbook-d2 as a
+        # developer's machine, checked against the same hashes.
+        with open(os.path.join(ROOT, ".github", "workflows", "site.yml")) as f:
+            text = f.read()
+        self.assertIn(f"D2_VERSION: {self.d2_pin()}\n", text)
+        self.assertIn(f"D2_SHA256: {self.d2_hashes()['linux-amd64']}\n", text)
+        with open(CORE) as f:
+            want = re.search(r'"mdbook-d2:x86_64-unknown-linux-musl": "([0-9a-f]{64})",', f.read()).group(1)
+        self.assertIn(f"MDBOOK_D2_SHA256: {want}\n", text)
+
+    def test_mdbook_d2_already_there_is_taken_as_it_is(self):
+        # It prints no version, so any copy on PATH counts, and is not
+        # downloaded again.
+        out, calls = self.setup(uname=LINUX, **{"mdbook-d2": "exit 2"}, **self.good_downloads())
+        self.assertRegex(out, rf"ok +mdbook-d2, which prints no version; CI uses {re.escape(self.pins()['mdbook-d2'])}\n")
+        self.assertNotRegex(out, r"download mdbook-d2")
 
     def pandoc_hashes(self):
         with open(CORE) as f:
@@ -633,7 +666,7 @@ rm -rf "$d"
     def test_setup_does_not_install_a_real_archive_with_another_hash(self):
         # A tampered release is a working archive; only the hash tells.
         out, calls = self.setup(uname=LINUX, curl=self.good_downloads()["curl"])
-        for tool in [*self.pins(), "actionlint", "shellcheck"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2"]:
             self.assertRegex(out, rf"refused +{tool} download: SHA-256 is [0-9a-f]{{64}}, expected")
         cargo_bin = os.path.join(self.tmp, ".cargo", "bin")
         self.assertEqual(os.listdir(cargo_bin) if os.path.exists(cargo_bin) else [], [])
@@ -668,14 +701,15 @@ rm -rf "$d"
             zizmor=f'echo "zizmor {p["zizmor"]}"',
             actionlint=f"echo {self.actionlint_pin()}",
             shellcheck=self.fake_shellcheck(self.shellcheck_pin()),
-            pandoc=f"echo pandoc {self.pandoc_pin()}")
+            pandoc=f"echo pandoc {self.pandoc_pin()}",
+            d2=f"echo v{self.d2_pin()}", **{"mdbook-d2": "exit 2"})
         self.assertNotIn("curl called", out)
         self.assertNotIn("install", calls)
         self.assertNotRegex(out, r"missing +(cargo-|mdbook|actionlint|shellcheck|zizmor)")
 
     def test_setup_names_the_directory_missing_from_path(self):
         out, calls = self.setup(uname=LINUX, path_has_cargo_bin=False, **self.good_downloads())
-        for tool in [*self.pins(), "actionlint", "shellcheck"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2"]:
             self.assertRegex(out, rf"missing +{tool} .*it is in \S+/\.cargo/bin.*\n +add \S+/\.cargo/bin to PATH\n")
         self.assertNotIn("install", calls)
 
@@ -702,7 +736,7 @@ rm -rf "$d"
         g = self.good_downloads()
         out, calls = self.setup(uname=LINUX, sha256sum=g["sha256sum"],
                                 curl=g["curl"] + '\necho "not an archive" > "$out"')
-        for tool in [*self.pins(), "actionlint", "shellcheck"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2"]:
             self.assertRegex(out, rf"failed +{tool} download: could not unpack")
         self.assertNotIn("install", calls)
 
@@ -787,11 +821,15 @@ esac"""
             (f"mdbook-v{pins['mdbook']}-{t}.zip", "mdbook.exe", "mdbook", pins["mdbook"], sha(f"mdbook:{t}")),
             (f"actionlint_{al}_windows_amd64.zip", "actionlint.exe", "actionlint", al, sha("windows_amd64")),
             (f"shellcheck-v{sc}.zip", "shellcheck.exe", "shellcheck", sc, sha("windows.x86_64")),
+            (f"mdbook-d2-{t}.zip", "mdbook-d2.exe", "mdbook-d2", pins["mdbook-d2"], sha(f"mdbook-d2:{t}")),
+            (f"d2-v{self.d2_pin()}-windows-amd64.tar.gz", f"d2-v{self.d2_pin()}/bin/d2.exe", "d2",
+             self.d2_pin(), self.d2_hashes()["windows-amd64"]),
         ]
         dl = os.path.join(self.tmp, "dl")
         os.makedirs(dl, exist_ok=True)
         for file, member, name, pin, digest in archives:
             body = (f'#!/bin/sh\necho ShellCheck\necho "version: {pin}"\n' if name == "shellcheck"
+                    else f'#!/bin/sh\necho "v{pin}"\n' if name == "d2"
                     else f'#!/bin/sh\necho "{name} {pin}"\n').encode()
             path = os.path.join(dl, file)
             if file.endswith(".zip"):

@@ -257,10 +257,11 @@ landing page's footer and from [`CONTRIBUTING.md`](../../../CONTRIBUTING.md): co
 
 ## Building
 
-The build needs mdbook, Python 3 and Node.js with npm. It reads the release
-versions from git, so it needs a checkout with the release tags. mdbook must be the
-version CI builds the site with, so the pages come out the same everywhere;
-the build stops on any other. [`dev-setup.sh`](../../../tools/dev-setup.sh) installs that version:
+The build needs mdbook, mdbook-d2 and d2 (for the [diagrams](#diagrams)),
+Python 3 and Node.js with npm. It reads the release
+versions from git, so it needs a checkout with the release tags. mdbook and d2 must be the
+versions CI builds the site with, so the pages come out the same everywhere;
+the build stops on any other. [`dev-setup.sh`](../../../tools/dev-setup.sh) installs those versions:
 
 ```sh
 site/build.sh
@@ -353,6 +354,66 @@ The version switcher (see [The books](#the-books)) reads like the bar's
 other controls, and its list looks like the theme list ([`irsync.css`](../../../book/theme/irsync.css),
 `#irsync-book-toggle` and `#irsync-book-list`). On the landing page,
 the button reads like the header's links ([`tailwind.css`](../../../site/tailwind.css)).
+
+## Diagrams
+
+A page draws a diagram from a ` ```d2 ` block, written in the
+[D2 language](https://d2lang.com/tour/intro). The block below is drawn
+from these lines:
+
+````markdown
+```d2
+direction: right
+page: "page.md\nwith a d2 block"
+mdbook-d2
+d2
+html: "the page,\nwith an SVG drawing"
+page -> mdbook-d2: mdbook hands it the book
+mdbook-d2 -> d2: each d2 block
+d2 -> mdbook-d2: SVG
+mdbook-d2 -> html: mdbook writes it
+```
+````
+
+```d2
+direction: right
+page: "page.md\nwith a d2 block"
+mdbook-d2
+d2
+html: "the page,\nwith an SVG drawing"
+page -> mdbook-d2: mdbook hands it the book
+mdbook-d2 -> d2: each d2 block
+d2 -> mdbook-d2: SVG
+mdbook-d2 -> html: mdbook writes it
+```
+
+[mdbook-d2](https://github.com/danieleades/mdbook-d2), an mdbook
+preprocessor (a program mdbook runs on the pages before it writes them),
+hands each block to [d2](https://github.com/terrastruct/d2) and puts the
+SVG it gets back into the page. The drawing is part of the HTML, so it
+needs no script in the browser, and search and the reader's zoom work on
+it as on the rest of the page. [`book.toml`](../../../book/book.toml) turns it on, under
+`[preprocessor.d2]`, with `fail-on-error = true`: a diagram that d2 cannot
+draw stops the build, with d2's message, instead of leaving a gap in the
+page.
+
+Both tools are pinned in [`site.yml`](../../../.github/workflows/site.yml)
+(`MDBOOK_D2_VERSION`, `D2_VERSION`) and checked against SHA-256s there and in
+[`dev-setup.py`](../../../tools/dev-setup.py), as mdbook is. d2 is held to its version,
+because another version lays out the same diagram differently. mdbook-d2
+prints no version, so `dev-setup.sh` installs it when it is missing and
+takes any copy it finds; to replace an older one, delete it and run
+`dev-setup.sh` again. CI always installs the pinned one.
+
+Two things to know when you draw one:
+
+- d2 draws in its own default colours and font, on a light background,
+  in every theme of the book. The font comes with each drawing, about
+  50 KB.
+- The man pages are built from some of the book's chapters (see
+  [`build-man.py`](../../../tools/build-man.py)), and pandoc shows a d2 block there as
+  code. Keep diagrams out of those chapters, or say the same in words
+  next to them.
 
 ## The checker
 
