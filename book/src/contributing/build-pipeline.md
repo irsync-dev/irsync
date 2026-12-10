@@ -1,0 +1,751 @@
+# From an edit to main
+
+This page follows a change from the moment you save a file to the moment
+it is on `main` and on the staging site. It names every check that runs
+on the way, where it is defined, what it runs, and how long it takes. Read
+it to understand why a push or a pull request takes as long as it does,
+and where to start when you want it to take less.
+
+The checks themselves live in one place, [`tools/ci.py`](../../../tools/ci.py)
+(run as `tools/ci.sh`). The GitHub workflows only install tools and call it,
+so what runs on your machine and what runs on GitHub is the same code. The
+setup of a checkout is in [Set up a development checkout](setup.md), and
+the kinds of test in [Testing](testing.md).
+
+The times on this page were measured on GitHub's runners on 2026-12-10, on
+the pull request that added diagrams to this book and the push of its merge
+to `main`. They move by a few minutes from run to run, and they grow with
+the code. Treat them as proportions, not promises.
+
+## The big picture
+
+A change passes three stages. Each later stage is slower than the one
+before, and runs on more kinds of machine.
+
+```d2
+grid-columns: 1
+grid-gap: 70
+
+machine: "1. On your machine: minutes, as often as you like" {
+  grid-rows: 1
+  grid-gap: 40
+  test: "edit, then\ncargo test"
+  commit: "git commit\n(pre-commit hook)" {shape: hexagon}
+  full: "tools/ci.sh check\n(+ typecheck)"
+  push: "git push\n(pre-push hook)" {shape: hexagon}
+  test -> commit -> full -> push
+}
+
+pr: "2. The pull request: ~20 min per push" {
+  grid-rows: 1
+  grid-gap: 40
+  open: "gh pr create"
+  ci: "CI workflow\n~20 min"
+  result: "CI result\n(required)" {style.fill: "#d7f5dd"}
+  merge: "merge" {shape: circle}
+  open -> ci -> result -> merge
+}
+
+main: "3. On main: after the merge, gates nothing" {
+  grid-rows: 1
+  grid-gap: 40
+  ci2: "CI again\n~20 min\n(saves caches)"
+  site: "Site workflow\n~3 min"
+  dev: "dev.irsync.org" {shape: cloud}
+  other: "CodeQL, Scorecard,\nRelease tooling"
+  site -> dev
+}
+
+machine.push -> pr.open
+pr.merge -> main.ci2
+```
+
+| Stage | What gates it | Typical time |
+| --- | --- | --- |
+| Your machine | Two git hooks, and what you choose to run | seconds (hooks) to many minutes (`tools/ci.sh check`) |
+| Pull request | `CI result`, the one required check | ~20 min, set by the slowest job (Windows or macOS) |
+| `main` | Nothing blocks; failures show on the commit | ~20 min for CI, ~3 min for the site |
+
+Two rules shape all of it. First, only `CI result` is required to merge.
+Every other workflow reports, but cannot stop a merge. Second, nothing
+on `main` is gated after the merge: if the push to `main` fails, the
+commit is already there, and the next pull request has to fix it.
+
+## 1. On your machine
+
+```d2
+direction: down
+
+edit: "Edit code"
+everyday: "cargo test -q --workspace\n--all-features --no-fail-fast\n(skips 5 slow netstress tests)"
+commit: "git commit"
+precommit: "pre-commit hook\n(.githooks/pre-commit)" {shape: hexagon}
+check: "tools/ci.sh check\n(full regression)"
+rust: "Rust code changed?" {shape: diamond}
+typecheck: "tools/ci.sh typecheck\n(clippy for 8 platforms)"
+others: "tools/ci.sh JOB\n(deny, workflows, ...)\nwhen you touched them" {style.stroke-dash: 3}
+push: "git push"
+prepush: "pre-push hook\n(.githooks/pre-push)" {shape: hexagon}
+pr: "gh pr create"
+
+edit -> everyday: "while you work"
+everyday -> edit: "fix"
+everyday -> commit
+commit -> precommit: "always runs"
+precommit -> check
+check -> rust
+rust -> typecheck: "yes"
+rust -> push: "no"
+typecheck -> others
+others -> push
+push -> prepush: "always runs"
+prepush -> pr
+```
+
+Only the two hexagons are enforced, and only once you have turned the
+hooks on (`git config core.hooksPath .githooks`, once per clone). The rest
+is a convention that `AGENTS.md` and [Testing](testing.md) ask for:
+`tools/ci.sh check` before you push, and `tools/ci.sh typecheck` after a
+change to Rust code. Skip them and CI finds the same problems, twenty
+minutes later.
+
+### The everyday run
+
+```sh
+cargo test -q --workspace --all-features --no-fail-fast
+```
+
+This is plain `cargo test`, not nextest. It builds and runs every test of
+the workspace except the five netstress tests marked `#[ignore]`, which
+take minutes and build the fault binaries into `target/netsim/debug` the
+first time. It is the fastest full answer to "did I break anything".
+When one test is all you need, name it:
+`cargo test -p irsync --test resume`.
+
+### The pre-commit hook
+
+[`.githooks/pre-commit`](../../../.githooks/pre-commit) guards one thing:
+the Windows text man pages checked in under `crates/irsync-man/pages`,
+which are built from book chapters and must match them.
+
+```d2
+direction: down
+
+start: "git commit"
+staged: "Does the commit stage a file under\nbook/src/reference/, book/src/fileset/reference.md,\npackaging/man/, tools/build-man.* or\ncrates/irsync-man/pages/ ?" {shape: diamond}
+pass: "commit goes ahead\n(instant)" {style.fill: "#d7f5dd"}
+copy: "copy the staged files\n(git checkout-index) to a temp dir"
+build: "tools/build-man.sh --format text\n--platform windows --check"
+r: "result" {shape: diamond}
+ok: "commit goes ahead" {style.fill: "#d7f5dd"}
+stale: "refused: a page is out of date\n→ rebuild, git add, commit again" {style.fill: "#fbdada"}
+pandoc: "refused: wrong pandoc\n→ tools/dev-setup.sh" {style.fill: "#fbdada"}
+
+start -> staged
+staged -> pass: "no (most commits)"
+staged -> copy: "yes"
+copy -> build -> r
+r -> ok: "0"
+r -> stale: "1"
+r -> pandoc: "3"
+```
+
+It checks what is staged, not your working tree, so a fix you have not
+staged does not count. The comparison needs the exact pandoc named in
+`crates/irsync-man/pages/pandoc-version`, because another version wraps
+lines differently. `git commit --no-verify` skips the hook, but CI checks
+the same thing (in `tools/tests`), so that only moves the failure.
+
+### The pre-push hook
+
+[`.githooks/pre-push`](../../../.githooks/pre-push) refuses a push whose
+commits are not `rustfmt`-clean.
+
+```d2
+shape: sequence_diagram
+
+git: "git push"
+hook: "pre-push hook"
+wt: "temp worktree\n(per pushed ref)"
+fmt: "cargo fmt"
+
+git -> hook: "one line per ref:\nlocal sha, remote ref"
+hook -> hook: "skip deletes (all-zero sha)"
+hook -> wt: "git worktree add --detach SHA"
+hook -> fmt: "cargo fmt --all -- --check (in the worktree)"
+fmt -> hook: "diff, or clean"
+hook -> wt: "remove"
+hook -> git: "exit 0: push goes on\nexit 1: names the files, push stops"
+```
+
+It checks each pushed commit in a throwaway worktree, so what counts is
+what the remote will receive: a formatting fix you have not committed does
+not excuse the commit, and uncommitted mess does not block the push. It
+only checks formatting, which takes a second or two. Everything else is up
+to you, or to CI.
+
+### How `tools/ci.sh` works
+
+`tools/ci.sh` is a four-line stand-in that starts
+[`tools/ci.py`](../../../tools/ci.py) under uv. The program does three
+things in order.
+
+```d2
+direction: down
+
+args: "tools/ci.sh [JOB...]"
+named: "jobs named?" {shape: diamond}
+given: "those jobs"
+all: "every job in ALL_JOBS\nthat this system runs"
+needs: "needs_JOB() for each job:\nis every tool there?\n(cargo-nextest, pandoc, actionlint, ...)"
+missing: "stops before any job,\nnaming every missing tool" {style.fill: "#fbdada"}
+jobs: "job_JOB() for each job, in order;\nthe first failure stops the run"
+passed: "ci.sh: passed: ..." {style.fill: "#d7f5dd"}
+
+args -> named
+named -> given: "yes"
+named -> all: "no"
+given -> needs
+all -> needs
+needs -> missing: "one missing"
+needs -> jobs: "all there"
+jobs -> passed
+```
+
+Checking for tools first means a missing `mandoc` fails in a second, not
+ten minutes into a run. With no job named, which jobs run depends on the
+system:
+
+| System | Jobs in a bare `tools/ci.sh` |
+| --- | --- |
+| Linux | `workflows`, `shell-scripts`, `deny`, `deny-license-check`, `check`, `fuzz-build`, `release-build` |
+| macOS | `workflows`, `shell-scripts`, `deny`, `deny-license-check`, `check` |
+| FreeBSD | the macOS list, then `freebsd-build` |
+| Windows (Git Bash) | `check` |
+
+`fuzz`, `miri` and `typecheck` run only when named. Every job is one
+function, `job_NAME`, in `tools/ci.py`; the rest of this section goes
+through them.
+
+### `tools/ci.sh check`
+
+This is the full regression, and the same job runs on every CI runner. It
+runs its steps one after another and stops at the first failure.
+
+```d2
+grid-columns: 1
+grid-gap: 24
+
+fmt: "1. Formatting and lock files (seconds)" {
+  grid-rows: 1
+  grid-gap: 16
+  a: "cargo fmt --all --check"
+  b: "rustfmt --check\nfuzz/fuzz_targets/*.rs" {style.stroke-dash: 3}
+  c: "sync-fuzz-lock.sh --check\n(fuzz/Cargo.lock\nfollows Cargo.lock)"
+}
+py: "2. The Python tests" {
+  grid-rows: 1
+  a: "python3 -m unittest discover -s tools/tests\n(dev-setup, man pages, uv programs)" {style.stroke-dash: 3}
+}
+lint: "3. Lint" {
+  grid-rows: 1
+  grid-gap: 16
+  a: "cargo clippy --workspace\n--all-targets --all-features\n-- -D warnings"
+  b: "the same with\n--no-default-features\n(no OpenTelemetry)" {style.stroke-dash: 3}
+}
+test: "4. Test (more than half the time)" {
+  grid-rows: 1
+  grid-gap: 16
+  a: "cargo nextest run --workspace\n--all-features --profile ci\n--run-ignored all" {style.fill: "#fbdada"; style.stroke-width: 3}
+  b: "cargo test --workspace\n--all-features --doc\n(nextest skips doc tests)"
+}
+ship: "5. What users see" {
+  grid-rows: 1
+  grid-gap: 16
+  a: "cargo build -p irsync,\nthen site/tools/check.py:\nevery flag the book\nshows exists" {style.stroke-dash: 3}
+  b: "cargo package --workspace:\neach crate builds from\nits packed files" {style.stroke-dash: 3}
+}
+win: "6. Windows only" {
+  grid-rows: 1
+  grid-gap: 16
+  a: "smoke run: filegen → fileset\n→ irsync daemon → irsync\npull → fileset check" {style.stroke-dash: 3}
+  b: "every .cmd stand-in\nruns with --help" {style.stroke-dash: 3}
+}
+```
+
+The dashed steps do not run everywhere:
+
+| Step | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| fuzz target formatting, `tools/tests` | yes | yes | no |
+| clippy without default features | yes | yes | no |
+| build `irsync` and check the book's flags | yes | yes | no |
+| `cargo package` | yes | your Mac yes, GitHub's no | no |
+| smoke run and `.cmd` stand-ins | no | no | yes |
+
+On GitHub's macOS runners nextest uses the `ci-macos` profile, which
+leaves out the `backpressure`, `blocking_pool` and netstress end-to-end
+tests: Linux runs them, and they test code that is the same on every
+system.
+
+#### Where its time goes
+
+The time of each step inside `tools/ci.sh check` on the four pull request
+runners, from the run's log. Cargo had restored a warm build cache, so the
+clippy runs only built the workspace's own crates.
+
+| Step | ubuntu | macOS | windows x86_64 | windows arm64 |
+| --- | ---: | ---: | ---: | ---: |
+| `cargo fmt`, fuzz `rustfmt` | 1 s | 3 s | 5 s | 3 s |
+| `sync-fuzz-lock --check` | 2 s | 7 s | 46 s | 26 s |
+| `tools/tests` (Python) | 33 s | 89 s | — | — |
+| clippy, all features | 18 s | 44 s | 55 s | 31 s |
+| clippy, no default features | 10 s | 20 s | — | — |
+| nextest: build the tests | 80 s | 178 s | 293 s | 157 s |
+| nextest: run the tests | 284 s | 485 s | 543 s | 338 s |
+| doc tests | 2 s | 7 s | 12 s | 5 s |
+| build `irsync`, check flags | 32 s | 68 s | — | — |
+| `cargo package` | 89 s | — | — | — |
+| smoke run | — | — | ~100 s | ~60 s |
+| **whole step** | **9.3 min** | **15.1 min** | **17.9 min** | **10.9 min** |
+
+The test run is more than half of every column. nextest runs each test in
+a process of its own and runs them side by side, so the run's length is
+set by the number of cores and the few slowest tests. The slowest tests in
+that run:
+
+| Runner | Slowest tests (seconds) |
+| --- | --- |
+| ubuntu | `onboard_e2e::hand_added_host_listing_gets_the_id_hint` 50, two `backpressure` tests 42 and 40, `netstress::e2e` blackout push 29 |
+| macOS | `onboard_e2e::hand_added_host_listing_gets_the_id_hint` 46, `posix_extras::sparse_file_stays_sparse` 37, two `resume` tests 33 and 32 |
+| windows x86_64 | `fileset::engine::deep_tree_does_not_overflow_the_stack` 115, `blocking_pool` 86, two `backpressure` planner tests 77 and 76 |
+| windows arm64 | two `backpressure` planner tests 70 and 67, `blocking_pool` 40, `deep_tree_does_not_overflow_the_stack` 38 |
+
+The `ci` profile in [`.config/nextest.toml`](../../../.config/nextest.toml)
+runs every test even after one fails, prints a failure's output at once and
+again at the end, and kills a test after five minutes, naming it, instead
+of letting a hang run into GitHub's six-hour limit.
+
+### `tools/ci.sh typecheck`
+
+The other platforms, checked from your machine. It runs clippy, with
+warnings as errors, for every platform in
+[`tools/typecheck-targets`](../../../tools/typecheck-targets): Linux musl,
+macOS, FreeBSD and Windows, each on x86_64 and arm64.
+
+```d2
+direction: down
+
+list: "tools/typecheck-targets\n8 lines: TARGET [crates to leave out]"
+tt: "for each line:\ntools/typecheck-target.sh TARGET\n--workspace --all-targets --all-features"
+stubs: "tools/typecheck-stubs:\nstand-in cc and ar\nthat write empty files"
+clippy: "cargo clippy --target TARGET -- -D warnings\ninto target/typecheck"
+out: "typecheck failed for: ...\n(every platform runs, even after a failure)"
+
+list -> tt
+tt -> stubs: "CC, AR for TARGET"
+tt -> clippy
+stubs -> clippy: "C build scripts finish\nwithout a cross compiler"
+clippy -> out
+```
+
+irsync has dependencies with C code, whose build scripts need a C compiler
+for the target. A check never links, so empty object files are enough, and
+the stand-in compiler makes them. What it finds: code that does not
+compile or lint on another system, usually a `#[cfg]` that one platform
+misses. What it cannot do: run anything. CI still runs the tests there.
+It takes a few minutes, and the results go to `target/typecheck`, so the
+empty objects never mix with a real build.
+
+CI does not run this job. It runs `check` on real Linux, macOS and Windows
+machines instead, which covers the same ground except FreeBSD, and takes
+twenty minutes to tell you. `typecheck` tells you in a few.
+
+### The other jobs
+
+```d2
+direction: right
+
+deny: "deny" {
+  a: "cargo deny check\n(deny.toml)"
+  b: "advisories, bans,\nlicenses, sources\nfor the platforms\nirsync is built for"
+  a -> b
+}
+lic: "deny-license-check" {
+  a: "cargo deny check licenses\n(deny-license-check.toml)"
+  b: "licenses of every\ncrate in Cargo.lock,\nany platform"
+  a -> b
+}
+wf: "workflows" {
+  a: ".github/scripts/tests\n(workflow rules, supply\nchain policy)"
+  b: "actionlint"
+  c: "zizmor --offline\n(security findings)"
+  a -> b -> c
+}
+sh: "shell-scripts" {
+  a: "git ls-files: *.sh and\nfiles with a sh shebang"
+  b: "shellcheck"
+  a -> b
+}
+fb: "fuzz-build (Linux)" {
+  a: "cargo metadata --locked\n(fuzz/Cargo.lock fresh?)"
+  b: "cargo fuzz build\n(pinned nightly)"
+  c: "each target on its\nfuzz/seeds, -runs=0"
+  a -> b -> c
+}
+```
+
+| Job | What it catches | Runs on a PR |
+| --- | --- | --- |
+| `deny` | a vulnerable, yanked or unmaintained crate; a banned license or source; a stale exception in `deny.toml` | when code changed |
+| `deny-license-check` | a crate for any platform with a license we do not take | when code changed; failure shows, does not block |
+| `workflows` | a workflow that breaks our rules (pins, permissions, supply chain), actionlint and zizmor findings | always |
+| `shell-scripts` | shellcheck findings in any shell script | always |
+| `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
+| `release-build` | a broken release build or archive | when code changed |
+| `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
+| `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |
+| `freebsd-build` | a broken FreeBSD tarball | no: by hand, `freebsd.yml` |
+
+### `tools/ci.sh release-build`
+
+The release build, so a broken one shows up on a pull request and not on
+release day. On Linux:
+
+```d2
+direction: down
+
+yml: ".github/scripts/release-yml.sh check\n(release.yml is what dist generates)"
+dist: "dist build --artifacts=local\n--target=ARCH-unknown-linux-musl\n(runs packaging/dist/build.sh)"
+look: "the tarball holds irsync, fileset,\n3 man pages, 3 HTML pages"
+lint: "mandoc -T lint and groff -ww\non each man page"
+inst: "build our installer; dist's global build\nmust produce the same file"
+run: "run the installer into a temp HOME\nfrom target/distrib"
+ver: "the installed irsync reports\nthe version in dist.toml;\nman -w finds each page"
+
+yml -> dist -> look -> lint -> inst -> run -> ver
+```
+
+On Windows it builds the zip instead, checks that it holds both programs
+and the HTML pages and no man pages, installs it with our PowerShell
+installer under a registry key of its own, and runs that installer's tests.
+
+## 2. The pull request
+
+Opening a pull request, or pushing to its branch, starts these workflows:
+
+```d2
+direction: down
+
+event: "pull_request event\n(open, push, reopen)"
+
+ci: "CI (ci.yml)\nalways" {style.stroke-width: 3}
+codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
+tooling: "Release tooling\nonly for packaging/,\nrelease workflows,\n.github/scripts/, ..."
+
+result: "CI result" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+rules: "main ruleset: a pull request, CI result passed,\nno force push, no deletion of main"
+merge: "merge" {shape: circle}
+
+event -> ci
+event -> codeql
+event -> tooling
+ci -> result -> rules -> merge
+codeql -> merge: "reports only" {style.stroke-dash: 3}
+tooling -> merge: "reports only" {style.stroke-dash: 3}
+```
+
+A new push to the same pull request cancels the CI and CodeQL runs of the
+push before it. That frees their runners, the macOS ones especially.
+
+### The CI workflow, job by job
+
+[`ci.yml`](../../../.github/workflows/ci.yml) runs the jobs of
+`tools/ci.sh` side by side, each on a fresh runner, and adds what only
+GitHub can do: the macOS and arm64 machines and the dependency review.
+
+```d2
+direction: down
+
+changes: "changes (< 1 min)\ncode-changed.sh, release notes check"
+gate: "code=true?" {shape: diamond}
+
+builds: "Only when code changed" {
+  grid-columns: 3
+  grid-gap: 16
+  ubuntu: "check\nubuntu-latest\n10-14 min"
+  macos: "check\nmacos-latest\n15-21 min" {style.fill: "#fbe7c6"}
+  deny: "deny\n< 1 min"
+  wx: "windows\nwindows-latest\n13-20 min" {style.fill: "#fbe7c6"}
+  wa: "windows\nwindows-11-arm\n13-20 min"
+  lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
+  l1: "release build\nx86_64 linux musl\n3-5 min"
+  l2: "release build\naarch64 linux musl\n2-3 min"
+  fuzz: "fuzz-build\n2-7 min"
+  w1: "release build\nx86_64 windows\n4-6 min"
+  w2: "release build\naarch64 windows\n11-12 min"
+}
+
+always: "Always" {
+  grid-rows: 1
+  grid-gap: 16
+  workflows: "workflows\n1-2 min"
+  shellcheck: "shellcheck\n< 1 min"
+  depreview: "dependency-review\n< 1 min"
+}
+
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+
+changes -> gate
+gate -> builds: "yes"
+gate -> result: "no: skipped\ncounts as passed" {style.stroke-dash: 3}
+builds -> result
+always -> result
+```
+
+The `changes` job decides whether the builds run. It runs
+[`code-changed.sh`](../../../.github/scripts/code-changed.py) on the pull
+request's diff:
+
+```d2
+direction: down
+
+diff: "git diff --name-only BASE...HEAD"
+known: "BASE known and\nthe diff worked?" {shape: diamond}
+each: "for each changed file"
+man: "a man page source?\n(the reference chapters named\nin build-man, packaging/man/*)" {shape: diamond}
+docs: "*.md, book/* or site/*?" {shape: diamond}
+yes: "code=true\nrun the builds" {style.fill: "#fbe7c6"}
+no: "code=false\nskip the builds" {style.fill: "#d7f5dd"}
+
+diff -> known
+known -> yes: "no: when in doubt, test"
+known -> each: "yes"
+each -> man
+man -> yes: "yes"
+man -> docs: "no"
+docs -> yes: "no: any one such\nfile is enough"
+docs -> no: "every file is"
+```
+
+A docs-only pull request still gets a green `CI result`: the skipped
+builds count as passed. The `changes` job also checks that `CHANGELOG.md`
+has a section for the current version, because that test lives in the
+skipped builds.
+
+Every job installs exactly pinned tools, each download checked against its
+SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
+(Swatinem/rust-cache) are saved only by runs on `main`: a pull request
+restores `main`'s cache but never saves its own, because those would push
+`main`'s out of the repository's 10 GB.
+
+### What a `check` job spends its time on
+
+A `check` or `windows` job is mostly `tools/ci.sh check`; what comes before
+it is setup.
+
+| Step | ubuntu | macOS | windows x86_64 | windows arm64 |
+| --- | ---: | ---: | ---: | ---: |
+| set up, checkout, Rust, nextest, uv | 15 s | 25 s | 40 s | 35 s |
+| restore the Rust cache | 57 s | 24 s | 62 s | 110 s |
+| rsync, pandoc, mandoc | 9 s | 32 s | — | — |
+| `tools/ci.sh check` | 9.3 min | 15.1 min | 17.9 min | 10.9 min |
+
+### The critical path
+
+All jobs start together, so the pull request waits for the slowest. In
+the five pull request runs before this page, the slowest job was always
+`windows-latest` or `macos-latest`, at 19 to 21 minutes. The five longest
+jobs of the run of #591, each split into what it spent its time on:
+
+```d2
+grid-columns: 1
+grid-gap: 12
+
+key: "Minutes; a bar's length is its time" {
+  grid-rows: 1
+  grid-gap: 6
+  a: "setup and cache"
+  b: "lint, formatting, Python"
+  c: "build the tests" {style.fill: "#fbe7c6"}
+  d: "run the tests" {style.fill: "#fbdada"}
+  e: "the rest"
+}
+wx: "windows-latest: 19.4 min" {
+  grid-rows: 1
+  grid-gap: 0
+  a: "1.7" {width: 61}
+  b: "1.8" {width: 65}
+  c: "4.9" {width: 176; style.fill: "#fbe7c6"}
+  d: "9.1" {width: 328; style.fill: "#fbdada"}
+  e: "1.9" {width: 68}
+}
+mac: "macos-latest: 16.5 min" {
+  grid-rows: 1
+  grid-gap: 0
+  a: "1.4" {width: 50}
+  b: "2.7" {width: 97}
+  c: "3.0" {width: 108; style.fill: "#fbe7c6"}
+  d: "8.1" {width: 292; style.fill: "#fbdada"}
+  e: "1.3" {width: 47}
+}
+wa: "windows-11-arm: 12.8 min" {
+  grid-rows: 1
+  grid-gap: 0
+  a: "2.4" {width: 86}
+  b: "1.0" {width: 36}
+  c: "2.6" {width: 94; style.fill: "#fbe7c6"}
+  d: "5.7" {width: 205; style.fill: "#fbdada"}
+  e: "1.1" {width: 40}
+}
+rel: "release build aarch64 windows: 11.4 min" {
+  grid-rows: 1
+  grid-gap: 0
+  a: "0.8" {width: 29}
+  e: "10.6: dist build, x86_64 dist emulated" {width: 382}
+}
+u: "ubuntu-latest: 10.7 min" {
+  grid-rows: 1
+  grid-gap: 0
+  a: "1.4" {width: 50}
+  b: "1.1" {width: 40}
+  c: "1.3" {width: 47; style.fill: "#fbe7c6"}
+  d: "4.8" {width: 173; style.fill: "#fbdada"}
+  e: "2.1" {width: 76}
+}
+```
+
+### Merging
+
+The `main` ruleset asks for three things: a pull request (with no
+approving review required), a passing `CI result`, and no force push or
+deletion of `main`. It does not require the branch to be up to date with
+`main`, so a pull request can merge while `main` has moved on since its CI
+ran. A pull request's CI tests its branch merged into `main` as it was
+when the run started.
+
+All three merge methods are allowed; this repository uses merge commits
+(`gh pr merge N --merge --delete-branch`). If CI fails on a branch that is
+behind `main`, check whether `main` already has the fix before you fix it
+on the branch (see `AGENTS.md`).
+
+## 3. On main
+
+The merge is a push to `main`, and that starts its own set of workflows:
+
+```d2
+direction: down
+
+push: "push to main (the merge commit)"
+
+ci: "CI\nthe whole workflow\nagain, ~20 min;\nsaves the Rust caches" {style.stroke-width: 3}
+site: "Site (site.yml)\nbook/, site/, crates/,\ntools/, docs/, ..."
+codeql: "CodeQL\n8-10 min"
+score: "Scorecard\n< 1 min"
+tooling: "Release tooling\npackaging/, release\nworkflows, ..."
+
+staging: "staging job, 2-6 min" {
+  grid-rows: 2
+  grid-columns: 2
+  grid-gap: 16
+  t: "1. site tool tests"
+  b: "2. site/build.sh:\n4 books + landing page"
+  c: "3. site/tools/check.py"
+  d: "4. wrangler deploy\nto irsync-dev"
+}
+dev: "dev.irsync.org" {shape: cloud}
+promote: "promote job\n(by hand: workflow_dispatch)\ntakes the newest green\nstaging build"
+pub: "irsync.org" {shape: cloud}
+
+push -> ci
+push -> site
+push -> codeql
+push -> score
+push -> tooling
+site -> staging
+staging -> dev
+dev -> promote {style.stroke-dash: 3}
+promote -> pub
+```
+
+Two things on this push are new compared with the pull request:
+
+- **CI runs again, in full.** The paths filter skips it for a push that
+  only touches Markdown, `book/` or `site/`. Otherwise every job runs on
+  the merge commit, the first time this exact combination of code is
+  tested. This run is also the one that saves the Rust caches the next
+  pull requests start from.
+- **The site is built and deployed.** The `staging` job of
+  [`site.yml`](../../../.github/workflows/site.yml) runs the site tool
+  tests, builds the landing page and the books for every channel
+  (`site/build.sh`), checks the result (links, fonts, the flags the pages show), and
+  deploys it to dev.irsync.org. It takes 2 to 6 minutes. irsync.org only
+  changes when someone runs the `promote` job by hand, which takes the
+  newest green staging build. [This website](website.md) has the details.
+
+A failure here does not undo the merge. It shows as a red mark on the
+commit in GitHub, and the fix is a new pull request.
+
+### On a schedule
+
+Some checks are too slow for every change, or look for news from outside
+rather than at the change:
+
+```d2
+grid-columns: 2
+grid-gap: 16
+
+daily: "Every day" {
+  grid-columns: 1
+  grid-gap: 12
+  fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
+  miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
+  adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use"
+}
+weekly: "Every Monday" {
+  grid-columns: 1
+  grid-gap: 12
+  codeql: "CodeQL, 03:27 UTC\nthe whole code, also\nwhen nothing changed"
+  score: "Scorecard, 04:41 UTC\nOpenSSF supply chain score"
+}
+```
+
+### Releases
+
+A release is its own pipeline, started by hand, on a `release-X.Y` branch.
+Its gate calls the same `ci.yml` as a pull request, with two more Linux
+musl runs for the release targets, and `deny-license-check` then blocks.
+See [Releasing](releasing.md).
+
+## Where to start optimizing
+
+Facts from the measurements above, each a place where time goes:
+
+- **The wait for a pull request is the slowest runner, not the sum.**
+  `windows-latest` and `macos-latest` set it, at 19 to 21 minutes. Making
+  Linux faster does not shorten the wait.
+- **The test run is more than half of each `check`.** On Windows x86_64,
+  four tests take 76 to 115 seconds each:
+  `deep_tree_does_not_overflow_the_stack`, `blocking_pool` and the two
+  `backpressure` planner tests. macOS already leaves the slow
+  `backpressure`, `blocking_pool` and netstress tests to Linux
+  (`ci-macos`); Windows does not have such a profile.
+- **Building the tests is the next largest step:** 80 s on Linux, 5 min on
+  Windows x86_64, with a warm cache.
+- **`cargo build -p irsync` after the tests is not free.** The comment in
+  `job_check` expects it to find nothing left to do, but it takes 32 s on
+  Linux and 68 s on macOS. Building one package with `--all-features`
+  unifies features differently from the workspace build of the tests, so
+  cargo builds again.
+- **`sync-fuzz-lock --check` takes 26 to 46 s on Windows**, against 2 s on
+  Linux, for a file comparison. Most of that is likely uv starting a
+  Python program there.
+- **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
+  2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
+  build runs emulated.
+- **Every code change runs CI twice**: on the pull request and again on
+  `main` after the merge, about 90 runner-minutes each time (88 and 92
+  for #591).
+- **Locally, `tools/ci.sh check` runs every step one after another**, and
+  `typecheck` is a separate run on top. CI runs the jobs side by side on
+  different machines.
