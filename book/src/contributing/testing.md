@@ -263,7 +263,7 @@ per file in [`fuzz/fuzz_targets/`](../../../fuzz/fuzz_targets):
 | --- | --- | --- |
 | `frame` | a stream of frames, through `read_body`, each decoded as every message type irsync reads off the wire | a decoded message encodes and decodes to the same value |
 | `delta` | an old file and a `DataChunk`, rebuilt with `delta::decode` | `decode(encode(new, basis), basis) == new` |
-| `glob` | a pattern and a path, split at a NUL byte, through `Glob::new` and `matches` | the match ends |
+| `glob` | a pattern and a path, split at a NUL byte, through `Glob::new` and `matches` | the match ends; a pattern with no wildcards matches itself |
 | `manifest` | a file opened as `.fileset.sqlite` the way `fileset list` opens it, then every entry | none |
 | `redb_manifest` | a file opened as `.fileset.redb` the same way, then every entry | none |
 | `pbwalk` | bytes as a capture file, listed with `pbwalk --full`, unwrapped and as-is | none |
@@ -383,10 +383,17 @@ check, such as call the operating system. Two workspace lints (in the root
 `unsafe` block around each unsafe call, also inside an `unsafe fn`.
 Clippy's `undocumented_unsafe_blocks` refuses an `unsafe` block without a
 `// SAFETY:` comment above it. The comment says why that call is sound: which rule
-holds, and what in the code keeps it. The crates with no unsafe code,
-`irsync-glob`, `irsync-proto` and `irsync-netstress`, forbid it, and
-`irsync-telemetry` denies it, as do `irsync-client`, `irsync-daemon` and
-`irsync-telemetry-sinks`, and so does `irsync-engine`, which has one allowed block in `index.rs`. `tools/ci.sh
+holds, and what in the code keeps it. Six crates forbid unsafe code, which
+nothing inside them can switch off: `irsync-glob`, `irsync-proto`,
+`irsync-netstress`, `irsync-multicall`, `pbcap` and `pbwalk`. The irsync
+crates outside the platform crate deny it: `irsync-engine`,
+`irsync-client`, `irsync-daemon`, `irsync-cli`, `irsync-tui`,
+`irsync-telemetry`, `irsync-telemetry-sinks` and the `irsync` binary. Deny,
+unlike forbid, lets one block be allowed with a reason; `irsync-engine` has
+the only one, a call into SQLite in `index.rs`. Where a crate does hold
+unsafe code, its safe modules deny it too: all of `irsync-platform`'s
+Windows module but `native.rs`, and the name conversion (`wtf8.rs`) in
+`irsync-platform`, `fileset` and `filegen`. `tools/ci.sh
 check` runs clippy. The Windows code of `fileset` and `filegen` has three
 such blocks, all calls into Win32 that no wrapper crate makes: one in
 `fileset` (`GetFileInformationByHandleEx`, for the change time and a reparse
@@ -423,9 +430,10 @@ memory use the language does not allow, such as reading past the end of a
 buffer. A normal test run can pass right over it. Miri is about a hundred
 times slower, and it cannot make most system calls. So it runs only the
 tests that need none: `irsync-glob`, `irsync-proto`, the delta codec
-tests ([`sub_chunk.rs`](../../../crates/irsync/tests/sub_chunk.rs)), and the parts of `fileset`
-that compare, escape and match names and that convert Windows names. The list, and what is left out
-and why, is `miri_packages` in [`ci.sh`](../../../tools/ci.sh). It uses the nightly from
+tests ([`sub_chunk.rs`](../../../crates/irsync/tests/sub_chunk.rs)), the parts of `fileset`
+that compare, escape and match names, and the Windows name conversion in
+`fileset` and `irsync-platform`. The list, and what is left out
+and why, is `MIRI_PACKAGES` in [`ci.py`](../../../tools/ci.py). It uses the nightly from
 [`fuzz/rust-toolchain.toml`](../../../fuzz/rust-toolchain.toml), which [`dev-setup.sh`](../../../tools/dev-setup.sh) installs with
 Miri:
 

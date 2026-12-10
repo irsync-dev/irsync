@@ -47,9 +47,9 @@ and served at `/book/` (see
   ([#105](https://github.com/irsync-dev/irsync/issues/105)).
 
 The site is served by two Cloudflare Workers: staging (dev.irsync.org),
-deployed on every push to `main` that touches the site, and production
-(irsync.org), which changes only when someone promotes a staging build by
-hand. Releases are made by a gate and a resume run, and a release is
+deployed on every push to `main` that touches the site, the book or what
+the site check reads, and production (irsync.org), which changes only when
+someone promotes a staging build by hand. Releases are made by a gate and a resume run, and a release is
 published by `.github/scripts/sign-release.sh --publish` (see
 [ADR-0027](ADR-0027-release-flow-and-branches.md) and
 [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md)).
@@ -689,14 +689,18 @@ These were accepted when decided:
   a staging run was re-run: no site run had a second attempt then. If it
   returned the first attempt's files, a promote after a release would be
   refused until a push redid the build. The pull request asked for one
-  real re-run before a release relies on it. Whether that was done is not
-  recorded in the sources.
+  real re-run before a release relies on it. It has held since: for
+  v0.1.0-beta.7 (2026-11-27) and v0.1.0-beta.8 (2026-12-05) the bump's
+  staging run was re-run after the publish, and the promote that followed
+  passed the check. So `gh run download` returns the newest attempt's
+  files, and this point is closed.
 - The landing page's copy buttons have no test in the repository: the
   site has no JavaScript test setup. They were checked by hand in
   headless Chrome with a stubbed clipboard. The real clipboard over https
   was not exercised.
 - `site/deploy.sh` had no tests when the refusal was added; its change
-  calls the tested check.
+  calls the tested check. It still has none as `site/deploy.py`: only
+  `versions.py promotable`, which it calls, is tested.
 - Small follow-ups noted in [#318](https://github.com/irsync-dev/irsync/issues/318) and not needed for it: a menu-level
   test for `/book/` before any release, and a check of the wider Dev
   label (14 characters) at phone width.

@@ -174,6 +174,7 @@ session            session_id, direction, side, role, endpoint_id, peer,
  |   +- file       path, size, kind (new or delta)   [IRSYNC_TRACE_FILES=1]
  |       +- hash   (sender)
  |       +- send   (sender)
+ |       +- verdict (sender: has the source changed since it was hashed)
  |       +- recv   (receiver)
  |       +- place  (receiver: rename, metadata, fsync with --fsync)
  +- delete         mode                   (each deletion pass)

@@ -284,6 +284,14 @@ name's BLAKE3 hash are put before the suffix. The result fits, and names
 that share a long prefix still get distinct temporaries. A 255-byte
 entry name still has a temporary.
 
+The limit is the same 255 bytes on every platform. That is `NAME_MAX` on
+Linux, macOS and FreeBSD. On Windows, NTFS counts 255 UTF-16 units; a
+unit never takes less than one byte in irsync's form of the name
+(WTF-8), so a temporary of at most 255 bytes fits there too, and is
+sometimes cut sooner than NTFS would need. The test of 255-byte names
+(`name_max_entries_transfer`) is Unix-only; no test covers a 255-unit
+name on Windows.
+
 A consequence: the garbage collection can no longer turn a part name
 back into its destination. It maps every recorded and referenced
 destination forward instead, and compares
@@ -408,14 +416,17 @@ moved from the `platform` module of the `irsync` crate into the crate
 ### 9. Open a file's directory once, and let Linux walk in one call (2026-11-29, [#381](https://github.com/irsync-dev/irsync/issues/381))
 
 **Why.** On a one-CPU server (aragorn), a push of 63,000 small files
-kept the CPU busy. The daemon then dropped packets and held the client
-up: about 1m30s of waiting in a 3-minute push. `perf` put about 15% of
+(the design's figure; the measurements under "Impact" give the tree as
+77k files, 77,373 entries in
+[#381](https://github.com/irsync-dev/irsync/issues/381)) kept the CPU
+busy. The daemon then dropped packets and held the client up: about 1m30s of waiting in a 3-minute push. `perf` put about 15% of
 all CPU in the safe path walk. `strace` counted 112,000 `openat` and
 112,000 `close` calls in 20 s for about 2,100 finished files: about 53
 opens per file. Every operation on a path repeated the walk from the
 root, and a file's life on the receiver (make the part file's parent,
 open the part file, check it, set mode, owner and times, rename it into
-place) did it six times over.
+place) did it many times over: six walks from the root for each new
+file, as [#401](https://github.com/irsync-dev/irsync/pull/401) counted.
 
 **Goals.** Far fewer `openat` and `close` calls per received file,
 measured on aragorn. The same protection as before: no symlink below the

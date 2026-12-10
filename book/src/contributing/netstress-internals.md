@@ -417,9 +417,8 @@ after the words `session started`.
 
 The iteration then fails with a reason when:
 
-1. `netsim active` is missing, or
-2. there was any stray reconnect, or
-3. more dead zones opened than were resumed.
+1. there was any stray reconnect, or
+2. more dead zones opened than were resumed.
 
 Exit codes for the whole run ([`report.rs`](../../../crates/irsync-netstress/src/report.rs)):
 
@@ -430,8 +429,8 @@ Exit codes for the whole run ([`report.rs`](../../../crates/irsync-netstress/src
 
 Exit 2 comes from anything that stops the rig before it can judge: a
 missing or non-fault irsync, a daemon that does not log `netsim active`
-within 15 s or dies, a failed ping round, or a client exit other than 0
-or 23.
+within 15 s or dies, a client log without `netsim active`, a failed ping
+round, or a client exit other than 0 or 23.
 
 ## The counts
 

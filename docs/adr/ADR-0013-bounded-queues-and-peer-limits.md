@@ -504,9 +504,11 @@ receiver down and fails nothing.
   time: a peer that keeps something moving holds the session open as long
   as it likes. The 30 s quiet time still ends a wait in which nothing
   moves.
-- The book's threat model says plainly what the limits do not cover: they
-  bound single messages, queues and stored sessions, not a client that
-  works within them to use reads, memory and open sessions
+- The book's threat model says plainly what the limits do not cover. A
+  granted client can still use the daemon's CPU for hashing, its disk
+  reads, its memory and the sessions it has open at once: "The limits
+  above bound single messages, queues and stored sessions, not a client
+  that works at being expensive"
   (`book/src/explanation/threat-model.md`).
 
 ## Impact

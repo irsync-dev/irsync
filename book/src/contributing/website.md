@@ -4,7 +4,8 @@ irsync.org has two parts, built from this repository into one directory: a
 landing page at `/` and this book. The book is there several times, once
 per release channel: see [The books](#the-books). The book as on `main`
 lives on [dev.irsync.org/dev/](https://dev.irsync.org/dev/), which is
-deployed on every push; irsync.org holds the releases and changes only when
+deployed on every push to `main` that touches the site, the book or what
+the site check reads; irsync.org holds the releases and changes only when
 someone promotes.
 
 ## Layout
@@ -95,9 +96,11 @@ Of each channel only the newest version counts. Then:
 | 0.1.0 / 0.2.0-beta.1 / 0.2.0-alpha.3 | stable, beta |
 | 0.1.2 / 0.2.0-beta.1 / 0.3.0-alpha.1 | stable, beta, alpha |
 
-The first one shown is the main version. The install command on the page
-installs it: the command ends in `| sh` for a stable, and in
-`| sh -s -- --beta` or `| sh -s -- --alpha` otherwise. The "beta" badge in
+The first one shown is the main version. The install commands on the page
+install it. The curl command ends in `| sh` for a stable, and in
+`| sh -s -- --beta` or `| sh -s -- --alpha` otherwise. The Windows command
+is `irm https://irsync.org/install.ps1 | iex` for a stable, and otherwise
+the script-block form that ends in `-Beta` or `-Alpha`. The "beta" badge in
 the header and the yellow note under the steps show only while there is no
 stable release, and name the main version's channel.
 
@@ -115,10 +118,10 @@ The page looks nothing up in the browser.
 
 [`index.html`](../../../site/index.html) marks the places the build fills in with comment pairs,
 `<!-- versions:NAME -->` and `<!-- /versions:NAME -->`: `lines` (the
-version lines), `tail` (the end of the install command), `prerelease` (the
-badge and the note, dropped once there is a stable), and `channel` and
-`Channel` (the channel's name inside those). Opened straight from the
-repository, the page shows no versions. The markup of a version line is
+version lines), `tail` (the end of the install command), `ps` (the Windows
+install command), `prerelease` (the badge and the note, dropped once there
+is a stable), and `channel` and `Channel` (the channel's name inside
+those). Opened straight from the repository, the page shows no versions. The markup of a version line is
 in [`versions.py`](../../../site/tools/versions.py); [`tailwind.css`](../../../site/tailwind.css) reads its classes from there.
 
 The build stops with an error when a marker is missing from the page, or
@@ -278,8 +281,9 @@ the build runs `npm ci` there first when it is missing or older than
 file.
 
 The build copies the WOFF2 files that the stylesheets name, ten in all,
-and each family's licence (the SIL Open Font License, which must ship
-with the fonts) into `target/site/fonts/`. They are the only font files on
+and the licence of each of the three families (the SIL Open Font
+License, which must ship with the fonts; Barlow's one file covers
+Barlow Semi Condensed too) into `target/site/fonts/`. They are the only font files on
 the site. The book shares them: [`irsync.css`](../../../book/theme/irsync.css) loads them from
 `../../fonts/`, the site's `fonts/`. A bare `mdbook serve` has no `fonts/`
 and falls back to the next faces in each stack. The empty

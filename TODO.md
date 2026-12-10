@@ -1,13 +1,14 @@
 # Critical
 
-- [ ] Sign release files and verify them against a public key built into
-      irsync. Today a release download is checked only by SHA-256 over
-      HTTPS, which catches a damaged file but not a swapped one. Applies
-      to the cross-platform install over ssh (`ssh/release.rs`) and to
-      `site/install.sh`.
-    - Since 2026-11-15 every release file has a GitHub attestation, and
-      anyone can check one by hand (`book/src/how-to/verify-a-download.md`).
-      Neither of the two install paths checks it yet, so this stays open.
+- [ ] `site/install.sh` on a machine with neither irsync nor `minisign`
+      cannot check the installer's signature: it warns and relies on HTTPS
+      and checksums, unless `--require-signature` is given. Decide whether
+      a first install should refuse instead. (`irsync pair` and an
+      install with a verifier check the release signature since
+      2026-11-19.)
+    - Every release file also has a GitHub attestation
+      (`book/src/how-to/verify-a-download.md`). Neither install path
+      checks it.
 
 # Collection of open TODO items, in no particular order
 
@@ -115,8 +116,7 @@ Left over after SSH onboarding (decision 1 of
 # Open items from the cross-platform install, 2026-11-14
 
 Left over after the cross-platform install (decision 3 of
-`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Minors from the final review; the signature check is under
-"Critical" at the top.
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Minors from the final review. The signature check it left open is done.
 
 ## The download on the client (`ssh/release.rs`)
 
@@ -157,9 +157,8 @@ left open. It fixed the two items about the upload command that stood here
 a failed step).
 
 - [ ] The installer's login-shell probe is not run for csh and tcsh.
-- [ ] A service file under another name, or in another place than the two
-      the setup looks at, is not found. Neither is a service file that
-      names the old path through a variable.
+- [ ] A service file under another name, or in another place than the
+      one `pair` writes, is not found.
 - [ ] A daemon run by a supervisor other than those two service files is
       restarted by the setup, as if the setup had started it.
 - [ ] The installer's interactive login-shell probe can make zsh write
@@ -337,9 +336,6 @@ is decision 3 of `docs/adr/ADR-0027-release-flow-and-branches.md`.
       macOS apart from that); FreeBSD wants an `rc.d` script. From Linux
       or macOS, setup stops with "no release binary for that platform",
       because no FreeBSD binary is released.
-- [ ] The open-file count in the usage report is a few too high on
-      FreeBSD (8 against 5 in a test run). Fixed upstream in sysinfo, not yet
-      released; #313 removes the workaround once it is.
 
 ## Releases and packaging
 

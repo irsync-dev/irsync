@@ -396,7 +396,7 @@ follow in time order.
   keyspace's options when it is created. A manifest made before this
   change stays slow until it is made again with `init`.
 
-### 6. The redb store (2026-11-21 to 2026-12-05)
+### 6. The redb store (2026-11-21 to 2026-12-08)
 
 `fileset init --store redb` ([#192](https://github.com/irsync-dev/irsync/issues/192), [#200](https://github.com/irsync-dev/irsync/pull/200)) keeps the manifest in
 one file, `.fileset.redb`. What was checked before building, and what
@@ -581,7 +581,9 @@ file, and the fuzz target fails on an input that takes over 10 seconds.
   before [#237](https://github.com/irsync-dev/irsync/pull/237) are refused, with a message to run `fileset init`
   again.
 - **Security:** a redb manifest from an untrusted source gives an error
-  or its stored entries; it cannot hang or crash `check` and `list`.
+  or its stored entries. No input known hangs or crashes `check` and
+  `list`: the tests and the fuzz target have found none since [#512](https://github.com/irsync-dev/irsync/pull/512).
+  That is not a proof; the book's threat model says what is left.
 - **Platforms:** the read-only mount tests differ by system (mount
   namespace on Linux, disk image on macOS, nullfs on FreeBSD). Windows
   is in [ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md).

@@ -135,7 +135,7 @@ pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
 
 /// Ask the peer to ACK every packet, within 1 ms. A data stream holds one
 /// of the sender's send permits until `stopped()` resolves, which is when
-/// the peer has ACKed every byte (see `send.rs`, where the permit is held
+/// the peer has ACKed every byte (see `data_stream.rs`, where the permit is held
 /// across `stopped()`). With the default delayed ACKs (every second packet
 /// or 25 ms) all permits go idle together and the sender stalls for the
 /// delay.

@@ -261,8 +261,8 @@ is sent, and a home directory you can write to. Either way the server runs
 the new binary with `--version` before it replaces anything, and keeps what
 it had unless the binary reports the client's exact build.
 
-Release files exist for Linux on x86_64 and arm64 and for macOS on Apple
-Silicon. For any other server, and for a client built from source whose
+`pair` can install release files on Linux on x86_64 and arm64 and on macOS
+on Apple Silicon. For any other server, and for a client built from source whose
 server has another OS or CPU, `pair` stops and changes nothing. Then
 install irsync on the server yourself and
 [set the server up by hand](../tutorial/first-sync.md#set-the-server-up-by-hand).

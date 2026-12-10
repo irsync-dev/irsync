@@ -30,7 +30,9 @@ later checks the tree against it. `init` creates the manifest, `update`
 brings it up to date, `check` reports every difference, and `list` prints
 what the manifest holds. The manifest travels with the tree, so a copy
 made by irsync can be checked on the far side by code that was written
-apart from irsync. For that to mean something, `check` is strict: content
+apart from irsync. (Today two small workspace crates are shared, for the
+pattern of `list` and for the man page; neither records or checks
+anything. See "What is true today".) For that to mean something, `check` is strict: content
 it cannot see counts as a difference, not as a warning.
 
 ## Context
@@ -44,7 +46,8 @@ The design of 2026-10-19 gave fileset two jobs.
 2. **Independent validation of irsync.** Record the source tree, let
    irsync carry the tree and its manifest to the destination, and run
    `check` there. A clean check is evidence, produced by code that shares
-   nothing with irsync, that the sync delivered what it promised.
+   nothing with irsync (as designed; see "Shared code" under "What is true
+   today"), that the sync delivered what it promised.
 
 The second job is why the manifest lives inside the tree and travels with
 it, and why `check` has to be strict enough that passing means something.
@@ -449,8 +452,10 @@ These rulings were taken while the first version was built.
   manifest at the top is the tree's own and is not "nested"; the first
   walker warned about its own manifest. A `.fileset.sqlite` or
   `.fileset.fjall` directly below the root that is not the one in use is
-  tracked as an ordinary object, without a warning. This keeps the
-  read-only workflow, `--manifest` pointing at a copy, free of warnings.
+  tracked as an ordinary object, without a warning. Today the same holds
+  for `.fileset.redb` (`NAMES` in `crates/fileset/src/store.rs`). This
+  keeps the read-only workflow, `--manifest` pointing at a copy, free of
+  warnings.
 - **`update` claims its generation before it writes entries**, so that an
   interrupted run cannot leave entries the next run would take for
   current.
@@ -608,9 +613,13 @@ record.
   `check` before.
 
 Noted in [#40](https://github.com/irsync-dev/irsync/pull/40): if stdout closes early
-(`fileset check -v DIR | head`), the run ends with `error: Broken pipe` and exit 2. If that
-happens while `update -v` prints its `DEL` lines, the manifest is still
-finished and closed before the error is reported.
+(`fileset check -v DIR | head`), the run ends with a broken-pipe error and
+exit 2. The pull request quoted it as `error: Broken pipe`; today every
+error line starts with `fileset:` (`fail` in
+`crates/fileset/src/program.rs`). If that happens while `update -v` prints
+its `DEL` lines, the manifest is still finished and closed before the error
+is reported. `list` is the exception: it ends without an error when its
+reader stops early.
 
 ### list (2026-11-16, [#29](https://github.com/irsync-dev/irsync/issues/29), [#44](https://github.com/irsync-dev/irsync/pull/44), [#46](https://github.com/irsync-dev/irsync/pull/46))
 

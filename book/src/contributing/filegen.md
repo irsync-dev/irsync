@@ -398,7 +398,9 @@ capability, so a run in progress resumes as before.
 
 **Names.** `filegen` never makes a name NTFS forbids (`<`, `>`, `:`, `"`, `|`,
 `?`, `*`, `\` and the code points below U+0020). It counts a name's length
-in 16-bit units, 255 at most (`names.max_len`), and a path's at most 32,767.
+in 16-bit units, 255 at most (`names.max_len`). A path stays under the
+system's 32,767 units: `filegen` counts it in bytes (`max_path_len` plus the
+root), which is never fewer.
 No two names in a directory differ only by case or normalisation. The
 `awkward` class makes a trailing dot or space on both systems. On Windows
 `names.edge_rate` (default 0.02) is the share of names that are further edge

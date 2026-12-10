@@ -121,8 +121,8 @@ const FILE_WIRE: usize = 16 * 1024;
 ///   than the budget passes alone; `SessionDone`, `Error`), which also
 ///   covers heartbeats (two a second at most, a few dozen bytes each).
 ///
-/// With the defaults: a sender 4 MiB + 2^24 × 55 B + 4096 × 16 KiB + 16 MiB
-/// ≈ 1.0 GB (964 MiB, nearly all of it chunk lists), a receiver 4 MiB + 5 × 2^24
+/// With the defaults: a sender 4 MiB + 2^24 × 44 B + 4096 × 16 KiB + 16 MiB
+/// ≈ 826 MB (788 MiB, nearly all of it chunk lists), a receiver 4 MiB + 5 × 2^24
 /// × 4 B + 4096 × 16 KiB + 16 MiB ≈ 424 MB.
 ///
 /// [`MAX_INFLIGHT`]: super::receiver::planner::MAX_INFLIGHT

@@ -57,9 +57,12 @@ Facts the design had to live with:
   whatever Linux the server runs, not only on the client's.
 - `fileset` "shares no code with irsync" (README then), so it can check
   irsync's copies without inheriting its bugs. Neither crate may depend
-  on the other. (Today the README says the code that records and checks
-  is fileset's own, and only the wildcard matcher of `fileset list`,
-  the `irsync-glob` crate, is shared.)
+  on the other. (Today that still holds for the two crates themselves.
+  `fileset` uses two small shared crates: `irsync-glob`, the wildcard
+  matcher of `fileset list`, and `irsync-man`, which shows the manual
+  pages and depends on no other irsync crate; see
+  [ADR-0032](ADR-0032-man-pages.md). The code that records and checks a
+  tree is fileset's own.)
 
 Three things came up later and forced the next decisions:
 
@@ -403,6 +406,14 @@ How the open problems were solved:
 - **The `release` environment** opens only for runs on a `v*` tag. So
   packages, Homebrew and notes run in `release-resume.yml` on the new
   tag, not in the gate, which runs on a branch.
+- **Who may start a release.** The design left this open, with one rule:
+  do not make it weaker. Nothing changed then: anyone with write access
+  can start the gate, and no approval comes before the GitHub Release. No
+  record of the choice was found. Today the gate ends at a draft that
+  only the maintainer's offline signature makes public (since
+  2026-11-18), and the approval of `release` covers the packages,
+  Homebrew and winget. See
+  [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md).
 - **Release branches and CI.** `ci.yml` also runs on pushes to
   `release-*`, and the `Release branches` ruleset gives them the rules of
   `main`.
@@ -438,7 +449,13 @@ ssh upload left out. The rest were the designer's calls:
 - The work has two parts: first a run that starts and reports honestly,
   even if red; then fixes until it is green. A small fix goes in. Anything
   that changes how irsync behaves on FreeBSD, or that leaves a test out
-  there, goes back to the maintainer first.
+  there, goes back to the maintainer first. The design had part 1 merge
+  first and part 2 follow in its own pull requests, because a
+  hand-started workflow exists only once it is on `main`. In the end
+  both parts shipped in
+  [#59](https://github.com/irsync-dev/irsync/pull/59): the run was tried
+  from a scratch branch with a temporary push trigger, so the fixes could
+  go in before the merge.
 
 ### 4. A branch for every release line (2026-11-26)
 
@@ -702,7 +719,10 @@ which each release is a signed draft before it is public.
   `.github/scripts/tests/test_workflow_policy.py` holds the workflows to
   their rules: `freebsd.yml` starts only by hand and no other workflow
   calls it; every Action is pinned to a commit.
-  `.github/workflows/release-tooling.yml` runs these on pull requests.
+  CI's `workflows` job (`tools/ci.sh workflows`) runs both on every pull
+  request. `.github/workflows/release-tooling.yml` runs them again, with
+  the packaging and installer tests, on pull requests that touch the
+  release tooling.
 - `tools/tests/test_github_settings.py` tests the settings tool, and
   `tools/github_settings.py check` compares GitHub with the file.
 - `crates/irsync/tests/release_version.rs` fails when `Cargo.toml` and

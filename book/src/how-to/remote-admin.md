@@ -115,7 +115,8 @@ attempt, such as a client with no `admin` right or a change that fails, is
 logged at `warn`, with the name. Reads are not logged.
 
 A client without `admin` gets only `not allowed`. It learns nothing about the
-server.
+server. A key the server does not know at all gets even less: the connection
+is closed before anything is read.
 
 The text trace (`-vvvvv`) and the capture file show the admin messages, on
 both sides, like any other. A capture of an admin session holds the config

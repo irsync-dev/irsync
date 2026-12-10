@@ -30,7 +30,9 @@ The `.pub` file beside each holds the public key line. `irsync id show` prints t
 A new `irsync.toml` is written with mode 0600, since it names exports, peers
 and grants. An existing one keeps the mode it has when a management command
 saves it. irsync refuses a config file that other users can read or write,
-unless the file sets `unsafe_config_allowed = true`.
+or that belongs to another user, unless the file sets
+`unsafe_config_allowed = true`; see
+[File permissions](configuration.md#file-permissions).
 
 ## State directory
 
@@ -58,8 +60,9 @@ path counts as unset. irsync then never falls back to the current directory:
 
 | Path | Holds |
 | --- | --- |
-| `index/<hash>.sqlite` | One SQLite database per root: a local directory the client synced or indexed, or an export. `<hash>` is 32 hex digits of the BLAKE3 hash of the root's canonical path; the database records the path too. |
-| `index/<hash>.sqlite-wal`, `-shm` | SQLite's write-ahead log and shared memory, beside each database. |
+| `index/<hash>.v2.sqlite` | One SQLite database per root: a local directory the client synced or indexed, or an export. `<hash>` is 32 hex digits of the BLAKE3 hash of the root's canonical path; the database records the path too. `v2` is the version of the database's layout: a build with another layout keeps a file of its own. |
+| `index/<hash>.v2.sqlite-wal`, `-shm` | SQLite's write-ahead log and shared memory, beside each database. |
+| `index/<hash>.sqlite` | The database of an older irsync, if one ran here. It is left as it was; `irsync gc` removes it once no process has it open. |
 | `daemon.lock` | Held by the running daemon, so a second daemon with the same state directory refuses to start. It holds the daemon's `pid`, the path of its program (`exe`) and its `version`, one `key=value` line each. `irsync pair` reads it to tell whether a daemon runs and which build it is. |
 | `daemon.addr` | Where the running daemon can be reached right now: its `pid`, its home `relay` and each direct `addr`, one `key=value` line each, rewritten whenever they change. `irsync pair` passes them to the client, so the first sync to a daemon it just started does not wait for the daemon to appear in the DHT or DNS. |
 | `daemon.log` | The log of a daemon that `irsync pair` started in the background or made a launchd agent on macOS, at info level (`-vv`). A daemon that runs as a systemd service logs to the service manager (`journalctl --user -u irsync`). A daemon you start yourself logs to stderr instead. |
@@ -135,6 +138,11 @@ long names with the same beginning still get different temporary files.
 
 Names that start with `.irsync.` and end in `.part` or `.tmp` are never
 listed, never accepted from a peer and never created as destinations.
+
+With a `--delete` flag, a directory that the source removed and that
+holds nothing but such files is removed together with them, unless
+another process is still writing one of the `.part` files. So do not
+give your own files such names.
 
 With `--paranoid`, the sending side keeps reflink clones in a folder named
 `.irsync-clones-<uid>` (the uid in decimal) in a writable directory on each

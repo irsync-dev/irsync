@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-17
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `irsync-engine`, `area:protocol`, `area:perf`
+- **Areas:** `irsync-engine`, `irsync-proto`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `area:protocol`, `area:daemon`, `area:client`, `area:perf`
 - **Issues:** [#126](https://github.com/irsync-dev/irsync/issues/126), [#222](https://github.com/irsync-dev/irsync/issues/222), [#381](https://github.com/irsync-dev/irsync/issues/381), [#445](https://github.com/irsync-dev/irsync/issues/445), [#455](https://github.com/irsync-dev/irsync/issues/455)
 - **Pull requests:** [#42](https://github.com/irsync-dev/irsync/pull/42), [#45](https://github.com/irsync-dev/irsync/pull/45), [#100](https://github.com/irsync-dev/irsync/pull/100), [#165](https://github.com/irsync-dev/irsync/pull/165), [#182](https://github.com/irsync-dev/irsync/pull/182),
   [#217](https://github.com/irsync-dev/irsync/pull/217), [#263](https://github.com/irsync-dev/irsync/pull/263), [#306](https://github.com/irsync-dev/irsync/pull/306), [#309](https://github.com/irsync-dev/irsync/pull/309), [#424](https://github.com/irsync-dev/irsync/pull/424), [#452](https://github.com/irsync-dev/irsync/pull/452)
@@ -100,7 +100,9 @@ as long as the index was crash-safe.
 #### Option 1: SQLite through `rusqlite`, bundled
 
 - **Good:** crash-safe; the author's call in the design.
-- **Bad:** C code in the build.
+- **Bad:** Not recorded at the time. The design called `redb` "a
+  pure-Rust store", which points at the one drawback: bundled SQLite is
+  C code in the build.
 - **Cost to build / to reverse:** Not recorded at the time.
 
 Chosen.
@@ -483,8 +485,10 @@ These were logged as deferred minor items and are still open:
 - **Security:** the `index` directory is 0700. GC follows no symlink and
   removes only regular files with a part name.
 - **Platforms:** on Windows a file that another handle holds cannot be
-  removed; `Index::remove_unused` closes its own connection first and
-  keeps a file that is still in use.
+  removed, and that includes the handle of the connection that checks
+  it. `Index::remove_unused` therefore closes its own connection when
+  the removal is refused, tries again, and keeps a file that is still
+  in use.
 - **Dependencies:** `rusqlite` with bundled SQLite; `jwalk` for the walk.
   The upsert's `RETURNING` needed SQLite 3.35 or newer, which the bundled
   one is. Since decision 10 the upsert has no `RETURNING`.

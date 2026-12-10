@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync`, `irsync-engine`, `irsync-proto`, `area:foundational`, `area:protocol`
 - **Issues:** [#24](https://github.com/irsync-dev/irsync/issues/24), [#76](https://github.com/irsync-dev/irsync/issues/76), [#211](https://github.com/irsync-dev/irsync/issues/211), [#277](https://github.com/irsync-dev/irsync/issues/277), [#433](https://github.com/irsync-dev/irsync/issues/433), [#458](https://github.com/irsync-dev/irsync/issues/458), [#548](https://github.com/irsync-dev/irsync/issues/548), [#567](https://github.com/irsync-dev/irsync/issues/567)
-- **Pull requests:** none for the decision itself, which predates the project's pull requests. Later changes to what it says: [#168](https://github.com/irsync-dev/irsync/pull/168), [#172](https://github.com/irsync-dev/irsync/pull/172), [#217](https://github.com/irsync-dev/irsync/pull/217), [#273](https://github.com/irsync-dev/irsync/pull/273), [#282](https://github.com/irsync-dev/irsync/pull/282), [#291](https://github.com/irsync-dev/irsync/pull/291), [#373](https://github.com/irsync-dev/irsync/pull/373), [#376](https://github.com/irsync-dev/irsync/pull/376), [#378](https://github.com/irsync-dev/irsync/pull/378), [#436](https://github.com/irsync-dev/irsync/pull/436), [#464](https://github.com/irsync-dev/irsync/pull/464), [#465](https://github.com/irsync-dev/irsync/pull/465), [#474](https://github.com/irsync-dev/irsync/pull/474), [#477](https://github.com/irsync-dev/irsync/pull/477), [#521](https://github.com/irsync-dev/irsync/pull/521), [#562](https://github.com/irsync-dev/irsync/pull/562)
+- **Pull requests:** none for the decision itself, which predates the project's pull requests. Later changes to what it says: [#168](https://github.com/irsync-dev/irsync/pull/168), [#172](https://github.com/irsync-dev/irsync/pull/172), [#217](https://github.com/irsync-dev/irsync/pull/217), [#273](https://github.com/irsync-dev/irsync/pull/273), [#282](https://github.com/irsync-dev/irsync/pull/282), [#291](https://github.com/irsync-dev/irsync/pull/291), [#373](https://github.com/irsync-dev/irsync/pull/373), [#376](https://github.com/irsync-dev/irsync/pull/376), [#378](https://github.com/irsync-dev/irsync/pull/378), [#436](https://github.com/irsync-dev/irsync/pull/436), [#521](https://github.com/irsync-dev/irsync/pull/521), [#562](https://github.com/irsync-dev/irsync/pull/562)
 - **Supersedes:** none
 
 This ADR is written after the fact. It records the decision that the
@@ -549,7 +549,9 @@ settled.
 - **iroh changes or goes away.** irsync depends on iroh for connecting,
   hole punching, relays and multipath. Kept down by pinning to iroh's
   stable 1.x line, keeping network code in `crates/irsync-engine/src/net/`,
-  and running iroh's relay ourselves where needed.
+  and letting a user run iroh's relay themselves
+  (`book/src/how-to/direct-and-relay.md`), so that a sync need not depend
+  on n0's shared relays.
 - **A resumed session goes wrong silently.** That would break the
   correctness claim. Kept down by verifying every chunk and every file
   with BLAKE3, by `fileset`, and by the test loops in
@@ -580,9 +582,11 @@ settled.
   [ADR-0010](ADR-0010-windows-port-and-platform-crate.md)). FreeBSD has a
   build that is started by hand
   ([ADR-0027](ADR-0027-release-flow-and-branches.md)).
-- **Extended attributes and ACLs are not copied.** `-X` and `-A` are
-  refused. Both are on #24's checklist.
-- **No compression.** `-z` is refused.
+- **Extended attributes and ACLs are not copied.** irsync has no `-X`
+  or `-A`: the command line rejects them as unknown options, with exit
+  code 2. Both are on #24's checklist.
+- **No compression.** irsync has no `-z`: the command line rejects it as
+  an unknown option.
   [#567](https://github.com/irsync-dev/irsync/issues/567) holds the
   research.
 - **No `--filter` rule language.** The four include and exclude flags
@@ -643,8 +647,7 @@ settled.
   lost" is not yet fully true.
 - **#24's checklist** is still open: extended attributes, ACLs, a stable
   command line and protocol (1.0), and a public torture test on every
-  release. Its Windows item is still unticked, though Windows is
-  supported.
+  release.
 
 ## Impact
 
@@ -696,8 +699,8 @@ and then:
 
 `fileset` reports an exact copy, and no step needed a human except the
 deliberate kill. It must pass on Linux, macOS and Windows, with all
-metadata intact. Until then, each step is covered on its own, by the
-kinds of test the design asked for:
+metadata intact. Until then, each step is covered on its own, by these
+tests. The design asked for four kinds; three exist as asked:
 
 - two endpoints in one process over real iroh connections, in
   `crates/irsync/tests/`;
@@ -709,7 +712,12 @@ kinds of test the design asked for:
   (`crates/irsync/tests/rsync_compare.rs`);
 - the stress loop of `filegen`, `irsync` and `fileset`
   ([ADR-0020](ADR-0020-stress-harness.md)), and the fuzz targets
-  ([ADR-0033](ADR-0033-fuzzing-and-static-analysis.md)).
+  ([ADR-0033](ADR-0033-fuzzing-and-static-analysis.md));
+- no property tests as such, which the design also asked for, for
+  chunking and delta reconstruction. Chunking has fixed-seed tests and a
+  golden vector instead (`crates/irsync-proto/tests/chunk.rs`), and the
+  `delta` fuzz target checks that a delta decodes back to the bytes it
+  was made from (`fuzz/fuzz_targets/delta.rs`).
 
 ### When to revisit
 

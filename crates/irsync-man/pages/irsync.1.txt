@@ -1908,11 +1908,6 @@ in both directions. What is different there:
   administrators. A daemon run as administrator (elevated) starts like any
   other. Keep the config and the keys in your profile, and do not run the
   daemon elevated.
-- Short names without ~. A daemon matches a request that names a folder by its
-  long name to an export whose path uses an 8.3 short name, such as
-  C:\Users\RUNNER~1. It does this only for short names with a ~, as every
-  short name Windows makes has. A short name set by hand without one is not
-  matched, and such a request is refused.
 - No CPU time, peak memory or page faults. process_cpu_seconds_total,
   process_max_resident_memory_bytes and process_minor_page_faults_total are
   always 0 on Windows.

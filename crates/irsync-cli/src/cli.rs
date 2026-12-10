@@ -745,8 +745,8 @@ pub enum ClientCmd {
         /// The new name.
         new: String,
     },
-    /// Set a client's server-wide rights: all_exports=rw|ro|none,
-    /// all_paths=rw|ro|none.
+    /// Set a client's server-wide rights: all_exports, all_paths or admin,
+    /// each rw, ro or none.
     Set {
         /// The client's name.
         name: String,

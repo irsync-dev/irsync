@@ -51,8 +51,11 @@ going fine. Most of the history below is about removing or narrowing such
 timers after a test run showed them firing on honest work.
 
 The first rulings (R11, R14 to R18, R33 to R35) came out of the final
-review rounds of the first build, in commits of 2026-10-17. The later
-changes came from the stress harness
+review rounds of the first build. The decision log gave them no date.
+This ADR dates them 2026-10-17, the day of the commits that put them
+into the code; its own date, 2026-10-18, is the day the log that
+recorded them was first committed. The later changes came from the
+stress harness
 ([ADR-0020](ADR-0020-stress-harness.md)) and the network-fault rig
 ([ADR-0025](ADR-0025-network-fault-testing.md)).
 
@@ -171,8 +174,12 @@ number.
 - **Resume is bound to the creating remote `EndpointId`** (was R14). A
   `Hello` with a foreign or unknown session id gets `BAD_SESSION`, and
   the client retries once with a fresh id. Today the daemon gives the same
-  answer for a session another key started, a finished one and a collected
-  one, with no hint which it was; the client's `classify` in
+  answer, `BAD_SESSION` with the text `unknown session`, for a session
+  another key started, a finished one and a collected one, with no hint
+  which it was. One case reads differently, and only its owner can see
+  it: a session that finishes while the daemon takes it over from an
+  older connection gets `BAD_SESSION` with the text `session finished`.
+  The code is the same; the client's `classify` in
   `crates/irsync-engine/src/session/reconnect.rs` turns it into one
   immediate fresh attempt.
 - **An incomplete stored plan falls back to a fresh listing exchange under
@@ -206,7 +213,13 @@ number.
   counted as outage. With `--reconnect 5m`, a push whose first connection
   worked for more than 5 minutes without finishing a file, then dropped,
   gave up without a single redial. Now the client always dials again at
-  least once.
+  least once. This very likely also explains
+  [#253](https://github.com/irsync-dev/irsync/issues/253):
+  `single_file_pull_resumes_after_blackout` gave up where it should
+  reconnect, in one of three FreeBSD runs. After the fix, three FreeBSD
+  runs on `main` passed, and the issue was closed on 2026-11-24. Three
+  passes against a failure in one run of three are good evidence, not
+  proof.
 - **Amended 2026-11-24** ([#279](https://github.com/irsync-dev/irsync/pull/279), [#271](https://github.com/irsync-dev/irsync/issues/271)): a sender used to count
   progress only when a whole send finished or the receiver confirmed a
   file. A push of one big file over a link that dropped more often than
@@ -234,9 +247,15 @@ number.
 - **The daemon's limit is `idle_timeout`**, 30 minutes by default; `0`
   disables it (R34; `DAEMON_IDLE_TIMEOUT` in
   `crates/irsync-engine/src/session/engine.rs`). R34 also said it is
-  suspended while a session has local work in flight. In today's code that
-  effect comes from the one activity counter that local work bumps and
-  `watch_idle` reads.
+  suspended while a session has local work in flight. Today's code has no
+  such suspension. There is one activity counter, which local work bumps
+  as it makes progress (every block hashed, every chunk written, each
+  deletion, the end of a finalize), and `watch_idle` drops the connection
+  when the counter has not moved for the whole limit. Work that is in
+  flight but makes no step for that long, such as one `fsync` that takes
+  longer than the limit, is not protected. With the daemon's 30 minutes
+  that is far away; with a short client `--idle-timeout` it costs a
+  reconnect.
 - **A `.part` file locked by this session's previous connection is waited
   for, up to 60 s, instead of failing with `PART_BUSY`** (R34). The file
   is checked to be the one the path still names. Today: `BUSY_WAIT` and
@@ -246,7 +265,7 @@ number.
   fixes. One narrowly scoped follow-up fix was sent out after it all the
   same, because the fix wave itself had introduced the idle-timeout
   regression, and it hit the core use case.
-- **Renamed 2026-11-25** ([#303](https://github.com/irsync-dev/irsync/pull/303), part of the review in [#293](https://github.com/irsync-dev/irsync/issues/293)):
+- **Renamed 2026-11-26** ([#303](https://github.com/irsync-dev/irsync/pull/303), part of the review in [#293](https://github.com/irsync-dev/irsync/issues/293)):
   `--timeout SECS` became `--idle-timeout DUR`, and `idle_timeout` under
   `[defaults]` sets it for every sync. The reason given: rsync's
   `--timeout` ends a run, ours reconnects, so the rsync name promised the
@@ -499,6 +518,9 @@ many deletions took 2 to 7 s instead of 3 to 11 s.
 - The slow start after a quiet push remains: the end of a sync with many
   deletions is still slower than the size of the message explains. The
   client no longer mistakes it for a dead peer.
+- Local work counts only when it makes a step. A single blocking step
+  longer than the idle timeout (one slow `fsync`, say) still looks
+  idle, and the connection is dropped and redialled.
 
 ### Risks
 
@@ -537,11 +559,6 @@ Open since:
 - [#423](https://github.com/irsync-dev/irsync/issues/423): `a_connection_lost_mid_listing_resumes` once started fresh
   instead of resuming on FreeBSD. It may be a window in which the daemon
   has not yet stored the session.
-- [#253](https://github.com/irsync-dev/irsync/issues/253) (closed): `single_file_pull_resumes_after_blackout` gave up
-  where it should reconnect, in one of three FreeBSD runs. [#266](https://github.com/irsync-dev/irsync/pull/266)
-  very likely explains it. After that fix, three FreeBSD runs on `main`
-  passed, and the issue was closed on 2026-11-24. Three passes against a
-  failure in one run of three are good evidence, not proof.
 - The 8 failed `dsl-video` pull iterations of the first sweep were never
   explained.
 
@@ -564,8 +581,8 @@ Open since:
   Partial-file records belong to the file, not the session. The project
   keeps no compatibility with state from earlier builds.
 - **Security:** resume is bound to the creating `EndpointId`;
-  `BAD_SESSION` gives no hint why. A daemon that accepts and drops
-  connections cannot keep a client retrying past `--reconnect`.
+  `BAD_SESSION` gives another key no hint why. A daemon that accepts and
+  drops connections cannot keep a client retrying past `--reconnect`.
 - **Platforms:** none specific. The `.part` lock goes through
   `crates/irsync-platform/src/`.
 - **Dependencies:** none.
@@ -665,6 +682,6 @@ No migration was needed; nothing sat behind a flag.
   [#271](https://github.com/irsync-dev/irsync/issues/271), [#279](https://github.com/irsync-dev/irsync/pull/279): received bytes as progress. [#281](https://github.com/irsync-dev/irsync/issues/281), [#287](https://github.com/irsync-dev/irsync/pull/287):
   chunks in pieces. [#226](https://github.com/irsync-dev/irsync/issues/226), [#220](https://github.com/irsync-dev/irsync/pull/220), [#227](https://github.com/irsync-dev/irsync/pull/227): nothing after
   `SessionDone`. [#293](https://github.com/irsync-dev/irsync/issues/293), [#303](https://github.com/irsync-dev/irsync/pull/303): `--idle-timeout`.
-  [#253](https://github.com/irsync-dev/irsync/issues/253), [#423](https://github.com/irsync-dev/irsync/issues/423), [#459](https://github.com/irsync-dev/irsync/issues/459): open ends.
+  [#253](https://github.com/irsync-dev/irsync/issues/253): a flaky test closed after [#266](https://github.com/irsync-dev/irsync/pull/266). [#423](https://github.com/irsync-dev/irsync/issues/423), [#459](https://github.com/irsync-dev/irsync/issues/459): open ends.
 - `book/src/explanation/sessions-and-resume.md`: how all of this reads
   for a user.

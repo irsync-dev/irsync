@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-08
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `area:ci`, `type:bug`, `type:flaky`, `type:feature`, `type:docs`, `type:chore`, `type:research`, `os:linux`, `os:macos`, `os:windows`, `os:freebsd`, `blocked:upstream`, `needs:hardware`, `size:small`, `size:large`
+- **Areas:** `area:ci`
 - **Issues:** [#24](https://github.com/irsync-dev/irsync/issues/24), [#174](https://github.com/irsync-dev/irsync/issues/174), [#300](https://github.com/irsync-dev/irsync/issues/300), [#362](https://github.com/irsync-dev/irsync/issues/362), [#377](https://github.com/irsync-dev/irsync/issues/377), [#391](https://github.com/irsync-dev/irsync/issues/391), [#417](https://github.com/irsync-dev/irsync/issues/417), [#418](https://github.com/irsync-dev/irsync/issues/418), [#422](https://github.com/irsync-dev/irsync/issues/422), [#467](https://github.com/irsync-dev/irsync/issues/467), [#472](https://github.com/irsync-dev/irsync/issues/472), [#479](https://github.com/irsync-dev/irsync/issues/479), [#493](https://github.com/irsync-dev/irsync/issues/493), [#494](https://github.com/irsync-dev/irsync/issues/494), [#496](https://github.com/irsync-dev/irsync/issues/496), [#529](https://github.com/irsync-dev/irsync/issues/529), [#535](https://github.com/irsync-dev/irsync/issues/535), [#537](https://github.com/irsync-dev/irsync/issues/537), [#538](https://github.com/irsync-dev/irsync/issues/538), [#539](https://github.com/irsync-dev/irsync/issues/539), [#540](https://github.com/irsync-dev/irsync/issues/540), [#541](https://github.com/irsync-dev/irsync/issues/541), [#542](https://github.com/irsync-dev/irsync/issues/542)
 - **Pull requests:** [#532](https://github.com/irsync-dev/irsync/pull/532), [#534](https://github.com/irsync-dev/irsync/pull/534)
 - **Supersedes:** none
@@ -90,7 +90,9 @@ Left to other ADRs:
 ## Options considered
 
 The design weighed three ways to get agents to apply the rules. It
-recorded no cost to build or to reverse for any of them.
+recorded no cost to build or to reverse for any of them. It named no
+advantage for options B and C either; their "Good" lines below are read
+from what it said against them.
 
 ### Option A: Rules in a file, a script, and a short section in `AGENTS.md`
 
@@ -268,7 +270,8 @@ extra packages, like the project's other tools.
 - `check` prints each difference between the file and GitHub's labels,
   and each open issue that breaks the rules: no `type:` label, more than
   one, no `area:` label, or a label the file does not have. It exits 1
-  if it prints anything. It only reads.
+  if it finds any difference or broken rule, and 0 with the line "All
+  labels and issues match." otherwise. It only reads.
 - `apply` creates and updates GitHub's labels to match the file. With
   `--prune` it also deletes the labels the file does not have. It never
   touches an issue.
@@ -339,9 +342,10 @@ writer's own call.
   GitHub would refuse: a colour that is not six lower-case hex digits, a
   description over 100 characters (GitHub's limit), or two names that
   differ only in case.
-- Agents may guess between two `area:` labels that overlap. The design's
-  answer is to keep the label set small and to allow more than one
-  `area:`.
+- Agents may guess between two `area:` labels that overlap. The design
+  did not name this risk. Its anti-goal is a label set so large that an
+  agent guesses, and an issue may carry more than one `area:`, so an
+  agent in doubt can set both.
 
 ### Open points
 

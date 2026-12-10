@@ -250,9 +250,10 @@ impl RoleOpts {
     }
 }
 
-/// Puts the client's options into `Hello`: the receiver-side ones (Ruling
-/// 19), which the daemon honours when it receives, the preserve flags (R36)
-/// and the compiled filter rules (R38), which it honours in both directions.
+/// Puts the client's options into the `SyncRequest` of a push or pull: the
+/// receiver-side ones (Ruling 19), which the daemon honours when it
+/// receives, the preserve flags (R36) and the compiled filter rules (R38),
+/// which it honours in both directions.
 pub(crate) fn set_sync_options(req: &mut SyncRequest, o: &SyncOptions, filters: &FilterSet) {
     // Relative only: an absolute one is this side's business (and refused on
     // a push by `check_options`).

@@ -284,11 +284,12 @@ so engine code keeps its paths.
 
 `crates/irsync/tests/platform_rule.rs` stays. [#463](https://github.com/irsync-dev/irsync/issues/463) had said that,
 with the platform as a crate, the test "can go, or shrink to what the
-compiler cannot see". The design kept it: only `irsync-platform` lists
-`nix` and `windows-sys` as dependencies, so the compiler enforces most
-of the rule, but the test still catches `std::os::*`, which needs no
-dependency. It walks every crate's `src/` and `tests/` except
-`irsync-platform`'s (`tests/common` stays exempt). [#465](https://github.com/irsync-dev/irsync/pull/465) added a
+compiler cannot see". The design kept it: among irsync's own crates, only
+`irsync-platform` lists `nix` and `windows-sys` as dependencies, so the
+compiler enforces most of the rule there, but the test still catches
+`std::os::*`, which needs no dependency. It walks every crate's
+`src/` and `tests/` except `irsync-platform`'s (`tests/common` stays
+exempt). [#465](https://github.com/irsync-dev/irsync/pull/465) added a
 second test there that reads every manifest: only `irsync-platform` may
 depend on `nix`, `libc`, `windows-sys` or `winapi-util`. It also
 widened the `target_os` ban to every checked crate's `src/`. Today the
@@ -407,7 +408,15 @@ The design left three points open on purpose:
   re-exported twice under different names. Today the engine still
   re-exports `platform`, `wtf8`, `side`, `fs::paths`,
   `scan::is_clone_dir` and, under `telemetry`, everything in
-  `irsync-telemetry`.
+  `irsync-telemetry`. Because the engine re-exports the whole
+  platform crate as `platform` and also `wtf8`, `fs::paths` and
+  `scan::is_clone_dir` by themselves, each of those three has two
+  paths in the engine (`irsync_engine::wtf8` and
+  `irsync_engine::platform::wtf8`, and so on), and so has `side`
+  (`irsync_engine::side` and `irsync_engine::telemetry::side`). The
+  names are the same; only the paths differ. The short paths are the
+  ones the code uses. Tidying this is part of narrowing the public
+  items ([#365](https://github.com/irsync-dev/irsync/issues/365)).
 - The module layout inside each new crate.
 
 ### Neighbouring issues
@@ -495,9 +504,14 @@ The design left three points open on purpose:
 
 ## Implementation
 
-The work ran under [#463](https://github.com/irsync-dev/irsync/issues/463), which closed on 2026-12-03. Each step
-passed `tools/ci.sh` and `tools/ci.sh typecheck`. The moves were
-`git mv`, so history follows the files.
+The work ran under [#463](https://github.com/irsync-dev/irsync/issues/463), which closed on 2026-12-03. The design asked
+that each step pass every job of `tools/ci.sh`, and
+`tools/ci.sh typecheck`. The pull requests record `tools/ci.sh check`
+and `tools/ci.sh typecheck` for each step, and also `shell-scripts` in
+[#464](https://github.com/irsync-dev/irsync/pull/464), `miri` in [#465](https://github.com/irsync-dev/irsync/pull/465) and `release-build` in
+[#477](https://github.com/irsync-dev/irsync/pull/477). In [#477](https://github.com/irsync-dev/irsync/pull/477) a small fix commit came after those runs, and
+only its focused tests ran on it. The moves were `git mv`, so history
+follows the files.
 
 | Step | What | Pull request | Merged |
 | --- | --- | --- | --- |
@@ -521,7 +535,7 @@ Also touched, as the design listed: `tools/typecheck-targets` and
 `tools/ci.py`, the Miri list (`MIRI_PACKAGES` in `tools/ci.py`), the
 fuzz targets, which now depend on `irsync-engine`, `irsync-proto` and
 `irsync-glob` ([ADR-0033](ADR-0033-fuzzing-and-static-analysis.md)),
-`irsync-netstress`, which now depends on `irsync-engine`
+`irsync-netstress`, whose tests now depend on `irsync-engine`
 ([ADR-0025](ADR-0025-network-fault-testing.md)), and both lock files.
 
 ### Bugs found, and their fixes

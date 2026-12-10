@@ -480,7 +480,9 @@ the same check for `irsync-installer.ps1`, with `-RequireSignature`.
   deleted, the script picked an old unsigned beta and installed it with
   only a warning. Fix: the releases from before signing
   (`v0.1.0-alpha.*`, `v0.1.0-beta.1` to `.4`) are listed by name and
-  refused; the version arithmetic is gone ([#117](https://github.com/irsync-dev/irsync/pull/117)).
+  refused. The version comparison that decided whether a release was
+  signed is gone; the script still compares versions to pick the newest
+  tag ([#117](https://github.com/irsync-dev/irsync/pull/117)).
 - **Both v0.1.0-beta.6 drafts lacked `dist-manifest.json`**, so
   `sign-release.sh` refused to sign them. The host job's artifact listing
   had not caught up with an upload made seconds before. Fix:
@@ -509,8 +511,10 @@ the same check for `irsync-installer.ps1`, with `-RequireSignature`.
 
 - **Users:** every release file has a `.minisig` next to it. `install.sh`
   checks the installer's signature and has `--require-signature`;
-  `install.ps1` has `-RequireSignature`. Both refuse plain HTTP, and
-  `install.sh` refuses the releases from before signing. Packages come
+  `install.ps1` has `-RequireSignature`. Both refuse plain HTTP.
+  `install.sh` refuses the releases from before signing. `install.ps1`
+  refuses every release up to v0.1.0-beta.7 by name, because they have
+  no Windows build; that covers the unsigned ones too. Packages come
   from dist.irsync.org only. The hidden command `irsync verify-signature`
   checks a download.
 - **Wire protocol:** None.
@@ -519,9 +523,13 @@ the same check for `irsync-installer.ps1`, with `-RequireSignature`.
 - **Security:** this is the subject of the ADR. Two keys exist: the
   minisign release key, offline, and the GPG package key, whose subkey is
   in the `release` environment.
-- **Platforms:** Linux and macOS install through `install.sh`, Windows
-  through `install.ps1` or winget. Homebrew, apt and dnf get stable
-  releases only.
+- **Platforms:** Linux (x86_64 and arm64) and macOS on Apple silicon
+  install through `install.sh`, Windows through `install.ps1` or
+  winget. Homebrew, apt and dnf get stable releases only. FreeBSD is
+  not a release target: its tarball is built by hand, is not on the
+  release page, and has no attestation and no signature
+  ([ADR-0027](ADR-0027-release-flow-and-branches.md)). `install.sh`
+  stops there with "there is no irsync build".
 - **Dependencies:** `minisign-verify` 0.3 (MIT) in irsync, and the
   `minisign` crate for tests only ([#98](https://github.com/irsync-dev/irsync/pull/98)). The maintainer needs
   minisign 0.10 or newer.
@@ -587,9 +595,12 @@ second in [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md).
   could be pushed before the release is announced.
 - dist gains a hook for man pages in the formula or the installer.
 - More maintainers join: a second key in `release-keys.pub`, and
-  `prevent_self_review` on the `release` environment. The book notes
-  that the setting alone is not enough, because the resume run is started
-  by `github-actions[bot]`, not by the person who started the gate.
+  `prevent_self_review` on the `release` environment. The record said
+  the setting alone would not be enough, because the gate started the
+  resume run as `github-actions[bot]`. Since
+  [#94](https://github.com/irsync-dev/irsync/pull/94) `sign-release.py` starts it with the maintainer's own
+  `gh` login, so the setting would stop the person who signs and
+  publishes a release from approving it too.
 - Pre-releases get package channels ([#523](https://github.com/irsync-dev/irsync/issues/523)).
 
 ## References

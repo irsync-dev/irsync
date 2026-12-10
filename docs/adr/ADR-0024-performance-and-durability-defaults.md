@@ -185,7 +185,10 @@ changed that; see the Decision.
 
 ### Congestion control
 
-- **BBR** (noq's `Bbr3`), the default from the start.
+- **BBR** (noq's `Bbr3`), the default from the start: the first design
+  (2026-10-17) names it, and the first endpoint code (`d73ed342`,
+  2026-10-17) sets it. It was the only controller until the `congestion`
+  setting of 2026-11-08.
 - **Cubic** as the default.
 - **Tune BBR's gain.** Not possible: noq's BBR exposes no gain to tune.
 - **BBR as the default and Cubic as a setting.** Picked.
@@ -346,10 +349,13 @@ fsyncs into one log commit (about 500 threads waited in
 
 Two of eight runs with a sync took 187 to 200 s. That was not the sync.
 It was a feedback loop in how often the receiver saved a partial file's
-record to the index (`PERSIST_EVERY`), fixed at the time (recorded as
-commit `f80a77e`, which today's history no longer has; probably
-`db50a8cf`, "count the partial record's age from its first unpersisted
-chunk").
+record to the index (`PERSIST_EVERY`), fixed at the time. The log
+recorded the fix as commit `f80a77e`, which today's history no longer
+has. It is `db50a8cf` (2026-11-08, just after midnight), "count the
+partial record's age from its first unpersisted chunk": its message
+describes this loop on this workload and disk, and the log entry was
+committed seconds after it. The code is now in
+`crates/irsync-engine/src/part_file.rs`.
 
 The sources record the choice and the numbers, not a sentence of
 reasons for (B) over (C1). What they show: (B) saved twice as much as
@@ -1064,8 +1070,11 @@ limits), and which book page holds the section.
 - **Security:** none. A client can open enough sessions to fill the
   blocking pool; since decision 4 that slows a daemon but no longer
   hangs it.
-- **Platforms:** the UDP probe runs on Linux, macOS and FreeBSD, and
-  not on Windows. On macOS `--fsync` does not flush the drive's write
+- **Platforms:** the UDP probe runs on every system but Windows. Linux,
+  macOS and FreeBSD are named in the result; any other Unix is reported
+  as `OtherUnix` and gets the `kern.ipc.maxsockbuf` command, which may
+  not be right there. irsync is not built or tested for such a system.
+  On macOS `--fsync` does not flush the drive's write
   cache. All measurements are from Linux.
 - **Dependencies:** `socket2` is named directly for the probe; netwatch
   already used it. The BBR bug is in noq-proto.

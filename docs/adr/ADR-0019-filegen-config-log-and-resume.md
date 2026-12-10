@@ -44,7 +44,8 @@ The first design left several of these points open, and the first code
 got some of them wrong. Most rulings were made on 2026-10-20, while the
 crate was written and reviewed, before the project had pull requests. A
 whole-branch review on the same day (the "final fix wave") added entries
-40 to 47 of the old record; R41 to R43 and R45 to R47 are told here. Two
+40 to 47 of the old record; R41 to R43 and R45 to R47 are told here; R44
+is in [ADR-0018](ADR-0018-filegen-seeded-workload-model.md). Two
 changes came later: the timing split of R50, also on 2026-10-20,
 and the change of YAML library on 2026-11-20 ([#166](https://github.com/irsync-dev/irsync/pull/166)).
 
@@ -194,6 +195,11 @@ under "Options considered". With the change:
   refused; `Config` has neither.
 - **Only `true` and `false` are booleans.** The `strict_booleans`
   option keeps `yes`, `no`, `on` and `off` strings.
+- **An unquoted mode no longer loads.** `serde_yaml_ng` read a plain
+  `0644` as a string; `serde-saphyr` reads it as a number, which
+  `chmod.modes` refuses. This was not noticed at the time (see R27
+  under "Open points"). Quoted modes, which filegen itself writes,
+  are not affected.
 - **Modes are written with double quotes.** Files written before, with
   single quotes, still read.
 - **The library was pinned behind its newest release:** `serde-saphyr`
@@ -233,8 +239,10 @@ The format has grown since, always by adding keys:
 - `gen_us` after `dur_us`, and `gen_total_us` on `# stat` lines
   (R50, below).
 - `skipped=<n>` at the end of the `# end` line when steps found nothing
-  to do (2026-10-20, entry 44 of the old record; appended last so that
-  parsers of the line keep working).
+  to do (2026-10-20, R44; appended last so that parsers of the line
+  keep working). The rest of that ruling, the warning and the outcome
+  that stays `ok`, is told in
+  [ADR-0018](ADR-0018-filegen-seeded-workload-model.md).
 - `post=` and `post_to=` before `pressure`: the stat of the touched
   paths right after a real step (2026-11-12, before the project's pull
   requests; the stress harness reads them, see [ADR-0020](ADR-0020-stress-harness.md)).
@@ -391,12 +399,15 @@ Configuration:
 - **`--set prefix=123` fails with a type error (R26).** `--set` values
   are parsed as YAML, so a numeric prefix becomes an integer. Quote it
   (`--set "prefix='123'"`) or use `--prefix 123`. Still so.
-- **`chmod.modes` rejects a YAML integer (R27).** `- 644` is a type
+- **`chmod.modes` rejects a YAML number (R27).** `- 644` is a type
   error ("expected a string"). The record added that an unquoted
-  `- 0644` "happens to load", because the parser of the time read a
-  number with a leading zero as a string. That was written for
-  `serde_yaml_ng`; whether `serde-saphyr` does the same was not
-  checked. Quoting is the reliable form.
+  `- 0644` "happens to load", because `serde_yaml_ng` read a number
+  with a leading zero as a string. That is no longer so:
+  `serde-saphyr` reads a plain `0644` as the number 644, because
+  filegen leaves its `leading_zero_numbers_as_strings` option off
+  (`yaml_value` in `crates/filegen/src/config.rs`), so the unquoted
+  form is now a type error too. This was found by reading the library
+  (3.0.0) on 2026-12-10, not by running filegen. Modes must be quoted.
 - **Validation is incomplete (R28).** It does not check that the size
   bands are in increasing order, or that lists are non-empty. A
   `size_distribution.small.max` of 0 yields 1-byte files, not empty
@@ -432,8 +443,10 @@ State, resume and signals:
   (R37),** and its temporary name is unique only per process id
   (`write_atomic` in `crates/filegen/src/state.rs`).
 - **After a kill no handler can catch, the log may hold steps past the
-  last checkpoint (R38).** The log is buffered, and flushed at
-  checkpoints and when the buffer fills. The resumed run starts at the
+  last checkpoint (R38).** The log is buffered. While a run goes on it
+  is flushed only at checkpoints and when the buffer fills; the other
+  flushes, after a failed step and at the finish, come as the run ends.
+  The resumed run starts at the
   checkpoint's step after a new `# run` line, so those step numbers
   appear twice, and the tree is ahead of the state.
 - **The immediate exit on a second SIGINT is not tested (from R47).** Two

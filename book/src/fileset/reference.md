@@ -63,7 +63,8 @@ not crossed. Each such directory and mount point produces a warning.
 
 `check` scans the tree and reports every difference between it and the
 manifest. It never changes the tree or the manifest's contents. Opening a fjall
-manifest does touch its journal and lock files; a redb manifest is only read.
+manifest does touch its journal and lock files; a SQLite or redb manifest is
+only read.
 
 `check` hashes a regular file only when the manifest has an entry for it and
 content is compared. A file the manifest holds no hash for (it could not be
@@ -413,8 +414,9 @@ disc, a snapshot or a write-protected drive:
 
 - **It reads where nothing can be written.** `check` and `list` open the
   file for reading only. They create nothing beside it and change nothing in
-  it. The other backends write when they open a manifest, so theirs has to be
-  [copied off such media first](#read-only-media).
+  it. A fjall manifest is written to when it is opened, and a SQLite manifest
+  opens there only if its last `update` left no `-wal` file beside it, so
+  those may have to be [copied off such media first](#read-only-media).
 - **It is as small as it gets.** redb uses the space an `update` frees
   again, but never gives it back, so the file would only grow. `init` and
   `update` therefore compact the manifest before they finish. Afterwards it
@@ -435,9 +437,9 @@ killed `update` keeps what it had recorded up to about a second before.
 
 A redb manifest that is damaged, by a failing medium or on purpose, gives an
 error. Every entry is stored with a checksum of its path and content, which
-is checked whenever the entry is read, and `update` verifies the whole file
-before it writes to it. The manifest also holds a checksum of all its entries
-together. `check` and `list` compare it once they have read them all, so an
+is checked whenever the entry is read, and every command that opens the
+manifest, `check` and `list` too, first verifies the whole file. The
+manifest also holds a checksum of all its entries together. `check` and `list` compare it once they have read them all, so an
 entry that damage removed is an error too. These checksums guard against
 damage, not against someone who rewrites the manifest and its checksums to
 match.
@@ -593,7 +595,9 @@ and to no more:
 - **Names Windows cannot hold** (with `< > : " | ? * \` or a control
   character) and **names that differ only by case** from another are missing
   on Windows: `DEL`, with everything recorded below them. `irsync` fails
-  those entries too, so the copy is incomplete.
+  those entries too, so the copy is incomplete. A FIFO, socket or device
+  whose name differs only by case from another is `NOP` all the same:
+  `irsync` skips it before it looks at the name.
 
 `update` refuses a manifest made on the other family, so that one manifest
 never holds the entries of two systems. It exits 2 with a message that starts

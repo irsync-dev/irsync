@@ -232,8 +232,9 @@ then the alias's table, then `[client]`, then the built-in default.
 Unknown keys anywhere were an error naming the file, the table and the key.
 
 **Commands that edit the files.** Top-level `add`, `remove`, `allow`,
-`revoke`, `host`, `show` and `id` wrote the hosts and exports files, so the
-user never had to open them. They wrote atomically (a temporary file in the
+`revoke` and `host` wrote the hosts and exports files, and `show` and `id`
+printed what the files and the keys held, so the user never had to open
+them. They wrote atomically (a temporary file in the
 same directory, then a rename), because a daemon may be reading at the same
 moment. `add` and `allow` wrote only the keys they set. The in-place editor
 was the `toml_edit` crate, which keeps comments and formatting; it was the
@@ -515,6 +516,14 @@ their names ([#38](https://github.com/irsync-dev/irsync/issues/38), see
 [ADR-0002](ADR-0002-peer-identity-and-grants.md)), checks the typed view
 and renames the lock file over the config.
 
+One place outside `config/` still knows the keys: `slot()` in
+`crates/irsync-daemon/src/manage/config.rs` maps each dotted key of `irsync
+config` to its field of the message. It works on the message and never sees
+TOML, so the rule that only the reader and the writer know the file's
+layout holds. But a new or renamed key touches it too, so the goal "nothing
+else outside `config/`" is met for the layout and not for the key list. A
+test fails when a key is missing there.
+
 ### 8. [hosts] becomes [servers] and [clients] (2026-11-22)
 
 We decided ([#202](https://github.com/irsync-dev/irsync/issues/202), [#272](https://github.com/irsync-dev/irsync/pull/272), merged 2026-11-24) to split the table in
@@ -668,8 +677,9 @@ described above matches the file of today.
   daemon could be locked out, the check before a save.
 - **A file open to other users.** Whoever can write the config can grant
   themselves access. Since [#201](https://github.com/irsync-dev/irsync/pull/201) irsync refuses a config file that
-  other users can read or write, unless `unsafe_config_allowed = true`; a
-  new file is written with mode 0600 and a save keeps the file's mode
+  other users can read or write, or that belongs to another user who is
+  not root, unless `unsafe_config_allowed = true`; a new file is written
+  with mode 0600 and a save keeps the file's mode
   ([#165](https://github.com/irsync-dev/irsync/pull/165)).
 
 ### Open points

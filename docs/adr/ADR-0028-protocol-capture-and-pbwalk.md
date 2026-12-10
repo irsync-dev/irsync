@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-14
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `pbcap`, `pbwalk`, `irsync-proto`, `irsync-engine`, `area:protocol`, `area:fileset`, `area:telemetry`
+- **Areas:** `pbcap`, `pbwalk`, `irsync-proto`, `irsync-engine`, `irsync-cli`, `irsync-daemon`, `area:protocol`, `area:fileset`, `area:telemetry`
 - **Issues:** [#224](https://github.com/irsync-dev/irsync/issues/224), [#226](https://github.com/irsync-dev/irsync/issues/226), [#231](https://github.com/irsync-dev/irsync/issues/231), [#233](https://github.com/irsync-dev/irsync/issues/233), [#235](https://github.com/irsync-dev/irsync/issues/235), [#470](https://github.com/irsync-dev/irsync/issues/470), [#565](https://github.com/irsync-dev/irsync/issues/565)
 - **Pull requests:** [#6](https://github.com/irsync-dev/irsync/pull/6), [#8](https://github.com/irsync-dev/irsync/pull/8), [#220](https://github.com/irsync-dev/irsync/pull/220), [#227](https://github.com/irsync-dev/irsync/pull/227), [#230](https://github.com/irsync-dev/irsync/pull/230), [#236](https://github.com/irsync-dev/irsync/pull/236), [#243](https://github.com/irsync-dev/irsync/pull/243), [#268](https://github.com/irsync-dev/irsync/pull/268), [#294](https://github.com/irsync-dev/irsync/pull/294), [#409](https://github.com/irsync-dev/irsync/pull/409), [#431](https://github.com/irsync-dev/irsync/pull/431)
 - **Supersedes:** none
@@ -76,15 +76,22 @@ another tool and find the place by hand.
   message type from gRPC, a UDP port mapping, an HTTP URI mapping or,
   last, the `protobuf.default_type` preference. It loads `.proto` files
   from the `protobuf.search_paths` table.
-- **Wireshark's QUIC decoder** decrypts with a key log, understands the
-  multipath drafts 07 to 15, and hands stream data on only for ALPNs it
-  knows (`h3`, `doq`, `roq` and so on). `irsync/1` is not one of
+- **Wireshark's QUIC decoder** decrypts with a key log, was read as
+  understanding the multipath drafts 07 to 15 (the check of the key log
+  later showed that Wireshark 4.6 does not know the multipath frames
+  `noq` sends; see "How we know it works"), and hands stream data on
+  only for ALPNs it knows (`h3`, `doq`, `roq` and so on). `irsync/1` is not one of
   them, and there is no setting for it.
 - **Wireshark refuses a packet larger than 256 KiB.** Several irsync
   messages could be larger at the time: a `ChunkListPart` of 32,768
   records (about 1.5 MiB), a `NeedChunks` of 2^18 indices (about
   768 KiB), a `DataChunk` (up to 1 MiB of data), and possibly a
-  `SessionDone` with its capped lists.
+  `SessionDone` with its capped lists. Today `ChunkListPart` is
+  `ChunkListStart` and `ChunkListMore`, still with up to 32,768
+  records each, and `NeedChunks` still carries up to 2^18 indices, so
+  the same messages pass the limit. The limits are in "Constants" of
+  `book/src/reference/protocol.md` and in
+  [ADR-0013](ADR-0013-bounded-queues-and-peer-limits.md).
 - **Wireshark decodes a nested message only when the `.proto` names its
   type.** Tested with tshark 4.6.4: a payload carried as
   `google.protobuf.Any` shows as raw bytes, and no setting changes that.
@@ -359,6 +366,11 @@ both sides, the daemon now counts `-v` the way a sync does:
 | `-vvv` | debug |
 | `-vvvv` | trace, without protocol messages |
 | `-vvvvv` | trace, plus every protocol message |
+
+The level is irsync's own. Other crates, iroh among them, log one
+step lower: warnings at `-vv`, info at `-vvv`, debug at `-vvvv`
+and `-vvvvv`. They never reach trace this way; `RUST_LOG` can ask
+for it.
 
 The daemon's default therefore dropped from info to warnings. In
 exchange, when its stdout is a terminal, the daemon prints a short
@@ -892,8 +904,9 @@ All of it is built and merged.
 - [#243](https://github.com/irsync-dev/irsync/pull/243) (2026-11-22, closes [#233](https://github.com/irsync-dev/irsync/issues/233)): `--top`, `--message`,
   `--message-type` and the small fixes.
 - [#220](https://github.com/irsync-dev/irsync/pull/220), [#227](https://github.com/irsync-dev/irsync/pull/227) (2026-11-22, the second closes [#226](https://github.com/irsync-dev/irsync/issues/226)) and
-  [#268](https://github.com/irsync-dev/irsync/pull/268) (2026-11-23, closes [#224](https://github.com/irsync-dev/irsync/issues/224)): the capture test's two
-  flaky failures; see "How we know it works".
+  [#268](https://github.com/irsync-dev/irsync/pull/268) (2026-11-23, closes [#224](https://github.com/irsync-dev/irsync/issues/224)): the capture test's one
+  flaky failure and the two causes found for it; see "How we know it
+  works".
 - [#294](https://github.com/irsync-dev/irsync/pull/294) (2026-11-25): the admin service, whose messages are traced
   and captured too.
 - [#409](https://github.com/irsync-dev/irsync/pull/409) (2026-11-29): `open-capture` moved to Python under uv.
@@ -962,8 +975,12 @@ Where the code is today:
   passed. [#236](https://github.com/irsync-dev/irsync/pull/236): 2,285 tests run and passed, and
   `tools/ci.sh fuzz-build` passed.
 
-Two bugs the capture test found, both in the test's own rule that every
-sent message is also recorded as received:
+One failure of the capture test in CI, 42 messages sent against 41
+received, led to two findings. It was first put down to a late
+heartbeat and later to an unread `ListingEnd`. The capture of that
+run was not kept, so which of the two it hit is not known. Both were
+real and both are fixed: the first ended as a change to the session
+code, the second as a change to the test's rule.
 
 - **A heartbeat after `SessionDone`** ([#220](https://github.com/irsync-dev/irsync/pull/220), 2026-11-22). The test
   failed on `main` with 42 messages sent and 41 received. The receiving

@@ -116,7 +116,8 @@ Constraints at the time:
 - Must: every line that existed before the block (`-v`, `-i`, `--stats`,
   the trailer, errors on stderr) stays, and scrolls above the block.
 - Must: no flicker and no runaway scrolling. Redraws are rate limited and
-  the block is never taller than half the terminal.
+  the block is never taller than half the terminal. (Today a floor of 3
+  rows wins over this on a very short terminal; see section 4.)
 - Must: no new protocol message types for progress.
 - Should: show the far side's work where it can be learned cheaply.
 - Should: every number on the transfer line has a label.
@@ -306,8 +307,11 @@ The decisions in it:
 - **`delete`** shows only with a `--delete*` flag: a running count, then
   a bar and `done/total` once the pass knows its list; before it starts,
   `waiting (--delete-after)`. It behaves the same on a push and a pull.
-- **`--dry-run`** shows the same phases, counting what would move and
-  what would be deleted.
+- **`--dry-run`** shows the same phases. The design had `transfer` count
+  the files that would move. The code does not: `WouldTransfer` is listed
+  for `-v` and counted nowhere, so `xfr#` stays at 0 and no file gets a
+  row. `delete` counts the deletions the pass would make as it goes
+  through them, under the same word `deleted`.
 - **A row per file in flight.** "In flight" means the local side has a
   data stream open for the file or is reading it for a hash or a delta
   basis. Queued files have no row and are not counted.
@@ -319,7 +323,10 @@ The decisions in it:
   row with no event for 30 s is dropped (so a lost `FileDone` cannot
   leave it stuck); redraw at most every 100 ms, at once on a connection
   state change and on the last frame; the rows take at most half the
-  terminal height, and at least 3 when there is room.
+  terminal height less the block's other lines, and at least 3. The
+  design said "at least 3 when there is room"; the code allows 3 rows
+  always (`cap` in `render.rs`), so on a terminal under about 14 lines
+  the block can be taller than half the screen.
 - **Narrow terminals:** the size is re-read on every redraw. Below 60
   columns rows drop size and rate; below 40 columns the bars go and only
   percent and path remain. Paths are escaped as in `-v` lines and cut in
@@ -491,8 +498,11 @@ The rules:
   numbers.
 - As the terminal narrows, fields are kept in this order: connection
   label, sent rate, clock, byte counts, in flight, synced rate, goodput,
-  `xfr#`. Before, `xfr#` outlasted the byte counts; at 80 columns it is
-  now usually gone.
+  `xfr#`. Before, the order was connection label, rate, clock, byte
+  counts, in flight, `xfr#`, so `xfr#` was last then too. A field that
+  does not fit is skipped and a shorter one after it may still fit, so a
+  short `xfr#` could show where the byte counts did not. With two more
+  fields ahead of it, at 80 columns it is now usually gone.
 
 Non-goals: the per-file row rates, `--stats`, the `-vv` summary and the
 `sent … received …` trailer stay as they were. No protocol or engine
@@ -596,11 +606,13 @@ Feedback and a review of the block led to changes that amend section 4:
     sent `Itemized` only for `Hello.itemize`. Since changed: the client
     asks for itemizing on a verbose dry run (`req.itemize` in
     `crates/irsync-engine/src/session/engine.rs`).
-  - In `--stats`, "Number of files" is approximate (hard-link
-    classification), and the block leaves out rsync's "File list
-    generation time" and "File list transfer time". The two lines are
-    still left out, and "File list size" prints as 0. Whether the count
-    is still approximate was not rechecked.
+  - In `--stats`, "Number of files" was recorded as approximate
+    (hard-link classification), and the block leaves out rsync's "File
+    list generation time" and "File list transfer time". The two lines
+    are still left out, and "File list size" prints as 0. The count
+    itself is exact today: every listed entry is counted once, and a
+    hard-link name counts as a regular file, with its size in "Total
+    file size" (`ListStats::count` in `crates/irsync-engine/src/scan.rs`).
 
 ## Impact
 

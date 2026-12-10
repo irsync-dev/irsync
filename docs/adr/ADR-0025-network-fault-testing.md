@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-netstress`, `irsync-engine`, `area:tests`, `area:network`
 - **Issues:** [#24](https://github.com/irsync-dev/irsync/issues/24), [#223](https://github.com/irsync-dev/irsync/issues/223), [#253](https://github.com/irsync-dev/irsync/issues/253), [#271](https://github.com/irsync-dev/irsync/issues/271), [#281](https://github.com/irsync-dev/irsync/issues/281), [#317](https://github.com/irsync-dev/irsync/issues/317), [#458](https://github.com/irsync-dev/irsync/issues/458), [#461](https://github.com/irsync-dev/irsync/issues/461), [#526](https://github.com/irsync-dev/irsync/issues/526), [#549](https://github.com/irsync-dev/irsync/issues/549), [#550](https://github.com/irsync-dev/irsync/issues/550), [#553](https://github.com/irsync-dev/irsync/issues/553)
-- **Pull requests:** [#266](https://github.com/irsync-dev/irsync/pull/266), [#279](https://github.com/irsync-dev/irsync/pull/279), [#287](https://github.com/irsync-dev/irsync/pull/287), [#409](https://github.com/irsync-dev/irsync/pull/409), [#432](https://github.com/irsync-dev/irsync/pull/432), [#464](https://github.com/irsync-dev/irsync/pull/464), [#469](https://github.com/irsync-dev/irsync/pull/469), [#536](https://github.com/irsync-dev/irsync/pull/536), [#559](https://github.com/irsync-dev/irsync/pull/559), [#563](https://github.com/irsync-dev/irsync/pull/563)
+- **Pull requests:** [#266](https://github.com/irsync-dev/irsync/pull/266), [#279](https://github.com/irsync-dev/irsync/pull/279), [#287](https://github.com/irsync-dev/irsync/pull/287), [#303](https://github.com/irsync-dev/irsync/pull/303), [#409](https://github.com/irsync-dev/irsync/pull/409), [#432](https://github.com/irsync-dev/irsync/pull/432), [#464](https://github.com/irsync-dev/irsync/pull/464), [#469](https://github.com/irsync-dev/irsync/pull/469), [#536](https://github.com/irsync-dev/irsync/pull/536), [#559](https://github.com/irsync-dev/irsync/pull/559), [#563](https://github.com/irsync-dev/irsync/pull/563)
   (the rig itself was built on 2026-11-06 and 2026-11-07, before the
   project's pull requests)
 - **Supersedes:** none
@@ -199,8 +199,13 @@ packet can go around it.
 
 **The settings reach a process through an environment variable (was call
 6).** `IRSYNC_NETSIM=profile=<name>,side=<client|daemon>,seed=<n>,stream=<n>`,
-all four keys required. A build without the feature never reads it. The
-spec had left open a hidden CLI option, an environment variable or a
+all four keys required. A build without the feature never reads it. So a
+normal irsync ignores the variable; it does not refuse it. The spec's test
+list had asked that a profile given to such a build be "refused, not
+ignored". What shipped: the refusal is the rig's, which will not start
+with an irsync whose `--version` lacks ` [netsim]` (test
+`a_normal_irsync_is_refused` in `crates/irsync-netstress/tests/e2e.rs`).
+The spec had left open a hidden CLI option, an environment variable or a
 config key; why the variable won was not recorded. Since 2026-11-09 the
 variable also takes an optional fifth key, `acks=`, for the measurements
 in [ADR-0024](ADR-0024-performance-and-durability-defaults.md). A bad
@@ -300,8 +305,6 @@ dead zone as resumed only when it is followed by `session started` with
 
 **What fails an iteration.**
 
-- `netsim active` is missing from the client log: a binary that silently
-  ignored the profile is caught.
 - A dead zone opened and the session was not resumed after it. The outage
   was meant to force that.
 - A reconnect with no dead zone open (under `dsl-video`, or caused by a
@@ -316,6 +319,10 @@ The rig adds:
 - A leftover `.irsync.*.part` in either tree after a run gives exit 1:
   interrupted transfers are where a stranded `.part` would come from.
 - A daemon that died is exit 2, with its log kept.
+- A client log without `netsim active` is exit 2 as well, and the run
+  stops there: a binary that silently ignored the profile is the rig not
+  working, not a failed iteration. The spec had it as an iteration
+  failure.
 - Exit 2 for a client exit other than 0 or 23, as in `irsync-stress` (was
   call 10). A client that exits 1 or 10, say, is the rig not working, not
   a failed iteration. A client exit of 23 is an iteration failure.
@@ -334,7 +341,8 @@ placed before the passthrough arguments, so a user's value after `--`
 wins. 10 s is longer than the 2 s worst handover and shorter than the 20 s
 shortest dead zone, so a dead zone always forces a reconnect and a
 handover never does. The flag was `--timeout` when this was decided; it
-has been `--idle-timeout` since 2026-11-25, and the rig passes that.
+has been `--idle-timeout` since 2026-11-25 ([#303](https://github.com/irsync-dev/irsync/pull/303)), and the rig passes
+that.
 
 **A sweep tool of its own.** `crates/irsync-netstress/tools/sweep.sh`
 runs many seeds, both real profiles and both directions, a few runs at a
@@ -540,8 +548,11 @@ Two things followed:
   [#559](https://github.com/irsync-dev/irsync/pull/559)), but its end-to-end tests are Unix-only; the port is
   [#549](https://github.com/irsync-dev/irsync/issues/549), and its end-to-end tests on Windows are [#553](https://github.com/irsync-dev/irsync/issues/553).
 - `single_file_pull_resumes_after_blackout` failed in one of three FreeBSD
-  runs ([#253](https://github.com/irsync-dev/irsync/issues/253)). The issue was closed on 2026-11-24, the day after
-  [#266](https://github.com/irsync-dev/irsync/pull/266) merged, with no pull request linked to it.
+  runs ([#253](https://github.com/irsync-dev/irsync/issues/253)). [#266](https://github.com/irsync-dev/irsync/pull/266) names it as probably the same cause as
+  [#223](https://github.com/irsync-dev/irsync/issues/223): same link, same 60 s window, same walk threads. The issue
+  was closed on 2026-11-24, a few hours after #266 merged, as "very likely
+  the same cause". Nobody checked that on FreeBSD, so it stays here as an
+  open point.
 
 ## Impact
 
@@ -550,9 +561,11 @@ Two things followed:
   ` [netsim]`.
 - **Wire protocol:** none.
 - **Stored state:** none.
-- **Security:** the fault layer cannot be switched on in a normal build.
-  `crates/irsync/tests/netsim.rs` checks that nothing changes without the
-  variable; `crates/irsync/tests/netsim_endpoint.rs` checks that an
+- **Security:** the fault layer cannot be switched on in a normal build:
+  the code that reads `IRSYNC_NETSIM` is compiled only with the feature.
+  `crates/irsync/tests/netsim.rs` checks that a fault build without the
+  variable behaves as a normal one; no test runs a normal build with the
+  variable set. `crates/irsync/tests/netsim_endpoint.rs` checks that an
   endpoint with the layer on offers no ordinary IP or relay address.
 - **Platforms:** the rig's end-to-end tests run on Unix only ([#549](https://github.com/irsync-dev/irsync/issues/549)).
 - **Dependencies:** behind the feature only: `iroh-base`, `n0-watcher`,

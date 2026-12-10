@@ -15,6 +15,7 @@
   [#400](https://github.com/irsync-dev/irsync/issues/400),
   [#405](https://github.com/irsync-dev/irsync/issues/405),
   [#408](https://github.com/irsync-dev/irsync/issues/408),
+  [#410](https://github.com/irsync-dev/irsync/issues/410),
   [#416](https://github.com/irsync-dev/irsync/issues/416),
   [#417](https://github.com/irsync-dev/irsync/issues/417),
   [#418](https://github.com/irsync-dev/irsync/issues/418),
@@ -25,7 +26,8 @@
   [#494](https://github.com/irsync-dev/irsync/issues/494),
   [#496](https://github.com/irsync-dev/irsync/issues/496),
   [#549](https://github.com/irsync-dev/irsync/issues/549),
-  [#550](https://github.com/irsync-dev/irsync/issues/550)
+  [#550](https://github.com/irsync-dev/irsync/issues/550),
+  [#574](https://github.com/irsync-dev/irsync/issues/574)
 - **Pull requests:** [#259](https://github.com/irsync-dev/irsync/pull/259),
   [#260](https://github.com/irsync-dev/irsync/pull/260),
   [#262](https://github.com/irsync-dev/irsync/pull/262),
@@ -41,6 +43,7 @@
   [#378](https://github.com/irsync-dev/irsync/pull/378), [#401](https://github.com/irsync-dev/irsync/pull/401),
   [#404](https://github.com/irsync-dev/irsync/pull/404),
   [#406](https://github.com/irsync-dev/irsync/pull/406),
+  [#414](https://github.com/irsync-dev/irsync/pull/414),
   [#444](https://github.com/irsync-dev/irsync/pull/444),
   [#447](https://github.com/irsync-dev/irsync/pull/447),
   [#449](https://github.com/irsync-dev/irsync/pull/449),
@@ -63,7 +66,10 @@ the platform paragraph of the first design
 Windows port (`docs/superpowers/specs/2026-11-23-windows-irsync-port-design.md`),
 the Windows rulings in `docs/IRSYNC_DECISIONS.md` and the Windows crate
 entries in `docs/SUPPLY_CHAIN_DECISIONS.md`. Those files no longer exist;
-they are named here as history. It covers how irsync came to run on
+they are named here as history. The date above is that of the first
+design's platform paragraph, the earliest source, which also sets this
+record's number; the port to Windows itself was decided on 2026-11-23. It
+covers how irsync came to run on
 Windows, the platform layer that holds every system call, the rules of a
 sync between Unix and Windows, and the small crates the Windows code calls
 the system through. Where the code has moved on since a source was
@@ -491,7 +497,7 @@ Other process matters the design settled the same day:
 | Refuses a config, key or passphrase file that others can read | Not checked. The files are created inside the user's profile. |
 | Daemon refuses to run as root without `allow_root` | Not checked. |
 | Raises the open-file limit and sizes its window from it | A fixed window. |
-| CPU time and peak memory in telemetry | The design said: where `sysinfo` provides them, otherwise left out. What shipped: they read 0. |
+| CPU time and peak memory in telemetry | The design said: where `sysinfo` provides them, otherwise left out. What shipped: they read 0, as does the page-fault count added later. |
 
 The first two rows are known gaps, written down in the book. ssh
 onboarding is refused on Windows with a clear message. The design also
@@ -726,22 +732,31 @@ test bans `winapi_util` outside the platform crate.
   (`C:\Users\RUNNER~1`) refused a request in the long spelling. The
   fix matched only short names with a `~`. A short name set by hand
   without one was still refused: safe, but wrong ([#395](https://github.com/irsync-dev/irsync/issues/395)). [#486](https://github.com/irsync-dev/irsync/pull/486)
-  (2026-12-04) fixed that with `long_path_name` in the platform crate.
-  The book's limitations page still lists the old limit on 2026-12-10.
+  (2026-12-04) fixed that with `long_path_name` in the platform crate,
+  and the limit left the book's limitations page.
 - **The special-files warning is not repeated** when a session whose plan
   was complete resumes; the next run shows it.
-- **`process_cpu_seconds_total` and
-  `process_max_resident_memory_bytes` are 0 on Windows:** `sysinfo`
-  gives the sum of user and kernel time and the current memory there, but
-  not the split or the peak.
+- **`process_cpu_seconds_total`, `process_max_resident_memory_bytes` and
+  `process_minor_page_faults_total` are 0 on Windows:** `sysinfo` gives
+  the sum of user and kernel time and the current memory there, but not
+  the split or the peak, so the platform crate reports no usage at all on
+  Windows. The page-fault metric came later (see
+  [ADR-0023](ADR-0023-telemetry-spans-metrics-sinks.md)) and reads 0 for
+  the same reason.
 - **The link repair at the end of a resumed session has no test** (from
   decision 7).
 - **FAT32 and daylight saving time** (from decision 8).
 - **A real sync between a Mac and a Windows machine** has not been done.
-  The run before the docs merged was between Linux and Windows instead,
-  on 2026-11-29: a daemon on each side, push and pull both ways with
-  `-a` and `-aH`, and everything matched the limitations page
-  ([#400](https://github.com/irsync-dev/irsync/issues/400)). [#417](https://github.com/irsync-dev/irsync/issues/417) tracks the Mac run.
+  The run before the docs merged
+  ([#400](https://github.com/irsync-dev/irsync/issues/400)) was between Linux
+  and Windows instead, on 2026-11-29: a daemon on each side, push and pull
+  both ways with `-a` and `-aH`. Each direct copy was compared by a
+  listing (type, size, mtime, SHA-256, link target); `fileset` checked
+  only the two round trips, because it could not yet compare across Unix
+  and Windows ([#408](https://github.com/irsync-dev/irsync/issues/408)).
+  Everything matched the limitations page.
+  [#417](https://github.com/irsync-dev/irsync/issues/417) records that run and
+  tracks the Mac run.
 - **The whole-port review** ([#418](https://github.com/irsync-dev/irsync/issues/418)), as above.
 - **chown paths are untested** (they need root). This was a deferred
   minor of version one, with "macOS compiled only in CI".
@@ -876,8 +891,17 @@ Later additions to the platform layer:
   skipped.
 - Miri runs irsync's name conversion (`irsync-platform --lib wtf8::` in
   `tools/ci.py`).
-- Unix regression: `tools/ci.sh check` on Linux and macOS in CI, and
-  the hand-started FreeBSD workflow.
+- Unix regression: `tools/ci.sh check` on Linux and macOS in CI. The
+  design also asked for the hand-started FreeBSD workflow before the last
+  pull request merged. That run, on the docs branch on 2026-11-29, failed
+  for a reason outside the port: the FreeBSD VM had no uv since
+  [#402](https://github.com/irsync-dev/irsync/pull/402)
+  ([#410](https://github.com/irsync-dev/irsync/issues/410)).
+  [#404](https://github.com/irsync-dev/irsync/pull/404) merged without it. The
+  workflow passed an hour later on the branch that fixed the VM
+  ([#414](https://github.com/irsync-dev/irsync/pull/414)), which held the whole
+  port, and again on 2026-12-09
+  ([#574](https://github.com/irsync-dev/irsync/issues/574)).
 
 ### When to revisit
 

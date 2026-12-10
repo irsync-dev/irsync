@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-17
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `irsync-engine`, `area:protocol`
+- **Areas:** `irsync-engine`, `irsync-cli`, `irsync-proto`, `area:protocol`
 - **Issues:** [#293](https://github.com/irsync-dev/irsync/issues/293), [#398](https://github.com/irsync-dev/irsync/issues/398)
 - **Pull requests:** [#270](https://github.com/irsync-dev/irsync/pull/270), [#291](https://github.com/irsync-dev/irsync/pull/291), [#303](https://github.com/irsync-dev/irsync/pull/303), [#306](https://github.com/irsync-dev/irsync/pull/306); the
   decisions themselves predate the project's pull requests
@@ -199,10 +199,14 @@ A run that stopped deleting at `--max-delete` exits with 25, as rsync
 does. R20 in `IRSYNC_DECISIONS.md` set the order of the combined exit
 code as 25 > 23 > 1 > 0: 25 took precedence over 23.
 
-What is true now: `combine_exit_codes` in
-`crates/irsync-cli/src/program.rs` puts 1 first, but only when every
-session failed and nothing got through. After that, 25 outranks 23, 23
-outranks 24, and 24 outranks 0. The book states the same order.
+R20 wrote the order loosely. The code never ranked 1 below 23:
+`combine_exit_codes`, added the same day (commit `730dc4b9`), gives 1
+when every session failed and nothing got through, and has done so
+since. Only then does the order apply: 25 outranks 23, and 23 outranks
+0. Exit code 24 came later with `--paranoid` and sits between 23 and 0
+([ADR-0015](ADR-0015-source-changes-during-sync.md)). The function is
+now in `crates/irsync-cli/src/program.rs`, and the book states the
+same order.
 
 ### 3. `--delete-during` runs as `--delete-after` (R21, 2026-10-17; reversed)
 
@@ -324,8 +328,10 @@ These came after the records above, and the old files did not hold them:
   `SyncOptions::without_deletion` for the client and
   `RoleOpts::without_deletion` for the daemon.
 - The deleter goes through the platform layer and runs on Windows
-  ([#270](https://github.com/irsync-dev/irsync/pull/270), [#291](https://github.com/irsync-dev/irsync/pull/291)). On a destination that ignores case, a tree
-  whose new name differs only by case is kept from deletion.
+  ([#270](https://github.com/irsync-dev/irsync/pull/270), [#291](https://github.com/irsync-dev/irsync/pull/291)). On a destination that ignores case, a new
+  name that differs only by case from one already there fails. The name
+  already there, and everything below it, is kept from deletion in that
+  run (`DeletePass::protect_tree`).
 
 ## Consequences
 
@@ -361,7 +367,9 @@ These came after the records above, and the old files did not hold them:
   directory alone.
 - A user's own file named like a temporary, alone in a directory that the
   source removed, goes with it. irsync never lists or accepts such names,
-  so it treats them as its own.
+  so it treats them as its own. The record of 2026-11-07 did not name
+  this risk; it was read from `clear_temporaries` when this ADR was
+  written.
 
 ### Open points
 

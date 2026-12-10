@@ -191,6 +191,11 @@ planner decides as it does for a directory: `MetaOnly` when mode, time
 or ownership differ under the preserve flags, `Skip` otherwise.
 `Special` (make the node again) is chosen only when `rdev` differs.
 
+The socket part of this branch never takes effect in a sync. The receiver
+skips every source socket with a warning (decision 3) before it asks for
+this decision (`crates/irsync-engine/src/session/receiver/planner.rs`),
+so only FIFOs and devices get `MetaOnly` this way.
+
 Before 2026-10-21 the planner compared only `rdev` and mode. See "Bugs
 found" below.
 
@@ -379,8 +384,9 @@ returned `Skip` otherwise. The fix is decision 4 (`skip_or_meta` in
 (found and fixed 2026-11-06).** Found by the hard-link row of the matrix
 in `book/src/contributing/bug-hunting.md` (`hardlink` weight 10,
 `rename` and `rename_over` 8 in every row; seeds 101 to 120, both
-directions, binaries of commit f9621a2). Seeds 109 and 112 failed in
-both directions, from iterations 9 and 13 on. The check reported only
+directions, binaries of commit f9621a2, an id from before the history
+was rewritten). Seeds 109 and 112 failed in both directions, from
+iterations 9 and 13 on. The check reported only
 `CHG ... mtime=` lines, and once (seed 115, push) `mode=` as well.
 
 What filegen did (seed 109): four names shared one empty file. At step

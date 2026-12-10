@@ -143,18 +143,13 @@ macOS in both directions. What is different there:
   downloaded, so irsync may skip most of such a folder. Look at the count.
   To copy it in full, turn Files On-Demand off for it first.
 - **Two checks are not made yet.** On Unix, irsync refuses a config file, key
-  or passphrase file that other users can read, and the daemon refuses to
-  run as root. On Windows neither is checked, and `unsafe_config_allowed`
+  or passphrase file that other users can read or write, or that belongs to
+  another user, and the daemon refuses to run as root. On Windows neither is checked, and `unsafe_config_allowed`
   changes nothing. The files irsync makes in your profile get the access
   the profile folder passes on, which is usually only you and the machine's
   administrators. A daemon run as administrator (elevated) starts like any
   other. Keep the config and the keys in your profile, and do not run the
   daemon elevated.
-- **Short names without `~`.** A daemon matches a request that names a
-  folder by its long name to an export whose path uses an 8.3 short name,
-  such as `C:\Users\RUNNER~1`. It does this only for short names with a
-  `~`, as every short name Windows makes has. A short name set by hand
-  without one is not matched, and such a request is refused.
 - **No CPU time, peak memory or page faults.** `process_cpu_seconds_total`,
   `process_max_resident_memory_bytes` and `process_minor_page_faults_total`
   are always 0 on Windows.

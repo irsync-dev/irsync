@@ -63,7 +63,9 @@ that was not a directory, the client sent the source's basename as
 `Hello.name` for the daemon to join below the remote path, and the result
 became a receiving root directory.
 
-On 2026-11-16 three issues came out of a user study.
+On 2026-11-16 three issues were on the table. Two came from a study
+user's feedback, filed late on 2026-11-15 (UTC); the third was the
+maintainer's own proposal, filed on 2026-11-16.
 [#32](https://github.com/irsync-dev/irsync/issues/32): a user typed
 `irsync id` and got a help page, then `irsync id list` and got
 "unrecognized subcommand", because every other noun had `list`.
@@ -761,15 +763,18 @@ the book are the reference.
 - A refusal that reveals the server's layout. The uniform "no access"
   answer guards against it; the path review of
   [#126](https://github.com/irsync-dev/irsync/issues/126) found and
-  closed three such leaks (see "What is true now").
+  closed such leaks: the answer for a symlink at `T`, and export names
+  read without a grant (see "What is true now").
 
 ### Open points
 
 - [#519](https://github.com/irsync-dev/irsync/issues/519): bare commands
-  still react in five ways. The nouns run `list`, but `remote` prints
-  help, `remote HOST` and `index` give a clap error, and `irsync` alone
-  or `irsync bogus` asks for `<SRC>... <DEST>` because an unknown word
-  is read as a source path. One rule is to be picked.
+  still react in five ways. The nouns run `list`; `daemon`, `gc` and
+  `show` run straight away; `remote` prints help; `remote HOST` gives a
+  clap error that asks for a subcommand; `index` and `pair` give a clap
+  error for a missing argument. `irsync` alone or `irsync bogus` asks for
+  `<SRC>... <DEST>`, because an unknown word is read as a source path.
+  One rule is to be picked.
 - [#485](https://github.com/irsync-dev/irsync/issues/485): `irsync id`
   and `irsync show` create a missing client key. That was the deliberate
   call of decision 4; whether display-only commands should do so is to
@@ -891,8 +896,8 @@ All six decisions are built. Where to look today:
 
 - [#31](https://github.com/irsync-dev/irsync/issues/31),
   [#32](https://github.com/irsync-dev/irsync/issues/32) and
-  [#62](https://github.com/irsync-dev/irsync/issues/62): the three
-  study findings behind decisions 4, 5 and 6.
+  [#62](https://github.com/irsync-dev/irsync/issues/62): the two study
+  findings and the maintainer's proposal behind decisions 4, 5 and 6.
 - [#126](https://github.com/irsync-dev/irsync/issues/126): the threat
   model and the review of how remote paths are handled.
 - `book/src/reference/command-line.md`: the synopsis, the operands, the

@@ -425,7 +425,11 @@ set beside `address` in the same server table, at the line of `address`,
 and `irsync config set` and `irsync server add` refuse it too. The
 original worry still holds: the check looks only at the server's own
 table, so a `relay` in `[defaults]` does not break a server that has an
-`address`.
+`address`. On the command line the first rule still holds: `--no-dht`,
+`--no-dns` and `--no-mdns` with `--address` are accepted and change
+nothing, because an address turns every lookup off anyway
+(`address_flag_repeats_and_conflicts_with_relay` in
+`crates/irsync/tests/cli.rs` checks `--no-dht`).
 
 What is true now, beyond the amendments:
 
@@ -440,8 +444,9 @@ What is true now, beyond the amendments:
 - The two kinds of line are no longer the only startup output on stdout.
   When stdout is a terminal the daemon first prints a short banner with
   its version, relay setting and lookups. A daemon with a debug port also
-  prints a `debug port:` line. The lines are printed again after a reload
-  that rebinds ([ADR-0022](ADR-0022-daemon-reload-and-no-root.md)).
+  prints a `debug port:` line. The lines are printed again after every
+  reload that worked; a reload always binds a new endpoint
+  ([ADR-0022](ADR-0022-daemon-reload-and-no-root.md)).
 - A client with addresses has no relay guard (decision 3): there is no
   relay to guard against.
 
@@ -474,8 +479,9 @@ take:
   own relay can still end up on n0's when it dials a daemon whose home
   relay is n0's, and the rule is that only n0's relays are kept free of
   syncs. So `direct_timeout` applies to a URL too.
-- The daemon's start line shows `relay: connect (n0)` or
-  `relay: transfer (n0)`.
+- When stdout is a terminal, the daemon's start banner shows
+  `relay: connect (n0)` or `relay: transfer (n0)`. A daemon started by
+  a service or a parent process prints no banner, so no relay line.
 - `--direct-timeout=N` on the client, and `direct_timeout` in
   `[defaults]`, in a server's entry and in `[daemon]`, say how long to
   wait for a direct path. Default `15s`. Precedence as for the other dial
@@ -638,6 +644,12 @@ What is true now, where the code settled or differs:
   relay.
 - **The n0 check depends on n0's naming.** A public relay of n0's outside
   `n0.iroh.link` and outside iroh's default list would not be held back.
+- **Relay-only records rest on iroh's default.** irsync sets no address
+  filter on the n0 DNS and DHT publishers; both default to relay-only
+  records (checked against iroh 1.6.0 and
+  iroh-mainline-address-lookup 0.6.1). No test of ours looks at a
+  published record, so a changed default upstream would publish the
+  daemon's IP addresses without anything failing.
 - **iroh's in-band address exchange cannot be turned off.** The
   one-path behaviour rests on what each side binds. A change in iroh
   could undo it; the end-to-end test in `isolated_e2e.rs` would fail.

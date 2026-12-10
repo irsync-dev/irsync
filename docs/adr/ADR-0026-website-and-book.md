@@ -84,10 +84,10 @@ long campaigns. But the evidence was spread over seven Contributing
 pages, and nothing made the case to a reader. `fileset` was described as
 "Optional", and its pages assumed the reader used irsync.
 
-On 2026-11-15 the landing page got a design of its own (commit `5ab3e874`,
-"Give the landing page its own design", part of
-[#23](https://github.com/irsync-dev/irsync/pull/23)): navy and aqua, a yellow
-"signal" colour, Barlow headings. Its values were written straight into
+On 2026-11-15 the landing page got a design of its own
+([#23](https://github.com/irsync-dev/irsync/pull/23)): navy and aqua, a
+yellow "signal" colour and, by the end of that day, Barlow headings
+(the commits are in decision 9). Its values were written straight into
 `site/tailwind.css`. The book still read the older warm grey-green palette and
 system fonts from `site/tokens.json`. The two looked like different projects.
 
@@ -249,8 +249,9 @@ design.
 
 ### 2. The book is organised by Diátaxis and describes the present (2026-11-08)
 
-The book's parts are Introduction, Tutorial, How-to guides, Reference,
-Explanation and Contributing, in that order. Within each part the four
+The book's parts were Introduction, Tutorial, How-to guides, Reference,
+Explanation and Contributing, in that order. On 2026-11-10 a `fileset`
+part joined them, between Explanation and Contributing (decision 8). Within each part the four
 Diátaxis kinds stay separate: a page is one kind. The chapter list in the
 design was a draft; the builder firmed it up against the code. The
 current list is `book/src/SUMMARY.md`.
@@ -434,8 +435,12 @@ behaviour was unclear or looked wrong. A review then found that the first
 draft claimed more than the code checks: a deleted file is noticed only
 when irsync still has to read it, and a change after hashing only in
 chunks the sender reads. The page was narrowed the same day (commit
-`0f867d9f`). On 2026-11-11 the code itself was changed to close those
-gaps; that story is in
+`0f867d9f`). On 2026-11-11 the code itself was changed and closed the
+second gap: the sender now looks at the source again before the receiver
+places a file, so a change after hashing is caught in every chunk. The
+first gap still holds in a default run: a file deleted after it was listed
+is noticed only when irsync still has to read it. With `--paranoid`, the
+final re-check reports it and the run ends with exit 24. That story is in
 [ADR-0015](ADR-0015-source-changes-during-sync.md).
 
 The working title was "How we know irsync is correct".
@@ -513,8 +518,10 @@ The fonts changed in three steps:
    the system monospace looked different on every platform (on Linux they fell
    back to DejaVu), and a serif sat poorly next to commands.
 
-Today the build copies ten WOFF2 files and each family's licence into
-`target/site/fonts/`. Nothing is loaded from a third party, which still
+Today the build copies ten WOFF2 files and three licence files into
+`target/site/fonts/`: one each for Barlow, Inter and JetBrains Mono.
+Barlow Semi Condensed comes from a package of its own but is part of
+the Barlow family and is covered by the same Barlow licence. Nothing is loaded from a third party, which still
 holds from 2026-11-08. `site/tools/check.py` refuses any other font file.
 The landing page is now light first and dark by the system setting, not
 dark first.

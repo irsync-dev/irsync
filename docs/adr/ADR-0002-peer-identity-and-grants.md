@@ -194,14 +194,16 @@ public key.
 
 The first design gave the client the user's ssh key
 (`~/.ssh/id_ed25519`, or an `IdentityFile` per destination) and the
-daemon a key named in its config, generated on first start when missing.
+daemon a key named in its config, generated on first start when missing
+and stored in the daemon's state directory.
 
 Changed since:
 
 - 2026-10-23 (zero-config design, see ADR-0003): keys are generated on
   demand; client and daemon have separate keys, so both can run in one
-  account; the per-destination key was dropped (one client identity);
-  `~/.ssh` was no longer read.
+  account; both default to the config directory
+  (`~/.config/irsync/`), not the state directory; the per-destination
+  key was dropped (one client identity); `~/.ssh` was no longer read.
 - 2026-10-29, R33: the last point was reversed. See decision 4.
 - 2026-11-16: `irsync id generate --passphrase-file PATH` writes an encrypted
   key, and a command given `--passphrase-file` refuses to generate an

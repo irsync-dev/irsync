@@ -310,9 +310,9 @@ What changed afterwards:
 - **More tools the same way:** shellcheck on 2026-11-19
   ([#131](https://github.com/irsync-dev/irsync/pull/131)), cargo-fuzz
   ([#135](https://github.com/irsync-dev/irsync/pull/135)) and zizmor
-  ([#142](https://github.com/irsync-dev/irsync/pull/142)). cargo-fuzz and
-  shellcheck publish no hash files; theirs are the ones GitHub shows on
-  the release page.
+  ([#142](https://github.com/irsync-dev/irsync/pull/142)). cargo-fuzz,
+  zizmor and shellcheck publish no hash files; theirs are the ones GitHub
+  shows on the release page.
 - **2026-11-30, the script is split**
   ([#428](https://github.com/irsync-dev/irsync/pull/428), for
   [#389](https://github.com/irsync-dev/irsync/issues/389)): `tools/dev-setup.sh`
@@ -411,9 +411,12 @@ entry.
 - A known advisory, a yanked crate, a new license, a new crate source or
   a new duplicate stops a pull request instead of scrolling past in a
   log.
-- Exceptions clean themselves up. Each of the four exceptions that left
-  `deny.toml` so far left because its cause went away, and the check now
-  forces that.
+- Exceptions clean themselves up. Every exception that has left
+  `deny.toml` so far left because it no longer matched anything: three
+  advisories whose crate was upgraded or dropped (SQLite,
+  `unsafe-libyaml`, `paste`), the first `chrono` entry when the target
+  list took Windows-only crates out of the check, and the `nix` 0.31 skip
+  when `ctrlc` caught up. The check now forces that.
 - An Action or tool cannot be swapped under a tag or a file name.
 - A fresh Linux or macOS machine compiles none of the four tools of
   [#35](https://github.com/irsync-dev/irsync/issues/35). One tool added later is still built there on
@@ -447,9 +450,11 @@ entry.
   ([#154](https://github.com/irsync-dev/irsync/issues/154)). `chrono` stays
   in `Cargo.lock` as an optional part of `wmi` even after the upstream
   fix, until `wmi` is gone.
-- **mdbook's, cargo-fuzz's and shellcheck's hashes are our own
-  reading**, not a file their projects sign. A download that was already
-  bad when the hash was taken would be trusted.
+- **Four tools have no hash file of their own.** mdbook's hashes are
+  computed from our own first download; cargo-fuzz's, zizmor's and
+  shellcheck's are the ones GitHub shows on the release page. None is a
+  file the project signs. A download that was already bad when the hash
+  was taken would be trusted.
 - **The cooldown can be walked around by hand**, as in
   [#562](https://github.com/irsync-dev/irsync/pull/562).
 

@@ -119,8 +119,9 @@ Non-goals of the design:
 - Concurrency inside a run. One operation at a time, on one thread, in
   step order. Parallel writers would make the log ambiguous and the run
   non-reproducible.
-- Windows. This was a non-goal on 2026-10-20 and was reversed on
-  2026-11-23; [ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md) holds the Windows port.
+- Windows. This was a non-goal on 2026-10-20. The decision was reversed
+  on 2026-11-22 and the port was merged on 2026-11-23;
+  [ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md) holds the Windows port.
 - Mount points. filegen never crosses into another file system inside the
   tree. It records entries it finds there as off limits.
 
@@ -246,9 +247,9 @@ move or delete past something it must not touch.
 
 **Locality.** Target choice is biased, not uniform: the directory the
 previous operation touched (the anchor) is the most likely place for the
-next one, its parent next, and anywhere in the tree after that. This is
-what produces locality and recursion. The scheme must be driven only by
-the generator and the sorted model.
+next one, its parent and siblings next, and anywhere in the tree after
+that. This is what produces locality and recursion. The scheme must be
+driven only by the generator and the sorted model.
 
 **No target.** If the drawn kind has no valid target (delete a file in an
 empty tree, say), the step draws again from the same row, a bounded
@@ -258,7 +259,7 @@ is 16 (`REDRAWS` in `crates/filegen/src/run.rs`).
 **The size budget.** Two caps: `max_file_size`, default 256 MiB, which no
 regular file ever exceeds in apparent size; and `max_total_size`, which
 the sum of apparent sizes of all regular files in the model never
-exceeds. Its default was 25 GiB and is 4 GiB since 2026-12-03 (see "The
+exceeds. Its default was 25 GiB and is 4 GiB since 2026-12-04 (see "The
 volume's limits"). As the total nears the cap, the chain's draws are
 reweighted toward kinds that shrink and away from kinds that grow, so a
 long run keeps churning instead of stalling. Hard links and sparse holes
@@ -287,7 +288,12 @@ never contain `/` or NUL, are never `.` or `..`, and never start with
 `.fileset`. Sibling names are unique under case folding and Unicode
 normalisation, not only bytewise, because the default macOS APFS ignores
 both; a draw that collides under either rule is redrawn on every
-platform, so the sequence is the same everywhere.
+platform, so the sequence is the same everywhere. Since 2026-11-23 there
+is a seventh kind on Windows only: edge names (an unpaired surrogate or a
+reserved device name), drawn at the rate `names.edge_rate` before the
+class is drawn; on Unix nothing is drawn for it, so a seed's names there
+did not change
+([ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md)).
 
 **Depth and path length.** `max_depth` (default 32) bounds the depth, and
 `max_path_len` (default 900 bytes) the length of any path relative to
@@ -514,7 +520,7 @@ Why: a profile knob that changes nothing is misleading. Cost if wrong:
 none; a debug run of seed 1 takes about 8 s, and release is the way to
 run filegen for real. The root `Cargo.toml` has no such override today.
 
-### The volume's limits (2026-12-03, [#484](https://github.com/irsync-dev/irsync/issues/484), [#487](https://github.com/irsync-dev/irsync/pull/487))
+### The volume's limits (decided 2026-12-03, merged 2026-12-04, [#484](https://github.com/irsync-dev/irsync/issues/484), [#487](https://github.com/irsync-dev/irsync/pull/487))
 
 These came with the work to run filegen on ReFS, FAT32 and exFAT, which
 [#399](https://github.com/irsync-dev/irsync/issues/399) needed to test irsync on Windows drives that are not NTFS.
@@ -531,9 +537,10 @@ so is a network share whatever it reports. Each brings its limits:
 | FAT32          | 2 s              | 1980 - 2107 | 4 GiB - 1    |
 | exFAT          | 2 s              | 1980 - 2107 | no limit set |
 
-exFAT has a field for 10 ms steps, but Windows does not use it for write
-times. `set_mtime` rounds a drawn time down to the step and clamps it
-into the years, so the logged time is the one on disk. The draws do not
+exFAT has a field for 10 ms steps, but Windows rounds a write time up
+to the next even second, as on FAT32 (found on Windows 11). `set_mtime`
+rounds a drawn time down to the step and clamps it into the years, so
+the logged time is the one on disk. The draws do not
 change, so a seed on NTFS gives the run it gave before. Unix records no
 file system: `fs` is left out of the state and `fs=-` is logged. Cost if
 wrong: a file system with other limits than its name suggests logs times
@@ -583,7 +590,7 @@ says. Cost if wrong: a larger default is one config key away.
   crates, the default table and the default caps are all part of what a
   seed means. This has happened three times: `format_version` 2
   (Xoshiro256++, 2026-10-20), `format_version` 3 (`rand 0.10`,
-  2026-11-12), and the new default `max_total_size` (2026-12-03), which
+  2026-11-12), and the new default `max_total_size` (2026-12-04), which
   changed default runs without a new version. `format_version` is 4
   today; version 4 added the platform and the capabilities ([#265](https://github.com/irsync-dev/irsync/pull/265),
   [ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md)) and still reads version 3.
@@ -642,7 +649,8 @@ One process note was recorded with the rulings: every commit on the
 filegen branch ended with one uniform assistant co-author trailer. Six
 commits (one from the configuration task and the five of the final fix
 wave) were written by subagents on another model and were reworded to
-that trailer afterwards, as was done on the fileset branch.
+that trailer afterwards, as was done on the fileset branch. The
+project's commits carry no such trailer today.
 
 ## Impact
 
@@ -659,7 +667,7 @@ that trailer afterwards, as was done on the fileset branch.
   `.fileset*` entries, and, unless root, leaves alone what it does not
   own or could not change.
 - **Platforms:** Linux and macOS at first. Windows since 2026-11-23
-  ([ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md)); NTFS, ReFS, FAT32 and exFAT since 2026-12-03, each with its
+  ([ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md)); NTFS, ReFS, FAT32 and exFAT since 2026-12-04, each with its
   own limits. Unix records no file system. Every system call is in
   `crates/filegen/src/platform/` ([#260](https://github.com/irsync-dev/irsync/pull/260)).
 - **Dependencies:** `rand`, `rand_chacha` and `rand_xoshiro`, from

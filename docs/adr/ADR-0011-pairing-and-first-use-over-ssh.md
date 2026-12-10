@@ -1,7 +1,7 @@
 # ADR-0011: Use ssh only once, in irsync pair, to install a lasting daemon
 
 - **Status:** Accepted
-- **Date:** 2026-10-18
+- **Date:** 2026-11-10
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `irsync-daemon`, `area:client`, `area:packaging`, `area:site`, `area:book`
 - **Issues:** [#28](https://github.com/irsync-dev/irsync/issues/28), [#33](https://github.com/irsync-dev/irsync/issues/33), [#89](https://github.com/irsync-dev/irsync/issues/89), [#277](https://github.com/irsync-dev/irsync/issues/277), [#283](https://github.com/irsync-dev/irsync/issues/283), [#284](https://github.com/irsync-dev/irsync/issues/284), [#286](https://github.com/irsync-dev/irsync/issues/286), [#293](https://github.com/irsync-dev/irsync/issues/293), [#312](https://github.com/irsync-dev/irsync/issues/312), [#355](https://github.com/irsync-dev/irsync/issues/355), [#356](https://github.com/irsync-dev/irsync/issues/356), [#396](https://github.com/irsync-dev/irsync/issues/396), [#397](https://github.com/irsync-dev/irsync/issues/397), [#460](https://github.com/irsync-dev/irsync/issues/460), [#466](https://github.com/irsync-dev/irsync/issues/466), [#557](https://github.com/irsync-dev/irsync/issues/557)
@@ -55,7 +55,7 @@ daemon that ssh starts has to stay.
 
 Four later facts pushed the design on:
 
-- 2026-11-11 to 2026-11-13: releases and `install.sh` arrived
+- 2026-11-11: releases and `install.sh` arrived
   ([ADR-0027](ADR-0027-release-flow-and-branches.md)), so a release binary
   for another platform could be downloaded.
 - 2026-11-15: user feedback in
@@ -482,7 +482,9 @@ Risks named in [#71](https://github.com/irsync-dev/irsync/pull/71): a daemon sta
 old path stays on the old version; a service file under a name the setup
 does not look for is not found; the login-shell check runs the real shell
 once, so zsh may write its `.zcompdump`; the check is cut off after 5
-seconds.
+seconds. The first risk ended on 2026-11-25, when [#296](https://github.com/irsync-dev/irsync/pull/296) removed the old
+path. The second changed shape with [#282](https://github.com/irsync-dev/irsync/pull/282): `pair` now writes the
+service file itself and still does not see one kept somewhere else.
 
 ### 5. Only irsync pair uses ssh (amendment of 2026-11-24)
 
@@ -675,8 +677,9 @@ these details moved after the designs.
   users get three prompts (`TODO.md`).
 - The download has no timeout or retry, and other minors of the download
   step, are listed in `TODO.md` under the cross-platform install.
-- `TODO.md` still lists release signing as critical and unchecked. The
-  code checks signatures since [#98](https://github.com/irsync-dev/irsync/pull/98); the entry is out of date.
+- `install.sh` on a machine with neither irsync nor `minisign` cannot
+  check the installer's signature and only warns (`TODO.md`). `pair`
+  always checks.
 - `pair` sends the man pages but not their HTML copies: [#557](https://github.com/irsync-dev/irsync/issues/557).
 - Where the daemon log goes and how it is kept from growing: [#283](https://github.com/irsync-dev/irsync/issues/283).
 - One book section on running and debugging the daemon under systemd and
@@ -713,8 +716,9 @@ these details moved after the designs.
   SHA-256 on the client; only its five known files are sent, and a
   symlink among them is an error. `pair` never adds back a right the
   server's owner removed.
-- **Platforms:** release files exist for Linux x86_64 and aarch64 and
-  macOS aarch64. FreeBSD and development builds install on the same OS
+- **Platforms:** `pair` can install release files on Linux x86_64 and
+  aarch64 and on macOS aarch64. A release also carries Windows zips,
+  which `pair` does not use. FreeBSD and development builds install on the same OS
   and CPU only. User services: systemd on Linux, launchd on macOS, none
   elsewhere. Not on Windows.
 - **Dependencies:** none for the install itself (system `ssh`, `curl` or
@@ -766,8 +770,8 @@ project has no users yet.
 - `site/tools/check.py` checks the site's links and that the flags it
   names exist in the built `irsync`.
 - Flaky tests found and fixed on the way: ports shared between test
-  processes ([#466](https://github.com/irsync-dev/irsync/issues/466), [#543](https://github.com/irsync-dev/irsync/pull/543)), a too-short check limit under load
-  ([#460](https://github.com/irsync-dev/irsync/issues/460), [#545](https://github.com/irsync-dev/irsync/pull/545)), and long dial timeouts that cost minutes of test time ([#88](https://github.com/irsync-dev/irsync/pull/88)).
+  processes ([#466](https://github.com/irsync-dev/irsync/issues/466), [#543](https://github.com/irsync-dev/irsync/pull/543)) and a too-short check limit under load
+  ([#460](https://github.com/irsync-dev/irsync/issues/460), [#545](https://github.com/irsync-dev/irsync/pull/545)). Slow tests were sped up too: [#88](https://github.com/irsync-dev/irsync/pull/88) shortened long dial timeouts that cost minutes of test time.
   [#84](https://github.com/irsync-dev/irsync/pull/84) repaired a probe test that stopped compiling once [#71](https://github.com/irsync-dev/irsync/pull/71) and
   [#83](https://github.com/irsync-dev/irsync/pull/83) were both merged.
 - [#71](https://github.com/irsync-dev/irsync/pull/71) noted what had not been tried on real systems at the time,

@@ -24,10 +24,10 @@ what the code does today.
 The book's Markdown is the only source of the manual pages. pandoc turns
 the reference chapters into `irsync(1)`, `fileset(1)` and
 `irsync.toml(5)` at build time, so the pages cannot drift from the book
-and always name the installed version. They travel in the release
-archives, and every install method except `cargo install` puts them where
-`man` looks. To get them through the install script, irsync replaced
-dist's shell installer with one of its own. Since
+and always name the installed version. They travel in the Unix release
+archives, and every Unix install method except `cargo install` puts them
+where `man` looks. To get them through the install script, irsync
+replaced dist's shell installer with one of its own. Since
 [#555](https://github.com/irsync-dev/irsync/pull/555) the same pages also ship as HTML, the Windows build carries them
 as text, and `irsync man` and `fileset man` show them on every platform.
 
@@ -118,8 +118,9 @@ Held by other ADRs:
   [ADR-0026](ADR-0026-website-and-book.md).
 - `irsync pair`, which installs a server with this same installer:
   [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md).
-- How tools such as pandoc are pinned:
-  [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md).
+- How the other developer tools are pinned and downloaded by hash:
+  [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md). pandoc is not
+  among them; its pin is decision 10 of this ADR.
 - The shape of the command line that `irsync man` fits into:
   [ADR-0021](ADR-0021-command-grammar-and-operands.md).
 - The Windows port as a whole:
@@ -281,7 +282,14 @@ Facts about that job, checked in dist 0.34.0's source:
 
 What the generated script does:
 
-- Takes `--uninstall` and `--help`. Anything else is an error.
+- Takes `--uninstall` and `--help`. Anything else is an error. That was
+  the design. As built the same day in [#54](https://github.com/irsync-dev/irsync/pull/54), the script also accepts
+  and ignores `--no-modify-path`, `--quiet` and `--verbose` (and
+  `-q`, `-v`, `-h`), which dist's installer took, and stops when one
+  of dist's install directory variables is set
+  (`IRSYNC_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
+  `IRSYNC_UNMANAGED_INSTALL`). `--from DIR` came later
+  ([#71](https://github.com/irsync-dev/irsync/pull/71)). Any other argument prints the usage and exits with 2.
 - Picks one of three tarballs: `aarch64-apple-darwin`,
   `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`. Any other
   platform stops with a message that names the supported platforms and the
@@ -536,7 +544,8 @@ irsync crate, so `fileset` can use it and stay apart from irsync.
 ### What gets better
 
 - The reference is offline and matches the installed version, on every
-  install method but `cargo install`.
+  install method but `cargo install`: as man pages on Unix, as HTML and
+  built-in text on Windows.
 - A change to a reference chapter changes the book and the pages at once.
   CI fails if the chapter no longer converts cleanly.
 - The install script needs one download, never edits startup files, and
@@ -613,8 +622,13 @@ irsync crate, so `fileset` can use it and stay apart from irsync.
   written into the script, downloads over HTTPS only, and changes nothing
   under the home directory until the check has passed. The formula script
   runs before the tap token is on disk.
-- **Platforms:** man pages on Linux and macOS. On Windows the archive's
-  `man/` is empty; the HTML copies and the built-in text stand in.
+- **Platforms:** man pages on Linux and macOS. The FreeBSD tarball,
+  which is built by hand and is not a release target
+  ([ADR-0027](ADR-0027-release-flow-and-branches.md)), carries the same
+  three pages and their HTML copies; the install script does not serve
+  FreeBSD, so the pages are placed by hand there. On Windows the
+  archive's `man/` is empty; the HTML copies and the built-in text
+  stand in.
 - **Dependencies:** pandoc and mandoc as build and test tools (groff in
   `release-build`). The new crate `irsync-man` depends only on `clap`.
 - **Performance:** none.
@@ -636,6 +650,9 @@ Where each part is today:
   `packaging/man/irsync.toml.md`.
 - The archives: `packaging/dist/build.py` and the `include` line in
   `dist-workspace.toml`.
+- The FreeBSD tarball: `packaging/tarball.py`, run by
+  `tools/ci.sh freebsd-build`; its `PAGES` list names the pages it must
+  hold.
 - The installer: `packaging/installer/irsync-installer.sh.in`,
   `packaging/installer/irsync-installer.ps1.in` and
   `packaging/installer/build-installer.py`.
@@ -668,9 +685,13 @@ What differs today from the design of 2026-11-16:
 - `--uninstall` no longer removes an old receipt or mentions `env.sh`
   ([#296](https://github.com/irsync-dev/irsync/pull/296)).
 - [#546](https://github.com/irsync-dev/irsync/issues/546) said opening the HTML file is a platform call and belongs in
-  `irsync-platform`. The code keeps it in `irsync-man`, which starts
-  programs (`man`, `more.com`, `explorer.exe`, `xdg-open`, `open`)
-  and makes no system call of its own.
+  `irsync-platform`. [#555](https://github.com/irsync-dev/irsync/pull/555) kept it in `irsync-man` instead. The
+  reason is the one in the crate's own comment: `irsync-man` depends on
+  no other irsync crate, so `fileset` can use it and stay apart from
+  irsync. It only starts programs (`man`, `more.com`,
+  `explorer.exe`, `xdg-open`, `open`) and chooses among them with
+  `cfg(windows)`. It names no platform API, so the rule test
+  (`crates/irsync/tests/platform_rule.rs`) passes.
 
 ### How we know it works
 

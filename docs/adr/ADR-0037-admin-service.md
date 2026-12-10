@@ -4,7 +4,7 @@
 - **Date:** 2026-11-24
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-daemon`, `irsync-proto`, `irsync-cli`, `area:daemon`, `area:protocol`
-- **Issues:** [#203](https://github.com/irsync-dev/irsync/issues/203), [#284](https://github.com/irsync-dev/irsync/issues/284), [#286](https://github.com/irsync-dev/irsync/issues/286), [#299](https://github.com/irsync-dev/irsync/issues/299), [#300](https://github.com/irsync-dev/irsync/issues/300), [#358](https://github.com/irsync-dev/irsync/issues/358), [#362](https://github.com/irsync-dev/irsync/issues/362), [#461](https://github.com/irsync-dev/irsync/issues/461)
+- **Issues:** [#203](https://github.com/irsync-dev/irsync/issues/203), [#284](https://github.com/irsync-dev/irsync/issues/284), [#286](https://github.com/irsync-dev/irsync/issues/286), [#299](https://github.com/irsync-dev/irsync/issues/299), [#300](https://github.com/irsync-dev/irsync/issues/300), [#358](https://github.com/irsync-dev/irsync/issues/358), [#362](https://github.com/irsync-dev/irsync/issues/362), [#461](https://github.com/irsync-dev/irsync/issues/461), [#583](https://github.com/irsync-dev/irsync/issues/583)
 - **Pull requests:** [#290](https://github.com/irsync-dev/irsync/pull/290), [#294](https://github.com/irsync-dev/irsync/pull/294), [#309](https://github.com/irsync-dev/irsync/pull/309), [#342](https://github.com/irsync-dev/irsync/pull/342), [#351](https://github.com/irsync-dev/irsync/pull/351), [#383](https://github.com/irsync-dev/irsync/pull/383), [#427](https://github.com/irsync-dev/irsync/pull/427)
 - **Supersedes:** none
 
@@ -310,7 +310,12 @@ it, so a client whose only right is `admin` passes the gate before the
 
 1. The client opens a stream on a connection and sends a `Hello` that asks
    for admin. The daemon looks up the client's `admin` right. A client
-   without one gets the plain refusal, and the stream closes.
+   without one gets the plain refusal, and the stream closes. That is a
+   client that holds some other right, such as a grant. A key with no
+   right at all never gets this far: the daemon closes its connection
+   before it reads the `Hello`
+   ([ADR-0002](ADR-0002-peer-identity-and-grants.md)), so it sees no
+   message at all.
 2. The stream is now inside a transaction: an implicit begin.
 3. The client sends changes. The server checks only that each is well
    formed, and stores it. It does not answer each change.
@@ -328,6 +333,10 @@ it, so a client whose only right is `admin` passes the gate before the
      remotely;
    - if everything worked, writes the file once and answers ACK; otherwise
      writes nothing and answers NACK.
+
+   As built, the daemon also checks the right once before it takes the
+   lock, against the saved config, so a client without `admin = "rw"` is
+   refused without waiting for the lock.
 5. ACK or NACK ends the transaction. The next one begins at once, on the
    same stream.
 6. Reads (list, show, `config get`, `config list`) are answered at once,
@@ -386,7 +395,7 @@ The design left these to the builder. The code settled them:
 | Transaction size limit | 100 changes (`ADMIN_MAX_CHANGES`) or 1 MiB of changes (`ADMIN_MAX_PENDING`); going over drops the whole transaction, and its `COMMIT` gets NACK 0 | `crates/irsync-daemon/src/daemon/admin.rs` |
 | Request size | 64 KiB per request (`ADMIN_MAX_REQUEST`); a longer one ends the session | same file |
 | Idle timeout | 10 minutes (`ADMIN_IDLE`) | same file |
-| An `admin = "ro"` client's change: refused at once or at commit | At commit: NACK 0 "not allowed", nothing changes, the session stays open | `crates/irsync-daemon/src/manage/admin.rs` |
+| An `admin = "ro"` client's change: refused at once or at commit | At commit: NACK 0 "not allowed", nothing changes, the session stays open. The right is checked twice: before the lock is taken, so such a client never hears "busy", and again on the config loaded under the lock | `crates/irsync-daemon/src/daemon/admin.rs` (`commit_blocking`), `crates/irsync-daemon/src/manage/admin.rs` (`apply`) |
 | Blocking lock and file work | Run off the async runtime with `spawn_blocking` | `crates/irsync-daemon/src/daemon/admin.rs` |
 | Message names and layout | `AdminRequest` (`Change`, `Commit`, `Read`), `AdminReply` (`Ack`, `Nack`, `View`, `ConfigText`, a refusal) | `crates/irsync-proto/proto/irsync/v1/admin.proto` |
 
@@ -425,6 +434,10 @@ Other details of the code as built:
 - A path that looks like an already expanded local home (the shell turned
   `~/Photos` into `/home/me/Photos`) is refused before dialling, with a
   hint to quote it: `irsync remote myserver export add 'photos:~/Photos'`.
+  The design wrote the hint with the name and the path as two arguments
+  (`export add photos '~/Photos'`); the code prints the `NAME:PATH` form
+  that `export add` takes today
+  (`crates/irsync-cli/src/program/remote.rs`).
 - `irsync remote --help` lists the commands that work remotely.
 
 ### Protocol and versions
@@ -618,8 +631,10 @@ gaps in [#294](https://github.com/irsync-dev/irsync/pull/294). Two became
   that `remote index NAME` makes while it waits.
 
 The third gap, as recorded in [#294](https://github.com/irsync-dev/irsync/pull/294): in a
-client trace, the reply direction has no closing event. No issue or fix
-for it was found in the record.
+client trace, the reply direction has no closing event. It is still
+open: the client reads its replies without reading to the end of the
+stream (`crates/irsync-client/src/admin.rs`), so only the sent direction
+gets a `FINISHED` event. [#583](https://github.com/irsync-dev/irsync/issues/583) holds it.
 
 [#342](https://github.com/irsync-dev/irsync/pull/342) left three points, and
 [#351](https://github.com/irsync-dev/irsync/pull/351) settled them on 2026-11-28:
@@ -653,6 +668,8 @@ for it was found in the record.
   built.
 - Stopping a run, run history across restarts, and a percentage: non-goals
   so far.
+- [#583](https://github.com/irsync-dev/irsync/issues/583): the missing closing event for the reply
+  direction in a client trace of an admin session. Open.
 - [#461](https://github.com/irsync-dev/irsync/issues/461): an unused import warning for
   `REPLY_WAIT` in `crates/irsync/tests/admin_session.rs` when the tests
   build without the `netsim` feature. Open.

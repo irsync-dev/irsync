@@ -291,7 +291,10 @@ One target per entry point held as new readers of outside bytes arrived:
   [ADR-0017](ADR-0017-fileset-walk-hash-and-stores.md)).
 
 There are seven targets today. The table under "Fuzzing" in
-`book/src/contributing/testing.md` is the current list.
+`book/src/contributing/testing.md` is the current list, with today's
+checks. Two have grown since the table above: `relpath` also refuses a
+`.` component and a NUL, and `glob` also checks that a pattern with no
+wildcards matches itself.
 
 ### Amendment: CodeQL leaves the integration tests out (2026-11-28)
 
@@ -343,7 +346,13 @@ with its `changes` job.
   `irsync-daemon`, `irsync-cli`, `irsync-tui`, `irsync-telemetry`,
   `irsync-telemetry-sinks` and the `irsync` binary. `irsync-engine` has
   one allowed block, a call into SQLite in
-  `crates/irsync-engine/src/index.rs`.
+  `crates/irsync-engine/src/index.rs`. Decision 21 said "forbid"; these
+  eight deny instead, so that a block can be allowed with a reason, as
+  their comment says: unsafe code is `irsync-platform`'s work, and
+  anywhere else it needs its own allow. Single modules deny it too:
+  `paths.rs`, `wtf8.rs` and `windows.rs` in `irsync-platform` (with one
+  allow, for `windows/native.rs`), and `wtf8.rs` in `fileset` and
+  `filegen`.
 - `.github/zizmor.yml` ignores, file-wide and each with its reason: the
   build cache in `ci.yml`; three rules in `release.yml`, which dist
   writes; the kept deploy key in `release-prepare.yml`;
@@ -430,8 +439,10 @@ with its `changes` job.
   (0.13.2 today) and zizmor (1.32.0 today) are pinned, and
   `tools/dev-setup.sh` installs them with the nightly.
 - **Performance:** None for irsync. For CI: `fuzz-build` on every pull
-  request that changes code; about 8 minutes of CodeQL on the same; ten
-  minutes per target and about three minutes of Miri each night.
+  request that changes code; about 8 minutes of CodeQL on the same (as
+  measured in [#329](https://github.com/irsync-dev/irsync/issues/329) on pull requests with no code; the Rust analysis reads
+  the whole repository either way); ten minutes per target and about
+  three minutes of Miri each night.
 - **Documentation:** "Fuzzing" and "Static analysis" in
   `book/src/contributing/testing.md`; a summary in
   `book/src/contributing/supply-chain.md`; the rules in `AGENTS.md`.

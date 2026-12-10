@@ -2,7 +2,9 @@
 //! received and `.irsync.<name>.tmp` for an entry made and renamed into place at once. Every
 //! place that makes or recognises one uses these functions.
 
-/// The longest file name irsync creates, in bytes: `NAME_MAX` on Linux and macOS.
+/// The longest file name irsync creates, in bytes: `NAME_MAX` on Linux,
+/// macOS and FreeBSD. On Windows (255 UTF-16 units) a name of this many
+/// bytes always fits, since a unit is at least one byte of WTF-8.
 pub const NAME_MAX: usize = 255;
 
 /// What every temporary name starts with.

@@ -315,10 +315,12 @@ When maintainers join, three things change, all of them settings:
 - a `CODEOWNERS` file makes `.github/`, `packaging/`,
   `dist-workspace.toml`, `site/install.sh` and `deny.toml` need a
   maintainer's review;
-- the `release` environment gets `prevent_self_review`. The book says
-  today that this is not enough alone: the resume run is started by
-  `github-actions[bot]`, not by the person who started the gate, so the
-  setting would not stop that person from approving their own release.
+- the `release` environment gets `prevent_self_review`. The record said
+  this was not enough alone, because the resume run was started by
+  `github-actions[bot]`. Since [#94](https://github.com/irsync-dev/irsync/pull/94) the person who signs and
+  publishes a release starts it with their own `gh` login
+  ([ADR-0031](ADR-0031-release-gate-and-verifiable-files.md)), so the
+  setting would stop that person from approving their own release.
 
 The hardening round confirmed this on 2026-11-19: requiring an approving
 review on `main` was a non-goal there, and the ruleset stays at zero
@@ -399,8 +401,10 @@ Design decisions made for the steps, kept here because they set rules:
   quiet. zizmor runs in the `workflows` job of `tools/ci.sh` next to
   actionlint. Miri runs on the tests it can run, on a schedule. The
   workspace turns on `unsafe_op_in_unsafe_fn` and clippy's
-  `undocumented_unsafe_blocks`, and crates with no `unsafe` forbid it.
-  Also in [ADR-0033](ADR-0033-fuzzing-and-static-analysis.md).
+  `undocumented_unsafe_blocks`. The plan was that crates with no
+  `unsafe` forbid it. Today six crates forbid it and most of the others
+  only deny it; the list is in
+  [ADR-0033](ADR-0033-fuzzing-and-static-analysis.md).
 - **Step 5.** A top-level `permissions: contents: read` in `ci.yml`, and
   a policy test that every workflow has a top-level block with no write
   permission, with `release.yml` (written by dist) as the one listed
@@ -613,8 +617,9 @@ an issue. [#175](https://github.com/irsync-dev/irsync/pull/175) was that follow-
     pre-release is public before any approval. Fine with one maintainer.
     For the group phase, add a tag ruleset with a `creation` rule and a
     maintainer bypass.
-- `SECURITY.md` grew piece by piece and half-repeats the book; two of
-  its links are broken. [#334](https://github.com/irsync-dev/irsync/issues/334) is open for that.
+- `SECURITY.md` grew piece by piece and half-repeats the book.
+  [#334](https://github.com/irsync-dev/irsync/issues/334) is open for that. Its two broken links were fixed on
+  2026-12-10.
 - One advisory is accepted, `chrono` unmaintained (RUSTSEC-2026-0543),
   which holds the Scorecard's Vulnerabilities check below 10.
   [#174](https://github.com/irsync-dev/irsync/issues/174) tracks it upstream.

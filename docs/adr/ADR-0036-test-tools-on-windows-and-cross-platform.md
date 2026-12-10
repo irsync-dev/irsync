@@ -464,7 +464,11 @@ When the manifest's platform differs from the running one, `check`:
   everything recorded below them: `irsync` fails those entries, so the copy
   is incomplete and the check says so. To see a case clash, `check` asks
   whether the name on disk is spelled as the manifest has it
-  (`name_matches_on_disk`).
+  (`name_matches_on_disk`). One exception: a FIFO, socket or device whose
+  name clashes only by case is `NOP`, not `DEL`, because `irsync` skips a
+  special file before it looks for a clash (`check.rs`, test
+  `a_fifo_that_clashes_by_case_is_not_possible_here`). Neither source
+  document named this case.
 
 `update` keeps refusing (`updatable_here` in `crates/fileset/src/engine.rs`):
 a manifest must not mix entries of two systems. Its message is now `this
@@ -501,8 +505,11 @@ it should not have, or fails on what it never could carry.
   `filegen` creates the kind matching the target, and a file symlink for a
   dangling target. Targets are written with `\`.
 - **Names:** never the characters NTFS forbids (`< > : " | ? * \` and code
-  points below 32); lengths counted in 16-bit units, 255 per name and
-  32,767 per path; no two names in a directory that differ only by case or
+  points below 32); a name's length counted in 16-bit units, 255 at most
+  (`names.max_len`); a path kept under 32,767 units, the system's limit.
+  The design counted both in units. The code counts a path in bytes
+  (`max_path_len`, plus the root), which is never fewer than its units, so
+  the limit holds; no two names in a directory that differ only by case or
   normalization, which the model already ensured.
 - **The log:** step lines keep their shape. `mode` in the post-step stat
   is 0 on Windows. Name escaping is unchanged: it works on bytes, and the

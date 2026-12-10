@@ -1,7 +1,7 @@
 # ADR-0015: Never place a file in a state the source never held
 
 - **Status:** Accepted
-- **Date:** 2026-10-18
+- **Date:** 2026-11-13
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `area:protocol`
 - **Issues:** [#126](https://github.com/irsync-dev/irsync/issues/126), [#293](https://github.com/irsync-dev/irsync/issues/293), [#475](https://github.com/irsync-dev/irsync/issues/475)
@@ -297,8 +297,11 @@ request (`paranoid` in
 2. *Hash again before placing, where cloning was not possible.* When the
    receiver asks whether the file may be placed, the sender hashes the
    source again and compares whole digests. This is the only check that
-   sees writers that do not update the file's times. The error text is
-   "changed after it was sent".
+   compares content and not times, so it is the only one that can see a
+   writer that does not update the file's times. Whether it sees writes
+   through memory-mapped pages that the system has not written out has
+   not been tested (see "Open points"). The error text is "changed after
+   it was sent".
 3. *Re-check every listed file at the end.* Before the session finishes,
    the sender stats every regular file the walk listed, including files
    nothing was sent for, and compares each with the stat of its last
@@ -494,8 +497,12 @@ Known limits, as the book documents them:
   attributes it may override." Decisions 2 and 3 did this for a sent
   file: the stat travels in `ChunkListStart`, and it overrides size,
   mtime, mode, owner and group. The entry was still in the list of
-  deferred minors when the record was retired; nobody checked the
-  changed-source resume case on its own.
+  deferred minors when the record was retired. In the code today a file
+  sent after a resume gets its metadata the same way: every chunk list
+  carries the hash stat, and the receiver applies it
+  (`crates/irsync-engine/src/session/sender.rs`,
+  `crates/irsync-engine/src/session/receiver.rs`). No test changes the
+  source and then resumes, so this case rests on reading the code.
 - **Deferred minor, still open.** "The `HASH_MISMATCH` retry path is
   only lightly exercised; `parallel_bound_respected` depends on the
   receiver holding streams open." The test is in

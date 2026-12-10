@@ -216,6 +216,12 @@ A connection receive window of 64 MiB and a stream window of 8 MiB, as
 "starting values, to be tuned by measurement". `--bwlimit` limits the
 rate as rsync's does.
 
+Today: the default is still BBR, with Cubic as the choice
+(`congestion = "cubic"`). The code uses noq's BBR version 3
+(`Bbr3Config` in `crates/irsync-engine/src/net/endpoint.rs`); the design
+named quinn's BBR. The window sizes and the measurements are in
+[ADR-0024](ADR-0024-performance-and-durability-defaults.md).
+
 **The receiver's write path.** A file is written to a temporary file in
 the same directory, `.irsync.<name>.part`, with no session id in the
 name. Chunks are written at their offsets as they arrive, so ranges may
@@ -492,8 +498,11 @@ session.
   and makes every index on every machine worthless.
 - A changed or new file is read twice on the sender: once for its chunk
   list and once to send it. rsync reads a new file once.
-- Each file costs control messages and round trips before its first data
-  byte. A push into an empty folder sends about 5% more than the data
+- Each file costs four control messages and 1.5 round trips before its
+  first data byte. Many files in flight hide this, but do not remove it.
+- A push into an empty folder was measured to send 4 to 7% more than the
+  data, where rsync sent 0.2% more. The cause is not known yet, and the
+  two figures may not count the same things
   ([#387](https://github.com/irsync-dev/irsync/issues/387), open).
 - Every new flag that changes what the far side does needs a field in
   `SyncRequest`, handling in the daemon's role options, and a protocol

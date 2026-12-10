@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-20
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `irsync-engine`, `area:security`, `area:network`, `dependencies`
+- **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
 - **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576)
 - **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577)
 - **Supersedes:** none
@@ -180,7 +180,11 @@ so option 3 was chosen at once.
 
 - **A shorter offer:** the requiring side offers only the hybrid, and the
   handshake fails otherwise. This breaks relay and lookup TLS, which share the
-  provider, and the refused side sees only a failed handshake.
+  provider. The refused side gets no reason: a requiring daemon fails a
+  classical client's handshake at once, and a requiring client hangs against a
+  classical-only daemon until it times out
+  ([#241](https://github.com/irsync-dev/irsync/issues/241) names this as one
+  reason for the check).
 - **A check after the handshake:** both sides keep offering the classical
   groups, and the requiring side looks at the negotiated group before any
   irsync message. Chosen; the reasons are under Decision.
@@ -258,8 +262,12 @@ field), and in the client's `-vv` summary after `direct` or `relay`.
 That still holds for everything that ships: no normal or build dependency of
 the workspace reaches ring. ring 0.17 is in `Cargo.lock` again, but only
 through a dev-dependency: iroh's `test-utils` feature brings iroh's own relay
-server for `crates/irsync/tests/`, and that server uses `rcgen`, which uses
-ring. `deny.toml` says so next to the exceptions it needs.
+server for `crates/irsync/tests/relay_guard.rs`. That server and its
+certificate crates (`rcgen`, `tokio-rustls-acme`, `x509-parser`,
+`rustls-webpki`, `tokio-websockets`) use ring, and they turn on the ring
+feature of rustls and noq-proto. So a test build holds both crypto libraries;
+a shipped build holds aws-lc-rs alone. `deny.toml` says so next to the
+exceptions it needs.
 
 ### 4. `pq_key_exchange`: a check after the handshake (2026-11-23)
 
@@ -399,7 +407,10 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
 - `require` as the default: not now; `prefer` was chosen "for now".
 - One thing seen and not followed up: a client that offers *only* the hybrid
   hangs against a classical-only server until it times out, while the reverse
-  fails at once with `NoKxGroupsInCommon`. The design does not depend on it.
+  fails at once with `NoKxGroupsInCommon`. The spec said the design does not
+  depend on it; [#241](https://github.com/irsync-dev/irsync/issues/241) counts
+  it as one more reason for the check after the handshake. With the check,
+  irsync never makes such an offer.
 
 ## Impact
 
@@ -420,8 +431,9 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   "what is left". A daemon tells only a client with a grant that it requires
   the hybrid.
 - **Platforms:** aws-lc-rs builds for x86_64 Linux (glibc and musl), macOS,
-  aarch64 Linux and FreeBSD 14 with only a C compiler. On Windows it is built
-  and tested by the `windows` CI job like the rest of the workspace.
+  aarch64 Linux and FreeBSD 14. On x86_64 Linux it was checked that a C
+  compiler is enough (no cmake, no nasm). On Windows it is built and tested by
+  the `windows` CI job like the rest of the workspace.
 - **Dependencies:** `aws-lc-rs`, `aws-lc-sys`, `cmake`, `dunce`, `fs_extra`,
   `jobserver` came in; `rsa`, `crypto-bigint` and the second copy of the curve
   crates went out. `cargo deny --locked check` passed unchanged after the

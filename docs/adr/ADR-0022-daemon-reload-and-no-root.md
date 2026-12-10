@@ -273,8 +273,11 @@ The details the design fixed:
 
 - "Root" means the effective user id is 0. A start through `sudo` or a
   setuid binary counts.
-- The check comes first: before the identity is loaded or created, before
-  any socket is opened, before the lock file is taken.
+- The check comes before anything is written or opened: before the
+  identity is loaded or created, before any socket is opened, before the
+  lock file is taken. Only two things come before the refusal: the async
+  runtime is built, and the config file is read to look for
+  `allow_root`.
 - The exit code is 1, as for other start failures.
 - When root is allowed, the daemon warns at every start.
 
@@ -293,8 +296,8 @@ The design left three things to the builder.
 - How tests make the daemon believe it is root: the environment variable
   `IRSYNC_TEST_EUID_ROOT`, which only a build with the `test-hooks`
   feature reads. It can only add a refusal, never remove one.
-- Where the check sits: at the top of `run_daemon`, before the first
-  side effect.
+- Where the check sits: near the top of `run_daemon`, right after the
+  async runtime is built and before the first side effect.
 - The wording of the warning: `irsync daemon: warning: running as root:
   any client with write access can create setuid files and device
   nodes`. It is printed, not logged, so `-q` and `RUST_LOG` cannot
@@ -366,9 +369,11 @@ Two smaller calls went with it:
 - **The announcement grew.** It also prints `debug port:` when the
   debug port is open, and starts the writer of the `daemon.addr` file
   that the ssh setup reads.
-- **The ssh setup sends the signal itself.** When `irsync ssh-setup`
-  turns the DHT off on a server whose daemon is already running at the
-  same version, it sends that daemon `SIGHUP` and reports
+- **The ssh setup sends the signal itself** (2026-11-10, commit
+  `794c3f4b`, before the project used pull requests). When
+  `irsync ssh-setup` turns the DHT off on a server whose daemon is
+  already running, from the same binary at the same version, it sends
+  that daemon `SIGHUP` and reports
   `told the daemon to reload its settings`.
 - **ssh left the sync command** (2026-11-24,
   [#282](https://github.com/irsync-dev/irsync/pull/282),
@@ -560,7 +565,8 @@ Where the code is today:
   its known limits.
 - [#5](https://github.com/irsync-dev/irsync/pull/5): the order of log and
   announcement, with the stress numbers.
-- Commit `0a174082` (2026-10-29): the reload. Commit `85c2f34b`
+- Commit `0a174082` (2026-10-29): the reload. Commit `794c3f4b`
+  (2026-11-10): the ssh setup sends `SIGHUP`. Commit `85c2f34b`
   (2026-11-25): the warnings for `debug_addr` and `[telemetry]`.
 - [#270](https://github.com/irsync-dev/irsync/pull/270),
   [#273](https://github.com/irsync-dev/irsync/pull/273),

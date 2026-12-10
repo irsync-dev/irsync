@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-29
 - **Author:** Michael Wildpaner @lambdanature
-- **Areas:** `irsync-telemetry`, `irsync-telemetry-sinks`, `area:telemetry`, `area:perf`
+- **Areas:** `irsync-telemetry`, `irsync-telemetry-sinks`, `irsync-engine`, `irsync-cli`, `area:telemetry`, `area:perf`
 - **Issues:** [#207](https://github.com/irsync-dev/irsync/issues/207), [#208](https://github.com/irsync-dev/irsync/issues/208), [#222](https://github.com/irsync-dev/irsync/issues/222), [#238](https://github.com/irsync-dev/irsync/issues/238), [#313](https://github.com/irsync-dev/irsync/issues/313), [#381](https://github.com/irsync-dev/irsync/issues/381), [#386](https://github.com/irsync-dev/irsync/issues/386), [#443](https://github.com/irsync-dev/irsync/issues/443), [#463](https://github.com/irsync-dev/irsync/issues/463), [#467](https://github.com/irsync-dev/irsync/issues/467), [#560](https://github.com/irsync-dev/irsync/issues/560)
 - **Pull requests:** none for the decision itself, which predates the project's pull requests. Later changes to what it says: [#48](https://github.com/irsync-dev/irsync/pull/48), [#167](https://github.com/irsync-dev/irsync/pull/167), [#242](https://github.com/irsync-dev/irsync/pull/242), [#263](https://github.com/irsync-dev/irsync/pull/263), [#437](https://github.com/irsync-dev/irsync/pull/437), [#439](https://github.com/irsync-dev/irsync/pull/439), [#465](https://github.com/irsync-dev/irsync/pull/465), [#469](https://github.com/irsync-dev/irsync/pull/469), [#474](https://github.com/irsync-dev/irsync/pull/474), [#544](https://github.com/irsync-dev/irsync/pull/544), [#562](https://github.com/irsync-dev/irsync/pull/562), [#571](https://github.com/irsync-dev/irsync/pull/571)
 - **Supersedes:** none
@@ -176,8 +176,10 @@ it. Each is listed here with the option that lost and why.
 
 - **hyper**, or **a small hand-written HTTP/1.1 responder on tokio**.
   The design left it to the builder. The hand-written responder was
-  built (`crates/irsync-telemetry-sinks/src/http.rs`). The reason was
-  not recorded.
+  built (`crates/irsync-telemetry-sinks/src/http.rs`). The plan of the same
+  day already named it ("hand-rolled HTTP/1.1 debug server"); the
+  design had asked for a small server with few dependencies. No other
+  reason was recorded, in the plan or in the commit (`18f63013`).
 
 ### Span timing and flame graphs
 
@@ -186,15 +188,17 @@ it. Each is listed here with the option that lost and why.
   builder. In-tree layers were built
   (`crates/irsync-telemetry/src/timing.rs`,
   `crates/irsync-telemetry-sinks/src/flame.rs`); neither crate is a
-  dependency today. The reason was not recorded.
+  dependency today. The plan already listed both as in-tree layers.
+  The reason was not recorded, there or in the commits.
 
 ### The bridge from `metrics` to OpenTelemetry
 
 - **An existing maintained bridge crate**, if one fit the current
   `opentelemetry` version, or **a small recorder in the tree**. Left to
   the builder. The in-tree recorder was built
-  (`crates/irsync-telemetry-sinks/src/otel_bridge.rs`). The reason was
-  not recorded.
+  (`crates/irsync-telemetry-sinks/src/otel_bridge.rs`). The plan already
+  listed it as an in-tree recorder. The reason was not recorded, there
+  or in the commit (`421b24f4`).
 
 ### Where the local endpoint id goes
 
@@ -313,7 +317,9 @@ Rulings made while building it:
   goes from 0 to 1 or back, with telemetry on only. With telemetry off
   the hot path is one branch. Noted cost if wrong: an overhead that
   shows in the benchmark, answered by a lock-free idle clock. The
-  benchmark did not show one.
+  benchmark's wall time did not show one. With all sinks on, CPU time
+  was 6.8% above sinks off; the mutex was not profiled on its own, and
+  the meter still uses it today.
 - Ruling 10: the sender's `transfer` span ends when the role ends, so
   with `--delete-after` it includes the wait for the peer's delete pass.
   Accepted; the sender's transfer phase is overstated in that case.
@@ -356,7 +362,10 @@ Span names are stable and form the shape of a trace:
     `plan`, `transfer`, `delete` (each deletion pass) and `reconnect`
     (the wait between attempts).
   - Under `transfer`, one `file` span per transferred file, with the
-    children `hash`, `send` or `recv`, and `place`. These are at
+    children `hash`, `send` or `recv`, and `place`. Since 2026-11-11
+    (`c2d595b2`, `--paranoid`) the sender has a fourth child,
+    `verdict`: its check, before the receiver places the file, that
+    the source has not changed. These are at
     `debug` level, so they are off unless asked for with
     `IRSYNC_TRACE_FILES=1`: a tree of tens of thousands of files would
     swamp a trace.
@@ -608,7 +617,8 @@ The work ran on 2026-10-29 as ten tasks on a branch `telemetry`, each
 reviewed before the next began, with a final review over the whole. The
 ledger named the branch's commits by ids that are not in today's history
 (the branch was merged in a commit the ledger calls `65d54df`); the same
-steps are these commits of 2026-10-29 on `main`:
+steps, matched by subject and date, are these commits of 2026-10-29 on
+`main`:
 
 | Step | Commit |
 | --- | --- |

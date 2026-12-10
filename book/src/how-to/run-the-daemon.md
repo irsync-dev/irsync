@@ -89,8 +89,8 @@ may change it, to its own groups, as rsync does without privilege.
 The daemon enforces this: started as root, it prints why and exits. It has
 not had a security audit, so running it as root must be your own choice. To
 make that choice, start it with `--run-as-root-i-know-what-i-am-doing`, or
-set `allow_root = true` under `[daemon]` in its config file. It then logs a
-warning at every start.
+set `allow_root = true` under `[daemon]` in its config file. It then prints
+a warning at every start, which `-q` does not hide.
 
 `irsync pair` (see [Your first sync](../tutorial/first-sync.md#the-quick-way-over-ssh)) never
 starts a daemon as root. When the ssh account is root it stops before it

@@ -300,6 +300,11 @@ What has changed since, checked against the code:
   --out`. See [ADR-0003](ADR-0003-zero-config-single-config-file.md).
 - `irsync id generate` runs with the client's own home too
   ([#215](https://github.com/irsync-dev/irsync/pull/215)); before that a real run read the developer's config.
+- The design also had the client run with `IRSYNC_CONFIG` unset. irsync
+  no longer reads that variable (ADR-0003), so the harness does not
+  touch it. It removes `XDG_CONFIG_HOME` instead, and passes the
+  client's file as `--config`
+  (`crates/irsync-stress/src/sys/unix.rs`, `client.rs`).
 - filegen's default `max_total_size` was 25G in October. It is 4G today
   (`crates/filegen/src/config.rs`).
 - The client's inactivity flag was `--timeout`. It is `--idle-timeout`
@@ -422,13 +427,19 @@ receiver staged each file as `.irsync.<name>.part`, so a name over about
 
 The run used a release build of commit 8cb3102 for all four tools. The
 harness changed afterwards only in signal handling, tool lookup order,
-absolute tool paths, filegen stderr capture and error wording (703c180);
-the loop did not change. Four runs of `--iterations 300 --keep-going` at
+absolute tool paths, filegen stderr capture and error wording (703c180,
+today `2f851d53`); the loop did not change. Four runs of
+`--iterations 300 --keep-going` at
 the default size (25G cap, 100 steps) ran at the same time on one 32-core
 Linux machine, with roots on a disk-backed filesystem. The two
 `names.max_len=200` runs were added during the run; the design had none.
 The reason: the `NAME_MAX` bug compounds from its first occurrence and
 would otherwise hide everything else.
+
+The commit ids 8cb3102, 703c180, d6092e9 and f9621a2 in this ADR are
+from the history before it was rewritten. They name no commit in the
+repository today. They are kept as the record wrote them; the dates
+and the lists of what each build held say which state was tested.
 
 | run | extra arguments | footer | elapsed | final SRC tree |
 | --- | --- | --- | --- | --- |
@@ -633,8 +644,12 @@ up for other reasons, and those must stay failures. To make that
 checkable, irsync writes a small report of the files it retried and gave
 up on, each with its reason, when the variable `IRSYNC_FILE_REPORT` names
 a file. It is for the harness only and is not in the command-line
-reference. The design has the sending side write it (the daemon on a
-pull). The harness gives the daemon one report file for the whole run
+reference. The design had the sending side write it (the daemon on a
+pull). As built, the sending side writes only the `retried` lines; the
+client always writes the `gave_up` and `vanished` lines, from the
+outcome of its sync. So on a pull the report is split over both files,
+and the harness reads both every round. The harness gives the daemon
+one report file for the whole run
 (`logs/daemon.report.jsonl`) and each client sync its own. Any other
 exit, a crash or a hang fails the round. The modes that existed before
 keep treating 23 as a failed iteration and 24 as a harness error.
