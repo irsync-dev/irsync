@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-stress`, `filegen`, `fileset`, `area:tests`
 - **Issues:** [#204](https://github.com/irsync-dev/irsync/issues/204), [#269](https://github.com/irsync-dev/irsync/issues/269), [#389](https://github.com/irsync-dev/irsync/issues/389), [#475](https://github.com/irsync-dev/irsync/issues/475), [#549](https://github.com/irsync-dev/irsync/issues/549), [#550](https://github.com/irsync-dev/irsync/issues/550), [#551](https://github.com/irsync-dev/irsync/issues/551), [#552](https://github.com/irsync-dev/irsync/issues/552), [#553](https://github.com/irsync-dev/irsync/issues/553)
-- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559)
+- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559), [#580](https://github.com/irsync-dev/irsync/pull/580)
 - **Supersedes:** none
 
 This ADR is written after the fact. It records how the stress harness
@@ -352,8 +352,32 @@ Today there is a third slot, for the filegen that runs in the background
 in `--concurrent`; the handler sends it SIGTERM, which filegen takes as
 "finish the step, save, exit". The child also resets both signals to
 their default action, so a harness started as a background job still
-stops its children. On Windows no handler is installed yet
-([#551](https://github.com/irsync-dev/irsync/issues/551)).
+stops its children.
+
+**Stopping on Windows** ([#551](https://github.com/irsync-dev/irsync/issues/551),
+[#580](https://github.com/irsync-dev/irsync/pull/580), 2026-12-10). Windows has no signals, so each child starts as
+the leader of a process group of its own (`CREATE_NEW_PROCESS_GROUP`),
+and the harness asks it to stop with Ctrl-Break sent to that group
+(`GenerateConsoleCtrlEvent`), which reaches no other process. Ctrl-C is
+off in such a group, so a Ctrl-C pressed in the console reaches only the
+harness. Its console handler sends Ctrl-Break to each child in the slots,
+waits up to 60 s for them, and exits 130; a second event exits at once.
+Every child is also in a job object that kills its processes when it
+closes, which the system does when the harness ends, however it ends.
+That is why the handler waits where the Unix one does not. Meanwhile a
+thread that sees a child exit stops there (`signals::hold_if_stopping`),
+so the harness neither reports the stop as a failure nor returns and ends
+the job early. The `block` guard is a lock the handler takes before it
+reads the slots. filegen takes Ctrl-Break as "finish the step, save,
+exit" and exits 130, which is also its code when a second event ended it
+at once (a Ctrl-Break pressed in the console reaches it as well as the
+harness's own), so 130 counts as a clean stop. Ctrl-Break needs a console
+the harness and the child share; without one (a detached run), each child
+gets a console of its own and is killed instead. Why: Ctrl-Break to a
+group is the only polite stop one Windows console program can send
+another, and the job is the only way to be sure nothing outlives the
+harness. Cost if wrong: a child that needs more than 60 s to stop is
+killed by the job when the harness exits, its state unsaved.
 
 **Spawn retries on `ETXTBSY` (item 5).** Every child goes through
 `process::spawn`, which retries 10 ms apart, up to 100 attempts. Why:
@@ -819,7 +843,8 @@ the judge ignores that name.
   neutralise that cause before trusting any campaign.
 - When filegen changes how an operation writes: the judge must follow.
 - When the Windows port ([#549](https://github.com/irsync-dev/irsync/issues/549)) reaches the daemon and the judge:
-  signal handling and the snapshot were written for Unix.
+  the snapshot was written for Unix. Stopping the children is done
+  ([#551](https://github.com/irsync-dev/irsync/issues/551)).
 - When `--max-delete`, xattrs (`-X`) or kill-and-resume need coverage:
   the exit classification and the loop must grow.
 

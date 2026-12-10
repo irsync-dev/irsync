@@ -451,9 +451,9 @@ State, resume and signals:
   appear twice, and the tree is ahead of the state.
 - **The immediate exit on a second SIGINT is not tested (from R47).** Two
   signals sent back to back can coalesce into one.
-- **On Windows nothing like SIGTERM exists yet** to ask a filegen in the
-  background to finish its step and save. [#551](https://github.com/irsync-dev/irsync/issues/551) tracks starting and
-  stopping filegen from the stress harness on Windows. See [ADR-0036](ADR-0036-test-tools-on-windows-and-cross-platform.md).
+- **On Windows nothing like SIGTERM exists.** The stress harness asks a
+  filegen in the background to finish its step and save with Ctrl-Break
+  sent to its process group ([#551](https://github.com/irsync-dev/irsync/issues/551)). See [ADR-0020](ADR-0020-stress-harness.md).
 
 Non-goals stated in the record: no `--print-default-config` flag (R25).
 

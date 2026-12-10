@@ -153,7 +153,8 @@ Constraints that shaped the work:
     shares with its host. For `filegen` this changed on 2026-12-04; see
     "Hard links are a capability" below.
   - The GNU toolchain (`*-pc-windows-gnu`) and 32-bit Windows.
-  - A polite stop of `filegen` from another process on Windows.
+  - A polite stop of `filegen` from another process on Windows. The
+    stress harness got one later; see "Ctrl-C on Windows" below.
 - Non-goal of the cross-platform check: `fileset update` across families.
 
 ## Options considered
@@ -625,10 +626,12 @@ the step in flight finishes and the state is saved; a second event exits at
 once. For window close, logoff and shutdown Windows ends the process
 shortly after the handler returns, so a saved state is not guaranteed; the
 checkpoints are what a resume then starts from. On Unix nothing changes.
-There is no polite stop from another process yet. The stress harness's
-design decides how: Ctrl-Break to a process group, a stop file, or closed
-standard input. Cost if wrong: a stress run on Windows cannot stop
-`filegen` cleanly.
+The ruling left the polite stop from another process to the stress
+harness's design: Ctrl-Break to a process group, a stop file, or closed
+standard input. Since [#580](https://github.com/irsync-dev/irsync/pull/580)
+the harness sends Ctrl-Break to the process group `filegen` leads, which
+works when the two share a console;
+[ADR-0020](ADR-0020-stress-harness.md) has the decision.
 
 #### A failed step's log line uses `/` in its paths (2026-11-23)
 
@@ -716,10 +719,6 @@ volume, the space check) belong to filegen's volume limits in
 - [#311](https://github.com/irsync-dev/irsync/issues/311)
   (open): keep `fileset` independent of `irsync` without copies
   a test holds identical.
-- A polite stop of a background `filegen` on Windows, for the stress
-  harness:
-  [#551](https://github.com/irsync-dev/irsync/issues/551), part of
-  [#549](https://github.com/irsync-dev/irsync/issues/549).
 - Step 4, NTFS fidelity, has not started: security descriptors, the
   read-only and other attributes, creation time, alternate data streams,
   and telling the reparse tags that hold data apart.
