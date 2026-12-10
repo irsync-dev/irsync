@@ -4,8 +4,8 @@
 - **Date:** 2026-11-16
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-man`, `irsync-cli`, `fileset`, `area:book`, `area:packaging`
-- **Issues:** [#28](https://github.com/irsync-dev/irsync/issues/28), [#51](https://github.com/irsync-dev/irsync/issues/51), [#369](https://github.com/irsync-dev/irsync/issues/369), [#377](https://github.com/irsync-dev/irsync/issues/377), [#389](https://github.com/irsync-dev/irsync/issues/389), [#519](https://github.com/irsync-dev/irsync/issues/519), [#546](https://github.com/irsync-dev/irsync/issues/546), [#557](https://github.com/irsync-dev/irsync/issues/557), [#558](https://github.com/irsync-dev/irsync/issues/558)
-- **Pull requests:** [#54](https://github.com/irsync-dev/irsync/pull/54), [#58](https://github.com/irsync-dev/irsync/pull/58), [#63](https://github.com/irsync-dev/irsync/pull/63), [#64](https://github.com/irsync-dev/irsync/pull/64), [#66](https://github.com/irsync-dev/irsync/pull/66), [#71](https://github.com/irsync-dev/irsync/pull/71), [#104](https://github.com/irsync-dev/irsync/pull/104), [#296](https://github.com/irsync-dev/irsync/pull/296), [#426](https://github.com/irsync-dev/irsync/pull/426), [#507](https://github.com/irsync-dev/irsync/pull/507), [#555](https://github.com/irsync-dev/irsync/pull/555)
+- **Issues:** [#28](https://github.com/irsync-dev/irsync/issues/28), [#51](https://github.com/irsync-dev/irsync/issues/51), [#369](https://github.com/irsync-dev/irsync/issues/369), [#377](https://github.com/irsync-dev/irsync/issues/377), [#389](https://github.com/irsync-dev/irsync/issues/389), [#519](https://github.com/irsync-dev/irsync/issues/519), [#546](https://github.com/irsync-dev/irsync/issues/546), [#557](https://github.com/irsync-dev/irsync/issues/557), [#558](https://github.com/irsync-dev/irsync/issues/558), [#585](https://github.com/irsync-dev/irsync/issues/585)
+- **Pull requests:** [#54](https://github.com/irsync-dev/irsync/pull/54), [#58](https://github.com/irsync-dev/irsync/pull/58), [#63](https://github.com/irsync-dev/irsync/pull/63), [#64](https://github.com/irsync-dev/irsync/pull/64), [#66](https://github.com/irsync-dev/irsync/pull/66), [#71](https://github.com/irsync-dev/irsync/pull/71), [#104](https://github.com/irsync-dev/irsync/pull/104), [#296](https://github.com/irsync-dev/irsync/pull/296), [#426](https://github.com/irsync-dev/irsync/pull/426), [#507](https://github.com/irsync-dev/irsync/pull/507), [#555](https://github.com/irsync-dev/irsync/pull/555), [#586](https://github.com/irsync-dev/irsync/pull/586)
 - **Supersedes:** none
 
 This ADR is written after the fact. Its source is the design for the man
@@ -524,8 +524,20 @@ and [#555](https://github.com/irsync-dev/irsync/pull/555) built it.
   book. pandoc versions wrap plain text differently, so that test runs
   only under the version in `crates/irsync-man/pages/pandoc-version`
   (3.14), which Linux CI installs from pandoc's release page by hash;
-  elsewhere it skips. The text pages carry no version and no date, so they
+  elsewhere it skipped. The text pages carry no version and no date, so they
   change only when the book does.
+- **Stale text pages are caught before the commit** (2026-12-10,
+  [#586](https://github.com/irsync-dev/irsync/pull/586), for [#585](https://github.com/irsync-dev/irsync/issues/585)). The skip let a book change reach a pull
+  request with stale pages, which only CI then refused. Three things close
+  that: `tools/dev-setup.sh` installs the pinned pandoc on Linux and macOS
+  (see [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md));
+  `.githooks/pre-commit` runs `tools/build-man.sh --format text --platform
+  windows --check` on the staged files when a commit touches a source of
+  the pages, and refuses a commit whose pages are stale or that it cannot
+  check for want of that pandoc; and `tools/ci.sh check` requires the test
+  on a developer's Linux or macOS machine instead of skipping it. A plain
+  text build uses the pinned pandoc when it is installed, whatever `PATH`
+  has first.
 - **Release builds make the HTML with pandoc**, so the Windows release
   runners install it too (`[dist.dependencies.chocolatey]`).
 
@@ -565,7 +577,9 @@ irsync crate, so `fileset` can use it and stay apart from irsync.
   `PAGES` in `tools/build-man.py`, `packaging/man/filter.lua` and
   `MAN_INPUTS` in `.github/scripts/code-changed.py`.
 - The Windows text pages must be rebuilt, with the pinned pandoc, whenever
-  a source chapter changes.
+  a source chapter changes. Without that pandoc, the pre-commit hook
+  refuses such a commit and `tools/ci.sh check` fails, until
+  `tools/dev-setup.sh` has run.
 
 ### Risks
 
@@ -734,6 +748,8 @@ What differs today from the design of 2026-11-16:
 - [#426](https://github.com/irsync-dev/irsync/pull/426): `build-man` in Python.
 - [#507](https://github.com/irsync-dev/irsync/pull/507): the Windows zips and `install.ps1`.
 - [#546](https://github.com/irsync-dev/irsync/issues/546), [#555](https://github.com/irsync-dev/irsync/pull/555): the manual on Windows, `irsync man`, HTML copies.
+- [#585](https://github.com/irsync-dev/irsync/issues/585), [#586](https://github.com/irsync-dev/irsync/pull/586): the pre-commit hook for the text pages and the pinned
+  pandoc in `tools/dev-setup.sh`.
 - [#557](https://github.com/irsync-dev/irsync/issues/557), [#558](https://github.com/irsync-dev/irsync/issues/558): the HTML copies missing from `irsync pair` and
   from Homebrew.
 - `book/src/contributing/setup.md`, `book/src/contributing/releasing.md`

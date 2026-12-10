@@ -9,7 +9,9 @@
   [#377](https://github.com/irsync-dev/irsync/issues/377),
   [#438](https://github.com/irsync-dev/irsync/issues/438),
   [#470](https://github.com/irsync-dev/irsync/issues/470),
-  [#541](https://github.com/irsync-dev/irsync/issues/541)
+  [#541](https://github.com/irsync-dev/irsync/issues/541),
+  [#587](https://github.com/irsync-dev/irsync/issues/587),
+  [#588](https://github.com/irsync-dev/irsync/issues/588)
 - **Pull requests:** [#23](https://github.com/irsync-dev/irsync/pull/23),
   [#53](https://github.com/irsync-dev/irsync/pull/53),
   [#55](https://github.com/irsync-dev/irsync/pull/55),
@@ -23,7 +25,9 @@
   [#264](https://github.com/irsync-dev/irsync/pull/264),
   [#289](https://github.com/irsync-dev/irsync/pull/289),
   [#420](https://github.com/irsync-dev/irsync/pull/420),
-  [#525](https://github.com/irsync-dev/irsync/pull/525)
+  [#525](https://github.com/irsync-dev/irsync/pull/525),
+  [#589](https://github.com/irsync-dev/irsync/pull/589),
+  [#590](https://github.com/irsync-dev/irsync/pull/590)
 - **Supersedes:** none
 
 This record was written after the fact, on 2026-12-10. Its sources were three
@@ -598,7 +602,8 @@ take palette colours, and the book's title links to the landing page.
 
 ### What gets worse, or harder
 
-- The site build needs mdbook at the pinned version (0.5.2, as CI uses;
+- The site build needs mdbook at the pinned version (0.5.4 since
+  2026-12-10, [#589](https://github.com/irsync-dev/irsync/pull/589); 0.5.2 before; as CI uses,
   [#96](https://github.com/irsync-dev/irsync/pull/96),
   [#97](https://github.com/irsync-dev/irsync/pull/97)), Python, and Node.js
   with npm.
@@ -712,7 +717,12 @@ Where things are today:
 
 - `site/tools/check.py` checks the built site: every link and anchor, no
   font file but the allowed ones, no reference to a moved file, and that
-  the flags the book names exist in the built `irsync`.
+  the flags the book names exist in the built `irsync`. The site workflow
+  runs it after the push to `main`. Since 2026-12-10 `tools/ci.sh check`
+  runs the flag check alone (`check.py --irsync BINARY`, no site needed),
+  so a pull request that changes the flags fails before the merge
+  ([#590](https://github.com/irsync-dev/irsync/pull/590), for [#588](https://github.com/irsync-dev/irsync/issues/588): the site workflow had failed on `main` for a
+  day over `--man`, unseen by any pull request).
 - The tool tests in `site/tools/` (`python3 -m unittest discover -s
   site/tools -p 'test_*.py'`). `test_gen_tokens.py` pins the landing
   page's colours and checks contrast at 4.5:1.
