@@ -181,14 +181,14 @@ PANDOC_SHA256 = {
 # cargo tools. There is none for FreeBSD, which gets the hint. To move to a
 # new version, change D2_VERSION in site.yml and take these lines from the
 # release's SHA256SUMS; tools/tests/test_dev_setup.py holds the two together.
-D2_PIN = "0.10.1"
+D2_PIN = "0.11.0"
 D2_SHA256 = {
-    "linux-amd64": "4a1660ec19c85ff359e7345524f4707bd9884fd891daeea656f5ff8640956403",
-    "linux-arm64": "028c6712ea58c40a909b448f1bbfa9fead88a07f16480bee3f6ed6db53ce2c8e",
-    "macos-amd64": "7a99bf82b7a98560236c5d0893edaf6117895d902d35d30749d5da53dcd019f5",
-    "macos-arm64": "2584f207ac2d8ccd8fb5caee1312e4dd88c8d4d00102641e3be144c9cd211bbe",
-    "windows-amd64": "4a5e0b0bae2214e431291c338c652b2fab4f0e943223faefc781161ac1903854",
-    "windows-arm64": "ce21ea13c5ce0acf34052028bada9dcdb8c1e8b94e9e6d8c6670ae6c785e516b",
+    "linux-amd64": "ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460",
+    "linux-arm64": "8720aed8dde8b69508fb6d4dd860db1788bf22732cd2e08c127c1e7cdff59d8e",
+    "macos-amd64": "bc9c3629aa76873f99049e6e2b82302856b2f99f44db8ddeaec3bb4a11d9994b",
+    "macos-arm64": "d36b9d028b62578224aae55c102a1919ef9dc77fb404723e488456aebafa676b",
+    "windows-amd64": "a6a0c400a561bd10d4cecea772a3f61b301314ff5b22714de36a1073e50a2440",
+    "windows-arm64": "48f9d0223d96d818316d22219870cccf2db93cd68e488103b29142ac89319b2d",
 }
 
 # Tools that print no version: mdbook-d2 has no --version. They are

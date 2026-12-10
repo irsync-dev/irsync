@@ -331,11 +331,12 @@ What changed afterwards:
   longer pipes dist's installer into a shell. It installs dist from the
   release archive, checked against the cargo-dist lines of `TOOL_SHA256`.
 - **2026-12-10, mdbook-d2 and d2, for the book's diagrams.** mdbook-d2
-  0.3.10 (a crate) and d2 0.10.1 (a Go program, so `D2_SHA256`, like
+  0.3.10 (a crate) and d2 0.11.0 (a Go program, so `D2_SHA256`, like
   actionlint) are pinned in `site.yml` and checked against the same hashes
   there, in `tools/dev-setup.py` and, for d2's version, in
-  `site/build.py`. d2 0.11.0 was a day old, so the pin is the release
-  before it, per the 7-day rule (decision 11). mdbook-d2 publishes its
+  `site/build.py`. d2 0.11.0 was a day old when it was pinned: the
+  maintainer took it on purpose, an exception to the 7-day rule (decision
+  11). mdbook-d2 publishes its
   SHA-256s on the release page; d2 publishes a `SHA256SUMS` file. One
   exception to "held to one version": mdbook-d2 has no `--version`, so a
   copy that is already there is taken as it is. CI is not affected: it
