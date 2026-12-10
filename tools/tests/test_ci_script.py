@@ -338,6 +338,9 @@ class CiScriptTests(unittest.TestCase):
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
+            # the flags the book shows, against the irsync just built
+            "cargo build --locked -p irsync --all-features",
+            "python3 site/tools/check.py --irsync target/debug/irsync",
             "cargo package --locked --allow-dirty --workspace",
         ])
 
