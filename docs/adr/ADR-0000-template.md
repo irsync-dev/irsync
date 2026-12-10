@@ -1,9 +1,9 @@
-# ADR-NNNN: Short title, in the form of the decision
+# ADR-XXXX: Short title, in the form of the decision
 
 <!--
 How to use this template
 
-1. Copy this file to `docs/adr/NNNN-short-title.md`, where NNNN is the next
+1. Copy this file to `docs/adr/ADR-XXXX-short-title.md`, where XXXX is the next
    free four-digit number in `docs/adr/` (0001, 0002, ...). Never reuse a
    number, even of a rejected ADR.
 2. Write the title as the decision itself, not the topic:
@@ -25,14 +25,14 @@ only.
 -->
 
 - **Status:** Proposed
-  <!-- Proposed | Accepted | Rejected | Deprecated | Superseded by [ADR-NNNN](NNNN-title.md) -->
+  <!-- Proposed | Accepted | Rejected | Deprecated | Superseded by [ADR-XXXX](ADR-XXXX-short-title.md) -->
 - **Date:** YYYY-MM-DD
   <!-- The date of the last change of status. -->
 - **Deciders:** names or GitHub logins of who decided
 - **Issue:** [#N](https://github.com/irsync-dev/irsync/issues/N)
   <!-- The issue this decision belongs to, if any. Add the PR once it exists. -->
 - **Supersedes:** none
-  <!-- Or [ADR-NNNN](NNNN-title.md), when this ADR replaces an older one. -->
+  <!-- Or [ADR-XXXX](ADR-XXXX-short-title.md), when this ADR replaces an older one. -->
 
 ## Summary
 
