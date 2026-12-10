@@ -12,7 +12,7 @@ stable and the beta, even a beta that is itself hidden. The first one shown
 (stable, else beta, else alpha) is the main version: the one the install
 command on the page installs.
 
-The design is docs/superpowers/specs/2026-11-19-site-release-versions-design.md.
+The design is decision 1 of docs/adr/ADR-0034-docs-per-release-channel.md.
 """
 
 import argparse

@@ -1,6 +1,6 @@
 //! Index benchmark: how fast the index takes and answers a tree's entries,
 //! and how long a whole pull of the tree takes. See
-//! `docs/superpowers/specs/2026-11-16-index-hash-ids-design.md`.
+//! decision 8 of `docs/adr/ADR-0005-session-index-and-gc.md`.
 //!
 //! ```sh
 //! cargo bench -p irsync --bench index --no-run

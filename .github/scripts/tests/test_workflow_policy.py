@@ -1,8 +1,8 @@
 """Supply chain rules for the GitHub workflows and repo config.
 
 Each test reads the files in .github/ (and dist-workspace.toml) and fails
-when a rule from docs/superpowers/specs/2026-11-14-supply-chain-security-design.md
-is broken.
+when a rule from docs/adr/ADR-0029-repository-governance-and-hardening.md
+("One plan against three threats") is broken.
 """
 import ast
 import os

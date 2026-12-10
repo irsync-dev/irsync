@@ -4,7 +4,14 @@ irsync runs on machines that hold people's data, often as a daemon, so a
 backdoored irsync would be a backdoor into all of them. This page lists what
 guards the way from a commit to a user's install, and the steps only a
 maintainer can do. Why each choice was made is in
-[SUPPLY_CHAIN_DECISIONS.md](../../../docs/SUPPLY_CHAIN_DECISIONS.md).
+[ADR-0029](../../../docs/adr/ADR-0029-repository-governance-and-hardening.md)
+(the repository's rules),
+[ADR-0030](../../../docs/adr/ADR-0030-dependencies-and-pinned-tools.md)
+(dependencies and pinned tools),
+[ADR-0031](../../../docs/adr/ADR-0031-release-gate-and-verifiable-files.md)
+(the release gate and signed files) and
+[ADR-0033](../../../docs/adr/ADR-0033-fuzzing-and-static-analysis.md)
+(fuzzing and static analysis).
 
 ## What guards what
 

@@ -21,10 +21,11 @@ performance trace of the filesystem under test.
 How the chain, targets, sizes and resume work, and how to extend it, is on
 [How filegen works](filegen-internals.md).
 
-The design is in
-[2026-10-20-filegen-design.md](../../../docs/superpowers/specs/2026-10-20-filegen-design.md),
-the calls made while building it in
-[FILEGEN_DECISIONS.md](../../../docs/FILEGEN_DECISIONS.md).
+The design and the calls made while building it are in
+[ADR-0018](../../../docs/adr/ADR-0018-filegen-seeded-workload-model.md)
+(the workload model) and
+[ADR-0019](../../../docs/adr/ADR-0019-filegen-config-log-and-resume.md)
+(the configuration, the log and resume).
 
 ## Generate a tree
 

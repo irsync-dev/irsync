@@ -109,7 +109,8 @@ pub struct ScanSummary {
 
 /// Threads a walk lists directories with. From a cold spinning disk more
 /// directories in flight let it order its reads; warm, the count makes no
-/// difference (`docs/IRSYNC_DECISIONS.md`, 2.1 item 7).
+/// difference (decision 8 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const WALK_THREADS: usize = 16;
 
 #[derive(Debug, Clone, Copy)]

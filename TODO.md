@@ -31,10 +31,11 @@ book still lists there is by design (relay speed, Linux and macOS only).
 
 ## fileset: deferred findings
 
-`docs/superpowers/plans/2026-10-19-fileset-deferred.md` is the ledger of
-minors deferred from the fileset reviews. Everything in it has since been
-fixed or covered by a test (2026-10-29), except two that need what the code
-does not have yet:
+The fileset reviews deferred a list of minors (fileset's decisions are in
+`docs/adr/ADR-0016-fileset-manifest-and-verbs.md` and
+`docs/adr/ADR-0017-fileset-walk-hash-and-stores.md`). Everything in it has since
+been fixed or covered by a test (2026-10-29), except two that need what the
+code does not have yet:
 
 - [ ] A test for the once-only "cannot read directory" warning on a `readdir`
       that fails mid-listing: needs fault injection into the walk.
@@ -43,8 +44,8 @@ does not have yet:
 
 # Open items from SSH onboarding, 2026-11-10
 
-Left over after `docs/superpowers/plans/2026-11-10-ssh-onboarding.md`
-landed. Items the final review's fix wave closed are not listed.
+Left over after SSH onboarding (decision 1 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Items the final review's fix wave closed are not listed.
 
 ## Grants and automatic exports
 
@@ -113,8 +114,8 @@ landed. Items the final review's fix wave closed are not listed.
 
 # Open items from the cross-platform install, 2026-11-14
 
-Left over after `docs/superpowers/plans/2026-11-14-cross-platform-install.md`
-landed. Minors from the final review; the signature check is under
+Left over after the cross-platform install (decision 3 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Minors from the final review; the signature check is under
 "Critical" at the top.
 
 ## The download on the client (`ssh/release.rs`)
@@ -149,7 +150,8 @@ landed. Minors from the final review; the signature check is under
 
 # Open items from the ssh install through the installer, 2026-11-17
 
-What the change (`docs/superpowers/specs/2026-11-17-ssh-install-matches-installer-design.md`)
+What the change (decision 4 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`)
 left open. It fixed the two items about the upload command that stood here
 (the empty directory after a rejected install, the leftover temp file after
 a failed step).
@@ -208,7 +210,10 @@ a failed step).
 
 # Open items from the supply chain work, 2026-11-15
 
-What the supply chain work (`docs/SUPPLY_CHAIN_DECISIONS.md`) left open:
+What the supply chain work
+(`docs/adr/ADR-0029-repository-governance-and-hardening.md`,
+`docs/adr/ADR-0030-dependencies-and-pinned-tools.md` and
+`docs/adr/ADR-0031-release-gate-and-verifiable-files.md`) left open:
 decisions, checks it couldn't run, and the minor findings of the final
 review, deferred.
 
@@ -315,7 +320,7 @@ runner divides by its cores.
 irsync builds and passes its tests on FreeBSD 14 (x86_64), in a workflow
 started by hand (`.github/workflows/freebsd.yml`; see "Testing a version on
 FreeBSD" in `book/src/contributing/releasing.md`). What is left. The design
-is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
+is decision 3 of `docs/adr/ADR-0027-release-flow-and-branches.md`.
 
 ## irsync on FreeBSD
 
@@ -400,7 +405,7 @@ is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
 
 The `-P` transfer line shows current `sent` and `synced` rates and goodput
 (#25, PR #69). The design is
-`docs/superpowers/specs/2026-11-17-progress-rate-design.md`.
+decision 9 of `docs/adr/ADR-0004-cli-output-and-progress.md`.
 
 - [ ] A file's matched bytes can count twice toward `synced` and goodput.
       Each row holds its share of `Live::matched` (`matched_counted` in

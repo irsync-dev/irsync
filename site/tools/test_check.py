@@ -149,8 +149,8 @@ class MovedTests(TmpCase):
         git_repo(self.d, {"tools/a.sh": "# see docs/x.md\n"})
         self.assertEqual(len(check_moved(self.d, ["docs/x.md"])), 1)
 
-    def test_reference_from_superpowers_is_ignored(self):
-        git_repo(self.d, {"docs/superpowers/plan.md": "see docs/x.md\n"})
+    def test_reference_from_an_adr_is_ignored(self):
+        git_repo(self.d, {"docs/adr/ADR-0001-x.md": "see docs/x.md\n"})
         self.assertEqual(check_moved(self.d, ["docs/x.md"]), [])
 
     def test_existing_moved_file_is_not_yet_enforced(self):

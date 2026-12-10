@@ -136,8 +136,8 @@ stderr starts with `irsync: built without OpenTelemetry support; ignoring
 ## Platform skips
 
 Tests that create non-UTF-8 file names skip when the filesystem refuses the
-name (APFS does); on Linux they always run. See R29 in
-[IRSYNC_DECISIONS.md](../../../docs/IRSYNC_DECISIONS.md).
+name (APFS does); on Linux they always run. See "Context" in
+[ADR-0010](../../../docs/adr/ADR-0010-windows-port-and-platform-crate.md).
 The rsync comparison test skips without GNU rsync 3.1 or newer, and fails
 instead when `CI` is set ([Requirements](setup.md#requirements)).
 

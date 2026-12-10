@@ -377,8 +377,8 @@ It enforces five things:
   top-level `fonts/`.
 - **Moved files.** Documents that moved into the book (the list is
   `MOVED_FILES` in [`check.py`](../../../site/tools/check.py)) are not referred to, by path or by bare name,
-  from any tracked file once they are gone. [`docs/superpowers/`](../../../docs/superpowers) is history
-  and is skipped.
+  from any tracked file once they are gone. [`docs/adr/`](../../../docs/adr) records that
+  history, names them on purpose, and is skipped.
 - **irsync flags.** With `--irsync`, every `--flag` on a documented `irsync`
   command line (in a code block, or an inline code span starting with
   `irsync `) and in the first column of the tables in

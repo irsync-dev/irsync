@@ -41,7 +41,8 @@ use crate::telemetry::meter::{Activity, Counter, Meter};
 /// Data streams a sender keeps open at once. Each waits a round trip for
 /// the peer's acknowledgement after its last byte, so on a long link this
 /// bounds files per round trip; from a cold spinning disk it is also the
-/// reads in flight (`docs/IRSYNC_DECISIONS.md`, 2.1 item 7). The receiver
+/// reads in flight (decision 8 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`). The receiver
 /// accepts 256 at once (`net::endpoint`).
 pub const DEFAULT_PARALLEL: usize = 128;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
@@ -473,8 +474,8 @@ impl Drop for Counted<'_> {
 /// connection's congestion window, round trip, congestion events and lost
 /// packets, and how many sends wait for a stream, wait for acknowledgement,
 /// or are moving data. A congestion window far below the link's capacity
-/// with no losses showed noq's BBR collapsing after a quiet spell (see "The
-/// stalls on a long-delay pull" in `docs/NETSTRESS_DECISIONS.md`). Ends
+/// with no losses showed noq's BBR collapsing after a quiet spell (see
+/// decision 7 of `docs/adr/ADR-0024-performance-and-durability-defaults.md`). Ends
 /// with the sender.
 fn report_sends(inner: std::sync::Weak<Inner>) {
     let Ok(rt) = tokio::runtime::Handle::try_current() else {

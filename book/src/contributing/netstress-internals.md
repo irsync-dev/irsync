@@ -6,8 +6,12 @@ This page explains what happens inside the network-fault rig: how the fault
 layer gets between irsync and the network, how it decides what happens to
 each packet, and how the rig decides whether a run passed. For how to use
 it, see [Network stress with netstress](netstress.md). The decisions made
-while building it and the first results are in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+while building it are in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md);
+what its first runs found is in
+[ADR-0012](../../../docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md)
+and
+[ADR-0024](../../../docs/adr/ADR-0024-performance-and-durability-defaults.md).
 
 ## The big picture
 
@@ -60,8 +64,9 @@ whether, when and how often it gets sent.
 
 The alternatives, and why they were not used:
 
-- **A proxy between client and daemon**: ruled out in the
-  [design](../../../docs/superpowers/specs/2026-11-06-network-faults-design.md).
+- **A proxy between client and daemon**: ruled out in
+  [ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md)
+  ("Option 2: An external proxy").
 - **The operating system's traffic shaping** (`pf` and dummynet on macOS,
   `tc netem` on Linux): needs root, and differs per system.
 - **turmoil or another whole-program simulator**: needs both peers in one
@@ -231,8 +236,8 @@ Between bursts the queue drains at the full link speed.
 
 A video that filled the queue completely would drop every irsync packet
 for up to about a second in every burst: a total blackout, not an
-overloaded line. See call 12 in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+overloaded line. See "The profiles" in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md).
 
 ### 4. Bursty loss
 
@@ -348,8 +353,8 @@ So each iteration has its own fault schedule, and that schedule does not
 depend on how many iterations ran before it: iteration 5 of seed 3 gets
 the same draws whether the run has 5 iterations or 50. A test checks
 that 10 seeds times 10 streams give 100 different seeds for each purpose.
-Simpler mixing makes many schedules come out the same; see call 5 in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+Simpler mixing makes many schedules come out the same; see "The fault layer" in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md).
 
 ## What irsync does during a dead zone
 
@@ -384,7 +389,8 @@ The sender waits for the receiver to confirm each piece of a file it sent,
 with no time limit of its own: on a slow link, many pieces share the line
 and confirmation can take minutes. A fixed limit there fails healthy pushes
 over slow uplinks, as the first sweeps in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md) show. A dead peer
+[ADR-0012](../../../docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md)
+("No sender-stopped timeout") show. A dead peer
 still ends the wait, through a lost connection.
 
 ## How the rig judges a run

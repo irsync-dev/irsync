@@ -24,9 +24,9 @@ MOVED_FILES = [
     "DEVELOPMENT.md",
 ]
 
-# Files that name the moved paths on purpose, and trees that are history.
+# Files that name the moved paths on purpose, and trees that record history.
 MOVED_IGNORED_FILES = {"site/tools/check.py", "site/tools/test_check.py"}
-MOVED_IGNORED_PREFIXES = ("docs/superpowers/", "target/")
+MOVED_IGNORED_PREFIXES = ("docs/adr/", "target/")
 
 
 # ---- links ----------------------------------------------------------------

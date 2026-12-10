@@ -45,7 +45,8 @@ use crate::telemetry::meter::Meter;
 
 /// Files hashed concurrently by a session's hasher, at most
 /// `hasher::LARGE_WORKERS` of them large. Many small reads in flight let a
-/// spinning disk order them (`docs/IRSYNC_DECISIONS.md`, 2.1 item 7).
+/// spinning disk order them (decision 8 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const HASH_WORKERS: usize = 128;
 
 /// This process's end of a session: the directory it reads or writes, with

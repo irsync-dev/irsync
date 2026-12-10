@@ -4,11 +4,10 @@ Part of [Testing](testing.md): campaigns, the slowest layer.
 
 A strategy for turning [irsync-stress](stress.md) from a loop that passes into
 a loop that finds bugs. It builds on what the harness has found so far
-([IRSYNC_HARNESS_DECISIONS.md](../../../docs/IRSYNC_HARNESS_DECISIONS.md)),
+([ADR-0020](../../../docs/adr/ADR-0020-stress-harness.md)),
 on the knobs that filegen, fileset and the irsync client expose, and on
-irsync's list of open points (section 2 of
-[IRSYNC_DECISIONS.md](../../../docs/IRSYNC_DECISIONS.md)),
-which is a map of where the ice is thin.
+the "Open points" sections of irsync's [design records](design-records.md),
+which are a map of where the ice is thin.
 
 Network faults (loss, delay, dead zones that force a reconnect and resume)
 are covered by a separate rig, [irsync-netstress](netstress.md).
@@ -337,10 +336,10 @@ should come with its own end-to-end test, like the existing one.
 4. Read `logs/iter-NNNN.client.log` and the `=== iteration N ===` section of
    `logs/daemon.log`. Both carry colour codes;
    `sed 's/\x1b\[[0-9;]*m//g'` strips them for `grep`.
-5. Write the finding into
-   [IRSYNC_HARNESS_DECISIONS.md](../../../docs/IRSYNC_HARNESS_DECISIONS.md)
-   under "Known irsync bugs found by the harness", in the form of the
-   entries there: what filegen did, what the check reported, the hypothesis
+5. Write the finding into the issue for the bug, in the form of the
+   entries under "Bugs found" in
+   [ADR-0007](../../../docs/adr/ADR-0007-metadata-and-special-files.md):
+   what filegen did, what the check reported, the hypothesis
    marked as such, the decision. Add a regression test to the `irsync`
    crate before fixing.
 
