@@ -417,3 +417,57 @@ decision 9 of `docs/adr/ADR-0004-cli-output-and-progress.md`.
       the Output section of `book/src/reference/command-line.md`.
       Smoothing it (for example, adding the matched bytes as the file's
       position advances) is a design change.
+
+# Open points from the ADR review, 2026-12-10
+
+The decisions files and specs became the ADRs in `docs/adr/`, and a
+review checked each ADR against the code. These points came out of the
+facts the ADRs left out. Each needs a decision or a check; none was
+verified.
+
+## Decisions
+
+- [ ] The SQLite advisory exception in `deny.toml`: the old note said it
+      "needs a decision, not a standing exception", because `fileset`
+      opens manifests that may come from others.
+      `docs/adr/ADR-0030-dependencies-and-pinned-tools.md` only calls it
+      temporary. Decide, and record the decision there.
+- [ ] `docs/adr/ADR-0017-fileset-walk-hash-and-stores.md` and
+      `docs/adr/ADR-0018-filegen-seeded-workload-model.md` say that
+      commit trailers once named the model that wrote each commit. No
+      commit in today's history has such a trailer. Decide whether the
+      mention stays.
+- [ ] `docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md` no longer says
+      that the meaning of `stopped()` and the send fairness were taken
+      from noq's own documentation. Decide whether the credit goes back
+      in.
+- [ ] The checksum question under "Open items from the ssh install
+      through the installer" above (stop on a mismatch, or fall back) is
+      not among the open points of
+      `docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`. Add it there,
+      or settle it.
+- [ ] Three pairs of issues were left ungrouped on purpose when the
+      sub-issues were linked (#535): #458 and #459, #386 and #407, #365
+      and #440. `docs/adr/ADR-0039-issue-labels-and-milestones.md` does
+      not say so. Decide whether it should.
+
+## Checks not yet run
+
+- [ ] A parked point of the old decisions file: the rename after the
+      same-file check was still by path, which left a window for a local
+      attacker who swaps the parent directory. The comments in
+      `crates/irsync-engine/src/part_file.rs` now say the rename is by
+      name in the directory the writer holds. Check that this closes the
+      window, and that
+      `docs/adr/ADR-0014-receiver-write-containment.md` records it.
+- [ ] Two rules the bounded-queues spec expected, marked there as a guess:
+      a `FileAck` only for a known file id, and a data stream only for a
+      file in flight. Check whether the code enforces them, and say so in
+      `docs/adr/ADR-0013-bounded-queues-and-peer-limits.md`.
+- [ ] filegen's rule that every path it writes is checked after the
+      symlinks of its parent are resolved: check how today's code keeps
+      it, and say so in
+      `docs/adr/ADR-0018-filegen-seeded-workload-model.md`.
+- [ ] The Windows test-tools spec said to run the FreeBSD workflow on the
+      branch before its last pull request merged (#267). Nothing records
+      whether that happened. Run it once on `main` if in doubt.
