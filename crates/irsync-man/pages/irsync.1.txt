@@ -488,19 +488,19 @@ With --progress (or -P) on a terminal, the client draws a live block at the
 bottom of the screen: the listing walk on both sides, a transfer bar with
 rsync's percent semantics, one row per file that is being hashed or has a data
 stream open and is not yet sent in full, and the deletion pass. The rows are
-as many as half the terminal's height allows. The files that are moving come
-first, fastest first, so that progress is what you see: then files being
-hashed, then idle ones, then stalled ones. A file much larger than the others
-(four times the typical file in flight, at most two of them) keeps its place
-at the top while it is not stalled, so you can follow it. A last line
-… and N more counts the files without a row, as in … and 117 more (23 stalled)
-when some of them are stalled. The transfer bar's N in flight counts these
-files, including those beyond the rows drawn. It is not the session's window
-of up to 4,096 files in flight described in “Files in flight and streams” in
-the book: a file in that window that is neither being hashed nor has a stream
-open has no row and is not counted. On a pull the client cannot see the
-server's streams, so a file gets its row when its first data arrives; until
-then it is waiting its turn, not stalled.
+as many as half the terminal's height allows, and at least 3. The files that
+are moving come first, fastest first, so that progress is what you see: then
+files being hashed, then idle ones, then stalled ones. A file much larger than
+the others (four times the typical file in flight, at most two of them) keeps
+its place at the top while it is not stalled, so you can follow it. A last
+line … and N more counts the files without a row, as in
+… and 117 more (23 stalled) when some of them are stalled. The transfer bar's
+N in flight counts these files, including those beyond the rows drawn. It is
+not the session's window of up to 4,096 files in flight described in “Files in
+flight and streams” in the book: a file in that window that is neither being
+hashed nor has a stream open has no row and is not counted. On a pull the
+client cannot see the server's streams, so a file gets its row when its first
+data arrives; until then it is waiting its turn, not stalled.
 
 The transfer line shows two rates over the last 5 seconds, as in
 41.20MB/s sent  380.00MB/s synced  goodput 9.2×. sent is the file data that
@@ -742,7 +742,9 @@ irsync -av ./sync myserver: pushes the directory sync.
 
 - -v asks for the command's own extra output. Where a command has none, -v
   shows nothing more. -vv gives info logs, -vvv debug, -vvvv trace, and -vvvvv
-  trace plus every protocol message.
+  trace plus every protocol message. These are irsync's own levels; the
+  libraries it uses, such as iroh, log one step lower (warnings at -vv, info
+  at -vvv, debug from -vvvv).
 - -q logs errors only and prints no summary. It wins over -v. A management
   command or pair then also leaves out the lines that say what it did, such as
   removed server myserver from …. What the command is run for, such as a list
@@ -784,8 +786,10 @@ it is interrupted. At start it prints endpoint id: <EndpointId> and one
 listening on: <socket> line per bound socket on stdout. Logs go to stderr at
 warning level, counted like the sync's -v: -vv gives info, -vvv debug, -vvvv
 trace, -vvvvv trace plus every protocol message, -q errors only, and RUST_LOG
-overrides all of them. When stdout is a terminal, the daemon first prints a
-banner with its version, relay and discovery settings.
+overrides all of them. These are irsync's own levels; the libraries it uses,
+such as iroh, log one step lower (warnings at -vv, info at -vvv, debug from
+-vvvv). When stdout is a terminal, the daemon first prints a banner with its
+version, relay and discovery settings.
 
 On Windows, Ctrl-C, Ctrl-Break or closing its console window stops the daemon.
 It has no SIGHUP there and does not reload: restart it to apply a change to
@@ -1479,6 +1483,10 @@ TERM
 
   dumb turns the live progress block off.
 
+NO_COLOR
+
+  When set, to any value, the live progress block is drawn without colour.
+
 FILES
 
 What irsync reads and writes outside the trees it syncs, and what it leaves
@@ -1521,8 +1529,9 @@ id commands.
 
 A new irsync.toml is written with mode 0600, since it names exports, peers and
 grants. An existing one keeps the mode it has when a management command saves
-it. irsync refuses a config file that other users can read or write, unless
-the file sets unsafe_config_allowed = true.
+it. irsync refuses a config file that other users can read or write, or that
+belongs to another user, unless the file sets unsafe_config_allowed = true;
+see File permissions (irsync.toml(5)).
 
 State directory
 
@@ -1548,15 +1557,22 @@ unset. irsync then never falls back to the current directory:
   --identity, or with identity under [defaults] or [daemon].
 - A ~ in a configured path is refused. Write the whole path instead.
 
-index/<hash>.sqlite
+index/<hash>.v2.sqlite
 
   One SQLite database per root: a local directory the client synced or
   indexed, or an export. <hash> is 32 hex digits of the BLAKE3 hash of the
-  root's canonical path; the database records the path too.
+  root's canonical path; the database records the path too. v2 is the version
+  of the database's layout: a build with another layout keeps a file of its
+  own.
 
-index/<hash>.sqlite-wal, -shm
+index/<hash>.v2.sqlite-wal, -shm
 
   SQLite's write-ahead log and shared memory, beside each database.
+
+index/<hash>.sqlite
+
+  The database of an older irsync, if one ran here. It is left as it was;
+  irsync gc removes it once no process has it open.
 
 daemon.lock
 
@@ -1662,6 +1678,11 @@ long names with the same beginning still get different temporary files.
 
 Names that start with .irsync. and end in .part or .tmp are never listed,
 never accepted from a peer and never created as destinations.
+
+With a --delete flag, a directory that the source removed and that holds
+nothing but such files is removed together with them, unless another process
+is still writing one of the .part files. So do not give your own files such
+names.
 
 With --paranoid, the sending side keeps reflink clones in a folder named
 .irsync-clones-<uid> (the uid in decimal) in a writable directory on each
@@ -1901,13 +1922,13 @@ in both directions. What is different there:
   once they are downloaded, so irsync may skip most of such a folder. Look at
   the count. To copy it in full, turn Files On-Demand off for it first.
 - Two checks are not made yet. On Unix, irsync refuses a config file, key or
-  passphrase file that other users can read, and the daemon refuses to run as
-  root. On Windows neither is checked, and unsafe_config_allowed changes
-  nothing. The files irsync makes in your profile get the access the profile
-  folder passes on, which is usually only you and the machine's
-  administrators. A daemon run as administrator (elevated) starts like any
-  other. Keep the config and the keys in your profile, and do not run the
-  daemon elevated.
+  passphrase file that other users can read or write, or that belongs to
+  another user, and the daemon refuses to run as root. On Windows neither is
+  checked, and unsafe_config_allowed changes nothing. The files irsync makes
+  in your profile get the access the profile folder passes on, which is
+  usually only you and the machine's administrators. A daemon run as
+  administrator (elevated) starts like any other. Keep the config and the keys
+  in your profile, and do not run the daemon elevated.
 - No CPU time, peak memory or page faults. process_cpu_seconds_total,
   process_max_resident_memory_bytes and process_minor_page_faults_total are
   always 0 on Windows.
