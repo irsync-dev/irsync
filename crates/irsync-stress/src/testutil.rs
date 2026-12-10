@@ -5,6 +5,23 @@
 
 use std::path::{Path, PathBuf};
 
+/// The workspace's binary `name` (`filegen`, `fileset`, ...), in a
+/// folder above the test binary. `cargo test -p irsync-stress` alone does
+/// not build it: run `cargo build --workspace` first.
+pub fn workspace_bin(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .skip(1)
+        .map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no {name} above {}: run `cargo build --workspace` first",
+                exe.display()
+            )
+        })
+}
+
 /// A temporary folder that a path relative to the working folder can
 /// reach. On Windows the system's temporary folder can be on another drive
 /// than the working folder (CI checks out on D: and has its temp on C:),

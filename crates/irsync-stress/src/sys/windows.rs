@@ -1,18 +1,35 @@
 //! Windows: no signals, permission bits, owners, xattrs or special files.
-//! A stop is a kill until the harness sends Ctrl-Break (#551).
+//! A child is asked to stop with Ctrl-Break, sent to the process group it
+//! leads, and every child is in a job that ends with the harness.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::windows::fs::{FileExt, FileTypeExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use windows_sys::Win32::Foundation::{
-    ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_PATH_NOT_FOUND,
+    CloseHandle, ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_PATH_NOT_FOUND, HANDLE,
+    STATUS_CONTROL_C_EXIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+};
+use windows_sys::Win32::System::Console::{
+    GenerateConsoleCtrlEvent, GetConsoleProcessList, SetConsoleCtrlHandler, CTRL_BREAK_EVENT,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, WaitForMultipleObjects, CREATE_NEW_PROCESS_GROUP, PROCESS_SYNCHRONIZE,
 };
 
 /// Gives `cmd` its own profile folders, so irsync reads no config and
@@ -82,19 +99,176 @@ pub fn canonical(path: &Path) -> io::Result<std::path::PathBuf> {
     std::path::absolute(path)
 }
 
-/// No console event is sent yet (#551): the caller kills the child.
-pub fn interrupt(_pid: u32) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
+/// Sends Ctrl-Break to the process group `pid` leads, as pressing it in
+/// their shared console does: every child starts in a group of its own
+/// (`spawn_in_group`), so the event reaches that child and what it started,
+/// and neither the harness nor its other children. `Err` of kind
+/// `Unsupported` when the harness has no console (each child then got one
+/// of its own): there is nothing to send the event through, and the
+/// caller kills the child instead.
+pub fn interrupt(pid: u32) -> io::Result<()> {
+    if !has_console() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the harness has no console to send Ctrl-Break through",
+        ));
+    }
+    // SAFETY: takes two integers and touches no memory of ours.
+    if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
-/// No console event is sent yet (#551): the caller kills the child.
-pub fn terminate(_pid: u32) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
+/// Ctrl-Break too: Windows has one way to ask a process to stop. filegen
+/// takes any console event as "finish the step, save, exit".
+pub fn terminate(pid: u32) -> io::Result<()> {
+    interrupt(pid)
 }
 
-/// There are no signals on Windows.
-pub fn killed_by_terminate(_status: &ExitStatus) -> bool {
-    false
+/// Whether `status` is that of a process that Ctrl-Break ended through
+/// the system's default handler, before it had set up its own.
+pub fn killed_by_terminate(status: &ExitStatus) -> bool {
+    status.code() == Some(STATUS_CONTROL_C_EXIT)
+}
+
+/// The exit code of a filegen stopped by `terminate`: 128 plus SIGINT's
+/// number, which filegen reports for every console event, and also the
+/// code of one that a second event ended at once.
+pub const FILEGEN_STOPPED: i32 = 130;
+
+/// Calls `f` on each console event (Ctrl-C, Ctrl-Break, the console
+/// closing), on a thread the system starts for that event, so a second
+/// event is handled while the first still is. `f` is expected to exit the
+/// process; if it returns, the event counts as handled. Set up once: later
+/// calls keep the first `f`.
+pub fn on_console_event(f: fn()) -> io::Result<()> {
+    static HANDLER: OnceLock<fn()> = OnceLock::new();
+    unsafe extern "system" fn routine(_event: u32) -> windows_sys::core::BOOL {
+        if let Some(f) = HANDLER.get() {
+            f();
+        }
+        1
+    }
+    if HANDLER.set(f).is_err() {
+        return Ok(());
+    }
+    // SAFETY: `routine` is a plain function that lives as long as the
+    // process, and Windows calls it on a thread of its own.
+    if unsafe { SetConsoleCtrlHandler(Some(routine), 1) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether the harness is attached to a console, which every child it
+/// starts then shares.
+pub fn has_console() -> bool {
+    let mut one = 0u32;
+    // SAFETY: the buffer holds one u32, which is the count passed; with
+    // more processes attached the call writes nothing and returns the
+    // count, which is still not 0.
+    unsafe { GetConsoleProcessList(&mut one, 1) != 0 }
+}
+
+/// A job object whose processes all end when it closes: when the harness
+/// exits, however it exits, since the system closes its handles then.
+pub struct Job(HANDLE);
+
+// SAFETY: a job handle is a kernel object reference; any thread may use or
+// close it.
+unsafe impl Send for Job {}
+// SAFETY: as above; the calls made through `&Job` do not change the handle.
+unsafe impl Sync for Job {}
+
+impl Job {
+    pub fn new() -> io::Result<Job> {
+        // SAFETY: no security attributes and no name: both may be null.
+        let h = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if h.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Job(h);
+        // SAFETY: the structure is plain data, valid when all zero.
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` is the structure this class takes, and the length
+        // passed is its size; the call only reads it.
+        let ok = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+
+    /// Puts `child` in the job.
+    pub fn adopt(&self, child: &Child) -> io::Result<()> {
+        // SAFETY: both handles are open: the job's until `self` drops, the
+        // child's until `child` drops.
+        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle is ours and closed only here.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Spawns `cmd` as the leader of a process group of its own, so that
+/// `interrupt` can reach it alone (Windows turns Ctrl-C off in such a
+/// group; Ctrl-Break still arrives), and puts it in the harness's job, so
+/// it does not outlive the harness. A child that cannot join the job is
+/// killed, and the error returned.
+pub fn spawn_in_group(cmd: &mut Command) -> io::Result<Child> {
+    static JOB: OnceLock<io::Result<Job>> = OnceLock::new();
+    let job = match JOB.get_or_init(Job::new) {
+        Ok(job) => job,
+        Err(e) => return Err(io::Error::new(e.kind(), format!("creating a job: {e}"))),
+    };
+    let mut child = cmd.creation_flags(CREATE_NEW_PROCESS_GROUP).spawn()?;
+    if let Err(e) = job.adopt(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::new(
+            e.kind(),
+            format!("putting the child in a job: {e}"),
+        ));
+    }
+    Ok(child)
+}
+
+/// Waits up to `limit` for every process in `pids` to exit; a pid that
+/// no longer exists counts as exited. Used by the console event handler,
+/// which holds no `Child` of its own.
+pub fn wait_for_exit(pids: &[u32], limit: Duration) {
+    let handles: Vec<HANDLE> = pids
+        .iter()
+        // SAFETY: takes integers and returns a new handle, or null.
+        .map(|&pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) })
+        .filter(|h| !h.is_null())
+        .collect();
+    if !handles.is_empty() {
+        let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: `handles` holds `handles.len()` open process handles
+        // (far fewer than the limit of 64).
+        unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 1, ms) };
+    }
+    for h in handles {
+        // SAFETY: each handle was opened above and is closed once.
+        unsafe { CloseHandle(h) };
+    }
 }
 
 /// Files get the access of their folder; irsync checks no mode here.

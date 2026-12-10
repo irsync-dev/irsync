@@ -126,6 +126,8 @@ impl RunningFilegen {
         let deadline = limit.map(|l| Instant::now() + l);
         loop {
             if let Some(status) = child.try_wait().context("waiting for filegen")? {
+                // A filegen that a stop ended is the handler's to report.
+                signals::hold_if_stopping();
                 self.child = None;
                 self.clear_slot();
                 return Ok(Some(status));
@@ -137,9 +139,10 @@ impl RunningFilegen {
         }
     }
 
-    /// Asks filegen to finish its step and stop; false only if this system
-    /// cannot ask (Windows, until #551), so it has to be killed instead. A
-    /// failed ask (it has just exited) is left to the wait, as before.
+    /// Asks filegen to finish its step and stop; false only if there is no
+    /// way to ask (on Windows, no console shared with it), so it has to be
+    /// killed instead. A failed ask (it has just exited) is left to the
+    /// wait, as before.
     fn terminate(&self) -> bool {
         match &self.child {
             Some(c) => {
@@ -201,23 +204,27 @@ pub fn spawn(filegen: &Path, args: &[OsString], stderr_log: &Path) -> Result<Run
     Ok(running)
 }
 
-/// Stops a background filegen: SIGTERM (filegen finishes the current step,
-/// saves its state and exits 143) and a wait of at most 60 s; or, with
+/// Stops a background filegen: SIGTERM, or Ctrl-Break on Windows (filegen
+/// finishes the current step, saves its state and exits 143, or 130 on
+/// Windows: [`sys::FILEGEN_STOPPED`]) and a wait of at most 60 s; or, with
 /// `wait_only`, a wait with no limit for the run to end by itself (a
 /// replayed round may be long; the signal handler still stops filegen and
-/// the harness on Ctrl-C). Exit 0 or 143 is fine, and so is death by our SIGTERM (filegen
-/// had not yet set up its handler, so it had taken no step); anything
-/// else, or no exit in time, is an error naming the stderr log.
+/// the harness on Ctrl-C). Exit 0 or that code is fine, and so is death by
+/// our request (filegen had not yet set up its handler, so it had taken no
+/// step); anything else, or no exit in time, is an error naming the
+/// stderr log. On Windows 130 is also the code of a filegen that a second
+/// event ended at once, as a Ctrl-Break pressed in the console and the
+/// harness's own both reach it: that counts as a stop too.
 pub fn stop(mut f: RunningFilegen, wait_only: bool) -> Result<()> {
     if !wait_only && !f.terminate() {
         // Nothing to ask it with: stop it the hard way. Its state is not
         // saved, so the caller cannot resume from it.
         drop(f);
-        bail!("cannot ask the background filegen to stop on this system yet (#551)");
+        bail!("cannot ask the background filegen to stop: it shares no console with the harness");
     }
     let log = f.stderr_log.clone();
     match f.wait_for((!wait_only).then_some(STOP_WAIT))? {
-        Some(status) if matches!(status.code(), Some(0) | Some(143)) => Ok(()),
+        Some(status) if matches!(status.code(), Some(0) | Some(sys::FILEGEN_STOPPED)) => Ok(()),
         Some(status) if !wait_only && sys::killed_by_terminate(&status) => Ok(()),
         Some(status) => Err(anyhow!(
             "background filegen failed ({status}); see {}",
@@ -329,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)] // SIGTERM; Ctrl-Break on Windows is #551
+    #[cfg(unix)] // SIGTERM; Windows: stop_lets_a_background_filegen_wind_down
     fn stop_waits_for_the_step_to_finish() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");
@@ -362,8 +369,43 @@ mod tests {
         assert!(std::fs::read_to_string(&log).unwrap().contains("broke"));
     }
 
+    /// A real filegen, filling a tree in the background, gets Ctrl-Break:
+    /// it finishes its step, saves its state as interrupted, and that
+    /// counts as a clean stop.
     #[test]
-    #[cfg(unix)] // SIGTERM; Ctrl-Break on Windows is #551
+    #[cfg(windows)]
+    fn stop_lets_a_background_filegen_wind_down() {
+        let t = tempfile::tempdir().unwrap();
+        let (tree, out) = (t.path().join("tree"), t.path().join("out"));
+        std::fs::create_dir_all(&tree).unwrap();
+        let opts = FilegenOpts {
+            steps: 100_000_000,
+            max_total_size: Some("4M"),
+            max_file_size: Some("64K"),
+            sets: &[],
+        };
+        let args = fill_args(1, &out, &tree, &opts);
+        let log = t.path().join("filegen.stderr.log");
+        let f = spawn(&crate::testutil::workspace_bin("filegen"), &args, &log).unwrap();
+        // Taking steps, so its handler is set up.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while std::fs::read_dir(&tree).unwrap().next().is_none() {
+            assert!(Instant::now() < deadline, "filegen took no step in 30 s");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // No console to share is a fact about the machine (a detached
+        // run), not a missing right, so this skips with `CI` set too.
+        if !sys::has_console() {
+            eprintln!("skipping: no console to send Ctrl-Break through");
+            return;
+        }
+        stop(f, false).unwrap();
+        let state = std::fs::read_to_string(out.join("filegen-1.state.yaml")).unwrap();
+        assert!(state.contains("interrupted"), "{state}");
+    }
+
+    #[test]
+    #[cfg(unix)] // a shell fake that traps SIGTERM
     fn dropping_a_running_filegen_terminates_it() {
         let t = tempfile::tempdir().unwrap();
         let log = t.path().join("filegen.stderr.log");

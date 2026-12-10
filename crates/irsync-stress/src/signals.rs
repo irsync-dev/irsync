@@ -1,18 +1,26 @@
 //! SIGINT and SIGTERM handling: pass SIGINT on to the current foreground
 //! child and to the daemon, SIGTERM to a background filegen, then exit 130.
 //!
-//! On Windows nothing is installed yet and `block` blocks nothing: Ctrl-C
-//! reaches every process of the console, the children too. Passing the
-//! harness's own Ctrl-C on to the children it started in groups of their
-//! own is #551.
+//! On Windows the same, with console events: on Ctrl-C, Ctrl-Break or the
+//! console closing, the harness sends Ctrl-Break to each child (each leads
+//! a process group of its own, which Ctrl-C does not reach), waits up to
+//! [`STOP_WAIT`] for them to exit, and exits 130. It waits, where Unix
+//! leaves the children to finish alone, because the children are in a job
+//! that ends with the harness. A second event exits at once.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 #[cfg(unix)]
 use nix::sys::signal::{
     pthread_sigmask, sigaction, SaFlags, SigAction, SigHandler, SigSet, SigmaskHow, Signal,
 };
+
+/// Set once a stop has begun (Windows): threads that see a child exit
+/// meanwhile wait for the handler to end the process
+/// ([`hold_if_stopping`]), so the harness neither reports that exit as a
+/// failure nor exits before the other children have stopped.
+static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// The process-wide daemon pid slot: 0 while no daemon is running.
 static DAEMON_PID: OnceLock<Arc<AtomicI32>> = OnceLock::new();
@@ -74,7 +82,57 @@ pub fn install() -> Arc<AtomicI32> {
     slot.store(0, Ordering::SeqCst);
     #[cfg(unix)]
     install_handlers();
+    #[cfg(windows)]
+    crate::sys::on_console_event(on_console_event).expect("installing the console event handler");
     Arc::clone(slot)
+}
+
+/// How long the Windows handler waits for the children to stop before it
+/// exits, which ends the ones still running.
+#[cfg(windows)]
+pub const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The Windows handler, on a thread of its own: Ctrl-Break to each child,
+/// a wait for them, then exit 130; at once on a second event.
+#[cfg(windows)]
+fn on_console_event() {
+    if STOPPING.swap(true, Ordering::SeqCst) {
+        std::process::exit(130);
+    }
+    // Wait out a spawn in progress, so its pid is in its slot; never
+    // released, so no child starts after this.
+    let _gate = gate::lock();
+    let pids: Vec<u32> = [
+        CHILD_PID.load(Ordering::SeqCst),
+        BACKGROUND_PID.load(Ordering::SeqCst),
+        DAEMON_PID.get().map_or(0, |s| s.load(Ordering::SeqCst)),
+    ]
+    .into_iter()
+    .filter(|&p| p != 0)
+    .map(|p| p as u32)
+    .collect();
+    if !pids.is_empty() {
+        eprintln!(
+            "stopping: waiting up to {} s for the children to stop; press Ctrl-C again to stop at once",
+            STOP_WAIT.as_secs()
+        );
+    }
+    for &pid in &pids {
+        let _ = crate::sys::interrupt(pid);
+    }
+    crate::sys::wait_for_exit(&pids, STOP_WAIT);
+    std::process::exit(130);
+}
+
+/// Waits for the process to end if a stop has begun (only on Windows,
+/// where the handler runs beside the other threads): a thread that sees a
+/// child exit during a stop must not take it for a failure, nor return
+/// and end the process before the handler is done. Returns at once
+/// otherwise.
+pub fn hold_if_stopping() {
+    while STOPPING.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
 }
 
 #[cfg(unix)]
@@ -108,10 +166,16 @@ fn handled() -> SigSet {
 /// spawned meanwhile inherit the block. Child processes would too (std
 /// passes the mask on), but `process::spawn`'s `pre_exec` unblocks both
 /// signals in every child.
+///
+/// On Windows the handler runs on a thread of its own, so the guard is a
+/// lock the handler takes before it reads the slots: it waits until the
+/// guard drops. A thread may nest guards.
 #[must_use]
 pub struct Blocked {
     #[cfg(unix)]
     old: SigSet,
+    #[cfg(windows)]
+    _held: gate::Held,
 }
 
 /// Blocks SIGINT and SIGTERM on the calling thread until the guard drops.
@@ -126,10 +190,54 @@ pub fn block() -> Blocked {
     Blocked { old }
 }
 
-/// Blocks nothing: Windows has no signals to hold pending.
+/// Holds the console event handler off until the guard drops.
 #[cfg(windows)]
 pub fn block() -> Blocked {
-    Blocked {}
+    Blocked {
+        _held: gate::Held::new(),
+    }
+}
+
+/// The lock between `block` and the Windows handler. Re-entrant on one
+/// thread, so a guard taken inside another does not wait for itself.
+#[cfg(windows)]
+mod gate {
+    use std::cell::{Cell, RefCell};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static GATE: Mutex<()> = Mutex::new(());
+
+    thread_local! {
+        static DEPTH: Cell<u32> = const { Cell::new(0) };
+        static GUARD: RefCell<Option<MutexGuard<'static, ()>>> = const { RefCell::new(None) };
+    }
+
+    pub fn lock() -> MutexGuard<'static, ()> {
+        GATE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One level of a thread's hold on the gate.
+    pub struct Held(());
+
+    impl Held {
+        pub fn new() -> Held {
+            if DEPTH.get() == 0 {
+                let g = lock();
+                GUARD.with_borrow_mut(|slot| *slot = Some(g));
+            }
+            DEPTH.set(DEPTH.get() + 1);
+            Held(())
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            DEPTH.set(DEPTH.get() - 1);
+            if DEPTH.get() == 0 {
+                GUARD.with_borrow_mut(|slot| *slot = None);
+            }
+        }
+    }
 }
 
 #[cfg(unix)]

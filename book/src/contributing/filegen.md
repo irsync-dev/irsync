@@ -441,8 +441,10 @@ Windows treats the events differently once the handler returns:
   The checkpoints (every `checkpoint_steps` steps) are what a resume then
   starts from.
 
-There is no polite stop from another process yet: nothing like SIGTERM asks a
-`filegen` in the background to finish its step and save.
+From another process, the polite stop is Ctrl-Break sent to the process
+group `filegen` leads (`GenerateConsoleCtrlEvent`), which works when the two
+share a console. The stress harness starts `filegen` in a group of its own
+for that.
 
 **`unsafe`.** The Windows code has six `unsafe` blocks, each with its
 `// SAFETY:` comment: `GetFileInformationByHandleEx` reads a reparse point's
