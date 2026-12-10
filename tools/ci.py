@@ -43,9 +43,13 @@ local run and CI run the same commands.
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
                  does not compile there before CI does; only when named
+  coverage       every test under cargo-llvm-cov, which counts the lines
+                 the tests run; writes summary.md and lcov.info into
+                 target/coverage and fails only when a test does; only
+                 when named
 
-With no job it runs all of them but fuzz, miri and typecheck, the quick
-ones first.
+With no job it runs all of them but fuzz, miri, typecheck and coverage, the
+quick ones first.
 fuzz-build runs on Linux only, release-build on Linux and Windows (by
 name only), freebsd-build on FreeBSD only; a run of everything leaves each
 out elsewhere.
@@ -63,6 +67,7 @@ Environment:
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import filecmp
+import json
 import os
 import platform
 import re
@@ -79,7 +84,7 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
             "release-build"]
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
-JOBS = [*ALL_JOBS, "freebsd-build", "fuzz", "miri", "typecheck"]
+JOBS = [*ALL_JOBS, "freebsd-build", "fuzz", "miri", "typecheck", "coverage"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -281,6 +286,22 @@ def needs_check():
     need("pandoc", ["pandoc", "--version"])
     # Presence only: it reads an empty file and succeeds.
     need("mandoc", ["mandoc", "-T", "ascii", "/dev/null"])
+
+
+def needs_coverage():
+    global missing
+    need("cargo-nextest", ["cargo", "nextest", "--version"])
+    need("cargo-llvm-cov", ["cargo", "llvm-cov", "--version"])
+    # llvm-profdata and llvm-cov, which read what the tests recorded.
+    try:
+        r = subprocess.run(["rustup", "component", "list", "--installed"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        ok = r.returncode == 0 and any(line.startswith("llvm-tools") for line in r.stdout.splitlines())
+    except OSError:
+        ok = False
+    if not ok:
+        err("ci.sh: the llvm-tools component of Rust not found; tools/dev-setup.sh installs it or says how")
+        missing = True
 
 
 def needs_deny():
@@ -741,6 +762,76 @@ def job_miri():
         raise Failed(1)
 
 
+def coverage_summary(path):
+    """The summary of a coverage run as Markdown, from the JSON that
+    `cargo llvm-cov report --json --summary-only` wrote to path: the totals,
+    then a line per crate."""
+    with open(path) as f:
+        data = json.load(f)["data"][0]
+
+    def share(covered, count):
+        return f"{100 * covered / count:.1f}%" if count else "-"
+
+    def of(kind):
+        t = data["totals"][kind]
+        return share(t["covered"], t["count"])
+
+    crates = {}
+    for entry in data["files"]:
+        name = entry["filename"].replace("\\", "/")
+        # crates/NAME/src/...; anything else goes under its first folder.
+        parts = os.path.relpath(name, ROOT).replace("\\", "/").split("/") if os.path.isabs(name) else name.split("/")
+        crate = parts[1] if parts[0] == "crates" and len(parts) > 1 else parts[0]
+        lines = entry["summary"]["lines"]
+        have = crates.setdefault(crate, [0, 0])
+        have[0] += lines["covered"]
+        have[1] += lines["count"]
+    total = data["totals"]["lines"]
+    out = ["## Test coverage", "",
+           f"The tests run {of('lines')} of the lines ({total['covered']} of {total['count']}), "
+           f"{of('functions')} of the functions and {of('regions')} of the regions.", "",
+           "| Crate | Lines | Run by a test | Share |", "| --- | ---: | ---: | ---: |"]
+    for crate in sorted(crates):
+        covered, count = crates[crate]
+        out.append(f"| {crate} | {count} | {covered} | {share(covered, count)} |")
+    return "\n".join(out) + "\n"
+
+
+def job_coverage():
+    """Every test, the slow ones too, in a build that counts which lines
+    run (cargo-llvm-cov), then the count: target/coverage/summary.md, which
+    is also printed, and lcov.info, the per-line data that editors and
+    coverage viewers read. It only reports: a low number fails nothing, a
+    failing test does. The doc tests are left out (counting them needs a
+    nightly), and so is what the netstress tests' fault binaries run: that
+    build is in a folder of its own, which the report does not read, and
+    counting it moved the total by a hundredth of a percent."""
+    out = os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "coverage")
+    os.makedirs(out, exist_ok=True)
+    # As in check: a test compares the commit the build script baked in.
+    touch("crates/irsync-engine/build.rs")
+    # What an earlier run recorded and built: --no-report below keeps it
+    # otherwise, and the report would count it too.
+    run(["cargo", "llvm-cov", "clean", "--workspace"])
+    # nextest starts a process per test, and each would write a file of its
+    # own, 13 GB in all. With this name the runs of one binary share at
+    # most 8 files and add their counts up in them.
+    env = dict(os.environ, LLVM_PROFILE_FILE_NAME="irsync-%8m.profraw")
+    run(["cargo", "llvm-cov", "nextest", "--no-report", "--locked", "--workspace", "--all-features",
+         "--profile", "ci", "--run-ignored", "all"], env=env)
+    summary_json = os.path.join(out, "summary.json")
+    run(["cargo", "llvm-cov", "report", "--lcov", "--output-path", os.path.join(out, "lcov.info")])
+    run(["cargo", "llvm-cov", "report", "--json", "--summary-only", "--output-path", summary_json])
+    text = coverage_summary(summary_json)
+    with open(os.path.join(out, "summary.md"), "w") as f:
+        f.write(text)
+    print("\n" + text, flush=True)
+    # On GitHub, the run's own page shows it.
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(text)
+
+
 def job_typecheck():
     """Clippy for each platform in tools/typecheck-targets, on the whole
     workspace but the crates its line leaves out, through tools/typecheck-target.sh, which needs no C
@@ -1019,7 +1110,7 @@ def main(argv):
         if arg in JOBS:
             jobs += f" {arg}"
         else:
-            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build fuzz miri typecheck)")
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build fuzz miri typecheck coverage)")
             return 2
     if not jobs:
         jobs = " ".join(ALL_JOBS)

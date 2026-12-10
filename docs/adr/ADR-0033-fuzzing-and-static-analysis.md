@@ -4,7 +4,7 @@
 - **Date:** 2026-11-19
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `fuzz`, `irsync-proto`, `irsync-engine`, `area:tests`, `area:ci`, `area:security`
-- **Issues:** [#124](https://github.com/irsync-dev/irsync/issues/124), [#126](https://github.com/irsync-dev/irsync/issues/126), [#210](https://github.com/irsync-dev/irsync/issues/210), [#329](https://github.com/irsync-dev/irsync/issues/329)
+- **Issues:** [#124](https://github.com/irsync-dev/irsync/issues/124), [#126](https://github.com/irsync-dev/irsync/issues/126), [#210](https://github.com/irsync-dev/irsync/issues/210), [#329](https://github.com/irsync-dev/irsync/issues/329), [#596](https://github.com/irsync-dev/irsync/issues/596)
 - **Pull requests:** [#129](https://github.com/irsync-dev/irsync/pull/129), [#135](https://github.com/irsync-dev/irsync/pull/135), [#142](https://github.com/irsync-dev/irsync/pull/142), [#150](https://github.com/irsync-dev/irsync/pull/150), [#218](https://github.com/irsync-dev/irsync/pull/218), [#230](https://github.com/irsync-dev/irsync/pull/230), [#237](https://github.com/irsync-dev/irsync/pull/237), [#372](https://github.com/irsync-dev/irsync/pull/372), [#426](https://github.com/irsync-dev/irsync/pull/426), [#428](https://github.com/irsync-dev/irsync/pull/428), [#450](https://github.com/irsync-dev/irsync/pull/450)
 - **Supersedes:** none
 
@@ -252,7 +252,8 @@ decision 21 applied to CodeQL:
 
 - A check that is fast and exact is required from the start (the unsafe
   lints, zizmor, the fuzz seeds).
-- A check that is slow runs on a schedule (the fuzzing itself, Miri).
+- A check that is slow runs on a schedule (the fuzzing itself, Miri,
+  and since 2026-12-10 the coverage count).
 - A check that may raise false alarms starts advisory. It reports, and
   becomes part of `CI result` only once it has been quiet for a few
   weeks (CodeQL).
@@ -319,6 +320,29 @@ reports blocks the merge. So decision 21 was extended the same day:
 making CodeQL required is a settings change plus one change in
 `codeql.yml`, where the skip has to move into a job, as `ci.yml` does
 with its `changes` job.
+
+### Amendment: test coverage is measured every night (2026-12-10)
+
+[#596](https://github.com/irsync-dev/irsync/issues/596). Nobody measured how much of the code the tests run, so
+nobody could say which parts were untested. `tools/ci.sh coverage` now
+runs every test under cargo-llvm-cov and writes the count: a summary per
+crate, and the per-line data as an lcov file.
+
+- **Where it runs: every night**, in `nightly.yml`, and on your machine
+  when you name it. It builds and runs every test a second time, so by
+  the rule above it is a slow check and stays off pull requests.
+- **It reports and fails nothing.** There is no lowest allowed number. A
+  number that must not fall invites tests written for the number.
+- **No outside service.** The summary goes on the run's page and into an
+  artifact. Codecov and its like need a token and a third-party GitHub
+  App ([ADR-0029](ADR-0029-repository-governance-and-hardening.md)), for a number that one line of the log already gives.
+- **Left out:** the doc tests, which only a nightly compiler can count,
+  and what the netstress tests' fault binaries run. Those are built into
+  a folder of their own, which the report does not read; counting them
+  by hand moved the total by a hundredth of a percent.
+
+cargo-llvm-cov is pinned and hash-checked like the other tools
+([ADR-0030](ADR-0030-dependencies-and-pinned-tools.md)).
 
 ### What the code does today (2026-12-10)
 

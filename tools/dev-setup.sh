@@ -6,9 +6,10 @@
 # Installs what it can without root: rustup itself, the toolchain from
 # rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux,
 # the targets tools/ci.sh typecheck checks (tools/typecheck-targets),
-# the nightly from fuzz/rust-toolchain.toml, and cargo-nextest, cargo-deny,
-# cargo-fuzz, zizmor, dist, actionlint, shellcheck, mdbook, mdbook-d2 and
-# d2. Those ten are downloaded from their release pages and checked against
+# the nightly from fuzz/rust-toolchain.toml, the llvm-tools component, and
+# cargo-nextest, cargo-deny, cargo-fuzz, cargo-llvm-cov, zizmor, dist,
+# actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc that builds
+# the text man pages. Those twelve are downloaded from their release pages and checked against
 # SHA-256s kept here; cargo builds one of the crates only where it has no
 # binary for the machine, or the hashes here are for another version than
 # CI's (actionlint, shellcheck and d2 are not crates; where there is no
@@ -20,7 +21,8 @@
 #
 # On Windows, run it in Git Bash. There it checks only what the Windows
 # jobs need: the MSVC build tools, Developer Mode and a short target
-# directory instead of the Unix system tools, and no cargo-fuzz or nightly.
+# directory instead of the Unix system tools, and no cargo-fuzz, nightly,
+# cargo-llvm-cov or llvm-tools.
 #
 # --check changes nothing; it only reports. The exit status is 1 when
 # something required is missing, else 0. Missing optional tools, and ones

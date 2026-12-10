@@ -6,6 +6,10 @@
 # Also runs the tests that Miri can run (tools/ci.sh miri), which catches
 # undefined behaviour in unsafe code. See "Static analysis" in the same
 # chapter.
+#
+# And measures how much of the code the tests run (tools/ci.sh coverage).
+# The numbers are on the run's page and in its coverage artifact. See
+# "Coverage" in the same chapter.
 
 name: Nightly
 
@@ -102,3 +106,40 @@ jobs:
           cargo "+$nightly" miri setup
       - name: Run the tests under Miri
         run: tools/ci.sh miri
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # llvm-tools reads what the tests recorded.
+      - name: Install Rust (the version in rust-toolchain.toml) with llvm-tools
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools-preview
+          rustc --version
+      # tools/dev-setup.sh reads cargo-llvm-cov's version from here.
+      - name: Install cargo-nextest, cargo-llvm-cov and uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.151,cargo-llvm-cov@0.9.4,uv@0.13.8
+          fallback: none
+      - name: Install rsync (reference implementation for the comparison test)
+        run: |
+          if ! command -v rsync >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y rsync
+          fi
+          rsync --version | sed -n 1p
+      # Writes the summary to the run's page too. A low number fails
+      # nothing; a failing test does.
+      - name: Run the tests and count what they cover
+        run: tools/ci.sh coverage
+      - name: Upload the summary and the per-line data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: |
+            target/coverage/summary.md
+            target/coverage/lcov.info

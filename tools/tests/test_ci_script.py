@@ -1,5 +1,6 @@
-"""Tests for tools/ci.sh: the freebsd-build, fuzz, workflows, miri, check and typecheck jobs."""
+"""Tests for tools/ci.sh: the freebsd-build, fuzz, workflows, miri, coverage, check and typecheck jobs."""
 import ast
+import json
 import os
 import platform
 import shutil
@@ -200,6 +201,87 @@ class CiScriptTests(unittest.TestCase):
         # Slow: never part of a run of every job.
         self.assertIn("check", ci_constant("ALL_JOBS"))
         self.assertNotIn("miri", ci_constant("ALL_JOBS"))
+
+    # The coverage job. This rustup has the llvm-tools component.
+    LLVM_TOOLS = 'case "$*" in "component list"*) echo llvm-tools-x ;; *) echo "rustc 1.0.0" ;; esac'
+
+    def test_help_lists_coverage(self):
+        r = subprocess.run([CI, "--help"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertRegex(r.stdout, r"(?m)^  coverage ")
+
+    def test_coverage_only_when_named(self):
+        # Runs every test a second time: never part of a run of every job.
+        self.assertIn("check", ci_constant("ALL_JOBS"))
+        self.assertNotIn("coverage", ci_constant("ALL_JOBS"))
+
+    def test_coverage_needs_cargo_llvm_cov(self):
+        r = self.run_with(["coverage"], 'case "$1" in llvm-cov) exit 101 ;; esac; exit 0',
+                          rustup=self.LLVM_TOOLS)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cargo-llvm-cov not found; tools/dev-setup.sh", r.stderr)
+
+    def test_coverage_needs_llvm_tools(self):
+        r = self.run_with(["coverage"], 'echo "cargo $*" >&2; exit 0')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the llvm-tools component of Rust not found; tools/dev-setup.sh", r.stderr)
+        self.assertNotIn("cargo llvm-cov nextest", r.stderr)
+
+    def test_coverage_runs_every_test_and_writes_the_summary(self):
+        tmp = tempfile.mkdtemp(prefix="ci-coverage-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+
+        def entry(path, count, covered):
+            return {"filename": os.path.join(ROOT, *path.split("/")),
+                    "summary": {"lines": {"count": count, "covered": covered}}}
+        report = json.dumps({"data": [{
+            "files": [entry("crates/pbwalk/src/walk.rs", 30, 15), entry("crates/irsync-glob/src/lib.rs", 10, 8),
+                      entry("crates/pbwalk/src/lib.rs", 10, 5)],
+            "totals": {"lines": {"count": 50, "covered": 28}, "functions": {"count": 4, "covered": 3},
+                       "regions": {"count": 100, "covered": 50}}}]})
+        # A cargo that logs each call with the name the counts are written
+        # under, and writes the report where the last argument says.
+        cargo = f"""echo "$LLVM_PROFILE_FILE_NAME: $*" >> {tmp}/calls
+case "$*" in
+  *"report --json"*) while [ $# -gt 1 ]; do shift; done; printf '%s\n' '{report}' > "$1" ;;
+esac
+exit 0"""
+        r = self.run_with(["coverage"], cargo, rustup=self.LLVM_TOOLS,
+                          env={"CARGO_TARGET_DIR": f"{tmp}/target", "GITHUB_STEP_SUMMARY": f"{tmp}/step"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(f"{tmp}/calls") as f:
+            calls = [c for c in f.read().splitlines() if " llvm-cov " in c and "--version" not in c]
+        out = f"{tmp}/target/coverage"
+        self.assertEqual(calls, [
+            # Before the run: --no-report keeps what an earlier one recorded.
+            ": llvm-cov clean --workspace",
+            # No %p in the name: a file per test process fills the disk.
+            "irsync-%8m.profraw: llvm-cov nextest --no-report --locked --workspace --all-features "
+            "--profile ci --run-ignored all",
+            f": llvm-cov report --lcov --output-path {out}/lcov.info",
+            f": llvm-cov report --json --summary-only --output-path {out}/summary.json",
+        ])
+        want = """## Test coverage
+
+The tests run 56.0% of the lines (28 of 50), 75.0% of the functions and 50.0% of the regions.
+
+| Crate | Lines | Run by a test | Share |
+| --- | ---: | ---: | ---: |
+| irsync-glob | 10 | 8 | 80.0% |
+| pbwalk | 40 | 20 | 50.0% |
+"""
+        for path in (f"{out}/summary.md", f"{tmp}/step"):
+            with open(path) as f:
+                self.assertEqual(f.read(), want, path)
+        self.assertIn(want, r.stdout)
+
+    def test_coverage_fails_when_a_test_does(self):
+        tmp = tempfile.mkdtemp(prefix="ci-coverage-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        r = self.run_with(["coverage"], 'case "$*" in *" nextest --no-report "*) exit 100 ;; esac; exit 0',
+                          rustup=self.LLVM_TOOLS, env={"CARGO_TARGET_DIR": f"{tmp}/target"})
+        self.assertEqual(r.returncode, 100)
+        self.assertNotIn(" report ", r.stdout)
 
     def run_check(self, args, uname, fakes=None, fail=None, env=None):
         """Runs ci.sh with a fake cargo that succeeds and logs each call as
