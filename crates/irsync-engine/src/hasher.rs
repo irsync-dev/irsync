@@ -32,8 +32,8 @@ pub const LARGE_FILE: u64 = 4 << 20;
 
 /// Large files read at once, whatever a hasher's worker limit. On a spinning
 /// disk many small files in flight let it order its reads, while more than
-/// a few long sequential reads make it seek between them (see
-/// `docs/IRSYNC_DECISIONS.md`, 2.1 item 7).
+/// a few long sequential reads make it seek between them (see decision 8 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const LARGE_WORKERS: usize = 4;
 
 /// Clones share the worker limits, the counters and the activity marker.

@@ -16,11 +16,12 @@ are not.
 
 It is a separate rig; irsync-stress tests over loopback without faults.
 [How netstress works](netstress-internals.md) explains the simulated network
-inside. The design is in
-[2026-11-06-network-faults-design.md](../../../docs/superpowers/specs/2026-11-06-network-faults-design.md);
-the calls made while building it, and the results of the first real runs,
-are in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+inside. The design and the calls made while building it are in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md);
+the results of the first real runs are in
+[ADR-0012](../../../docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md)
+and
+[ADR-0024](../../../docs/adr/ADR-0024-performance-and-durability-defaults.md).
 
 ## Use
 
@@ -238,8 +239,11 @@ To tell an irsync problem from a problem with the simulation, change one
 thing and run the same seed again. If a failure goes away with gentler
 numbers in the profile, the profile was too harsh. If it stays even under
 `test-blackout`, which has no shaping at all, look at irsync or the
-transport. The first-run findings and the open questions are in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+transport. The first-run findings are in
+[ADR-0012](../../../docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md)
+("No sender-stopped timeout"); the open questions are under "Open points"
+there and in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md).
 
 ### Using the fault layer by hand
 
@@ -286,8 +290,9 @@ To change numbers, edit those tables and rebuild the fault build. The unit
 tests in [`link.rs`](../../../crates/irsync-engine/src/net/netsim/link.rs) and [`outage.rs`](../../../crates/irsync-engine/src/net/netsim/outage.rs) check some
 profile behaviour (for example that 4G loses about 1% in bursts, and that
 `dsl-video`'s video leaves room for irsync); a big change may need their
-bounds updated. Record why in
-[NETSTRESS_DECISIONS.md](../../../docs/NETSTRESS_DECISIONS.md).
+bounds updated. Say why in the pull request. The reasons
+for today's numbers are under "The profiles" in
+[ADR-0025](../../../docs/adr/ADR-0025-network-fault-testing.md).
 
 To add a profile:
 
@@ -497,7 +502,7 @@ file's largest chunk, so that chunk arrives over several connections. `irsync-ne
 A fast, clean long-distance link: 100 Mbit/s each way, 40 ms of delay in
 each direction (80 ms round trip), a 2 MiB queue, no loss, no outages. It
 was added to measure how `--parallel` bounds files per round trip (see
-[`IRSYNC_DECISIONS.md`](../../../docs/IRSYNC_DECISIONS.md), 2.1 item 7); set `IRSYNC_NETSIM` by hand, as for
+decision 8 in [ADR-0024](../../../docs/adr/ADR-0024-performance-and-durability-defaults.md)); set `IRSYNC_NETSIM` by hand, as for
 `test-slow`. `irsync-netstress` does not offer it.
 
 #### Where the numbers come from
@@ -554,11 +559,13 @@ An iteration passes when everything irsync-stress checks passes:
 
 and the network side looks right too:
 
-- the client log says `netsim active` (the fault layer was on),
 - every dead zone that opened was followed by the **same** session
   resuming (`session started ... resumed=true` with the first session's id),
 - there was no reconnect outside a dead zone,
 - the daemon is still running afterwards.
+
+Before any of this, the rig looks for `netsim active` in the client log.
+Without it the fault layer was off, and the run stops with exit 2.
 
 Across the whole run:
 
@@ -627,7 +634,6 @@ The possible reasons on the extra line:
 
 | Reason | Meaning |
 | --- | --- |
-| `fault layer not active` | The client log has no `netsim active` line. |
 | `reconnect without a dead zone (N time(s))` | The client decided the connection was dead and reconnected while the link was up (no dead zone open). The link was slow or lossy, but not down. |
 | `dead zone did not end in a resumed session (D dead zone(s), R resumed)` | A dead zone opened, but afterwards the client did not resume the session it had before: it started a fresh one, never got back, or the sync ended. |
 
@@ -637,7 +643,7 @@ The possible reasons on the extra line:
 | --- | --- |
 | `0` | Every iteration passed. |
 | `1` | At least one iteration failed (file checks or network checks), or a partial file was left behind. |
-| `2` | The rig could not do its job: bad arguments, a root that is not empty, a missing tool, an irsync without the fault layer, the daemon did not start or died, the ping round failed, a tool failed, or the client exited with something other than 0 or 23. |
+| `2` | The rig could not do its job: bad arguments, a root that is not empty, a missing tool, an irsync without the fault layer, a client log without `netsim active`, the daemon did not start or died, the ping round failed, a tool failed, or the client exited with something other than 0 or 23. |
 | `3` | The profile has dead zones but none opened in the whole run, so the reconnect path was never tested. This is not a pass. Usually the trees were too small; raise `--max-total-size`. |
 | `4` | `--concurrent` only: no file changed during a sync was ever placed, so the run tested nothing. |
 | `130` | Interrupted (Ctrl-C or SIGTERM). The daemon and any running client are stopped first. |

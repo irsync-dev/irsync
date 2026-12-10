@@ -11,8 +11,9 @@ usage: tools/labels.sh [check] [--repo R]
 check   prints each difference between GitHub's labels and the file, and
         each open issue that breaks the rules: no type: label or more than
         one, no area: label, or a label the file doesn't have. An issue with
-        area:foundational (#24) needs no type: label. Exit 1 if anything is
-        printed. Only reads.
+        area:foundational (#24) needs no type: label. Exit 1 if it finds
+        any; else it prints "All labels and issues match." and exits 0. Only
+        reads.
 apply   creates and updates GitHub's labels to match the file. With
         --prune it also deletes the labels the file doesn't have. Never
         changes an issue.

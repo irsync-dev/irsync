@@ -12,10 +12,8 @@ reported and, unless `--keep-going` is given, ends the run. It touches no
 network beyond loopback; [irsync-netstress](netstress.md) runs the same loop
 over a simulated bad network.
 
-The design is in
-[2026-10-21-stress-harness-design.md](../../../docs/superpowers/specs/2026-10-21-stress-harness-design.md),
-the calls made while building it and the bugs it found in
-[IRSYNC_HARNESS_DECISIONS.md](../../../docs/IRSYNC_HARNESS_DECISIONS.md).
+The design, the calls made while building it and its runs are in
+[ADR-0020](../../../docs/adr/ADR-0020-stress-harness.md).
 [Hunting bugs](bug-hunting.md) is the strategy for making it find more.
 
 ## Run the loop
@@ -204,9 +202,14 @@ client exit, such as 25 from `--max-delete`, is a harness error.
 
 ### Bugs the harness has found
 
-Each is fixed, with a regression test in the `irsync` crate.
-[IRSYNC_HARNESS_DECISIONS.md](../../../docs/IRSYNC_HARNESS_DECISIONS.md)
-has the full record of each.
+Each is fixed, with a regression test in the `irsync` crate. The full
+record of each is in the ADR for the code it was in:
+[ADR-0014](../../../docs/adr/ADR-0014-receiver-write-containment.md)
+for the long names,
+[ADR-0012](../../../docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md)
+for the watchdog, and
+[ADR-0007](../../../docs/adr/ADR-0007-metadata-and-special-files.md)
+for the others.
 
 | Bug | Found by | Regression tests |
 | --- | --- | --- |

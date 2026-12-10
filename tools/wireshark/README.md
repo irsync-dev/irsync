@@ -12,11 +12,11 @@ of a capture with its size.
 
 ## Files
 
-- `open-capture.sh FILE` starts `wireshark` with the two settings below and
+- `open-capture.py FILE` starts `wireshark` with the two settings below and
   the `crates/irsync-proto/proto/` directory found relative to the script. Nothing is saved.
-  On macOS, `wireshark` may not be on `PATH`; use
-  `/Applications/Wireshark.app/Contents/MacOS/Wireshark` (put it on `PATH`
-  or edit the script).
+  uv runs it; `open-capture.sh` and `open-capture.cmd` are stand-ins that
+  start it. `wireshark` must be on `PATH`. On macOS it may not be: add
+  `/Applications/Wireshark.app/Contents/MacOS` to `PATH`.
 - `profile/` is a Wireshark configuration profile for those who want the
   settings kept. In Wireshark: Configuration Profiles, Import, From
   Directory, pick `profile/`. Then edit the one line in
@@ -59,13 +59,13 @@ IRSYNC_KEEP_CAPTURE=/tmp/cap cargo test -q -p irsync --test capture
 ```
 
 then, from the repository root (use `/tmp/irsync-proto` instead of
-`$PWD/proto` on Ubuntu, see above):
+`$PWD/crates/irsync-proto/proto` on Ubuntu, see above):
 
 ```sh
 tshark -r /tmp/cap/c.pcapng -o protobuf.default_type:irsync.capture.v1.Record \
-  -o "uat:protobuf_search_paths:\"$PWD/proto\",\"TRUE\"" -V | grep -m3 'irsync.v1.Hello'
+  -o "uat:protobuf_search_paths:\"$PWD/crates/irsync-proto/proto\",\"TRUE\"" -V | grep -m3 'irsync.v1.Hello'
 tshark -r /tmp/cap/c.pcapng -o protobuf.default_type:irsync.capture.v1.Record \
-  -o "uat:protobuf_search_paths:\"$PWD/proto\",\"TRUE\"" -q -z flow,any,network
+  -o "uat:protobuf_search_paths:\"$PWD/crates/irsync-proto/proto\",\"TRUE\"" -q -z flow,any,network
 ```
 
 The first prints `Message: irsync.v1.Hello` lines. The second draws rows

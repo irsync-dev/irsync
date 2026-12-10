@@ -457,8 +457,9 @@ impl FileId {
     }
 }
 
-/// Fails unless the `.part` path still names the file we hold open (`held`),
-/// so a rename by path can only move the file that was verified.
+/// Fails unless the `.part` name still names the file we hold open (`held`)
+/// in the directory the writer holds, so the rename by that name can only
+/// move the file that was verified.
 fn still_same_file(held: FileId, part: &At) -> io::Result<()> {
     if FileId::of_regular(&part.lstat()?) != Some(held) {
         return Err(io::Error::other(format!(
@@ -1568,8 +1569,9 @@ impl Verified {
         );
         let (entry, opts) = (entry.clone(), *opts);
         let placed = tokio::task::spawn_blocking(move || {
-            // Metadata goes through the held descriptor; the rename (by
-            // path) only once the path still names that very file. In
+            // Metadata goes through the held descriptor; the rename (by name,
+            // in the directory the writer holds) only once that name still
+            // names that very file. In
             // place, the file is already at its name. A directory at the
             // destination fails the rename (`EISDIR`), never replaced.
             // Without `-p` the file gets the mode a new file would have

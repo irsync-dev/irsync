@@ -28,12 +28,13 @@ and [Connections](https://irsync.org/book/explanation/connections).
 
 Who can send irsync data, what stops each of them, and what irsync does not
 defend against is in the
-[Threat model](https://irsync.org/dev/explanation/threat-model).
+[Threat model](https://dev.irsync.org/dev/explanation/threat-model).
 
 ## How releases are built
 
-Every release is built by GitHub Actions from a tag that can't be moved
-after it's pushed. Each archive, installer and package carries a signed
+Every release is built by GitHub Actions. Publishing the release
+creates its tag, and the tag can't be moved or deleted afterwards. Each
+archive, installer and package carries a signed
 attestation of the commit and workflow that built it, and a published
 release can't be changed. To check a download, see
 [Verify a download](https://irsync.org/book/how-to/verify-a-download).
@@ -66,4 +67,4 @@ kept offline.
 The project's OpenSSF Scorecard result is at
 [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync).
 The low checks we accept are listed in
-[Supply chain security](https://irsync.org/dev/contributing/supply-chain).
+[Supply chain security](https://dev.irsync.org/dev/contributing/supply-chain).

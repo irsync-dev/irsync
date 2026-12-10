@@ -135,7 +135,8 @@ pub(crate) fn relay_from(s: Option<&str>) -> Result<Option<Relay>, String> {
 /// push, the daemon's for a pull. BBR keeps the bottleneck's queue short
 /// and copes with random loss (mobile links); Cubic fills the queue but
 /// keeps a link busy when the reverse path delays acknowledgements, e.g.
-/// an upload beside a saturated download (see `NETSTRESS_DECISIONS.md`).
+/// an upload beside a saturated download (see decision 5 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Congestion {
     #[default]

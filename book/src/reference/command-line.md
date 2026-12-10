@@ -279,7 +279,7 @@ With `--progress` (or `-P`) on a terminal, the client draws a live block at the 
 listing walk on both sides, a transfer bar with rsync's percent semantics, one
 row per file that is being hashed or has a data stream open and is not yet
 sent in full, and the deletion pass. The rows are as many as half the
-terminal's height allows. The files that are moving come first, fastest
+terminal's height allows, and at least 3. The files that are moving come first, fastest
 first, so that progress is what you see: then files being hashed, then idle
 ones, then stalled ones. A file much larger than the others (four times the
 typical file in flight, at most two of them) keeps its place at the top
@@ -409,7 +409,9 @@ and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
 
 - `-v` asks for the command's own extra output. Where a command has none,
   `-v` shows nothing more. `-vv` gives info logs, `-vvv` debug, `-vvvv`
-  trace, and `-vvvvv` trace plus every protocol message.
+  trace, and `-vvvvv` trace plus every protocol message. These are irsync's
+  own levels; the libraries it uses, such as iroh, log one step lower
+  (warnings at `-vv`, info at `-vvv`, debug from `-vvvv`).
 - `-q` logs errors only and prints no summary. It wins over `-v`. A
   management command or `pair` then also leaves out the lines that say what it
   did, such as `removed server myserver from …`. What the command is run for,
@@ -453,7 +455,9 @@ it is interrupted. At start it prints `endpoint id: <EndpointId>` and one
 `listening on: <socket>` line per bound socket on stdout. Logs go to stderr at
 warning level, counted like the sync's `-v`: `-vv` gives info, `-vvv` debug,
 `-vvvv` trace, `-vvvvv` trace plus every protocol message, `-q` errors only,
-and `RUST_LOG` overrides all of them. When stdout is a terminal, the daemon
+and `RUST_LOG` overrides all of them. These are irsync's own levels; the
+libraries it uses, such as iroh, log one step lower (warnings at `-vv`, info
+at `-vvv`, debug from `-vvvv`). When stdout is a terminal, the daemon
 first prints a banner with its version, relay and discovery settings.
 
 On Windows, Ctrl-C, Ctrl-Break or closing its console window stops the
@@ -540,6 +544,7 @@ terminal. `irsync man > irsync.txt` saves it.
 | `RUST_LOG` | The log filter, in place of the one `-v` and `-q` choose. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Export traces and metrics over OpenTelemetry to this endpoint. Overrides `[telemetry]` in the config file. |
 | `TERM` | `dumb` turns the live progress block off. |
+| `NO_COLOR` | When set, to any value, the live progress block is drawn without colour. |
 
 ## Exit codes
 

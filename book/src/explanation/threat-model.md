@@ -156,8 +156,9 @@ client's session, or exhaust the daemon.
   such as `state_dir`, the ids and addresses of the saved `[servers.*]` and
   the `[defaults]` settings. None of it is a secret.
 - **Who can reach the admin service.** Only a named client with `admin` set.
-  A key without it gets the plain answer `not allowed`, which says nothing
-  about the server. A change is checked on the server, against the config as
+  A key without it gets the plain answer `not allowed` (a key with no rights
+  at all is cut off before that, with no answer), which says nothing about
+  the server. A change is checked on the server, against the config as
   it is when the change lands, and applied all or nothing. A client cannot
   remove or lower its own `admin` right through it, so a slip does not lock
   it out. At most 100 changes go in one call, and a session idle for 10
@@ -248,10 +249,10 @@ is fine.
   virtual tables. In a redb manifest every entry carries a checksum of its
   path and content, and the manifest carries one of all its entries
   together, so an entry that is altered or gone is an error. The whole
-  file is verified before `update` writes to it, and a failure inside the
-  database engine is reported as a damaged manifest. These checksums catch
-  damage, not someone who rewrites the manifest and its checksums to
-  match.
+  file is verified each time it is opened, for reading too, and a failure
+  inside the database engine is reported as a damaged manifest. These
+  checksums catch damage, not someone who rewrites the manifest and its
+  checksums to match.
 
 **What is left:**
 
@@ -264,9 +265,12 @@ is fine.
   narrow what a crafted one can do; they do not make the database engines
   safe against every crafted file. A `.fileset.fjall` manifest is repaired
   when it is opened, even by `check`, so `check` can write into it. redb
-  does not check a file it only reads, and says that it may stop on one that
-  was altered; `fileset` turns that into an error, but nothing fuzzes redb's
-  reading of a crafted file here.
+  does not check a file while it reads it, and may stop on one that was
+  altered. So `fileset` has redb verify the whole file each time it opens
+  one, for `check` and `list` too, and reports a failure inside redb as a
+  damaged manifest. A fuzz target feeds altered files through the same open
+  and read. That lowers the risk; it does not prove that no crafted file
+  gets through.
 - Symlinks and setuid files arrive as they were. What other programs do with
   them is up to you.
 

@@ -1,0 +1,685 @@
+# ADR-0035: Use aws-lc-rs and ssh-key 0.7, and offer a hybrid post-quantum key exchange first
+
+- **Status:** Accepted
+- **Date:** 2026-11-20
+- **Author:** Michael Wildpaner @lambdanature
+- **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
+- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576)
+- **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577)
+- **Supersedes:** none
+
+This record was written after the fact. It is built from two entries of the
+project's supply-chain decision log (`docs/SUPPLY_CHAIN_DECISIONS.md`,
+decisions 24 and 25) and from the design spec for the post-quantum key
+exchange
+(`docs/superpowers/specs/2026-11-22-post-quantum-key-exchange-design.md`).
+Those files no longer exist. It covers irsync's cryptography crates (the TLS
+crypto library and the crate that reads and writes identity keys), the hybrid
+post-quantum key exchange, and the `pq_key_exchange` setting.
+
+## Summary
+
+irsync reads and writes its identity keys with `ssh-key` 0.7, and runs all its
+TLS on aws-lc-rs in place of ring. Every endpoint offers the hybrid key
+exchange `X25519MLKEM768` first, so a recording of a connection between two
+current irsyncs stays safe from a future quantum computer. A side that sets
+`pq_key_exchange = "require"` refuses any connection that did not get the
+hybrid; the default, `prefer`, still lets an older peer connect.
+
+## Context
+
+Three things came up within four days in November 2026.
+
+**The key crate carried known-weak code in the lock file.** irsync keeps its
+identities as Ed25519 keys in the OpenSSH format
+([ADR-0002](ADR-0002-peer-identity-and-grants.md)), read and written by the
+`ssh-key` crate. `ssh-key` 0.6 lists the old `rsa` and `crypto-bigint` crates
+as optional parts. irsync never builds them, but they sat in `Cargo.lock` with
+open advisories (RUSTSEC-2023-0071, RUSTSEC-2026-0387), next to a second,
+older copy of the curve crates that iroh already brings.
+[#154](https://github.com/irsync-dev/irsync/issues/154) collected such
+advisories for crates that are locked but never built.
+
+**A recorded connection could be decrypted later.** Someone who records an
+irsync connection today could decrypt it once a large enough quantum computer
+exists. The key exchange irsync used then, X25519, does not hold against that.
+The threat model promised that nobody between the client and the daemon can
+read the data, and said nothing about this case
+([#219](https://github.com/irsync-dev/irsync/issues/219)).
+
+**The fix needed another crypto library.** iroh 1.5 lets the caller pass a
+rustls crypto provider (`Endpoint::builder(..).crypto_provider(..)`). A
+provider whose key exchange list starts with `X25519MLKEM768` gives the
+hybrid: it stays safe as long as either X25519 or ML-KEM holds. ML-KEM needs
+iroh's `tls-aws-lc-rs` feature. ring, which irsync used until then, has no
+ML-KEM.
+
+Constraints that are not ours to change:
+
+- iroh uses the same crypto provider for its TLS to relays and lookup servers.
+  n0's relays and lookup servers did not support the hybrid at the time.
+- The hybrid key share is about 1.2 KB, so the first handshake message no
+  longer fits in one QUIC datagram.
+- Identity keys are Ed25519, and a new key type would have to come from iroh,
+  not from irsync.
+- Every irsync up to 0.1.0-beta.6 is built on ring and cannot do the hybrid.
+
+### Requirements
+
+- Must: no crate with an open advisory in `Cargo.lock` because of the key
+  crate, and one copy of the curve crates.
+- Must: identity keys stay in the OpenSSH format, readable by older irsync
+  versions and by `ssh-keygen`.
+- Must: two current irsyncs negotiate a key exchange that holds against a
+  quantum computer.
+- Must: an older irsync, n0's relays and the lookup servers keep working by
+  default.
+- Must: a user can turn the best effort into a guarantee, and the refused side
+  is told why.
+- Must: a key without a grant learns nothing new from a daemon.
+- Should: one crypto library in the build, not two.
+- Should: the negotiated group is visible in the output and the logs.
+
+### Out of scope
+
+- **Identity stays Ed25519.** A future quantum attacker could forge a daemon
+  or client key. That matters only once such a machine exists, and needs a new
+  key type in iroh. The keys and grants themselves are in
+  [ADR-0002](ADR-0002-peer-identity-and-grants.md).
+- **Who talks to whom** is as visible as before.
+- Release signatures and fileset manifests are a separate matter; release
+  signing is in [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md).
+- The rules that admit a dependency (`cargo deny`, the ban on a second version
+  of a crate, pinned tools) are in
+  [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md). This record keeps
+  only the two cryptography choices.
+- Relays and lookups as such are in
+  [ADR-0009](ADR-0009-discovery-relays-and-isolated-networks.md); the choice
+  between BBR and Cubic is in
+  [ADR-0024](ADR-0024-performance-and-durability-defaults.md); the TLS key log
+  (`SSLKEYLOGFILE`) is in [ADR-0028](ADR-0028-protocol-capture-and-pbwalk.md).
+
+## Options considered
+
+### The key crate (2026-11-20)
+
+The log named two: stay on `ssh-key` 0.6, or move to 0.7 while it was still a
+release candidate.
+
+- **`ssh-key` 0.6.** Good: a stable release. Bad: `rsa` and `crypto-bigint`
+  with open advisories in the lock file, and a second copy of the curve
+  crates.
+- **`ssh-key` 0.7.** Good: uses the fixed versions and shares iroh's copy of
+  the curve crates; fewer crates. Bad: a young major release, at first only a
+  release candidate, of the crate that reads and writes identity keys.
+
+The log recorded no other option.
+[#154](https://github.com/irsync-dev/irsync/issues/154) named two for the
+case that no newer `ssh-key` dropped the old crates:
+
+- **List the advisories in an `osv-scanner.toml`**, each with its reason, so
+  the OpenSSF Scorecard stops counting them and a new advisory still shows
+  up. The crates would stay in the lock file.
+- **Leave the Scorecard's score as it is** and keep the reason in the book.
+
+Neither was needed, because 0.7 dropped the old crates.
+
+### Post-quantum key exchange (2026-11-22)
+
+The four options of [#219](https://github.com/irsync-dev/irsync/issues/219):
+
+#### Option 1: Do nothing, document it
+
+Add a line to the threat model.
+
+- **Good:** no work, no new dependency.
+- **Bad:** no protection.
+
+#### Option 2: Prefer the hybrid, always on
+
+Switch to aws-lc-rs and put `X25519MLKEM768` first. An older irsync still
+connects, with the classical key exchange.
+
+- **Good:** two current irsyncs are protected without any setting.
+- **Bad:** costs the same as option 3 and gives no guarantee: a peer can
+  simply not offer the hybrid.
+
+#### Option 3: Option 2 plus a "require" setting
+
+A daemon or client setting that refuses a connection without the hybrid.
+
+- **Good:** a guarantee for whoever asks for it; older peers and n0's servers
+  keep working by default.
+- **Bad:** one more setting, and a new way for a connection to be refused.
+
+#### Option 4: Hybrid only
+
+Offer nothing but the hybrid.
+
+- **Good:** simplest to reason about.
+- **Bad:** breaks older peers. It also breaks n0's relays and lookup servers,
+  which do not support the hybrid yet, because iroh uses the same crypto
+  provider for them.
+
+The issue's starting guess was option 2 first, and option 3 once the
+negotiated group could be read. The measurements showed that it can be read,
+so option 3 was chosen at once.
+
+### The crypto library (2026-11-22)
+
+- **Keep ring.** It has no ML-KEM, so no hybrid.
+- **ring and aws-lc-rs side by side.**
+  [#219](https://github.com/irsync-dev/irsync/issues/219) asked whether to
+  carry both, since OpenTelemetry's exporter installed ring too. The
+  measurements showed it is not needed: `opentelemetry-otlp` has a
+  `tls-aws-lc` feature.
+- **aws-lc-rs everywhere.** One library, and the one rustls itself defaults
+  to. More C code than ring has.
+
+### How "require" is enforced (2026-11-23)
+
+- **A shorter offer:** the requiring side offers only the hybrid, and the
+  handshake fails otherwise. This breaks relay and lookup TLS, which share the
+  provider. The refused side gets no reason: a requiring daemon fails a
+  classical client's handshake at once, and a requiring client hangs against a
+  classical-only daemon until it times out
+  ([#241](https://github.com/irsync-dev/irsync/issues/241) names this as one
+  reason for the check).
+- **A check after the handshake:** both sides keep offering the classical
+  groups, and the requiring side looks at the negotiated group before any
+  irsync message. Chosen; the reasons are under Decision.
+
+## Decision
+
+### 1. `ssh-key` 0.7, not 0.6 (2026-11-20)
+
+This was decision 24 in `SUPPLY_CHAIN_DECISIONS.md`.
+
+We use `ssh-key` 0.7. Why: fewer crates, and no known-weak code in the lock
+file. Keys stay in the OpenSSH format, with the same cipher and key
+derivation. [#172](https://github.com/irsync-dev/irsync/pull/172) made the
+move, as part of [#154](https://github.com/irsync-dev/irsync/issues/154):
+`rsa` and `crypto-bigint` left both lock files, and the main one had 19 crates
+fewer.
+
+Cost if wrong, as recorded: a young major release can carry a bug in how
+identity keys are read and written.
+
+We took release candidates, pinned exactly (`=0.7.0-rc.12`), from 2026-11-20.
+[#211](https://github.com/irsync-dev/irsync/issues/211) tracked the final
+release. 0.7.0 came out on 2026-12-05, and since
+[#562](https://github.com/irsync-dev/irsync/pull/562) (merged 2026-12-09) it
+is an ordinary `"0.7"` requirement in `Cargo.toml`. `Cargo.lock` holds 0.7.0
+today.
+
+### 2. Prefer the hybrid, plus a "require" setting (2026-11-22)
+
+We chose option 3 of [#219](https://github.com/irsync-dev/irsync/issues/219),
+recorded with [#239](https://github.com/irsync-dev/irsync/pull/239):
+
+- irsync offers `X25519MLKEM768` first. A peer that does not know it, such as
+  an older irsync, still connects, with X25519.
+- A daemon or a client can be set to refuse a connection that did not
+  negotiate the hybrid. Without the setting the hybrid is a best effort.
+
+"Do nothing" gives no protection. "Prefer only" costs the same and gives no
+guarantee. "Hybrid only" breaks older peers and n0's relays and lookup
+servers.
+
+The work was split in two steps: step 1, the hybrid offered first
+([#240](https://github.com/irsync-dev/irsync/issues/240)), and step 2, the
+setting ([#241](https://github.com/irsync-dev/irsync/issues/241)).
+
+### 3. aws-lc-rs in place of ring (2026-11-22)
+
+This was decision 25 in `SUPPLY_CHAIN_DECISIONS.md`, carried out with
+[#240](https://github.com/irsync-dev/irsync/issues/240) in
+[#244](https://github.com/irsync-dev/irsync/pull/244).
+
+aws-lc-rs is the TLS crypto library for everything: iroh, noq, rustls and the
+OTLP exporter. Why: the hybrid needs ML-KEM and ring has none; and one crypto
+library, not two, the one rustls itself defaults to.
+
+Six crates came in: `aws-lc-rs`, `aws-lc-sys` (AWS's fork of BoringSSL, C and
+assembly, compiled from source by `cc`; no cmake or nasm is needed), and the
+build helpers `cmake`, `dunce`, `fs_extra` and `jobserver`.
+
+Cost if wrong, as recorded: more C code than ring has; the binary is about 4%
+larger and a CPU-bound transfer about 5% slower on x86_64. Going back is a
+change of features in `Cargo.toml`, and loses the hybrid.
+
+The key exchange list is set by irsync itself, in this order:
+`X25519MLKEM768`, `X25519`, `SECP256R1`, `SECP384R1`. rustls puts the hybrid
+first only when it is built with `prefer-post-quantum`, so irsync does not
+rely on rustls's order. The list lives in `crypto_provider` in
+`crates/irsync-engine/src/net/endpoint.rs`.
+
+The negotiated group is shown: at info level in the logs (`handshake done` on
+the client, `connection accepted` on the daemon, each with a `key_exchange`
+field), and in the client's `-vv` summary after `direct` or `relay`.
+
+**What is true now.** The source said that ring "leaves the build completely".
+That still holds for everything that ships: no normal or build dependency of
+the workspace reaches ring. ring 0.17 is in `Cargo.lock` again, but only
+through a dev-dependency: iroh's `test-utils` feature brings iroh's own relay
+server for `crates/irsync/tests/relay_guard.rs`. That server and its
+certificate crates (`rcgen`, `tokio-rustls-acme`, `x509-parser`,
+`rustls-webpki`, `tokio-websockets`) use ring, and they turn on the ring
+feature of rustls and noq-proto. So a test build holds both crypto libraries;
+a shipped build holds aws-lc-rs alone. `deny.toml` says so next to the
+exceptions it needs.
+
+### 4. `pq_key_exchange`: a check after the handshake (2026-11-23)
+
+The design of step 2 was approved by the maintainer on 2026-11-23 and carried
+out with [#241](https://github.com/irsync-dev/irsync/issues/241) in
+[#248](https://github.com/irsync-dev/irsync/pull/248).
+
+**The name.** The setting is `pq_key_exchange`, with the values `prefer` and
+`require`. It was first proposed as `key_exchange`; the longer name says what
+it is about.
+
+**A check, not a shorter offer.** Both sides keep offering the classical
+groups. The side that requires the hybrid looks at the negotiated group before
+it sends or reads any irsync message. This
+
+- keeps relay and lookup TLS working, which share the provider and cannot do
+  the hybrid yet,
+- lets the refusing side say why, instead of a failed handshake,
+- and is as safe as a shorter offer: nothing is sent before the check, and TLS
+  1.3 signs the whole handshake, so nobody on the path can remove the hybrid
+  from the offer without breaking the handshake.
+
+**Where it lives.**
+
+- Daemon: `[daemon] pq_key_exchange`, for the whole daemon. The key exchange
+  happens once per connection, before any path is named, and one rule is
+  easier to reason about than a mix. The daemon reads the setting at every
+  connection, so a reload applies it
+  ([ADR-0022](ADR-0022-daemon-reload-and-no-root.md)).
+- Client: the flag `--pq-key-exchange`, else the server's entry, else the
+  client-wide table. When this was decided the tables were `[client]` and the
+  host entry. Today they are `[defaults]` and `[servers.NAME]`
+  ([ADR-0003](ADR-0003-zero-config-single-config-file.md)).
+- The default is `prefer` on both sides, "for now". `require` as the default
+  would lock out every irsync up to 0.1.0-beta.6.
+
+**The error.**
+
+- The daemon checks the grant first, as before, so a stranger still learns
+  nothing. A granted client without the hybrid gets the connection closed,
+  before any `Hello` is read, with a reason that the client prints: "this
+  daemon requires post-quantum key exchange; upgrade irsync on the client"
+  (`PQ_REQUIRED_CLOSE` in `crates/irsync-engine/src/net/endpoint.rs`).
+- The close uses the code for a rejected connection (2). Every client, older
+  ones too, takes it as final and prints the reason. Another code would make
+  an older client redial for its whole reconnect window
+  ([ADR-0012](ADR-0012-resume-reconnect-and-watchdogs.md)).
+- A client that requires the hybrid and did not get it closes the connection
+  and says the same about the daemon, with the group it got and the hint to
+  upgrade the daemon or to use `--pq-key-exchange prefer`
+  (`check_pq_key_exchange` in
+  `crates/irsync-engine/src/session/reconnect.rs`). The refusal is final and
+  is not redialled. The exit code is that of other connection errors.
+- The client's check runs before the first message of a sync and of the
+  one-shot exchanges, such as an export listing.
+
+**Left for later: a finer setting on the daemon.** A setting per export or per
+grant can be added without changing this one. The daemon knows the negotiated
+group for the whole connection and learns the export from `Hello`, so it would
+refuse there, with an error message instead of a closed connection. `[daemon]
+pq_key_exchange = "require"` would stay the stricter rule that needs no
+`Hello`.
+
+### 5. Two gaps closed (2026-11-24)
+
+[#255](https://github.com/irsync-dev/irsync/issues/255), in
+[#285](https://github.com/irsync-dev/irsync/pull/285):
+
+- `irsync server add` takes `--pq-key-exchange prefer|require`, so the
+  per-server setting no longer needs a second `irsync config set`. (The issue
+  says `host add`; the command was renamed in between.) A `--congestion` flag
+  was considered there and left out, because no command has one.
+- Tests for a resumed connection, which the first version lacked.
+
+## Consequences
+
+### What gets better
+
+- A recording of a connection between two current irsyncs stays safe as long
+  as X25519 or ML-KEM holds. With `require`, a user can rely on it instead of
+  reading `-vv`.
+- An older irsync, the relays and the lookup servers keep working.
+- One crypto library in every shipped binary.
+- No crate with an open advisory in the lock file on account of the key crate,
+  and one copy of the curve crates.
+
+### What gets worse, or harder
+
+- More C code in the build than with ring, and six more crates.
+- The release binary grew from 18.5 MB to 19.2 MB (+4%), and a CPU-bound
+  transfer on x86_64 Linux is about 5% slower. On Apple silicon there is no
+  difference (see the measurements).
+- The first handshake flight needs two datagrams, not one. With `congestion =
+  "cubic"` that costs up to about 26 ms per connection
+  ([#434](https://github.com/irsync-dev/irsync/issues/434)).
+- With `prefer`, a peer without the hybrid gets X25519 alone, without a
+  warning. Only `-vv` and the logs show it.
+
+### Risks
+
+- **A bug in a young `ssh-key` release** in how identity keys are read and
+  written. Reduced by a hand check on 2026-11-20 (see below) and by the
+  identity tests. The hand check was not repeated for the final 0.7.0
+  ([#562](https://github.com/irsync-dev/irsync/pull/562)); the tests pass.
+- **Lost handshake datagrams.** Two datagrams give more chances for a loss on
+  a poor link, and each loss costs a timeout. Not measured yet
+  ([#441](https://github.com/irsync-dev/irsync/issues/441)).
+- **Small ARM machines.** aws-lc-rs picks its assembly by CPU and system. A
+  core without the crypto extensions could behave differently from the
+  machines measured ([#442](https://github.com/irsync-dev/irsync/issues/442)).
+- **A lost close reason.** Under load, noq can let a stateless reset replace
+  the daemon's close reason, so a refused client may see a reset and not the
+  message (n0-computer/noq#919;
+  [#506](https://github.com/irsync-dev/irsync/issues/506),
+  [#576](https://github.com/irsync-dev/irsync/issues/576)).
+
+### Open points
+
+- [#539](https://github.com/irsync-dev/irsync/issues/539) collects what is
+  left to measure and tune; its parts are
+  [#434](https://github.com/irsync-dev/irsync/issues/434),
+  [#441](https://github.com/irsync-dev/irsync/issues/441) and
+  [#442](https://github.com/irsync-dev/irsync/issues/442).
+- [#434](https://github.com/irsync-dev/irsync/issues/434): with `congestion =
+  "cubic"`, the first flight of a hybrid handshake waits up to 26 ms. Open: a
+  fix in noq's pacer, a lower `initial_rtt` in irsync's transport settings, or
+  documenting the cost.
+- [#441](https://github.com/irsync-dev/irsync/issues/441): the hybrid on a
+  link with delay and loss.
+- [#442](https://github.com/irsync-dev/irsync/issues/442): the hybrid, and
+  ring against aws-lc-rs, on aarch64 Linux. Needs hardware.
+- [#576](https://github.com/irsync-dev/irsync/issues/576): make the tests
+  require the daemon's close reason again once irsync is on a noq release with
+  noq#924.
+- A `pq_key_exchange` setting per export or per grant: left for later, no
+  issue.
+- `require` as the default: not now; `prefer` was chosen "for now".
+- One thing seen and not followed up: a client that offers *only* the hybrid
+  hangs against a classical-only server until it times out, while the reverse
+  fails at once with `NoKxGroupsInCommon`. The spec said the design does not
+  depend on it; [#241](https://github.com/irsync-dev/irsync/issues/241) counts
+  it as one more reason for the check after the handshake. With the check,
+  irsync never makes such an offer.
+
+## Impact
+
+- **Users:** every connection offers the hybrid first, from v0.1.0-beta.7.
+  New: `pq_key_exchange` in `[defaults]`, `[servers.NAME]` and `[daemon]`, the
+  flag `--pq-key-exchange`, also on `irsync server add`. With `require`, a
+  connection without the hybrid is refused where it worked before. `-vv` shows
+  the group a connection got.
+- **Wire protocol:** no change to the irsync messages. The TLS handshake
+  offers one more group. An older client and a newer daemon still talk, with
+  X25519, unless one side requires the hybrid.
+- **Stored state:** identity key files keep the OpenSSH format. Keys written
+  by either `ssh-key` version are read by the other. `irsync.toml` gains the
+  optional `pq_key_exchange` keys.
+- **Security:** recorded traffic between two current irsyncs is covered by the
+  threat model's "data on the way"; with `require` it is a guarantee. Identity
+  is still Ed25519, which a quantum computer could forge; that stays under
+  "what is left". A daemon tells only a client with a grant that it requires
+  the hybrid.
+- **Platforms:** aws-lc-rs builds for x86_64 Linux (glibc and musl), macOS,
+  aarch64 Linux and FreeBSD 14. On x86_64 Linux it was checked that a C
+  compiler is enough (no cmake, no nasm). On Windows it is built and tested by
+  the `windows` CI job like the rest of the workspace.
+- **Dependencies:** `aws-lc-rs`, `aws-lc-sys`, `cmake`, `dunce`, `fs_extra`,
+  `jobserver` came in; `rsa`, `crypto-bigint` and the second copy of the curve
+  crates went out. `cargo deny --locked check` passed unchanged after the
+  switch to aws-lc-rs. ring stays in the lock file for one dev-dependency
+  only.
+- **Performance:** see the measurements below.
+- **Documentation:** `book/src/explanation/threat-model.md`,
+  `book/src/explanation/networking.md` (the key exchange),
+  `book/src/reference/configuration.md` ("Post-quantum key exchange"),
+  `book/src/reference/command-line.md`, `book/src/reference/management.md`,
+  and the v0.1.0-beta.7 section of `CHANGELOG.md`.
+
+## Implementation
+
+Done. The steps, in order:
+
+1. [#172](https://github.com/irsync-dev/irsync/pull/172) (2026-11-20):
+   `ssh-key` `=0.7.0-rc.12`. The random source for making and encrypting a key
+   now comes from `getrandom`, the same system source as before; a key's
+   comment is bytes in the crate's interface and irsync reads it as text.
+2. [#239](https://github.com/irsync-dev/irsync/pull/239) (2026-11-22): the
+   decision on [#219](https://github.com/irsync-dev/irsync/issues/219), and
+   the threat model lines.
+3. [#244](https://github.com/irsync-dev/irsync/pull/244) (2026-11-22):
+   aws-lc-rs and the hybrid first
+   ([#240](https://github.com/irsync-dev/irsync/issues/240)). `Cargo.toml`
+   takes iroh without its default features (they bring `tls-ring`) and with
+   `tls-aws-lc-rs`; noq-proto, rustls and `opentelemetry-otlp` take their
+   aws-lc features. The OTLP exporter installs the aws-lc-rs provider in
+   `crates/irsync-telemetry-sinks/src/otel.rs`.
+4. [#248](https://github.com/irsync-dev/irsync/pull/248) (2026-11-23):
+   `pq_key_exchange`
+   ([#241](https://github.com/irsync-dev/irsync/issues/241)). The daemon's
+   check is in `handle` in `crates/irsync-daemon/src/daemon.rs`; the setting
+   is `PqKeyExchange` in `crates/irsync-engine/src/config/settings.rs`.
+5. [#257](https://github.com/irsync-dev/irsync/pull/257) (2026-11-23): the
+   design record brought up to date.
+6. [#285](https://github.com/irsync-dev/irsync/pull/285) (2026-11-24): the
+   `server add` flag and the resume tests
+   ([#255](https://github.com/irsync-dev/irsync/issues/255)).
+7. [#435](https://github.com/irsync-dev/irsync/pull/435) (2026-12-01):
+   measurements on real links and on Apple silicon, and the probe
+   `crates/irsync/examples/kx_probe.rs`
+   ([#254](https://github.com/irsync-dev/irsync/issues/254)).
+8. [#562](https://github.com/irsync-dev/irsync/pull/562) (2026-12-09):
+   `ssh-key` `"0.7"`
+   ([#211](https://github.com/irsync-dev/irsync/issues/211)).
+9. [#577](https://github.com/irsync-dev/irsync/pull/577) (2026-12-09): the
+   tests accept a reset where the close reason can be lost
+   ([#506](https://github.com/irsync-dev/irsync/issues/506)).
+
+No migration was needed. Both steps went straight in, with `prefer` as the
+default.
+
+### How we know it works
+
+**Keys.** Checked by hand on 2026-11-20: irsync 0.1.0-beta.3 and `ssh-keygen`
+read keys the new build writes, and the new build reads theirs, plain and
+encrypted. A review that read both versions of the crate found the same key
+generation (32 bytes from the system), the same encryption (AES-256-CTR with
+bcrypt-pbkdf, 16 rounds), the same error for a wrong passphrase, and the same
+parsing of public key lines
+([#172](https://github.com/irsync-dev/irsync/pull/172)). The identity tests
+are in `crates/irsync/tests/identity.rs`.
+
+**Measured for the decision** on 2026-11-22, on x86_64 Linux, with iroh 1.5.0
+(commit 970c569), iroh's `tls-aws-lc-rs` feature in place of `tls-ring`, and
+the hybrid first in the key exchange list:
+
+| Question | Finding |
+| --- | --- |
+| Build | aws-lc-rs builds for x86_64 Linux, glibc and musl, with only a C compiler: no cmake, no nasm. |
+| One backend or two | One. ring leaves the dependency tree, also for OpenTelemetry (`opentelemetry-otlp` has a `tls-aws-lc` feature). |
+| Supply chain | Six new crates in `Cargo.lock`: aws-lc-rs, aws-lc-sys, cmake, dunce, fs_extra, jobserver. `cargo deny --locked check` passes unchanged. |
+| Binary size | 18.5 MB to 19.2 MB (+4%), release build, glibc. |
+| Build time | About the same: 4m18s with ring (glibc), 4m28s with aws-lc-rs (musl), both clean. |
+| Bulk speed | About 5% slower. A 3 GB pull over loopback, five interleaved runs each: 13.3 to 13.6 s with ring, 13.8 to 14.4 s with aws-lc-rs. CPU time 3 to 4% higher on both sides. |
+| Negotiated group | Readable on both sides: `Connection::handshake_data()`, downcast to `noq_proto::crypto::rustls::HandshakeData`, field `negotiated_key_exchange_group`. |
+| Handshake | Hybrid on both sides negotiates `X25519MLKEM768`. If either side is classical only, X25519. No difference in connect time that loopback could show. |
+| Poor links | Every irsync test passes with the hybrid on, including the in-process netsim tests (`cargo test -p irsync --features netsim`). |
+| Resumed connections | A resumed connection reports its own negotiated group. TLS 1.3 as rustls implements it does a fresh key exchange on every resumed handshake (not tested then; it follows from the protocol). irsync does not use 0-RTT, which would send data under an older session's keys. |
+
+Loopback is the worst case for the bulk speed, because there the CPU is the
+limit.
+
+Not checked then: macOS, aarch64 Linux and FreeBSD builds; `tools/ci.sh
+release-build`; the five slow netstress tests; real relays; connect time on a
+real link; bulk speed on aarch64.
+
+**Checked with [#240](https://github.com/irsync-dev/irsync/issues/240).** The
+builds for macOS, aarch64 Linux and FreeBSD 14, `tools/ci.sh release-build`
+and the netstress tests all pass. A pull between the new build and a ring
+build of `main` (fa05736) works with either as the daemon, and the logs show
+`X25519`; two new builds show `X25519MLKEM768`. Through n0's relay (euc1-1)
+the hybrid is negotiated and an older irsync still connects with X25519. The
+hybrid handshake through the relay took about 93 ms (62 to 113 ms; four of
+five runs 92 to 94 ms) against 67 to 68 ms for X25519.
+[#254](https://github.com/irsync-dev/irsync/issues/254) found where that time
+went.
+
+**Checked with [#241](https://github.com/irsync-dev/irsync/issues/241).** By
+hand, with a ring build as the older irsync. An older client refused by a
+requiring daemon exits with 1 and prints:
+
+```text
+irsync: DEST: the daemon closed the connection: this daemon requires post-quantum key exchange; upgrade irsync on the client
+```
+
+A requiring client against an older daemon exits with 1 and prints:
+
+```text
+irsync: DEST: the daemon 442c7edbe1 does not offer post-quantum key exchange (the connection got X25519), and pq_key_exchange = "require" refuses such a connection. Upgrade irsync on the daemon's machine, or allow it with --pq-key-exchange prefer
+```
+
+**Measured with [#254](https://github.com/irsync-dev/irsync/issues/254)** on
+2026-12-01, between two machines on one LAN: an x86_64 Linux desktop and an
+Apple M4 Max on macOS 26.6. Connect times come from
+`crates/irsync/examples/kx_probe.rs`, which dials a fresh endpoint each time,
+alternates the hybrid and X25519, and counts the datagrams each handshake
+takes. `KX_CC=bbr` gives it irsync's own transport settings.
+
+*The hybrid costs no connect time with irsync's settings.* irsync uses BBR
+unless `congestion = "cubic"` is set. Median of 10 to 20 connects each,
+leaving out the first connect of each run (80 to 90 ms, the same for both):
+
+| Path | Hybrid | X25519 | Hybrid client, X25519-only server |
+| --- | --- | --- | --- |
+| LAN, direct (under 1 ms round trip) | 1.4 ms | 1.3 ms | 1.4 ms |
+| n0's relay, euc1-1 (about 21 ms round trip) | 21.6 ms | 21.5 ms | 21.6 ms |
+
+*The slower relay handshake came from the pacer, not the key exchange.* The
+pacer is the part of QUIC that spreads packets out over time. With Cubic,
+before the connection has measured its round trip, noq's pacer assumes 333 ms
+and lets only one datagram out at once. The hybrid's ClientHello needs two
+datagrams (about 1,500 bytes of TLS), so the second one waits about 26 ms, or
+until the server's first ACK arrives if that is sooner. The server's first
+answer is also two datagrams with the hybrid, and waits the same way. BBR
+starts with a high pacing rate and sends both at once. With Cubic on both
+sides, through the same relay:
+
+| Cubic, relay | Hybrid | X25519 | Hybrid client, X25519-only server |
+| --- | --- | --- | --- |
+| Connect | 48 to 51 ms | 21 to 22 ms | 41 to 42 ms |
+
+On the LAN the same wait is one round trip, under a millisecond: 2.1 ms
+against 1.2 ms. The probe of
+[#240](https://github.com/irsync-dev/irsync/issues/240) used iroh's default
+transport, which is Cubic, so its 93 against 67 ms is likely the same effect.
+On a long link it would cost up to about 26 ms per connection, and only with
+`congestion = "cubic"`.
+[#434](https://github.com/irsync-dev/irsync/issues/434) is about avoiding it.
+
+*Falling back to an older peer costs no round trip.* rustls 0.23.46 sends two
+key shares: the hybrid, and the X25519 part of it on its own. A server without
+the hybrid picks the X25519 share, and no HelloRetryRequest is sent. The 57 ms
+seen in one earlier probe was the Cubic pacer again.
+
+*Bulk speed on Apple silicon is the same.* A pull of 2.5 GiB in 862 files over
+loopback on the M4 Max, ten interleaved runs each, `e4c7852` (ring) against
+`b73a6444` (aws-lc-rs, the merge of
+[#240](https://github.com/irsync-dev/irsync/issues/240), right after it):
+
+| Build | Wall, median | Client CPU, median | Daemon CPU, median |
+| --- | --- | --- | --- |
+| ring | 10.67 s (10.45 to 10.86) | 42.8 s | 17.9 s |
+| aws-lc-rs | 10.58 s (10.38 to 10.76) | 42.4 s | 17.7 s |
+
+The difference is within the noise. On x86_64 aws-lc-rs was about 5% slower;
+on this machine it is not.
+
+Not measured: a link with added delay and loss
+([#441](https://github.com/irsync-dev/irsync/issues/441)), and aarch64 Linux
+([#442](https://github.com/irsync-dev/irsync/issues/442)).
+
+**Tests.** `crates/irsync/tests/pq_key_exchange.rs` holds the tests of the
+setting: a requiring daemon closes a classical-only client before it reads a
+`Hello` and tells a stranger nothing; `prefer` serves everyone; a requiring
+client refuses a classical-only daemon and does not redial; a resumed
+connection gets the hybrid, or is refused without it; the binaries sync with
+`require` on both sides. The resume tests dial the second time through
+`Connecting::into_0rtt()`, which succeeds only with a session ticket, so they
+fail if the dial did not resume. `crates/irsync/tests/net.rs` checks what two
+endpoints negotiate.
+
+**A flaky test, and what it showed**
+([#506](https://github.com/irsync-dev/irsync/issues/506),
+[#577](https://github.com/irsync-dev/irsync/pull/577)). One of the resume
+tests saw a reset where it expected the daemon's close. The close does reach
+the client. On a busy machine the client answers it after the daemon has
+forgotten the connection, the daemon replies with a stateless reset, and noq
+lets the reset replace the close reason (n0-computer/noq#919; the fix,
+noq#924, was approved but not released). It has nothing to do with resuming
+and is not macOS-only: in a loaded loop on macOS (2000 runs, 32 at a time) the
+test failed 20 times, 3 of them on the first connection. The tests now accept
+a reset through the helper `closed_by_peer`, and check the code and reason
+whenever the close frame survives. After the change the same loop had no
+failure in 2000 runs. [#576](https://github.com/irsync-dev/irsync/issues/576)
+puts the strict check back.
+
+### When to revisit
+
+- n0's relays and lookup servers support the hybrid: a shorter offer becomes
+  possible.
+- Few irsyncs up to 0.1.0-beta.6 are left in use: `require` could become the
+  default.
+- iroh offers a post-quantum identity key type.
+- Someone needs `require` for one export or one grant only.
+- [#441](https://github.com/irsync-dev/irsync/issues/441) or
+  [#442](https://github.com/irsync-dev/irsync/issues/442) show a real cost on
+  poor links or small ARM machines.
+- ring gains ML-KEM, or aws-lc-rs stops building on a platform irsync ships
+  for.
+
+## References
+
+- [#219](https://github.com/irsync-dev/irsync/issues/219): the question, the
+  four options and the questions the measurements answered.
+- [#240](https://github.com/irsync-dev/irsync/issues/240),
+  [#241](https://github.com/irsync-dev/irsync/issues/241): the two steps.
+  [#255](https://github.com/irsync-dev/irsync/issues/255): the `server add`
+  flag and the resume tests.
+- [#254](https://github.com/irsync-dev/irsync/issues/254): the measurements on
+  real links. [#539](https://github.com/irsync-dev/irsync/issues/539), with
+  [#434](https://github.com/irsync-dev/irsync/issues/434),
+  [#441](https://github.com/irsync-dev/irsync/issues/441) and
+  [#442](https://github.com/irsync-dev/irsync/issues/442): what is left to
+  measure and tune.
+- [#154](https://github.com/irsync-dev/irsync/issues/154),
+  [#211](https://github.com/irsync-dev/irsync/issues/211): the advisories
+  behind the move to `ssh-key` 0.7, and the wait for its release.
+- [#506](https://github.com/irsync-dev/irsync/issues/506),
+  [#576](https://github.com/irsync-dev/irsync/issues/576): the lost close
+  reason.
+- [ADR-0002](ADR-0002-peer-identity-and-grants.md): the identity keys.
+- [ADR-0003](ADR-0003-zero-config-single-config-file.md): where settings live.
+- [ADR-0009](ADR-0009-discovery-relays-and-isolated-networks.md): relays and
+  lookups, which share the crypto provider.
+- [ADR-0012](ADR-0012-resume-reconnect-and-watchdogs.md): which closes a
+  client takes as final.
+- [ADR-0024](ADR-0024-performance-and-durability-defaults.md): BBR as the
+  default and Cubic as an option.
+- [ADR-0030](ADR-0030-dependencies-and-pinned-tools.md): how dependencies are
+  admitted.
+- `book/src/explanation/threat-model.md` and
+  `book/src/explanation/networking.md`: what a user is promised, and how the
+  key exchange works.
+- `book/src/reference/configuration.md`, "Post-quantum key exchange": the
+  setting.
+- [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final): ML-KEM.

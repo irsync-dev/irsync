@@ -178,8 +178,9 @@ other's build at info level once the session is up.
 
 The `ack` also carries `socket_buffers`: the UDP receive and send buffer
 sizes, in bytes, that the daemon's kernel granted a socket asking for 7 MiB
-each way, probed once at startup, and the daemon's `os`, which says which
-command raises the limit there. The client warns when either size is below
+each way, probed when the daemon binds its sockets (at startup and on a
+reload), and the daemon's `os` (Linux, macOS, FreeBSD or another Unix), which
+says which command raises the limit there. The client warns when either size is below
 7 MiB (see [Tune the kernel for long-distance links](../how-to/troubleshooting.md#tune-the-kernel-for-long-distance-links)). A daemon that did not probe
 (Windows) sends none.
 

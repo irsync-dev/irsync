@@ -1305,7 +1305,7 @@ async fn read_stream(
         .cloned();
     let Some(route) = route else {
         tracing::debug!(file_id, "data stream for a file not being received");
-        // Code 0 tells the sender this is no failure (see `send.rs`).
+        // Code 0 tells the sender this is no failure (see `data_stream.rs`).
         return stop(&mut s, 0);
     };
     let accounted = read_range(&ctx, &route, &events, &bytes, &header, &mut s, &tap).await;

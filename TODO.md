@@ -1,13 +1,14 @@
 # Critical
 
-- [ ] Sign release files and verify them against a public key built into
-      irsync. Today a release download is checked only by SHA-256 over
-      HTTPS, which catches a damaged file but not a swapped one. Applies
-      to the cross-platform install over ssh (`ssh/release.rs`) and to
-      `site/install.sh`.
-    - Since 2026-11-15 every release file has a GitHub attestation, and
-      anyone can check one by hand (`book/src/how-to/verify-a-download.md`).
-      Neither of the two install paths checks it yet, so this stays open.
+- [ ] `site/install.sh` on a machine with neither irsync nor `minisign`
+      cannot check the installer's signature: it warns and relies on HTTPS
+      and checksums, unless `--require-signature` is given. Decide whether
+      a first install should refuse instead. (`irsync pair` and an
+      install with a verifier check the release signature since
+      2026-11-19.)
+    - Every release file also has a GitHub attestation
+      (`book/src/how-to/verify-a-download.md`). Neither install path
+      checks it.
 
 # Collection of open TODO items, in no particular order
 
@@ -31,10 +32,11 @@ book still lists there is by design (relay speed, Linux and macOS only).
 
 ## fileset: deferred findings
 
-`docs/superpowers/plans/2026-10-19-fileset-deferred.md` is the ledger of
-minors deferred from the fileset reviews. Everything in it has since been
-fixed or covered by a test (2026-10-29), except two that need what the code
-does not have yet:
+The fileset reviews deferred a list of minors (fileset's decisions are in
+`docs/adr/ADR-0016-fileset-manifest-and-verbs.md` and
+`docs/adr/ADR-0017-fileset-walk-hash-and-stores.md`). Everything in it has since
+been fixed or covered by a test (2026-10-29), except two that need what the
+code does not have yet:
 
 - [ ] A test for the once-only "cannot read directory" warning on a `readdir`
       that fails mid-listing: needs fault injection into the walk.
@@ -43,8 +45,8 @@ does not have yet:
 
 # Open items from SSH onboarding, 2026-11-10
 
-Left over after `docs/superpowers/plans/2026-11-10-ssh-onboarding.md`
-landed. Items the final review's fix wave closed are not listed.
+Left over after SSH onboarding (decision 1 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Items the final review's fix wave closed are not listed.
 
 ## Grants and automatic exports
 
@@ -113,9 +115,8 @@ landed. Items the final review's fix wave closed are not listed.
 
 # Open items from the cross-platform install, 2026-11-14
 
-Left over after `docs/superpowers/plans/2026-11-14-cross-platform-install.md`
-landed. Minors from the final review; the signature check is under
-"Critical" at the top.
+Left over after the cross-platform install (decision 3 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`) landed. Minors from the final review. The signature check it left open is done.
 
 ## The download on the client (`ssh/release.rs`)
 
@@ -149,15 +150,15 @@ landed. Minors from the final review; the signature check is under
 
 # Open items from the ssh install through the installer, 2026-11-17
 
-What the change (`docs/superpowers/specs/2026-11-17-ssh-install-matches-installer-design.md`)
+What the change (decision 4 of
+`docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`)
 left open. It fixed the two items about the upload command that stood here
 (the empty directory after a rejected install, the leftover temp file after
 a failed step).
 
 - [ ] The installer's login-shell probe is not run for csh and tcsh.
-- [ ] A service file under another name, or in another place than the two
-      the setup looks at, is not found. Neither is a service file that
-      names the old path through a variable.
+- [ ] A service file under another name, or in another place than the
+      one `pair` writes, is not found.
 - [ ] A daemon run by a supervisor other than those two service files is
       restarted by the setup, as if the setup had started it.
 - [ ] The installer's interactive login-shell probe can make zsh write
@@ -208,7 +209,10 @@ a failed step).
 
 # Open items from the supply chain work, 2026-11-15
 
-What the supply chain work (`docs/SUPPLY_CHAIN_DECISIONS.md`) left open:
+What the supply chain work
+(`docs/adr/ADR-0029-repository-governance-and-hardening.md`,
+`docs/adr/ADR-0030-dependencies-and-pinned-tools.md` and
+`docs/adr/ADR-0031-release-gate-and-verifiable-files.md`) left open:
 decisions, checks it couldn't run, and the minor findings of the final
 review, deferred.
 
@@ -315,7 +319,7 @@ runner divides by its cores.
 irsync builds and passes its tests on FreeBSD 14 (x86_64), in a workflow
 started by hand (`.github/workflows/freebsd.yml`; see "Testing a version on
 FreeBSD" in `book/src/contributing/releasing.md`). What is left. The design
-is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
+is decision 3 of `docs/adr/ADR-0027-release-flow-and-branches.md`.
 
 ## irsync on FreeBSD
 
@@ -332,9 +336,6 @@ is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
       macOS apart from that); FreeBSD wants an `rc.d` script. From Linux
       or macOS, setup stops with "no release binary for that platform",
       because no FreeBSD binary is released.
-- [ ] The open-file count in the usage report is a few too high on
-      FreeBSD (8 against 5 in a test run). Fixed upstream in sysinfo, not yet
-      released; #313 removes the workaround once it is.
 
 ## Releases and packaging
 
@@ -400,7 +401,7 @@ is `docs/superpowers/specs/2026-11-16-freebsd-manual-build-design.md`.
 
 The `-P` transfer line shows current `sent` and `synced` rates and goodput
 (#25, PR #69). The design is
-`docs/superpowers/specs/2026-11-17-progress-rate-design.md`.
+decision 9 of `docs/adr/ADR-0004-cli-output-and-progress.md`.
 
 - [ ] A file's matched bytes can count twice toward `synced` and goodput.
       Each row holds its share of `Live::matched` (`matched_counted` in
@@ -416,3 +417,57 @@ The `-P` transfer line shows current `sent` and `synced` rates and goodput
       the Output section of `book/src/reference/command-line.md`.
       Smoothing it (for example, adding the matched bytes as the file's
       position advances) is a design change.
+
+# Open points from the ADR review, 2026-12-10
+
+The decisions files and specs became the ADRs in `docs/adr/`, and a
+review checked each ADR against the code. These points came out of the
+facts the ADRs left out. Each needs a decision or a check; none was
+verified.
+
+## Decisions
+
+- [ ] The SQLite advisory exception in `deny.toml`: the old note said it
+      "needs a decision, not a standing exception", because `fileset`
+      opens manifests that may come from others.
+      `docs/adr/ADR-0030-dependencies-and-pinned-tools.md` only calls it
+      temporary. Decide, and record the decision there.
+- [ ] `docs/adr/ADR-0017-fileset-walk-hash-and-stores.md` and
+      `docs/adr/ADR-0018-filegen-seeded-workload-model.md` say that
+      commit trailers once named the model that wrote each commit. No
+      commit in today's history has such a trailer. Decide whether the
+      mention stays.
+- [ ] `docs/adr/ADR-0012-resume-reconnect-and-watchdogs.md` no longer says
+      that the meaning of `stopped()` and the send fairness were taken
+      from noq's own documentation. Decide whether the credit goes back
+      in.
+- [ ] The checksum question under "Open items from the ssh install
+      through the installer" above (stop on a mismatch, or fall back) is
+      not among the open points of
+      `docs/adr/ADR-0011-pairing-and-first-use-over-ssh.md`. Add it there,
+      or settle it.
+- [ ] Three pairs of issues were left ungrouped on purpose when the
+      sub-issues were linked (#535): #458 and #459, #386 and #407, #365
+      and #440. `docs/adr/ADR-0039-issue-labels-and-milestones.md` does
+      not say so. Decide whether it should.
+
+## Checks not yet run
+
+- [ ] A parked point of the old decisions file: the rename after the
+      same-file check was still by path, which left a window for a local
+      attacker who swaps the parent directory. The comments in
+      `crates/irsync-engine/src/part_file.rs` now say the rename is by
+      name in the directory the writer holds. Check that this closes the
+      window, and that
+      `docs/adr/ADR-0014-receiver-write-containment.md` records it.
+- [ ] Two rules the bounded-queues spec expected, marked there as a guess:
+      a `FileAck` only for a known file id, and a data stream only for a
+      file in flight. Check whether the code enforces them, and say so in
+      `docs/adr/ADR-0013-bounded-queues-and-peer-limits.md`.
+- [ ] filegen's rule that every path it writes is checked after the
+      symlinks of its parent are resolved: check how today's code keeps
+      it, and say so in
+      `docs/adr/ADR-0018-filegen-seeded-workload-model.md`.
+- [ ] The Windows test-tools spec said to run the FreeBSD workflow on the
+      branch before its last pull request merged (#267). Nothing records
+      whether that happened. Run it once on `main` if in doubt.

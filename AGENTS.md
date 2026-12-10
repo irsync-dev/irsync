@@ -227,7 +227,7 @@ targets in `tools/typecheck-targets`, on Windows too (in Git Bash).
 `FUZZ_SECONDS=300 tools/ci.sh fuzz` fuzzes each target for that long; it
 runs only when named. See "Fuzzing" in `book/src/contributing/testing.md`.
 
-`tools/ci.sh miri` runs the tests in `miri_packages` (in `tools/ci.sh`)
+`tools/ci.sh miri` runs the tests in `MIRI_PACKAGES` (in `tools/ci.py`)
 under Miri, which catches undefined behaviour in unsafe code. It is slow
 and runs only when named; the nightly workflow runs it too. See "Static
 analysis" in `book/src/contributing/testing.md`.

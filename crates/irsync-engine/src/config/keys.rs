@@ -22,7 +22,7 @@ pub enum Kind {
     Str,
     Path,
     Url,
-    /// `default`, `disabled` or a URL.
+    /// `connect`, `transfer`, `disabled` or a URL.
     Relay,
     Id,
     StrArray,

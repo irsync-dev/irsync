@@ -91,8 +91,9 @@ an option, let syncs run over n0's relays. They are shared and slow.
   irsync config set daemon.relay transfer
   ```
 
-The daemon prints `relay: transfer (n0)` at start. With the default it
-prints `relay: connect (n0)`.
+Started in a terminal, the daemon prints `relay: transfer (n0)` in its
+banner. With the default it prints `relay: connect (n0)`. A daemon
+started by a service prints no banner.
 
 The old value `default` is gone. A config or flag that still says it is
 refused, and the message names `connect` and `transfer`.

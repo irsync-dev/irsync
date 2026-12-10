@@ -4,7 +4,16 @@ irsync runs on machines that hold people's data, often as a daemon, so a
 backdoored irsync would be a backdoor into all of them. This page lists what
 guards the way from a commit to a user's install, and the steps only a
 maintainer can do. Why each choice was made is in
-[SUPPLY_CHAIN_DECISIONS.md](../../../docs/SUPPLY_CHAIN_DECISIONS.md).
+[ADR-0029](../../../docs/adr/ADR-0029-repository-governance-and-hardening.md)
+(the repository's rules),
+[ADR-0030](../../../docs/adr/ADR-0030-dependencies-and-pinned-tools.md)
+(dependencies and pinned tools),
+[ADR-0031](../../../docs/adr/ADR-0031-release-gate-and-verifiable-files.md)
+(the release gate and signed files),
+[ADR-0033](../../../docs/adr/ADR-0033-fuzzing-and-static-analysis.md)
+(fuzzing and static analysis) and
+[ADR-0035](../../../docs/adr/ADR-0035-cryptography-and-key-exchange.md)
+(the cryptography crates: aws-lc-rs and `ssh-key`).
 
 ## What guards what
 
@@ -45,7 +54,7 @@ maintainer can do. Why each choice was made is in
 - `cargo deny --locked check` runs on every change ([`deny.toml`](../../../deny.toml)). It fails on:
   - any RustSec advisory, including unmaintained or yanked crates;
   - a license that isn't on the list;
-  - a crate from anywhere but crates.io and the pinned upstream iroh commit;
+  - a crate from anywhere but crates.io;
   - a second version of a crate that isn't listed as accepted (see
     [Accepting a second version of a crate](#accepting-a-second-version-of-a-crate)).
 
@@ -170,10 +179,10 @@ tools/github_settings.py check    # prints every difference, changes nothing
 tools/github_settings.py apply    # sets them; needs an org admin
 ```
 
-`apply` creates the `main` ruleset only once the checked-out commit has a
-passing `CI result` check. Otherwise every pull request would wait on a
-check that never reports. Run `check` now and then, and after changing a
-setting by hand.
+`apply` creates the `main` and `Release branches` rulesets only once the
+checked-out commit has a passing `CI result` check. Otherwise every pull
+request would wait on a check that never reports. Run `check` now and
+then, and after changing a setting by hand.
 
 ## Accepting an advisory
 
@@ -320,8 +329,8 @@ These are settings changes in [`github_settings.py`](../../../tools/github_setti
 - add a `CODEOWNERS` file so changes to [`.github/`](../../../.github), [`packaging/`](../../../packaging),
   [`dist-workspace.toml`](../../../dist-workspace.toml), [`deny.toml`](../../../deny.toml) and [`install.sh`](../../../site/install.sh) need a
   maintainer's review;
-- the `release` environment gets `prevent_self_review`, so whoever starts a
-  release can't also approve it. This is not enough alone: the resume
-  run is started by `github-actions[bot]`, not by the person who started
-  the gate, so the setting would not stop that person from approving
-  their own release.
+- the `release` environment gets `prevent_self_review`, so whoever starts
+  the resume run can't also approve it. That person is the one who runs
+  `sign-release.sh --publish`: the script starts the resume run with their
+  own `gh` login. So the one who signs and publishes a release needs a
+  second maintainer for the approval.
