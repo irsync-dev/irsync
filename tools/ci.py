@@ -574,8 +574,15 @@ def job_check():
         # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so
         # no cargo command runs them. A missing pandoc or mandoc fails here
         # instead of skipping the man page tests.
-        run(["python3", "-m", "unittest", "discover", "-s", "tools/tests"],
-            env=dict(os.environ, MAN_TESTS_REQUIRED="1", UV_TESTS_REQUIRED="1"))
+        env = dict(os.environ, MAN_TESTS_REQUIRED="1", UV_TESTS_REQUIRED="1")
+        # The checked-in text man pages are compared with the book only under
+        # the pandoc that made them. tools/dev-setup.sh installs it on Linux
+        # and macOS, so there a missing one fails here too instead of
+        # skipping the comparison (#585). On GitHub the workflow sets this
+        # where it installs that pandoc.
+        if not os.environ.get("CI") and os_name in ("Linux", "Darwin"):
+            env.setdefault("MAN_TEXT_REQUIRED", "1")
+        run(["python3", "-m", "unittest", "discover", "-s", "tools/tests"], env=env)
     run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
          "--", "-D", "warnings"])
     show_free_space()

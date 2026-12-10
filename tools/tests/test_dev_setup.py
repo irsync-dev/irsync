@@ -407,6 +407,8 @@ exit 0""")
             arms.append(f'*actionlint*{plat}*) name=actionlint; pin={self.actionlint_pin()}; sha={sha} ;;')
         for plat, sha in re.findall(r'^ +"(\w+\.\w+)": "([0-9a-f]{64})",$', script, re.M):
             arms.append(f'*shellcheck*{plat}*) name=shellcheck; pin={self.shellcheck_pin()}; sha={sha} ;;')
+        for plat, sha in self.pandoc_hashes().items():
+            arms.append(f'*jgm/pandoc*{plat}*) name=pandoc; pin={self.pandoc_pin()}; sha={sha} ;;')
         curl = """out=; url=
 while [ $# -gt 0 ]; do
   case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
@@ -421,6 +423,10 @@ case $name in
   cargo-deny) member=${file%%.tar.gz}/cargo-deny ;;
   cargo-dist) member=${file%%.tar.xz}/dist ;;
   shellcheck) member=shellcheck-v$pin/shellcheck ;;
+  pandoc) case $file in
+      *-macOS.zip) cpu=${file#pandoc-$pin-}; member=pandoc-$pin-${cpu%%-macOS.zip}/bin/pandoc ;;
+      *) member=pandoc-$pin/bin/pandoc ;;
+    esac ;;
   *) member=$name ;;
 esac
 d=$(mktemp -d)
@@ -463,10 +469,71 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertRegex(out, rf"ok +{crate} {re.escape(pin)}\n")
         self.assertNotIn("install", calls)
         for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "zizmor", "dist", "mdbook", "actionlint",
-                  "shellcheck"]:
+                  "shellcheck", "pandoc"]:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
-        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 8)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 9)
+
+    # The pandoc the text man pages are held to (#585): downloaded and
+    # checked like the tools above, next to a system pandoc of any version.
+
+    def pandoc_pin(self):
+        with open(os.path.join(ROOT, "crates", "irsync-man", "pages", "pandoc-version")) as f:
+            return f.read().strip()
+
+    def pandoc_hashes(self):
+        with open(CORE) as f:
+            body = re.search(r"^PANDOC_SHA256 = \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
+        return dict(re.findall(r'^ +"(\S+)": "([0-9a-f]{64})",$', body, re.M))
+
+    def test_pandoc_hashes_are_for_the_pin_and_match_ci(self):
+        with open(CORE) as f:
+            self.assertIn(f'PANDOC_HASHES_FOR = "{self.pandoc_pin()}"\n', f.read())
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+            text = f.read()
+        hashes = self.pandoc_hashes()
+        self.assertIn(f"PANDOC_SHA256_AMD64: {hashes['linux-amd64']}\n", text)
+        self.assertIn(f"PANDOC_SHA256_ARM64: {hashes['linux-arm64']}\n", text)
+
+    def test_pinned_pandoc_is_optional_and_named(self):
+        pin = re.escape(self.pandoc_pin())
+        r, out = self.check(uname=LINUX)
+        self.assertEqual(r.returncode, 0, out)
+        self.assertRegex(out, rf"missing  pandoc {pin}, for the text man pages \(crates/irsync-man/pages\) "
+                              r"\(optional\)\n {15}tools/dev-setup\.sh\n")
+        # No release binary for FreeBSD: nothing to offer.
+        r, out = self.check(uname=FREEBSD)
+        self.assertNotRegex(out, rf"pandoc {pin}")
+
+    def test_pinned_pandoc_found(self):
+        pin = self.pandoc_pin()
+        r, out = self.check(uname=LINUX, pandoc=f"echo pandoc {pin}")
+        self.assertRegex(out, rf"ok +pandoc {re.escape(pin)}, for the text man pages\n")
+
+    def test_setup_downloads_the_pinned_pandoc_next_to_the_systems(self):
+        pin = self.pandoc_pin()
+        for uname, plat in ((LINUX, "linux-amd64"), (MAC, "arm64-macOS")):
+            out, _ = self.setup(uname=uname, **self.good_downloads())
+            self.assertRegex(out, rf"running +download pandoc {re.escape(pin)} \({plat}\)", uname)
+            self.assertRegex(out, rf"ok +pandoc {re.escape(pin)}, for the text man pages\n", uname)
+            self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", "pandoc")), uname)
+            shutil.rmtree(os.path.join(self.tmp, ".cargo"))
+
+    def test_setup_does_not_download_the_pinned_pandoc_again(self):
+        out, _ = self.setup(uname=LINUX, **self.good_downloads())
+        self.assertRegex(out, r"running +download pandoc ")
+        # PATH leads to the system's pandoc; the copy in ~/.cargo/bin counts.
+        out, _ = self.setup(uname=LINUX, path_has_cargo_bin=False, **self.good_downloads())
+        self.assertNotRegex(out, r"running +download pandoc ")
+        self.assertRegex(out, rf"ok +pandoc {re.escape(self.pandoc_pin())}, for the text man pages\n")
+
+    def test_setup_refuses_a_tampered_pandoc(self):
+        downloads = self.good_downloads()
+        downloads["sha256sum"] = 'echo "0000000000000000000000000000000000000000000000000000000000000000  $1"'
+        out, _ = self.setup(uname=LINUX, **downloads)
+        self.assertRegex(out, r"refused +pandoc download: SHA-256 is")
+        self.assertRegex(out, r"missing +pandoc \S+, for the text man pages")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", "pandoc")))
 
     # uv (#389): required, any version at CI's or newer, downloaded and
     # checked like the tools above, never compiled.
@@ -600,7 +667,8 @@ rm -rf "$d"
             dist=f'echo "dist {p["cargo-dist"]}"', mdbook=f'echo "mdbook v{p["mdbook"]}"',
             zizmor=f'echo "zizmor {p["zizmor"]}"',
             actionlint=f"echo {self.actionlint_pin()}",
-            shellcheck=self.fake_shellcheck(self.shellcheck_pin()))
+            shellcheck=self.fake_shellcheck(self.shellcheck_pin()),
+            pandoc=f"echo pandoc {self.pandoc_pin()}")
         self.assertNotIn("curl called", out)
         self.assertNotIn("install", calls)
         self.assertNotRegex(out, r"missing +(cargo-|mdbook|actionlint|shellcheck|zizmor)")
