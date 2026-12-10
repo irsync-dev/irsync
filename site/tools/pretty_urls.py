@@ -3,9 +3,9 @@
 
 Cloudflare serves x.html at the address x, and answers x.html with a
 redirect to x (the Worker's default html_handling). mdbook writes every
-link with .html, so each click in the book cost a redirect, and mdbook's
-sidebar never marked the current chapter: it compares its .html links with
-the address, which has none.
+link with .html and has no setting for it, so each click in the book cost
+a redirect. (Before 0.5.3, mdbook's sidebar also never marked the current
+chapter on such a server; it does now, with or without this tool.)
 
 This tool runs last in site/build.sh. It rewrites the links of the built
 site, never the file names:

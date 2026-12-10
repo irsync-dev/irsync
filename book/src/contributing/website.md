@@ -297,9 +297,8 @@ link if it shows on the first screen.
 
 Cloudflare serves a page `x.html` at the address `x`, and answers `x.html`
 with a redirect to `x`; `dir/index.html` is served at `dir/`. mdbook writes
-every link with `.html`, so each click in the book cost a redirect, and its
-sidebar never marked the current chapter: it compares its links with the
-address. So the last step of the build, [`pretty_urls.py`](../../../site/tools/pretty_urls.py), drops
+every link with `.html` and has no setting for it, so each click in the
+book cost a redirect. So the last step of the build, [`pretty_urls.py`](../../../site/tools/pretty_urls.py), drops
 `.html` from every link inside the site: in the pages (the landing page
 too), in each book's sidebar script (`toc-HASH.js`) and in its search index
 (`searchindex-HASH.js`). The files keep their names. Write links in
