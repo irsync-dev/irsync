@@ -56,6 +56,7 @@
 
 - [Set up a development checkout](contributing/setup.md)
 - [What a contribution needs](contributing/requirements.md)
+- [From an edit to main](contributing/build-pipeline.md)
 - [Testing](contributing/testing.md)
   - [Generating test trees with filegen](contributing/filegen.md)
   - [How filegen works](contributing/filegen-internals.md)
