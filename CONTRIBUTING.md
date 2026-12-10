@@ -29,6 +29,11 @@ Some tests compare irsync with rsync and need GNU rsync 3.1 or newer on your
 
 ## Before you open a pull request
 
+A pull request follows the project's coding style, comes with tests (a bug
+fix with one that fails without it), and for a significant change, an
+architecture decision record. The details are in
+[What a contribution needs](https://dev.irsync.org/dev/contributing/requirements).
+
 Run the same checks as CI:
 
 ```sh
