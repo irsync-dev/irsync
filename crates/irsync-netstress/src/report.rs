@@ -148,6 +148,7 @@ mod tests {
                 },
                 manifest_ok: true,
                 check: CheckOutcome::Clean(CheckCounts::default()),
+                wrong_links: Vec::new(),
             },
             events: NetEvents {
                 active: true,

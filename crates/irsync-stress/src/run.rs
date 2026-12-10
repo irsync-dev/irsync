@@ -324,6 +324,7 @@ fn iteration(daemon: &mut Daemon, sync: &Syncer, i: u64) -> Result<Iteration> {
     daemon.check_alive()?;
     daemon.marker(&format!("iteration {i}"))?;
     let log = layout.client_log(i);
+    let links_before = crate::links::Before::survey(&layout.dst_data)?;
     let r = sync.run(&log)?;
     if let SyncExit::Other(c) = r.exit {
         let daemon_log = daemon.log_path().to_path_buf();
@@ -349,11 +350,13 @@ fn iteration(daemon: &mut Daemon, sync: &Syncer, i: u64) -> Result<Iteration> {
         &layout.dst_data,
         &layout.check_report(i),
     )?;
+    let wrong_links = crate::links::check(&layout.dst_data, &links_before, &layout.link_report(i))?;
     Ok(Iteration {
         number: i,
         total: sync.cli.iterations,
         sync: r,
         manifest_ok: hashes.matches(),
         check,
+        wrong_links,
     })
 }

@@ -357,6 +357,7 @@ fn iteration(
     daemon.check_alive()?;
     daemon.marker(&format!("iteration {i}"))?;
     let log = layout.client_log(i);
+    let links_before = irsync_stress::links::Before::survey(&layout.dst_data)?;
     let r = sync.run(&log, i)?;
     let daemon_log = daemon.log_path().to_path_buf();
     if let Err(e) = daemon.check_alive() {
@@ -392,6 +393,8 @@ fn iteration(
         &layout.dst_data,
         &layout.check_report(i),
     )?;
+    let wrong_links =
+        irsync_stress::links::check(&layout.dst_data, &links_before, &layout.link_report(i))?;
     Ok(NetIteration {
         base: base::Iteration {
             number: i,
@@ -399,6 +402,7 @@ fn iteration(
             sync: r,
             manifest_ok: hashes.matches(),
             check,
+            wrong_links,
         },
         events,
         verdict,
