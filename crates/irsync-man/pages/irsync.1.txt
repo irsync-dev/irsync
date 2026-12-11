@@ -1890,13 +1890,15 @@ in both directions. What is different there:
   checks the kind too and fixes a link of the wrong kind. The repair at the
   end of a session that resumed after a dropped connection is not tested yet.
 - Links to network paths are not made. A symlink whose target Windows would
-  read as a network or device path, such as \\server\share, //server or
-  \\?\C:\x, fails with
-  a link to a network or device path is not created on Windows. A link to a
-  path relative to a drive's current folder (C:x) is made as a file link, and
-  irsync never looks up what it points at. A target on a drive letter (Z:\x)
-  is looked up like any other, also when Z: is a mapped network drive: irsync
-  cannot tell that from a local drive. Its kind is checked on every run.
+  read as a network or device path, such as \\server\share, //server,
+  \\?\UNC\server\x or \\.\pipe\x, fails with
+  a link to a network or device path is not created on Windows. The long form
+  of a path on a drive, such as \\?\C:\x, is made like C:\x. Windows needs
+  that form for a target of 260 characters or more. A link to a path relative
+  to a drive's current folder (C:x) is made as a file link, and irsync never
+  looks up what it points at. A target on a drive letter (Z:\x) is looked up
+  like any other, also when Z: is a mapped network drive: irsync cannot tell
+  that from a local drive. Its kind is checked on every run.
 - Names Windows cannot hold fail. A name with < > : " | ? * \ or a control
   character fails with holds a character Windows does not allow; a name that
   is not valid text on Windows fails with not a valid name on this system.

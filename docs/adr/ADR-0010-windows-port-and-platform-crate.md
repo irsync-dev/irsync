@@ -27,7 +27,8 @@
   [#496](https://github.com/irsync-dev/irsync/issues/496),
   [#549](https://github.com/irsync-dev/irsync/issues/549),
   [#550](https://github.com/irsync-dev/irsync/issues/550),
-  [#574](https://github.com/irsync-dev/irsync/issues/574)
+  [#574](https://github.com/irsync-dev/irsync/issues/574),
+  [#592](https://github.com/irsync-dev/irsync/issues/592)
 - **Pull requests:** [#259](https://github.com/irsync-dev/irsync/pull/259),
   [#260](https://github.com/irsync-dev/irsync/pull/260),
   [#262](https://github.com/irsync-dev/irsync/pull/262),
@@ -57,7 +58,8 @@
   [#504](https://github.com/irsync-dev/irsync/pull/504),
   [#507](https://github.com/irsync-dev/irsync/pull/507),
   [#559](https://github.com/irsync-dev/irsync/pull/559),
-  [#562](https://github.com/irsync-dev/irsync/pull/562)
+  [#562](https://github.com/irsync-dev/irsync/pull/562),
+  [#619](https://github.com/irsync-dev/irsync/pull/619)
 - **Supersedes:** none
 
 This record was written after the fact, on 2026-12-10. It is built from
@@ -522,6 +524,14 @@ A target Windows would read as a network or device path (`\\server`,
 make this system open that path. A target relative to a drive's current
 folder (`C:x`) is made but never looked up. A target on a mapped network
 drive letter cannot be told from a local one and is looked up.
+
+Later ([#592](https://github.com/irsync-dev/irsync/issues/592),
+[#619](https://github.com/irsync-dev/irsync/pull/619), 2026-12-11): the
+long form of a path on a drive (`\\?\C:\…`, also written with `/`) is
+made and looked up like `C:\…`. Windows makes a link to a path of 260
+characters or more only in that form, and gives its target back in it,
+so refusing it left such links impossible to copy. Every other
+`\\?\` target (`\\?\UNC\…`, `\\?\Volume{…}\…`) is still refused.
 
 Open, as recorded: the repair at the end of a resumed session has no
 test. Cost if wrong: a link's kind carried in the protocol, a later step.

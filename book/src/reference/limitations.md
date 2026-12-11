@@ -110,8 +110,10 @@ macOS in both directions. What is different there:
   connection is not tested yet.
 - **Links to network paths are not made.** A symlink whose target Windows
   would read as a network or device path, such as `\\server\share`,
-  `//server` or `\\?\C:\x`, fails with `a link to a network or device path
-  is not created on Windows`. A link to a path relative to a drive's
+  `//server`, `\\?\UNC\server\x` or `\\.\pipe\x`, fails with `a link to a
+  network or device path is not created on Windows`. The long form of a
+  path on a drive, such as `\\?\C:\x`, is made like `C:\x`. Windows needs
+  that form for a target of 260 characters or more. A link to a path relative to a drive's
   current folder (`C:x`) is made as a file link, and irsync never looks up
   what it points at. A target on a drive letter (`Z:\x`) is looked up like
   any other, also when `Z:` is a mapped network drive: irsync cannot tell

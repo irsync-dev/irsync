@@ -145,17 +145,28 @@ mod windows {
 
     /// Where `target`, the target of the link at `rel` under `root`,
     /// leads, read as irsync reads it (`link_kind` in the receiver's
-    /// planner): a relative target from the link's directory, its `..`
-    /// taking the name before it away; one rooted without a drive (`\x`)
-    /// on the drive of `root`; an absolute one as it is. `None` for a
-    /// target irsync never looks at: one relative to a drive's current
-    /// directory (`C:x`), a network or device path (`\\server`, `//x`,
-    /// `\\?\`), and one that is no name here.
+    /// planner, with `/` as `\`): a relative target from the link's
+    /// directory, its `..` taking the name before it away; one rooted
+    /// without a drive (`\x`) on the drive of `root`; an absolute one as it
+    /// is, also in the long form (`\\?\C:\…`). `None` for a target irsync
+    /// never looks at: one relative to a drive's current directory (`C:x`),
+    /// a network or device path (`\\server`, `//x`, `\\?\UNC\…`, `\\.\…`,
+    /// `\??\…`; `link_target_refused` in irsync), and one that is no name
+    /// here.
     pub fn resolve(root: &Path, rel: &[u8], target: &[u8]) -> Option<PathBuf> {
-        if target.starts_with(b"\\\\") || target.starts_with(b"//") {
+        let target: Vec<u8> = target
+            .iter()
+            .map(|&b| if b == b'/' { b'\\' } else { b })
+            .collect();
+        let long_drive = target.len() >= 7
+            && target.starts_with(b"\\\\?\\")
+            && target[4].is_ascii_alphabetic()
+            && target[5] == b':'
+            && target[6] == b'\\';
+        if (target.starts_with(b"\\\\") && !long_drive) || target.starts_with(b"\\??\\") {
             return None;
         }
-        let target = ::filegen::platform::bytes_to_os(target).ok()?;
+        let target = ::filegen::platform::bytes_to_os(&target).ok()?;
         let target = Path::new(&target);
         let link = crate::sys::rel_path(root, rel);
         let mut named = link.parent()?.to_path_buf();
@@ -231,6 +242,12 @@ mod tests {
         fs::create_dir_all(r.join("d")).unwrap();
         fs::create_dir_all(r.join("sub")).unwrap();
         fs::write(r.join("f"), b"x").unwrap();
+        // `exact` gives the long form (`\\?\C:\…`), which a target keeps
+        // when read back only past 260 characters.
+        let long = crate::sys::exact(&r.join("deep").join("d".repeat(250)));
+        fs::create_dir_all(&long).unwrap();
+        let long = long.display().to_string();
+        assert!(long.starts_with(r"\\?\") && long.len() > 260, "{long}");
         let Some(()) = links("each_link_must_have_its_targets_kind", || {
             symlink_dir("d", r.join("ld"))?;
             symlink_file("f", r.join("lf"))?;
@@ -240,8 +257,12 @@ mod tests {
             // Never looked at: a file link, whatever is there.
             symlink_file("C:d", r.join("drive_relative"))?;
             symlink_file("\\\\server\\share", r.join("network"))?;
+            symlink_file("\\\\?\\UNC\\server\\share", r.join("long_network"))?;
             // Absolute, to a directory.
             symlink_dir(crate::sys::exact(&r.join("d")), r.join("abs"))?;
+            // Absolute and long, so it reads back in the long form.
+            symlink_dir(&long, r.join("long_abs"))?;
+            symlink_file(&long, r.join("long_abs_as_file"))?;
             // The wrong kinds.
             symlink_file("d", r.join("file_to_dir"))?;
             symlink_dir("f", r.join("dir_to_file"))
@@ -254,6 +275,8 @@ mod tests {
             [
                 "dir_to_file: a directory link to f, whose target is not a directory",
                 "file_to_dir: a file link to d, whose target is a directory",
+                format!("long_abs_as_file: a file link to {long}, whose target is a directory")
+                    .as_str(),
             ]
         );
     }
