@@ -849,6 +849,14 @@ class EnvironmentTests(unittest.TestCase):
         site = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                 and any(getattr(t, "id", None) == "SITE" for t in n.targets)]
         self.assertEqual(site, [[p.replace("/**", "/*") for p in on["push"]["paths"]]])
+        # GitHub refuses to start CI when a job of the called workflow, even
+        # one that does not run, asks for more than the caller allows.
+        allowed = caller.get("permissions") or {}
+        for job_id, job in jobs(wf).items():
+            asked = job.get("permissions") or wf.get("permissions") or {}
+            for scope, level in asked.items():
+                if level != "none":
+                    self.assertIn(allowed.get(scope), (level, "write"), f"{job_id}: {scope}")
         build = jobs(wf)["build"]
         self.assertNotIn("secrets.", job_text("site.yml", "build"))
         self.assertIsNone(build.get("environment"))

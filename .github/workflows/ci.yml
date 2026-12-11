@@ -547,12 +547,16 @@ jobs:
   # here (the site tool tests, site/build.sh and check.py; no deploy), on a
   # pull request that touches what the site is built from. In CI, so that
   # `CI result` waits for it and a site that does not build blocks the
-  # merge (#612). No secret is passed on.
+  # merge (#612). No secret is passed on. GitHub refuses to start CI unless
+  # these permissions cover what every job of site.yml asks for, even the
+  # ones that do not run here: promote's actions: read. The build job itself
+  # gets only site.yml's contents: read.
   site:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.site == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/site.yml
 
   # The one check the main branch ruleset requires: passes when every job
