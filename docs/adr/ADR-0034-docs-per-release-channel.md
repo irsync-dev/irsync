@@ -4,7 +4,7 @@
 - **Date:** 2026-11-19
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:site`, `area:book`, `area:ci`
-- **Issues:** [#105](https://github.com/irsync-dev/irsync/issues/105), [#123](https://github.com/irsync-dev/irsync/issues/123), [#288](https://github.com/irsync-dev/irsync/issues/288), [#318](https://github.com/irsync-dev/irsync/issues/318), [#322](https://github.com/irsync-dev/irsync/issues/322), [#331](https://github.com/irsync-dev/irsync/issues/331), [#338](https://github.com/irsync-dev/irsync/issues/338), [#339](https://github.com/irsync-dev/irsync/issues/339), [#524](https://github.com/irsync-dev/irsync/issues/524), [#602](https://github.com/irsync-dev/irsync/issues/602)
+- **Issues:** [#105](https://github.com/irsync-dev/irsync/issues/105), [#123](https://github.com/irsync-dev/irsync/issues/123), [#288](https://github.com/irsync-dev/irsync/issues/288), [#318](https://github.com/irsync-dev/irsync/issues/318), [#322](https://github.com/irsync-dev/irsync/issues/322), [#331](https://github.com/irsync-dev/irsync/issues/331), [#338](https://github.com/irsync-dev/irsync/issues/338), [#339](https://github.com/irsync-dev/irsync/issues/339), [#524](https://github.com/irsync-dev/irsync/issues/524), [#602](https://github.com/irsync-dev/irsync/issues/602), [#612](https://github.com/irsync-dev/irsync/issues/612)
 - **Pull requests:** [#107](https://github.com/irsync-dev/irsync/pull/107), [#118](https://github.com/irsync-dev/irsync/pull/118), [#122](https://github.com/irsync-dev/irsync/pull/122), [#134](https://github.com/irsync-dev/irsync/pull/134), [#137](https://github.com/irsync-dev/irsync/pull/137), [#261](https://github.com/irsync-dev/irsync/pull/261), [#289](https://github.com/irsync-dev/irsync/pull/289), [#319](https://github.com/irsync-dev/irsync/pull/319), [#323](https://github.com/irsync-dev/irsync/pull/323), [#332](https://github.com/irsync-dev/irsync/pull/332), [#343](https://github.com/irsync-dev/irsync/pull/343), [#345](https://github.com/irsync-dev/irsync/pull/345), [#420](https://github.com/irsync-dev/irsync/pull/420), [#525](https://github.com/irsync-dev/irsync/pull/525)
 - **Supersedes:** none
 
@@ -681,8 +681,10 @@ These were accepted when decided:
   `site.yml` does, after the merge. A failure there blocks the staging
   deploy, and nothing is deployed. Run both locally before the push.
   (Since 2026-12-10 `site.yml` builds and checks a pull request that
-  touches the site's files too, without the deploy; it reports and does
-  not block the merge. [#602](https://github.com/irsync-dev/irsync/issues/602).)
+  touches the site's files too, without the deploy, and since 2026-12-11 it
+  is a CI job and blocks the merge.
+  [#602](https://github.com/irsync-dev/irsync/issues/602),
+  [#612](https://github.com/irsync-dev/irsync/issues/612).)
 - A promote during a re-run would ship an older build. The promote job
   stops unless the newest staging run is a finished success.
 

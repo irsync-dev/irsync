@@ -33,3 +33,4 @@ rules:
     ignore:
       - release-gate.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
       - release-resume.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
+      - ci.yml # file-wide on purpose: keeps uses ./.github/workflows/site.yml, because actionlint 1.7.7 rejects the $/ form zizmor suggests

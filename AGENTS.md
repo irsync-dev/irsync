@@ -146,9 +146,10 @@ tests, clippy or fmt; CI skips them too. The exception is what the man
 pages are built from: the book chapters named in `tools/build-man.py` and
 `packaging/man/`. Run `python3 -m unittest discover -s tools/tests` for those;
 they need pandoc and mandoc. `tools/build-man.sh OUTDIR` builds the three
-pages into `OUTDIR` to look at. The site workflow
-(`.github/workflows/site.yml`) still builds and checks the book and site,
-on the pull request and after the push to `main`; only the push deploys.
+pages into `OUTDIR` to look at. The book and site are still built and
+checked: on a pull request by CI's `site` job, which runs the build of
+`.github/workflows/site.yml` and blocks the merge when it fails, and after
+the push to `main` by the site workflow itself, which then deploys.
 
 Everyday run, while working on a change:
 

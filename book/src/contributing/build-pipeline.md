@@ -43,9 +43,9 @@ pr: "2. The pull request: ~20 min per push" {
   ci: "CI workflow\n~20 min"
   result: "CI result\n(required)" {style.fill: "#d7f5dd"}
   merge: "merge" {shape: circle}
-  site: "Site check\n~3 min\n(reports only)"
+  site: "Site check\n~3 min\n(a CI job)"
   open -> ci -> result -> merge
-  open -> site
+  open -> site -> result
 }
 
 main: "3. On main: after the merge, gates nothing" {
@@ -445,7 +445,7 @@ event: "pull_request event\n(open, push, reopen)"
 ci: "CI (ci.yml)\nalways" {style.stroke-width: 3}
 codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
 tooling: "Release tooling\nonly for packaging/,\nrelease workflows,\n.github/scripts/, ..."
-site: "Site (site.yml)\nbuild job only, for\nbook/, site/, crates/,\ntools/, docs/, ..."
+site: "Site (site.yml)\ncalled by CI's site job,\nbuild job only, for\nbook/, site/, crates/,\ntools/, docs/, ..."
 
 result: "CI result" {style.fill: "#d7f5dd"; style.stroke-width: 3}
 rules: "main ruleset: a pull request, CI result passed,\nno force push, no deletion of main"
@@ -454,21 +454,23 @@ merge: "merge" {shape: circle}
 event -> ci
 event -> codeql
 event -> tooling
-event -> site
+ci -> site
+site -> result
 ci -> result -> rules -> merge
 codeql -> merge: "reports only" {style.stroke-dash: 3}
 tooling -> merge: "reports only" {style.stroke-dash: 3}
-site -> merge: "reports only" {style.stroke-dash: 3}
 ```
 
-A new push to the same pull request cancels the CI, CodeQL and site runs
-of the push before it. That frees their runners, the macOS ones
+A new push to the same pull request cancels the CI and CodeQL runs of
+the push before it, the site check with CI. That frees their runners, the macOS ones
 especially.
 
 The site check is the `build` job of
-[`site.yml`](../../../.github/workflows/site.yml): the site tool tests,
-`site/build.sh` and `site/tools/check.py`, the same as on `main` but
-without the deploy. It matters most for a pull request that changes only
+[`site.yml`](../../../.github/workflows/site.yml), which CI's `site` job
+calls: the site tool tests, `site/build.sh` and `site/tools/check.py`, the
+same as on `main` but without the deploy. `CI result` waits for it, so a
+failure blocks the merge. It runs when the change touches what the site is
+built from (`site=true` from the `changes` job). It matters most for a pull request that changes only
 the book or the site, which skips CI's builds: a broken link or a flag
 irsync does not have shows here, before the merge.
 
@@ -483,6 +485,8 @@ direction: down
 
 changes: "changes (< 1 min)\ncode-changed.sh, release notes check"
 gate: "code=true?" {shape: diamond}
+sitegate: "site=true?" {shape: diamond}
+site: "site\nsite.yml's build job\n3-4 min"
 
 builds: "Only when code changed" {
   grid-columns: 3
@@ -515,6 +519,10 @@ gate -> builds: "yes"
 gate -> result: "no: skipped\ncounts as passed" {style.stroke-dash: 3}
 builds -> result
 always -> result
+changes -> sitegate
+sitegate -> site: "yes"
+sitegate -> result: "no: skipped" {style.stroke-dash: 3}
+site -> result
 ```
 
 The `changes` job decides whether the builds run. It runs
@@ -543,7 +551,9 @@ docs -> no: "every file is"
 ```
 
 A docs-only pull request still gets a green `CI result`: the skipped
-builds count as passed. The `changes` job also checks that `CHANGELOG.md`
+builds count as passed. The same job also prints `site=true` when the
+change touches what the site is built from (`book/`, `site/`, `crates/`,
+`tools/`, `docs/` and a few files), and the `site` job runs only then. The `changes` job also checks that `CHANGELOG.md`
 has a section for the current version, because that test lives in the
 skipped builds.
 

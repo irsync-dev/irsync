@@ -458,8 +458,8 @@ Without the site directory, `check.py --irsync BINARY` checks the flags
 alone, which needs no build of the site. `tools/ci.sh check` runs that, so a
 pull request that changes irsync's flags fails there when the book still
 shows an old one. A pull request that touches the book, the site or what
-the checker reads also gets the site workflow's `build` job, which runs the
-whole check (see [Deploying from GitHub](#deploying-from-github)).
+the checker reads also gets CI's `site` job, which runs the whole check and
+blocks the merge when it fails (see [Deploying from GitHub](#deploying-from-github)).
 
 ## Serving locally
 
@@ -545,17 +545,22 @@ them.
 
 This is the normal way. [`site.yml`](../../../.github/workflows/site.yml) has three jobs.
 
-The `build` job runs on every push to `main` and every pull request that
-touches [`book/`](../../../book), [`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the
+The `build` job runs on every push to `main` that touches [`book/`](../../../book), [`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the
 checker reads beyond them ([`crates/`](../../../crates), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks),
 [`tools/`](../../../tools)). It also runs when [`Cargo.toml`](../../../Cargo.toml) changes: the merge of a version
 bump is such a push, and staging then shows the new version. It checks out
 the full history, for the release tags the build reads. It runs the tool
 tests, builds the site and runs the checker. On a push to `main` it keeps
-`target/site` as the run artifact `site`. It sees no secret, so a pull
-request, even one from a fork, can run it. On a pull request it reports
-but does not block the merge: only `CI result` is required, and a check
-that runs only for some paths cannot be.
+`target/site` as the run artifact `site`. It sees no secret.
+
+CI runs the same job on a pull request that touches those files: its
+`site` job calls `site.yml`, where only `build` runs, and passes on no
+secret, so a pull request from a fork can run it too. `CI result` waits for
+it, so a site that does not build, a broken link or a flag irsync does not
+have blocks the merge. CI's `changes` job decides which pull requests need
+it, from the list `SITE` in
+[`code-changed.py`](../../../.github/scripts/code-changed.py); a workflow
+test holds that list to the paths above.
 
 The `staging` job runs after it, on a push to `main` only. It downloads the
 `site` artifact and deploys it to `irsync-dev`. If a check fails, nothing is

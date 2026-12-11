@@ -2,8 +2,8 @@ name: CI
 
 on:
   # A change that touches only Markdown, the book or the site skips CI; the
-  # site workflow (site.yml) checks those, on the pull request too.
-  # paths-ignore does not apply to
+  # site workflow (site.yml) checks those after the push, and on a pull
+  # request the `site` job below does. paths-ignore does not apply to
   # workflow_call, so the release gate always runs everything.
   push:
     branches: [main, 'release-*']
@@ -53,6 +53,7 @@ jobs:
       contents: read
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      site: ${{ steps.changes.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -73,7 +74,8 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             .github/scripts/code-changed.sh "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
           else
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            # The site is checked by site.yml's own run after a push.
+            printf 'code=true\nsite=false\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Check the release notes of this version
         if: github.event_name == 'pull_request'
@@ -541,12 +543,28 @@ jobs:
         with:
           fail-on-severity: low
 
+  # The site's build and check: site.yml, where only its build job runs
+  # here (the site tool tests, site/build.sh and check.py; no deploy), on a
+  # pull request that touches what the site is built from. In CI, so that
+  # `CI result` waits for it and a site that does not build blocks the
+  # merge (#612). No secret is passed on. GitHub refuses to start CI unless
+  # these permissions cover what every job of site.yml asks for, even the
+  # ones that do not run here: promote's actions: read. The build job itself
+  # gets only site.yml's contents: read.
+  site:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.site == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/site.yml
+
   # The one check the main branch ruleset requires: passes when every job
   # above succeeded or was skipped.
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, check, windows, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review]
+    needs: [changes, check, windows, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     permissions:
       contents: read
