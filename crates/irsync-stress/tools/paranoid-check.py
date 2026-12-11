@@ -25,8 +25,9 @@ def main(argv):
     p.add_argument("root", metavar="ROOT", help="an irsync-stress run root")
     root = p.parse_args(argv).root
     bin_dir = os.environ.get("BIN") or os.path.join(REPO, "target", "release")
+    fileset = os.path.join(bin_dir, "fileset" + (".exe" if os.name == "nt" else ""))
     try:
-        return subprocess.run([os.path.join(bin_dir, "fileset"), "check", "-q", "--paranoid",
+        return subprocess.run([fileset, "check", "-q", "--paranoid",
                                "--manifest", os.path.join(root, "SRC", "data", ".fileset.sqlite"),
                                os.path.join(root, "DST", "data")]).returncode
     except OSError as e:

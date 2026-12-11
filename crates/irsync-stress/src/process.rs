@@ -308,13 +308,12 @@ mod tests {
     }
 
     /// This test binary as a `console_child` in `mode`, started by
-    /// `spawn` and ready; `None` (with a `skipping:` line) when it shares
-    /// no console with this process, so there is nothing to send Ctrl-Break
-    /// through. That is a fact about the machine (a detached run), not a
-    /// missing right, so it skips with `CI` set too.
+    /// `spawn` and ready, sharing this process's console (made first
+    /// where there is none, as on a CI runner) to send Ctrl-Break through.
     #[cfg(windows)]
-    fn ready_console_child(mode: &str) -> Option<Child> {
+    fn ready_console_child(mode: &str) -> Child {
         use std::io::BufRead as _;
+        crate::sys::ensure_console().unwrap();
         let mut child = spawn(
             Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -341,21 +340,13 @@ mod tests {
         });
         rx.recv_timeout(std::time::Duration::from_secs(30))
             .expect("the console child did not get ready");
-        if !crate::sys::has_console() {
-            eprintln!("skipping: no console to send Ctrl-Break through");
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        Some(child)
+        child
     }
 
     #[test]
     #[cfg(windows)]
     fn stop_asks_with_ctrl_break_first() {
-        let Some(mut child) = ready_console_child("exit") else {
-            return;
-        };
+        let mut child = ready_console_child("exit");
         let t = std::time::Instant::now();
         stop(&mut child, std::time::Duration::from_secs(20));
         // Exit 0 from its handler, well before the grace ran out: not a kill.
@@ -370,9 +361,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn stop_kills_a_child_that_ignores_ctrl_break() {
-        let Some(mut child) = ready_console_child("ignore") else {
-            return;
-        };
+        let mut child = ready_console_child("ignore");
         let grace = std::time::Duration::from_millis(500);
         let t = std::time::Instant::now();
         stop(&mut child, grace);

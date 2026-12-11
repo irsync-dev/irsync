@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-stress`, `filegen`, `fileset`, `area:tests`
 - **Issues:** [#204](https://github.com/irsync-dev/irsync/issues/204), [#269](https://github.com/irsync-dev/irsync/issues/269), [#389](https://github.com/irsync-dev/irsync/issues/389), [#475](https://github.com/irsync-dev/irsync/issues/475), [#549](https://github.com/irsync-dev/irsync/issues/549), [#550](https://github.com/irsync-dev/irsync/issues/550), [#551](https://github.com/irsync-dev/irsync/issues/551), [#552](https://github.com/irsync-dev/irsync/issues/552), [#553](https://github.com/irsync-dev/irsync/issues/553)
-- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559), [#580](https://github.com/irsync-dev/irsync/pull/580), [#605](https://github.com/irsync-dev/irsync/pull/605)
+- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559), [#580](https://github.com/irsync-dev/irsync/pull/580), [#605](https://github.com/irsync-dev/irsync/pull/605), [#629](https://github.com/irsync-dev/irsync/pull/629)
 - **Supersedes:** none
 
 This ADR is written after the fact. It records how the stress harness
@@ -398,6 +398,24 @@ no name Windows cannot hold, so there is nothing of either for the copy
 to leave out. Why: a link of the wrong kind does not open, and nothing
 else would catch it. Cost if wrong: a link whose target changed kind in
 every sync is never held to its kind.
+
+**End-to-end tests on Windows** ([#553](https://github.com/irsync-dev/irsync/issues/553),
+[#629](https://github.com/irsync-dev/irsync/pull/629), 2026-12-11). Both
+harnesses' `tests/e2e.rs` run on Windows as on Unix. They start the
+harness with `process::spawn` (a group and a job of its own) and stop it
+with `process::stop` or `sys::interrupt`, so the same code sends SIGINT
+or Ctrl-Break; a fake tool is a shell script on Unix and a `.cmd` file
+on Windows; the fake that kills the daemon runs `taskkill /f /t` on the
+pid in `run.toml`. A CI runner starts the tests with no console, where
+Ctrl-Break has nothing to go through and every such test skipped, so each
+one first gives itself a console where it has none
+(`sys::ensure_console`, `AllocConsole`); the unit tests of
+[#551](https://github.com/irsync-dev/irsync/issues/551) do the same and no longer skip. The pull test no longer
+requires the ping file in the copy when filegen deleted or renamed it:
+which steps a seed takes differs between systems. The campaign scripts
+name their programs with `.exe` on Windows (`runs.tool`). Why: the
+point of the port is that CI runs these on Windows. Cost if wrong: a test
+that opens a console on a desktop shows a window for its run.
 
 **Spawn retries on `ETXTBSY` (item 5).** Every child goes through
 `process::spawn`, which retries 10 ms apart, up to 100 attempts. Why:
@@ -802,9 +820,9 @@ the judge ignores that name.
   `PATH_MAX`, a killed client, a drifting destination, a full disk.
   `book/src/contributing/bug-hunting.md` lists these under "Harness
   extensions".
-- The harness builds and passes its unit tests on Windows
-  ([#550](https://github.com/irsync-dev/irsync/issues/550), [#559](https://github.com/irsync-dev/irsync/pull/559)) but does not run there yet. The port is
-  [#549](https://github.com/irsync-dev/irsync/issues/549), with [#551](https://github.com/irsync-dev/irsync/issues/551), [#552](https://github.com/irsync-dev/irsync/issues/552) and [#553](https://github.com/irsync-dev/irsync/issues/553).
+- The harness runs on Windows, end-to-end tests and campaign scripts
+  included: the port is [#549](https://github.com/irsync-dev/irsync/issues/549), done in [#550](https://github.com/irsync-dev/irsync/issues/550), [#551](https://github.com/irsync-dev/irsync/issues/551),
+  [#552](https://github.com/irsync-dev/irsync/issues/552) and [#553](https://github.com/irsync-dev/irsync/issues/553).
 
 ## Impact
 
@@ -862,9 +880,6 @@ the judge ignores that name.
 - When a default run fails most iterations for one known cause: fix or
   neutralise that cause before trusting any campaign.
 - When filegen changes how an operation writes: the judge must follow.
-- When the Windows port ([#549](https://github.com/irsync-dev/irsync/issues/549)) reaches the daemon and the judge:
-  the snapshot was written for Unix. Stopping the children is done
-  ([#551](https://github.com/irsync-dev/irsync/issues/551)).
 - When `--max-delete`, xattrs (`-X`) or kill-and-resume need coverage:
   the exit classification and the loop must grow.
 

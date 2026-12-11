@@ -52,10 +52,15 @@ def jobs(default):
     return n
 
 
+def tool(bin_dir, name):
+    """The program name in bin_dir: name.exe on Windows."""
+    return os.path.join(bin_dir, name + (".exe" if os.name == "nt" else ""))
+
+
 def need_tools(bin_dir, names, hint):
     """Exit 2 unless every program in names is in bin_dir."""
     for name in names:
-        path = os.path.join(bin_dir, name)
+        path = tool(bin_dir, name)
         if not (os.path.isfile(path) and os.access(path, os.X_OK)):
             print(f"missing {path} ({hint})", file=sys.stderr)
             sys.exit(2)

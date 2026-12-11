@@ -48,6 +48,15 @@ pub fn interrupt(pid: u32) -> io::Result<()> {
     kill(Pid::from_raw(pid as i32), Signal::SIGINT).map_err(io::Error::from)
 }
 
+/// Whether the process `pid` is still running (or a zombie not yet
+/// reaped): signal 0 finds it.
+pub fn running(pid: u32) -> bool {
+    !matches!(
+        kill(Pid::from_raw(pid as i32), None),
+        Err(nix::errno::Errno::ESRCH)
+    )
+}
+
 /// Asks the background filegen `pid` to finish its step and stop: SIGTERM.
 pub fn terminate(pid: u32) -> io::Result<()> {
     kill(Pid::from_raw(pid as i32), Signal::SIGTERM).map_err(io::Error::from)

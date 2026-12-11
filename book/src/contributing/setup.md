@@ -90,9 +90,10 @@ checks other things; see [Windows](#windows).
 ## Windows
 
 The workspace builds and tests on Windows, on x86_64 and ARM64. The stress
-harnesses, `irsync-stress` and `irsync-netstress`, build and pass their
-unit tests there, but do not run yet: their end-to-end tests need Unix.
-The Unix-only tests are behind `#[cfg(unix)]`. The test run is the same
+harnesses, `irsync-stress` and `irsync-netstress`, run there too, with
+their end-to-end tests; their campaign scripts have `.cmd` stand-ins, such
+as `crates\irsync-stress\tools\breadth.cmd`. The Unix-only tests are
+behind `#[cfg(unix)]`. The test run is the same
 as elsewhere:
 
 ```sh

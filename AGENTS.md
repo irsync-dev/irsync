@@ -196,9 +196,10 @@ the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
 `release-build` (after a change to the release build or packaging; Linux,
 or on Windows by name: `tools/ci.sh release-build`).
 
-On Windows, CI builds and tests the whole workspace. The stress
-harnesses build and pass their unit tests there, but do not run yet: their
-end-to-end tests are Unix-only (#549 tracks the port). The Unix-only tests
+On Windows, CI builds and tests the whole workspace, the stress
+harnesses' end-to-end tests included (#553). The tests that stop a
+harness or a child with Ctrl-Break give the test a console first where it
+has none, as on a CI runner (`sys::ensure_console`). The Unix-only tests
 are behind `#[cfg(unix)]`. The everyday run is the same as elsewhere:
 
 ```sh
