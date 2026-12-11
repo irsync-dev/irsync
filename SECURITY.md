@@ -28,7 +28,7 @@ and [Connections](https://irsync.org/book/explanation/connections).
 
 Who can send irsync data, what stops each of them, and what irsync does not
 defend against is in the
-[Threat model](https://dev.irsync.org/dev/explanation/threat-model).
+[Threat model](https://irsync.org/book/explanation/threat-model).
 
 ## How releases are built
 
@@ -67,4 +67,4 @@ kept offline.
 The project's OpenSSF Scorecard result is at
 [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync).
 The low checks we accept are listed in
-[Supply chain security](https://dev.irsync.org/dev/contributing/supply-chain).
+[Supply chain security](https://irsync.org/book/contributing/supply-chain).
