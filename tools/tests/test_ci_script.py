@@ -1,6 +1,5 @@
 """Tests for tools/ci.sh: the freebsd-build, fuzz, workflows, miri, coverage, check and typecheck jobs."""
 import ast
-import json
 import os
 import platform
 import shutil
@@ -230,20 +229,69 @@ class CiScriptTests(unittest.TestCase):
     def test_coverage_runs_every_test_and_writes_the_summary(self):
         tmp = tempfile.mkdtemp(prefix="ci-coverage-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-
-        def entry(path, count, covered):
-            return {"filename": os.path.join(ROOT, *path.split("/")),
-                    "summary": {"lines": {"count": count, "covered": covered}}}
-        report = json.dumps({"data": [{
-            "files": [entry("crates/pbwalk/src/walk.rs", 30, 15), entry("crates/irsync-glob/src/lib.rs", 10, 8),
-                      entry("crates/pbwalk/src/lib.rs", 10, 5)],
-            "totals": {"lines": {"count": 50, "covered": 28}, "functions": {"count": 4, "covered": 3},
-                       "regions": {"count": 100, "covered": 50}}}]})
+        # Two source files with test modules: one at the top level, with a
+        # function after it and a test module in a file of its own, and one
+        # inside another module.
+        sources = {
+            "crates/pbwalk/src/walk.rs": [
+                "pub fn walk() -> u32 {", "    1", "}", "",
+                "#[cfg(test)]", "#[allow(clippy::unwrap_used)]", "mod tests {", "    #[test]", "    fn walks() {",
+                "        assert_eq!(super::walk(), 1);", "    }", "}", "",
+                "pub fn after() {}", "#[cfg(test)]", "mod more_tests;"],
+            "crates/irsync-glob/src/lib.rs": [
+                "pub mod inner {", "    pub fn f() {}", "",
+                "    #[cfg(test)]", "    mod tests {", "        #[test]", "        fn t() {}", "    }", "}"],
+        }
+        for path, lines in sources.items():
+            os.makedirs(os.path.dirname(f"{tmp}/{path}"), exist_ok=True)
+            with open(f"{tmp}/{path}", "w") as f:
+                f.write("\n".join(lines) + "\n")
+        walk, glob, missing = (f"{tmp}/crates/pbwalk/src/walk.rs", f"{tmp}/crates/irsync-glob/src/lib.rs",
+                               f"{tmp}/crates/pbwalk/src/lib.rs")
+        # walk_a and walk_b: one function in two test binaries.
+        lcov = f"""SF:{walk}
+FN:1,walk_a
+FN:9,walks_a
+FN:1,walk_b
+FN:14,after_a
+FNDA:3,walk_a
+FNDA:1,walks_a
+FNDA:0,walk_b
+FNDA:0,after_a
+FNF:3
+FNH:2
+DA:1,3
+DA:2,3
+DA:9,1
+DA:10,1
+DA:14,0
+LF:5
+LH:4
+end_of_record
+SF:{glob}
+FN:2,f
+FN:7,t
+FNDA:1,f
+FNDA:1,t
+FNF:2
+FNH:2
+DA:2,1
+DA:7,1
+LF:2
+LH:2
+end_of_record
+SF:{missing}
+DA:1,1
+DA:2,0
+LF:2
+LH:1
+end_of_record
+"""
         # A cargo that logs each call with the name the counts are written
-        # under, and writes the report where the last argument says.
+        # under, and writes the lcov file where the last argument says.
         cargo = f"""echo "$LLVM_PROFILE_FILE_NAME: $*" >> {tmp}/calls
 case "$*" in
-  *"report --json"*) while [ $# -gt 1 ]; do shift; done; printf '%s\n' '{report}' > "$1" ;;
+  *"report --lcov"*) while [ $# -gt 1 ]; do shift; done; printf '%s' '{lcov}' > "$1" ;;
 esac
 exit 0"""
         r = self.run_with(["coverage"], cargo, rustup=self.LLVM_TOOLS,
@@ -259,16 +307,49 @@ exit 0"""
             "irsync-%8m.profraw: llvm-cov nextest --no-report --locked --workspace --all-features "
             "--profile ci --run-ignored all",
             f": llvm-cov report --lcov --output-path {out}/lcov.info",
-            f": llvm-cov report --json --summary-only --output-path {out}/summary.json",
         ])
+        # The test modules' lines and functions are gone, the file that
+        # can't be read is kept whole, and the totals are counted again.
+        with open(f"{out}/lcov.info") as f:
+            self.assertEqual(f.read(), f"""SF:{walk}
+FN:1,walk_a
+FN:1,walk_b
+FN:14,after_a
+FNDA:3,walk_a
+FNDA:0,walk_b
+FNDA:0,after_a
+FNF:2
+FNH:1
+DA:1,3
+DA:2,3
+DA:14,0
+LF:3
+LH:2
+end_of_record
+SF:{glob}
+FN:2,f
+FNDA:1,f
+FNF:1
+FNH:1
+DA:2,1
+LF:1
+LH:1
+end_of_record
+SF:{missing}
+DA:1,1
+DA:2,0
+LF:2
+LH:1
+end_of_record
+""")
         want = """## Test coverage
 
-The tests run 56.0% of the lines (28 of 50), 75.0% of the functions and 50.0% of the regions.
+The tests run 66.7% of the lines (4 of 6). The test modules inside source files are not counted.
 
 | Crate | Lines | Run by a test | Share |
 | --- | ---: | ---: | ---: |
-| irsync-glob | 10 | 8 | 80.0% |
-| pbwalk | 40 | 20 | 50.0% |
+| irsync-glob | 1 | 1 | 100.0% |
+| pbwalk | 5 | 3 | 60.0% |
 """
         for path in (f"{out}/summary.md", f"{tmp}/step"):
             with open(path) as f:

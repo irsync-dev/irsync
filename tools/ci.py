@@ -68,7 +68,6 @@ Environment:
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import filecmp
-import json
 import os
 import platform
 import re
@@ -769,34 +768,119 @@ def job_miri():
         raise Failed(1)
 
 
-def coverage_summary(path):
-    """The summary of a coverage run as Markdown, from the JSON that
-    `cargo llvm-cov report --json --summary-only` wrote to path: the totals,
-    then a line per crate."""
-    with open(path) as f:
-        data = json.load(f)["data"][0]
+# A test module inside a source file: `#[cfg(test)]`, perhaps more
+# attributes, then `mod NAME {` at the same indent, up to its closing `}`.
+TEST_MODULE_ATTR = re.compile(r"^(\s*)#\[cfg\(test\)\]\s*$")
+
+
+def test_module_lines(path):
+    """The line numbers, from 1, of the test modules in the source file at
+    path: from their #[cfg(test)] to their closing brace. None when the
+    file can't be read, so all of it is counted."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    found = set()
+    i = 0
+    while i < len(lines):
+        m = TEST_MODULE_ATTR.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        indent = m.group(1)
+        j = i + 1
+        while j < len(lines) and lines[j].startswith(indent + "#["):
+            j += 1
+        if j < len(lines) and re.match(re.escape(indent) + r"(pub(\([^)]*\))? )?mod \w+ \{\s*$", lines[j]):
+            end = next((k for k in range(j + 1, len(lines)) if lines[k].rstrip() == indent + "}"),
+                       len(lines) - 1)
+            found.update(range(i + 1, end + 2))
+            i = end + 1
+        else:
+            i += 1
+    return found
+
+
+def drop_test_modules(lcov):
+    """lcov, the text of an lcov file, without the lines and functions of
+    the test modules inside source files, and with each file's totals
+    counted again. A test module runs whenever its tests do, so counting it
+    only makes the share look higher."""
+    out = []
+    for record in lcov.split("end_of_record\n"):
+        if not record.strip():
+            continue
+        lines = record.splitlines()
+        source = next((line[3:] for line in lines if line.startswith("SF:")), None)
+        skip = test_module_lines(source) if source else set()
+        # A function is listed once for each test binary and each generic
+        # instance that has it, so its entries can't simply be counted;
+        # take off one per test function (by its first line) instead.
+        fn_line = {}
+        for line in lines:
+            if line.startswith("FN:"):
+                start, name = line[3:].split(",", 1)
+                fn_line[name] = int(start)
+        dropped, dropped_hit = set(), set()
+        for line in lines:
+            if line.startswith("FNDA:"):
+                count, name = line[5:].split(",", 1)
+                start = fn_line.get(name)
+                if start in skip:
+                    dropped.add(start)
+                    if count != "0":
+                        dropped_hit.add(start)
+        kept = []
+        for line in lines:
+            kind, _, rest = line.partition(":")
+            if kind in ("FN", "FNDA") and fn_line.get(rest.split(",", 1)[1]) in skip:
+                continue
+            if kind in ("DA", "BRDA") and int(rest.split(",", 1)[0]) in skip:
+                continue
+            kept.append(line)
+        old = {kind: int(rest) for kind, _, rest in (line.partition(":") for line in lines)
+               if kind in ("FNF", "FNH")}
+        das = [line[3:].split(",")[1] for line in kept if line.startswith("DA:")]
+        brs = [line[5:].split(",")[3] for line in kept if line.startswith("BRDA:")]
+        totals = {"FNF": max(0, old.get("FNF", 0) - len(dropped)),
+                  "FNH": max(0, old.get("FNH", 0) - len(dropped_hit)),
+                  "LF": len(das), "LH": sum(1 for c in das if c != "0"),
+                  "BRF": len(brs), "BRH": sum(1 for c in brs if c not in ("0", "-"))}
+        out.extend(f"{kind}:{totals[kind]}" if kind in totals else line
+                   for line in kept for kind in [line.partition(":")[0]])
+        out.append("end_of_record")
+    return "\n".join(out) + "\n"
+
+
+def coverage_summary(lcov):
+    """The summary of a coverage run as Markdown, from the text of its lcov
+    file: the totals, then a line per crate."""
 
     def share(covered, count):
         return f"{100 * covered / count:.1f}%" if count else "-"
 
-    def of(kind):
-        t = data["totals"][kind]
-        return share(t["covered"], t["count"])
-
     crates = {}
-    for entry in data["files"]:
-        name = entry["filename"].replace("\\", "/")
+    total = {"LF": 0, "LH": 0}
+    for record in lcov.split("end_of_record"):
+        fields = dict(line.split(":", 1) for line in record.splitlines() if ":" in line)
+        if "SF" not in fields:
+            continue
+        for kind in total:
+            total[kind] += int(fields.get(kind, 0))
+        name = fields["SF"].replace("\\", "/")
+        if os.path.isabs(name) and not os.path.relpath(name, ROOT).startswith(".."):
+            name = os.path.relpath(name, ROOT).replace("\\", "/")
+        parts = name.strip("/").split("/")
         # crates/NAME/src/...; anything else goes under its first folder.
-        parts = os.path.relpath(name, ROOT).replace("\\", "/").split("/") if os.path.isabs(name) else name.split("/")
-        crate = parts[1] if parts[0] == "crates" and len(parts) > 1 else parts[0]
-        lines = entry["summary"]["lines"]
+        crate = parts[parts.index("crates") + 1] if "crates" in parts[:-1] else parts[0]
         have = crates.setdefault(crate, [0, 0])
-        have[0] += lines["covered"]
-        have[1] += lines["count"]
-    total = data["totals"]["lines"]
+        have[0] += int(fields.get("LH", 0))
+        have[1] += int(fields.get("LF", 0))
     out = ["## Test coverage", "",
-           f"The tests run {of('lines')} of the lines ({total['covered']} of {total['count']}), "
-           f"{of('functions')} of the functions and {of('regions')} of the regions.", "",
+           f"The tests run {share(total['LH'], total['LF'])} of the lines ({total['LH']} of {total['LF']}). "
+           "The test modules inside source files are not counted.", "",
            "| Crate | Lines | Run by a test | Share |", "| --- | ---: | ---: | ---: |"]
     for crate in sorted(crates):
         covered, count = crates[crate]
@@ -808,8 +892,9 @@ def job_coverage():
     """Every test, the slow ones too, in a build that counts which lines
     run (cargo-llvm-cov), then the count: target/coverage/summary.md, which
     is also printed, and lcov.info, the per-line data that editors and
-    coverage viewers read. It only reports: a low number fails nothing, a
-    failing test does. The doc tests are left out (counting them needs a
+    coverage viewers read. Both leave out the test modules inside source
+    files (drop_test_modules). It only reports: a low number fails nothing,
+    a failing test does. The doc tests are left out (counting them needs a
     nightly), and so is what the netstress tests' fault binaries run: that
     build is in a folder of its own, which the report does not read, and
     counting it moved the total by a hundredth of a percent."""
@@ -826,10 +911,13 @@ def job_coverage():
     env = dict(os.environ, LLVM_PROFILE_FILE_NAME="irsync-%8m.profraw")
     run(["cargo", "llvm-cov", "nextest", "--no-report", "--locked", "--workspace", "--all-features",
          "--profile", "ci", "--run-ignored", "all"], env=env)
-    summary_json = os.path.join(out, "summary.json")
-    run(["cargo", "llvm-cov", "report", "--lcov", "--output-path", os.path.join(out, "lcov.info")])
-    run(["cargo", "llvm-cov", "report", "--json", "--summary-only", "--output-path", summary_json])
-    text = coverage_summary(summary_json)
+    lcov_path = os.path.join(out, "lcov.info")
+    run(["cargo", "llvm-cov", "report", "--lcov", "--output-path", lcov_path])
+    with open(lcov_path) as f:
+        lcov = drop_test_modules(f.read())
+    with open(lcov_path, "w") as f:
+        f.write(lcov)
+    text = coverage_summary(lcov)
     with open(os.path.join(out, "summary.md"), "w") as f:
         f.write(text)
     print("\n" + text, flush=True)

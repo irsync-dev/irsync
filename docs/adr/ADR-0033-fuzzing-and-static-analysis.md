@@ -4,7 +4,7 @@
 - **Date:** 2026-11-19
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `fuzz`, `irsync-proto`, `irsync-engine`, `area:tests`, `area:ci`, `area:security`
-- **Issues:** [#124](https://github.com/irsync-dev/irsync/issues/124), [#126](https://github.com/irsync-dev/irsync/issues/126), [#210](https://github.com/irsync-dev/irsync/issues/210), [#329](https://github.com/irsync-dev/irsync/issues/329), [#596](https://github.com/irsync-dev/irsync/issues/596)
+- **Issues:** [#124](https://github.com/irsync-dev/irsync/issues/124), [#126](https://github.com/irsync-dev/irsync/issues/126), [#210](https://github.com/irsync-dev/irsync/issues/210), [#329](https://github.com/irsync-dev/irsync/issues/329), [#596](https://github.com/irsync-dev/irsync/issues/596), [#607](https://github.com/irsync-dev/irsync/issues/607)
 - **Pull requests:** [#129](https://github.com/irsync-dev/irsync/pull/129), [#135](https://github.com/irsync-dev/irsync/pull/135), [#142](https://github.com/irsync-dev/irsync/pull/142), [#150](https://github.com/irsync-dev/irsync/pull/150), [#218](https://github.com/irsync-dev/irsync/pull/218), [#230](https://github.com/irsync-dev/irsync/pull/230), [#237](https://github.com/irsync-dev/irsync/pull/237), [#372](https://github.com/irsync-dev/irsync/pull/372), [#426](https://github.com/irsync-dev/irsync/pull/426), [#428](https://github.com/irsync-dev/irsync/pull/428), [#450](https://github.com/irsync-dev/irsync/pull/450)
 - **Supersedes:** none
 
@@ -344,6 +344,33 @@ crate, and the per-line data as an lcov file.
 cargo-llvm-cov is pinned and hash-checked like the other tools
 ([ADR-0030](ADR-0030-dependencies-and-pinned-tools.md)).
 
+### Amendment: the coverage goes to Codecov (2026-12-11)
+
+[#607](https://github.com/irsync-dev/irsync/issues/607). The number on each night's run page had no history, and
+nobody looked at the lines behind it. The nightly coverage job now also
+sends its lcov file to Codecov. This replaces "No outside service" in
+the amendment above.
+
+- **No token.** The upload uses OIDC: GitHub vouches for the job, and
+  Codecov trusts that. Only the coverage job gets `id-token: write`.
+  No secret is added, as [ADR-0029](ADR-0029-repository-governance-and-hardening.md) requires.
+- **A third-party GitHub App.** Codecov needs its app installed, for this
+  repository only. It reads the code to show it next to the counts.
+  Accepted by the maintainer.
+- **Reports only.** `.github/codecov.yml` turns off its checks and its
+  pull request comments, and a failed upload does not fail the run.
+  Codecov sees `main` once a night, not pull requests.
+- **Pinned.** The action is pinned to a commit, and the uploader it
+  downloads to a version; the action checks the uploader's signature
+  ([ADR-0030](ADR-0030-dependencies-and-pinned-tools.md)).
+- **Test modules are not counted.** cargo-llvm-cov counts the
+  `#[cfg(test)] mod tests` blocks inside source files, which run
+  whenever their tests do. `tools/ci.sh coverage` takes them out of the
+  lcov file and the summary, so the published share is about the code.
+  On the data of 2026-12-10 that turned 93.4% of lines into 92.2%.
+  Skipping them in the compiler instead (`coverage(off)`) would need a
+  nightly compiler and a line in each of the 164 modules.
+
 ### What the code does today (2026-12-10)
 
 - `tools/ci.sh` is a stand-in for `tools/ci.py` since [#428](https://github.com/irsync-dev/irsync/pull/428); the
@@ -467,7 +494,7 @@ cargo-llvm-cov is pinned and hash-checked like the other tools
   measured in [#329](https://github.com/irsync-dev/irsync/issues/329) on pull requests with no code; the Rust analysis reads
   the whole repository either way); ten minutes per target and about
   three minutes of Miri each night.
-- **Documentation:** "Fuzzing" and "Static analysis" in
+- **Documentation:** "Fuzzing", "Static analysis" and "Coverage" in
   `book/src/contributing/testing.md`; a summary in
   `book/src/contributing/supply-chain.md`; the rules in `AGENTS.md`.
 

@@ -237,8 +237,9 @@ analysis" in `book/src/contributing/testing.md`.
 
 `tools/ci.sh coverage` runs every test under cargo-llvm-cov and writes how
 much of the code they run into `target/coverage` (`summary.md` and
-`lcov.info`). It reports and fails nothing, and runs only when named; the
-nightly workflow runs it too. See "Coverage" in
+`lcov.info`), without the test modules inside source files. It reports
+and fails nothing, and runs only when named; the nightly workflow runs it
+too and sends `lcov.info` to Codecov. See "Coverage" in
 `book/src/contributing/testing.md`.
 
 Every `unsafe` block needs a `// SAFETY:` comment saying why that call is

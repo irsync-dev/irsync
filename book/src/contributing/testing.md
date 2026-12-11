@@ -463,9 +463,8 @@ as it runs ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)). It bui
 `target/llvm-cov-target`, so the first run takes a few minutes and about
 10 GB. It writes two files into `target/coverage`:
 
-- `summary.md`: the share of lines, functions and regions the tests run,
-  then the lines per crate. A *region* is a piece of a line that can run
-  on its own, such as one arm of an `if`. The job prints this too.
+- `summary.md`: the share of lines the tests run, then the lines per
+  crate. The job prints this too.
 - `lcov.info`: the count for every line, in the lcov format that editors
   and coverage viewers read.
 
@@ -476,16 +475,29 @@ pages from the same run:
 cargo llvm-cov report --html     # then open target/llvm-cov/html/index.html
 ```
 
+These pages come straight from cargo-llvm-cov, so they still count the
+test modules that the two files leave out (see below), and their totals
+are a little higher.
+
 The nightly workflow runs the job every night. The summary is on the
-run's page, and both files are in its `coverage` artifact. The job
-reports and fails nothing: there is no lowest allowed number, and it is
-not part of a run of every job or of a pull request.
+run's page, and both files are in its `coverage` artifact. It also
+sends `lcov.info` to [Codecov](https://app.codecov.io/gh/irsync-dev/irsync), which keeps the history and
+shows the lines no test runs, file by file. The job reports and fails
+nothing: there is no lowest allowed number, and it is not part of a run
+of every job or of a pull request. Codecov adds no checks and no
+comments to pull requests either (`.github/codecov.yml`), and it only
+sees `main`, once a night.
 
 What the number leaves out, and what it counts that you might not expect:
 
-- Test code is not counted: the files under `tests/` and those named
-  `*_tests.rs`. A `mod tests` inside a source file is counted, with the
-  file it is in.
+- Test code is not counted: the files under `tests/`, those named
+  `*_tests.rs`, and the test modules inside source files. A test module
+  is a `#[cfg(test)]` followed by `mod NAME {`, up to its closing brace
+  at the same indent. cargo-llvm-cov counts these modules; the job takes
+  them out of `lcov.info` afterwards, because they run whenever their
+  tests do and would only make the share look higher (by about a point
+  in December 2026). Other test-only code, such as a `#[cfg(test)] fn`
+  outside a test module, is still counted.
 - The doc tests are not run. Counting them needs a nightly compiler.
 - Only the Linux run is counted. Code for Windows and macOS alone is not
   in the total at all, tested or not.

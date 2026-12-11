@@ -1,0 +1,9 @@
+# Codecov only shows the coverage that the nightly workflow sends
+# (tools/ci.sh coverage): no checks on commits or pull requests, and no
+# comments. See "Coverage" in book/src/contributing/testing.md.
+coverage:
+  status:
+    project: false
+    patch: false
+comment: false
+github_checks: false

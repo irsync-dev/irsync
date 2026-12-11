@@ -8,8 +8,8 @@
 # chapter.
 #
 # And measures how much of the code the tests run (tools/ci.sh coverage).
-# The numbers are on the run's page and in its coverage artifact. See
-# "Coverage" in the same chapter.
+# The numbers are on the run's page, in its coverage artifact and on
+# Codecov. See "Coverage" in the same chapter.
 
 name: Nightly
 
@@ -110,6 +110,11 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # id-token: Codecov takes the upload on GitHub's word for who sent it
+    # (OIDC), so no Codecov token is stored anywhere.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,3 +148,16 @@ jobs:
           path: |
             target/coverage/summary.md
             target/coverage/lcov.info
+      # Keeps the history and shows the lines no test runs, file by file.
+      # Reports only (.github/codecov.yml); a failed upload fails nothing.
+      # The action downloads the uploader in this version and checks its
+      # signature.
+      - name: Send the per-line data to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          version: v11.3.2
+          files: target/coverage/lcov.info
+          disable_search: true
+          disable_telem: true
+          fail_ci_if_error: false
