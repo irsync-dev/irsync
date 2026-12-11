@@ -105,6 +105,10 @@ permissions differ between the two systems. Leave them out:
 fileset check --ignore mode /srv/photos
 ```
 
+A junction, a OneDrive placeholder and any other Windows reparse point that
+is not a symlink is recorded as `other`. `irsync` does not copy these, so
+the check lists each one as `NOP` and does not fail.
+
 ### Between Unix and Windows
 
 If one machine runs Windows and the other Linux, macOS or FreeBSD, check the

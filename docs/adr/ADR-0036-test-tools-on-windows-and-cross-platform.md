@@ -489,6 +489,28 @@ what a Windows manifest records for a symlink.
 Cost if wrong, as recorded: a check passes where `irsync` carried something
 it should not have, or fails on what it never could carry.
 
+### A missing `other` entry is `NOP` (2026-12-11, [#494](https://github.com/irsync-dev/irsync/issues/494))
+
+A junction, or another reparse point that is not a symlink, is recorded as
+`other`. `irsync` skips these on every system, so a check of an `irsync`
+copy reported each as `DEL` and failed, on Windows and, since
+[#408](https://github.com/irsync-dev/irsync/issues/408), on Unix. In a
+OneDrive folder with Files On-Demand most of the folder could show as
+deleted.
+
+`check` now reports a stored `other` entry that is missing from the tree
+as `NOP`, on any platform and for a manifest of either family, and counts
+it under `notpossible` (`skipped_by_irsync` in
+`crates/fileset/src/engine/check.rs`). The count is printed whenever it is
+not zero, and as before always for a manifest of the other family.
+
+Cost if wrong: a junction deleted from the original tree no longer makes a
+re-check fail. That loss is small, because `fileset` never looks inside a
+junction anyway.
+
+Rejected: a flag that says "this is an `irsync` copy", so that only such a
+check relaxes. One more option to learn and to forget.
+
 ### filegen on Windows (2026-11-22)
 
 | Group | Operations | On Windows |
@@ -707,15 +729,6 @@ volume, the space check) belong to filegen's volume limits in
 
 ### Open points
 
-- [#494](https://github.com/irsync-dev/irsync/issues/494)
-  (open): a junction, or another reparse point that is not a
-  symlink, is recorded as `other`. `irsync` skips these, so a check of an
-  `irsync` copy reports each as `DEL` and fails, on Windows and, since
- 
-  [#408](https://github.com/irsync-dev/irsync/issues/408),
-  on Unix. In a OneDrive folder with Files On-Demand most of
-  the folder can show as deleted. The proposed fix is to report a missing
-  `other` entry as `NOP`.
 - [#311](https://github.com/irsync-dev/irsync/issues/311)
   (open): keep `fileset` independent of `irsync` without copies
   a test holds identical.
@@ -737,7 +750,8 @@ volume, the space check) belong to filegen's volume limits in
 
 - **Users:** `fileset` and `filegen` run on Windows. `fileset check` and
   `list` accept a manifest of either family; `update` exits 2 on one of
-  the other family. `check` can print `NOP` lines and `notpossible=N`.
+  the other family. `check` can print `NOP` lines and `notpossible=N`, and
+  lists a missing junction as `NOP` on any system.
   `check` exits 2 on a stored path that is not a valid name here. New
   `filegen` config key `names.edge_rate`. `filegen` prints one notice for
   kinds set to weight 0.

@@ -6,9 +6,7 @@ mod common;
 use common::*;
 use fileset::compare::{Field, Tier};
 use fileset::engine::Outcome;
-use fileset::model::Entry;
-#[cfg(windows)]
-use fileset::model::Kind;
+use fileset::model::{Entry, Kind};
 use fileset::platform::Platform;
 use fileset::store::{self, Backend, OpenMode};
 use std::path::Path;
@@ -195,6 +193,37 @@ fn same_platform_summary_is_unchanged() {
     let (outcome, _, err) = check_with(dir.path(), &[]);
     assert_eq!(outcome, Outcome::Clean, "{err}");
     assert!(!err.contains("notpossible"), "{err}");
+}
+
+/// An `other` entry (on Windows a junction or another reparse point that is not
+/// a symlink) for a path with nothing on disk, as an irsync copy leaves it.
+fn other_entry(root: &Path) -> Entry {
+    let mut e = stored(root, b"f");
+    (e.kind, e.size, e.blake3) = (Kind::Other, 0, None);
+    e
+}
+
+#[test]
+fn a_missing_other_entry_is_not_possible_here() {
+    let dir = tree(&[("f", "content")]);
+    run_update(dir.path(), B, false, false);
+    add(dir.path(), &[(b"j", other_entry(dir.path()))]);
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(out, "NOP j kind=other\n");
+    assert_eq!(outcome, Outcome::Clean, "{err}");
+    assert!(err.trim_end().ends_with(" notpossible=1"), "{err}");
+}
+
+#[test]
+fn a_missing_other_entry_from_the_other_platform_is_not_possible_here() {
+    let dir = tree(&[("f", "content")]);
+    settle_times(dir.path(), &["f"]);
+    record_as_other(dir.path(), |_, _| {});
+    add(dir.path(), &[(b"j", other_entry(dir.path()))]);
+    let (outcome, out, err) = check_with(dir.path(), &[]);
+    assert_eq!(out, "NOP j kind=other\n");
+    assert_eq!(outcome, Outcome::Clean, "{err}");
+    assert!(err.trim_end().ends_with(" notpossible=1"), "{err}");
 }
 
 /// An entry of `kind` as Unix records it.

@@ -190,12 +190,10 @@ pub fn check(
             // differs only by case: a different entry, and this one is missing.
             Ok(_) if across => match platform::name_matches_on_disk(&abs) {
                 Ok(true) => {}
-                // irsync skips a special file before it looks for a case clash.
-                Ok(false) if cross::not_possible(Platform::CURRENT, stored.kind) => {
+                // irsync skips such an entry before it looks for a case clash.
+                Ok(false) if skipped_by_irsync(across, stored.kind) => {
                     report.line(&line_nop(path, stored.kind))?;
-                    if let Some(n) = &mut summary.not_possible {
-                        *n += 1;
-                    }
+                    *summary.not_possible.get_or_insert(0) += 1;
                 }
                 Ok(false) => {
                     report.line(&line_del(path))?;
@@ -209,11 +207,9 @@ pub fn check(
             },
             Ok(_) => {}
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                if across && cross::not_possible(Platform::CURRENT, stored.kind) {
+                if skipped_by_irsync(across, stored.kind) {
                     report.line(&line_nop(path, stored.kind))?;
-                    if let Some(n) = &mut summary.not_possible {
-                        *n += 1;
-                    }
+                    *summary.not_possible.get_or_insert(0) += 1;
                     return Ok(());
                 }
                 report.line(&line_del(path))?;
@@ -238,6 +234,14 @@ pub fn check(
             Outcome::Clean
         },
     )
+}
+
+/// Whether a stored entry of `kind` that is missing from the tree is one irsync never
+/// makes here, so a `NOP` and not a `DEL`: an `other` (on Windows a junction or another
+/// reparse point that is not a symlink), which irsync skips on every system, and, from a
+/// manifest of the other platform, a FIFO, socket or device that cannot exist here.
+fn skipped_by_irsync(across: bool, kind: Kind) -> bool {
+    kind == Kind::Other || (across && cross::not_possible(Platform::CURRENT, kind))
 }
 
 /// The key prefix of everything stored strictly below `path`: `path/`, or empty for the root.

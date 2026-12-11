@@ -169,6 +169,21 @@ fn a_junction_is_other_and_not_entered() {
 }
 
 #[test]
+fn a_missing_junction_is_not_possible_not_deleted() {
+    // irsync does not copy a junction, so its copy lacks one the manifest holds.
+    let (_t, r) = root();
+    std::fs::create_dir(r.join("d")).unwrap();
+    testutil::junction(&r.join("d"), &r.join("j"));
+    let (outcome, err) = init(&r);
+    assert_eq!(outcome, Outcome::Clean, "{err}");
+    std::fs::remove_dir(r.join("j")).unwrap();
+    let (outcome, out, err) = run_check(&r, Tier::Default, &[], &[], false);
+    assert_eq!(out, "NOP j kind=other\n");
+    assert_eq!(outcome, Outcome::Clean, "{err}");
+    assert!(err.trim_end().ends_with(" notpossible=1"), "{err}");
+}
+
+#[test]
 fn a_junction_to_its_own_parent_ends_the_walk() {
     let (_t, r) = root();
     std::fs::create_dir(r.join("d")).unwrap();

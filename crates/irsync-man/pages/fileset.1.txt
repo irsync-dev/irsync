@@ -275,11 +275,15 @@ check writes one line per differing entry to stdout:
   check could not observe it. It lies below a directory that could not be read
   or a mount point that was not crossed, or it could not be stat'ed. Content
   that cannot be verified counts as a difference (exit 1), not just a warning.
-- NOP <path> kind=<kind>: only when the manifest was made on the other
-  platform family. A FIFO, socket or device recorded on Unix that cannot exist
-  on Windows, so it is not on disk. It is not a difference: irsync skips such
-  files on its way to Windows, and the sync succeeds. See
-  Manifests from the other platform family.
+- NOP <path> kind=<kind>: in the manifest, not on disk, and of a kind irsync
+  does not copy there. It is not a difference: irsync skips such entries, and
+  the sync succeeds. Two cases:
+  - kind=other, on any system: a junction, a mount point or another reparse
+    point that is not a symlink (see Reparse points). The flip side: a
+    junction deleted from the original tree no longer makes a check fail.
+    fileset never looks inside one anyway.
+  - A FIFO, socket or device recorded on Unix, when the manifest is checked on
+    Windows. See Manifests from the other platform family.
 
 Field values:
 
@@ -448,8 +452,9 @@ stderr at the end:
     added=1 deleted=1 changed=1 unchanged=40 warnings=0 (check)
     entries=43 hashed=3 reused=40 warnings=0            (init, update)
 
-A check against a manifest made on the other platform family adds the number
-of NOP lines: ... warnings=0 notpossible=2.
+A check that printed NOP lines adds their number:
+... warnings=0 notpossible=2. Against a manifest made on the other platform
+family it always adds it, notpossible=0 included.
 
 BUILT-IN EXCLUDES
 
@@ -655,7 +660,9 @@ Reparse points
 fileset never follows a reparse point of any kind. It does not walk through a
 symlink, a junction or a mounted volume, so --cross-mount-points changes
 nothing on Windows. A symlink is recorded as symlink with its target. A
-junction or a mount point is recorded as other and not entered.
+junction or a mount point is recorded as other and not entered. irsync does
+not copy one, so in an irsync copy it is missing: check lists it as NOP and
+does not fail.
 
 A reparse point that holds a file's data is recorded as other too, and not
 hashed: a cloud placeholder (OneDrive Files On-Demand), and a file of Data
