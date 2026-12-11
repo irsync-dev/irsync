@@ -386,18 +386,15 @@ mod tests {
         };
         let args = fill_args(1, &out, &tree, &opts);
         let log = t.path().join("filegen.stderr.log");
+        // A console to send Ctrl-Break through, made where there is none
+        // (a CI runner).
+        sys::ensure_console().unwrap();
         let f = spawn(&crate::testutil::workspace_bin("filegen"), &args, &log).unwrap();
         // Taking steps, so its handler is set up.
         let deadline = Instant::now() + Duration::from_secs(30);
         while std::fs::read_dir(&tree).unwrap().next().is_none() {
             assert!(Instant::now() < deadline, "filegen took no step in 30 s");
             thread::sleep(Duration::from_millis(20));
-        }
-        // No console to share is a fact about the machine (a detached
-        // run), not a missing right, so this skips with `CI` set too.
-        if !sys::has_console() {
-            eprintln!("skipping: no console to send Ctrl-Break through");
-            return;
         }
         stop(f, false).unwrap();
         let state = std::fs::read_to_string(out.join("filegen-1.state.yaml")).unwrap();

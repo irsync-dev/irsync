@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-netstress`, `irsync-engine`, `area:tests`, `area:network`
 - **Issues:** [#24](https://github.com/irsync-dev/irsync/issues/24), [#223](https://github.com/irsync-dev/irsync/issues/223), [#253](https://github.com/irsync-dev/irsync/issues/253), [#271](https://github.com/irsync-dev/irsync/issues/271), [#281](https://github.com/irsync-dev/irsync/issues/281), [#317](https://github.com/irsync-dev/irsync/issues/317), [#458](https://github.com/irsync-dev/irsync/issues/458), [#461](https://github.com/irsync-dev/irsync/issues/461), [#526](https://github.com/irsync-dev/irsync/issues/526), [#549](https://github.com/irsync-dev/irsync/issues/549), [#550](https://github.com/irsync-dev/irsync/issues/550), [#553](https://github.com/irsync-dev/irsync/issues/553)
-- **Pull requests:** [#266](https://github.com/irsync-dev/irsync/pull/266), [#279](https://github.com/irsync-dev/irsync/pull/279), [#287](https://github.com/irsync-dev/irsync/pull/287), [#303](https://github.com/irsync-dev/irsync/pull/303), [#409](https://github.com/irsync-dev/irsync/pull/409), [#432](https://github.com/irsync-dev/irsync/pull/432), [#464](https://github.com/irsync-dev/irsync/pull/464), [#469](https://github.com/irsync-dev/irsync/pull/469), [#536](https://github.com/irsync-dev/irsync/pull/536), [#559](https://github.com/irsync-dev/irsync/pull/559), [#563](https://github.com/irsync-dev/irsync/pull/563)
+- **Pull requests:** [#266](https://github.com/irsync-dev/irsync/pull/266), [#279](https://github.com/irsync-dev/irsync/pull/279), [#287](https://github.com/irsync-dev/irsync/pull/287), [#303](https://github.com/irsync-dev/irsync/pull/303), [#409](https://github.com/irsync-dev/irsync/pull/409), [#432](https://github.com/irsync-dev/irsync/pull/432), [#464](https://github.com/irsync-dev/irsync/pull/464), [#469](https://github.com/irsync-dev/irsync/pull/469), [#536](https://github.com/irsync-dev/irsync/pull/536), [#559](https://github.com/irsync-dev/irsync/pull/559), [#563](https://github.com/irsync-dev/irsync/pull/563), [#629](https://github.com/irsync-dev/irsync/pull/629)
   (the rig itself was built on 2026-11-06 and 2026-11-07, before the
   project's pull requests)
 - **Supersedes:** none
@@ -545,8 +545,8 @@ Two things followed:
 - More profiles (satellite, congested Wi-Fi), and profiles that change
   over a run, were named as "later". Only `long-rtt` was added.
 - The rig builds and passes its unit tests on Windows ([#550](https://github.com/irsync-dev/irsync/issues/550),
-  [#559](https://github.com/irsync-dev/irsync/pull/559)), but its end-to-end tests are Unix-only; the port is
-  [#549](https://github.com/irsync-dev/irsync/issues/549), and its end-to-end tests on Windows are [#553](https://github.com/irsync-dev/irsync/issues/553).
+  [#559](https://github.com/irsync-dev/irsync/pull/559)), and its end-to-end tests run there too, the fault build with
+  them ([#553](https://github.com/irsync-dev/irsync/issues/553), part of the port, [#549](https://github.com/irsync-dev/irsync/issues/549)).
 - `single_file_pull_resumes_after_blackout` failed in one of three FreeBSD
   runs ([#253](https://github.com/irsync-dev/irsync/issues/253)). [#266](https://github.com/irsync-dev/irsync/pull/266) names it as probably the same cause as
   [#223](https://github.com/irsync-dev/irsync/issues/223): same link, same 60 s window, same walk threads. The issue
@@ -567,7 +567,7 @@ Two things followed:
   variable behaves as a normal one; no test runs a normal build with the
   variable set. `crates/irsync/tests/netsim_endpoint.rs` checks that an
   endpoint with the layer on offers no ordinary IP or relay address.
-- **Platforms:** the rig's end-to-end tests run on Unix only ([#549](https://github.com/irsync-dev/irsync/issues/549)).
+- **Platforms:** the rig's end-to-end tests run on Unix and Windows ([#553](https://github.com/irsync-dev/irsync/issues/553)).
 - **Dependencies:** behind the feature only: `iroh-base`, `n0-watcher`,
   `noq-udp`, `rand` and `rand_chacha`, and iroh's
   `unstable-custom-transports`.

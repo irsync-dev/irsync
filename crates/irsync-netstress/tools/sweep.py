@@ -61,7 +61,7 @@ def main(argv):
     client = ["--", *shlex.split(client)] if client else []
     runs.need_tools(bin_dir, ["irsync-netstress", "irsync", "filegen", "fileset"],
                     "see the build command in sweep.py's header")
-    irsync = os.path.join(bin_dir, "irsync")
+    irsync = runs.tool(bin_dir, "irsync")
     version = subprocess.run([irsync, "--version"], capture_output=True, text=True).stdout
     if not version.rstrip("\n").endswith(" [netsim]"):
         print(f"{irsync} is not a fault build (--version does not end with [netsim])",
@@ -74,7 +74,7 @@ def main(argv):
         name = f"{profile}-{direction}-{seed}"
         root = os.path.join(out, name)
         log = os.path.join(out, name + ".out")
-        rc = runs.run_logged([os.path.join(bin_dir, "irsync-netstress"), "--profile", profile,
+        rc = runs.run_logged([runs.tool(bin_dir, "irsync-netstress"), "--profile", profile,
                               "--direction", direction, "--seed", str(seed), "--keep-going",
                               *argv, root, *client], log)
         return f"{profile} {direction} {seed} exit={rc} {runs.last_line(log)}", rc, root

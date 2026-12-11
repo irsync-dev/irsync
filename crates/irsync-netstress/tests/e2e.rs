@@ -1,20 +1,17 @@
 //! End-to-end: the built rig against fault builds of `irsync`, `filegen`
 //! and `fileset`. The dead zones are real time, so these take about a minute
-//! and are ignored by default; `-- --include-ignored` runs them. Unix only
-//! for now: they stop the rig with SIGINT and fake tools with shell scripts
-//! (Windows: #553).
-#![cfg(unix)]
+//! and are ignored by default; `-- --include-ignored` runs them. The rig is
+//! stopped with SIGINT (Ctrl-Break on Windows), and stub tools are shell
+//! scripts (`.cmd` files on Windows).
 
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
+use irsync_stress::process;
 
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_irsync-netstress"))
@@ -53,34 +50,36 @@ fn netsim_bin_dir() -> &'static Path {
     })
 }
 
-/// A running rig. If a test panics before it has exited, dropping it sends
-/// SIGINT (so the rig stops its daemon), waits up to 10 s, then kills it.
+/// The fault build of the workspace binary `name`.
+fn fault_tool(name: &str) -> PathBuf {
+    netsim_bin_dir().join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// A running rig. If a test panics before it has exited, dropping it
+/// interrupts it (so the rig stops its daemon), waits up to 10 s, then
+/// kills it.
 struct Rig(Child);
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(None)) {
-            return;
-        }
-        let _ = kill(Pid::from_raw(self.0.id() as i32), Signal::SIGINT);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        process::stop(&mut self.0, Duration::from_secs(10));
     }
 }
 
 /// Like `Command::output`, but panics (stopping the rig) if it has not
 /// exited within `timeout`.
 fn output_within(mut cmd: Command, timeout: Duration) -> Output {
-    let mut h = Rig(cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap());
+    // In a process group of its own, so an interrupt reaches the rig alone;
+    // on Windows sharing this process's console (made first where there is
+    // none) to send Ctrl-Break through.
+    #[cfg(windows)]
+    irsync_stress::sys::ensure_console().unwrap();
+    let mut h = Rig(process::spawn(
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .unwrap());
     let read_all = |mut r: Box<dyn Read + Send>| {
         thread::spawn(move || {
             let mut buf = Vec::new();
@@ -141,13 +140,12 @@ fn run_with_tools(
 /// Runs the rig against the fault build; the root is `<tempdir>/run`, and
 /// the temp dir is returned with it.
 fn run_rig(args: &[&str]) -> (Output, RunRoot) {
-    let dir = netsim_bin_dir();
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("run");
     let o = run_with_tools(
-        &dir.join("irsync"),
-        &dir.join("filegen"),
-        &dir.join("fileset"),
+        &fault_tool("irsync"),
+        &fault_tool("filegen"),
+        &fault_tool("fileset"),
         &root,
         args,
     );
@@ -166,18 +164,31 @@ impl RunRoot {
     }
 }
 
-fn exec_script(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+/// Writes a stub `name` into `dir` that prints `line` and exits 0, and
+/// returns its path: a shell script on Unix, `name.cmd` on Windows.
+fn stub(dir: &Path, name: &str, line: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+    #[cfg(windows)]
+    {
+        let p = dir.join(format!("{name}.cmd"));
+        std::fs::write(&p, format!("@echo off\r\necho {line}\r\n")).unwrap();
+        p
+    }
 }
 
 /// Runs the rig with `irsync` as the irsync binary and stub filegen and
 /// fileset; the root is `<tempdir>/run`, which must not get created.
 fn run_rig_with_irsync(irsync: &Path, args: &[&str]) -> Output {
     let t = tempfile::tempdir().unwrap();
-    let (filegen, fileset) = (t.path().join("filegen"), t.path().join("fileset"));
-    exec_script(&filegen, "#!/bin/sh\necho 'filegen 0.1.0'\n");
-    exec_script(&fileset, "#!/bin/sh\necho 'fileset 0.1.0'\n");
+    let filegen = stub(t.path(), "filegen", "filegen 0.1.0");
+    let fileset = stub(t.path(), "fileset", "fileset 0.1.0");
     let root = t.path().join("run");
     let o = run_with_tools(irsync, &filegen, &fileset, &root, args);
     assert!(!root.exists(), "the root was created");
@@ -186,9 +197,8 @@ fn run_rig_with_irsync(irsync: &Path, args: &[&str]) -> Output {
 
 /// A stub that answers `--version` like an irsync built without netsim.
 fn normal_irsync(dir: &Path) -> PathBuf {
-    let p = dir.join("irsync");
-    exec_script(&p, "#!/bin/sh\necho 'irsync 0.1.0 (test)'\n");
-    p
+    // `(test)` with no special meaning to `cmd` outside a block.
+    stub(dir, "irsync", "irsync 0.1.0 (test)")
 }
 
 #[test]

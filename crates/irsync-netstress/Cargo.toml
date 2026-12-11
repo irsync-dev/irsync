@@ -26,8 +26,5 @@ anyhow = { workspace = true }
 irsync-engine = { workspace = true, features = ["netsim"] }
 tempfile = { workspace = true }
 
-[target.'cfg(unix)'.dev-dependencies]
-nix = { workspace = true, features = ["signal"] }
-
 [lints]
 workspace = true

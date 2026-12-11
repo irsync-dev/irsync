@@ -116,7 +116,7 @@ def filegen_rejects(bin_dir, args):
     with tempfile.TemporaryDirectory() as t:
         os.mkdir(os.path.join(t, "tree"))
         try:
-            r = subprocess.run([os.path.join(bin_dir, "filegen"), "run", "--seed", "1",
+            r = subprocess.run([runs.tool(bin_dir, "filegen"), "run", "--seed", "1",
                                 "--steps", "1", "--dry-run", "--out-dir",
                                 os.path.join(t, "out"), *words, os.path.join(t, "tree")],
                                capture_output=True, text=True)

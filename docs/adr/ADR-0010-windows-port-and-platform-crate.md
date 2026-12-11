@@ -771,8 +771,8 @@ test bans `winapi_util` outside the platform crate.
 - **chown paths are untested** (they need root). This was a deferred
   minor of version one, with "macOS compiled only in CI".
 - **The stress harnesses on Windows.** They build and pass their unit
-  tests there since [#559](https://github.com/irsync-dev/irsync/pull/559) ([#550](https://github.com/irsync-dev/irsync/issues/550)); their end-to-end tests are
-  Unix-only ([#549](https://github.com/irsync-dev/irsync/issues/549)).
+  tests there since [#559](https://github.com/irsync-dev/irsync/pull/559) ([#550](https://github.com/irsync-dev/irsync/issues/550)), and run with their end-to-end
+  tests since [#553](https://github.com/irsync-dev/irsync/issues/553) ([#549](https://github.com/irsync-dev/irsync/issues/549)).
 - **Later steps.** Step 3: modes, owners, case clashes, special files,
   and a link's kind carried in the protocol. Step 4: NTFS metadata, and
   the checks of who can read a key or config file; also what to do with

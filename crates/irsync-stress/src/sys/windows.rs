@@ -15,13 +15,14 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_PATH_NOT_FOUND, HANDLE,
-    STATUS_CONTROL_C_EXIT,
+    STATUS_CONTROL_C_EXIT, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
 };
 use windows_sys::Win32::System::Console::{
-    GenerateConsoleCtrlEvent, GetConsoleProcessList, SetConsoleCtrlHandler, CTRL_BREAK_EVENT,
+    AllocConsole, GenerateConsoleCtrlEvent, GetConsoleProcessList, SetConsoleCtrlHandler,
+    CTRL_BREAK_EVENT,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -29,7 +30,8 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, WaitForMultipleObjects, CREATE_NEW_PROCESS_GROUP, PROCESS_SYNCHRONIZE,
+    OpenProcess, WaitForMultipleObjects, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP,
+    PROCESS_SYNCHRONIZE,
 };
 
 /// Gives `cmd` its own profile folders, so irsync reads no config and
@@ -169,6 +171,41 @@ pub fn has_console() -> bool {
     // more processes attached the call writes nothing and returns the
     // count, which is still not 0.
     unsafe { GetConsoleProcessList(&mut one, 1) != 0 }
+}
+
+/// Gives this process a console if it has none, so the children it starts
+/// after this share it and Ctrl-Break can reach them. For tests: a CI
+/// runner starts them with no console, where every Ctrl-Break test would
+/// otherwise skip. The console of a process that had none has no window
+/// anyone sees on a CI runner; on a desktop it opens one.
+pub fn ensure_console() -> io::Result<()> {
+    if has_console() {
+        return Ok(());
+    }
+    // SAFETY: takes nothing and touches no memory of ours.
+    if unsafe { AllocConsole() } == 0 {
+        let e = io::Error::last_os_error();
+        // Another thread made one meanwhile (tests run side by side in one
+        // process): the call fails because there is one.
+        if !has_console() {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Whether the process `pid` is still running.
+pub fn running(pid: u32) -> bool {
+    // SAFETY: takes integers and returns a new handle, or null.
+    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if h.is_null() {
+        return false;
+    }
+    // SAFETY: `h` is the process handle opened above.
+    let still = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
+    // SAFETY: `h` was opened above and is closed once.
+    unsafe { CloseHandle(h) };
+    still
 }
 
 /// A job object whose processes all end when it closes: when the harness

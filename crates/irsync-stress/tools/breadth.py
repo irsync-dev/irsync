@@ -62,7 +62,7 @@ def main(argv):
         name = f"{direction}-{seed}"
         root = os.path.join(out, name)
         log = os.path.join(out, name + ".out")
-        rc = runs.run_logged([os.path.join(bin_dir, "irsync-stress"), "--direction", direction,
+        rc = runs.run_logged([runs.tool(bin_dir, "irsync-stress"), "--direction", direction,
                               "--seed", str(seed), "--iterations", size["ITER"],
                               "--steps", size["STEPS"], "--max-total-size", size["TOTAL"],
                               "--max-file-size", size["FILE"], "--keep-going", *argv, root,

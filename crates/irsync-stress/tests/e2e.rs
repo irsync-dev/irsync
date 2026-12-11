@@ -1,34 +1,69 @@
 //! End-to-end: the built harness against the real `irsync`, `filegen` and
-//! `fileset` binaries. Unix only for now: they stop the harness with
-//! SIGINT and fake tools with shell scripts (Windows: #553).
-#![cfg(unix)]
+//! `fileset` binaries. The harness is stopped as a user stops it, with
+//! SIGINT (Ctrl-Break on Windows), and fake tools are shell scripts (`.cmd`
+//! files on Windows).
 
 use std::ffi::OsStr;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use irsync_stress::run_file::RunFile;
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
+use irsync_stress::{process, sys};
 
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_irsync-stress"))
 }
 
+/// The workspace binary `name`, next to the harness.
+fn tool(name: &str) -> PathBuf {
+    bin()
+        .parent()
+        .unwrap()
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// The three tools must sit next to the harness binary: `cargo test --workspace` builds them; `cargo test -p irsync-stress` does not.
 fn require_tools() {
-    let dir = bin().parent().unwrap().to_path_buf();
     for t in ["irsync", "filegen", "fileset"] {
         assert!(
-            dir.join(t).exists(),
+            tool(t).exists(),
             "{} missing: run `cargo build --workspace` first",
-            dir.join(t).display()
+            tool(t).display()
         );
     }
+}
+
+/// Writes the script `name` into `dir` and returns its path: `sh` as an
+/// executable shell script on Unix, `cmd` as `name.cmd` on Windows.
+fn script(dir: &Path, name: &str, sh: &str, cmd: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = cmd;
+        let p = dir.join(name);
+        std::fs::write(&p, sh).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+    #[cfg(windows)]
+    {
+        let _ = sh;
+        let p = dir.join(format!("{name}.cmd"));
+        std::fs::write(&p, cmd.replace('\n', "\r\n")).unwrap();
+        p
+    }
+}
+
+/// Starts the harness as `cmd` says, in a process group of its own (and,
+/// on Windows, sharing this process's console, made first where there is
+/// none), so an interrupt reaches the harness alone, as Ctrl-C would.
+fn start(cmd: &mut Command) -> Harness {
+    #[cfg(windows)]
+    sys::ensure_console().unwrap();
+    Harness(process::spawn(cmd).unwrap())
 }
 
 fn run_harness(direction: &str, root: &Path, extra: &[&str]) -> Output {
@@ -54,34 +89,23 @@ fn run_harness(direction: &str, root: &Path, extra: &[&str]) -> Output {
 }
 
 /// A running harness. If a test panics before it has exited, dropping it
-/// sends SIGINT (so the harness stops its daemon), waits up to 10 s, then
+/// interrupts it (so the harness stops its daemon), waits up to 10 s, then
 /// kills it; nothing keeps running against a deleted temp dir.
 struct Harness(Child);
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(None)) {
-            return;
-        }
-        let _ = kill(Pid::from_raw(self.0.id() as i32), Signal::SIGINT);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        process::stop(&mut self.0, Duration::from_secs(10));
     }
 }
 
 /// Like `Command::output`, but panics (stopping the harness) if it has not
 /// exited within `timeout`.
 fn output_within(mut cmd: Command, timeout: Duration) -> Output {
-    let mut h = Harness(
+    let mut h = start(
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
+            .stderr(Stdio::piped()),
     );
     let read_all = |mut r: Box<dyn Read + Send>| {
         thread::spawn(move || {
@@ -166,7 +190,14 @@ fn push_two_iterations_pass_and_leave_the_artefacts() {
 #[test]
 fn pull_two_iterations_pass() {
     let t = assert_two_passing_iterations("pull");
-    assert!(t.path().join("run/DST/data/.irsync-stress-ping").exists());
+    // The sentinel sync carried the ping file into the copy, unless filegen
+    // deleted or renamed it later: it takes over the whole tree, and which
+    // steps a seed takes differs between systems.
+    let root = t.path().join("run");
+    let gone = step_lines(&root).iter().any(|(op, path, to, _)| {
+        path.as_slice() == b".irsync-stress-ping" && (op == "delete_file" || to.is_some())
+    });
+    assert!(gone || root.join("DST/data/.irsync-stress-ping").exists());
 }
 
 #[test]
@@ -202,6 +233,12 @@ fn run_short(iterations: &str, root: &Path, extra: &[&OsStr]) -> Output {
     output_within(cmd, Duration::from_secs(300))
 }
 
+/// `root` as the harness names it in what it prints: canonical, and on
+/// Windows in the long form (`\\?\C:\…`).
+fn shown(root: &Path) -> PathBuf {
+    sys::exact(&sys::canonical(root).unwrap())
+}
+
 fn show(o: &Output) -> String {
     format!(
         "status: {}\nstdout:\n{}\nstderr:\n{}",
@@ -232,9 +269,9 @@ fn missing_tool_leaves_the_root_untouched() {
 /// creates an empty manifest (the sync carries it, so both sides hash the
 /// same); `update` keeps it.
 fn failing_fileset(dir: &Path) -> PathBuf {
-    let p = dir.join("fileset");
-    std::fs::write(
-        &p,
+    script(
+        dir,
+        "fileset",
         "#!/bin/sh\n\
          case \"$1\" in\n\
          --version) echo 'fileset fake' ;;\n\
@@ -243,10 +280,19 @@ fn failing_fileset(dir: &Path) -> PathBuf {
          check) echo 'added=0 deleted=1 changed=0 unchanged=1 warnings=0' >&2; exit 1 ;;\n\
          *) exit 2 ;;\n\
          esac\n",
+        "@echo off\n\
+         if \"%~1\"==\"--version\" echo fileset fake& exit /b 0\n\
+         if \"%~1\"==\"init\" type nul > \"%~3\\.fileset.sqlite\"& exit /b 0\n\
+         if \"%~1\"==\"update\" (\n\
+         if not exist \"%~3\\.fileset.sqlite\" type nul > \"%~3\\.fileset.sqlite\"\n\
+         exit /b 0\n\
+         )\n\
+         if \"%~1\"==\"check\" (\n\
+         >&2 echo added=0 deleted=1 changed=0 unchanged=1 warnings=0\n\
+         exit /b 1\n\
+         )\n\
+         exit /b 2\n",
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 #[test]
@@ -271,10 +317,7 @@ fn a_failed_check_stops_the_run_without_keep_going() {
         .iter()
         .position(|l| l.starts_with("iter 0001/0003"))
         .unwrap();
-    let report = root
-        .canonicalize()
-        .unwrap()
-        .join("logs/iter-0001.check.txt");
+    let report = shown(&root).join("logs").join("iter-0001.check.txt");
     assert_eq!(
         lines.get(at + 1).copied(),
         Some(report.to_str().unwrap()),
@@ -308,11 +351,11 @@ fn a_failed_check_is_recorded_and_the_run_goes_on_with_keep_going() {
 }
 
 /// Polls `run.toml` every 100 ms until it names the daemon's pid.
-fn wait_for_daemon_pid(run_toml: &Path, timeout: Duration) -> Pid {
+fn wait_for_daemon_pid(run_toml: &Path, timeout: Duration) -> u32 {
     let deadline = Instant::now() + timeout;
     loop {
         if let Ok(Some(d)) = RunFile::read(run_toml).map(|r| r.daemon) {
-            return Pid::from_raw(d.pid as i32);
+            return d.pid;
         }
         assert!(
             Instant::now() < deadline,
@@ -324,23 +367,25 @@ fn wait_for_daemon_pid(run_toml: &Path, timeout: Duration) -> Pid {
 }
 
 /// True once `pid` no longer exists, polling every 50 ms up to `timeout`.
-fn wait_until_gone(pid: Pid, timeout: Duration) -> bool {
+fn wait_until_gone(pid: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if kill(pid, None).is_err() {
+        if !sys::running(pid) {
             return true;
         }
         thread::sleep(Duration::from_millis(50));
     }
-    kill(pid, None).is_err()
+    !sys::running(pid)
 }
 
+/// SIGINT on Unix, Ctrl-Break on Windows: the harness stops its daemon
+/// and exits 130.
 #[test]
-fn sigint_terminates_the_daemon() {
+fn an_interrupt_terminates_the_daemon() {
     require_tools();
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("run");
-    let mut child = Harness(
+    let mut child = start(
         Command::new(bin())
             .args([
                 "--direction",
@@ -359,16 +404,14 @@ fn sigint_terminates_the_daemon() {
             .arg(&root)
             .env_remove("IRSYNC_PASSPHRASE")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .stderr(Stdio::null()),
     );
     // wait until run.toml names the daemon pid (written once startup is parsed)
     let pid = wait_for_daemon_pid(&root.join("run.toml"), Duration::from_secs(30));
-    kill(Pid::from_raw(child.0.id() as i32), Signal::SIGINT).unwrap();
+    sys::interrupt(child.0.id()).unwrap();
     let status = child.0.wait().unwrap();
     assert_eq!(status.code(), Some(130));
-    // the daemon is gone (poll up to 5 s: the handler signals it, the daemon exits on its own SIGINT path)
+    // the daemon is gone (poll up to 5 s: the handler interrupts it, and the daemon exits on its own)
     assert!(wait_until_gone(pid, Duration::from_secs(5)));
     assert!(root.exists()); // never deleted
 }
@@ -484,35 +527,43 @@ fn replay_rounds_reproduces_steps() {
 /// An `irsync` that runs the real one, but makes a concurrent client sync
 /// (the only client run with a file report) exit 1 after it finished.
 fn irsync_failing_concurrent_syncs(dir: &Path) -> PathBuf {
-    let real = bin().parent().unwrap().join("irsync");
-    let p = dir.join("irsync");
-    std::fs::write(
-        &p,
-        format!(
+    let real = tool("irsync");
+    let real = real.display();
+    script(
+        dir,
+        "irsync",
+        &format!(
             "#!/bin/sh\n\
              if [ -n \"$IRSYNC_FILE_REPORT\" ] && [ \"$1\" != daemon ]; then\n\
-             \"{}\" \"$@\"; exit 1\n\
+             \"{real}\" \"$@\"; exit 1\n\
              fi\n\
-             exec \"{}\" \"$@\"\n",
-            real.display(),
-            real.display()
+             exec \"{real}\" \"$@\"\n"
+        ),
+        &format!(
+            "@echo off\n\
+             if not defined IRSYNC_FILE_REPORT goto real\n\
+             if \"%~1\"==\"daemon\" goto real\n\
+             \"{real}\" %*\n\
+             exit /b 1\n\
+             :real\n\
+             \"{real}\" %*\n\
+             exit /b %ERRORLEVEL%\n"
         ),
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 /// Asserts that round `i` of the run in `root` failed for its concurrent
 /// sync's exit 1: the round kept as `round-NNNN`, the rerun printed.
 fn assert_round_failed_for_exit_1(o: &Output, root: &Path, i: u64) {
     let out = String::from_utf8_lossy(&o.stdout);
-    let root = root.canonicalize().unwrap();
+    let root = shown(root);
     assert!(
         out.contains(&format!("iter {i:04}/0003"))
             && out.contains(&format!(
                 "  the concurrent sync exited 1; see {}",
-                root.join(format!("logs/iter-{i:04}.client.log")).display()
+                root.join("logs")
+                    .join(format!("iter-{i:04}.client.log"))
+                    .display()
             ))
             && out.contains(&format!(
                 "  round kept in {}",
@@ -568,15 +619,17 @@ fn an_odd_concurrent_exit_with_keep_going_runs_the_next_round() {
     assert_eq!(rounds.lines().count(), 3, "{rounds}");
 }
 
-/// An `irsync` that runs the real one, but kills the daemon (SIGKILL)
-/// after the first concurrent client sync.
-fn irsync_killing_the_daemon(dir: &Path) -> PathBuf {
-    let real = bin().parent().unwrap().join("irsync");
+/// An `irsync` that runs the real one, but kills the daemon (SIGKILL; on
+/// Windows `taskkill /F` of the daemon the harness started, this script,
+/// and the irsync it runs, by the pid in `root`'s `run.toml`) after the
+/// first concurrent client sync.
+fn irsync_killing_the_daemon(dir: &Path, root: &Path) -> PathBuf {
+    let real = tool("irsync");
     let pid = dir.join("daemon.pid");
-    let p = dir.join("irsync");
-    std::fs::write(
-        &p,
-        format!(
+    script(
+        dir,
+        "irsync",
+        &format!(
             "#!/bin/sh\n\
              if [ \"$1\" = daemon ]; then echo $$ > \"{pid}\"; exec \"{real}\" \"$@\"; fi\n\
              if [ -n \"$IRSYNC_FILE_REPORT\" ]; then\n\
@@ -587,18 +640,30 @@ fn irsync_killing_the_daemon(dir: &Path) -> PathBuf {
             pid = pid.display(),
             real = real.display(),
         ),
+        &format!(
+            "@echo off\n\
+             if \"%~1\"==\"daemon\" goto real\n\
+             if not defined IRSYNC_FILE_REPORT goto real\n\
+             \"{real}\" %*\n\
+             set code=%ERRORLEVEL%\n\
+             for /f \"tokens=3\" %%p in ('findstr /b /c:\"pid = \" \"{run}\"') do taskkill /f /t /pid %%p >nul 2>&1\n\
+             ping -n 2 127.0.0.1 >nul\n\
+             exit /b %code%\n\
+             :real\n\
+             \"{real}\" %*\n\
+             exit /b %ERRORLEVEL%\n",
+            real = real.display(),
+            run = root.join("run.toml").display(),
+        ),
     )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
 }
 
 #[test]
 fn a_dead_daemon_fails_the_round_and_ends_the_run() {
     require_tools();
     let t = tempfile::tempdir().unwrap();
-    let irsync = irsync_killing_the_daemon(t.path());
     let root = t.path().join("run");
+    let irsync = irsync_killing_the_daemon(t.path(), &root);
     let o = run_concurrent(
         "push",
         &root,
@@ -610,7 +675,7 @@ fn a_dead_daemon_fails_the_round_and_ends_the_run() {
     );
     assert_eq!(o.status.code(), Some(1), "{}", show(&o));
     let out = String::from_utf8_lossy(&o.stdout);
-    let root = root.canonicalize().unwrap();
+    let root = shown(&root);
     assert!(
         out.contains("iter 0001/0003  FAILED: daemon died")
             && out.contains(&format!(
