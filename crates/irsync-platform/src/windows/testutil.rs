@@ -175,28 +175,43 @@ pub fn swap_for_link(dir: &Path, outside: &Path) -> Swap {
     let thread = std::thread::spawn({
         let (stop, swaps) = (stop.clone(), swaps.clone());
         move || {
+            // Directories the other thread made at `dir` while it was
+            // free, moved aside by `put_back`; removed at the end.
+            let mut strays = Vec::new();
             // `stop` is only looked at here, with `dir` in its place.
             while !stop.load(Ordering::Relaxed) {
+                // Made beside it, then renamed into place, so the name is
+                // a junction at once, as a Unix symlink is (`junction`
+                // makes a plain directory first). It is made before `dir`
+                // is moved aside, so the name is free only between the two
+                // renames: an operation that makes directories, such as
+                // `create_dir_all_beneath`, would otherwise make `dir`
+                // again nearly every time while the junction was being
+                // made, and the swaps would almost never happen (#493).
+                // One left from a swap that did not happen is used again.
+                if std::fs::symlink_metadata(&link).is_err() && junction(&outside, &link).is_err() {
+                    std::thread::yield_now();
+                    continue;
+                }
                 // Fails while the other thread holds the tree in some
                 // way a rename cannot pass; then try again.
                 if std::fs::rename(&dir, &aside).is_err() {
                     std::thread::yield_now();
                     continue;
                 }
-                // Made beside it, then renamed into place, so the name is
-                // a junction at once, as a Unix symlink is (`junction`
-                // makes a plain directory first). The rename fails when
-                // the other thread made a directory at the free name
-                // meanwhile: no swap this time.
-                let _ = std::fs::remove_dir(&link);
-                if junction(&outside, &link).is_ok() && std::fs::rename(&link, &dir).is_ok() {
+                // Fails when the other thread made a directory at the
+                // free name meanwhile: no swap this time.
+                if std::fs::rename(&link, &dir).is_ok() {
                     swaps.fetch_add(1, Ordering::Relaxed);
                     std::thread::sleep(HOLD);
                 }
-                put_back(&dir, &aside);
+                put_back(&dir, &aside, &mut strays);
                 std::thread::sleep(HOLD);
             }
             let _ = std::fs::remove_dir(&link);
+            for stray in strays {
+                let _ = std::fs::remove_dir_all(stray);
+            }
         }
     });
     Swap {
@@ -208,8 +223,12 @@ pub fn swap_for_link(dir: &Path, outside: &Path) -> Swap {
 
 /// Puts `aside` back at `dir`, removing what is there: the junction (a
 /// link: removed itself, never what it leads to), or a directory the
-/// other thread made at the name while it was free.
-fn put_back(dir: &Path, aside: &Path) {
+/// other thread made at the name while it was free. Such a directory is
+/// renamed into `strays` rather than removed here: removing a tree is
+/// slow on Windows, and an operation that makes directories, such as
+/// `create_dir_all_beneath`, would make it again each time before the
+/// rename back, holding off the swaps for many seconds (#493).
+fn put_back(dir: &Path, aside: &Path, strays: &mut Vec<PathBuf>) {
     loop {
         match std::fs::symlink_metadata(dir) {
             // A junction or a symlink: `remove_dir` removes a directory
@@ -220,7 +239,12 @@ fn put_back(dir: &Path, aside: &Path) {
                 }
             }
             Ok(m) if m.is_dir() => {
-                let _ = std::fs::remove_dir_all(dir);
+                let mut stray = dir.as_os_str().to_owned();
+                stray.push(format!(".swapped-stray{}", strays.len()));
+                let stray = PathBuf::from(stray);
+                if std::fs::rename(dir, &stray).is_ok() {
+                    strays.push(stray);
+                }
             }
             Ok(_) => {
                 let _ = std::fs::remove_file(dir);
