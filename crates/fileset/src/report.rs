@@ -128,8 +128,8 @@ pub struct CheckSummary {
     pub changed: u64,
     pub unchanged: u64,
     pub warnings: u64,
-    /// Entries of the other platform that cannot exist on this one; `None` on a check
-    /// against a manifest of this platform, where the count is not printed.
+    /// Entries irsync does not make on this system (`NOP` lines); `None`, and not
+    /// printed, on a check against a manifest of this platform that found none.
     pub not_possible: Option<u64>,
 }
 
