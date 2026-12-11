@@ -83,8 +83,14 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       plan: v${{ inputs.version }}
+    # GitHub refuses to start the call unless this covers what every job of
+    # ci.yml asks for, even the ones that do not run in a release: its
+    # `changes` job asks for actions: read and pull-requests: read (for a
+    # push, #601), its `site` job actions: read. All of them read only.
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
 
   release:
     needs: [check, test]

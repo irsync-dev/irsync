@@ -1321,6 +1321,126 @@ class CodeChangedTests(unittest.TestCase):
         self.assertEqual(out, {"code": "true", "site": "false"})
 
 
+ALREADY_TESTED = os.path.join(SCRIPTS, "already-tested.sh")
+CI = ".github/workflows/ci.yml"
+
+
+class AlreadyTestedTests(FakeGh):
+    """already-tested.sh: did a pull request run already pass on exactly what
+    a push to main brings (#601)?"""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "repo")
+        os.mkdir(self.repo)
+        self.git("init", "-q")
+        self.write("crates/x.rs", "fn main() {}\n")
+        self.write("Cargo.lock", "# v1\n")
+        self.before = self.commit()
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.sha = self.commit()
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.head = "a" * 40
+        self.set_state(pulls={self.sha: [self.head]},
+                       artifacts=[{"name": f"ci-passed-{self.tree}", "run": 11}],
+                       run_ids={"11": self.pr_run()})
+
+    def pr_run(self, **kw):
+        return {"event": "pull_request", "path": CI, "conclusion": "success",
+                "head_sha": self.head, **kw}
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, path, text):
+        full = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def code(self, before=None):
+        """"true" or "false"; site is always "false"."""
+        r = self.run_script(ALREADY_TESTED, before or self.before, self.sha, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = dict(line.split("=", 1) for line in r.stdout.splitlines())
+        self.assertEqual(out["site"], "false")
+        return out["code"]
+
+    def change(self, **state):
+        s = self.state()
+        s.update(state)
+        self.set_state(**s)
+
+    def test_a_tree_a_pull_request_run_passed_on_is_tested(self):
+        self.assertEqual(self.code(), "false")
+
+    def test_no_artifact_for_the_tree_is_not_tested(self):
+        self.change(artifacts=[{"name": "ci-passed-" + "b" * 40, "run": 11}])
+        self.assertEqual(self.code(), "true")
+
+    def test_an_expired_artifact_does_not_count(self):
+        self.change(artifacts=[{"name": f"ci-passed-{self.tree}", "run": 11, "expired": True}])
+        self.assertEqual(self.code(), "true")
+
+    def test_a_failed_or_unfinished_run_does_not_count(self):
+        for conclusion in ["failure", "cancelled", None]:
+            self.change(run_ids={"11": self.pr_run(conclusion=conclusion)})
+            self.assertEqual(self.code(), "true", conclusion)
+
+    def test_only_a_pull_request_run_of_ci_counts(self):
+        for run in [self.pr_run(event="push"), self.pr_run(path=".github/workflows/x.yml")]:
+            self.change(run_ids={"11": run})
+            self.assertEqual(self.code(), "true", run)
+
+    def test_another_pull_requests_run_does_not_count(self):
+        # A run of some other pull request could name its artifact after any
+        # tree; it counts only for the pull request the commit belongs to.
+        self.change(run_ids={"11": self.pr_run(head_sha="c" * 40)})
+        self.assertEqual(self.code(), "true")
+
+    def test_a_commit_of_no_pull_request_is_not_tested(self):
+        self.change(pulls={})
+        self.assertEqual(self.code(), "true")
+
+    def test_a_push_changing_a_cache_input_runs_in_full(self):
+        # Only runs on main save the caches; a skipped run would not.
+        for path in ["Cargo.lock", "crates/x/Cargo.toml", "rust-toolchain.toml",
+                     "fuzz/Cargo.lock", ".cargo/config.toml", CI]:
+            self.write(path, f"changed for {path}\n")
+            self.sha = self.commit()
+            tree = self.git("rev-parse", "HEAD^{tree}")
+            self.change(pulls={self.sha: [self.head]},
+                        artifacts=[{"name": f"ci-passed-{tree}", "run": 11}])
+            self.assertEqual(self.code(before=self.git("rev-parse", "HEAD~1")), "true", path)
+
+    def test_the_whole_push_counts_not_its_last_commit(self):
+        # A rebase merge pushes several commits; an earlier one changes Cargo.lock.
+        self.write("Cargo.lock", "# v2\n")
+        self.commit()
+        self.write("crates/x.rs", "fn main() {  }\n")
+        self.sha = self.commit()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.change(pulls={self.sha: [self.head]},
+                    artifacts=[{"name": f"ci-passed-{tree}", "run": 11}])
+        self.assertEqual(self.code(), "true")
+
+    def test_an_unknown_or_zero_before_runs_in_full(self):
+        self.assertEqual(self.code(before="0" * 40), "true")
+        self.assertEqual(self.code(before="1" * 40), "true")
+
+    def test_github_failing_runs_in_full(self):
+        for endpoint in ["commits/", "actions/artifacts", "actions/runs/"]:
+            self.change(api_fails=[endpoint])
+            self.assertEqual(self.code(), "true", endpoint)
+
+
 class CiResultTests(unittest.TestCase):
     """ci-result.sh: one pass/fail for the whole CI run."""
 

@@ -170,6 +170,41 @@ class RustCacheTests(unittest.TestCase):
         self.assertGreater(found, 0)
 
 
+LEVEL = {"none": 0, "read": 1, "write": 2}
+
+
+def permissions(p):
+    """A permissions block as {scope: 0, 1 or 2}; read-all and write-all as
+    every scope named elsewhere ("*")."""
+    if isinstance(p, str):
+        return {"*": LEVEL[p.split("-")[0]]}
+    return {k: LEVEL[v] for k, v in (p or {}).items()}
+
+
+class CallerPermissionTests(unittest.TestCase):
+    def test_callers_grant_what_the_called_jobs_ask_for(self):
+        # GitHub refuses to start a call whose caller grants less than any
+        # job of the called workflow asks for, even a job that would not
+        # run. The release gate calls ci.yml, and runs only before a release,
+        # so nothing else would show it (#601).
+        wfs = load_workflows()
+        found = 0
+        for name, wf in wfs.items():
+            for job_id, job in jobs(wf).items():
+                called = (job.get("uses") or "").removeprefix("./.github/workflows/")
+                if called not in wfs:
+                    continue
+                found += 1
+                grant = permissions(job.get("permissions", wf.get("permissions")))
+                asks = [permissions(wfs[called].get("permissions"))]
+                asks += [permissions(j.get("permissions")) for j in jobs(wfs[called]).values()]
+                for ask in asks:
+                    for scope, level in ask.items():
+                        with self.subTest(caller=f"{name} {job_id}", called=called, scope=scope):
+                            self.assertGreaterEqual(grant.get(scope, grant.get("*", 0)), level)
+        self.assertGreater(found, 0)
+
+
 class RustCacheSaveTests(unittest.TestCase):
     def test_caches_are_saved_on_main_only(self):
         # A pull request's cache helps that pull request only, and over the

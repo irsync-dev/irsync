@@ -42,21 +42,26 @@ env:
 # they run the same on a developer's machine. This file keeps what is
 # GitHub's: the triggers, the runners and the tool installs.
 jobs:
-  # Does this change need the builds? Only a pull request can say no: a
-  # Markdown-, book/- or site/-only change skips them (see code-changed.sh).
-  # Such a change can still break the release notes of the current version,
-  # and the test that checks them is skipped with the builds, so this job
-  # checks them itself.
+  # Does this change need the builds? A pull request that changes only
+  # Markdown, book/ or site/ does not (see code-changed.sh). Such a change can
+  # still break the release notes of the current version, and the test that
+  # checks them is skipped with the builds, so this job checks them itself.
+  # A push does not when a pull request run already passed on exactly what
+  # it brings (see already-tested.sh, #601).
   changes:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # already-tested.sh reads the artifacts and runs of the pull request
+      # runs, and which pull request a commit belongs to.
+      actions: read
+      pull-requests: read
     outputs:
       code: ${{ steps.changes.outputs.code }}
       site: ${{ steps.changes.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -70,11 +75,17 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             .github/scripts/code-changed.sh "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
             # The site is checked by site.yml's own run after a push.
+            .github/scripts/already-tested.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            # The release gate's call: always everything.
             printf 'code=true\nsite=false\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Check the release notes of this version
@@ -589,3 +600,20 @@ jobs:
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: .github/scripts/ci-result.sh "$NEEDS"
+      # A pull request run that built and passed records the tree it tested
+      # (the pull request merged into main as main was then). When main has
+      # not moved by the merge, the push of the merge brings the same tree,
+      # and already-tested.sh skips its builds (#601).
+      - name: Record the tree this run tested
+        id: tree
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$GITHUB_SHA $tree" > "$RUNNER_TEMP/tested-tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tree.outputs.tree
+        with:
+          name: ci-passed-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 30
