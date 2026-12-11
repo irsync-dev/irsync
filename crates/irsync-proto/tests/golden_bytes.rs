@@ -3,13 +3,13 @@
 
 use irsync_proto::v1::{
     control::Msg, ChunkListStart, ChunkRecord, Control, DataStreamHeader, Hash, Heartbeat,
-    ListRoom, MayPlace, PlaceVerdict, SourceStat,
+    ListRoom, MayPlace, NeedChunks, PlaceVerdict, SourceStat,
 };
 use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 11);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 12);
 }
 
 fn enc(m: Msg) -> Vec<u8> {
@@ -47,6 +47,21 @@ fn control_may_place_golden_bytes() {
         gen: 2,
     }));
     assert_eq!(m, [0x42, 0x05, 0x08, 0xAC, 0x02, 0x10, 0x02]);
+}
+
+#[test]
+fn control_need_chunks_golden_bytes() {
+    // need = 7, file_id = 1 (varint 300), chunk_idx = 2 (packed), list = 4
+    let n = enc(Msg::Need(NeedChunks {
+        file_id: 300,
+        chunk_idx: vec![1, 2],
+        list: 2,
+        ..Default::default()
+    }));
+    assert_eq!(
+        n,
+        [0x3A, 0x09, 0x08, 0xAC, 0x02, 0x12, 0x02, 0x01, 0x02, 0x20, 0x02]
+    );
 }
 
 #[test]
@@ -184,7 +199,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_11() {
+fn hello_golden_bytes_carry_protocol_version_12() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -193,7 +208,7 @@ fn hello_golden_bytes_carry_protocol_version_11() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0B, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0C, 0x4A, 0x00, 0x50, 0x02]);
 }
 
 #[test]

@@ -530,7 +530,9 @@ sub-chunk delta and its fallbacks; [`inplace.rs`](../../../crates/irsync/tests/i
 is on a filesystem that cannot clone); [`content_equal.rs`](../../../crates/irsync/tests/content_equal.rs) covers settling in
 place and `-c`; [`warm.rs`](../../../crates/irsync/tests/warm.rs) covers same-size candidates and `irsync index`;
 [`recv.rs`](../../../crates/irsync/tests/recv.rs) holds the writer-level tests; [`plan.rs`](../../../crates/irsync/tests/plan.rs) pins the planner's
-`--append` and `--append-verify` decisions.
+`--append` and `--append-verify` decisions; [`change_detection.rs`](../../../crates/irsync/tests/change_detection.rs) covers a
+source that changes mid-send, including a re-request that crosses the new
+chunk list (`stale_rerequest_is_dropped`).
 
 To find the code for a step: the early hash is the `Delta` arm of
 [`planner.rs`](../../../crates/irsync-engine/src/session/receiver/planner.rs); opening, comparing, partitioning and choosing bases are

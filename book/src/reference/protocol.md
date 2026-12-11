@@ -25,7 +25,7 @@ a change to it needs no new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `11`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `12`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -259,7 +259,7 @@ export.
 | `WithdrawChunkList` | sender to receiver | Drop the file's chunk list and free its room: a new list follows. |
 | `ListRoom` | receiver to sender | Room for this many more chunk records, freed by lists the receiver dropped. |
 | `ChunkBasis` | receiver to sender | Block signatures over a region of the receiver's old file, for one chunk. |
-| `NeedChunks` | receiver to sender | The chunks to send; empty means none. |
+| `NeedChunks` | receiver to sender | The chunks of chunk list number `list` to send; empty means none. A request about a list older than the sender's latest is dropped. |
 | `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? |
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
 | `FileAck` | receiver to sender | How the file ended: `DONE`, `HASH_MISMATCH` or `WRITE_ERROR` (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
@@ -315,8 +315,15 @@ other list carries one.
 
 ### Requests, bases and operations
 
-`NeedChunks` names chunk indices; a request for more than 2^18 comes as
-several, which the sender treats as one. Before the `NeedChunks` that names a
+`NeedChunks` names chunk indices of one chunk list, `list`, numbered as
+`MayPlace.gen` is; a request for more than 2^18 comes as several, which the
+sender treats as one. The sender answers only a request about the latest
+list it sent, and only while no retry is under way. It drops any other,
+with the bases sent before it, because its indices name another list's
+chunks: a re-request for an old list's missing chunks can cross the
+sender's new list on the wire. The receiver asks again once it has the
+new list. A request about a list the sender never sent is a protocol
+error. Before the `NeedChunks` that names a
 chunk of a `DELTA` file, the receiver may send a `ChunkBasis` for it: a region
 of its old file named by its offset there, cut into blocks of 512 B to 4 KiB,
 and per block a 32-bit rolling sum and the first 8 bytes of the block's BLAKE3

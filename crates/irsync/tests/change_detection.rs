@@ -1476,3 +1476,93 @@ async fn unchanged_links_are_checked_and_made() {
     })
     .await;
 }
+
+/// Delays the receiver's re-request for the chunks a file's first streams
+/// left missing, and the opening of the file's second chunk list, so the
+/// re-request (about list 1) reaches the sender after it sent list 2, and
+/// a stream answering it would reach the receiver while it still holds
+/// list 1. The sender must drop that request: its indices name list 1's
+/// chunks (#620). Returns how many re-requests were delayed.
+fn cross_rerequest_with_new_list(hooks: &mut SideHooks) -> Arc<AtomicU32> {
+    let delayed = Arc::new(AtomicU32::new(0));
+    let d = delayed.clone();
+    hooks.before_rerequest = Some(Arc::new(move |_| {
+        d.fetch_add(1, Ordering::SeqCst);
+        Box::pin(tokio::time::sleep(Duration::from_millis(300)))
+    }));
+    let opened = Arc::new(AtomicU32::new(0));
+    hooks.before_open = Some(Arc::new(move |_| {
+        let second = opened.fetch_add(1, Ordering::SeqCst) == 1;
+        Box::pin(async move {
+            if second {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        })
+    }));
+    delayed
+}
+
+async fn stale_rerequest_is_dropped_for(flow: Flow) {
+    let h = Harness::new().await;
+    fs::write(h.src(flow).join("x.bin"), data(4 * MIB, 21)).unwrap();
+    // Changed after its first chunk went out: the sender sends list 2, and
+    // the receiver's first streams end with chunks missing.
+    let fired = Arc::new(AtomicU32::new(0));
+    let hook = tail_after_first_chunk(h.src(flow).to_path_buf(), fired.clone());
+    let mut local = h.local_side();
+    let delayed = match flow {
+        Flow::Push => {
+            local.hooks.on_first_chunk_sent = Some(hook);
+            cross_rerequest_with_new_list(&mut h.daemon.hooks.lock().unwrap())
+        }
+        Flow::Pull => {
+            h.daemon.hooks.lock().unwrap().on_first_chunk_sent = Some(hook);
+            cross_rerequest_with_new_list(&mut local.hooks)
+        }
+    };
+    let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        1,
+        "the file was not changed once"
+    );
+    assert!(
+        delayed.load(Ordering::SeqCst) >= 1,
+        "no re-request crossed list 2"
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert!(
+        fs::read(h.dst(flow).join("x.bin")).unwrap()
+            == fs::read(h.src(flow).join("x.bin")).unwrap(),
+        "the destination differs from the source"
+    );
+}
+
+/// Rewrites the last MiB of `x.bin` under `src` once its first chunk has
+/// gone out; `fired` counts the rewrites.
+fn tail_after_first_chunk(src: PathBuf, fired: Arc<AtomicU32>) -> FirstChunkHook {
+    Arc::new(move |p: &RelPath| {
+        let hit = p.as_bytes() == b"x.bin" && fired.fetch_add(1, Ordering::SeqCst) == 0;
+        let src = src.clone();
+        Box::pin(async move {
+            if hit {
+                let path = src.join("x.bin");
+                let mut bytes = fs::read(&path).unwrap();
+                let at = bytes.len() - MIB;
+                bytes[at..].copy_from_slice(&data(MIB, 22));
+                fs::write(&path, bytes).unwrap();
+            }
+        })
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_rerequest_is_dropped() {
+    within30(stale_rerequest_is_dropped_for(Flow::Push)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_rerequest_is_dropped_on_pull() {
+    within30(stale_rerequest_is_dropped_for(Flow::Pull)).await;
+}

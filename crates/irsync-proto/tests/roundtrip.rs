@@ -170,6 +170,7 @@ fn control_oneof_roundtrips() {
             file_id: 3,
             chunk_idx: vec![0, 5, 7],
             held: [(5, 70_000)].into(),
+            list: 2,
         }),
         Msg::ChunkBasis(ChunkBasis {
             file_id: 3,

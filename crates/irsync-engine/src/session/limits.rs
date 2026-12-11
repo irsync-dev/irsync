@@ -53,7 +53,8 @@ pub(super) fn need_piece(hooks: &super::SideHooks) -> usize {
     NEED_PIECE
 }
 
-/// The request for `idxs` (sender indices) of file `file_id` as
+/// The request for `idxs` (sender indices) of file `file_id`'s chunk list
+/// number `list` (see `NeedChunks.list`) as
 /// `NeedChunks` of at most `piece` indices each, in order; an empty request
 /// is one empty `NeedChunks`. The sender treats consecutive requests for a
 /// file as one, except for bases: each request takes all the bases it holds
@@ -65,6 +66,7 @@ pub(super) fn need_piece(hooks: &super::SideHooks) -> usize {
 /// [`FILE_WIRE`] leaves room for.
 pub(super) fn need_pieces(
     file_id: u64,
+    list: u32,
     idxs: Vec<u32>,
     held: &BTreeMap<u32, u32>,
     piece: usize,
@@ -79,6 +81,7 @@ pub(super) fn need_pieces(
             file_id,
             held: of(&idxs),
             chunk_idx: idxs,
+            list,
         }];
     }
     idxs.chunks(piece)
@@ -86,6 +89,7 @@ pub(super) fn need_pieces(
             file_id,
             chunk_idx: c.to_vec(),
             held: of(c),
+            list,
         })
         .collect()
 }
@@ -520,7 +524,7 @@ mod tests {
             ..Default::default()
         };
         assert!(len(&whole) > MAX_FRAME, "{}", len(&whole));
-        let pieces = need_pieces(u64::MAX, all.clone(), &BTreeMap::new(), NEED_PIECE);
+        let pieces = need_pieces(u64::MAX, 1, all.clone(), &BTreeMap::new(), NEED_PIECE);
         assert!(pieces.len() > 1);
         for p in &pieces {
             assert_eq!(p.file_id, u64::MAX);
@@ -533,11 +537,11 @@ mod tests {
     /// An empty request still goes out, as one empty `NeedChunks`.
     #[test]
     fn an_empty_request_is_one_empty_piece() {
-        let pieces = need_pieces(7, Vec::new(), &BTreeMap::new(), 3);
+        let pieces = need_pieces(7, 1, Vec::new(), &BTreeMap::new(), 3);
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].file_id, 7);
         assert!(pieces[0].chunk_idx.is_empty());
-        let sizes: Vec<usize> = need_pieces(7, (0..7).collect(), &BTreeMap::new(), 3)
+        let sizes: Vec<usize> = need_pieces(7, 1, (0..7).collect(), &BTreeMap::new(), 3)
             .iter()
             .map(|p| p.chunk_idx.len())
             .collect();

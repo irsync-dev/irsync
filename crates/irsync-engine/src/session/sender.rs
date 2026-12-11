@@ -928,6 +928,28 @@ impl SenderRole {
         // the receiver counts them free once it has sent the request.
         let mut held = std::mem::take(&mut f.bases);
         self.basis_held -= std::mem::take(&mut f.bases_held);
+        if n.list > f.lists_sent {
+            bail!(
+                "protocol error: NeedChunks for chunk list {} of file id {file_id}, which has had {} lists",
+                n.list,
+                f.lists_sent
+            );
+        }
+        // A request about another list than the latest names that list's
+        // chunks, which are not ours: an older list, or the latest while a
+        // retry is under way (its new list not sent yet). The receiver asks
+        // anew once it has the newer list; answering with ours would send
+        // chunks it did not ask for, against a route it may still hold for
+        // the old list, which refuses the stream (#620).
+        if n.list != f.lists_sent || f.listed_gen != Some(f.gen) {
+            tracing::debug!(
+                file_id,
+                list = n.list,
+                latest = f.lists_sent,
+                "NeedChunks about an older chunk list"
+            );
+            return Ok(());
+        }
         // The receiver may ask again for chunks its streams did not deliver.
         // Without a digest a fresh chunk list is on its way and will be
         // answered with a new request.
@@ -2537,12 +2559,13 @@ mod tests {
             gen: 0,
             retries: 0,
             append_from: None,
+            // A file with a digest has had its list sent: number 1.
+            lists_sent: u32::from(digest.is_some()),
+            listed_gen: digest.is_some().then_some(0),
             digest: digest.map(Arc::new),
             hash_stat: None,
             cloned: None,
             placing: false,
-            lists_sent: 0,
-            listed_gen: None,
             bases: HashMap::new(),
             bases_held: 0,
             requested: HashSet::new(),
@@ -2665,6 +2688,7 @@ mod tests {
             file_id: 1,
             chunk_idx: (0..=MAX_HELD_CHUNKS as u32).collect(),
             held: (0..=MAX_HELD_CHUNKS as u32).map(|i| (i, 1)).collect(),
+            list: 1,
         };
         let e = s.on_need(held).unwrap_err();
         assert!(e.to_string().starts_with("protocol error"), "{e:#}");
@@ -2672,8 +2696,66 @@ mod tests {
             file_id: 1,
             chunk_idx: (0..NEED_PIECE as u32).collect(),
             held: (0..MAX_HELD_CHUNKS as u32).map(|i| (i, 1)).collect(),
+            list: 1,
         };
         s.on_need(at_limits).unwrap();
+    }
+
+    /// A `NeedChunks` is about one chunk list. One about an older list
+    /// than the latest sent, or about the latest while a retry's new list
+    /// waits, is dropped with the bases before it: its indices name
+    /// another list's chunks (#620). One about the latest is served; one
+    /// about a list never sent is a protocol error.
+    #[tokio::test]
+    async fn a_need_about_an_older_list_is_dropped() {
+        let (mut s, _t) = role().await;
+        let chunks = (0..4u64)
+            .map(|i| irsync_proto::chunk::ChunkRecord {
+                offset: i * 65536,
+                len: 65536,
+                hash: [0; 32],
+            })
+            .collect();
+        let digest = FileDigest {
+            size: 4 * 65536,
+            hash: [0; 32],
+            chunks,
+        };
+        let mut f = in_flight("a", Some(digest));
+        // Retried once: list 2 (generation 1) went out.
+        f.gen = 1;
+        f.lists_sent = 2;
+        f.listed_gen = Some(1);
+        s.files.insert(1, f);
+        let need = |list| NeedChunks {
+            file_id: 1,
+            chunk_idx: vec![0, 1],
+            list,
+            ..NeedChunks::default()
+        };
+        let block: Vec<u8> = (0..65536u32).map(|i| (i * 7919 % 251) as u8).collect();
+        s.on_basis(Basis::sign(0, &block).to_wire(1, 0)).unwrap();
+        s.on_need(need(1)).unwrap();
+        assert_eq!(s.tasks.len(), 0, "a request about list 1 was served");
+        assert!(s.files[&1].bases.is_empty(), "its basis was kept");
+        assert_eq!(s.basis_held, 0);
+        let e = s.on_need(need(3)).unwrap_err();
+        assert!(e.to_string().starts_with("protocol error"), "{e:#}");
+        // Generation 2 is digested, its list not sent yet: list 2 is stale.
+        s.files.get_mut(&1).unwrap().gen = 2;
+        s.on_need(need(2)).unwrap();
+        assert_eq!(
+            s.tasks.len(),
+            0,
+            "a request about a superseded list was served"
+        );
+        s.files.get_mut(&1).unwrap().gen = 1;
+        s.on_need(need(2)).unwrap();
+        assert_eq!(
+            s.tasks.len(),
+            1,
+            "a request about the latest list was not served"
+        );
     }
 
     /// A `MayPlace` is about one chunk list. One about a list older than

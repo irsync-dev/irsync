@@ -410,9 +410,10 @@ Receiver I/O for the same case, in reads and writes of the file's size:
 - **Reconnects and failures are safe.** A new chunk list bumps the generation
   and retires the writer. A copy task of the old generation finds the slot
   empty and stops; its late `finish_unit` has nothing to report.
-- **The sender's view stays simple.** It answers every `NeedChunks` with data
-  streams; the bases are optional extras it may use for the one request that
-  follows them. A file settled in place looks to the sender like one whose
+- **The sender's view stays simple.** It answers every `NeedChunks` about its
+  latest chunk list with data streams, and drops one about an older list,
+  whose indices name other chunks; the bases are optional extras it may use
+  for the one request that follows them. A file settled in place looks to the sender like one whose
   every chunk was adopted: an empty request, then `DONE`.
 - **Settling in place trusts the quick check, not the clock.** The destination
   is settled only if `fstat` on the open descriptor matches the stat under
