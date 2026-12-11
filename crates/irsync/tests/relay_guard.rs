@@ -3,9 +3,10 @@
 //! path, and when none comes closes without sending a `Hello`.
 mod common;
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{archive_opts, assert_trees_equal, within, DaemonHandle, Flow, Harness};
 use iroh::endpoint::presets;
@@ -52,6 +53,21 @@ async fn online(ep: &Endpoint, map: &RelayMap) {
             }
         }
     }
+}
+
+/// How long a sync or listing over the test relay may take. The sync
+/// itself takes about 2 s, but the dial through the relay can take far
+/// longer on a busy CI runner: the relay, the daemon and the client share
+/// one thread, and each handshake packet lost doubles QUIC's wait before
+/// it sends again. A 10 s limit failed there (#617); this still catches a
+/// hang.
+const RELAY_LIMIT: Duration = Duration::from_secs(30);
+
+/// Awaits `fut`, panicking after [`RELAY_LIMIT`].
+async fn within_relay<F: Future>(fut: F) -> F::Output {
+    tokio::time::timeout(RELAY_LIMIT, fut)
+        .await
+        .unwrap_or_else(|_| panic!("gave up after {RELAY_LIMIT:?}"))
 }
 
 /// The test relay, a daemon behind it serving export `m` with `relay` set
@@ -153,23 +169,28 @@ impl RelayRig {
         self.push_to(b"m", relay_guard).await
     }
 
-    /// As [`RelayRig::push_counting`], to `path` on the daemon.
+    /// As [`RelayRig::push_counting`], to `path` on the daemon. Panics
+    /// after [`RELAY_LIMIT`], saying how long the dial took, if it ended.
     async fn push_to(
         &self,
         path: &[u8],
         relay_guard: Option<RelayGuard>,
     ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         let mut redials = 0;
+        let start = Instant::now();
+        // When the first connection came up: the time the dial took.
+        let mut dialled = None;
         let mut hello = Harness::hello(Flow::Push);
         hello.req.path = path.to_vec();
         let remote = format!("daemon:{}/", String::from_utf8_lossy(path));
+        let opts = archive_opts();
         let ropts = ReconnectOpts {
             backoff_min: Duration::from_millis(50),
             backoff_max: Duration::from_millis(200),
             relay_guard,
             ..ReconnectOpts::default()
         };
-        let res = run_with_reconnect(
+        let run = run_with_reconnect(
             &self.client,
             self.daemon.addr.clone(),
             &remote,
@@ -179,15 +200,22 @@ impl RelayRig {
                 h
             },
             Harness::side_for(self.local.path(), self.client_state.path()),
-            &archive_opts(),
+            &opts,
             ropts,
-            |s| {
-                if matches!(s, ConnState::Reconnecting { .. }) {
-                    redials += 1;
+            |s| match s {
+                ConnState::Reconnecting { .. } => redials += 1,
+                ConnState::Direct | ConnState::Relay => {
+                    dialled.get_or_insert_with(|| start.elapsed());
                 }
+                ConnState::Connecting => {}
             },
-        )
-        .await;
+        );
+        let Ok(res) = tokio::time::timeout(RELAY_LIMIT, run).await else {
+            match dialled {
+                Some(d) => panic!("gave up after {RELAY_LIMIT:?}; the dial took {d:?}"),
+                None => panic!("gave up after {RELAY_LIMIT:?}, still dialling"),
+            }
+        };
         (res, redials)
     }
 
@@ -208,9 +236,9 @@ async fn connect_client_fails_when_only_n0_relay() {
     let rig = RelayRig::new().await;
     rig.seed();
     let guard = RelayRig::guard(PublicRelays::with([rig.url.clone()]));
-    let err = tokio::time::timeout(Duration::from_secs(10), rig.push(Some(guard)))
+    let err = rig
+        .push(Some(guard))
         .await
-        .expect("gave up within 10 s")
         .expect_err("no direct path: the push must fail");
     assert_eq!(
         format!("{err:#}"),
@@ -228,7 +256,7 @@ async fn connect_client_accepts_another_relay() {
     let rig = RelayRig::new().await;
     rig.seed();
     let guard = RelayRig::guard(PublicRelays::with([]));
-    within(rig.push(Some(guard)))
+    rig.push(Some(guard))
         .await
         .expect("push over another relay");
     rig.daemon.settle().await;
@@ -239,7 +267,7 @@ async fn connect_client_accepts_another_relay() {
 async fn unguarded_client_syncs_over_the_relay() {
     let rig = RelayRig::new().await;
     rig.seed();
-    within(rig.push(None)).await.expect("push over the relay");
+    rig.push(None).await.expect("push over the relay");
     rig.daemon.settle().await;
     rig.assert_pushed();
 }
@@ -279,9 +307,7 @@ async fn connect_daemon() -> RelayRig {
 async fn connect_daemon_refuses_a_relayed_push() {
     let rig = connect_daemon().await;
     rig.seed();
-    let (res, redials) = tokio::time::timeout(Duration::from_secs(10), rig.push_counting(None))
-        .await
-        .expect("gave up within 10 s");
+    let (res, redials) = rig.push_counting(None).await;
     let err = res.expect_err("no direct path: the daemon must refuse the push");
     assert!(
         format!("{err:#}").contains("allows syncs only over a direct path"),
@@ -300,10 +326,7 @@ async fn daemon_refusal_before_any_ack_is_final_for_a_guarded_client() {
     let rig = connect_daemon().await;
     rig.seed();
     let guard = RelayRig::guard(PublicRelays::with([]));
-    let (res, redials) =
-        tokio::time::timeout(Duration::from_secs(10), rig.push_counting(Some(guard)))
-            .await
-            .expect("gave up within 10 s");
+    let (res, redials) = rig.push_counting(Some(guard)).await;
     let err = res.expect_err("no direct path: the daemon must refuse the push");
     assert!(
         format!("{err:#}").contains("allows syncs only over a direct path"),
@@ -318,7 +341,8 @@ async fn daemon_refusal_before_any_ack_is_final_for_a_guarded_client() {
 /// direct path.
 #[tokio::test]
 async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
-    let direct_timeout = Duration::from_secs(30);
+    // Well over RELAY_LIMIT, so an answer in time cannot be the wait.
+    let direct_timeout = Duration::from_secs(120);
     let rig = RelayRig::with(
         |url| DaemonSettings {
             relay: Relay::Url(url.as_str().parse().unwrap()),
@@ -329,10 +353,8 @@ async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
     )
     .await;
     rig.seed();
-    let start = std::time::Instant::now();
-    let (res, redials) = tokio::time::timeout(Duration::from_secs(10), rig.push_to(b"nope", None))
-        .await
-        .expect("answered within 10 s, well under direct_timeout");
+    let start = Instant::now();
+    let (res, redials) = rig.push_to(b"nope", None).await;
     let err = format!("{:#}", res.expect_err("no grant: the push must fail"));
     assert!(err.contains("no access to daemon:nope/"), "{err}");
     assert!(!err.contains("direct path"), "{err}");
@@ -349,7 +371,7 @@ async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
 async fn connect_daemon_answers_a_listing_over_the_relay() {
     let rig = connect_daemon().await;
     let hello = irsync_engine::session::hello(hello::Request::ListExports(ListExports {}));
-    let list = within(ask_with_retries(
+    let list = within_relay(ask_with_retries(
         &rig.client,
         rig.daemon.addr.clone(),
         "daemon:",
@@ -376,7 +398,7 @@ async fn transfer_daemon_lets_a_relayed_push_through() {
     )
     .await;
     rig.seed();
-    within(rig.push(None)).await.expect("push over the relay");
+    rig.push(None).await.expect("push over the relay");
     rig.daemon.settle().await;
     rig.assert_pushed();
 }
