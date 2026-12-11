@@ -746,6 +746,11 @@ Facts from the measurements above, each a place where time goes:
   Since #600 the Windows job puts `config.json` back after the cache
   restores, and leaves the fuzz lock check to Linux, so cargo there needs
   no network.
+- **On Windows, cargo's first command unpacked every crate again**: 40 to
+  90 s for the 33,000 files of `~/.cargo/registry/src`, which the Rust
+  cache deleted before it saved. Unpacking the same files with the cache
+  takes 11 to 13 s. Since #610 the Windows job's cache keeps them
+  (`cache-all-crates`), and clippy starts compiling within 2 s.
 - **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
   2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
   build runs emulated.

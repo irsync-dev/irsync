@@ -211,10 +211,18 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: ${{ matrix.os }}
+          # "-src" since the cache holds registry/src (below): the setting is
+          # not part of rust-cache's key, so the old cache would match fully
+          # and never be saved again with the sources in it.
+          key: ${{ matrix.os }}-src
           # CARGO_TARGET_DIR, as seen from the checkout. Without it the cache
           # holds the unused ./target and every run builds every dependency.
           workspaces: '. -> ..\..\..\t'
+          # Keep the unpacked crate sources (~/.cargo/registry/src, 33,000
+          # files) instead of deleting them before the save. Cargo unpacked
+          # them again in the first command of every run: 40 to 90 s here,
+          # where unpacking them with the cache takes 11 to 13 s (#610).
+          cache-all-crates: true
       # rust-cache keeps the crates.io index entries of every locked package
       # but deletes the index's config.json, so cargo's first command fetched
       # it again: 40 to 70 s on these runners, against 0.1 s on Linux (#600).
