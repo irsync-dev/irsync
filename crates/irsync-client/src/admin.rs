@@ -16,7 +16,7 @@ use irsync_proto::PROTOCOL_VERSION;
 use prost::Message;
 
 use super::Connected;
-use irsync_engine::net::frame::{read_body, write_msg_tapped};
+use irsync_engine::net::frame::{read_body, read_msg_tapped, write_msg_tapped};
 use irsync_engine::net::tap::{ConnTap, StreamKind, StreamTap};
 use irsync_engine::session::engine::{read_hello_reply, SessionRefused};
 
@@ -26,6 +26,12 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(60);
 
 /// How often `remote index NAME` asks the server how its run stands.
 const POLL: Duration = Duration::from_secs(1);
+
+/// How long [`converse`] waits, after its last answer, for the server to
+/// end its side of the stream. The server ends it as soon as it has the
+/// client's end, one round trip, so this is enough even across an ocean.
+/// Only the trace needs it: the end is recorded there (#583).
+const END_WAIT: Duration = Duration::from_millis(500);
 
 /// What one call asks the server.
 pub enum RemoteRequest {
@@ -114,22 +120,35 @@ pub async fn converse(
         tap,
         body,
     } = asked?;
-    Ok(match decode_reply(server, &body, &expect, &tap)? {
-        admin_reply::Msg::Ack(ack) => RemoteOutcome::Applied(ack.results),
-        admin_reply::Msg::View(v) => RemoteOutcome::View(v),
-        admin_reply::Msg::Config(t) => RemoteOutcome::Config(t.lines),
-        admin_reply::Msg::Indexing(i) => RemoteOutcome::Indexing(i.runs),
-        admin_reply::Msg::IndexStarted(s) => {
-            let mine = s
-                .run
-                .with_context(|| format!("{server} did not say which run it started"))?;
-            let done = wait_for(server, &mut send, &mut recv, &tap, mine).await;
-            let _ = send.finish();
-            tap.finished();
-            RemoteOutcome::Indexed(done?)
-        }
-        _ => bail!("{server} sent an answer that does not fit the request"),
-    })
+    let outcome = async {
+        Ok(match decode_reply(server, &body, &expect, &tap)? {
+            admin_reply::Msg::Ack(ack) => RemoteOutcome::Applied(ack.results),
+            admin_reply::Msg::View(v) => RemoteOutcome::View(v),
+            admin_reply::Msg::Config(t) => RemoteOutcome::Config(t.lines),
+            admin_reply::Msg::Indexing(i) => RemoteOutcome::Indexing(i.runs),
+            admin_reply::Msg::IndexStarted(s) => {
+                let mine = s
+                    .run
+                    .with_context(|| format!("{server} did not say which run it started"))?;
+                let done = wait_for(server, &mut send, &mut recv, &tap, mine).await;
+                let _ = send.finish();
+                tap.finished();
+                RemoteOutcome::Indexed(done?)
+            }
+            _ => bail!("{server} sent an answer that does not fit the request"),
+        })
+    }
+    .await;
+    read_to_end(&mut recv, &tap).await;
+    outcome
+}
+
+/// Reads the server's end of the stream, for at most [`END_WAIT`], so the
+/// trace records it as a `FINISHED` event, as for a sync session's
+/// control stream. Every answer is in by now: a late or missing end, or
+/// anything else the server sends, changes nothing.
+async fn read_to_end(recv: &mut iroh::endpoint::RecvStream, tap: &StreamTap) {
+    let _ = tokio::time::timeout(END_WAIT, read_msg_tapped::<AdminReply, _>(recv, tap)).await;
 }
 
 /// The control stream of a [`converse`] and the body of the first answer
