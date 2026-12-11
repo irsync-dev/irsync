@@ -33,6 +33,7 @@ const SHORTER: u32 = 1;
 /// many times shorter, the same number of them fills the buffers between
 /// the two sides as the long paths fill 8 MiB, so the tests keep their
 /// file counts and timing (and on Linux run with the defaults).
+#[cfg(unix)]
 async fn long_path_harness() -> Harness {
     small_window_harness(1).await
 }
@@ -1068,19 +1069,25 @@ async fn a_chunk_list_started_too_often_fails_the_session() {
     .await;
 }
 
-/// A sender that stops reading its control stream (its main loop takes a
-/// minute per peer event) while the receiver requests 5 000 files with
+/// A sender that stops reading its control stream (its main loop takes ten
+/// minutes per peer event) while the receiver requests 2 000 files with
 /// 3.6 KB paths: once the in-flight window's `PlanItem`s outgrow what the
 /// sender's queue and the stream window take, they wait in the receiver's
 /// control writer, which must not hold more than its ceiling. (The client
 /// runs alone: the daemon's stalled main loop takes minutes to end.)
+///
+/// About 1 240 `PlanItem`s reach the ceiling: 1 024 fill the sender's queue
+/// of peer events, about 70 the stream window (8 MiB / 32) and about 145
+/// the ceiling. 2 000 files leave a margin, and keep the disk work small,
+/// which on a loaded Windows runner is most of the test's time. The stall
+/// is far longer than the test may take, so it can never end first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_that_stops_reading_control_fails_the_session() {
-    within60(async {
+    within120(async {
         let flow = Flow::Pull;
-        let h = long_path_harness().await;
-        deep_tree(h.src(flow), 500);
-        h.daemon.hooks.lock().unwrap().slow_peer_events = Some(Duration::from_secs(60));
+        let h = small_window_harness(32).await;
+        deep_tree(h.src(flow), 200);
+        h.daemon.hooks.lock().unwrap().slow_peer_events = Some(Duration::from_secs(600));
         let mut local = h.local_side();
         local.hooks.out_ceiling = Some(512 * 1024 / SHORTER as usize);
         let conn = h
