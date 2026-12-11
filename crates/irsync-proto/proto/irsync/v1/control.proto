@@ -183,6 +183,12 @@ message NeedChunks {
   // from an earlier connection: chunk index -> bytes held, less than the
   // chunk. The sender starts that chunk's data there and sends it raw.
   map<uint32, uint32> held = 3;
+  // The chunk list the request is about, numbered as `MayPlace.gen` is.
+  // The sender answers only a request about the latest list it sent, and
+  // drops one about an older list (with the bases before it): its indices
+  // name that list's chunks, and the receiver asks anew once it has the
+  // newer list.
+  uint32 list = 4;
 }
 // receiver -> sender, before the NeedChunks that asks for `chunk_idx`: block
 // signatures over a region of the receiver's old file (`offset` is where it

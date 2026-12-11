@@ -278,6 +278,11 @@ pub struct SideHooks {
     /// old file meanwhile.
     #[cfg(feature = "test-hooks")]
     pub after_bases: Option<PathHook>,
+    /// Receiver: runs before it asks again for the chunks a file's data
+    /// streams did not deliver (a test delays the request, so it crosses a
+    /// newer chunk list).
+    #[cfg(feature = "test-hooks")]
+    pub before_rerequest: Option<PathHook>,
     /// Receiver: runs when a file's chunk list is about to be opened,
     /// before the old file is looked at (a test changes it meanwhile).
     #[cfg(feature = "test-hooks")]

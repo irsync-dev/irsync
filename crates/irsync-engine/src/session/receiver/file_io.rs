@@ -76,6 +76,8 @@ pub(super) struct Route {
     /// `APPEND`: the sender's list is the tail only, so its chunk indices
     /// (requests, bases, stream headers) are ours minus this.
     pub idx_base: u32,
+    /// The number of the chunk list `digest` is (`NeedChunks.list`).
+    pub list: u32,
 }
 
 /// The sender's index of our chunk `idx` (see [`Route::idx_base`]).
@@ -815,6 +817,7 @@ async fn request_chunks(
             // `open_writer`), nor is a chunk in place; the raw ones go
             // with what is held through `Receiver::send_need`.
             held: Default::default(),
+            list: route.list,
         }))
         .await;
     // Checked after the wait for room, and the lock let go before queueing.
@@ -827,6 +830,7 @@ async fn request_chunks(
             file_id,
             chunk_idx: Vec::new(),
             held: Default::default(),
+            list: route.list,
         }))
         .await;
     }
@@ -1619,6 +1623,7 @@ mod tests {
             offered: Arc::default(),
             gate: None,
             idx_base: 0,
+            list: 1,
         };
         let specs = (0..4).map(|i| (i, u64::from(i * LEN), LEN)).collect();
         let budget = Arc::new(ByteBudget::new(1 << 20));
@@ -1683,6 +1688,7 @@ mod tests {
             offered: Arc::default(),
             gate: None,
             idx_base: 0,
+            list: 1,
         };
         let whole = |n: u32| {
             let mut ops = vec![Op::Literal(vec![9; (LEN - n) as usize])];

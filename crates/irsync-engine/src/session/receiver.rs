@@ -697,6 +697,12 @@ impl Receiver {
             c.fetch_add(1, Ordering::SeqCst);
         }
         tracing::info!(path = ?f.path, missing = missing.len(), "re-requesting chunks");
+        let list = f.list;
+        #[cfg(feature = "test-hooks")]
+        if let Some(h) = &self.ctx.hooks.before_rerequest {
+            let path = f.path.clone();
+            h(&path).await;
+        }
         route.pending.fetch_add(missing.len(), Ordering::SeqCst);
         let held = held
             .into_iter()
@@ -704,6 +710,7 @@ impl Receiver {
             .collect();
         self.send_need(
             file_id,
+            list,
             missing
                 .into_iter()
                 .map(|i| sender_idx(route.idx_base, i))
@@ -712,11 +719,18 @@ impl Receiver {
         );
     }
 
-    /// Requests chunks `idxs` (sender indices) of `file_id`, in pieces
-    /// that fit a frame (see `limits::need_pieces`); `held`: the bytes
-    /// held of some of them (see `NeedChunks.held`).
-    fn send_need(&self, file_id: u64, idxs: Vec<u32>, held: &std::collections::BTreeMap<u32, u32>) {
-        for n in need_pieces(file_id, idxs, held, need_piece(&self.ctx.hooks)) {
+    /// Requests chunks `idxs` (sender indices) of `file_id`'s chunk list
+    /// number `list`, in pieces that fit a frame (see
+    /// `limits::need_pieces`); `held`: the bytes held of some of them (see
+    /// `NeedChunks.held`).
+    fn send_need(
+        &self,
+        file_id: u64,
+        list: u32,
+        idxs: Vec<u32>,
+        held: &std::collections::BTreeMap<u32, u32>,
+    ) {
+        for n in need_pieces(file_id, list, idxs, held, need_piece(&self.ctx.hooks)) {
             self.out.send(Msg::Need(n));
         }
     }
@@ -1156,6 +1170,7 @@ impl Receiver {
                     file_id,
                     chunk_idx: Vec::new(),
                     held: Default::default(),
+                    list: f.list,
                 }));
                 self.confirm(file_id, Held::Identical(file));
                 return;
@@ -1202,6 +1217,7 @@ impl Receiver {
                 file_id,
                 chunk_idx: Vec::new(),
                 held: Default::default(),
+                list: f.list,
             }));
             self.spawn_verify(file_id, gen, writer);
             return;
@@ -1228,6 +1244,7 @@ impl Receiver {
             offered: Arc::default(),
             gate,
             idx_base,
+            list: f.list,
         };
         // Routed before the request goes out, so no data stream can miss it.
         self.routes
@@ -1255,6 +1272,7 @@ impl Receiver {
         if let Some(raw) = raw {
             self.send_need(
                 file_id,
+                route.list,
                 raw.into_iter().map(|i| sender_idx(idx_base, i)).collect(),
                 &held,
             );
@@ -1270,6 +1288,7 @@ impl Receiver {
                 }
                 None => self.send_need(
                     file_id,
+                    route.list,
                     request
                         .into_iter()
                         .map(|i| sender_idx(idx_base, i))
