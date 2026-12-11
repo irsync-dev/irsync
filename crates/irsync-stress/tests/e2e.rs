@@ -233,10 +233,12 @@ fn run_short(iterations: &str, root: &Path, extra: &[&OsStr]) -> Output {
     output_within(cmd, Duration::from_secs(300))
 }
 
-/// `root` as the harness names it in what it prints: canonical, and on
-/// Windows in the long form (`\\?\C:\…`).
+/// `root` as the harness names it in what it prints: canonicalised as
+/// `Layout::create` does it, so on Windows in the long form (`\\?\C:\…`)
+/// and with each short 8.3 name (`RUNNER~1`, as a CI runner's temp
+/// folder has) spelled out.
 fn shown(root: &Path) -> PathBuf {
-    sys::exact(&sys::canonical(root).unwrap())
+    root.canonicalize().unwrap()
 }
 
 fn show(o: &Output) -> String {
