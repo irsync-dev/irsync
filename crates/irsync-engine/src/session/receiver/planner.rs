@@ -277,7 +277,8 @@ pub(super) fn place_via_temp(
 /// directory, the process's, not anything of the link's. A relative
 /// target's `..` takes the name before it away, as Windows reads a link;
 /// one rooted without a drive (`\x`) is read on the volume of the session
-/// root, where the link is.
+/// root, where the link is. On Windows `/` is read as `\`, as the link is
+/// made, so `//?/C:/x` is the long form of `C:\x` there too.
 ///
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
@@ -286,6 +287,16 @@ pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
         return not_looked_at;
     }
+    let backslashed: Vec<u8>;
+    let target = if crate::platform::Platform::CURRENT == crate::platform::Platform::Windows {
+        backslashed = target
+            .iter()
+            .map(|&b| if b == b'/' { b'\\' } else { b })
+            .collect();
+        &backslashed[..]
+    } else {
+        target
+    };
     let Ok(target) = crate::platform::bytes_to_os(target) else {
         return not_looked_at;
     };
@@ -1535,7 +1546,8 @@ mod tests {
     /// What a link's target names from its directory decides its kind; a
     /// target that names nothing is a file link to look at again; one
     /// Windows reads as a network path is never looked at; one rooted
-    /// without a drive is read on the root's volume.
+    /// without a drive is read on the root's volume; the long form of a
+    /// drive-absolute target (`\\?\C:\…`) is read like the short one.
     #[test]
     fn a_links_kind_is_that_of_what_its_target_names() {
         let t = tempfile::tempdir().unwrap();
@@ -1563,6 +1575,17 @@ mod tests {
             let rooted = crate::platform::os_to_bytes(rooted.as_os_str());
             assert!(rooted.starts_with(b"\\"), "{rooted:?}");
             assert_eq!(link_kind(&at, &rooted), (LinkKind::Dir, true));
+            // The long form of an absolute target, also written with `/`.
+            let long = crate::platform::os_to_bytes(
+                crate::platform::native_path(&full).unwrap().as_os_str(),
+            );
+            assert!(long.starts_with(b"\\\\?\\"), "{long:?}");
+            assert_eq!(link_kind(&at, &long), (LinkKind::Dir, true));
+            let slashed: Vec<u8> = long
+                .iter()
+                .map(|&b| if b == b'\\' { b'/' } else { b })
+                .collect();
+            assert_eq!(link_kind(&at, &slashed), (LinkKind::Dir, true));
         }
     }
 

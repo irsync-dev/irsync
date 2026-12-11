@@ -197,7 +197,8 @@ async fn a_listed_name_windows_cannot_hold_fails_that_entry() {
 
 /// A listed symlink whose target Windows would read as a network or device
 /// path fails by itself, and no link is made; a drive-absolute or relative
-/// target is made as before.
+/// target is made as before, and so is the long form of a drive-absolute
+/// one (`\\?\C:\…`), which Windows needs past 260 characters.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_to_a_network_or_device_path_is_not_created() {
     if !irsync_engine::platform::testutil::symlinks_available() {
@@ -209,10 +210,16 @@ async fn a_link_to_a_network_or_device_path_is_not_created() {
     let bad: [(&[u8], &[u8]); 4] = [
         (b"l-unc", br"\\127.0.0.1\C$\x"),
         (b"l-slashes", b"//server/share"),
-        (b"l-verbatim", br"\\?\C:\x"),
+        (b"l-verbatim-unc", br"\\?\UNC\127.0.0.1\C$\x"),
         (b"l-device", br"\\.\pipe\x"),
     ];
-    let good: [(&[u8], &[u8]); 2] = [(b"l-drive", br"C:\x"), (b"l-rel", br"..\y")];
+    // Long enough that the system reads it back in the long form.
+    let long = format!(r"\\?\C:\{}x", r"deep\".repeat(60)).into_bytes();
+    let good: [(&[u8], &[u8]); 3] = [
+        (b"l-drive", br"C:\x"),
+        (b"l-rel", br"..\y"),
+        (b"l-verbatim", &long),
+    ];
     let link = |name: &[u8], target: &[u8]| FileEntry {
         path: name.to_vec(),
         kind: Kind::Symlink as i32,

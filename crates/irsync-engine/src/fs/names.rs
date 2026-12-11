@@ -38,10 +38,13 @@ pub fn refused(name: &[u8], platform: Platform) -> Option<&'static str> {
 /// `platform`, if it is not.
 ///
 /// On Windows a target that, with `/` read as `\` (as the link is made),
-/// starts with two separators (`\\server\share`, `//server`, `\\?\…`,
-/// `\\.\…`) or with `\??\` names a network or device path: following the
-/// link would make this system open it. Drive-absolute (`C:\…`) and
-/// relative targets are made as before.
+/// starts with two separators (`\\server\share`, `//server`, `\\?\UNC\…`,
+/// `\\?\Volume{…}\…`, `\\.\…`) or with `\??\` names a network or device
+/// path: following the link would make this system open it. The one
+/// exception is `\\?\` followed by a drive letter, `:` and a separator
+/// (`\\?\C:\…`): the long form of a drive-absolute path, which Windows
+/// needs for a target of 260 characters or more, and gives back from such
+/// a link. Drive-absolute (`C:\…`) and relative targets are made as before.
 ///
 /// On Unix every target is allowed: `None` for any bytes.
 pub fn link_target_refused(target: &[u8], platform: Platform) -> Option<&'static str> {
@@ -52,7 +55,13 @@ pub fn link_target_refused(target: &[u8], platform: Platform) -> Option<&'static
             let two = sep(target.first()) && sep(target.get(1));
             let nt =
                 sep(target.first()) && target.get(1..3) == Some(&b"??"[..]) && sep(target.get(3));
-            (two || nt).then_some(NETWORK_LINK)
+            let long_drive = two
+                && target.get(2) == Some(&b'?')
+                && sep(target.get(3))
+                && target.get(4).is_some_and(u8::is_ascii_alphabetic)
+                && target.get(5) == Some(&b':')
+                && sep(target.get(6));
+            ((two && !long_drive) || nt).then_some(NETWORK_LINK)
         }
     }
 }
@@ -265,7 +274,14 @@ mod tests {
             b"//server/share",
             br"\/server",
             br"/\server",
-            br"\\?\C:\x",
+            br"\\?\UNC\server\share\x",
+            b"//?/UNC/server/share",
+            br"\\?\Volume{0f1e2d3c-0000-0000-0000-000000000000}\x",
+            br"\\?\GLOBALROOT\Device\HarddiskVolume1\x",
+            br"\\?\C:",
+            br"\\?\C:x",
+            br"\\?\1:\x",
+            br"\\.\C:\x",
             br"\\.\pipe\x",
             br"\\127.0.0.1\C$\x",
             br"\??\C:\x",
@@ -284,6 +300,11 @@ mod tests {
             b"/etc/hosts",
             br"\?",
             b"??/x",
+            // The long form of a path on a drive.
+            br"\\?\C:\x",
+            br"\\?\z:\",
+            b"//?/C:/x",
+            br"/\?/C:\x",
         ] {
             assert_eq!(link_target_refused(good, w), None, "{good:?}");
             assert_eq!(link_target_refused(good, Platform::Unix), None, "{good:?}");
