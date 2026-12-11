@@ -4,10 +4,11 @@ name: Site
 # (the CLI's flags, files the book refers to) builds it, checks it and deploys
 # it to staging (Worker irsync-dev, dev.irsync.org). So does a push that changes
 # Cargo.toml: the landing page shows the release versions, and a version bump
-# is such a push, so staging shows a release from its bump on. A pull request
-# that touches the same files gets the build and the check, not the deploy:
-# CI skips its builds for a book- or site-only change, so without this a wrong
-# flag or a broken link showed only after the merge (#602). Running the workflow by
+# is such a push, so staging shows a release from its bump on. On a pull
+# request that touches the same files, CI calls this workflow (its `site`
+# job), where only the build job runs: the build and the check, not the
+# deploy. `CI result` waits for it, so a wrong flag, a broken link or a site
+# that does not build blocks the merge (#602, #612). Running the workflow by
 # hand promotes the newest staging build to production (Worker irsync-pub,
 # irsync.org): the same files, downloaded from that run's artifact, not rebuilt,
 # less dev/: the dev book is served from dev.irsync.org only.
@@ -30,17 +31,9 @@ on:
       - .githooks/**
       - tools/**
       - .github/workflows/site.yml
-  pull_request:
-    paths:
-      - book/**
-      - site/**
-      - README.md
-      - Cargo.toml
-      - crates/**
-      - docs/**
-      - .githooks/**
-      - tools/**
-      - .github/workflows/site.yml
+  # CI's `site` job, on a pull request. code-changed.py decides when, from
+  # the paths above.
+  workflow_call:
   workflow_dispatch:
     inputs:
       allow-unpublished:
@@ -52,7 +45,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
   # Kept in step with site/deploy.sh.
@@ -70,16 +62,12 @@ env:
   D2_SHA256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
 
 jobs:
-  # Builds and checks the site, on a push to main and on a pull request. It
-  # has no secrets: the deploy is a job of its own.
+  # Builds and checks the site, on a push to main and, called by CI, on a
+  # pull request (there CI's own concurrency cancels an older run). It has
+  # no secrets: the deploy is a job of its own.
   build:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # A new push to a pull request cancels the check of the push before it.
-    # Every push to main gets a group of its own and runs to the end.
-    concurrency:
-      group: site-build-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,7 +134,7 @@ jobs:
       - name: Check
         run: python3 site/tools/check.py --irsync target/debug/irsync target/site
       # The build that staging deploys and promote takes. A pull request's
-      # build is only checked.
+      # build (called by CI) is only checked.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
         with:
@@ -190,6 +178,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: site
     concurrency: site-promote
+    # actions: read for gh run list and gh run download.
+    permissions:
+      contents: read
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

@@ -1244,28 +1244,31 @@ class CodeChangedTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def changed(self, base, head):
+        """{"code": "true" or "false", "site": the same}."""
         r = subprocess.run([CODE_CHANGED, base, head], cwd=self.repo,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout.strip()
+        out = dict(line.split("=", 1) for line in r.stdout.splitlines())
+        self.assertEqual(sorted(out), ["code", "site"])
+        return out
 
     def test_docs_only_change_is_not_code(self):
         self.write("README.md", "hi\n")
         self.write("book/src/x.md", "hi\n")
-        self.assertEqual(self.changed(self.base, self.commit()), "code=false")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
 
     def test_site_only_change_is_not_code(self):
         self.write("site/index.html", "<p>hi</p>\n")
-        self.assertEqual(self.changed(self.base, self.commit()), "code=false")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
 
     def test_mixed_change_is_code(self):
         self.write("book/a.md", "hi\n")
         self.write("crates/x.rs", "fn main() { }\n")
-        self.assertEqual(self.changed(self.base, self.commit()), "code=true")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "true")
 
     def test_code_renamed_to_docs_is_code(self):
         self.git("mv", "crates/x.rs", "README.md")
-        self.assertEqual(self.changed(self.base, self.commit()), "code=true")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "true")
 
     def test_man_page_sources_are_code(self):
         # tools/build-man.sh builds the man pages from these, and CI checks it.
@@ -1280,21 +1283,42 @@ class CodeChangedTests(unittest.TestCase):
             # Each path on its own: a change from the previous commit.
             base = self.git("rev-parse", "HEAD")
             self.write(path, "changed\n")
-            self.assertEqual(self.changed(base, self.commit()), "code=true", path)
+            self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
 
     def test_other_book_chapter_is_not_code(self):
         self.write("book/src/reference/metrics.md", "changed\n")
-        self.assertEqual(self.changed(self.base, self.commit()), "code=false")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
 
     def test_zero_base_is_code(self):
         self.write("README.md", "hi\n")
         head = self.commit()
-        self.assertEqual(self.changed("0" * 40, head), "code=true")
+        self.assertEqual(self.changed("0" * 40, head)["code"], "true")
 
     def test_unknown_base_is_code(self):
         self.write("README.md", "hi\n")
         head = self.commit()
-        self.assertEqual(self.changed("1" * 40, head), "code=true")
+        self.assertEqual(self.changed("1" * 40, head)["code"], "true")
+
+    def test_unknown_base_needs_the_site(self):
+        self.write("packaging/x", "hi\n")
+        head = self.commit()
+        self.assertEqual(self.changed("1" * 40, head)["site"], "true")
+
+    def test_site_sources_need_the_site(self):
+        # What site.yml builds from, docs or not (#612).
+        for path in ["book/src/x.md", "site/index.html", "README.md", "Cargo.toml",
+                     "crates/x.rs", "docs/adr/x.md", ".githooks/pre-push",
+                     "tools/x.py", ".github/workflows/site.yml"]:
+            base = self.git("rev-parse", "HEAD")
+            self.write(path, "changed\n")
+            self.assertEqual(self.changed(base, self.commit())["site"], "true", path)
+
+    def test_other_files_skip_the_site(self):
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        self.write("packaging/man/x", "hi\n")
+        self.write("CHANGELOG.md", "hi\n")
+        out = self.changed(self.base, self.commit())
+        self.assertEqual(out, {"code": "true", "site": "false"})
 
 
 class CiResultTests(unittest.TestCase):

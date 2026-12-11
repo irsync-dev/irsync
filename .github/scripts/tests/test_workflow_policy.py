@@ -827,13 +827,28 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("--status success", download[0])
         self.assertIn("conclusion", download[0])
 
-    def test_site_checks_pull_requests_without_secrets(self):
-        # A book- or site-only pull request skips CI's builds, so the site
-        # workflow builds and checks it (#602): on the same files as the push
-        # to main, in a job that sees no secret. Only the push deploys.
+    def test_site_check_blocks_pull_requests_without_secrets(self):
+        # A book- or site-only pull request skips CI's builds, so CI calls
+        # site.yml to build and check it, and CI result waits for that
+        # (#602, #612): on the same files as the push to main, in a job that
+        # sees no secret. Only the push deploys.
         wf = load_workflows()["site.yml"]
         on = triggers(wf)
-        self.assertEqual(on["pull_request"]["paths"], on["push"]["paths"])
+        self.assertNotIn("pull_request", on)
+        self.assertIn("workflow_call", on)
+        ci = jobs(load_workflows()["ci.yml"])
+        caller = ci["site"]
+        self.assertEqual(caller["uses"], "./.github/workflows/site.yml")
+        self.assertNotIn("secrets", caller)
+        self.assertEqual(caller["if"], "github.event_name == 'pull_request' && "
+                                       "needs.changes.outputs.site == 'true'")
+        self.assertIn("site", ci["ci-result"]["needs"])
+        # code-changed.py decides when, from the push paths.
+        with open(os.path.join(ROOT, ".github", "scripts", "code-changed.py")) as f:
+            tree = ast.parse(f.read())
+        site = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == "SITE" for t in n.targets)]
+        self.assertEqual(site, [[p.replace("/**", "/*") for p in on["push"]["paths"]]])
         build = jobs(wf)["build"]
         self.assertNotIn("secrets.", job_text("site.yml", "build"))
         self.assertIsNone(build.get("environment"))
