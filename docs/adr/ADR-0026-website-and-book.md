@@ -11,7 +11,8 @@
   [#470](https://github.com/irsync-dev/irsync/issues/470),
   [#541](https://github.com/irsync-dev/irsync/issues/541),
   [#587](https://github.com/irsync-dev/irsync/issues/587),
-  [#588](https://github.com/irsync-dev/irsync/issues/588)
+  [#588](https://github.com/irsync-dev/irsync/issues/588),
+  [#602](https://github.com/irsync-dev/irsync/issues/602)
 - **Pull requests:** [#23](https://github.com/irsync-dev/irsync/pull/23),
   [#53](https://github.com/irsync-dev/irsync/pull/53),
   [#55](https://github.com/irsync-dev/irsync/pull/55),
@@ -722,7 +723,11 @@ Where things are today:
   runs the flag check alone (`check.py --irsync BINARY`, no site needed),
   so a pull request that changes the flags fails before the merge
   ([#590](https://github.com/irsync-dev/irsync/pull/590), for [#588](https://github.com/irsync-dev/irsync/issues/588): the site workflow had failed on `main` for a
-  day over `--man`, unseen by any pull request).
+  day over `--man`, unseen by any pull request). Since the same day the
+  site workflow's `build` job also runs on a pull request that touches the
+  site's files, without the deploy, so a book-only change that names a
+  wrong flag or breaks a link shows before the merge too ([#602](https://github.com/irsync-dev/irsync/issues/602)).
+  It reports and does not block: only `CI result` is required.
 - The tool tests in `site/tools/` (`python3 -m unittest discover -s
   site/tools -p 'test_*.py'`). `test_gen_tokens.py` pins the landing
   page's colours and checks contrast at 4.5:1.

@@ -43,7 +43,9 @@ pr: "2. The pull request: ~20 min per push" {
   ci: "CI workflow\n~20 min"
   result: "CI result\n(required)" {style.fill: "#d7f5dd"}
   merge: "merge" {shape: circle}
+  site: "Site check\n~3 min\n(reports only)"
   open -> ci -> result -> merge
+  open -> site
 }
 
 main: "3. On main: after the merge, gates nothing" {
@@ -443,6 +445,7 @@ event: "pull_request event\n(open, push, reopen)"
 ci: "CI (ci.yml)\nalways" {style.stroke-width: 3}
 codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
 tooling: "Release tooling\nonly for packaging/,\nrelease workflows,\n.github/scripts/, ..."
+site: "Site (site.yml)\nbuild job only, for\nbook/, site/, crates/,\ntools/, docs/, ..."
 
 result: "CI result" {style.fill: "#d7f5dd"; style.stroke-width: 3}
 rules: "main ruleset: a pull request, CI result passed,\nno force push, no deletion of main"
@@ -451,13 +454,23 @@ merge: "merge" {shape: circle}
 event -> ci
 event -> codeql
 event -> tooling
+event -> site
 ci -> result -> rules -> merge
 codeql -> merge: "reports only" {style.stroke-dash: 3}
 tooling -> merge: "reports only" {style.stroke-dash: 3}
+site -> merge: "reports only" {style.stroke-dash: 3}
 ```
 
-A new push to the same pull request cancels the CI and CodeQL runs of the
-push before it. That frees their runners, the macOS ones especially.
+A new push to the same pull request cancels the CI, CodeQL and site runs
+of the push before it. That frees their runners, the macOS ones
+especially.
+
+The site check is the `build` job of
+[`site.yml`](../../../.github/workflows/site.yml): the site tool tests,
+`site/build.sh` and `site/tools/check.py`, the same as on `main` but
+without the deploy. It matters most for a pull request that changes only
+the book or the site, which skips CI's builds: a broken link or a flag
+irsync does not have shows here, before the merge.
 
 ### The CI workflow, job by job
 
@@ -645,15 +658,14 @@ codeql: "CodeQL\n8-10 min"
 score: "Scorecard\n< 1 min"
 tooling: "Release tooling\npackaging/, release\nworkflows, ..."
 
-staging: "staging job, 2-6 min" {
-  grid-rows: 2
-  grid-columns: 2
+build: "build job, 2-6 min" {
+  grid-rows: 1
   grid-gap: 16
   t: "1. site tool tests"
   b: "2. site/build.sh:\n4 books + landing page"
   c: "3. site/tools/check.py"
-  d: "4. wrangler deploy\nto irsync-dev"
 }
+staging: "staging job\nwrangler deploy\nto irsync-dev"
 dev: "dev.irsync.org" {shape: cloud}
 promote: "promote job\n(by hand: workflow_dispatch)\ntakes the newest green\nstaging build"
 pub: "irsync.org" {shape: cloud}
@@ -663,7 +675,8 @@ push -> site
 push -> codeql
 push -> score
 push -> tooling
-site -> staging
+site -> build
+build -> staging
 staging -> dev
 dev -> promote {style.stroke-dash: 3}
 promote -> pub
@@ -676,11 +689,12 @@ Two things on this push are new compared with the pull request:
   the merge commit, the first time this exact combination of code is
   tested. This run is also the one that saves the Rust caches the next
   pull requests start from.
-- **The site is built and deployed.** The `staging` job of
+- **The site is deployed.** The `build` job of
   [`site.yml`](../../../.github/workflows/site.yml) runs the site tool
   tests, builds the landing page and the books for every channel
-  (`site/build.sh`), checks the result (links, fonts, the flags the pages show), and
-  deploys it to dev.irsync.org. It takes 2 to 6 minutes. irsync.org only
+  (`site/build.sh`) and checks the result (links, fonts, the flags the
+  pages show), as on the pull request. Then the `staging` job deploys it
+  to dev.irsync.org. Together they take 2 to 6 minutes. irsync.org only
   changes when someone runs the `promote` job by hand, which takes the
   newest green staging build. [This website](website.md) has the details.
 

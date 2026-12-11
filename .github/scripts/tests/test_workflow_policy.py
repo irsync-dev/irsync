@@ -827,6 +827,24 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("--status success", download[0])
         self.assertIn("conclusion", download[0])
 
+    def test_site_checks_pull_requests_without_secrets(self):
+        # A book- or site-only pull request skips CI's builds, so the site
+        # workflow builds and checks it (#602): on the same files as the push
+        # to main, in a job that sees no secret. Only the push deploys.
+        wf = load_workflows()["site.yml"]
+        on = triggers(wf)
+        self.assertEqual(on["pull_request"]["paths"], on["push"]["paths"])
+        build = jobs(wf)["build"]
+        self.assertNotIn("secrets.", job_text("site.yml", "build"))
+        self.assertIsNone(build.get("environment"))
+        staging = jobs(wf)["staging"]
+        self.assertEqual(staging["needs"], "build")
+        self.assertEqual(staging["if"], "github.event_name == 'push'")
+        self.assertEqual(env_name(staging), "site")
+        for job_id in jobs(wf):
+            if "secrets.CLOUDFLARE_API_TOKEN_DEV" in job_text("site.yml", job_id):
+                self.assertEqual(job_id, "staging")
+
     def test_dist_homebrew_replaced(self):
         # dist 0.34.0 writes `uses: $/.github/...` for a local custom publish
         # job, so the release gate publishes the formula instead (see

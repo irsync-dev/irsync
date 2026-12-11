@@ -457,8 +457,9 @@ It enforces five things:
 Without the site directory, `check.py --irsync BINARY` checks the flags
 alone, which needs no build of the site. `tools/ci.sh check` runs that, so a
 pull request that changes irsync's flags fails there when the book still
-shows an old one. The rest waits for the site workflow, after the push to
-`main`.
+shows an old one. A pull request that touches the book, the site or what
+the checker reads also gets the site workflow's `build` job, which runs the
+whole check (see [Deploying from GitHub](#deploying-from-github)).
 
 ## Serving locally
 
@@ -542,16 +543,22 @@ them.
 
 ### Deploying from GitHub
 
-This is the normal way. [`site.yml`](../../../.github/workflows/site.yml) has two jobs.
+This is the normal way. [`site.yml`](../../../.github/workflows/site.yml) has three jobs.
 
-The `staging` job runs on every push to `main` that touches [`book/`](../../../book),
-[`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the checker reads beyond them
-([`crates/`](../../../crates), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks), [`tools/`](../../../tools)). It also runs when
-[`Cargo.toml`](../../../Cargo.toml) changes: the merge of a version bump is such a push, and
-staging then shows the new version. It checks out the full history, for
-the release tags the build reads. It runs the tool
-tests, builds the site, runs the checker, keeps `target/site` as the run
-artifact `site`, and deploys it to `irsync-dev`. If a check fails, nothing is
+The `build` job runs on every push to `main` and every pull request that
+touches [`book/`](../../../book), [`site/`](../../../site), [`README.md`](../../../README.md), the workflow, or what the
+checker reads beyond them ([`crates/`](../../../crates), [`docs/`](../../../docs), [`.githooks/`](../../../.githooks),
+[`tools/`](../../../tools)). It also runs when [`Cargo.toml`](../../../Cargo.toml) changes: the merge of a version
+bump is such a push, and staging then shows the new version. It checks out
+the full history, for the release tags the build reads. It runs the tool
+tests, builds the site and runs the checker. On a push to `main` it keeps
+`target/site` as the run artifact `site`. It sees no secret, so a pull
+request, even one from a fork, can run it. On a pull request it reports
+but does not block the merge: only `CI result` is required, and a check
+that runs only for some paths cannot be.
+
+The `staging` job runs after it, on a push to `main` only. It downloads the
+`site` artifact and deploys it to `irsync-dev`. If a check fails, nothing is
 deployed.
 
 The `promote` job runs only when the workflow is started by hand on `main`.
