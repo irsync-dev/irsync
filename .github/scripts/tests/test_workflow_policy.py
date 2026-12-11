@@ -585,6 +585,26 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("fuzz/rust-toolchain.toml", text)
         self.assertIn("--component miri", text)
 
+    def test_nightly_coverage(self):
+        # Coverage runs nightly and goes to Codecov with OIDC: no stored
+        # token, and only this job may ask GitHub for one.
+        job = jobs(load_workflows()["nightly.yml"])["coverage"]
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertIn("tools/ci.sh coverage", job_text("nightly.yml", "coverage"))
+        upload = [s for s in job["steps"] if step_uses(s, "codecov/codecov-action")]
+        self.assertEqual(len(upload), 1)
+        with_ = upload[0]["with"]
+        self.assertIs(with_["use_oidc"], True)
+        self.assertNotIn("token", with_)
+        self.assertIs(with_["fail_ci_if_error"], False)
+        self.assertRegex(with_["version"], r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertEqual(with_["files"], "target/coverage/lcov.info")
+        for name, wf in load_workflows().items():
+            for job_name, other in jobs(wf).items():
+                if (name, job_name) != ("nightly.yml", "coverage"):
+                    self.assertFalse(any(step_uses(s, "codecov/codecov-action") for s in other.get("steps", [])),
+                                     f"{name}: {job_name}")
+
 
 def dist_config():
     with open(os.path.join(ROOT, "dist-workspace.toml"), "rb") as f:
