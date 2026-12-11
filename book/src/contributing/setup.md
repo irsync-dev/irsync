@@ -145,7 +145,8 @@ The full regression, in Git Bash:
 tools/ci.sh check
 ```
 
-On Windows it runs `cargo fmt --all --check`, the fuzz lock check, one clippy
+On Windows it runs `cargo fmt --all --check`, the fuzz lock check (not on
+GitHub, where Linux checks it), one clippy
 run, nextest and the doc tests for those crates, and then a smoke run:
 `filegen` fills and changes a tree, and `fileset` records it and checks it.
 Then an `irsync` daemon on loopback exports the tree, `irsync` pulls it into
