@@ -533,7 +533,9 @@ impl<'a> Attached<'a> {
 impl Attached<'_> {
     /// Detaches the image; an error is what `hdiutil` said. macOS can hold the
     /// volume for a moment after the last file on it is closed ("Resource busy"), so
-    /// it gets a few tries, and the last one forces it.
+    /// it gets a few tries, and the last one forces it. A detach that said it was busy
+    /// can still finish a moment later; a try after that finds nothing at the mount
+    /// point, which means the image is detached.
     fn detach(self) -> Result<(), String> {
         let mut tries = 0;
         retry(|| {
@@ -543,7 +545,10 @@ impl Attached<'_> {
             if tries > DISK_IMAGE_RETRIES {
                 c.arg("-force");
             }
-            hdiutil(c.arg(self.mount))
+            match hdiutil(c.arg(self.mount)) {
+                Err(e) if tries > 1 && e.contains("No such file or directory") => Ok(()),
+                done => done,
+            }
         })?;
         // Detached: nothing left for drop to do. On an error, drop still forces it.
         std::mem::forget(self);
