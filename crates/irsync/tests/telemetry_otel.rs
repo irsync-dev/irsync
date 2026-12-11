@@ -268,26 +268,42 @@ fn exports_spans_to_a_fake_http_collector() {
     );
 }
 
+/// A collector that accepts connections and never answers; returns its port.
+fn hung_collector() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        // Held open, unread, so every export waits for an answer.
+        let mut held = Vec::new();
+        for conn in listener.incoming() {
+            let Ok(conn) = conn else { break };
+            held.push(conn);
+        }
+    });
+    port
+}
+
+/// What a collector that never answers costs is the shutdown budget: export
+/// gives up after two seconds and says so, where the SDK alone would wait
+/// five. The warning shows the budget was used, whatever the machine's load;
+/// the time bound only catches a hang, so it leaves a loaded machine room.
 #[test]
 fn dead_collector_does_not_delay_much() {
     let s = setup();
     let (o, normal) = push(&s, "m1", &[]);
     assert_eq!(o.status.code(), Some(0));
-    let (o, dead) = push(
-        &s,
-        "m2",
-        &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")],
-    );
-    assert_eq!(
-        o.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    let endpoint = format!("http://127.0.0.1:{}", hung_collector());
+    let (o, dead) = push(&s, "m2", &[("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint)]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{err}");
     assert_eq!(std::fs::read(s.tmp.join("m2/a.txt")).unwrap(), b"hello");
     assert!(
-        dead <= normal + Duration::from_millis(2500),
-        "{dead:?} against {normal:?} without export"
+        err.contains("OpenTelemetry export did not finish within 2.0 s"),
+        "{err}"
+    );
+    assert!(
+        dead <= normal + Duration::from_secs(10),
+        "{dead:?} against {normal:?} without export\n{err}"
     );
 }
 
