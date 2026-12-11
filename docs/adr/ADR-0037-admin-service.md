@@ -631,10 +631,15 @@ gaps in [#294](https://github.com/irsync-dev/irsync/pull/294). Two became
   that `remote index NAME` makes while it waits.
 
 The third gap, as recorded in [#294](https://github.com/irsync-dev/irsync/pull/294): in a
-client trace, the reply direction has no closing event. It is still
-open: the client reads its replies without reading to the end of the
-stream (`crates/irsync-client/src/admin.rs`), so only the sent direction
-gets a `FINISHED` event. [#583](https://github.com/irsync-dev/irsync/issues/583) holds it.
+client trace, the reply direction had no closing event: the client read
+its replies without reading to the end of the stream
+(`crates/irsync-client/src/admin.rs`), so only the sent direction got a
+`FINISHED` event. Closed on 2026-12-11: after the last answer the client
+reads on to the server's end of the stream, for at most 500 ms
+(`END_WAIT`), and the trace records it. The server ends its side as soon
+as it has the client's end, one round trip, so this costs nothing in
+practice; a server that never ends it delays the client by 500 ms and
+changes nothing else ([#583](https://github.com/irsync-dev/irsync/issues/583)).
 
 [#342](https://github.com/irsync-dev/irsync/pull/342) left three points, and
 [#351](https://github.com/irsync-dev/irsync/pull/351) settled them on 2026-11-28:
@@ -668,8 +673,6 @@ gets a `FINISHED` event. [#583](https://github.com/irsync-dev/irsync/issues/583)
   built.
 - Stopping a run, run history across restarts, and a percentage: non-goals
   so far.
-- [#583](https://github.com/irsync-dev/irsync/issues/583): the missing closing event for the reply
-  direction in a client trace of an admin session. Open.
 - [#461](https://github.com/irsync-dev/irsync/issues/461): an unused import warning for
   `REPLY_WAIT` in `crates/irsync/tests/admin_session.rs` when the tests
   build without the `netsim` feature. Open.

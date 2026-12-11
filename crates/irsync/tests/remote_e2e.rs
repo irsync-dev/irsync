@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use common::irsync_bin_env;
 use common::{irsync_bin as irsync, spawn_daemon_binary_env, BinaryDaemon};
 use irsync_daemon::authz::Access;
-use irsync_proto::capture::v1::{record::Msg, Direction, Record, Side};
+use irsync_proto::capture::v1::{record::Msg, stream_event, Direction, Record, Side};
 use irsync_proto::v1::{admin_reply, admin_request, hello};
 use prost::Message as _;
 
@@ -447,6 +447,18 @@ fn admin_traffic_is_captured_on_both_sides() {
             Some(Msg::Hello(h)) if matches!(h.request, Some(hello::Request::Admin(_)))
                 && r.direction() == Direction::Sent
         )));
+    }
+    // Each client's stream ends in both directions, the server's end too:
+    // the client reads to it after the last answer (#583).
+    for recs in [&change, &read] {
+        for dir in [Direction::Sent, Direction::Received] {
+            assert!(
+                recs.iter().any(|r| r.direction() == dir
+                    && matches!(&r.msg, Some(Msg::StreamEvent(e))
+                        if e.kind() == stream_event::Kind::Finished)),
+                "no FINISHED event in direction {dir:?}"
+            );
+        }
     }
     // The daemon saw all five, in the other directions.
     let m = shape(&daemon, Side::Daemon, Direction::Sent, Direction::Received);
