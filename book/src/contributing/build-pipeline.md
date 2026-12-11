@@ -289,7 +289,9 @@ The dashed steps do not run everywhere:
 On GitHub's macOS runners nextest uses the `ci-macos` profile, which
 leaves out the `backpressure`, `blocking_pool` and netstress end-to-end
 tests: Linux runs them, and they test code that is the same on every
-system.
+system. On GitHub's Windows runners the `ci-windows` profile leaves out
+the `backpressure` and `blocking_pool` tests for the same reason; the
+netstress end-to-end tests do not run on Windows yet.
 
 #### Where its time goes
 
@@ -764,9 +766,12 @@ Facts from the measurements above, each a place where time goes:
 - **The test run is more than half of each `check`.** On Windows x86_64,
   four tests take 76 to 115 seconds each:
   `deep_tree_does_not_overflow_the_stack`, `blocking_pool` and the two
-  `backpressure` planner tests. macOS already leaves the slow
+  `backpressure` planner tests. macOS already left the slow
   `backpressure`, `blocking_pool` and netstress tests to Linux
-  (`ci-macos`); Windows does not have such a profile.
+  (`ci-macos`); since #598 Windows leaves `backpressure` and
+  `blocking_pool` to Linux too (`ci-windows`), and
+  `deep_tree_does_not_overflow_the_stack` builds its tree without naming
+  a deep path, which took most of its time there.
 - **Building the tests is the next largest step:** 80 s on Linux, 5 min on
   Windows x86_64, with a warm cache.
 - **`cargo build -p irsync` after the tests was not free.** It took 32 s

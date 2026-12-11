@@ -588,6 +588,27 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
 
+    def test_check_on_githubs_windows_and_macos_takes_their_profiles(self):
+        # On GitHub's slow Windows and macOS runners nextest leaves out slow
+        # tests that Linux runs (.config/nextest.toml, #598). A machine of
+        # your own, and Linux, take the plain ci profile.
+        def profiles(calls):
+            return [c.split("--profile ")[1].split()[0]
+                    for c in calls if c.startswith("cargo nextest run")]
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        github = {"GITHUB_ACTIONS": "true"}
+        for uname, fake, env, want in [
+            (WINDOWS, WINDOWS_FAKES, github, "ci-windows"),
+            (WINDOWS, WINDOWS_FAKES, None, "ci"),
+            ("echo Darwin", fakes, github, "ci-macos"),
+            ("echo Darwin", fakes, None, "ci"),
+            ("echo Linux", fakes, github, "ci"),
+        ]:
+            with self.subTest(uname=uname, env=env):
+                r, calls = self.run_check(["check"], uname, fake, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(profiles(calls), [want], calls)
+
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="fileset.exe update ")
         self.assertNotEqual(r.returncode, 0)
