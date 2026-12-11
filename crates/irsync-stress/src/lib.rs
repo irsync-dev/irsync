@@ -6,6 +6,7 @@ pub mod filegen;
 pub mod fileset;
 pub mod judge;
 pub mod layout;
+pub mod links;
 pub mod process;
 pub mod replay;
 pub mod report;

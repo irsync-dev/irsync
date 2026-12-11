@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-stress`, `filegen`, `fileset`, `area:tests`
 - **Issues:** [#204](https://github.com/irsync-dev/irsync/issues/204), [#269](https://github.com/irsync-dev/irsync/issues/269), [#389](https://github.com/irsync-dev/irsync/issues/389), [#475](https://github.com/irsync-dev/irsync/issues/475), [#549](https://github.com/irsync-dev/irsync/issues/549), [#550](https://github.com/irsync-dev/irsync/issues/550), [#551](https://github.com/irsync-dev/irsync/issues/551), [#552](https://github.com/irsync-dev/irsync/issues/552), [#553](https://github.com/irsync-dev/irsync/issues/553)
-- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559), [#580](https://github.com/irsync-dev/irsync/pull/580)
+- **Pull requests:** none for the harness itself or for the mode that writes during the sync: both went straight to `main`, before the project used pull requests. Later changes to what this ADR says: [#4](https://github.com/irsync-dev/irsync/pull/4), [#212](https://github.com/irsync-dev/irsync/pull/212), [#215](https://github.com/irsync-dev/irsync/pull/215), [#274](https://github.com/irsync-dev/irsync/pull/274), [#409](https://github.com/irsync-dev/irsync/pull/409), [#464](https://github.com/irsync-dev/irsync/pull/464), [#476](https://github.com/irsync-dev/irsync/pull/476), [#559](https://github.com/irsync-dev/irsync/pull/559), [#580](https://github.com/irsync-dev/irsync/pull/580), [#605](https://github.com/irsync-dev/irsync/pull/605)
 - **Supersedes:** none
 
 This ADR is written after the fact. It records how the stress harness
@@ -378,6 +378,26 @@ group is the only polite stop one Windows console program can send
 another, and the job is the only way to be sure nothing outlives the
 harness. Cost if wrong: a child that needs more than 60 s to stop is
 killed by the job when the harness exits, its state unsaved.
+
+**Link kinds on Windows** ([#552](https://github.com/irsync-dev/irsync/issues/552),
+[#605](https://github.com/irsync-dev/irsync/pull/605), 2026-12-10).
+On Windows a symlink is a file link or a directory link, which neither
+the protocol nor `fileset` records. After each quiet sync (`iteration`,
+and the quiet sync of a concurrent round) the harness checks each link in
+the copy: a directory link exactly when its target is a directory, read
+as irsync's planner reads it (`links.rs`). irsync promises that only
+across syncs: a link is made with its target's kind, looked at again at
+the end of the session if it was made as a file link, and fixed on any
+later run. So a link whose target changed kind during the sync is let
+off; what the target was is surveyed before the sync. A wrong link fails
+the iteration and is listed in `logs/iter-NNNN.links.txt`. The rest of
+the Windows tree needs nothing new: filegen and the harness read mode 0
+and no owner there, so the judge's mode and owner rules compare nothing;
+times are in steps of 100 ns on both sides; filegen makes no junction and
+no name Windows cannot hold, so there is nothing of either for the copy
+to leave out. Why: a link of the wrong kind does not open, and nothing
+else would catch it. Cost if wrong: a link whose target changed kind in
+every sync is never held to its kind.
 
 **Spawn retries on `ETXTBSY` (item 5).** Every child goes through
 `process::spawn`, which retries 10 ms apart, up to 100 attempts. Why:

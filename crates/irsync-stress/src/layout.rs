@@ -86,6 +86,11 @@ impl Layout {
         self.logs.join(format!("iter-{iter:04}.check.txt"))
     }
 
+    /// The links of the wrong kind after a sync (Windows), when there are any.
+    pub fn link_report(&self, iter: u64) -> PathBuf {
+        self.logs.join(format!("iter-{iter:04}.links.txt"))
+    }
+
     pub fn manifest_hashes(&self, iter: u64) -> PathBuf {
         self.logs.join(format!("iter-{iter:04}.manifest.blake3"))
     }

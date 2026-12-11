@@ -52,6 +52,10 @@ Look at, in this order:
 4. `logs/iter-NNNN.client.log`: the client's output for that iteration. In
    `logs/daemon.log` the line `=== iteration N ===` marks where that
    iteration starts, so the daemon's side of the same sync can be read.
+5. On Windows, `logs/iter-NNNN.links.txt`: each symlink of the wrong kind,
+   a file link whose target is a directory or the other way round. irsync
+   gives a link the kind of its target; one whose target changed kind during
+   that sync is let off until the next one.
 
 The daemon and client logs contain ANSI colour codes from irsync's tracing
 output. Read them with `less -R`, or strip them with
@@ -163,6 +167,8 @@ report:
 iter 0002/0015  sync 1.3s  exit 23   manifest ok  check FAILED (added=0 deleted=1 changed=0)
 ```
 
+On Windows a line can also end in `links WRONG (N of the wrong kind)`.
+
 ### Layout
 
 ```text
@@ -181,6 +187,7 @@ ROOT/
     filegen.stderr.log        filegen's stderr, appended by every filegen run
     iter-0001.client.log      client log per iteration
     iter-0001.check.txt       fileset check output per iteration
+    iter-0001.links.txt       links of the wrong kind (Windows; only when there are any)
     iter-0001.manifest.blake3 hashes of both manifests per iteration
 ```
 
@@ -189,7 +196,7 @@ ROOT/
 | Code | Meaning |
 | --- | --- |
 | `0` | Every iteration passed. |
-| `1` | At least one iteration failed: client exit 23, manifests differ, or `fileset check` found differences. |
+| `1` | At least one iteration failed: client exit 23, manifests differ, `fileset check` found differences, or (on Windows) a link has the wrong kind. |
 | `2` | The harness could not do its job: bad arguments, a root that is not empty, a missing tool, a daemon that did not start, a tool failing, or the client exiting with anything other than 0 or 23. |
 | `130` | Interrupted by SIGINT or SIGTERM. The client, filegen or fileset run in progress, and the daemon, are sent SIGINT first. |
 

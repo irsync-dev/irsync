@@ -18,25 +18,31 @@ pub struct Iteration {
     pub sync: SyncResult,
     pub manifest_ok: bool,
     pub check: CheckOutcome,
+    /// Links of the wrong kind in the copy (Windows; see `links`), one
+    /// line each.
+    pub wrong_links: Vec<String>,
 }
 
 impl Iteration {
-    /// Sync exited 0, the manifests match and the fileset check is clean.
+    /// Sync exited 0, the manifests match, the fileset check is clean and
+    /// every link has the right kind.
     pub fn passed(&self) -> bool {
         self.sync.exit == SyncExit::Ok
             && self.manifest_ok
             && matches!(self.check, CheckOutcome::Clean(_))
+            && self.wrong_links.is_empty()
     }
 
     pub fn line(&self) -> String {
         format!(
-            "iter {:04}/{:04}  sync {:.1}s  exit {:<3}  manifest {}  check {}",
+            "iter {:04}/{:04}  sync {:.1}s  exit {:<3}  manifest {}  check {}{}",
             self.number,
             self.total,
             self.sync.elapsed.as_secs_f64(),
             exit_text(self.sync.exit),
             manifest_text(self.manifest_ok),
-            check_text(&self.check)
+            check_text(&self.check),
+            links_text(&self.wrong_links)
         )
     }
 }
@@ -53,6 +59,16 @@ fn manifest_text(ok: bool) -> &'static str {
         "ok"
     } else {
         "MISMATCH"
+    }
+}
+
+/// Nothing when every link has the right kind (always, on Unix), so the
+/// line reads as before.
+fn links_text(wrong: &[String]) -> String {
+    if wrong.is_empty() {
+        String::new()
+    } else {
+        format!("  links WRONG ({} of the wrong kind)", wrong.len())
     }
 }
 
@@ -116,11 +132,12 @@ impl ConcurrentRound {
         };
         let q = &self.quiet;
         let quiet = format!(
-            "{:.1}s exit {}  manifest {}  check {}",
+            "{:.1}s exit {}  manifest {}  check {}{}",
             q.sync.elapsed.as_secs_f64(),
             exit_text(q.sync.exit),
             manifest_text(q.manifest_ok),
-            check_text(&q.check)
+            check_text(&q.check),
+            links_text(&q.wrong_links)
         );
         format!(
             "iter {:04}/{:04}  pace {}  steps {}  sync {:.1}s  exit {:<3}  retried {}  gave-up {}/{}  touched {}  changed+held {}  judged {}  judge {}  quiet {}",
@@ -257,7 +274,23 @@ mod tests {
             sync: sync(exit, 0),
             manifest_ok,
             check,
+            wrong_links: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_link_of_the_wrong_kind_fails_the_iteration_and_shows() {
+        let mut it = iter(1, 1, SyncExit::Ok, true, CheckOutcome::Clean(zero()));
+        assert!(it.passed());
+        assert!(!it.line().contains("links"), "{}", it.line());
+        it.wrong_links = vec!["l: a file link to d, whose target is a directory".into()];
+        assert!(!it.passed());
+        assert!(
+            it.line()
+                .ends_with("check ok  links WRONG (1 of the wrong kind)"),
+            "{}",
+            it.line()
+        );
     }
 
     #[test]

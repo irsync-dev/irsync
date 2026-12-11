@@ -550,6 +550,7 @@ pub fn quiet_check(
 ) -> Result<Iteration> {
     let layout = env.layout;
     let log = layout.quiet_client_log(i);
+    let links_before = crate::links::Before::survey(&layout.dst_data)?;
     let r = quiet(&log)?;
     let hashes = verify::compare_manifests(
         &layout.src_data,
@@ -561,12 +562,14 @@ pub fn quiet_check(
         &layout.dst_data,
         &layout.check_report(i),
     )?;
+    let wrong_links = crate::links::check(&layout.dst_data, &links_before, &layout.link_report(i))?;
     Ok(Iteration {
         number: i,
         total: env.cli.iterations,
         sync: r,
         manifest_ok: hashes.matches(),
         check,
+        wrong_links,
     })
 }
 
