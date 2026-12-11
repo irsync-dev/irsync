@@ -25,6 +25,10 @@ State lives in the JSON file named by FAKE_GH_STATE:
   patched: {field: value} (the fields of the last PATCH of a release)
   runs: [{"workflow": name, "status": str}, ...] (what run list --workflow
     name --json status lists; other run list calls give the site run)
+  pulls: {sha: [head sha, ...]} (the pull requests commits/SHA/pulls lists)
+  artifacts: [{"name": str, "run": int, "expired": bool}, ...] (what
+    actions/artifacts?name= lists; the run's head_sha comes from run_ids)
+  run_ids: {"ID": {"event", "path", "conclusion", "head_sha"}} (actions/runs/ID)
   calls: [argv, ...] (appended by every call)
 Only the calls the scripts make are understood; anything else fails.
 """
@@ -203,6 +207,20 @@ elif args[0] == "api":
                                           immutable=not state.get("not_immutable"))
             state["releases"][tag]["assets"].update(state.get("swap_on_publish", {}))
             state["tags"].append(tag)
+    elif endpoint.startswith(f"repos/{repo}/commits/") and endpoint.endswith("/pulls"):
+        sha = endpoint.split("/")[-2]
+        print(json.dumps([{"head": {"sha": h}} for h in state.get("pulls", {}).get(sha, [])]))
+    elif endpoint.startswith(f"repos/{repo}/actions/artifacts?name="):
+        name = endpoint.split("name=", 1)[1].split("&", 1)[0]
+        print(json.dumps({"artifacts": [
+            {"expired": a.get("expired", False),
+             "workflow_run": {"id": a["run"], "head_sha": state["run_ids"][str(a["run"])]["head_sha"]}}
+            for a in state.get("artifacts", []) if a["name"] == name]}))
+    elif endpoint.startswith(f"repos/{repo}/actions/runs/"):
+        run = state.get("run_ids", {}).get(endpoint.rsplit("/", 1)[1])
+        if run is None:
+            fail("gh: Not Found (HTTP 404)")
+        print(json.dumps(run))
     elif endpoint == f"repos/{repo}/releases/generate-notes":
         state["generate"] = fields()
         print(state["generated"])

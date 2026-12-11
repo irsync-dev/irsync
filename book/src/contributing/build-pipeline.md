@@ -51,7 +51,7 @@ pr: "2. The pull request: ~20 min per push" {
 main: "3. On main: after the merge, gates nothing" {
   grid-rows: 1
   grid-gap: 40
-  ci2: "CI again\n~20 min\n(saves caches)"
+  ci2: "CI again, ~20 min,\nor ~2 min when the PR\nrun tested the same tree"
   site: "Site workflow\n~3 min"
   dev: "dev.irsync.org" {shape: cloud}
   other: "CodeQL, Scorecard,\nRelease tooling"
@@ -483,7 +483,7 @@ GitHub can do: the macOS and arm64 machines and the dependency review.
 ```d2
 direction: down
 
-changes: "changes (< 1 min)\ncode-changed.sh, release notes check"
+changes: "changes (< 1 min)\ncode-changed.sh (PR) or\nalready-tested.sh (push),\nrelease notes check"
 gate: "code=true?" {shape: diamond}
 sitegate: "site=true?" {shape: diamond}
 site: "site\nsite.yml's build job\n3-4 min"
@@ -662,7 +662,7 @@ direction: down
 
 push: "push to main (the merge commit)"
 
-ci: "CI\nthe whole workflow\nagain, ~20 min;\nsaves the Rust caches" {style.stroke-width: 3}
+ci: "CI\nthe whole workflow again,\n~20 min, unless a pull\nrequest run tested the\nsame tree; saves the\nRust caches" {style.stroke-width: 3}
 site: "Site (site.yml)\nbook/, site/, crates/,\ntools/, docs/, ..."
 codeql: "CodeQL\n8-10 min"
 score: "Scorecard\n< 1 min"
@@ -694,11 +694,23 @@ promote -> pub
 
 Two things on this push are new compared with the pull request:
 
-- **CI runs again, in full.** The paths filter skips it for a push that
-  only touches Markdown, `book/` or `site/`. Otherwise every job runs on
-  the merge commit, the first time this exact combination of code is
-  tested. This run is also the one that saves the Rust caches the next
-  pull requests start from.
+- **CI runs again, unless it would repeat a test.** The paths filter
+  skips it for a push that only touches Markdown, `book/` or `site/`.
+  A pull request run tests the branch merged into `main` as `main` was
+  when the run started. If `main` has not moved by the merge, the merge
+  commit holds exactly the files that run tested: the same tree, in git's
+  words. A pull request run that built and passed records its tree, as an
+  artifact named `ci-passed-TREE`. On the push, the `changes` job runs
+  [`already-tested.sh`](../../../.github/scripts/already-tested.py), which
+  skips the builds when such an artifact comes from a passing run of this
+  pull request, and the push changes nothing the Rust caches' keys are made
+  of (`Cargo.lock`, a `Cargo.toml`, the toolchain, `.cargo/`, the
+  workflows). Then only the checks of the workflows and the shell scripts
+  run, and the run takes about 2 minutes. Otherwise every job runs on the
+  merge commit, the first time this exact combination of code is
+  tested, and this run saves the Rust caches the next pull requests start
+  from. That is how #401 and #378 were caught: each passed alone, and
+  together they broke two Windows tests (#406 fixed them).
 - **The site is deployed.** The `build` job of
   [`site.yml`](../../../.github/workflows/site.yml) runs the site tool
   tests, builds the landing page and the books for every channel
@@ -782,9 +794,16 @@ Facts from the measurements above, each a place where time goes:
 - **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
   2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
   build runs emulated.
-- **Every code change runs CI twice**: on the pull request and again on
+- **Every code change ran CI twice**: on the pull request and again on
   `main` after the merge, about 90 runner-minutes each time (88 and 92
-  for #591).
+  for #591). In 43 of 80 merges, `main` had not moved since the pull
+  request's run, so the second run repeated it exactly; since #601 such a
+  run skips its builds. A merge queue would not save runner time: it
+  tests every merge once more before it lands, and each merge would wait
+  a run of about 20 minutes. Of 200 runs on `main`, 41 failed, and only
+  one of those failures (#401 with #378) was code that passed alone and
+  broke together; the rest were flaky tests, runners that never came,
+  a full Windows disk and new advisories.
 - **Locally, `tools/ci.sh check` runs every step one after another**, and
   `typecheck` is a separate run on top. CI runs the jobs side by side on
   different machines.
