@@ -448,29 +448,43 @@ def smoke_cmd_stand_ins():
         run(["cmd", f"{SWITCH}c", f.replace("/", "\\"), "--help"])
 
 
+def built(name):
+    """The program NAME as the tests before it built it. Cargo builds a
+    package's programs for its integration tests, so after the workspace's
+    tests every program is there and up to date. A `cargo build -p` or
+    `cargo run -p` of its own would pick features for that package alone,
+    not for the whole workspace as the tests did, and compile dependencies
+    again: 32 s on Linux and 68 s on macOS (#599)."""
+    path = os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
+                        os.environ.get("CARGO_BUILD_TARGET", ""), "debug",
+                        name + (".exe" if os_name == "Windows" else ""))
+    if not os.path.isfile(path):
+        err(f"ci.sh: {path} is missing: the tests should have built it")
+        raise Failed(1)
+    return path
+
+
 def smoke_tools():
     """A short run of filegen and fileset together, on a tree filegen
     builds: each tool's own tests stop at the other's edge. fileset must take
     the tree filegen leaves, also after filegen changes it again. The tree
     and filegen's output directory are beside each other in a temporary
-    directory, removed on exit. Every `cargo run` here takes --all-features, as
-    the tests before it did, so it reuses their build instead of building
-    each tool again."""
+    directory, removed on exit. Each tool is the one the tests built."""
     d = Smoke.dir = tempfile.mkdtemp()
     at_exit.append(remove_smoke_dir)
     os.mkdir(f"{d}/tree")
     os.mkdir(f"{d}/out")
     print(f"\n== smoke run of filegen and fileset in {d}", flush=True)
-    cargo = ["cargo", "run", "--locked", "-q", "--all-features", "-p"]
-    run([*cargo, "filegen", "--", "run", "--seed", "1", "--steps", "300", "--quiet",
+    filegen, fileset = built("filegen"), built("fileset")
+    run([filegen, "run", "--seed", "1", "--steps", "300", "--quiet",
          "--out-dir", f"{d}/out", f"{d}/tree"])
-    run([*cargo, "fileset", "--", "init", "--quiet", f"{d}/tree"])
-    run([*cargo, "fileset", "--", "check", "--quiet", f"{d}/tree"])
-    run([*cargo, "filegen", "--", "run", "--resume", f"{d}/out/filegen-1.state.yaml",
+    run([fileset, "init", "--quiet", f"{d}/tree"])
+    run([fileset, "check", "--quiet", f"{d}/tree"])
+    run([filegen, "run", "--resume", f"{d}/out/filegen-1.state.yaml",
          "--steps", "100", "--quiet", f"{d}/tree"])
     # update exits 0 unless --fail-on-warnings is given, so 0 is required.
-    run([*cargo, "fileset", "--", "update", "--quiet", f"{d}/tree"])
-    run([*cargo, "fileset", "--", "check", "--quiet", f"{d}/tree"])
+    run([fileset, "update", "--quiet", f"{d}/tree"])
+    run([fileset, "check", "--quiet", f"{d}/tree"])
     smoke_irsync()
 
 
@@ -484,12 +498,10 @@ def native_path(path):
 def irsync_cmd(home, *args):
     """The command that runs the built irsync with its config, state and
     client key under home, so the smoke run never reads or writes the real
-    profile, and its environment. APPDATA and LOCALAPPDATA, not
-    USERPROFILE, which cargo needs."""
+    profile, and its environment: APPDATA and LOCALAPPDATA."""
     env = dict(os.environ, APPDATA=native_path(f"{home}/config"),
                LOCALAPPDATA=native_path(f"{home}/state"))
-    cmd = ["cargo", "run", "--locked", "-q", "--all-features", "-p", "irsync", "--",
-           "--identity", native_path(f"{home}/id_ed25519"), *args]
+    cmd = [built("irsync"), "--identity", native_path(f"{home}/id_ed25519"), *args]
     return cmd, env
 
 
@@ -554,8 +566,7 @@ def smoke_irsync():
         time.sleep(0.1)
     daemon_id = lines_after(read(f"{server}/daemon.out"), "endpoint id: ")
     irsync_in(client, "-q", "--address", addr, "-a", f"{daemon_id}:m/", f"{copy}/")
-    run(["cargo", "run", "--locked", "-q", "--all-features", "-p", "fileset", "--", "check",
-         "--quiet", "--manifest", f"{d}/tree/.fileset.sqlite", copy])
+    run([built("fileset"), "check", "--quiet", "--manifest", f"{d}/tree/.fileset.sqlite", copy])
     stop_smoke_daemon()
 
 
@@ -632,13 +643,10 @@ def job_check():
     show_free_space()
     # Every --flag the book, the landing page and the README show on an
     # irsync command line is one this irsync has, here as well as in the
-    # site workflow, which a developer rarely runs (#588). The tests above
-    # built this binary, so the build here has nothing left to do.
+    # site workflow, which a developer rarely runs (#588). The irsync the
+    # tests above built.
     if os_name != "Windows":
-        run(["cargo", "build", "--locked", "-p", "irsync", "--all-features", *target_args])
-        binary = os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
-                              os.environ.get("CARGO_BUILD_TARGET", ""), "debug", "irsync")
-        run(["python3", "site/tools/check.py", "--irsync", binary])
+        run(["python3", "site/tools/check.py", "--irsync", built("irsync")])
     # Packs every crate and builds it from its packed files, so a file that
     # reaches outside its crate fails here and not at publish time. Whether
     # a crate packs is the same on every system, so on GitHub only Linux

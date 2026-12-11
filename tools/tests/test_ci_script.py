@@ -364,27 +364,44 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 100)
         self.assertNotIn(" report ", r.stdout)
 
-    def run_check(self, args, uname, fakes=None, fail=None, env=None):
+    def run_check(self, args, uname, fakes=None, fail=None, env=None,
+                  built=("filegen", "fileset", "irsync")):
         """Runs ci.sh with a fake cargo that succeeds and logs each call as
         one line. Returns the result and the logged calls, cargo's and the
         other fakes' (`python3 ...`), in order. With fail, a
         substring of a cargo call's arguments: that call exits 1. An
         `irsync daemon` prints its id and address as the real one does at
-        start, and `irsync id show` prints a client id."""
+        start, and `irsync id show` prints a client id. The programs the
+        tests build are fakes too, in a target directory of their own,
+        self.target, which log by their path and fail and print the same
+        way."""
         log = os.path.join(tempfile.mkdtemp(prefix="ci-check-log-"), "calls")
         self.addCleanup(shutil.rmtree, os.path.dirname(log), ignore_errors=True)
+        self.target = os.path.join(os.path.dirname(log), "target")
         # printf, not echo: dash's echo reads the backslash in tools\bench-link.cmd.
         logging = {n: f"printf '%s\\n' \"{n} $*\" >> {log}; exit 0" for n in (*(fakes or ()), "cmd")}
         # Not logged: uv only has to be there, and git lists the .cmd
         # stand-ins that the Windows check runs (cmd, logged).
         quiet = {"git": 'case "$*" in "ls-files"*) echo tools/bench-link.cmd ;; esac'}
-        stop = f'case "$*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
         prints = ('case "$*" in '
                   f'*" daemon "*) printf "endpoint id: {DAEMON_ID}\\nlistening on: {DAEMON_ADDR}\\n" ;; '
                   f'*" id show") echo {CLIENT_ID} ;; '
                   'esac; ')
-        r = self.run_with(args, f'echo "cargo $*" >> {log}; {stop}{prints}exit 0', uname=uname,
-                          fakes={**quiet, **logging}, env=env)
+
+        def fake(name):
+            """A fake that logs as NAME and its arguments, and fails on fail."""
+            stop = f'case "{name} $*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
+            return f'printf "%s\\n" "{name} $*" >> {log}; {stop}{prints}exit 0'
+
+        debug = os.path.join(self.target, "debug")
+        os.makedirs(debug)
+        for p in built:
+            for exe in (p, p + ".exe"):
+                with open(os.path.join(debug, exe), "w") as f:
+                    f.write(f"#!/bin/sh\n{fake('$0')}\n")
+                os.chmod(os.path.join(debug, exe), 0o755)
+        r = self.run_with(args, fake("cargo"), uname=uname, fakes={**quiet, **logging},
+                          env={"CARGO_TARGET_DIR": self.target, **(env or {})})
         calls = []
         if os.path.exists(log):
             with open(log) as f:
@@ -420,14 +437,20 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
         self.assertEqual(calls[19:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 12, smoke)
+        # Each program is the one the tests built, run as it is: a cargo
+        # run -p would build it again for that package alone (#599).
+        debug = os.path.join(self.target, "debug")
+        filegen, fileset = f"{debug}/filegen.exe", f"{debug}/fileset.exe"
         for c in smoke:
-            self.assertRegex(c, r"^cargo run --locked -q --all-features -p (filegen|fileset|irsync) -- ")
+            self.assertRegex(c, rf"^{debug}/(filegen|fileset|irsync)\.exe ")
         # filegen starts fresh from a seed, then resumes from the state file
         # it left in the output directory.
-        self.assertRegex(smoke[0], r"^cargo run --locked -q --all-features -p filegen -- run --seed 1 --steps \d+ ")
-        self.assertRegex(smoke[3], r"^cargo run --locked -q --all-features -p filegen -- run --resume \S+ --steps \d+ ")
+        self.assertRegex(smoke[0], rf"^{filegen} run --seed 1 --steps \d+ ")
+        self.assertRegex(smoke[3], rf"^{filegen} run --resume \S+ --steps \d+ ")
         # fileset: init, check, then update and check again.
-        verbs = [c.split(" -- ")[1].split()[0] for c in (smoke[1], smoke[2], smoke[4], smoke[5])]
+        for c in (smoke[1], smoke[2], smoke[4], smoke[5]):
+            self.assertTrue(c.startswith(fileset + " "), c)
+        verbs = [c.split()[1] for c in (smoke[1], smoke[2], smoke[4], smoke[5])]
         self.assertEqual(verbs, ["init", "check", "update", "check"])
         # The output directory is beside the tree, not inside it.
         first = smoke[0].split()
@@ -443,7 +466,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # a client pulls it into a copy beside it, each with its key in a
         # home of its own there.
         client, server = f"{top}/client", f"{top}/server"
-        irsync = "cargo run --locked -q --all-features -p irsync -- --identity"
+        irsync = f"{debug}/irsync.exe --identity"
         copy = f"{top}/copy"
         self.assertEqual(smoke[6:11], [
             f"{irsync} {client}/id_ed25519 id show",
@@ -454,7 +477,9 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         ])
         # fileset checks the copy against the tree's manifest.
         self.assertEqual(smoke[11],
-                         f"cargo run --locked -q --all-features -p fileset -- check --quiet --manifest {tree}/.fileset.sqlite {copy}")
+                         f"{fileset} check --quiet --manifest {tree}/.fileset.sqlite {copy}")
+        # No cargo after the tests: nothing is built again.
+        self.assertFalse([c for c in calls[7:] if c.startswith("cargo ")], calls)
         # The temporary directory is gone.
         self.assertFalse(os.path.exists(top))
 
@@ -501,11 +526,21 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
-            # the flags the book shows, against the irsync just built
-            "cargo build --locked -p irsync --all-features",
-            "python3 site/tools/check.py --irsync target/debug/irsync",
+            # the flags the book shows, against the irsync the tests built:
+            # no build of its own, which would compile again (#599)
+            f"python3 site/tools/check.py --irsync {self.target}/debug/irsync",
             "cargo package --locked --allow-dirty --workspace",
         ])
+
+    def test_check_without_the_built_irsync_fails_plainly(self):
+        # The flag check takes the irsync the tests built. Without it, the
+        # check says so instead of building it or running something else.
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        r, calls = self.run_check(["check"], "echo Linux", fakes, built=())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"ci.sh: {self.target}/debug/irsync is missing: the tests should have built it",
+                      r.stderr)
+        self.assertFalse([c for c in calls if "check.py" in c or c.startswith("cargo build")], calls)
 
     def test_check_packs_the_whole_workspace(self):
         # Each crate is packed and built from its packed files, so a file
@@ -554,11 +589,11 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertIn(lock, calls)
 
     def test_a_failing_smoke_step_fails_the_check(self):
-        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="-p fileset -- update ")
+        r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="fileset.exe update ")
         self.assertNotEqual(r.returncode, 0)
         # The calls stop at the failing update: no check after it.
-        self.assertIn("-p fileset -- update ", calls[-1])
-        self.assertEqual(len([c for c in calls if "-p fileset -- check " in c]), 1, calls)
+        self.assertIn("fileset.exe update ", calls[-1])
+        self.assertEqual(len([c for c in calls if "fileset.exe check " in c]), 1, calls)
         self.assertNotIn("passed", r.stdout)
         # The temporary directory is gone all the same.
         tree = calls[-1].split()[-1]
@@ -572,7 +607,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertIn("ci.sh: the smoke run's irsync daemon did not start", r.stderr)
         self.assertIn(" daemon --listen ", calls[-1])
         self.assertNotIn("passed", r.stdout)
-        tree = [c for c in calls if " -p filegen -- run --seed " in c][0].split()[-1]
+        tree = [c for c in calls if "filegen.exe run --seed " in c][0].split()[-1]
         self.assertFalse(os.path.exists(os.path.dirname(tree)))
 
     def test_job_builds_then_packs(self):

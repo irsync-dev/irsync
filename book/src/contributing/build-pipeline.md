@@ -264,7 +264,7 @@ test: "4. Test (more than half the time)" {
 ship: "5. What users see" {
   grid-rows: 1
   grid-gap: 16
-  a: "cargo build -p irsync,\nthen site/tools/check.py:\nevery flag the book\nshows exists" {style.stroke-dash: 3}
+  a: "site/tools/check.py on\nthe irsync the tests built:\nevery flag the book\nshows exists" {style.stroke-dash: 3}
   b: "cargo package --workspace:\neach crate builds from\nits packed files" {style.stroke-dash: 3}
 }
 win: "6. Windows only" {
@@ -757,11 +757,15 @@ Facts from the measurements above, each a place where time goes:
   (`ci-macos`); Windows does not have such a profile.
 - **Building the tests is the next largest step:** 80 s on Linux, 5 min on
   Windows x86_64, with a warm cache.
-- **`cargo build -p irsync` after the tests is not free.** The comment in
-  `job_check` expects it to find nothing left to do, but it takes 32 s on
-  Linux and 68 s on macOS. Building one package with `--all-features`
-  unifies features differently from the workspace build of the tests, so
-  cargo builds again.
+- **`cargo build -p irsync` after the tests was not free.** It took 32 s
+  on Linux and 68 s on macOS. Building one package picks features for
+  that package alone, not for the whole workspace as the tests did, so
+  cargo compiled dependencies again; even `cargo build --workspace`
+  compiles 71 crates, as it leaves out what the tests' own dependencies
+  turn on. Since #599 the check runs the `irsync` the tests built (cargo
+  builds a package's programs for its integration tests), and the Windows
+  smoke run does the same for `filegen`, `fileset` and `irsync` instead of
+  `cargo run -p`.
 - **On Windows, cargo's first network call took 26 to 70 s**, against
   0.1 s on Linux. The Rust cache deletes the crates.io index's
   `config.json` before it saves, and keeps only the workspace's crates, so
