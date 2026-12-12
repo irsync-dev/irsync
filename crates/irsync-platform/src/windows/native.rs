@@ -431,9 +431,9 @@ pub(super) fn list_some(h: BorrowedHandle<'_>, restart: bool) -> io::Result<Opti
             buf.as_mut_ptr().cast::<c_void>(),
             (LIST_BUFFER_WORDS * 8) as u32,
             FileNamesInformation,
-            false,
+            0,
             ptr::null(),
-            restart,
+            u8::from(restart),
         )
     };
     // SAFETY: `iosb_ptr` is the status block, from `pending_status_block`,
