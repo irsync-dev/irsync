@@ -335,9 +335,11 @@ fn version_flag_prints_the_long_version() {
         v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")),
         "{v}"
     );
-    // The same text as irsync's own, built from the same commit.
-    assert_eq!(
-        irsync_netstress::VERSION,
-        irsync_engine::build_info::build::LONG_VERSION
+    // Built from the same commit as irsync. Only the commit: the dirty
+    // marker can differ, as each crate asks git when it alone is rebuilt.
+    let commit = irsync_engine::build_info::build::SHORT_COMMIT_ID.unwrap();
+    assert!(
+        v.starts_with(&format!("{} ({commit}", env!("CARGO_PKG_VERSION"))),
+        "{v}"
     );
 }

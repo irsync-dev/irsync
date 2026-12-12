@@ -33,9 +33,14 @@ pub fn target_for(os: Option<&str>, arch: Option<&str>) -> Option<&'static str> 
 
 /// `v<version>` if this build can have a release; `None` for a development
 /// build: uncommitted changes or not known to have none, an unknown
-/// commit, or built with `netsim`.
+/// commit, no commit date (a build from a packaged crate, whose version
+/// text can never match the release binary's), or built with `netsim`.
 pub fn release_tag(info: &BuildInfo) -> Option<String> {
-    if cfg!(feature = "netsim") || info.dirty != Some(false) || info.commit == "unknown" {
+    if cfg!(feature = "netsim")
+        || info.dirty != Some(false)
+        || info.commit == "unknown"
+        || info.date.is_none()
+    {
         return None;
     }
     Some(format!("v{}", info.version))
@@ -299,11 +304,15 @@ mod tests {
     #[test]
     #[cfg(not(feature = "netsim"))]
     fn tags() {
-        let b = |sha, dirty| BuildInfo::from_parts("0.1.0-beta.1", sha, dirty, None);
+        let b = |sha, dirty| BuildInfo::from_parts("0.1.0-beta.1", sha, dirty, Some("2026-11-05"));
         assert_eq!(
             release_tag(&b(Some("ae5ebe5d1"), Some(false))).as_deref(),
             Some("v0.1.0-beta.1")
         );
+        // Built from a packaged crate: the commit is known but not its date,
+        // so its version can never match the release binary's.
+        let packed = BuildInfo::from_parts("0.1.0-beta.1", Some("ae5ebe5d1"), Some(false), None);
+        assert_eq!(release_tag(&packed), None);
         // Unknown changes (`git status` failed) are not a release.
         assert_eq!(release_tag(&b(Some("ae5ebe5d1"), None)), None);
         assert_eq!(release_tag(&b(Some("ae5ebe5d1"), Some(true))), None);
