@@ -169,8 +169,9 @@ names), so a value has the same stand-in in every group and in every
 output. It applies the rules below by field: a path field gets the path
 rules, a name field the name rule, and so on. Free text (error messages,
 lines from lower layers) gets every recorded value replaced where it
-appears, paths and ids as substrings, names only as whole words, so a
-server called `a` does not eat every letter a. The net for a field that
+appears: ids as substrings, paths only as whole paths, names only as
+whole words. So a server called `a` does not eat every letter a, and a
+root `/srv/data` does not cut into `/srv/database`. The net for a field that
 missed its rule is that free-text rule: the `Redactor` applies it to
 every string in the report that no other rule took, and plain `show`
 gets it over its whole output. The printed output gets no further pass,
@@ -186,8 +187,15 @@ so labels and JSON keys stay as they are. The rules:
 - **Roots:** export roots and index roots (the user's data) become
   `<root-1>`, … They keep their depth and whether they exist as fields of
   their own.
+- **irsync's own paths outside the home:** the config file, the state
+  directory, the key files, the daemon's binary in the lock and the XDG
+  folders. Outside the home, `~` does not hide them, so the folder each
+  one is in becomes a root too. Not a system folder (`/usr`, `/opt`,
+  `/etc`, `/var/lib`, `/bin`, `/sbin`, `/lib`, `/Library`, `/System`,
+  `C:\Program Files`, `C:\Windows`), and never `/` or a bare drive. The
+  path of the binary itself stays: it says where irsync is installed.
 - **EndpointIds:** the first 8 characters, then `…`. Public key lines
-  are dropped.
+  become `<hidden>`, in plain `show` too.
 - **Index file names:** an index file is named by a hash of its root's
   full path, so anyone who guesses the path could confirm it. They become
   `index-1`, … with their version suffix.
@@ -196,10 +204,18 @@ so labels and JSON keys stay as they are. The rules:
   Booleans, numbers and the values of known keys whose values are a fixed
   set of words (such as `admin = "rw"`) are kept; any other string is
   `<set>` (unless a rule above already replaced it). A key irsync does
-  not know keeps its name, its value is `<set>`. A parse error keeps its
-  line and column only: TOML errors quote the line they stop at.
-- **Environment:** the variables irsync reads keep their names; their
-  values follow the rules above, and `IRSYNC_PASSPHRASE` is only ever
+  not know keeps its name, its value is `<set>`. In a key, only the name
+  of a server, client or export is replaced; irsync's own key names
+  stay. A config error keeps its kind and its line and column only, since
+  TOML errors quote the line they stop at: `unknown key at line 3`. The
+  kind is a field of its own, `error_kind`: `TOML syntax`, `unknown key`,
+  `open to other users` or `other`.
+- **Environment:** the variables irsync reads keep their names. The
+  values of the `IRSYNC_*` and `OTEL_*` ones are `<set>`; the others
+  follow the rules above. Such a value is hidden elsewhere in the report
+  too, unless it is a short plain word (letters, digits, `_`, `-` and `.`,
+  under 12 characters, such as `IRSYNC_RSH=ssh`), which would hide every
+  `ssh` and `irsync` in it. `IRSYNC_PASSPHRASE` is only ever
   `<set>` or `<unset>`, redacted or not.
 - **Keys:** never a private key, redacted or not.
 
