@@ -56,10 +56,11 @@ install `fileset` with irsync; see [Install](../introduction.md#install).
 Windows has no `man`; there `fileset man` shows the manual.
 
 On other machines, build `fileset` from source. This needs Rust; get it from
-<https://rustup.rs>.
+<https://rustup.rs>. Cargo does not pick a beta on its own, so name the
+version:
 
 ```sh
-cargo install --git https://github.com/irsync-dev/irsync fileset
+cargo install fileset@0.1.0-beta.9
 ```
 
 `cargo install` installs no man pages.

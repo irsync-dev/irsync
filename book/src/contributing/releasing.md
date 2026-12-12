@@ -11,9 +11,12 @@ Only three kinds of version release anything:
 
 | Version | What it is | Where it goes |
 | --- | --- | --- |
-| `X.Y.Z` | A stable release | GitHub Release, Homebrew, apt, dnf, winget (`irsync.irsync`, `.beta` and `.alpha`) |
-| `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`) |
-| `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`) |
+| `X.Y.Z` | A stable release | GitHub Release, Homebrew, apt, dnf, winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
+| `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`), crates.io |
+| `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`), crates.io |
+
+crates.io gets every release from v0.1.0-beta.9 on, published by hand once
+the GitHub Release is out (see [Publishing to crates.io](#publishing-to-cratesio)).
 
 The tag is the version with a `v` in front: `vX.Y.Z`. Any other version
 stops the gate with an error within seconds, before the tests. Nothing is
@@ -607,6 +610,45 @@ only uploads files to the draft.
 
 Once the release is published, its files can't change. A wrong signature
 means a new version.
+
+## Publishing to crates.io
+
+Every crate of the workspace goes to crates.io, at the release's version
+([ADR-0041](../../../docs/adr/ADR-0041-publish-crates-to-crates-io.md)). You
+publish them by hand, after the release is published and its tag exists;
+[#627](https://github.com/irsync-dev/irsync/issues/627) will move this into
+the release workflow.
+
+Publish from the commit of the tag, in a clean checkout. Each crate records
+the commit it was packed from, and `irsync pair` relies on it: a build from
+crates.io downloads the release of its own commit for a server of another OS
+or CPU. A crate packed from another commit has no release, and a dirty tree
+marks the build as a development build.
+
+```sh
+git fetch origin --tags
+git switch --detach vX.Y.Z
+git status --short                              # must print nothing
+cargo publish --workspace --locked --dry-run    # packs and builds every crate
+cargo publish --workspace --locked
+```
+
+`cargo publish --workspace` publishes the crates in the order they depend on
+each other, and waits until each one is in the index before the next. If it
+stops halfway, fix the cause and run it again: crates.io refuses a version
+it already has, so publish the rest by name with `-p`.
+
+Then check one install from crates.io, `cargo install irsync@X.Y.Z`, and
+that `irsync --version` names the tag's commit.
+
+A version on crates.io can't be deleted or replaced, only yanked
+(`cargo yank --version X.Y.Z CRATE`), which stops new projects from picking
+it. A wrong crate means a new version.
+
+The first time, log in once with `cargo login` and a crates.io API token
+of your own account, with the scopes `publish-new` and `publish-update`.
+After the first publish, add the other maintainers as owners
+(`cargo owner --add`) to each crate.
 
 ## Testing a version on FreeBSD
 

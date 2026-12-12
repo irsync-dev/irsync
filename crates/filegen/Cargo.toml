@@ -5,6 +5,9 @@ rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["filesystem", "testing", "stress-test", "generator"]
+categories = ["development-tools::testing", "filesystem"]
 description = "Generates reproducible test trees of files and directories, and changes them over time"
 
 [[bin]]

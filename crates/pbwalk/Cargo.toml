@@ -5,6 +5,9 @@ rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["protobuf", "capture", "debugging"]
+categories = ["command-line-utilities", "development-tools::debugging"]
 description = "Shows where the bytes go in a protobuf capture, field by field"
 
 [[bin]]
