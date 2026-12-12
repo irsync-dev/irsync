@@ -90,7 +90,7 @@ fn strings(item: Option<&Item>) -> Vec<String> {
 
 /// Records what `doc` names that is private: the server, client and export
 /// names in file order, their ids, the export roots, and every address,
-/// relay URL and telemetry endpoint.
+/// ssh destination, relay URL and telemetry endpoint.
 pub(super) fn note(doc: &DocumentMut, p: &mut Private) {
     for (kind, table) in [
         (NameKind::Server, "servers"),
@@ -114,6 +114,10 @@ pub(super) fn note(doc: &DocumentMut, p: &mut Private) {
                         .iter()
                         .for_each(|s| p.note_secret(s));
                     note_relay(e.get("relay"), p);
+                    // `user@host`, and the other names it is reached by.
+                    for key in ["ssh", "ssh_aliases"] {
+                        strings(e.get(key)).iter().for_each(|s| p.note_secret(s));
+                    }
                 }
                 NameKind::Client => strings(e.get("client_id"))
                     .iter()

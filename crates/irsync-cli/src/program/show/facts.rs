@@ -538,14 +538,17 @@ impl<'a> Facts<'a> {
         })
     }
 
-    /// The variables irsync reads, set or not, by name.
-    /// `IRSYNC_PASSPHRASE` only ever says whether it is set.
+    /// The variables irsync reads, set or not, by name in capitals.
+    /// `IRSYNC_PASSPHRASE` only ever says whether it is set. Names are
+    /// matched whatever their case, as Windows reads them, so no spelling
+    /// of the passphrase's name lets its value through. The values of the
+    /// `IRSYNC_*` and `OTEL_*` variables are recorded as private.
     pub fn env(&self) -> &Node {
         self.env.get_or_init(|| {
             let mut names: Vec<String> = [
                 "APPDATA",
                 "HOME",
-                "IRSYNC_PASSPHRASE",
+                PASSPHRASE,
                 "LOCALAPPDATA",
                 "RUST_LOG",
                 "USERPROFILE",
@@ -555,20 +558,26 @@ impl<'a> Facts<'a> {
             .map(String::from)
             .into();
             for (k, _) in &self.vars {
-                if k.starts_with("IRSYNC_") || k.starts_with("OTEL_") {
-                    names.push(k.clone());
+                let k = k.to_ascii_uppercase();
+                if is_private_var(&k) {
+                    names.push(k);
                 }
             }
             names.sort();
             names.dedup();
+            let mut p = self.private.borrow_mut();
             let vars = names
                 .into_iter()
                 .map(|name| {
-                    let value = self.var(&name).map(|v| {
-                        if name == "IRSYNC_PASSPHRASE" {
+                    let value = self.var_any_case(&name).map(|v| {
+                        if name == PASSPHRASE {
                             "<set>".to_string()
                         } else {
-                            v.to_string_lossy().into_owned()
+                            let v = v.to_string_lossy().into_owned();
+                            if is_private_var(&name) {
+                                p.note_secret(&v);
+                            }
+                            v
                         }
                     });
                     Node::map().with("name", name).with("value", value)
@@ -576,6 +585,15 @@ impl<'a> Facts<'a> {
                 .collect();
             Node::map().with("vars", Node::List(vars))
         })
+    }
+
+    /// The variable `name`: spelled so if there is one, else in any case.
+    fn var_any_case(&self, name: &str) -> Option<&OsString> {
+        self.vars
+            .iter()
+            .find(|(k, _)| k == name)
+            .or_else(|| self.vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)))
+            .map(|(_, v)| v)
     }
 
     /// The system this runs on.
@@ -627,6 +645,16 @@ impl<'a> Facts<'a> {
         .filter_map(|(name, filled)| filled.then_some(name))
         .collect()
     }
+}
+
+/// The variable whose value is never kept, only whether it is set.
+const PASSPHRASE: &str = "IRSYNC_PASSPHRASE";
+
+/// Whether the variable `name` (in capitals) holds a setting whose value
+/// is private: every `IRSYNC_*` and `OTEL_*` one but the passphrase, whose
+/// value is never kept at all.
+fn is_private_var(name: &str) -> bool {
+    (name.starts_with("IRSYNC_") || name.starts_with("OTEL_")) && name != PASSPHRASE
 }
 
 /// A file's modification time, RFC 3339 in UTC.
@@ -786,6 +814,50 @@ mod tests {
         assert!(!format!("{:?}", facts.private()).contains("hunter2"));
     }
 
+    /// The passphrase's name in another case is the passphrase still, as
+    /// Windows reads it: its value is kept nowhere.
+    #[test]
+    fn passphrase_in_any_case_is_never_kept() {
+        let (_tmp, files) = setup("");
+        let vars = vec![("Irsync_Passphrase".to_string(), OsString::from("hunter2"))];
+        let facts = Facts::with_env(&files, vars);
+        let mut all = Vec::new();
+        strings(facts.env(), &mut all);
+        assert!(all.iter().all(|s| !s.contains("hunter2")), "{all:?}");
+        assert!(all.iter().any(|s| s == "<set>"), "{all:?}");
+        assert!(!format!("{:?}", facts.private()).contains("hunter2"));
+    }
+
+    /// The values of irsync's and OpenTelemetry's variables are private;
+    /// `RUST_LOG` and the folder variables are not recorded.
+    #[test]
+    fn env_secrets_are_recorded() {
+        let (_tmp, files) = setup("");
+        let vars = vec![
+            (
+                "OTEL_EXPORTER_OTLP_HEADERS".to_string(),
+                OsString::from("authorization=Bearer abc"),
+            ),
+            ("irsync_rsh".to_string(), OsString::from("ssh -p 2222")),
+            ("RUST_LOG".to_string(), OsString::from("debug")),
+            ("XDG_STATE_HOME".to_string(), OsString::from("/s")),
+            ("IRSYNC_PASSPHRASE".to_string(), OsString::from("hunter2")),
+        ];
+        let facts = Facts::with_env(&files, vars);
+        facts.env();
+        let p = facts.private();
+        assert!(
+            p.secrets.contains(&"authorization=Bearer abc".to_string()),
+            "{p:?}"
+        );
+        assert!(p.secrets.contains(&"ssh -p 2222".to_string()), "{p:?}");
+        assert!(
+            !p.secrets.iter().any(|s| s == "debug" || s == "/s"),
+            "{p:?}"
+        );
+        assert!(!format!("{p:?}").contains("hunter2"));
+    }
+
     /// A missing client key is reported missing, and not made.
     #[test]
     fn missing_key_is_reported_not_generated() {
@@ -823,6 +895,7 @@ mod tests {
         let (_tmp, files) = setup(&format!(
             "unsafe_config_allowed = true\n\
              [servers.zeta]\nendpoint_id = \"{id}\"\naddress = [\"10.0.0.1:7000\"]\n\
+             ssh = \"alice@box.example\"\nssh_aliases = [\"box\", \"box.lan\"]\n\
              [clients.phone]\nclient_id = \"{id}\"\n\
              [servers.alpha]\nendpoint_id = \"{id}\"\nrelay = \"https://relay.example\"\n\
              [exports.photos]\npath = {}\n",
@@ -851,6 +924,9 @@ mod tests {
         );
         assert!(p.secrets.contains(&"10.0.0.1:7000".to_string()), "{p:?}");
         assert!(p.secrets.contains(&"https://relay.example".to_string()));
+        for ssh in ["alice@box.example", "box", "box.lan"] {
+            assert!(p.secrets.contains(&ssh.to_string()), "{ssh} {p:?}");
+        }
     }
 
     /// A key that exists: its public half is read, and its id and line
