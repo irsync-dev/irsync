@@ -1254,8 +1254,9 @@ dependencies = [
 
 [[package]]
 name = "esh-version"
-version = "0.2.1"
-source = "git+https://github.com/lambdanature/esh?branch=82-git-info-module#923479858b7f1f3e8eb7352d9560cb38db70012a"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d55fa4f982f73eab1a5f81f31fdf03bfb5076f208f477dd9d60175f15914e07"
 dependencies = [
  "proc-macro2",
  "quote",
