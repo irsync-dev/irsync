@@ -98,7 +98,7 @@ pub fn main() {
             let opts = SyncOptions::for_pair(&args, &a.conn);
             std::process::exit(run_pair(a, &opts, log, files))
         }
-        Some(Command::Show) => std::process::exit(run_show(files)),
+        Some(Command::Show(_)) => std::process::exit(run_show(files)),
         Some(Command::Man(m)) => {
             std::process::exit(irsync_man::run(m, irsync_man::Page::Irsync, "irsync"))
         }

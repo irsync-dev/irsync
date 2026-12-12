@@ -460,7 +460,7 @@ pub enum Command {
     /// used only here.
     Pair(PairArgs),
     /// Show the config files, identities, servers, clients and exports.
-    Show,
+    Show(ShowArgs),
     /// Show the manual: irsync(1), or the page named, irsync.toml(5) or
     /// fileset(1). `--man`, `help --man` and `help --full` do the same.
     ///
@@ -896,6 +896,46 @@ fn info_asks_progress(spec: &str) -> bool {
     spec.split(',')
         .filter_map(|f| f.strip_prefix("progress"))
         .any(|level| level != "0")
+}
+
+/// What `show` prints, and how much of it is hidden.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct ShowArgs {
+    /// Print a report of the whole install (for bug reports).
+    #[arg(
+        long,
+        hide = true,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "human",
+        value_name = "FORMAT"
+    )]
+    pub debug: Option<DebugFormat>,
+    /// Hide names, paths, ids, host and user, so the output can be pasted
+    /// into an issue (default: yes).
+    #[arg(
+        long,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "yes",
+        value_parser = parse_yes_no,
+        value_name = "yes|no"
+    )]
+    pub redacted: Option<bool>,
+}
+
+impl ShowArgs {
+    /// Whether private details are hidden. The default is yes.
+    pub fn redacted(&self) -> bool {
+        self.redacted.unwrap_or(true)
+    }
+}
+
+/// The form of the `show --debug` report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum DebugFormat {
+    Human,
+    Json,
 }
 
 fn parse_yes_no(s: &str) -> Result<bool, String> {

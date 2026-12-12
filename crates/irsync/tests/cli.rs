@@ -1216,7 +1216,7 @@ fn id_and_show_parse() {
     assert!(matches!(parse(&["id"]).cmd, Some(Command::Id(ref i)) if i.cmd.is_none()));
     assert!(Args::try_parse_from(["irsync", "id", "--daemon"]).is_err());
     let a = parse(&["show", "--config", "/c"]);
-    assert!(matches!(a.cmd, Some(Command::Show)));
+    assert!(matches!(a.cmd, Some(Command::Show(_))));
     assert_eq!(a.files.passphrase_file, None);
     // An encrypted identity can be unlocked from a file, as for a sync.
     let a = parse(&["id", "show", "--daemon", "--passphrase-file", "/p"]);
@@ -1225,8 +1225,51 @@ fn id_and_show_parse() {
     );
     assert_eq!(a.files.passphrase_file, Some(PathBuf::from("/p")));
     let a = parse(&["show", "--passphrase-file", "/p"]);
-    assert!(matches!(a.cmd, Some(Command::Show)));
+    assert!(matches!(a.cmd, Some(Command::Show(_))));
     assert_eq!(a.files.passphrase_file, Some(PathBuf::from("/p")));
+}
+
+#[test]
+fn show_debug_flag_forms() {
+    use irsync_cli::cli::DebugFormat;
+    let show = |extra: &[&str]| {
+        let mut v = vec!["show"];
+        v.extend_from_slice(extra);
+        match parse(&v).cmd {
+            Some(Command::Show(s)) => s,
+            _ => panic!("not show"),
+        }
+    };
+    let s = show(&[]);
+    assert_eq!(s.debug, None);
+    assert!(s.redacted());
+    assert_eq!(show(&["--debug"]).debug, Some(DebugFormat::Human));
+    assert_eq!(show(&["--debug=human"]).debug, Some(DebugFormat::Human));
+    assert_eq!(show(&["--debug=json"]).debug, Some(DebugFormat::Json));
+    assert!(!show(&["--redacted=no"]).redacted());
+    assert!(show(&["--redacted"]).redacted());
+    let s = show(&["--redacted=false", "--debug=json"]);
+    assert!(!s.redacted());
+    assert_eq!(s.debug, Some(DebugFormat::Json));
+}
+
+#[test]
+fn show_debug_usage_errors() {
+    for bad in [
+        &["irsync", "show", "--debug", "json"][..],
+        &["irsync", "show", "--debug=xml"],
+        &["irsync", "show", "--redacted=maybe"],
+    ] {
+        assert!(Args::try_parse_from(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn show_help_hides_debug_lists_redacted() {
+    let err = Args::try_parse_from(["irsync", "show", "--help"]).unwrap_err();
+    let help = err.to_string();
+    assert!(!help.contains("--debug"), "{help}");
+    assert!(help.contains("--redacted"), "{help}");
 }
 
 #[test]
