@@ -596,8 +596,11 @@ the exact list of rules.
   [#347](https://github.com/irsync-dev/irsync/pull/347) made the itemize test fill the budget however fast the daemon
   plans ([#328](https://github.com/irsync-dev/irsync/issues/328)); [#536](https://github.com/irsync-dev/irsync/pull/536) moved two tests onto tokio's paused clock
   ([#526](https://github.com/irsync-dev/irsync/issues/526)); [#268](https://github.com/irsync-dev/irsync/pull/268) let the capture test allow an unread end of the
-  daemon's listing ([#224](https://github.com/irsync-dev/irsync/issues/224)). [#423](https://github.com/irsync-dev/irsync/issues/423) is open: on FreeBSD
-  `a_connection_lost_mid_listing_resumes` sometimes starts fresh. The
+  daemon's listing ([#224](https://github.com/irsync-dev/irsync/issues/224)). On FreeBSD
+  `a_connection_lost_mid_listing_resumes` once started fresh: the daemon
+  had not stored the session yet when the client came back; it now stores
+  it before `HelloAck` ([#423](https://github.com/irsync-dev/irsync/issues/423),
+  see [ADR-0012](ADR-0012-resume-reconnect-and-watchdogs.md)). The
   macOS CI job leaves the whole file out; Linux CI runs it. See
   `book/src/contributing/testing.md`.
 

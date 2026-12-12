@@ -494,6 +494,21 @@ The check run, the same four runs on the fixed build: 12 of 12 syncs
 passed with no reconnect, against 6 drops before. The end of a sync with
 many deletions took 2 to 7 s instead of 3 to 11 s.
 
+### A new session is stored before `HelloAck` (2026-12-12)
+
+The daemon used to store a new session only once its role started, after
+`HelloAck` and the listing stream. A daemon slow to get there (a busy
+FreeBSD VM) could see the client's next connection first: the resume
+found nothing, got `BAD_SESSION` and started a fresh session
+([#423](https://github.com/irsync-dev/irsync/issues/423)). Now the
+daemon stores the new session's empty record before it sends
+`HelloAck`, so every session id a client holds can be resumed. The role
+stores the record again as before; a resume still waits for the old
+connection to let go of the session (the registry's claim) before it
+reads the record. `resume::a_connection_lost_before_the_daemon_set_up_resumes`
+holds the daemon back after `HelloAck` (`FaultInjector::pause_after_ack_once`)
+until the client's next connection has asked for the session.
+
 ## Consequences
 
 ### What gets better
@@ -556,9 +571,6 @@ recorded as closed since:
 
 Open since:
 
-- [#423](https://github.com/irsync-dev/irsync/issues/423): `a_connection_lost_mid_listing_resumes` once started fresh
-  instead of resuming on FreeBSD. It may be a window in which the daemon
-  has not yet stored the session.
 - The 8 failed `dsl-video` pull iterations of the first sweep were never
   explained.
 
@@ -660,7 +672,7 @@ No migration was needed; nothing sat behind a flag.
   timer is again firing on honest work.
 - iroh or its QUIC layer changes the idle timeout, keep-alives or what
   `stopped()` means.
-- [#459](https://github.com/irsync-dev/irsync/issues/459) or [#423](https://github.com/irsync-dev/irsync/issues/423) turns out to need a protocol change.
+- [#459](https://github.com/irsync-dev/irsync/issues/459) turns out to need a protocol change.
 
 ## References
 
@@ -682,6 +694,7 @@ No migration was needed; nothing sat behind a flag.
   [#271](https://github.com/irsync-dev/irsync/issues/271), [#279](https://github.com/irsync-dev/irsync/pull/279): received bytes as progress. [#281](https://github.com/irsync-dev/irsync/issues/281), [#287](https://github.com/irsync-dev/irsync/pull/287):
   chunks in pieces. [#226](https://github.com/irsync-dev/irsync/issues/226), [#220](https://github.com/irsync-dev/irsync/pull/220), [#227](https://github.com/irsync-dev/irsync/pull/227): nothing after
   `SessionDone`. [#293](https://github.com/irsync-dev/irsync/issues/293), [#303](https://github.com/irsync-dev/irsync/pull/303): `--idle-timeout`.
-  [#253](https://github.com/irsync-dev/irsync/issues/253): a flaky test closed after [#266](https://github.com/irsync-dev/irsync/pull/266). [#423](https://github.com/irsync-dev/irsync/issues/423), [#459](https://github.com/irsync-dev/irsync/issues/459): open ends.
+  [#253](https://github.com/irsync-dev/irsync/issues/253): a flaky test closed after [#266](https://github.com/irsync-dev/irsync/pull/266). [#423](https://github.com/irsync-dev/irsync/issues/423): a new session stored before `HelloAck`.
+  [#459](https://github.com/irsync-dev/irsync/issues/459): an open end.
 - `book/src/explanation/sessions-and-resume.md`: how all of this reads
   for a user.

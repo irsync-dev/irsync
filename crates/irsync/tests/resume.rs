@@ -10,6 +10,7 @@ use std::time::Duration;
 use common::{archive_opts, assert_trees_equal, Flow, Harness};
 use irsync_engine::session::engine::SessionRefused;
 use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::session::PartsFault;
 use irsync_proto::v1::error::Code;
 
 const MIB: usize = 1024 * 1024;
@@ -236,8 +237,8 @@ async fn stalled_connection_is_dropped_after_timeout() {
             let elapsed = start.elapsed();
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
-            // Redialled (the stalled session was never stored, so the
-            // daemon answers BAD_SESSION and a fresh one follows at once).
+            // Redialled (the daemon stored the session before its
+            // `HelloAck`, so the next connection resumes it).
             assert!(reconnects >= 1, "{flow:?}");
             assert!(
                 elapsed < Duration::from_secs(6),
@@ -245,6 +246,31 @@ async fn stalled_connection_is_dropped_after_timeout() {
             );
             assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
         }
+    })
+    .await;
+}
+
+/// The connection is lost before the daemon has set up the session it
+/// acknowledged (a slow daemon, as on a busy FreeBSD VM): the client
+/// still resumes it on the next connection (#423).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_lost_before_the_daemon_set_up_resumes() {
+    within60(async {
+        let opts = archive_opts();
+        let flow = Flow::Push;
+        let h = Harness::new().await;
+        twenty_files(h.src(flow));
+        h.daemon.fault.pause_after_ack_once();
+        let fault = PartsFault::after(1);
+        let mut local = h.local_side();
+        local.hooks.drop_after_listing = Some(fault.clone());
+        let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), local).await;
+        let out = out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(fault.fired(), "the fault never fired");
+        assert!(reconnects >= 1, "no reconnect");
+        assert!(out.resumed, "the second connection did not resume");
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
     })
     .await;
 }
