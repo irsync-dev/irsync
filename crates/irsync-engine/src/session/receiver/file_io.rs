@@ -1312,6 +1312,10 @@ async fn read_stream(
         // Code 0 tells the sender this is no failure (see `data_stream.rs`).
         return stop(&mut s, 0);
     };
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = &ctx.hooks.after_stream_header {
+        h(&route.path).await;
+    }
     let accounted = read_range(&ctx, &route, &events, &bytes, &header, &mut s, &tap).await;
     // This stream's range is accounted for, delivered or not.
     finish_unit(&route, &events, file_id, accounted).await;

@@ -305,6 +305,16 @@ pub struct SideHooks {
     /// before the old file is looked at (a test changes it meanwhile).
     #[cfg(feature = "test-hooks")]
     pub before_open: Option<PathHook>,
+    /// Receiver: runs once it has read a data stream's header, before it
+    /// reads the chunks (a test makes the sender's reset wait for it: a
+    /// reset that arrives first takes the header with it, and the stream
+    /// can then not be told apart from any other).
+    #[cfg(feature = "test-hooks")]
+    pub after_stream_header: Option<PathHook>,
+    /// Sender: runs before it resets a data stream it could not finish (a
+    /// test holds the reset back; see `after_stream_header`).
+    #[cfg(feature = "test-hooks")]
+    pub before_stream_reset: Option<PathHook>,
     /// This side's hashers tell it about every pass that reads a file (see
     /// [`crate::hasher::HashHook`]; a test changes the file mid-pass).
     #[cfg(feature = "test-hooks")]

@@ -118,6 +118,9 @@ struct Inner {
     meter: std::sync::OnceLock<Arc<Meter>>,
     #[cfg(feature = "test-hooks")]
     truncate: std::sync::OnceLock<Arc<TruncateHook>>,
+    /// Runs before a stream is reset (see `SideHooks::before_stream_reset`).
+    #[cfg(feature = "test-hooks")]
+    before_reset: std::sync::OnceLock<crate::session::PathHook>,
 }
 
 /// Test hook: finishes a data stream early, after `after_chunks` chunks,
@@ -211,6 +214,8 @@ impl Sender {
                 meter: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
                 truncate: std::sync::OnceLock::new(),
+                #[cfg(feature = "test-hooks")]
+                before_reset: std::sync::OnceLock::new(),
             }),
         };
         report_sends(Arc::downgrade(&s.inner));
@@ -247,6 +252,12 @@ impl Sender {
     #[cfg(feature = "test-hooks")]
     pub(crate) fn set_truncate(&self, hook: Arc<TruncateHook>) {
         let _ = self.inner.truncate.set(hook);
+    }
+
+    /// Installs (once) a hook that runs before a stream is reset.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn set_before_reset(&self, hook: crate::session::PathHook) {
+        let _ = self.inner.before_reset.set(hook);
     }
 
     /// High-water mark of simultaneously open data streams.
@@ -565,6 +576,10 @@ impl Inner {
             // receiving the file now (see `write_range`); no failure.
             Err(e) if stopped_not_receiving(&e) => Ok(()),
             Err(e) => {
+                #[cfg(feature = "test-hooks")]
+                if let Some(h) = self.before_reset.get() {
+                    h(rel).await;
+                }
                 let _ = send.reset(VarInt::from_u32(1));
                 tap.reset(&e.to_string());
                 Err(e)

@@ -2132,6 +2132,10 @@ pub(super) async fn run(
     if let Some(t) = ctx.hooks.truncate_streams.clone() {
         sender.set_truncate(t);
     }
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = ctx.hooks.before_stream_reset.clone() {
+        sender.set_before_reset(h);
+    }
     let clones = clones_for(&ctx);
     // However the session ends, its clones go with it.
     let _clones = clones.clone().map(CloseClones);
