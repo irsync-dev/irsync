@@ -25,9 +25,11 @@ State lives in the JSON file named by FAKE_GH_STATE:
   patched: {field: value} (the fields of the last PATCH of a release)
   runs: [{"workflow": name, "status": str}, ...] (what run list --workflow
     name --json status lists; other run list calls give the site run)
-  pulls: {sha: [head sha, ...]} (the pull requests commits/SHA/pulls lists)
+  pulls: {sha: [head sha, ...]} (the pull requests commits/SHA/pulls lists,
+    each numbered pull_number, default 1)
   artifacts: [{"name": str, "run": int, "expired": bool}, ...] (what
-    actions/artifacts?name= lists; the run's head_sha comes from run_ids)
+    actions/artifacts?name= lists, the run's head_sha from run_ids; and
+    actions/runs/ID/artifacts, those of run ID)
   run_ids: {"ID": {"event", "path", "conclusion", "head_sha"}} (actions/runs/ID)
   workflow_runs: [{"id", "event", "path", "conclusion", "head_sha",
     "pull_requests": [{"number": N}]}, ...] (what
@@ -212,7 +214,8 @@ elif args[0] == "api":
             state["tags"].append(tag)
     elif endpoint.startswith(f"repos/{repo}/commits/") and endpoint.endswith("/pulls"):
         sha = endpoint.split("/")[-2]
-        print(json.dumps([{"head": {"sha": h}} for h in state.get("pulls", {}).get(sha, [])]))
+        print(json.dumps([{"head": {"sha": h}, "number": state.get("pull_number", 1)}
+                          for h in state.get("pulls", {}).get(sha, [])]))
     elif endpoint.startswith(f"repos/{repo}/actions/artifacts?name="):
         name = endpoint.split("name=", 1)[1].split("&", 1)[0]
         print(json.dumps({"artifacts": [
@@ -223,6 +226,11 @@ elif args[0] == "api":
         query = dict(q.split("=", 1) for q in endpoint.split("?", 1)[1].split("&"))
         print(json.dumps({"workflow_runs": [
             r for r in state.get("workflow_runs", []) if r["head_sha"] == query["head_sha"]]}))
+    elif endpoint.startswith(f"repos/{repo}/actions/runs/") and "/artifacts?" in endpoint:
+        run_id = int(endpoint.split("/")[-2])
+        print(json.dumps({"artifacts": [
+            {"name": a["name"], "expired": a.get("expired", False)}
+            for a in state.get("artifacts", []) if a["run"] == run_id]}))
     elif endpoint.startswith(f"repos/{repo}/actions/runs/"):
         run = state.get("run_ids", {}).get(endpoint.rsplit("/", 1)[1])
         if run is None:

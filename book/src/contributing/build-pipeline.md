@@ -717,7 +717,11 @@ Two things on this push are new compared with the pull request:
   skips the builds when such an artifact comes from a passing run of this
   pull request, and the push changes nothing the Rust caches' keys are made
   of (`Cargo.lock`, a `Cargo.toml`, the toolchain, `.cargo/`, the
-  workflows). Then only the checks of the workflows and the shell scripts
+  workflows). A pull request whose last push only added docs skipped its
+  builds then, and recorded no tree. For it, `already-tested.sh` looks for
+  an earlier run of the pull request that built and passed. It rebuilds the
+  files that run tested, and skips the builds when everything that differs
+  from them is docs, on the branch and on `main` alike (#656). Then only the checks of the workflows and the shell scripts
   run, and the run takes about 2 minutes. Otherwise every job runs on the
   merge commit, the first time this exact combination of code is
   tested, and this run saves the Rust caches the next pull requests start
