@@ -38,10 +38,17 @@ enum Bound {
     Any,
     /// Only with no word character on either side.
     Word,
+    /// Only with no ASCII letter or digit on either side: `-`, `_` and
+    /// `.` are bounds too. For the user, host and uid, which paths and
+    /// names join with those (`/home-alice-x`, `claude-1000`).
+    Alnum,
     /// A number: as a word, and not where a `.` joins it to another
     /// digit, so uid 0 does not eat the zeros of a version or an address,
     /// but `1000.service` and `uid 1000.` still hide it.
     Number,
+    /// A number bounded as [`Bound::Alnum`], with the `.` rule of
+    /// [`Bound::Number`]: the uid.
+    AlnumNumber,
     /// Only where a path starts: no word or path character before (or
     /// right after Windows' `\\?\` or `\\?\UNC\`), and no word character
     /// or `.` after.
@@ -57,14 +64,20 @@ impl Bound {
         match self {
             Bound::Any => true,
             Bound::Word => !is_word(before) && !is_word(after),
-            Bound::Number => {
+            Bound::Alnum => !is_alnum(before) && !is_alnum(after),
+            Bound::Number | Bound::AlnumNumber => {
                 let dot_digit_before = left
                     .strip_suffix('.')
                     .is_some_and(|l| l.ends_with(|c: char| c.is_ascii_digit()));
                 let dot_digit_after = right
                     .strip_prefix('.')
                     .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
-                Bound::Word.allows(s, start, end) && !dot_digit_before && !dot_digit_after
+                let word = if matches!(self, Bound::Number) {
+                    Bound::Word
+                } else {
+                    Bound::Alnum
+                };
+                word.allows(s, start, end) && !dot_digit_before && !dot_digit_after
             }
             Bound::PathStart => {
                 let starts = (!is_word(before) && !matches!(before, Some('/' | '\\' | '.')))
@@ -97,6 +110,10 @@ fn plain_word(v: &str) -> bool {
 /// A word character: a letter, digit, `_` or `-`.
 fn is_word(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn is_alnum(c: Option<char>) -> bool {
+    c.is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
 /// One recorded value and what it becomes.
@@ -163,6 +180,7 @@ impl Redactor {
                 Bound::Any | Bound::Word if value.bytes().all(|b| b.is_ascii_digit()) => {
                     Bound::Number
                 }
+                Bound::Alnum if value.bytes().all(|b| b.is_ascii_digit()) => Bound::AlnumNumber,
                 Bound::Any if value.chars().count() < SHORT => Bound::Word,
                 b => b,
             };
@@ -200,7 +218,7 @@ impl Redactor {
         }
         for (value, standin) in [(&p.user, "<user>"), (&p.host, "<host>"), (&p.uid, "<uid>")] {
             if let Some(v) = value {
-                add(v, standin, Bound::Word);
+                add(v, standin, Bound::Alnum);
             }
         }
         // Stable: equal lengths keep the order above.
@@ -582,6 +600,29 @@ mod tests {
             r.text("alice@box gui/1000 /data/alice/x 10000 boxes"),
             "<user>@<host> gui/<uid> /data/<user>/x 10000 boxes"
         );
+    }
+
+    /// The user, host and uid are hidden inside words that `-`, `_` or
+    /// `.` join, but not inside a longer word.
+    #[test]
+    fn user_host_and_uid_inside_joined_words() {
+        let p = Private {
+            user: Some("mike".into()),
+            host: Some("box".into()),
+            uid: Some("1000".into()),
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        assert_eq!(
+            r.text("/tmp/claude-1000/-home-mike-work-irsync/x"),
+            "/tmp/claude-<uid>/-home-<user>-work-irsync/x"
+        );
+        assert_eq!(r.text("box-lan.local"), "<host>-lan.local");
+        assert_eq!(
+            r.text("mike_x mikey boxes 10000"),
+            "<user>_x mikey boxes 10000"
+        );
+        assert_eq!(r.text("0.5.0 v1.1000.2"), "0.5.0 v1.1000.2");
     }
 
     /// A uid or a number at the end of a sentence or before a suffix is

@@ -12,7 +12,7 @@ use anyhow::Context;
 use irsync_daemon::manage;
 use irsync_engine::config::file::Config;
 use irsync_engine::identity::{
-    client_key_path, public_key_line, read_public, KeySource, PassphraseSource,
+    client_key_path, public_key_line, read_public, refuse_open_key, KeySource, PassphraseSource,
 };
 
 use crate::cli::{DebugFormat, FilesArgs, LogArgs, ShowArgs};
@@ -95,7 +95,9 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     // A key that exists is read from its public half: no passphrase. One
     // that does not is generated, as `show` always has.
     let (client, client_line) = if key.symlink_metadata().is_ok() {
-        let p = read_public(key, "irsync")
+        // As before, a key that other users can read stops `show`.
+        let p = refuse_open_key(key, settings.unsafe_config_allowed)
+            .and_then(|()| read_public(key, "irsync"))
             .with_context(|| format!("loading identity {}", key.display()))?;
         (p.id, p.line)
     } else {
@@ -114,7 +116,8 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     let daemon_path = &settings.daemon.identity;
     let daemon = if daemon_path.symlink_metadata().is_ok() {
         let comment = super::IdRole::Daemon.comment();
-        let p = read_public(daemon_path, comment)
+        let p = refuse_open_key(daemon_path, settings.unsafe_config_allowed)
+            .and_then(|()| read_public(daemon_path, comment))
             .with_context(|| format!("identity {}", daemon_path.display()))?;
         Some(p.id)
     } else {

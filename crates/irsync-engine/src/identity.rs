@@ -157,6 +157,25 @@ impl PassphraseSource {
     }
 }
 
+/// Refuses (`TooOpen`) a key file that other users can read or change, or
+/// that another user owns, unless `allow_open`. A file that cannot be
+/// looked at passes: the read that follows reports it.
+pub fn refuse_open_key(path: &Path, allow_open: bool) -> Result<(), IdentityError> {
+    if allow_open {
+        return Ok(());
+    }
+    match std::fs::metadata(path)
+        .ok()
+        .and_then(|m| crate::fs::private::open_file_problem(&m))
+    {
+        Some(problem) => Err(IdentityError::TooOpen(crate::fs::private::refusal(
+            path,
+            &format!("(a private key) {problem}"),
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Loads an identity, asking `src` for a passphrase only if the key is
 /// encrypted. A key file that other users can read or change, or that
 /// another user owns, is refused (`TooOpen`) unless `src.allow_open`.
@@ -165,17 +184,7 @@ pub fn load_identity_interactive(
     src: &PassphraseSource,
 ) -> Result<SecretKey, IdentityError> {
     check_key_path(path)?;
-    // A file that cannot be looked at is reported by the read below.
-    if let Some(problem) = std::fs::metadata(path)
-        .ok()
-        .and_then(|m| crate::fs::private::open_file_problem(&m))
-        .filter(|_| !src.allow_open)
-    {
-        return Err(IdentityError::TooOpen(crate::fs::private::refusal(
-            path,
-            &format!("(a private key) {problem}"),
-        )));
-    }
+    refuse_open_key(path, src.allow_open)?;
     match load_secret_key(path, None) {
         Err(IdentityError::PassphraseRequired) => {}
         r => return r,
