@@ -1382,6 +1382,10 @@ impl SenderRole {
                 }
                 self.files_placed += 1;
                 self.persist.done(file_id);
+                #[cfg(feature = "test-hooks")]
+                if let Some(f) = &self.ctx.fault {
+                    f.observe_placed(self.files_placed, &self.ctx.conn);
+                }
             }
             Status::HashMismatch => self.retry(file_id, "whole-file hash mismatch".into()),
             Status::WriteError => {

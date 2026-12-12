@@ -17,6 +17,8 @@ use crate::fs::paths::RelPath;
 pub struct FaultInjector {
     limit: std::sync::atomic::AtomicU64,
     armed: std::sync::atomic::AtomicBool,
+    /// [`Self::drop_after_files`]; 0 when not armed.
+    file_limit: std::sync::atomic::AtomicU64,
     fired: std::sync::atomic::AtomicBool,
     after_ack: std::sync::atomic::AtomicBool,
     stall: std::sync::atomic::AtomicBool,
@@ -29,6 +31,18 @@ impl FaultInjector {
         use std::sync::atomic::Ordering::SeqCst;
         self.limit.store(n, SeqCst);
         self.armed.store(true, SeqCst);
+    }
+
+    /// Like [`Self::drop_after_bytes`], but counts files the receiver has
+    /// placed instead of bytes: the daemon, as sender, closes the
+    /// connection once `n` files have their `FileAck DONE`. The receiver
+    /// records a file as done before it acks it, so its stored session then
+    /// names at least `n` done files. A byte limit cannot promise that: the
+    /// bytes may still be in the stream windows, or read but not yet
+    /// checked and placed by a receiver whose main loop lags (#686).
+    pub fn drop_after_files(&self, n: u64) {
+        self.file_limit
+            .store(n, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// [`Self::drop_after_bytes`] for a fault that has fired before: it
@@ -88,6 +102,21 @@ impl FaultInjector {
             && !self.fired.swap(true, SeqCst)
         {
             tracing::warn!(total, "fault injection: dropping the connection");
+            conn.close(99u32.into(), b"fault");
+        }
+    }
+
+    /// Called by the sender with the count of files placed so far (see
+    /// [`Self::drop_after_files`]).
+    pub(crate) fn observe_placed(&self, placed: u64, conn: &Connection) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let limit = self.file_limit.load(SeqCst);
+        if limit > 0
+            && placed >= limit
+            && conn.close_reason().is_none()
+            && !self.fired.swap(true, SeqCst)
+        {
+            tracing::warn!(placed, "fault injection: dropping the connection");
             conn.close(99u32.into(), b"fault");
         }
     }
