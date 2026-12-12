@@ -997,20 +997,28 @@ impl FileWriter {
             }
         }
         // The first bytes of chunks that did not finish: checked with the
-        // rest of the chunk once it arrives. Never in place, where only
-        // verified bytes are written.
+        // rest of the chunk once it arrives. A chunk held whole was written
+        // to the end but not checked before the writer stopped: it is
+        // checked here, on disk, and kept when it matches. Never in place,
+        // where only verified bytes are written.
         if !self.inplace {
             for r in &p.held {
                 let Ok(i) = self.chunks.binary_search_by_key(&r.offset, |c| c.offset) else {
                     continue;
                 };
                 let c = self.chunks[i];
-                if !self.verified[i]
-                    && r.length > 0
-                    && r.length < u64::from(c.len)
-                    && c.offset + r.length <= file_len
-                {
+                if self.verified[i] || r.length == 0 || c.offset + r.length > file_len {
+                    continue;
+                }
+                if r.length < u64::from(c.len) {
                     self.held.insert(i as u32, r.length as u32);
+                } else if r.length == u64::from(c.len) {
+                    let bytes = read_chunk(&file, &c)?;
+                    if *blake3::hash(&bytes).as_bytes() == c.hash {
+                        self.verified[i] = true;
+                        self.tree.add(c.offset, &bytes);
+                        self.activity.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         }
