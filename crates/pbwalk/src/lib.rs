@@ -1010,6 +1010,7 @@ mod tests {
                     version: "0.1.0".into(),
                     commit: "abc".into(),
                     dirty: None,
+                    commit_date: String::new(),
                 }),
                 ..Default::default()
             })),

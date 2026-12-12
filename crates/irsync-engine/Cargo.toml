@@ -68,6 +68,7 @@ rpassword = { workspace = true }
 noq-proto = { workspace = true }
 iroh-mainline-address-lookup = { workspace = true }
 iroh-mdns-address-lookup = { workspace = true }
+esh-version = { workspace = true }
 
 [dev-dependencies]
 # Runs the test-hooks tests (session/hooks.rs) under a plain `cargo test -p irsync-engine`.
@@ -77,9 +78,6 @@ tokio = { workspace = true, features = ["test-util"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # The trace context tests (telemetry/trace_context.rs) record spans.
 tracing-subscriber = { workspace = true }
-
-[build-dependencies]
-vergen-gitcl = { workspace = true }
 
 [lints]
 workspace = true

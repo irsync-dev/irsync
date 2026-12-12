@@ -95,7 +95,9 @@ serde_json = "1"
 anyhow = "1"
 thiserror = "2"
 minisign-verify = "0.3"
-vergen-gitcl = "10"
+# Version text with the commit, and its parts (ADR-0040). From git until
+# esh-version 0.2.2 is on crates.io.
+esh-version = { git = "https://github.com/lambdanature/esh", branch = "82-git-info-module" }
 # Tests only: signs fake releases with the test key.
 minisign = { version = "0.10", default-features = false }
 ct-codecs = "1"

@@ -64,6 +64,7 @@ fn hello_roundtrips() {
                 version: "0.1.0".into(),
                 commit: "abc1234".into(),
                 dirty: Some(true),
+                commit_date: "2026-11-05".into(),
             }),
             traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into(),
             tracestate: "k=v".into(),

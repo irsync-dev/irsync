@@ -210,6 +210,7 @@ message BuildInfo {
   string version = 1; // package version
   string commit = 2; // short git commit, or "unknown"
   optional bool dirty = 3; // uncommitted changes at build time; absent = unknown
+  string commit_date = 4; // commit date, YYYY-MM-DD; empty = unknown
 }
 // A refusal of a Hello (in HelloReply) or of an admin request (in
 // AdminReply), daemon -> client; or, in Control, a fatal session error,
