@@ -509,6 +509,12 @@ impl SenderRole {
                     Ok((digest?, held, None))
                 }
                 .await;
+                #[cfg(feature = "test-hooks")]
+                if gen > 0 {
+                    if let Some(h) = &ctx.hooks.before_relist {
+                        h(&path).await;
+                    }
+                }
                 let _ = events.send(Ev::Send(Done::Digested {
                     file_id,
                     gen,
