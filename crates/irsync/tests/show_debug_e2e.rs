@@ -87,6 +87,23 @@ fn worth_checking(v: &str) -> bool {
     v.chars().count() >= 4 && !COMMON.contains(&v.to_lowercase().as_str())
 }
 
+/// Fails when a stand-in in `text` is glued to the rest of a word or
+/// folder name (`<root-1>base`, `/<set>/`): a value hidden inside a longer
+/// one.
+fn assert_whole_standins(text: &str, args: &[&str]) {
+    for standin in ["<root-", "<set>", "<user>", "<host>", "<uid>"] {
+        for (at, _) in text.match_indices(standin) {
+            let end = at + text[at..].find('>').unwrap() + 1;
+            let after = text[end..].chars().next();
+            assert!(
+                !after.is_some_and(|c| c.is_ascii_alphanumeric()),
+                "{args:?}: a stand-in cuts into a word at {:?}:\n{text}",
+                &text[at.saturating_sub(20)..(end + 10).min(text.len())]
+            );
+        }
+    }
+}
+
 fn fake_systemctl(dir: &Path, is_active: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let script = format!(
@@ -111,12 +128,15 @@ fn fixture_with(bad_config: bool) -> Fixture {
     let user = irsync_engine::platform::user_name(irsync_engine::platform::euid());
     let host = irsync_engine::platform::host_name().ok();
     let home = dir.path().join("home");
-    // The state lives under a folder named after the user, so a leaked
-    // user name shows up in the paths too.
-    let state_home = home
-        .join(user.as_deref().unwrap_or("someone"))
-        .join("state");
-    let root = home.join("Pictures").join("photos");
+    // Outside the home, the state lives under a folder named after the
+    // user, so a leaked user name shows up in the paths too. The root's
+    // path, `…/data`, starts the state's, `…/database/…`: hiding the root
+    // must not cut into it.
+    let state_home = dir
+        .path()
+        .join("database")
+        .join(user.as_deref().unwrap_or("someone"));
+    let root = dir.path().join("data");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("one.txt"), "one\n").unwrap();
     let fake_bin = dir.path().join("fake-bin");
@@ -143,6 +163,7 @@ fn fixture_with(bad_config: bool) -> Fixture {
     let root = fx.root.display().to_string();
     fx.ok(&["server", "add", "a", &other(1)]);
     fx.ok(&["server", "add", "homebox", &other(2)]);
+    fx.ok(&["config", "set", "servers.homebox.ssh", "bob@example.org"]);
     fx.ok(&["client", "add", "laptop", &other(3)]);
     fx.ok(&["export", "add", &format!("photos:{root}")]);
     fx.ok(&["grant", "add", "photos", "laptop"]);
@@ -228,6 +249,8 @@ fn all_six_forms() {
         ("client name", vec!["laptop".into()]),
         ("export name", vec!["photos".into()]),
         ("root path", spellings(&fx.root)),
+        ("state dir", spellings(&fx.state_dir)),
+        ("ssh target", vec!["bob@example.org".into()]),
         ("client id", vec![fx.client_id.clone()]),
         ("daemon id", vec![fx.daemon_id.clone()]),
         ("home path", spellings(&fx.home)),
@@ -267,6 +290,7 @@ fn all_six_forms() {
                         }
                     }
                 }
+                assert_whole_standins(&format!("{out}\n{err}"), &args);
                 if json {
                     assert!(err.contains(CLOSING), "{args:?}: {err}");
                     assert!(!out.contains(CLOSING), "{args:?}");
@@ -277,7 +301,7 @@ fn all_six_forms() {
                 for (what, vs) in &secrets {
                     // Plain `show` lists neither the index, the state folder
                     // (where the user's name is) nor the host.
-                    let debug_only = ["index hash", "user name"].contains(what);
+                    let debug_only = ["index hash", "user name", "state dir"].contains(what);
                     if (debug_only && form.is_empty()) || *what == "host name" {
                         // The report holds no host name unless a path or
                         // variable does; it is only checked for absence.
@@ -481,4 +505,127 @@ fn service_group_with_fake_systemctl() {
     assert_eq!(s["written_by_irsync"], true, "{json}");
     assert_eq!(s["starts_this_binary"], true, "{json}");
     assert_eq!(s["active"], true, "{json}");
+}
+
+/// Hidden, a bad config's error keeps its kind and place and nothing of
+/// the file.
+#[test]
+fn hidden_unknown_key_keeps_its_kind() {
+    let fx = fixture_with(true);
+    let o = fx.run(&["show", "--debug=json"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let json = String::from_utf8(o.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let c = &v["config"];
+    assert_eq!(c["parses"], false, "{json}");
+    assert_eq!(c["error_kind"], "unknown key", "{json}");
+    let error = c["error"].as_str().unwrap();
+    assert!(error.starts_with("unknown key at line "), "{json}");
+    assert!(!error.contains("no_such_setting"), "{json}");
+}
+
+/// An index file that is not a database is that file's error, and the
+/// report goes on.
+#[test]
+fn debug_with_garbage_index_still_reports() {
+    let fx = fixture();
+    for e in std::fs::read_dir(fx.state_dir.join("index")).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "sqlite") {
+            std::fs::write(&p, "garbage, not a database, long enough to be read").unwrap();
+        }
+    }
+    for r in ["--redacted=yes", "--redacted=no"] {
+        let o = fx.run(&["show", "--debug=json", r]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let json = String::from_utf8(o.stdout).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let files = v["index"]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{json}");
+        assert!(files[0]["error"].is_string(), "{r}: {json}");
+        let o = fx.run(&["show", "--debug", r]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+/// A short plain word in an irsync variable (`IRSYNC_RSH=ssh`) shows as
+/// `<set>` in the environment group, and leaves the rest of the report
+/// alone: the config key `servers.….ssh` and the `irsync` folder stay.
+#[test]
+fn plain_word_variables_do_not_garble_the_report() {
+    let fx = fixture();
+    let run = |args: &[&str]| {
+        let o = fx
+            .command(args)
+            .env("IRSYNC_RSH", "ssh")
+            .env("OTEL_SERVICE_NAME", "irsync")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let human = run(&["show", "--debug"]);
+    for line in [
+        "servers.server-2.ssh: <set>",
+        "IRSYNC_RSH: <set>",
+        "OTEL_SERVICE_NAME: <set>",
+    ] {
+        assert!(
+            human.lines().any(|l| l.trim() == line),
+            "no {line:?}:\n{human}"
+        );
+    }
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(
+        human.contains(&format!("~{sep}.config{sep}irsync")),
+        "the config folder lost its name:\n{human}"
+    );
+    assert!(!human.contains("\"<set>\""), "{human}");
+    let json = run(&["show", "--debug=json"]);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let keys: Vec<&str> = v["config"]["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|k| k["key"].as_str())
+        .collect();
+    assert!(keys.contains(&"servers.server-2.ssh"), "{keys:?}");
+}
+
+/// Plain `show` on a fresh home generates the client key, and the line on
+/// stderr that says so is hidden too.
+#[test]
+fn generated_identity_line_is_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = irsync_engine::platform::user_name(irsync_engine::platform::euid());
+    // A home named after the user, so a leaked home path shows the name.
+    let home = dir
+        .path()
+        .join(user.as_deref().unwrap_or("someone"))
+        .join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let o = irsync_command(&home)
+        .args(["show"])
+        .env_remove("IRSYNC_PASSPHRASE")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(o.status.success(), "{err}");
+    assert!(err.contains("irsync: generated identity ~"), "{err}");
+    let all = format!("{out}\n{err}").to_lowercase();
+    let mut needles = vec![home.display().to_string()];
+    if let Ok(c) = std::fs::canonicalize(&home) {
+        needles.push(c.display().to_string());
+    }
+    if let Some(u) = user.filter(|u| worth_checking(u)) {
+        needles.push(u);
+    }
+    for n in needles {
+        assert!(
+            !all.contains(&n.to_lowercase()),
+            "shows {n:?}:\n{out}\n{err}"
+        );
+    }
 }

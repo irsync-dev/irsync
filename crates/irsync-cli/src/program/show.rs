@@ -108,7 +108,16 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
         let (secret, source) =
             irsync_client::client_identity(files.identity.as_deref(), settings, &pass)?;
         if let KeySource::Generated(p) = &source {
-            eprintln!("irsync: generated identity {}", p.display());
+            let path = p.display().to_string();
+            let path = if redacted {
+                // The config's names and roots, for a key path outside the
+                // home.
+                let _ = facts.config();
+                Redactor::new(&facts.private()).text(&path)
+            } else {
+                path
+            };
+            eprintln!("irsync: generated identity {path}");
         }
         (secret.public(), public_key_line(&secret, "irsync"))
     };
@@ -138,7 +147,8 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     let _ = facts.config();
     let mut private = facts.private();
     note(&mut private.ids, &client.to_string());
-    note(&mut private.secrets, &client_line);
+    // The key line is hidden whole, as in `--debug`.
+    note(&mut private.public_keys, &client_line);
     if let Some(id) = &daemon {
         note(&mut private.ids, &id.to_string());
     }

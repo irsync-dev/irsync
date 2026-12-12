@@ -9,9 +9,15 @@
 //! A stand-in once put in is never searched again: a server called `set`
 //! does not turn `<set>` into `<server-1>`.
 
-use irsync_engine::config::{reader, writer};
+use irsync_engine::config::{keys, reader, writer};
 
-use super::facts::{NameKind, Private, PASSPHRASE};
+use super::facts::{
+    is_private_var, NameKind, Private, OPEN_TO_OTHERS, OTHER_ERROR, PASSPHRASE, TOML_SYNTAX,
+    UNKNOWN_KEY,
+};
+
+/// The kinds of a config error, which a hidden error keeps.
+const ERROR_KINDS: [&str; 4] = [TOML_SYNTAX, UNKNOWN_KEY, OPEN_TO_OTHERS, OTHER_ERROR];
 use super::node::Node;
 
 /// The config keys whose string values are one of a fixed set of words,
@@ -49,10 +55,13 @@ enum Bound {
     /// A number bounded as [`Bound::Alnum`], with the `.` rule of
     /// [`Bound::Number`]: the uid.
     AlnumNumber,
-    /// Only where a path starts: no word or path character before (or
-    /// right after Windows' `\\?\` or `\\?\UNC\`), and no word character
-    /// or `.` after.
-    PathStart,
+    /// A whole path, for roots and the home: no word or path character
+    /// before (or right after Windows' `\\?\` or `\\?\UNC\`); after, the
+    /// end, a separator or another character that is not a word
+    /// character. A `.` after ends it only when no word character follows
+    /// the `.`: `/tmp.X` and `/data.bak` are other folders, but a path at
+    /// the end of a sentence (`/srv/acme.`) is the path.
+    Path,
 }
 
 impl Bound {
@@ -79,11 +88,15 @@ impl Bound {
                 };
                 word.allows(s, start, end) && !dot_digit_before && !dot_digit_after
             }
-            Bound::PathStart => {
+            Bound::Path => {
                 let starts = (!is_word(before) && !matches!(before, Some('/' | '\\' | '.')))
                     || left.ends_with(r"\\?\")
                     || left.ends_with(r"\\?\UNC\");
-                starts && !is_word(after) && after != Some('.')
+                let ends = match after {
+                    Some('.') => !is_word(right[1..].chars().next()),
+                    c => !is_word(c),
+                };
+                starts && ends
             }
         }
     }
@@ -102,7 +115,7 @@ fn trim_separators(v: &str) -> &str {
 
 /// Text of letters, digits, `_`, `-` and `.` only: a plain word, such as a
 /// service name or a protocol, rather than a token, address or URL.
-fn plain_word(v: &str) -> bool {
+pub(super) fn plain_word(v: &str) -> bool {
     v.chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
@@ -193,6 +206,9 @@ impl Redactor {
         for (id, standin) in &ids {
             add(id, standin, Bound::Any);
         }
+        for line in &p.public_keys {
+            add(line, "<hidden>", Bound::Any);
+        }
         for secret in &p.secrets {
             let bound = if plain_word(secret) {
                 Bound::Word
@@ -208,10 +224,10 @@ impl Redactor {
             add(hash, standin, Bound::Any);
         }
         for (root, standin) in &roots {
-            add(trim_separators(root), standin, Bound::Any);
+            add(trim_separators(root), standin, Bound::Path);
         }
         if let Some(home) = &p.home {
-            add(trim_separators(home), "~", Bound::PathStart);
+            add(trim_separators(home), "~", Bound::Path);
         }
         for (_, name, standin) in &names {
             add(name, standin, Bound::Word);
@@ -265,8 +281,16 @@ impl Redactor {
         let config = n.get("parses").is_some() && n.get("keys").is_some();
         // The index group.
         let index = n.get("dir").is_some() && n.get("files").is_some();
-        // The passphrase's variable: its value is already only a marker.
-        let passphrase = n.get("name") == Some(&Node::from(PASSPHRASE));
+        // A variable of irsync's or OpenTelemetry's, the passphrase's too:
+        // its value shows only as set.
+        let private_var = matches!(
+            n.get("name"),
+            Some(Node::Str(name)) if name == PASSPHRASE || is_private_var(name)
+        );
+        let error_kind = match n.get("error_kind") {
+            Some(Node::Str(k)) if config && ERROR_KINDS.contains(&k.as_str()) => Some(k.as_str()),
+            _ => None,
+        };
         let entries = entries
             .iter()
             .map(|(k, v)| {
@@ -276,14 +300,16 @@ impl Redactor {
                     ("keys", Node::List(keys)) if config => {
                         Node::List(keys.iter().map(|e| self.config_entry(e)).collect())
                     }
-                    ("error", Node::Str(e)) if config => Node::Str(position(e)),
+                    ("error", Node::Str(e)) if config => Node::Str(config_error(e, error_kind)),
+                    // irsync's own words: kept as they are.
+                    ("error_kind", _) if error_kind.is_some() => v.clone(),
                     ("files", Node::List(files)) if index => Node::List(
                         (files.iter().enumerate())
                             .map(|(i, f)| self.index_file(i, f))
                             .collect(),
                     ),
-                    ("value", Node::Null) if passphrase => Node::Null,
-                    ("value", _) if passphrase => Node::from("<set>"),
+                    ("value", Node::Null) if private_var => Node::Null,
+                    ("value", _) if private_var => Node::from("<set>"),
                     _ => self.node(v),
                 };
                 (self.field(k), v)
@@ -306,8 +332,11 @@ impl Redactor {
         }
     }
 
-    /// One `{key, value}` of the config dump: names in the key become
-    /// stand-ins, and the value is kept only when it cannot be private.
+    /// One `{key, value}` of the config dump: the name in the key becomes
+    /// its stand-in, and the value is kept only when it cannot be private.
+    /// The parts of the key that are irsync's own key names stay as they
+    /// are, so a value recorded elsewhere (`IRSYNC_RSH=ssh`) cannot rename
+    /// a key (`servers.nas.ssh`). A part irsync does not know is free text.
     fn config_entry(&self, e: &Node) -> Node {
         let (Some(Node::Str(key)), Some(value)) = (e.get("key"), e.get("value")) else {
             return self.node(e);
@@ -325,13 +354,19 @@ impl Redactor {
         };
         let shown: Vec<String> = (parts.iter().enumerate())
             .map(|(i, part)| {
-                let named = self
-                    .names
-                    .iter()
-                    .find(|(k, n, _)| i == 1 && Some(*k) == kind && n == part)
-                    .or_else(|| self.names.iter().find(|(_, n, _)| n == part));
-                match named {
-                    Some((_, _, standin)) => standin.clone(),
+                // The part of the key pattern this part is: a key name, `*`
+                // for a name, or nothing for a key irsync does not know.
+                let pattern = keys::find(&parts[..=i]).and_then(|k| k.path.split('.').nth(i));
+                match pattern {
+                    Some("*") => {
+                        let named =
+                            (self.names.iter()).find(|(k, n, _)| Some(*k) == kind && n == part);
+                        match named {
+                            Some((_, _, standin)) => standin.clone(),
+                            None => writer::key(&self.text(part)),
+                        }
+                    }
+                    Some(_) => writer::key(part),
                     None => writer::key(&self.text(part)),
                 }
             })
@@ -403,17 +438,29 @@ impl Redactor {
     }
 }
 
-/// A config error's place in the file and nothing else, since a TOML
-/// error quotes the line it stops at: `line N, column M` from toml's own
-/// message, `line N` from irsync's `PATH:N: message`, else `<hidden>`.
-fn position(e: &str) -> String {
+/// A hidden config error: its kind, which the facts found, and its place
+/// in the file, and nothing else, since a TOML error quotes the line it
+/// stops at. `unknown key at line 3`, `TOML syntax at line 3, column 9`,
+/// `open to other users`; `<hidden>` when neither is known.
+fn config_error(e: &str, kind: Option<&str>) -> String {
+    match (kind, position(e)) {
+        (Some(kind), Some(at)) => format!("{kind} at {at}"),
+        (Some(kind), None) => kind.to_string(),
+        (None, Some(at)) => at,
+        (None, None) => "<hidden>".to_string(),
+    }
+}
+
+/// A config error's place in the file: `line N, column M` from toml's own
+/// message, `line N` from irsync's `PATH:N: message`.
+fn position(e: &str) -> Option<String> {
     if let Some(at) = e.find("line ") {
         let rest = &e[at + "line ".len()..];
         let line: String = rest.chars().take_while(char::is_ascii_digit).collect();
         if let Some(col) = rest[line.len()..].strip_prefix(", column ") {
             let col: String = col.chars().take_while(char::is_ascii_digit).collect();
             if !line.is_empty() && !col.is_empty() {
-                return format!("line {line}, column {col}");
+                return Some(format!("line {line}, column {col}"));
             }
         }
     }
@@ -421,10 +468,10 @@ fn position(e: &str) -> String {
         let rest = &e[at + 1..];
         let line: String = rest.chars().take_while(char::is_ascii_digit).collect();
         if !line.is_empty() && rest[line.len()..].starts_with(':') {
-            return format!("line {line}");
+            return Some(format!("line {line}"));
         }
     }
-    "<hidden>".to_string()
+    None
 }
 
 /// A piece of free text: as it was, and its stand-in once one replaced it.
@@ -507,8 +554,118 @@ mod tests {
             roots: vec!["/home/alice/pics".into(), "/srv/data".into()],
             ids: vec![ID.into()],
             secrets: vec!["1.2.3.4:5".into()],
+            public_keys: vec!["ssh-ed25519 AAAAC3Nza irsync".into()],
             index_hashes: vec!["0123abcd0123abcd".into()],
         }
+    }
+
+    /// A root or the home matches as a whole path only: not inside a
+    /// longer folder name, and not where `.` and a word make another
+    /// folder; at the end of a sentence it does.
+    #[test]
+    fn roots_and_home_are_whole_paths() {
+        let p = Private {
+            home: Some("/home/alice".into()),
+            roots: vec!["/tmp".into(), "/s/data".into(), "/srv/acme".into()],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        let cases = [
+            ("/tmp/tmp.X/irsync.toml", "<root-1>/tmp.X/irsync.toml"),
+            ("/tmp.Y/irsync.toml", "/tmp.Y/irsync.toml"),
+            ("/s/database/st", "/s/database/st"),
+            ("/s/data.bak", "/s/data.bak"),
+            ("/s/data/x", "<root-2>/x"),
+            ("/s/data-2", "/s/data-2"),
+            ("roots /s/data, /srv/acme.", "roots <root-2>, <root-3>."),
+            ("in /srv/acme.\nnext", "in <root-3>.\nnext"),
+            ("/srv/acme..", "<root-3>.."),
+            ("/x/s/data", "/x/s/data"),
+            ("/home/alice.", "~."),
+            ("/home/alice.old/x", "/home/alice.old/x"),
+            ("/home/alicex", "/home/alicex"),
+            ("/home/alice/tmp", "~/tmp"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(r.text(input), want, "for {input:?}");
+        }
+    }
+
+    /// Public key lines are hidden whole, in free text too.
+    #[test]
+    fn public_key_lines_are_hidden() {
+        let r = Redactor::new(&private());
+        assert_eq!(
+            r.text("client: ssh-ed25519 AAAAC3Nza irsync\n"),
+            "client: <hidden>\n"
+        );
+    }
+
+    /// The parts of a config key that are irsync's own key names stay,
+    /// even when a server, secret or variable value has the same spelling;
+    /// only the name part is replaced.
+    #[test]
+    fn config_key_names_stay() {
+        let p = Private {
+            names: vec![
+                (NameKind::Server, "nas".into()),
+                (NameKind::Server, "address".into()),
+                (NameKind::Export, "relay".into()),
+            ],
+            secrets: vec!["ssh".into(), "defaults".into(), "hunter2xyz".into()],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        let out = r.node(&config(&[
+            ("servers.nas.ssh", "bob@h".into()),
+            ("servers.address.address", Node::List(vec![])),
+            ("exports.relay.path", "/x".into()),
+            ("defaults.relay", "connect".into()),
+            ("defaults.hunter2xyz", 1i64.into()),
+            ("servers.nas.hunter2xyz", 1i64.into()),
+        ]));
+        let want = [
+            "servers.server-1.ssh",
+            "servers.server-2.address",
+            "exports.export-1.path",
+            "defaults.relay",
+            "defaults.\"<set>\"",
+            "servers.server-1.\"<set>\"",
+        ];
+        for (i, key) in want.iter().enumerate() {
+            assert_eq!(value_of(&out, i).0, *key, "entry {i}");
+        }
+    }
+
+    /// Every `IRSYNC_*` and `OTEL_*` variable shows its value as `<set>`
+    /// by field; the others go through the free-text rule.
+    #[test]
+    fn irsync_and_otel_values_are_set() {
+        let r = Redactor::new(&private());
+        let var = |name: &str, value: Node| Node::map().with("name", name).with("value", value);
+        let n = Node::map().with(
+            "vars",
+            Node::List(vec![
+                var("IRSYNC_RSH", "ssh".into()),
+                var("OTEL_SERVICE_NAME", "irsync".into()),
+                var("OTEL_EXPORTER_OTLP_ENDPOINT", Node::Null),
+                var("XDG_STATE_HOME", "/home/alice/st".into()),
+            ]),
+        );
+        let out = r.node(&n);
+        let Some(Node::List(vars)) = out.get("vars") else {
+            panic!("no vars")
+        };
+        let values: Vec<_> = vars.iter().map(|v| v.get("value").unwrap()).collect();
+        assert_eq!(
+            values,
+            [
+                &Node::from("<set>"),
+                &Node::from("<set>"),
+                &Node::Null,
+                &Node::from("~/st")
+            ]
+        );
     }
 
     fn config(keys: &[(&str, Node)]) -> Node {
@@ -810,6 +967,34 @@ mod tests {
             let out = r.node(&config(&[]).with("error", error));
             assert_eq!(out.get("error"), Some(&want), "for {error:?}");
         }
+        // With the kind the facts found, the kind stays beside the place.
+        let cases = [
+            (
+                "/home/alice/.config/irsync/config.toml:7: unknown key \"zed\"",
+                "unknown key",
+                "unknown key at line 7",
+            ),
+            (
+                "TOML parse error at line 3, column 9\n3 | x = hunter2",
+                "TOML syntax",
+                "TOML syntax at line 3, column 9",
+            ),
+            (
+                "/home/alice/x.toml: open to others; run: chmod 600 /home/alice/x.toml",
+                "open to other users",
+                "open to other users",
+            ),
+            ("reading /x: denied", "other", "other"),
+            // A kind that is not one of irsync's is not trusted.
+            ("reading /x: denied", "alice", "<hidden>"),
+        ];
+        for (error, kind, want) in cases {
+            let n = config(&[]).with("error", error).with("error_kind", kind);
+            let out = r.node(&n);
+            assert_eq!(out.get("error"), Some(&Node::from(want)), "for {error:?}");
+            let kept = if want == "<hidden>" { "<user>" } else { kind };
+            assert_eq!(out.get("error_kind"), Some(&Node::from(kept)), "{error:?}");
+        }
         // An error outside the config group is free text.
         let n = Node::map().with("error", "line 1 in /home/alice/x");
         assert_eq!(r.node(&n).get("error"), Some(&Node::from("line 1 in ~/x")));
@@ -950,7 +1135,7 @@ mod tests {
             panic!("no vars")
         };
         assert_eq!(vars[0].get("value"), Some(&Node::from("<set>")));
-        assert_eq!(vars[1].get("value"), Some(&Node::from("ssh -l <user>")));
+        assert_eq!(vars[1].get("value"), Some(&Node::from("<set>")));
         assert_eq!(vars[2].get("value"), Some(&Node::Null));
     }
 }

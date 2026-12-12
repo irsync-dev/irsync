@@ -20,6 +20,7 @@ use irsync_engine::build_info::{BuildInfo, LONG_VERSION};
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::{self, Paths};
 use irsync_engine::config::settings::Settings;
+use irsync_engine::config::ConfigError;
 use irsync_engine::identity::{client_key_path, open_to_others, read_public};
 use irsync_engine::platform;
 use toml_edit::DocumentMut;
@@ -52,13 +53,17 @@ pub struct Private {
     pub uid: Option<String>,
     /// Server, client and export names, in config order.
     pub names: Vec<(NameKind, String)>,
-    /// Export roots and index roots: the user's data.
+    /// Export roots and index roots, the user's data; and the folder of
+    /// each path irsync chose outside the home (see [`own_root`]).
     pub roots: Vec<String>,
     /// Full EndpointIds.
     pub ids: Vec<String>,
-    /// Addresses, relay URLs, ssh destinations, public key lines and the
-    /// values of `IRSYNC_*` and `OTEL_*` variables.
+    /// Addresses, relay URLs, ssh destinations, and the values of
+    /// `IRSYNC_*` and `OTEL_*` variables that are not a short plain word
+    /// (see [`env_secret`]).
     pub secrets: Vec<String>,
+    /// Public key lines: hidden whole, wherever they show.
+    pub public_keys: Vec<String>,
     /// The hash in each index file's name, in the order of the index
     /// group's files.
     pub index_hashes: Vec<String>,
@@ -83,6 +88,10 @@ impl Private {
         note(&mut self.secrets, v);
     }
 
+    fn note_public_key(&mut self, v: &str) {
+        note(&mut self.public_keys, v);
+    }
+
     fn note_index_hash(&mut self, v: &str) {
         note(&mut self.index_hashes, v);
     }
@@ -102,8 +111,11 @@ pub struct Facts<'a> {
     private: RefCell<Private>,
     paths: OnceCell<Paths>,
     config: OnceCell<Result<Config, String>>,
-    /// The config file as TOML reads it, before irsync checks it.
-    raw: OnceCell<Result<DocumentMut, String>>,
+    /// The kind of the config's error, when it does not load.
+    config_kind: OnceCell<&'static str>,
+    /// The config file as TOML reads it, before irsync checks it; an
+    /// error with its kind.
+    raw: OnceCell<Result<DocumentMut, (String, &'static str)>>,
     /// The settings when the config does not load.
     defaults: OnceCell<Settings>,
     /// This binary, links resolved.
@@ -141,6 +153,7 @@ impl<'a> Facts<'a> {
             private: RefCell::default(),
             paths: OnceCell::new(),
             config: OnceCell::new(),
+            config_kind: OnceCell::new(),
             raw: OnceCell::new(),
             defaults: OnceCell::new(),
             exe: OnceCell::new(),
@@ -188,7 +201,10 @@ impl<'a> Facts<'a> {
         self.config.get_or_init(|| {
             // The names it holds are private, also for plain `show`.
             let _ = self.raw();
-            let config = Config::load(self.paths()).map_err(|e| e.to_string());
+            let config = Config::load(self.paths()).map_err(|e| {
+                let _ = self.config_kind.set(error_kind(&e));
+                e.to_string()
+            });
             if let Ok(c) = &config {
                 let mut p = self.private.borrow_mut();
                 for e in c.exports.exports.values() {
@@ -200,7 +216,7 @@ impl<'a> Facts<'a> {
     }
 
     /// The config file as TOML reads it; a missing file is an empty one.
-    fn raw(&self) -> &Result<DocumentMut, String> {
+    fn raw(&self) -> &Result<DocumentMut, (String, &'static str)> {
         self.raw.get_or_init(|| {
             let path = &self.paths().config;
             let text = if path.as_os_str().is_empty() {
@@ -209,10 +225,12 @@ impl<'a> Facts<'a> {
                 match std::fs::read_to_string(path) {
                     Ok(t) => t,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                    Err(e) => return Err(format!("{}: {e}", path.display())),
+                    Err(e) => return Err((format!("{}: {e}", path.display()), OTHER_ERROR)),
                 }
             };
-            let doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+            let doc = text
+                .parse::<DocumentMut>()
+                .map_err(|e| (e.to_string(), TOML_SYNTAX))?;
             config::note(&doc, &mut self.private.borrow_mut());
             Ok(doc)
         })
@@ -343,15 +361,42 @@ impl<'a> Facts<'a> {
                 Err(_) => Vec::new(),
             };
             let error = stat_error
-                .or_else(|| self.config().as_ref().err().cloned())
+                .map(|e| (e, OTHER_ERROR))
+                .or_else(|| {
+                    let e = self.config().as_ref().err()?;
+                    Some((e.clone(), self.config_error_kind()))
+                })
                 .or_else(|| self.raw().as_ref().err().cloned());
             let n = n.with("parses", self.config().is_ok());
             let n = match error {
-                Some(e) => n.with("error", e),
+                Some((e, kind)) => n.with("error", e).with("error_kind", kind),
                 None => n,
             };
             n.with("keys", Node::List(keys))
         })
+    }
+
+    /// The kind of the error of a config that does not load: the one the
+    /// loader names, or a TOML syntax error when TOML itself cannot read
+    /// the file. A file open to other users is refused before it is read,
+    /// so that comes first.
+    fn config_error_kind(&self) -> &'static str {
+        match (self.config_kind.get().copied(), self.raw()) {
+            (Some(OPEN_TO_OTHERS), _) => OPEN_TO_OTHERS,
+            (_, Err((_, kind))) => kind,
+            (Some(kind), _) => kind,
+            (None, _) => OTHER_ERROR,
+        }
+    }
+
+    /// The client's key file, as `--identity`, the config or the default
+    /// chooses it.
+    fn client_key(&self) -> PathBuf {
+        let s = self.settings();
+        match &self.files.identity {
+            Some(p) => p.clone(),
+            None => client_key_path(&s.identity, s.ssh_identity.as_deref()).to_path_buf(),
+        }
     }
 
     /// The client's key file, and where that choice came from.
@@ -410,7 +455,7 @@ impl<'a> Facts<'a> {
                 let id = key.id.to_string();
                 let mut p = self.private.borrow_mut();
                 p.note_id(&id);
-                p.note_secret(&key.line);
+                p.note_public_key(&key.line);
                 n.with("encrypted", key.encrypted)
                     .with("open_to_others", open_to_others(path))
                     .with("endpoint_id", id)
@@ -441,13 +486,16 @@ impl<'a> Facts<'a> {
         self.daemon
             .get_or_init(|| match daemon_lock::check(&self.settings().state_dir) {
                 LockState::NotHeld => Node::map().with("lock", "not held"),
-                LockState::Held(info) => Node::map()
-                    .with("lock", "held")
-                    .with("pid", i64::from(info.pid))
-                    .with("exe", Node::path(&info.exe))
-                    .with("version", info.version.as_str())
-                    .with("is_this_binary", self.is_this(&info.exe))
-                    .with("is_this_version", info.version == *LONG_VERSION),
+                LockState::Held(info) => {
+                    self.note_own_path(&info.exe);
+                    Node::map()
+                        .with("lock", "held")
+                        .with("pid", i64::from(info.pid))
+                        .with("exe", Node::path(&info.exe))
+                        .with("version", info.version.as_str())
+                        .with("is_this_binary", self.is_this(&info.exe))
+                        .with("is_this_version", info.version == *LONG_VERSION)
+                }
                 LockState::Unknown(e) => Node::map().with("lock", "unknown").with("error", e),
             })
     }
@@ -550,7 +598,9 @@ impl<'a> Facts<'a> {
     /// `IRSYNC_PASSPHRASE` only ever says whether it is set. Names are
     /// matched whatever their case, as Windows reads them, so no spelling
     /// of the passphrase's name lets its value through. The values of the
-    /// `IRSYNC_*` and `OTEL_*` variables are recorded as private.
+    /// `IRSYNC_*` and `OTEL_*` variables are private: hidden, the report
+    /// shows them as `<set>`, and those that are not a short plain word
+    /// are recorded, so free text hides them too (see [`env_secret`]).
     pub fn env(&self) -> &Node {
         self.env.get_or_init(|| {
             let mut names: Vec<String> = [
@@ -582,7 +632,7 @@ impl<'a> Facts<'a> {
                             "<set>".to_string()
                         } else {
                             let v = v.to_string_lossy().into_owned();
-                            if is_private_var(&name) {
+                            if is_private_var(&name) && env_secret(&v) {
                                 p.note_secret(&v);
                             }
                             v
@@ -616,9 +666,34 @@ impl<'a> Facts<'a> {
         })
     }
 
+    /// Records the folder of `path`, a path irsync chose, as a root when it
+    /// is private (see [`own_root`]).
+    fn note_own_path(&self, path: &Path) {
+        if let Some(root) = own_root(path, self.home().as_deref()) {
+            self.private.borrow_mut().note_root(&root);
+        }
+    }
+
     /// What the groups gathered so far hold that is private, with the
-    /// home directory, host name, user name and uid.
+    /// home directory, host name, user name and uid, and the folders of
+    /// the paths irsync chose outside the home: the config file, the state
+    /// directory, the key files and the XDG folders.
     pub fn private(&self) -> Private {
+        let s = self.settings();
+        let mut own = vec![
+            self.paths().config.clone(),
+            s.state_dir.clone(),
+            self.client_key(),
+            s.daemon.identity.clone(),
+        ];
+        for name in ["XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
+            if let Some(v) = self.var(name) {
+                own.push(PathBuf::from(v));
+            }
+        }
+        for path in &own {
+            self.note_own_path(path);
+        }
         let mut p = self.private.borrow().clone();
         p.home = self
             .home()
@@ -661,8 +736,75 @@ pub(super) const PASSPHRASE: &str = "IRSYNC_PASSPHRASE";
 /// Whether the variable `name` (in capitals) holds a setting whose value
 /// is private: every `IRSYNC_*` and `OTEL_*` one but the passphrase, whose
 /// value is never kept at all.
-fn is_private_var(name: &str) -> bool {
+pub(super) fn is_private_var(name: &str) -> bool {
     (name.starts_with("IRSYNC_") || name.starts_with("OTEL_")) && name != PASSPHRASE
+}
+
+/// Whether the value of an `IRSYNC_*` or `OTEL_*` variable is hidden in
+/// free text too. A short plain word (`ssh`, `irsync`, `grpc`) is not: it
+/// would turn every `ssh` and every `irsync` folder into `<set>`. The
+/// variable's own value is `<set>` either way.
+fn env_secret(v: &str) -> bool {
+    !super::redact::plain_word(v) || v.chars().count() >= 12
+}
+
+/// The kinds of error a config can have, kept when the error is hidden:
+/// they say what went wrong and nothing of the file.
+pub(super) const TOML_SYNTAX: &str = "TOML syntax";
+pub(super) const UNKNOWN_KEY: &str = "unknown key";
+pub(super) const OPEN_TO_OTHERS: &str = "open to other users";
+pub(super) const OTHER_ERROR: &str = "other";
+
+/// The kind of a config's error, as the loader names it.
+fn error_kind(e: &ConfigError) -> &'static str {
+    match e {
+        ConfigError::TooOpen { .. } => OPEN_TO_OTHERS,
+        ConfigError::File { message, .. } if message.starts_with("unknown key ") => UNKNOWN_KEY,
+        _ => OTHER_ERROR,
+    }
+}
+
+/// The system's folders: a path in one says where irsync is installed,
+/// nothing about the user. The Windows ones match in any case.
+const SYSTEM_DIRS: &[&str] = &[
+    "/usr", "/opt", "/etc", "/var/lib", "/bin", "/sbin", "/lib", "/Library", "/System",
+];
+const WINDOWS_SYSTEM_DIRS: &[&str] = &[r"C:\Program Files", r"C:\Windows"];
+
+/// Whether the path `p` is in one of the system's folders.
+fn system_path(p: &str) -> bool {
+    let p = p.strip_prefix(r"\\?\").unwrap_or(p);
+    let under = |dir: &str, any_case: bool| {
+        let Some(head) = p.get(..dir.len()) else {
+            return false;
+        };
+        let same = if any_case {
+            head.eq_ignore_ascii_case(dir)
+        } else {
+            head == dir
+        };
+        same && matches!(p[dir.len()..].chars().next(), None | Some('/' | '\\'))
+    };
+    SYSTEM_DIRS.iter().any(|d| under(d, false))
+        || WINDOWS_SYSTEM_DIRS.iter().any(|d| under(d, true))
+}
+
+/// The folder of `path`, a path irsync chose (the config file, the state
+/// directory, a key file, an XDG folder, the daemon's binary), when that
+/// is private: outside the home, whose `~` does not hide it then, and
+/// not one of the system's folders. Never `/` or a bare drive (`C:\`),
+/// which would match every path.
+fn own_root(path: &Path, home: Option<&Path>) -> Option<String> {
+    if path.as_os_str().is_empty() || home.is_some_and(|h| path.starts_with(h)) {
+        return None;
+    }
+    let parent = path.parent()?.to_string_lossy().into_owned();
+    let trimmed = parent.trim_end_matches(['/', '\\']);
+    let drive = trimmed.len() == 2 && trimmed.ends_with(':');
+    if trimmed.is_empty() || drive || system_path(&parent) {
+        return None;
+    }
+    Some(parent)
 }
 
 /// A file's modification time, RFC 3339 in UTC.
@@ -866,6 +1008,149 @@ mod tests {
         assert!(!format!("{p:?}").contains("hunter2"));
     }
 
+    /// A short plain word in a variable (`ssh`, `irsync`) is not recorded,
+    /// so free text keeps every `ssh` and `irsync`; a long word is.
+    #[test]
+    fn plain_word_env_values_are_not_recorded() {
+        let (_tmp, files) = setup("");
+        let vars = vec![
+            ("IRSYNC_RSH".to_string(), OsString::from("ssh")),
+            ("OTEL_SERVICE_NAME".to_string(), OsString::from("irsync")),
+            ("OTEL_X".to_string(), OsString::from("averylongtoken")),
+            ("OTEL_Y".to_string(), OsString::from("http://h:1")),
+        ];
+        let facts = Facts::with_env(&files, vars);
+        facts.env();
+        let p = facts.private();
+        assert!(!p.secrets.iter().any(|s| s == "ssh" || s == "irsync"));
+        assert!(p.secrets.contains(&"averylongtoken".to_string()), "{p:?}");
+        assert!(p.secrets.contains(&"http://h:1".to_string()), "{p:?}");
+    }
+
+    /// The folder of a path irsync chose is a root when it is outside
+    /// the home and not the system's.
+    #[test]
+    fn own_roots() {
+        let home = Some(Path::new("/home/alice"));
+        let cases = [
+            ("/srv/st/irsync", Some("/srv/st")),
+            ("/tmp/tmp.Y/irsync.toml", Some("/tmp/tmp.Y")),
+            ("/home/alice/.config/irsync/irsync.toml", None),
+            ("/home/alicex/st", Some("/home/alicex")),
+            ("/usr/local/bin/irsync", None),
+            ("/opt/irsync/bin/irsync", None),
+            ("/var/lib/irsync/st", None),
+            ("/var/tmp/st", Some("/var/tmp")),
+            ("/library/x", Some("/library")),
+            ("/st", None),
+            ("", None),
+        ];
+        for (path, want) in cases {
+            assert_eq!(
+                own_root(Path::new(path), home).as_deref(),
+                want,
+                "for {path:?}"
+            );
+        }
+        assert_eq!(own_root(Path::new("/srv/x"), None).as_deref(), Some("/srv"));
+    }
+
+    /// The system's folders, the Windows ones in any case.
+    #[test]
+    fn system_paths() {
+        for p in [
+            "/usr",
+            "/usr/bin",
+            "/etc/irsync",
+            "/Library/x",
+            "/System/x",
+            r"C:\Program Files\irsync",
+            r"c:\windows\system32",
+            r"\\?\C:\Windows\x",
+        ] {
+            assert!(system_path(p), "{p}");
+        }
+        for p in [
+            "/usrx",
+            "/var",
+            "/var/tmp",
+            "/library",
+            r"C:\Users\alice",
+            r"C:\Windowsx",
+            r"D:\Windows",
+        ] {
+            assert!(!system_path(p), "{p}");
+        }
+    }
+
+    /// A config path and state directory outside the home are recorded by
+    /// their folders.
+    #[test]
+    fn own_paths_outside_the_home_are_roots() {
+        let state = tempfile::tempdir().unwrap();
+        let (tmp, files) = setup(&format!(
+            "unsafe_config_allowed = true\nstate_dir = {}\n",
+            lit(&state.path().join("st"))
+        ));
+        let home = tempfile::tempdir().unwrap();
+        let vars = ["HOME", "USERPROFILE"]
+            .map(|k| (k.to_string(), home.path().as_os_str().to_owned()))
+            .into();
+        let facts = Facts::with_env(&files, vars);
+        let p = facts.private();
+        for want in [tmp.path(), state.path()] {
+            assert!(
+                p.roots.contains(&want.to_string_lossy().into_owned()),
+                "{want:?} in {p:?}"
+            );
+        }
+    }
+
+    /// The config error's kind: the loader's, or TOML's own.
+    #[test]
+    fn config_error_kinds() {
+        let cases = [
+            (
+                "unsafe_config_allowed = true\nno_such_key = 1\n",
+                UNKNOWN_KEY,
+            ),
+            ("unsafe_config_allowed = true\nx = = 1\n", TOML_SYNTAX),
+            (
+                "unsafe_config_allowed = true\n[defaults]\nparallel = \"x\"\n",
+                OTHER_ERROR,
+            ),
+        ];
+        for (text, kind) in cases {
+            let (_tmp, files) = setup(text);
+            // Private, so a file TOML cannot read is not refused as open
+            // to others first.
+            platform::set_mode_path_following(files.config.as_ref().unwrap(), 0o600).unwrap();
+            let facts = Facts::with_env(&files, Vec::new());
+            let c = facts.config_file();
+            assert_eq!(c.get("parses"), Some(&Node::Bool(false)), "{text}");
+            assert_eq!(c.get("error_kind"), Some(&Node::from(kind)), "{text}");
+        }
+        let (_tmp, files) = setup("unsafe_config_allowed = true\n");
+        let facts = Facts::with_env(&files, Vec::new());
+        assert_eq!(facts.config_file().get("error_kind"), None);
+    }
+
+    /// A config file other users can read is refused, and says so.
+    #[cfg(unix)]
+    #[test]
+    fn config_open_to_others_kind() {
+        let (_tmp, files) = setup("x = = 1\n");
+        let path = files.config.as_ref().unwrap();
+        platform::set_mode_path_following(path, 0o644).unwrap();
+        let facts = Facts::with_env(&files, Vec::new());
+        let c = facts.config_file();
+        assert_eq!(
+            c.get("error_kind"),
+            Some(&Node::from(OPEN_TO_OTHERS)),
+            "{c:?}"
+        );
+    }
+
     /// A missing client key is reported missing, and not made.
     #[test]
     fn missing_key_is_reported_not_generated() {
@@ -957,7 +1242,7 @@ mod tests {
         let p = facts.private();
         assert_eq!(p.ids, [want]);
         assert!(
-            p.secrets.iter().any(|s| s.starts_with("ssh-ed25519 ")),
+            p.public_keys.iter().any(|s| s.starts_with("ssh-ed25519 ")),
             "{p:?}"
         );
     }
