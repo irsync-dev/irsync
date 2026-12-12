@@ -19,7 +19,7 @@
 //! stops every later pass unless `--ignore-errors`. On a dry run nothing is
 //! created, changed or requested.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -572,7 +572,12 @@ struct Planner {
     popts: PlanOpts,
     report: PlannerReport,
     ok_dirs: HashSet<RelPath>,
-    failed_dirs: HashSet<RelPath>,
+    /// Each directory that failed, with the one that failed first: itself,
+    /// or the failed directory it lies below.
+    failed_dirs: HashMap<RelPath, RelPath>,
+    /// For each directory that failed on its own, how many entries below
+    /// it were left out because of it.
+    below_failed: BTreeMap<RelPath, u64>,
     next_id: u64,
     prior: Prior,
     deletes: Option<DeletePass>,
@@ -618,6 +623,24 @@ impl Planner {
         self.report.errors.push((path.clone(), msg));
     }
 
+    /// A directory that failed on its own: nothing below it is made.
+    fn fail_dir(&mut self, path: RelPath) {
+        self.failed_dirs.insert(path.clone(), path);
+    }
+
+    /// One line per directory that failed with entries below it: how many
+    /// were left out with it.
+    fn report_below_failed(&mut self) {
+        for (dir, n) in std::mem::take(&mut self.below_failed) {
+            let msg = if n == 1 {
+                "1 entry below it not created".to_string()
+            } else {
+                format!("{n} entries below it not created")
+            };
+            self.error(&dir, msg);
+        }
+    }
+
     /// A source file found up to date: counted, reported on the bus and
     /// added to the bytes the heartbeat tells the peer about. A file an
     /// earlier connection of this session placed is only counted: the
@@ -659,7 +682,7 @@ impl Planner {
                 "refusing a name reserved for irsync's temporary files",
             );
             if is_dir {
-                self.failed_dirs.insert(path);
+                self.fail_dir(path);
             }
             return;
         }
@@ -670,7 +693,7 @@ impl Planner {
         {
             self.error(&path, why);
             if is_dir {
-                self.failed_dirs.insert(path);
+                self.fail_dir(path);
             }
             return;
         }
@@ -683,7 +706,7 @@ impl Planner {
             if !path.as_bytes().is_empty() && (path != single.wire || is_dir) {
                 self.error(&path, "not the single file this session is for");
                 if is_dir {
-                    self.failed_dirs.insert(path);
+                    self.fail_dir(path);
                 }
                 return;
             }
@@ -691,7 +714,7 @@ impl Planner {
         if path.as_bytes().is_empty() {
             if !is_dir {
                 self.error(&path, "source root is not a directory");
-                self.failed_dirs.insert(path);
+                self.fail_dir(path);
                 return;
             }
             if self.ctx.single.is_some() {
@@ -702,17 +725,20 @@ impl Planner {
             }
         } else {
             let parent = parent_of(&path);
-            if self.failed_dirs.contains(&parent) {
-                self.error(&path, "not created: its parent directory failed");
+            if let Some(first) = self.failed_dirs.get(&parent).cloned() {
+                // Counted against the directory that failed first, which
+                // says so once at the end: hundreds of lines for its
+                // entries would bury its own error.
+                *self.below_failed.entry(first.clone()).or_default() += 1;
                 if is_dir {
-                    self.failed_dirs.insert(path);
+                    self.failed_dirs.insert(path, first);
                 }
                 return;
             }
             if !self.ok_dirs.contains(&parent) {
                 self.error(&path, "parent is not a directory in the source listing");
                 if is_dir {
-                    self.failed_dirs.insert(path);
+                    self.fail_dir(path);
                 }
                 return;
             }
@@ -730,7 +756,7 @@ impl Planner {
                 "excluded by the filter rules, but listed by the sender",
             );
             if is_dir {
-                self.failed_dirs.insert(path);
+                self.fail_dir(path);
             }
             return;
         }
@@ -812,7 +838,7 @@ impl Planner {
                     }
                     self.error(&path, refusal.msg);
                     if is_dir {
-                        self.failed_dirs.insert(path);
+                        self.fail_dir(path);
                     }
                     return;
                 }
@@ -954,7 +980,7 @@ impl Planner {
                             format!("mkdir: {e}")
                         };
                         self.error(&path, msg);
-                        self.failed_dirs.insert(path);
+                        self.fail_dir(path);
                     }
                 }
                 return;
@@ -1436,7 +1462,8 @@ async fn plan_listings(
         popts,
         report: PlannerReport::default(),
         ok_dirs: HashSet::new(),
-        failed_dirs: HashSet::new(),
+        failed_dirs: HashMap::new(),
+        below_failed: BTreeMap::new(),
         next_id: prior.max_id,
         prior,
         deletes,
@@ -1499,6 +1526,7 @@ async fn plan_listings(
             }
         }
     }
+    p.report_below_failed();
     p.report.deletes = p.deletes.take();
     p.report.max_id = p.next_id;
     p.report.regular = std::mem::take(&mut p.regular_ok);

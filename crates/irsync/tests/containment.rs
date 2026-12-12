@@ -591,3 +591,41 @@ mod attack {
         });
     }
 }
+
+/// A directory that fails says so once, with how many entries below it
+/// were left out, instead of one error for each of them: hundreds of those
+/// would bury its own error (#528).
+#[tokio::test]
+async fn entries_below_a_failed_directory_are_counted_not_listed() {
+    let h = Harness::new().await;
+    fs::write(h.local.path().join("x"), b"real content").unwrap();
+    // `ghost/d` has no parent in the listing: it fails, and so does
+    // everything below it.
+    let out = push_with(
+        &h,
+        b"",
+        vec![
+            entry(b"ghost/d", Kind::Directory, 0, b""),
+            entry(b"ghost/d/a", Kind::Regular, 1, b""),
+            entry(b"ghost/d/b", Kind::Directory, 0, b""),
+            entry(b"ghost/d/b/c", Kind::Regular, 1, b""),
+        ],
+    )
+    .await;
+    assert!(
+        has_error(&out, b"ghost/d", "parent is not a directory"),
+        "{:?}",
+        out.errors
+    );
+    assert!(
+        has_error(&out, b"ghost/d", "3 entries below it not created"),
+        "{:?}",
+        out.errors
+    );
+    assert_eq!(out.errors.len(), 2, "{:?}", out.errors);
+    assert!(fs::symlink_metadata(h.export.path().join("ghost")).is_err());
+    assert_eq!(
+        fs::read(h.export.path().join("x")).unwrap(),
+        b"real content"
+    );
+}

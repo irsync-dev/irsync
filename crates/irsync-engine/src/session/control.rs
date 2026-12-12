@@ -460,11 +460,11 @@ async fn read_control<R: tokio::io::AsyncRead + Unpin>(
 }
 
 /// irsync's own temporary files (`.irsync.<name>.part` / `.tmp`) never appear
-/// in a listing, and a receiver refuses them in a peer's.
+/// in a listing, and a receiver refuses them in a peer's. Nor does anything
+/// below a directory with such a name: listed without it, its entries would
+/// have no parent, and the receiver would fail every one of them (#528).
 pub(super) fn is_own_temp(path: &RelPath) -> bool {
-    path.components()
-        .last()
-        .is_some_and(crate::fs::temp_name::is_temp_name)
+    path.components().any(crate::fs::temp_name::is_temp_name)
 }
 
 /// Paths of regular files this side has listed, the only paths it will

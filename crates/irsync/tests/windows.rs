@@ -193,7 +193,7 @@ async fn a_rename_by_case_keeps_the_old_name() {
 
 /// The same for a directory: `docs/` in the source against `Docs/` in the
 /// destination. Nothing under `Docs` is deleted or changed; `docs` fails
-/// with the clash and its entries because their directory failed.
+/// with the clash, and says once that its two entries were not created.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_directory_renamed_by_case_keeps_the_old_tree() {
     let kept = [("Docs/", ""), ("Docs/a", "old a"), ("Docs/old", "old")];
@@ -209,14 +209,12 @@ async fn a_directory_renamed_by_case_keeps_the_old_tree() {
             "{mode}: {:?}",
             out.errors
         );
-        for child in ["docs/a", "docs/b"] {
-            assert!(
-                has_error(&out, child, "not created: its parent directory failed"),
-                "{mode}: {:?}",
-                out.errors
-            );
-        }
-        assert_eq!(out.errors.len(), 3, "{mode}: {:?}", out.errors);
+        assert!(
+            has_error(&out, "docs", "2 entries below it not created"),
+            "{mode}: {:?}",
+            out.errors
+        );
+        assert_eq!(out.errors.len(), 2, "{mode}: {:?}", out.errors);
         assert_eq!(left, owned(&kept), "{mode}");
     }
     // --delete-during with the new name first (`Docs` < `docs`): the old
