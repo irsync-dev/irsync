@@ -104,8 +104,9 @@ config, the client identity, the daemon identity, the state directory,
 the daemon lock, the service, the index, the environment and the system.
 Each slot is filled the first time a printer asks for it (`OnceCell`),
 and a slot may ask for others (the index needs the state directory, which
-needs the config). Each group is a plain struct that derives
-`serde::Serialize`.
+needs the config). Each group is a small ordered tree of values
+(`Node`), which keeps its fields in the order they were added, in the
+text and in the JSON.
 
 Nothing is gathered that the chosen output does not print. Plain `show`
 asks for the config, the identities, servers, clients and exports, and
@@ -141,13 +142,15 @@ Gathering only reads, and never stops:
 Three steps, the same for every output:
 
 1. **Gather:** the printer asks `Facts` for the groups it prints.
-2. **Hide** (with `--redacted`): a `Redactor` turns each group into its
-   hidden copy, of the same type. Printers never see the unhidden one.
-3. **Print**, from those groups:
+2. **Hide** (with `--redacted`): a `Redactor` rewrites what is printed.
+   For `--debug`, it rewrites the report tree, the groups with their
+   fields and values, before either printer sees it. For plain `show`,
+   it rewrites the finished text.
+3. **Print**:
    - **`show`:** the same text as today, through `manage::show::report`
      as now. With `--redacted=no` its output is exactly today's. Hidden
-     (the default now), it takes the hidden config and the server and
-     client lines built from it, and ends with the closing line.
+     (the default now), that text goes through the `Redactor`'s
+     free-text rule, and ends with the closing line.
    - **`show --debug`:** every group as text, in the order below. The
      layout follows `show`: `label: value` lines, a heading per group.
    - **`show --debug=json`:** every group serialized into one JSON
@@ -167,9 +170,11 @@ output. It applies the rules below by field: a path field gets the path
 rules, a name field the name rule, and so on. Free text (error messages,
 lines from lower layers) gets every recorded value replaced where it
 appears, paths and ids as substrings, names only as whole words, so a
-server called `a` does not eat every letter a. Last, the printed output
-gets the same free-text pass once more, as a net for a field that missed
-its rule. The rules:
+server called `a` does not eat every letter a. The net for a field that
+missed its rule is that free-text rule: the `Redactor` applies it to
+every string in the report that no other rule took, and plain `show`
+gets it over its whole output. The printed output gets no further pass,
+so labels and JSON keys stay as they are. The rules:
 
 - **Home:** `~`.
 - **Host, user, uid:** `<host>`, `<user>`, `<uid>`, also inside paths
@@ -198,9 +203,9 @@ its rule. The rules:
   `<set>` or `<unset>`, redacted or not.
 - **Keys:** never a private key, redacted or not.
 
-A field with no rule of its own still goes through the free-text pass,
-and so does the whole output: a forgotten rule costs detail, not privacy,
-for every value that was recorded.
+A field with no rule of its own still goes through the free-text rule:
+a forgotten rule costs detail, not privacy, for every value that was
+recorded.
 
 ### The groups
 
@@ -302,8 +307,7 @@ for every value that was recorded.
 
 The book's troubleshooting or bug-report page names `irsync show --debug`
 as what to paste into an issue (and `--debug=json` for tools), and says
-what is hidden and that `--redacted=no` shows it. The bug issue template
-asks for `irsync show --debug`. The book pages that show `irsync show`'s
+what is hidden and that `--redacted=no` shows it. The book pages that show `irsync show`'s
 output (`reference/command-line.md`, `reference/management.md`,
 `how-to/run-the-daemon.md`, `explanation/identity-and-trust.md`) show
 the hidden form or say `--redacted=no`, and the command-line reference

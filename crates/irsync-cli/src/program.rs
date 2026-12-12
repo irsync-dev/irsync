@@ -37,9 +37,6 @@ use irsync_telemetry_sinks::init::trace_files_from_env;
 use irsync_telemetry_sinks::{self as telemetry, OtlpConfig, Telemetry, TelemetryConfig};
 
 mod remote;
-// `show --debug` and `--redacted` are built in steps; the printers that
-// use these facts come next (#667).
-#[allow(dead_code)]
 mod show;
 
 /// A line on stderr that says what a command did; nothing with `-q`.
@@ -102,7 +99,7 @@ pub fn main() {
             let opts = SyncOptions::for_pair(&args, &a.conn);
             std::process::exit(run_pair(a, &opts, log, files))
         }
-        Some(Command::Show(_)) => std::process::exit(run_show(files)),
+        Some(Command::Show(s)) => std::process::exit(show::run(s, log, files)),
         Some(Command::Man(m)) => {
             std::process::exit(irsync_man::run(m, irsync_man::Page::Irsync, "irsync"))
         }
@@ -1658,51 +1655,6 @@ fn id_list(f: &FilesArgs) -> i32 {
                     return Err(e).with_context(|| format!("daemon identity {}", path.display()))
                 }
             }
-            Ok(())
-        })(),
-    )
-}
-
-fn run_show(f: &FilesArgs) -> i32 {
-    finish(
-        "show",
-        (|| {
-            let paths = file_paths(f);
-            let config = Config::load(&paths)?;
-            let settings = &config.settings;
-            // The servers and clients sections are `server list` and
-            // `client list`, line for line.
-            let msg = manage::load_message(&paths.config)?;
-            let server_lines = manage::servers::server_list(&msg);
-            let client_lines = manage::clients::client_list(&msg);
-            let pass = PassphraseSource::from_env(
-                f.passphrase_file.clone(),
-                settings.unsafe_config_allowed,
-            );
-            let (client, source) =
-                irsync_client::client_identity(f.identity.as_deref(), settings, &pass)?;
-            if let KeySource::Generated(p) = &source {
-                eprintln!("irsync: generated identity {}", p.display());
-            }
-            let client_line = irsync_engine::identity::public_key_line(&client, "irsync");
-            // Read-only, like `id show`: the daemon's key is never made here.
-            let daemon = if has_daemon_identity(settings) {
-                let comment = IdRole::Daemon.comment();
-                Some(identity_of(&settings.daemon.identity, comment, &pass)?.public())
-            } else {
-                None
-            };
-            print!(
-                "{}",
-                manage::show::report(
-                    &paths,
-                    &config,
-                    &server_lines,
-                    &client_lines,
-                    (&client.public(), &client_line),
-                    daemon.as_ref(),
-                )
-            );
             Ok(())
         })(),
     )
