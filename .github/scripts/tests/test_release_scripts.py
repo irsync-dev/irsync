@@ -1458,33 +1458,18 @@ class CodeChangedPushTests(FakeGh):
 ALREADY_TESTED = os.path.join(SCRIPTS, "already-tested.sh")
 
 
-class AlreadyTestedTests(FakeGh):
-    """already-tested.sh: did a pull request run already pass on exactly what
-    a push to main brings (#601)?"""
+class GitRepoGh(FakeGh):
+    """A FakeGh with a git repository of its own, for already-tested.sh."""
 
     def setUp(self):
         super().setUp()
         self.repo = os.path.join(self.tmp, "repo")
         os.mkdir(self.repo)
-        self.git("init", "-q")
-        self.write("crates/x.rs", "fn main() {}\n")
-        self.write("Cargo.lock", "# v1\n")
-        self.before = self.commit()
-        self.write("crates/x.rs", "fn main() { }\n")
-        self.sha = self.commit()
-        self.tree = self.git("rev-parse", "HEAD^{tree}")
-        self.head = "a" * 40
-        self.set_state(pulls={self.sha: [self.head]},
-                       artifacts=[{"name": f"ci-passed-{self.tree}", "run": 11}],
-                       run_ids={"11": self.pr_run()})
+        self.git("init", "-q", "-b", "main")
 
-    def pr_run(self, **kw):
-        return {"event": "pull_request", "path": CI, "conclusion": "success",
-                "head_sha": self.head, **kw}
-
-    def git(self, *args):
+    def git(self, *args, cwd=None):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                              cwd=self.repo, check=True, capture_output=True,
+                              cwd=cwd or self.repo, check=True, capture_output=True,
                               text=True).stdout.strip()
 
     def write(self, path, text):
@@ -1510,6 +1495,28 @@ class AlreadyTestedTests(FakeGh):
         s = self.state()
         s.update(state)
         self.set_state(**s)
+
+
+class AlreadyTestedTests(GitRepoGh):
+    """already-tested.sh: did a pull request run already pass on exactly what
+    a push to main brings (#601)?"""
+
+    def setUp(self):
+        super().setUp()
+        self.write("crates/x.rs", "fn main() {}\n")
+        self.write("Cargo.lock", "# v1\n")
+        self.before = self.commit()
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.sha = self.commit()
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.head = "a" * 40
+        self.set_state(pulls={self.sha: [self.head]},
+                       artifacts=[{"name": f"ci-passed-{self.tree}", "run": 11}],
+                       run_ids={"11": self.pr_run()})
+
+    def pr_run(self, **kw):
+        return {"event": "pull_request", "path": CI, "conclusion": "success",
+                "head_sha": self.head, **kw}
 
     def test_a_tree_a_pull_request_run_passed_on_is_tested(self):
         self.assertEqual(self.code(), "false")
@@ -1570,6 +1577,118 @@ class AlreadyTestedTests(FakeGh):
 
     def test_github_failing_runs_in_full(self):
         for endpoint in ["commits/", "actions/artifacts", "actions/runs/"]:
+            self.change(api_fails=[endpoint])
+            self.assertEqual(self.code(), "true", endpoint)
+
+
+class AlreadyTestedEarlierTests(GitRepoGh):
+    """already-tested.sh after a pull request whose last push only added docs
+    and so skipped the builds (#330): a passing run on an earlier commit of the
+    pull request counts when the rest changes no code (#656)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("crates/x.rs", "fn main() {}\n")
+        self.write("README.md", "# x\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        self.git("checkout", "-q", "-b", "pr")
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.built = self.commit()  # the commit whose run built and passed
+        self.git("checkout", "-q", "main")
+        # main moves on with docs; the run merged the pull request into this.
+        self.write("README.md", "# x, again\n")
+        self.base = self.commit()
+        self.tested = self.merged_tree(self.base, self.built)
+
+    def merged_tree(self, base, commit):
+        """The tree a pull request run on COMMIT tests, made in a copy of
+        the repository so that this one does not hold it yet."""
+        copy = os.path.join(self.tmp, f"copy-{base[:8]}-{commit[:8]}")
+        self.git("clone", "-q", "--no-local", self.repo, copy)
+        return self.git("merge-tree", "--write-tree", base, commit, cwd=copy).splitlines()[0]
+
+    def merge(self, pr_change=("CHANGELOG.md", "notes\n")):
+        """Adds PR_CHANGE on top of the built commit, then merges the pull
+        request into main; sets before and sha as the push of the merge."""
+        self.git("checkout", "-q", "pr")
+        self.write(*pr_change)
+        self.head = self.commit()
+        self.git("checkout", "-q", "main")
+        self.before = self.git("rev-parse", "HEAD")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        self.sha = self.git("rev-parse", "HEAD")
+        self.set_state(pulls={self.sha: [self.head]},
+                       workflow_runs=[self.pr_run()],
+                       artifacts=[{"name": f"ci-passed-{self.tested}", "run": 21}],
+                       run_ids={})
+
+    def pr_run(self, **kw):
+        return {"id": 21, "event": "pull_request", "path": CI, "conclusion": "success",
+                "head_sha": self.built, "pull_requests": [{"number": 1}], **kw}
+
+    def test_a_docs_push_after_a_passing_run_is_tested(self):
+        self.merge()
+        self.assertEqual(self.code(), "false")
+
+    def test_a_code_push_after_the_run_is_not_tested(self):
+        self.merge(pr_change=("crates/y.rs", "fn y() {}\n"))
+        self.assertEqual(self.code(), "true")
+
+    def test_main_gaining_code_since_the_run_is_not_tested(self):
+        self.write("crates/z.rs", "fn z() {}\n")
+        self.commit()
+        self.merge()
+        self.assertEqual(self.code(), "true")
+
+    def test_main_gaining_docs_since_the_run_is_tested(self):
+        self.write("book/x.md", "more\n")
+        self.commit()
+        self.merge()
+        self.assertEqual(self.code(), "false")
+
+    def test_a_run_of_another_pull_request_does_not_count(self):
+        self.merge()
+        for prs in [[{"number": 2}], [], None]:
+            self.change(workflow_runs=[self.pr_run(pull_requests=prs)])
+            self.assertEqual(self.code(), "true", prs)
+
+    def test_a_failed_or_other_run_does_not_count(self):
+        self.merge()
+        for run in [self.pr_run(conclusion="failure"), self.pr_run(event="push"),
+                    self.pr_run(path=".github/workflows/x.yml")]:
+            self.change(workflow_runs=[run])
+            self.assertEqual(self.code(), "true", run)
+
+    def test_an_expired_or_other_artifact_does_not_count(self):
+        self.merge()
+        for artifact in [{"name": f"ci-passed-{self.tested}", "run": 21, "expired": True},
+                         {"name": f"other-{self.tested}", "run": 21},
+                         {"name": f"ci-passed-{self.tested}", "run": 22}]:
+            self.change(artifacts=[artifact])
+            self.assertEqual(self.code(), "true", artifact)
+
+    def test_a_tree_no_merge_of_the_commit_makes_does_not_count(self):
+        # The run claims a tree it cannot have tested: here, the one the
+        # merge would have made with code on main that main never had.
+        self.merge()
+        self.git("checkout", "-q", "-b", "elsewhere", self.base)
+        self.write("crates/z.rs", "fn z() {}\n")
+        other = self.commit()
+        self.git("checkout", "-q", "main")
+        tree = self.merged_tree(other, self.built)
+        self.git("branch", "-q", "-D", "elsewhere")
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "-q", "--prune=now")
+        self.change(artifacts=[{"name": f"ci-passed-{tree}", "run": 21}])
+        self.assertEqual(self.code(), "true")
+        for name in ["ci-passed-" + "b" * 40, "ci-passed-HEAD", "ci-passed---help"]:
+            self.change(artifacts=[{"name": name, "run": 21}])
+            self.assertEqual(self.code(), "true", name)
+
+    def test_github_failing_runs_in_full(self):
+        self.merge()
+        for endpoint in ["actions/workflows/", "actions/runs/"]:
             self.change(api_fails=[endpoint])
             self.assertEqual(self.code(), "true", endpoint)
 

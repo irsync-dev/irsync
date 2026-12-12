@@ -19,6 +19,20 @@ its run
 - was a pull_request run of .github/workflows/ci.yml that succeeded,
 - for the head commit of a pull request the pushed commit belongs to,
 
+or, failing that, when a run tested an earlier commit of that pull request
+and what it tested differs from SHA only in what is not code (#656): a push
+to the pull request that adds only docs skips the builds (code-changed.sh,
+#330) and records no tree, so the merge after a fix to a bump's release
+notes would otherwise run everything again. Such a run
+
+- was a pull_request run of ci.yml for that pull request (by its number)
+  that succeeded, on one of the commits the push brings, newest first,
+- recorded a tree, ci-passed-T0, that is the merge of its commit into one
+  of main's last commits (git merge-tree rebuilds it, so it can be compared),
+- and the diff from T0 to SHA's tree touches no code, by code-changed.sh's
+  rules. That diff holds what main gained in between as well, so a run whose
+  main has since gained code does not count.
+
 and the push, from BEFORE to SHA, changes nothing the Rust caches' keys are
 made of (CACHE_INPUTS): only runs on main save the caches, and a skipped run
 would not.
@@ -29,6 +43,7 @@ or unknown BEFORE, a diff git cannot make, an answer GitHub does not give.
 GH_REPO names the repository; gh needs a token that may read its actions.
 """
 import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -44,6 +59,19 @@ CACHE_INPUTS = ["Cargo.lock", "Cargo.toml", "*/Cargo.lock", "*/Cargo.toml",
                 "rust-toolchain*", "*/rust-toolchain*", ".cargo/*", "*/.cargo/*",
                 ".github/workflows/*"]
 WORKFLOW = ".github/workflows/ci.yml"
+# How far back to look for an earlier run: the commits of the push, and the
+# commits of main its pull request may have been merged into when it ran.
+MAX_COMMITS = 20
+MAX_BASES = 50
+
+
+def load_code_changed():
+    """code-changed.py, for its rules of what is code."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "code-changed.py")
+    spec = importlib.util.spec_from_file_location("code_changed", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def say(msg):
@@ -80,6 +108,7 @@ def tested(before, sha):
     heads = {p["head"]["sha"] for p in pulls}
     if not heads:
         return None, "the commit belongs to no pull request"
+    numbers = {p["number"] for p in pulls}
     found = api(f"repos/{repo}/actions/artifacts?name=ci-passed-{tree}&per_page=100")
     if found is None:
         return None, "GitHub did not list the artifacts"
@@ -91,7 +120,69 @@ def tested(before, sha):
         if (run is not None and run["event"] == "pull_request" and run["path"] == WORKFLOW
                 and run["conclusion"] == "success" and run["head_sha"] in heads):
             return run, f"run {run_id} of the pull request passed on the same tree, {tree}"
-    return None, f"no passing pull request run tested the tree {tree}"
+    found, why = earlier(before, sha, tree, numbers)
+    if found is not None:
+        return found, why
+    return None, f"no passing pull request run tested the tree {tree}, {why}"
+
+
+def rebuilt(tested, commit, bases):
+    """Whether the tree TESTED is in the checkout, or can be made as the
+    merge of COMMIT into one of BASES, as a pull request run merges it."""
+    if git("cat-file", "-e", f"{tested}^{{tree}}") is not None:
+        return True
+    for base in bases:
+        out = git("merge-tree", "--write-tree", base, commit)
+        if out is not None and out.splitlines()[0] == tested:
+            return True
+    return False
+
+
+def earlier(before, sha, tree, numbers):
+    """A passing run of the pull request on an earlier commit, when what it
+    tested differs from TREE in nothing but what is not code (#656); or None,
+    with the reason why not."""
+    commits = git("rev-list", f"--max-count={MAX_COMMITS}", f"{before}..{sha}")
+    bases = git("rev-list", "--first-parent", f"--max-count={MAX_BASES}", before)
+    if not commits or not bases:
+        return None, "and the push brings no commits to look for an earlier run on"
+    repo = os.environ["GH_REPO"]
+    cc = load_code_changed()
+    why = "nor one on an earlier commit of the pull request"
+    for commit in commits.split():
+        runs = api(f"repos/{repo}/actions/workflows/{os.path.basename(WORKFLOW)}/runs"
+                   f"?event=pull_request&head_sha={commit}&status=success&per_page=100")
+        if runs is None:
+            return None, "and GitHub did not list the runs of the pull request"
+        for run in runs["workflow_runs"]:
+            if not (run["event"] == "pull_request" and run["path"] == WORKFLOW
+                    and run["conclusion"] == "success" and run["head_sha"] == commit
+                    and any(p["number"] in numbers for p in run.get("pull_requests") or [])):
+                continue
+            found = api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100")
+            if found is None:
+                return None, "and GitHub did not list the artifacts of a run"
+            for artifact in found["artifacts"]:
+                name = artifact["name"]
+                if artifact["expired"] or not name.startswith("ci-passed-"):
+                    continue
+                tested = name.removeprefix("ci-passed-")
+                if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tested) or not rebuilt(
+                        tested, commit, bases.split()):
+                    why = f"and run {run['id']} tested a tree, {tested}, no merge of {commit} makes"
+                    continue
+                paths = git("diff", "--no-renames", "--name-only", tested, tree)
+                if paths is None:
+                    return None, f"and git cannot compare {tested} with {tree}"
+                # Every cache input is code too.
+                code = [p for p in paths.splitlines() if cc.is_code(p)]
+                if code:
+                    why = (f"and from what run {run['id']} tested, {tested}, the push changes"
+                           f" code: {', '.join(code[:5])}")
+                    continue
+                return run, (f"run {run['id']} of the pull request passed on {commit}, and from"
+                             f" what it tested, {tested}, the push changes no code")
+    return None, why
 
 
 def run(argv):
