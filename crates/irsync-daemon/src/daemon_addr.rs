@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use iroh::{Endpoint, EndpointAddr, RelayUrl, Watcher};
@@ -71,22 +72,71 @@ pub fn read(state: &Path) -> Option<AddrInfo> {
         .map(|t| AddrInfo::parse(&t))
 }
 
-/// Keeps `daemon.addr` current for `ep` until it closes.
-pub(crate) fn spawn_writer(state: PathBuf, ep: Endpoint) {
-    let pid = std::process::id();
-    tokio::spawn(async move {
-        let mut watch = ep.watch_addr();
-        loop {
-            let info = AddrInfo::from_endpoint_addr(pid, &watch.get());
-            if let Err(e) = write(&state, &info) {
-                tracing::warn!("writing {}: {e}", path(&state).display());
+/// One daemon's `daemon.addr`: its writers keep it current while the
+/// daemon runs, and [`AddrFile::remove`] takes it away on a clean stop.
+/// A daemon killed outright leaves the file, so readers still check its pid.
+#[derive(Clone)]
+pub(crate) struct AddrFile {
+    state: PathBuf,
+    pid: u32,
+    /// Set by `remove`; held while writing, so no writer brings the file
+    /// back once it is gone.
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl AddrFile {
+    /// The file of this process's daemon in `state`.
+    pub(crate) fn new(state: PathBuf) -> AddrFile {
+        AddrFile::with_pid(state, std::process::id())
+    }
+
+    fn with_pid(state: PathBuf, pid: u32) -> AddrFile {
+        AddrFile {
+            state,
+            pid,
+            stopped: Arc::default(),
+        }
+    }
+
+    /// Writes `addr` unless the daemon has stopped; `false` when it has.
+    fn publish(&self, addr: &EndpointAddr) -> bool {
+        let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        if *stopped {
+            return false;
+        }
+        let info = AddrInfo::from_endpoint_addr(self.pid, addr);
+        if let Err(e) = write(&self.state, &info) {
+            tracing::warn!("writing {}: {e}", path(&self.state).display());
+        }
+        true
+    }
+
+    /// Keeps the file current for `ep` until it closes or the daemon stops.
+    pub(crate) fn spawn_writer(&self, ep: Endpoint) {
+        let file = self.clone();
+        tokio::spawn(async move {
+            let mut watch = ep.watch_addr();
+            while file.publish(&watch.get()) {
+                tokio::select! {
+                    changed = watch.updated() => if changed.is_err() { break },
+                    _ = ep.closed() => break,
+                }
             }
-            tokio::select! {
-                changed = watch.updated() => if changed.is_err() { break },
-                _ = ep.closed() => break,
+        });
+    }
+
+    /// Removes the file, if it still holds this daemon's pid, and stops
+    /// every writer from writing it again.
+    pub(crate) fn remove(&self) {
+        let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        *stopped = true;
+        let file = path(&self.state);
+        if read(&self.state).is_some_and(|i| i.pid == self.pid) {
+            if let Err(e) = std::fs::remove_file(&file) {
+                tracing::warn!("removing {}: {e}", file.display());
             }
         }
-    });
+    }
 }
 
 /// Waits up to `limit` for daemon `pid` to write an address it can be
@@ -131,5 +181,35 @@ mod tests {
         assert_eq!(wait_for(dir.path(), 42, true, quick), Some(info));
         // A stale file from another daemon is not this one's address.
         assert_eq!(wait_for(dir.path(), 7, false, quick), None);
+    }
+
+    fn some_addr() -> EndpointAddr {
+        let id = iroh::SecretKey::from_bytes(&[7; 32]).public();
+        EndpointAddr::new(id).with_ip_addr("192.0.2.1:7000".parse().unwrap())
+    }
+
+    #[test]
+    fn remove_takes_the_file_away_and_stops_the_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = AddrFile::with_pid(dir.path().to_path_buf(), 42);
+        assert!(file.publish(&some_addr()));
+        assert_eq!(read(dir.path()).map(|i| i.pid), Some(42));
+        file.remove();
+        assert_eq!(read(dir.path()), None);
+        // A writer that wakes up after the stop writes nothing.
+        assert!(!file.clone().publish(&some_addr()));
+        assert_eq!(read(dir.path()), None);
+    }
+
+    #[test]
+    fn remove_leaves_another_daemons_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = AddrInfo {
+            pid: 7,
+            ..AddrInfo::default()
+        };
+        write(dir.path(), &other).unwrap();
+        AddrFile::with_pid(dir.path().to_path_buf(), 42).remove();
+        assert_eq!(read(dir.path()), Some(other));
     }
 }

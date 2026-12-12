@@ -947,7 +947,8 @@ fn wait_up_to_10s(child: &mut std::process::Child) -> std::process::ExitStatus {
 
 /// Ctrl-Break, sent to the daemon's console as pressing it does, stops the
 /// daemon through its clean shutdown: exit 0 and the lock released, as
-/// SIGTERM does on Unix (`daemon_lock.rs`).
+/// SIGTERM does on Unix (`daemon_lock.rs`), and `daemon.addr` removed
+/// (`daemon_addr.rs`).
 #[test]
 fn ctrl_break_stops_a_daemon_cleanly() {
     let home = tempfile::tempdir().unwrap();
@@ -956,6 +957,9 @@ fn ctrl_break_stops_a_daemon_cleanly() {
         common::bin::new_process_group(cmd);
     });
     assert!(irsync_daemon::daemon_lock::probe(&state).is_some());
+    let addr =
+        irsync_daemon::daemon_addr::wait_for(&state, d.pid(), false, Duration::from_secs(10));
+    assert!(addr.is_some(), "daemon wrote no address");
     // No console to share is a fact about the machine (a detached test
     // run), not a missing right, so the test skips even with `CI` set.
     match common::bin::send_ctrl_break(d.pid()) {
@@ -970,6 +974,7 @@ fn ctrl_break_stops_a_daemon_cleanly() {
     // Exit 0, not the code of a process the console event ended.
     assert!(status.success(), "daemon exit status: {status:?}");
     assert!(irsync_daemon::daemon_lock::probe(&state).is_none());
+    assert_eq!(irsync_daemon::daemon_addr::read(&state), None);
 }
 
 /// A pull killed in the middle of a file leaves its part file, which no
