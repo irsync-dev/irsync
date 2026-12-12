@@ -68,6 +68,7 @@ jobs:
   build:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,6 +147,7 @@ jobs:
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # The deploy tokens live in the `site` environment, which opens only for
     # runs on main.
     environment: site
@@ -176,6 +178,7 @@ jobs:
   promote:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: site
     concurrency: site-promote
     # actions: read for gh run list and gh run download.

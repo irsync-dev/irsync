@@ -130,6 +130,29 @@ class PinTests(unittest.TestCase):
             self.assertNotIn("pull_request_target", triggers(wf), name)
 
 
+class TimeoutTests(unittest.TestCase):
+    """A job that hangs runs for GitHub's default 6 hours and holds its run
+    open that long; a hung cache restore did (#644). Every job on a runner
+    gets a limit a few times its usual length. A job that calls another
+    workflow (`uses:`) may not set one; the called jobs have their own."""
+
+    def test_every_job_on_a_runner_has_a_time_limit(self):
+        missing = [f"{name}: {job_id}"
+                   for name, wf in load_workflows().items()
+                   for job_id, job in jobs(wf).items()
+                   if "uses" not in job and "timeout-minutes" not in job]
+        self.assertEqual(missing, [], "jobs without timeout-minutes")
+
+    def test_time_limits_are_minutes_not_hours(self):
+        bad = [f"{name}: {job_id}: {job['timeout-minutes']!r}"
+               for name, wf in load_workflows().items()
+               for job_id, job in jobs(wf).items()
+               if "timeout-minutes" in job
+               and not (isinstance(job["timeout-minutes"], int)
+                        and 10 <= job["timeout-minutes"] <= 120)]
+        self.assertEqual(bad, [], "limits must be whole minutes from 10 to 120")
+
+
 class DependabotTests(unittest.TestCase):
     def test_dependabot_config(self):
         path = os.path.join(ROOT, ".github", "dependabot.yml")

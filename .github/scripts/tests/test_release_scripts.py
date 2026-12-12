@@ -1686,6 +1686,20 @@ class ReleaseYmlTests(unittest.TestCase):
         return subprocess.run([RELEASE_YML, mode], cwd=self.repo, env=env,
                               capture_output=True, text=True)
 
+    def test_write_gives_each_job_its_time_limit(self):
+        plan = self.PLAN.replace("  plan:\n", '  plan:\n    runs-on: "ubuntu-22.04"\n')
+        r = self.run_script("write", plan=plan)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('  plan:\n    runs-on: "ubuntu-22.04"\n    timeout-minutes: 15\n',
+                      self.read_repo(".github/workflows/release.yml"))
+
+    def test_a_job_without_a_time_limit_fails(self):
+        local = self.LOCAL + "  surprise:\n    runs-on: ubuntu-latest\n"
+        r = self.run_script("write", local=local)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no time limit for the job surprise", r.stderr)
+        self.assert_untouched()
+
     def assert_untouched(self):
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
         self.assertEqual(self.read_repo(".github/workflows/release.yml"), self.OLD)

@@ -30,6 +30,7 @@ permissions:
 jobs:
   winget:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     environment: release
     permissions:
       contents: read

@@ -51,6 +51,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       # To list the release gate's runs.
@@ -82,6 +83,7 @@ jobs:
   push:
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release-branch
     permissions:
       # Only to see draft releases: GitHub hides them from read-only tokens.

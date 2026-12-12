@@ -34,6 +34,7 @@ permissions:
 jobs:
   packages:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
     # contents: read is enough: the packages repo is pushed with its own token,
     # and the packages are no longer attached to the (immutable) release.
