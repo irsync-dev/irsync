@@ -18,9 +18,17 @@ updates:
       cargo:
         patterns: ["*"]
 
-  # The fuzz targets (fuzz/) have a Cargo.lock of their own.
+  # The fuzz targets (fuzz/) have a Cargo.lock of their own. Only the
+  # crates that nothing but the fuzz targets uses are updated here. The
+  # shared ones come with the update of / above, and
+  # tools/sync-fuzz-lock.sh brings them into fuzz/Cargo.lock. Left open,
+  # this entry raised the shared windows-sys in the root Cargo.toml
+  # without updating the root Cargo.lock (#662).
   - package-ecosystem: cargo
     directory: /fuzz
+    allow:
+      - dependency-name: libfuzzer-sys
+      - dependency-name: arbitrary
     schedule:
       interval: weekly
     cooldown:
