@@ -25,7 +25,8 @@ on one machine and reach each other:
   [Configuration](../reference/configuration.md#identity-and-state).
 - The daemon's key is `[daemon] identity`, `~/.config/irsync/daemon_ed25519`
   by default, generated the first time the daemon, `irsync export add` or
-  `irsync show` needs it.
+  `irsync show` needs it. `irsync show` prints ids cut short unless you add
+  `--redacted=no`.
 
 A key is the identity for good. Replacing it with `irsync id generate --force`
 gives the machine a new `EndpointId`: every grant made for the old one stops

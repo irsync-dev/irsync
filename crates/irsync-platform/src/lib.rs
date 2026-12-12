@@ -332,6 +332,18 @@ pub struct Usage {
     pub minor_faults: u64,
 }
 
+/// What the operating system calls itself, for a report. Each field is
+/// empty when it cannot be found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OsInfo {
+    /// The product name, such as `Ubuntu 24.04.1 LTS`, `macOS` or `Windows 11 Pro`.
+    pub name: String,
+    /// The version, such as `15.1` or `24H2`; empty where the name has it.
+    pub version: String,
+    /// The kernel release, such as `6.8.0-45-generic #45-Ubuntu SMP`.
+    pub kernel: String,
+}
+
 /// What a session needs to know about the volume its tree lies on, as
 /// [`check_root`] finds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

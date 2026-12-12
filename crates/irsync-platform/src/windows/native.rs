@@ -753,6 +753,51 @@ pub(super) fn time_begin_period(ms: u32) -> bool {
     unsafe { timeBeginPeriod(ms) == TIMERR_NOERROR }
 }
 
+/// A value under `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion`,
+/// as text: a string value as it is, a number in decimal. `None` when it is
+/// not there.
+pub(super) fn current_version_value(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, REG_DWORD, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+    let key: Vec<u16> = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // A string value or a number: 4 KiB is plenty for either.
+    let mut buf = [0u16; 2048];
+    let mut kind = 0u32;
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: `key` and `name` are NUL-terminated and outlive the call;
+    // `buf` is `size` bytes long and `size` says so; `kind` and `size` are
+    // valid for writes. The call writes at most `size` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_DWORD,
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let text = if kind == REG_DWORD {
+        let [a, b] = [buf[0].to_ne_bytes(), buf[1].to_ne_bytes()];
+        u32::from_ne_bytes([a[0], a[1], b[0], b[1]]).to_string()
+    } else {
+        let units = (size as usize / 2).min(buf.len());
+        String::from_utf16_lossy(&buf[..units])
+            .trim_end_matches('\0')
+            .to_string()
+    };
+    (!text.is_empty()).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::{offset_of, size_of};

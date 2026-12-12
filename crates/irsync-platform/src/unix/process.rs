@@ -1,12 +1,13 @@
 //! The process as a whole: its open-file limit, its resource usage, the
 //! machine's name, and the signals that stop or reload it.
 
+use std::ffi::OsStr;
 use std::io;
 use std::time::Duration;
 
 use nix::sys::resource::{getrlimit, getrusage, rlim_t, setrlimit, Resource, UsageWho};
 
-use crate::Usage;
+use crate::{OsInfo, Usage};
 
 // ---------------------------------------------------------------------------
 // Limits: the open-file limit (`RLIMIT_NOFILE`). The receiver holds a few
@@ -105,6 +106,73 @@ pub fn host_name() -> io::Result<String> {
     nix::unistd::gethostname()
         .map(|name| name.to_string_lossy().into_owned())
         .map_err(io::Error::other)
+}
+
+// ---------------------------------------------------------------------------
+// The operating system's name.
+
+/// What the system calls itself. Linux: `PRETTY_NAME` of `/etc/os-release`,
+/// and the kernel's release and version. macOS: the product version of
+/// `SystemVersion.plist`. Anything not found is left empty.
+pub fn os_info() -> OsInfo {
+    let uts = nix::sys::utsname::uname().ok();
+    let field = |f: fn(&nix::sys::utsname::UtsName) -> &OsStr| {
+        uts.as_ref()
+            .map(|u| f(u).to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let release = field(|u| u.release());
+    if cfg!(target_os = "linux") {
+        let name = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| os_release_value(&t, "PRETTY_NAME"))
+            .unwrap_or_else(|| "Linux".to_string());
+        let kernel = [release, field(|u| u.version())]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ");
+        OsInfo {
+            name,
+            version: String::new(),
+            kernel,
+        }
+    } else if cfg!(target_os = "macos") {
+        let version = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
+            .ok()
+            .and_then(|t| plist_string(&t, "ProductVersion"))
+            .unwrap_or_default();
+        OsInfo {
+            name: "macOS".to_string(),
+            version,
+            kernel: release,
+        }
+    } else {
+        OsInfo {
+            name: field(|u| u.sysname()),
+            version: release.clone(),
+            kernel: release,
+        }
+    }
+}
+
+/// The value of `key=` in an os-release file, unquoted.
+fn os_release_value(text: &str, key: &str) -> Option<String> {
+    let v = text
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?
+        .trim()
+        .trim_matches(['"', '\'']);
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+/// The `<string>` after `<key>key</key>` in a plist, by plain search.
+fn plist_string(text: &str, key: &str) -> Option<String> {
+    let after = &text[text.find(&format!("<key>{key}</key>"))?..];
+    let rest = &after[after.find("<string>")? + "<string>".len()..];
+    let v = rest[..rest.find("</string>")?].trim();
+    (!v.is_empty()).then(|| v.to_string())
 }
 
 // ---------------------------------------------------------------------------

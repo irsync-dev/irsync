@@ -116,24 +116,48 @@ pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
     Ok(DaemonLock { _file: file })
 }
 
+/// What the lock in a state folder says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockState {
+    NotHeld,
+    Held(LockInfo),
+    /// The lock could not be checked; the text says why.
+    Unknown(String),
+}
+
+/// Like [`probe`], but tells a lock that is free from one that could not be
+/// checked. It takes the lock for a moment to test it and writes nothing.
+pub fn check(state_dir: &Path) -> LockState {
+    // No state folder: no daemon can hold a lock there.
+    let Ok(state_dir) = irsync_engine::config::paths::require_state_dir(state_dir) else {
+        return LockState::NotHeld;
+    };
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(state_dir.join(LOCK_NAME))
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return LockState::NotHeld,
+        Err(e) => return LockState::Unknown(e.to_string()),
+    };
+    match irsync_engine::platform::try_lock_file(&file) {
+        Ok(()) => {
+            let _ = irsync_engine::platform::unlock_file(&file);
+            LockState::NotHeld
+        }
+        Err(TryLockError::WouldBlock) => LockState::Held(read_info(&mut file)),
+        Err(TryLockError::Error(e)) => LockState::Unknown(e.to_string()),
+    }
+}
+
 /// `Some` when a live daemon holds the lock in `state_dir`. If the holder's
 /// record is empty or unparseable (it is being written), the result is
 /// `LockInfo { pid: 0, .. }`: held, owner unknown.
 pub fn probe(state_dir: &Path) -> Option<LockInfo> {
-    // No state folder: no daemon can hold a lock there.
-    let state_dir = irsync_engine::config::paths::require_state_dir(state_dir).ok()?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(state_dir.join(LOCK_NAME))
-        .ok()?;
-    match irsync_engine::platform::try_lock_file(&file) {
-        Ok(()) => {
-            let _ = irsync_engine::platform::unlock_file(&file);
-            None
-        }
-        Err(TryLockError::WouldBlock) => Some(read_info(&mut file)),
-        Err(TryLockError::Error(_)) => None,
+    match check(state_dir) {
+        LockState::Held(info) => Some(info),
+        _ => None,
     }
 }
 
@@ -149,5 +173,24 @@ mod tests {
             acquire(Path::new("")).map(|_| ()),
             Err(LockError::NoPlace(NoPlace::State))
         ));
+    }
+
+    #[test]
+    fn check_tells_held_from_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(check(dir.path()), LockState::NotHeld);
+        let lock = acquire(dir.path()).unwrap();
+        match check(dir.path()) {
+            LockState::Held(info) => assert_eq!(info.pid, std::process::id()),
+            other => panic!("{other:?}"),
+        }
+        drop(lock);
+        let f = dir.path().join(LOCK_NAME);
+        irsync_engine::platform::set_mode_path_following(&f, 0o000).unwrap();
+        if std::fs::File::open(&f).is_ok() {
+            // Running as root, or on a system without modes: nothing stops us.
+            return;
+        }
+        assert!(matches!(check(dir.path()), LockState::Unknown(_)));
     }
 }

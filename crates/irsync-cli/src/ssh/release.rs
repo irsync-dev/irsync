@@ -190,7 +190,8 @@ pub fn fetch(tag: &str, target: &str) -> Result<Fetched> {
     })
 }
 
-fn sha256_of(path: &Path) -> Result<String> {
+/// The SHA-256 of the file at `path`, in lower-case hex, read 64 KiB at a time.
+pub(crate) fn sha256_of(path: &Path) -> Result<String> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mut hasher = Sha256::new();
