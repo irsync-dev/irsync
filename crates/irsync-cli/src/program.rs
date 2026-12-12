@@ -37,6 +37,10 @@ use irsync_telemetry_sinks::init::trace_files_from_env;
 use irsync_telemetry_sinks::{self as telemetry, OtlpConfig, Telemetry, TelemetryConfig};
 
 mod remote;
+// `show --debug` and `--redacted` are built in steps; the printers that
+// use these facts come next (#667).
+#[allow(dead_code)]
+mod show;
 
 /// A line on stderr that says what a command did; nothing with `-q`.
 /// Errors do not go through here: they print anyway.

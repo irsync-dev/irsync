@@ -1,0 +1,918 @@
+//! What `show` prints, found only when a printer asks for it (ADR-0042,
+//! "One gathering layer, filled lazily"). Each group is filled once, the
+//! first time it is asked for, and only reads: no key is made, no
+//! passphrase asked for, no file written. A fact that cannot be found is
+//! an `error` in its group, and the rest goes on.
+//!
+//! While it gathers, [`Facts`] records what is private ([`Private`]), so
+//! the output can hide it.
+
+mod config;
+mod index;
+
+use std::cell::{OnceCell, RefCell};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use irsync_daemon::daemon_lock::{self, LockState};
+use irsync_engine::build_info::{BuildInfo, LONG_VERSION};
+use irsync_engine::config::file::Config;
+use irsync_engine::config::paths::{self, Paths};
+use irsync_engine::config::settings::Settings;
+use irsync_engine::identity::{client_key_path, open_to_others, read_public};
+use irsync_engine::platform;
+use toml_edit::DocumentMut;
+
+use super::node::Node;
+use crate::cli::FilesArgs;
+use crate::ssh::service::{self, Manager};
+
+/// How long an index file may stay locked by another process before it
+/// is that file's error.
+const INDEX_BUSY: Duration = Duration::from_secs(1);
+/// How long `systemctl` or `launchctl` may take to answer.
+const SERVICE_DEADLINE: Duration = Duration::from_secs(2);
+
+/// Which kind of name the config gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    Server,
+    Client,
+    Export,
+}
+
+/// What the gathered facts hold that is private, each value once, in the
+/// order it was met.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Private {
+    pub home: Option<String>,
+    pub host: Option<String>,
+    pub user: Option<String>,
+    pub uid: Option<String>,
+    /// Server, client and export names, in config order.
+    pub names: Vec<(NameKind, String)>,
+    /// Export roots and index roots: the user's data.
+    pub roots: Vec<String>,
+    /// Full EndpointIds.
+    pub ids: Vec<String>,
+    /// Addresses, relay URLs, public key lines and index file hashes.
+    pub secrets: Vec<String>,
+}
+
+impl Private {
+    fn note_name(&mut self, kind: NameKind, name: &str) {
+        if !name.is_empty() && !self.names.iter().any(|(k, n)| *k == kind && n == name) {
+            self.names.push((kind, name.to_string()));
+        }
+    }
+
+    fn note_root(&mut self, v: &str) {
+        note(&mut self.roots, v);
+    }
+
+    fn note_id(&mut self, v: &str) {
+        note(&mut self.ids, v);
+    }
+
+    fn note_secret(&mut self, v: &str) {
+        note(&mut self.secrets, v);
+    }
+}
+
+fn note(list: &mut Vec<String>, v: &str) {
+    if !v.is_empty() && !list.iter().any(|x| x == v) {
+        list.push(v.to_string());
+    }
+}
+
+/// The facts `show` prints, each gathered the first time it is asked for.
+pub struct Facts<'a> {
+    files: &'a FilesArgs,
+    /// The environment every lookup of `Facts` itself reads.
+    vars: Vec<(String, OsString)>,
+    private: RefCell<Private>,
+    paths: OnceCell<Paths>,
+    config: OnceCell<Result<Config, String>>,
+    /// The config file as TOML reads it, before irsync checks it.
+    raw: OnceCell<Result<DocumentMut, String>>,
+    /// The settings when the config does not load.
+    defaults: OnceCell<Settings>,
+    /// This binary, links resolved.
+    exe: OnceCell<Result<PathBuf, String>>,
+    build: OnceCell<Node>,
+    binary: OnceCell<Node>,
+    path_hits: OnceCell<Node>,
+    config_file: OnceCell<Node>,
+    client_identity: OnceCell<Node>,
+    daemon_identity: OnceCell<Node>,
+    state: OnceCell<Node>,
+    daemon: OnceCell<Node>,
+    service: OnceCell<Node>,
+    index: OnceCell<Node>,
+    env: OnceCell<Node>,
+    system: OnceCell<Node>,
+}
+
+impl<'a> Facts<'a> {
+    /// The facts for this process and its environment.
+    pub fn new(files: &'a FilesArgs) -> Facts<'a> {
+        let vars = std::env::vars_os()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v))
+            .collect();
+        Facts::with_env(files, vars)
+    }
+
+    /// The facts with `vars` as the environment `Facts` reads. Code in
+    /// other crates that it calls (the default paths) still reads the
+    /// process's own.
+    pub fn with_env(files: &'a FilesArgs, vars: Vec<(String, OsString)>) -> Facts<'a> {
+        Facts {
+            files,
+            vars,
+            private: RefCell::default(),
+            paths: OnceCell::new(),
+            config: OnceCell::new(),
+            raw: OnceCell::new(),
+            defaults: OnceCell::new(),
+            exe: OnceCell::new(),
+            build: OnceCell::new(),
+            binary: OnceCell::new(),
+            path_hits: OnceCell::new(),
+            config_file: OnceCell::new(),
+            client_identity: OnceCell::new(),
+            daemon_identity: OnceCell::new(),
+            state: OnceCell::new(),
+            daemon: OnceCell::new(),
+            service: OnceCell::new(),
+            index: OnceCell::new(),
+            env: OnceCell::new(),
+            system: OnceCell::new(),
+        }
+    }
+
+    /// The variable `name`; on Windows, whatever its case.
+    fn var(&self, name: &str) -> Option<&OsString> {
+        self.vars
+            .iter()
+            .find(|(k, _)| {
+                if cfg!(windows) {
+                    k.eq_ignore_ascii_case(name)
+                } else {
+                    k == name
+                }
+            })
+            .map(|(_, v)| v)
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        platform::home_dir(&|name| self.var(name).cloned())
+    }
+
+    /// The config file's path.
+    pub fn paths(&self) -> &Paths {
+        self.paths
+            .get_or_init(|| Paths::resolve(self.files.config.as_deref()))
+    }
+
+    /// The config, loaded as every command loads it; the error as text.
+    pub fn config(&self) -> &Result<Config, String> {
+        self.config.get_or_init(|| {
+            // The names it holds are private, also for plain `show`.
+            let _ = self.raw();
+            let config = Config::load(self.paths()).map_err(|e| e.to_string());
+            if let Ok(c) = &config {
+                let mut p = self.private.borrow_mut();
+                for e in c.exports.exports.values() {
+                    p.note_root(&e.path.to_string_lossy());
+                }
+            }
+            config
+        })
+    }
+
+    /// The config file as TOML reads it; a missing file is an empty one.
+    fn raw(&self) -> &Result<DocumentMut, String> {
+        self.raw.get_or_init(|| {
+            let path = &self.paths().config;
+            let text = if path.as_os_str().is_empty() {
+                String::new()
+            } else {
+                match std::fs::read_to_string(path) {
+                    Ok(t) => t,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    Err(e) => return Err(format!("{}: {e}", path.display())),
+                }
+            };
+            let doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+            config::note(&doc, &mut self.private.borrow_mut());
+            Ok(doc)
+        })
+    }
+
+    /// Whether the config file sets the key at `path`.
+    fn sets(&self, path: &[&str]) -> bool {
+        self.raw().as_ref().is_ok_and(|d| config::has(d, path))
+    }
+
+    /// The settings of the config, or the defaults when it does not load.
+    fn settings(&self) -> &Settings {
+        match self.config() {
+            Ok(c) => &c.settings,
+            Err(_) => self.defaults.get_or_init(Settings::default),
+        }
+    }
+
+    /// This binary, links resolved.
+    fn exe(&self) -> &Result<PathBuf, String> {
+        self.exe.get_or_init(|| {
+            std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// Whether `p` is this binary, after resolving links.
+    fn is_this(&self, p: &Path) -> bool {
+        match (self.exe(), std::fs::canonicalize(p)) {
+            (Ok(exe), Ok(p)) => *exe == p,
+            _ => false,
+        }
+    }
+
+    /// irsync's build: as `--version` prints it, and what it was built with.
+    pub fn build(&self) -> &Node {
+        self.build.get_or_init(|| {
+            let b = BuildInfo::current();
+            Node::map()
+                .with("version", b.version)
+                .with("commit", b.commit)
+                .with("dirty", b.dirty)
+                .with("commit_date", b.date)
+                .with("os", std::env::consts::OS)
+                .with("arch", std::env::consts::ARCH)
+                .with("otel", cfg!(feature = "otel"))
+                .with("sqlite", irsync_engine::index::sqlite_version())
+        })
+    }
+
+    /// The file this process runs from.
+    pub fn binary(&self) -> &Node {
+        self.binary.get_or_init(|| {
+            let started_as = std::env::args_os()
+                .next()
+                .map(|a| a.to_string_lossy().into_owned());
+            let exe = match self.exe() {
+                Ok(exe) => exe,
+                Err(e) => {
+                    return Node::map()
+                        .with("path", Node::Null)
+                        .with("started_as", started_as)
+                        .with("error", e.as_str())
+                }
+            };
+            let n = Node::map()
+                .with("path", Node::path(exe))
+                .with("started_as", started_as);
+            let meta = match std::fs::metadata(exe) {
+                Ok(m) => m,
+                Err(e) => return n.with("error", e.to_string()),
+            };
+            let n = n
+                .with("size", meta.len())
+                .with("modified", file_time(&meta));
+            match crate::ssh::release::sha256_of(exe) {
+                Ok(sum) => n.with("sha256", sum),
+                Err(e) => n.with("sha256", Node::Null).with("error", format!("{e:#}")),
+            }
+        })
+    }
+
+    /// Every `irsync` on `PATH`, in order.
+    pub fn path_hits(&self) -> &Node {
+        self.path_hits.get_or_init(|| {
+            let names: Vec<String> = if cfg!(windows) {
+                let exts = self
+                    .var("PATHEXT")
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_string());
+                exts.split(';')
+                    .filter(|e| !e.is_empty())
+                    .map(|e| format!("irsync{e}"))
+                    .collect()
+            } else {
+                vec![format!("irsync{}", std::env::consts::EXE_SUFFIX)]
+            };
+            let mut hits = Vec::new();
+            if let Some(path) = self.var("PATH") {
+                for dir in std::env::split_paths(path) {
+                    for name in &names {
+                        let candidate = dir.join(name);
+                        if candidate.is_file() {
+                            hits.push(
+                                Node::map()
+                                    .with("path", Node::path(&candidate))
+                                    .with("is_this", self.is_this(&candidate)),
+                            );
+                        }
+                    }
+                }
+            }
+            Node::map().with("hits", Node::List(hits))
+        })
+    }
+
+    /// The config file: where, whether it loads, and every key it sets.
+    pub fn config_file(&self) -> &Node {
+        self.config_file.get_or_init(|| {
+            let path = &self.paths().config;
+            let n = Node::map()
+                .with("dir", Node::path(&paths::config_dir()))
+                .with("path", Node::path(path));
+            let (n, stat_error) = stat(n, path);
+            let keys = match self.raw() {
+                Ok(doc) => config::keys(doc),
+                Err(_) => Vec::new(),
+            };
+            let error = stat_error
+                .or_else(|| self.config().as_ref().err().cloned())
+                .or_else(|| self.raw().as_ref().err().cloned());
+            let n = n.with("parses", self.config().is_ok());
+            let n = match error {
+                Some(e) => n.with("error", e),
+                None => n,
+            };
+            n.with("keys", Node::List(keys))
+        })
+    }
+
+    /// The client's key file, and where that choice came from.
+    pub fn client_identity(&self) -> &Node {
+        self.client_identity.get_or_init(|| {
+            let s = self.settings();
+            let (path, ssh, by) = match &self.files.identity {
+                Some(p) => (p.as_path(), None, "--identity"),
+                None => (
+                    s.identity.as_path(),
+                    s.ssh_identity.as_deref(),
+                    if self.sets(&["defaults", "identity"]) {
+                        "config"
+                    } else {
+                        "default"
+                    },
+                ),
+            };
+            let key = client_key_path(path, ssh);
+            let by = if key != path { "ssh key" } else { by };
+            self.identity(key, by, "irsync")
+        })
+    }
+
+    /// The daemon's key file.
+    pub fn daemon_identity(&self) -> &Node {
+        self.daemon_identity.get_or_init(|| {
+            let by = if self.sets(&["daemon", "identity"]) {
+                "config"
+            } else {
+                "default"
+            };
+            let path = &self.settings().daemon.identity;
+            self.identity(path, by, "irsync-daemon")
+        })
+    }
+
+    /// One identity group, from the key file's public half only.
+    fn identity(&self, path: &Path, by: &str, comment: &str) -> Node {
+        let exists = !path.as_os_str().is_empty() && path.symlink_metadata().is_ok();
+        let n = Node::map()
+            .with("path", Node::path(path))
+            .with("chosen_by", by)
+            .with("exists", exists);
+        let unknown = |n: Node| {
+            n.with("encrypted", Node::Null)
+                .with("open_to_others", Node::Null)
+                .with("endpoint_id", Node::Null)
+                .with("public_key", Node::Null)
+        };
+        if !exists {
+            return unknown(n);
+        }
+        match read_public(path, comment) {
+            Ok(key) => {
+                let id = key.id.to_string();
+                let mut p = self.private.borrow_mut();
+                p.note_id(&id);
+                p.note_secret(&key.line);
+                n.with("encrypted", key.encrypted)
+                    .with("open_to_others", open_to_others(path))
+                    .with("endpoint_id", id)
+                    .with("public_key", key.line)
+            }
+            Err(e) => unknown(n).with("error", e.to_string()),
+        }
+    }
+
+    /// The state directory.
+    pub fn state(&self) -> &Node {
+        self.state.get_or_init(|| {
+            let dir = &self.settings().state_dir;
+            let by = if self.sets(&["state_dir"]) {
+                "config"
+            } else {
+                "default"
+            };
+            Node::map()
+                .with("dir", Node::path(dir))
+                .with("chosen_by", by)
+                .with("exists", !dir.as_os_str().is_empty() && dir.is_dir())
+        })
+    }
+
+    /// Whether a daemon holds the state directory's lock, and which.
+    pub fn daemon(&self) -> &Node {
+        self.daemon
+            .get_or_init(|| match daemon_lock::check(&self.settings().state_dir) {
+                LockState::NotHeld => Node::map().with("lock", "not held"),
+                LockState::Held(info) => Node::map()
+                    .with("lock", "held")
+                    .with("pid", i64::from(info.pid))
+                    .with("exe", Node::path(&info.exe))
+                    .with("version", info.version.as_str())
+                    .with("is_this_binary", self.is_this(&info.exe))
+                    .with("is_this_version", info.version == *LONG_VERSION),
+                LockState::Unknown(e) => Node::map().with("lock", "unknown").with("error", e),
+            })
+    }
+
+    /// The user service: its manager, its file, whether it runs, its log.
+    pub fn service(&self) -> &Node {
+        self.service.get_or_init(|| {
+            let log_file = || {
+                let path = service::daemon_log(&self.settings().state_dir);
+                let n = Node::map()
+                    .with("kind", "file")
+                    .with("path", Node::path(&path));
+                stat(n, &path).0
+            };
+            let Some(m) = platform::service_manager() else {
+                return Node::map()
+                    .with("manager", "none")
+                    .with("reachable", false)
+                    .with("log", log_file());
+            };
+            let (name, reachable, log) = match m {
+                Manager::Systemd => (
+                    "systemd",
+                    service::run_until(
+                        "systemctl",
+                        &["--user", "show-environment"],
+                        Some(SERVICE_DEADLINE),
+                    )
+                    .is_ok(),
+                    Node::map().with("kind", "journal"),
+                ),
+                Manager::Launchd => ("launchd", service::detect().is_some(), log_file()),
+            };
+            let n = Node::map()
+                .with("manager", name)
+                .with("reachable", reachable);
+            let Some(home) = self.home() else {
+                return n
+                    .with("log", log)
+                    .with("error", "no home directory, so no service file");
+            };
+            let path = service::unit_path(&home, m);
+            let text = std::fs::read_to_string(&path);
+            let mut error = match &text {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    Some(format!("{}: {e}", path.display()))
+                }
+                _ => None,
+            };
+            let text = text.ok();
+            let starts = text
+                .as_deref()
+                .and_then(|t| service::service_binary(t, m, &home));
+            let active = if reachable {
+                match service::query(m, SERVICE_DEADLINE) {
+                    Ok(a) => Node::Bool(a),
+                    Err(e) => {
+                        error.get_or_insert(e);
+                        Node::Null
+                    }
+                }
+            } else {
+                Node::Null
+            };
+            let n = n
+                .with("path", Node::path(&path))
+                .with("exists", path.symlink_metadata().is_ok())
+                .with(
+                    "written_by_irsync",
+                    text.as_deref().map(|t| t.contains(service::MARKER)),
+                )
+                .with("starts", starts.as_deref().map(Node::path))
+                .with(
+                    "starts_this_binary",
+                    starts.as_deref().map(|s| self.is_this(s)),
+                )
+                .with("active", active)
+                .with("log", log);
+            match error {
+                Some(e) => n.with("error", e),
+                None => n,
+            }
+        })
+    }
+
+    /// The index files in the state directory.
+    pub fn index(&self) -> &Node {
+        self.index.get_or_init(|| {
+            let state = &self.settings().state_dir;
+            let dir = if state.as_os_str().is_empty() {
+                PathBuf::new()
+            } else {
+                state.join("index")
+            };
+            index::group(&dir, &mut self.private.borrow_mut())
+        })
+    }
+
+    /// The variables irsync reads, set or not, by name.
+    /// `IRSYNC_PASSPHRASE` only ever says whether it is set.
+    pub fn env(&self) -> &Node {
+        self.env.get_or_init(|| {
+            let mut names: Vec<String> = [
+                "APPDATA",
+                "HOME",
+                "IRSYNC_PASSPHRASE",
+                "LOCALAPPDATA",
+                "RUST_LOG",
+                "USERPROFILE",
+                "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME",
+            ]
+            .map(String::from)
+            .into();
+            for (k, _) in &self.vars {
+                if k.starts_with("IRSYNC_") || k.starts_with("OTEL_") {
+                    names.push(k.clone());
+                }
+            }
+            names.sort();
+            names.dedup();
+            let vars = names
+                .into_iter()
+                .map(|name| {
+                    let value = self.var(&name).map(|v| {
+                        if name == "IRSYNC_PASSPHRASE" {
+                            "<set>".to_string()
+                        } else {
+                            v.to_string_lossy().into_owned()
+                        }
+                    });
+                    Node::map().with("name", name).with("value", value)
+                })
+                .collect();
+            Node::map().with("vars", Node::List(vars))
+        })
+    }
+
+    /// The system this runs on.
+    pub fn system(&self) -> &Node {
+        self.system.get_or_init(|| {
+            let os = platform::os_info();
+            Node::map()
+                .with("os", os.name)
+                .with("os_version", os.version)
+                .with("kernel", os.kernel)
+                .with("arch", std::env::consts::ARCH)
+        })
+    }
+
+    /// What the groups gathered so far hold that is private, with the
+    /// home directory, host name, user name and uid.
+    pub fn private(&self) -> Private {
+        let mut p = self.private.borrow().clone();
+        p.home = self
+            .home()
+            .map(|h| h.to_string_lossy().into_owned())
+            .filter(|h| !h.is_empty());
+        p.host = platform::host_name().ok().filter(|h| !h.is_empty());
+        let uid = platform::euid();
+        p.user = platform::user_name(uid).filter(|u| !u.is_empty());
+        // Windows has no Unix uid: its stand-in 0 is no fact about the user.
+        p.uid = cfg!(unix).then(|| uid.to_string());
+        p
+    }
+
+    /// The names of the groups gathered so far.
+    #[cfg(test)]
+    fn filled(&self) -> Vec<&'static str> {
+        [
+            ("build", self.build.get().is_some()),
+            ("binary", self.binary.get().is_some()),
+            ("path_hits", self.path_hits.get().is_some()),
+            ("config_file", self.config_file.get().is_some()),
+            ("client_identity", self.client_identity.get().is_some()),
+            ("daemon_identity", self.daemon_identity.get().is_some()),
+            ("state", self.state.get().is_some()),
+            ("daemon", self.daemon.get().is_some()),
+            ("service", self.service.get().is_some()),
+            ("index", self.index.get().is_some()),
+            ("env", self.env.get().is_some()),
+            ("system", self.system.get().is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, filled)| filled.then_some(name))
+        .collect()
+    }
+}
+
+/// A file's modification time, RFC 3339 in UTC.
+fn file_time(meta: &std::fs::Metadata) -> Option<String> {
+    let t = meta.modified().ok()?;
+    jiff::Timestamp::try_from(t).ok().map(|t| t.to_string())
+}
+
+/// `n` with `exists`, `size` and `modified` of the file at `path`, and the
+/// error when it is there but cannot be looked at.
+fn stat(n: Node, path: &Path) -> (Node, Option<String>) {
+    match std::fs::metadata(path) {
+        Ok(m) => (
+            n.with("exists", true)
+                .with("size", m.len())
+                .with("modified", file_time(&m)),
+            None,
+        ),
+        Err(e) => {
+            let error = (e.kind() != std::io::ErrorKind::NotFound && !path.as_os_str().is_empty())
+                .then(|| format!("{}: {e}", path.display()));
+            (n.with("exists", false), error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// A config file with `text` in a temp folder, and the flags naming it.
+    fn setup(text: &str) -> (tempfile::TempDir, FilesArgs) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("irsync.toml");
+        std::fs::write(&config, text).unwrap();
+        let files = FilesArgs {
+            config: Some(config),
+            passphrase_file: None,
+            identity: None,
+        };
+        (tmp, files)
+    }
+
+    /// A path as a TOML literal string, which needs no escapes.
+    fn lit(p: &Path) -> String {
+        format!("'{}'", p.display())
+    }
+
+    /// Every key and string in `n`.
+    fn strings(n: &Node, out: &mut Vec<String>) {
+        match n {
+            Node::Str(s) => out.push(s.clone()),
+            Node::List(l) => l.iter().for_each(|i| strings(i, out)),
+            Node::Map(m) => m.iter().for_each(|(k, v)| {
+                out.push(k.clone());
+                strings(v, out)
+            }),
+            _ => {}
+        }
+    }
+
+    fn keys(facts: &Facts) -> Vec<String> {
+        let Some(Node::List(keys)) = facts.config_file().get("keys") else {
+            panic!("no keys in {:?}", facts.config_file());
+        };
+        keys.iter()
+            .map(|k| match k.get("key") {
+                Some(Node::Str(s)) => s.clone(),
+                other => panic!("key {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Asking for the config and the client key runs no service command
+    /// and opens no index.
+    #[test]
+    fn plain_getters_touch_nothing_else() {
+        let (_tmp, files) = setup("unsafe_config_allowed = true\n");
+        let facts = Facts::with_env(&files, Vec::new());
+        assert!(
+            facts.config().is_ok(),
+            "{:?}",
+            facts.config().as_ref().err()
+        );
+        facts.client_identity();
+        let filled = facts.filled();
+        assert!(!filled.contains(&"service"), "{filled:?}");
+        assert!(!filled.contains(&"index"), "{filled:?}");
+        assert!(!filled.contains(&"daemon"), "{filled:?}");
+        assert!(filled.contains(&"client_identity"), "{filled:?}");
+    }
+
+    /// The keys come in the order the file has them, tables included,
+    /// spelled as `config list` spells them.
+    #[test]
+    fn config_keys_keep_file_order() {
+        let (_tmp, files) = setup(
+            "unsafe_config_allowed = true\n\
+             [daemon]\nlisten = [\"0.0.0.0:7000\"]\n\
+             [servers.zeta]\nrelay = \"disabled\"\n\
+             [defaults]\nparallel = 4\n\
+             [servers.alpha]\nrelay = \"connect\"\n\
+             [exports.\"my photos\"]\npath = \"/p\"\n",
+        );
+        let facts = Facts::with_env(&files, Vec::new());
+        assert_eq!(
+            keys(&facts),
+            [
+                "unsafe_config_allowed",
+                "daemon.listen",
+                "servers.zeta.relay",
+                "defaults.parallel",
+                "servers.alpha.relay",
+                "exports.\"my photos\".path",
+            ]
+        );
+        let first = facts.config_file().get("keys").and_then(|k| match k {
+            Node::List(l) => l.get(3).cloned(),
+            _ => None,
+        });
+        assert_eq!(
+            first.and_then(|k| k.get("value").cloned()),
+            Some(Node::Int(4))
+        );
+    }
+
+    /// A key irsync does not know fails the parse, and the dump still has
+    /// every key the file holds.
+    #[test]
+    fn bad_config_still_dumps_what_toml_reads() {
+        let (_tmp, files) =
+            setup("unsafe_config_allowed = true\n[defaults]\nno_such_key = \"x\"\n");
+        let facts = Facts::with_env(&files, Vec::new());
+        let c = facts.config_file();
+        assert_eq!(c.get("parses"), Some(&Node::Bool(false)));
+        assert!(matches!(c.get("error"), Some(Node::Str(_))), "{c:?}");
+        assert!(keys(&facts).contains(&"defaults.no_such_key".to_string()));
+    }
+
+    /// The passphrase's value is never kept, only that it is set.
+    #[test]
+    fn passphrase_value_is_never_kept() {
+        let (_tmp, files) = setup("");
+        let vars = vec![
+            ("IRSYNC_PASSPHRASE".to_string(), OsString::from("hunter2")),
+            ("IRSYNC_RSH".to_string(), OsString::from("ssh -p 2")),
+            ("UNRELATED".to_string(), OsString::from("nope")),
+        ];
+        let facts = Facts::with_env(&files, vars);
+        let mut all = Vec::new();
+        strings(facts.env(), &mut all);
+        assert!(all.iter().all(|s| !s.contains("hunter2")), "{all:?}");
+        assert!(all.iter().any(|s| s == "<set>"), "{all:?}");
+        assert!(all.iter().any(|s| s == "ssh -p 2"), "{all:?}");
+        assert!(all.iter().all(|s| s != "UNRELATED"), "{all:?}");
+        assert!(!format!("{:?}", facts.private()).contains("hunter2"));
+    }
+
+    /// A missing client key is reported missing, and not made.
+    #[test]
+    fn missing_key_is_reported_not_generated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = tmp.path().join("id_ed25519");
+        let (_c, files) = setup(&format!(
+            "unsafe_config_allowed = true\n[defaults]\nidentity = {}\n",
+            lit(&key)
+        ));
+        let facts = Facts::with_env(&files, Vec::new());
+        let id = facts.client_identity();
+        assert_eq!(id.get("exists"), Some(&Node::Bool(false)), "{id:?}");
+        assert_eq!(id.get("chosen_by"), Some(&Node::Str("config".into())));
+        assert!(!key.exists());
+
+        // Named on the command line: the same, and said so.
+        let flag = FilesArgs {
+            identity: Some(PathBuf::from(&key)),
+            ..files
+        };
+        let facts = Facts::with_env(&flag, Vec::new());
+        let id = facts.client_identity();
+        assert_eq!(id.get("chosen_by"), Some(&Node::Str("--identity".into())));
+        assert_eq!(id.get("exists"), Some(&Node::Bool(false)));
+        assert!(!key.exists());
+    }
+
+    /// Names, ids, roots and addresses are recorded as the file has them,
+    /// names in config order.
+    #[test]
+    fn private_values_are_recorded() {
+        let id = iroh::SecretKey::from_bytes(&[7; 32]).public().to_string();
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("photos");
+        let (_tmp, files) = setup(&format!(
+            "unsafe_config_allowed = true\n\
+             [servers.zeta]\nendpoint_id = \"{id}\"\naddress = [\"10.0.0.1:7000\"]\n\
+             [clients.phone]\nclient_id = \"{id}\"\n\
+             [servers.alpha]\nendpoint_id = \"{id}\"\nrelay = \"https://relay.example\"\n\
+             [exports.photos]\npath = {}\n",
+            lit(&root)
+        ));
+        let facts = Facts::with_env(&files, Vec::new());
+        assert!(
+            facts.config().is_ok(),
+            "{:?}",
+            facts.config().as_ref().err()
+        );
+        let p = facts.private();
+        assert_eq!(
+            p.names,
+            [
+                (NameKind::Server, "zeta".to_string()),
+                (NameKind::Server, "alpha".to_string()),
+                (NameKind::Client, "phone".to_string()),
+                (NameKind::Export, "photos".to_string()),
+            ]
+        );
+        assert_eq!(p.ids, [id]);
+        assert!(
+            p.roots.contains(&root.to_string_lossy().into_owned()),
+            "{p:?}"
+        );
+        assert!(p.secrets.contains(&"10.0.0.1:7000".to_string()), "{p:?}");
+        assert!(p.secrets.contains(&"https://relay.example".to_string()));
+    }
+
+    /// A key that exists: its public half is read, and its id and line
+    /// recorded as private.
+    #[test]
+    fn existing_key_is_read_and_recorded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = tmp.path().join("id_ed25519");
+        let secret = irsync_engine::identity::generate_openssh(&key, "irsync").unwrap();
+        let files = FilesArgs {
+            config: Some(tmp.path().join("none.toml")),
+            passphrase_file: None,
+            identity: Some(key),
+        };
+        let facts = Facts::with_env(&files, Vec::new());
+        let id = facts.client_identity();
+        let want = secret.public().to_string();
+        assert_eq!(id.get("endpoint_id"), Some(&Node::Str(want.clone())));
+        assert_eq!(id.get("encrypted"), Some(&Node::Bool(false)));
+        let p = facts.private();
+        assert_eq!(p.ids, [want]);
+        assert!(
+            p.secrets.iter().any(|s| s.starts_with("ssh-ed25519 ")),
+            "{p:?}"
+        );
+    }
+
+    /// Every group gathers on this machine without stopping, and a fact it
+    /// cannot find is an error in its group, not a failure. All but the
+    /// binary, whose hash takes seconds in a debug build; the end-to-end
+    /// tests cover it.
+    #[test]
+    fn every_group_gathers() {
+        let data = tempfile::tempdir().unwrap();
+        let (_tmp, files) = setup(&format!(
+            "unsafe_config_allowed = true\nstate_dir = {}\n",
+            lit(&data.path().join("no-such-state"))
+        ));
+        let vars = std::env::vars_os()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v))
+            .collect();
+        let facts = Facts::with_env(&files, vars);
+        for g in [
+            facts.build(),
+            facts.path_hits(),
+            facts.config_file(),
+            facts.client_identity(),
+            facts.daemon_identity(),
+            facts.state(),
+            facts.daemon(),
+            facts.service(),
+            facts.index(),
+            facts.env(),
+            facts.system(),
+        ] {
+            assert!(matches!(g, Node::Map(m) if !m.is_empty()), "{g:?}");
+        }
+        assert_eq!(facts.filled().len(), 11);
+        assert_eq!(facts.state().get("exists"), Some(&Node::Bool(false)));
+        assert_eq!(
+            facts.daemon().get("lock"),
+            Some(&Node::Str("not held".into()))
+        );
+    }
+}
