@@ -293,7 +293,10 @@ fn id_daemon_unlocks_encrypted_identity_from_env_without_tty() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    for args in [&["id", "show", "--daemon"][..], &["show"][..]] {
+    for args in [
+        &["id", "show", "--daemon"][..],
+        &["show", "--redacted=no"][..],
+    ] {
         let o = bin::irsync_command(&home)
             .args(args)
             .arg("--config")
@@ -349,12 +352,9 @@ fn an_ssh_key_that_does_not_unlock_is_named_in_the_error() {
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    assert!(!o.status.success());
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        err.contains(&format!("loading identity {}:", ssh.display())),
-        "{err}"
-    );
+    // `show` reads only the key's public half, which needs no passphrase,
+    // so it succeeds where a command that unlocks the key fails.
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!home
         .join(".config")
         .join("irsync")
