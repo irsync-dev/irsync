@@ -122,7 +122,7 @@ libc = "0.2"
 winapi-util = "0.1.11"
 # Windows only (fileset, filegen): the change time, reparse tags and hole
 # punching, which no safe wrapper does.
-windows-sys = "0.61"
+windows-sys = "0.101"
 # Windows only (fileset): the CPU time of a thread.
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
