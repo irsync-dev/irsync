@@ -401,9 +401,17 @@ async fn push_with_unwritable_dest_dir_exits_23() {
         assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
         let failed: Vec<&[u8]> = out.errors.iter().map(|(p, _)| p.as_bytes()).collect();
         // The mkdir failure and its child are only known to the daemon: they
-        // reach the client through SessionDone.
+        // reach the client through SessionDone, the child counted under its
+        // directory.
         assert!(failed.contains(&&b"ro/sub"[..]), "{:?}", out.errors);
-        assert!(failed.contains(&&b"ro/sub/f.txt"[..]), "{:?}", out.errors);
+        assert!(
+            out.errors
+                .iter()
+                .any(|(p, m)| p.as_bytes() == b"ro/sub"
+                    && m.contains("1 entry below it not created")),
+            "{:?}",
+            out.errors
+        );
         assert!(failed.contains(&&b"ro/g.txt"[..]), "{:?}", out.errors);
         assert_eq!(fs::read(dst.join("ok.txt")).unwrap(), b"fine");
         assert!(!dst.join("ro/g.txt").exists());
@@ -797,6 +805,45 @@ async fn a_windows_receiver_places_files_with_and_without_p() {
                     );
                 }
                 assert!(h.dst(flow).join("d").is_dir(), "{what}");
+            }
+        }
+    })
+    .await;
+}
+
+/// A directory named like irsync's temporary files is left out with
+/// everything below it, as a listing (a dry-run pull) and as a sync. Left
+/// out on its own, the entries below it had no parent, and the receiver
+/// failed every one of them (#528).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_named_like_a_temp_file_is_left_out_whole() {
+    within30(async {
+        for dry_run in [false, true] {
+            for flow in [Flow::Push, Flow::Pull] {
+                let mut opts = archive_opts();
+                opts.dry_run = dry_run;
+                let (out, h) = sync_trees(
+                    |r| {
+                        fs::create_dir_all(r.join(".irsync.x.tmp/foo/bar")).unwrap();
+                        fs::write(r.join(".irsync.x.tmp/foo/bar/f"), b"f").unwrap();
+                        fs::write(r.join(".irsync.x.tmp/g"), b"g").unwrap();
+                        fs::create_dir(r.join("keep")).unwrap();
+                        fs::write(r.join("keep/f"), b"kept").unwrap();
+                    },
+                    |_| {},
+                    &opts,
+                    flow,
+                )
+                .await;
+                assert!(
+                    out.errors.is_empty(),
+                    "{flow:?} dry_run={dry_run}: {:?}",
+                    out.errors
+                );
+                assert!(!h.dst(flow).join(".irsync.x.tmp").exists());
+                if !dry_run {
+                    assert_eq!(fs::read(h.dst(flow).join("keep/f")).unwrap(), b"kept");
+                }
             }
         }
     })

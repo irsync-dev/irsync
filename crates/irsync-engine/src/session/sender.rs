@@ -1519,8 +1519,10 @@ impl SenderRole {
         self.vanished = vanished;
     }
 
-    /// Folds the receiver's own per-path errors in (those not already known
-    /// from a file ack).
+    /// Folds the receiver's own per-path errors in: not for a path this side
+    /// failed itself (the receiver only echoes it), nor one already known
+    /// from a file ack. The receiver may give one path more than one: a
+    /// directory that failed, then how many entries below it went with it.
     fn on_session_done(&mut self, d: SessionDone) {
         tracing::debug!(
             files = d.files_placed,
@@ -1529,8 +1531,13 @@ impl SenderRole {
         );
         for e in d.errors {
             let path = RelPath::new(&e.path).unwrap_or_default();
-            if !self.errors.iter().any(|(p, _)| *p == path) {
-                self.errors.push((path, format!("receiver: {}", e.message)));
+            let msg = format!("receiver: {}", e.message);
+            let known = self
+                .errors
+                .iter()
+                .any(|(p, m)| *p == path && (*m == msg || !m.starts_with("receiver: ")));
+            if !known {
+                self.errors.push((path, msg));
             }
         }
         let paths = |v: &[Vec<u8>]| -> Vec<RelPath> {
