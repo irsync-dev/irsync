@@ -1009,12 +1009,21 @@ fn deep_tree_does_not_overflow_the_stack() {
     } else {
         2000
     };
-    let mut deepest = dir.path().to_path_buf();
-    for _ in 0..depth {
-        deepest.push("d");
+    // Built from the bottom up, so that no call names a deep path: Windows takes time
+    // in proportion to a path's depth on every call, and create_dir_all on the deepest
+    // path took two minutes there. Each round moves the chain so far into a new top.
+    let build = tempfile::tempdir_in(dir.path()).unwrap();
+    let mut chain = build.path().join("0");
+    std::fs::create_dir(&chain).unwrap();
+    std::fs::write(chain.join("f"), "x").unwrap();
+    for i in 1..depth {
+        let top = build.path().join(i.to_string());
+        std::fs::create_dir(&top).unwrap();
+        std::fs::rename(&chain, top.join("d")).unwrap();
+        chain = top;
     }
-    std::fs::create_dir_all(&deepest).unwrap();
-    std::fs::write(deepest.join("f"), "x").unwrap();
+    std::fs::rename(&chain, dir.path().join("d")).unwrap();
+    drop(build);
     let (outcome, err) = run_update(dir.path(), Backend::Sqlite, false, false);
     assert_eq!(
         err,

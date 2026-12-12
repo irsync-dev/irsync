@@ -584,12 +584,15 @@ def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
         target_args = ["--target", os.environ["CARGO_BUILD_TARGET"]]
-    # GitHub's macOS runners are slow, so there the ci-macos profile leaves
-    # out slow tests that Linux covers (.config/nextest.toml). A Mac of your
-    # own runs them all.
+    # GitHub's macOS and Windows runners are slow, so there the ci-macos and
+    # ci-windows profiles leave out slow tests that Linux covers
+    # (.config/nextest.toml). A Mac or Windows machine of your own runs them
+    # all.
     profile = "ci"
     if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Darwin":
         profile = "ci-macos"
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Windows":
+        profile = "ci-windows"
     scope = ["--workspace"]
     # Re-runs the build script, which bakes in the git commit; a test
     # compares the two. A fresh checkout does not need it, a used one does.

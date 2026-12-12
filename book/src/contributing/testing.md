@@ -174,6 +174,12 @@ time there, while the code they test works the same on every OS. Linux CI
 runs them on every push, and a local run on a Mac runs them too. A test that
 checks something macOS-specific belongs in none of these files.
 
+The Windows CI jobs leave out `backpressure.rs` and `blocking_pool.rs` in
+the same way, through the `ci-windows` profile: on `windows-latest` each
+of their slow tests took over a minute, and that job is the slowest in CI. A
+local run on Windows runs them. A test that checks something Windows-specific
+belongs in neither file.
+
 ## The platform module
 
 Every platform-specific call irsync makes is in the

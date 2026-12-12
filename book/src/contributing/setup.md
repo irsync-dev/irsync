@@ -324,8 +324,9 @@ all` adds the slow network-fault tests that an everyday `cargo test` skips
 ([Testing](testing.md)). nextest does not run doc tests, so `cargo test
 --doc` runs those.
 
-On macOS, CI uses the `ci-macos` profile instead. It leaves out a few slow
-tests that work the same on every OS, which Linux CI still runs (see
+On macOS and Windows, CI uses the `ci-macos` or `ci-windows` profile
+instead. Each leaves out a few slow tests that work the same on every OS,
+which Linux CI still runs (see
 [Platform skips](testing.md#platform-skips)).
 
 The second clippy run keeps the build without the `otel` feature compiling

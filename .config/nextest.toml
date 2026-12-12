@@ -28,3 +28,13 @@ inherits = "ci"
 default-filter = """
 not (binary(backpressure) | binary(blocking_pool) | binary_id(irsync-netstress::e2e))
 """
+
+[profile.ci-windows]
+inherits = "ci"
+# The windows-latest job is the slowest in CI, and these two binaries hold
+# three of its slowest tests (about 80 s each there). They test code that
+# works the same on every OS; Linux CI runs them. A local run on Windows runs
+# them too, unless it asks for this profile.
+default-filter = """
+not (binary(backpressure) | binary(blocking_pool))
+"""
