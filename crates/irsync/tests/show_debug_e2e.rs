@@ -214,24 +214,37 @@ fn flags(form: &str, redacted: Option<&str>) -> Vec<String> {
 #[test]
 fn all_six_forms() {
     let fx = fixture();
-    let secrets: Vec<(&str, String)> = vec![
-        ("server name", "homebox".into()),
-        ("client name", "laptop".into()),
-        ("export name", "photos".into()),
-        ("root path", fx.root.display().to_string()),
-        ("client id", fx.client_id.clone()),
-        ("daemon id", fx.daemon_id.clone()),
-        ("home path", fx.home.display().to_string()),
-        ("index hash", fx.index_hash.clone()),
+    // Each private value, in every spelling the product might print: as
+    // given, and canonical (macOS reaches /var through /private/var).
+    let spellings = |p: &Path| {
+        let mut v = vec![p.display().to_string()];
+        if let Ok(c) = std::fs::canonicalize(p) {
+            v.push(c.display().to_string());
+        }
+        v
+    };
+    let mut secrets: Vec<(&str, Vec<String>)> = vec![
+        ("server name", vec!["homebox".into()]),
+        ("client name", vec!["laptop".into()]),
+        ("export name", vec!["photos".into()]),
+        ("root path", spellings(&fx.root)),
+        ("client id", vec![fx.client_id.clone()]),
+        ("daemon id", vec![fx.daemon_id.clone()]),
+        ("home path", spellings(&fx.home)),
+        ("index hash", vec![fx.index_hash.clone()]),
     ];
     // The user and host names are checked only when they are long enough
     // and not a word irsync prints itself.
-    let mut people: Vec<(&str, String)> = Vec::new();
     for (what, v) in [("user name", &fx.user), ("host name", &fx.host)] {
         if let Some(v) = v.as_ref().filter(|v| worth_checking(v)) {
-            people.push((what, v.clone()));
+            secrets.push((what, vec![v.clone()]));
         }
     }
+    // JSON writes a backslash (Windows paths) as two.
+    let escaped = |v: &str| {
+        let q = serde_json::to_string(v).unwrap();
+        q[1..q.len() - 1].to_string()
+    };
     for (form, json) in FORMS {
         for redacted in [None, Some("--redacted=yes"), Some("--redacted=no")] {
             let args = flags(form, redacted);
@@ -241,13 +254,18 @@ fn all_six_forms() {
             let err = String::from_utf8(o.stderr.clone()).unwrap();
             assert!(o.status.success(), "{args:?}: {err}");
             let hidden = redacted != Some("--redacted=no");
-            let lower = out.to_lowercase();
             if hidden {
-                for (what, v) in secrets.iter().chain(&people) {
-                    assert!(
-                        !lower.contains(&v.to_lowercase()),
-                        "{args:?} shows the {what} {v:?}:\n{out}"
-                    );
+                // Both streams, less the closing line, which is allowed.
+                let all = format!("{out}\n{}", err.replace(CLOSING, "")).to_lowercase();
+                for (what, vs) in &secrets {
+                    for v in vs {
+                        for needle in [v.clone(), escaped(v)] {
+                            assert!(
+                                !all.contains(&needle.to_lowercase()),
+                                "{args:?} shows the {what} {v:?}:\n{out}\n{err}"
+                            );
+                        }
+                    }
                 }
                 if json {
                     assert!(err.contains(CLOSING), "{args:?}: {err}");
@@ -256,7 +274,7 @@ fn all_six_forms() {
                     assert!(out.ends_with(&format!("{CLOSING}\n")), "{args:?}:\n{out}");
                 }
             } else {
-                for (what, v) in secrets.iter().chain(&people) {
+                for (what, vs) in &secrets {
                     // Plain `show` lists neither the index, the state folder
                     // (where the user's name is) nor the host.
                     let debug_only = ["index hash", "user name"].contains(what);
@@ -265,7 +283,11 @@ fn all_six_forms() {
                         // variable does; it is only checked for absence.
                         continue;
                     }
-                    assert!(out.contains(v), "{args:?} lacks the {what} {v:?}:\n{out}");
+                    // Any spelling will do; JSON holds the escaped one.
+                    let found = vs
+                        .iter()
+                        .any(|v| out.contains(v) || (json && out.contains(&escaped(v))));
+                    assert!(found, "{args:?} lacks the {what} {vs:?}:\n{out}");
                 }
                 assert!(!out.contains(CLOSING) && !err.contains(CLOSING), "{args:?}");
             }
@@ -409,7 +431,7 @@ fn encrypted_key_no_prompt() {
 fn passphrase_value_never_printed() {
     let fx = fixture();
     let word = "hunter2-xyz";
-    for (form, json) in FORMS {
+    for (form, _) in FORMS {
         for r in ["--redacted=yes", "--redacted=no"] {
             let args = flags(form, Some(r));
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -432,7 +454,6 @@ fn passphrase_value_never_printed() {
                 !all.contains(SETUP_PASSPHRASE),
                 "{args:?} printed the setup passphrase"
             );
-            let _ = json;
         }
     }
 }
