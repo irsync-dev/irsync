@@ -1585,8 +1585,10 @@ daemon.addr
 
   Where the running daemon can be reached right now: its pid, its home relay
   and each direct addr, one key=value line each, rewritten whenever they
-  change. irsync pair passes them to the client, so the first sync to a daemon
-  it just started does not wait for the daemon to appear in the DHT or DNS.
+  change. The daemon removes it when it stops cleanly; a daemon that is killed
+  leaves it behind, with the pid of a process that has gone. irsync pair
+  passes them to the client, so the first sync to a daemon it just started
+  does not wait for the daemon to appear in the DHT or DNS.
 
 daemon.log
 
