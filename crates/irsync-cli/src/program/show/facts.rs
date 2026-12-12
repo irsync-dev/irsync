@@ -56,8 +56,12 @@ pub struct Private {
     pub roots: Vec<String>,
     /// Full EndpointIds.
     pub ids: Vec<String>,
-    /// Addresses, relay URLs, public key lines and index file hashes.
+    /// Addresses, relay URLs, ssh destinations, public key lines and the
+    /// values of `IRSYNC_*` and `OTEL_*` variables.
     pub secrets: Vec<String>,
+    /// The hash in each index file's name, in the order of the index
+    /// group's files.
+    pub index_hashes: Vec<String>,
 }
 
 impl Private {
@@ -77,6 +81,10 @@ impl Private {
 
     fn note_secret(&mut self, v: &str) {
         note(&mut self.secrets, v);
+    }
+
+    fn note_index_hash(&mut self, v: &str) {
+        note(&mut self.index_hashes, v);
     }
 }
 

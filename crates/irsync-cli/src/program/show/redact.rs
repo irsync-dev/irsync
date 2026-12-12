@@ -38,30 +38,60 @@ enum Bound {
     Any,
     /// Only with no word character on either side.
     Word,
-    /// A number: as a word, and with no `.` on either side either, so uid
-    /// 0 does not eat the zeros of a version or an address.
+    /// A number: as a word, and not where a `.` joins it to another
+    /// digit, so uid 0 does not eat the zeros of a version or an address,
+    /// but `1000.service` and `uid 1000.` still hide it.
     Number,
-    /// Only where a path starts: no word or path character before, and no
-    /// word character or `.` after.
+    /// Only where a path starts: no word or path character before (or
+    /// right after Windows' `\\?\` or `\\?\UNC\`), and no word character
+    /// or `.` after.
     PathStart,
 }
 
 impl Bound {
-    fn allows(self, before: Option<char>, after: Option<char>) -> bool {
+    /// Whether a match of `s[start..end]` is bounded so.
+    fn allows(self, s: &str, start: usize, end: usize) -> bool {
+        let (left, right) = (&s[..start], &s[end..]);
+        let before = left.chars().next_back();
+        let after = right.chars().next();
         match self {
             Bound::Any => true,
             Bound::Word => !is_word(before) && !is_word(after),
             Bound::Number => {
-                Bound::Word.allows(before, after) && before != Some('.') && after != Some('.')
+                let dot_digit_before = left
+                    .strip_suffix('.')
+                    .is_some_and(|l| l.ends_with(|c: char| c.is_ascii_digit()));
+                let dot_digit_after = right
+                    .strip_prefix('.')
+                    .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+                Bound::Word.allows(s, start, end) && !dot_digit_before && !dot_digit_after
             }
             Bound::PathStart => {
-                !is_word(before)
-                    && !matches!(before, Some('/' | '\\' | '.'))
-                    && !is_word(after)
-                    && after != Some('.')
+                let starts = (!is_word(before) && !matches!(before, Some('/' | '\\' | '.')))
+                    || left.ends_with(r"\\?\")
+                    || left.ends_with(r"\\?\UNC\");
+                starts && !is_word(after) && after != Some('.')
             }
         }
     }
+}
+
+/// `v` without the path separators it ends with, unless that leaves
+/// nothing or a drive (`/`, `C:\`): those stay whole.
+fn trim_separators(v: &str) -> &str {
+    let t = v.trim_end_matches(['/', '\\']);
+    if t.is_empty() || t.ends_with(':') {
+        v
+    } else {
+        t
+    }
+}
+
+/// Text of letters, digits, `_`, `-` and `.` only: a plain word, such as a
+/// service name or a protocol, rather than a token, address or URL.
+fn plain_word(v: &str) -> bool {
+    v.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// A word character: a letter, digit, `_` or `-`.
@@ -88,6 +118,8 @@ pub struct Redactor {
     /// Roots and ids with their stand-ins: a config value that is one of
     /// them exactly shows the stand-in.
     whole: Vec<(String, String)>,
+    /// Each index file's hash and its stand-in `index-N`.
+    index_hashes: Vec<(String, String)>,
 }
 
 impl Redactor {
@@ -144,13 +176,24 @@ impl Redactor {
             add(id, standin, Bound::Any);
         }
         for secret in &p.secrets {
-            add(secret, "<set>", Bound::Any);
+            let bound = if plain_word(secret) {
+                Bound::Word
+            } else {
+                Bound::Any
+            };
+            add(secret, "<set>", bound);
+        }
+        let index_hashes: Vec<(String, String)> = (p.index_hashes.iter().enumerate())
+            .map(|(i, h)| (h.clone(), format!("index-{}", i + 1)))
+            .collect();
+        for (hash, standin) in &index_hashes {
+            add(hash, standin, Bound::Any);
         }
         for (root, standin) in &roots {
-            add(root, standin, Bound::Any);
+            add(trim_separators(root), standin, Bound::Any);
         }
         if let Some(home) = &p.home {
-            add(home, "~", Bound::PathStart);
+            add(trim_separators(home), "~", Bound::PathStart);
         }
         for (_, name, standin) in &names {
             add(name, standin, Bound::Word);
@@ -169,6 +212,7 @@ impl Redactor {
             rules,
             names,
             whole,
+            index_hashes,
         }
     }
 
@@ -179,7 +223,7 @@ impl Redactor {
             now: None,
         }];
         for rule in &self.rules {
-            parts = replace(&parts, rule);
+            parts = replace(s, &parts, rule);
         }
         parts
             .iter()
@@ -306,14 +350,28 @@ impl Redactor {
     }
 
     /// One file of the index group: its name, a hash of its root's path,
-    /// becomes `index-N.vS.sqlite`.
+    /// becomes `index-N.vS.sqlite`, with the `N` its hash has in free text
+    /// too (the files of one root share it). A hash not recorded takes
+    /// the file's place in the list.
     fn index_file(&self, i: usize, f: &Node) -> Node {
         let Node::Map(entries) = self.node(f) else {
             return self.node(f);
         };
+        let standin = match f.get("name") {
+            Some(Node::Str(name)) => self
+                .index_hashes
+                .iter()
+                .find(|(h, _)| {
+                    name.strip_prefix(h.as_str())
+                        .is_some_and(|r| r.starts_with('.'))
+                })
+                .map(|(_, st)| st.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| format!("index-{}", i + 1));
         let name = match f.get("schema") {
-            Some(Node::Int(s)) => format!("index-{}.v{s}.sqlite", i + 1),
-            _ => format!("index-{}.sqlite", i + 1),
+            Some(Node::Int(s)) => format!("{standin}.v{s}.sqlite"),
+            _ => format!("{standin}.sqlite"),
         };
         Node::Map(
             entries
@@ -358,44 +416,34 @@ struct Part {
     now: Option<String>,
 }
 
-/// `parts` with `rule` applied to each piece not yet replaced. Whether a
-/// match is bounded is judged by the text as it was, also across pieces.
-fn replace(parts: &[Part], rule: &Rule) -> Vec<Part> {
+/// `parts` of `orig` with `rule` applied to each piece not yet replaced.
+/// Whether a match is bounded is judged on `orig`, the text as it was,
+/// also across pieces.
+fn replace(orig: &str, parts: &[Part], rule: &Rule) -> Vec<Part> {
     let mut out = Vec::with_capacity(parts.len());
-    for (i, part) in parts.iter().enumerate() {
-        if part.now.is_some() {
+    let mut at = 0;
+    for part in parts {
+        if part.now.is_none() {
+            split(orig, at, at + part.was.len(), rule, &mut out);
+        } else {
             out.push(part.clone());
-            continue;
         }
-        let before = i
-            .checked_sub(1)
-            .and_then(|j| parts[j].was.chars().next_back());
-        let after = parts.get(i + 1).and_then(|p| p.was.chars().next());
-        split(&part.was, before, after, rule, &mut out);
+        at += part.was.len();
     }
     out
 }
 
-/// Splits `s` where `rule` matches, ignoring ASCII case. A match of valid
-/// UTF-8 in valid UTF-8 starts and ends on a character boundary, since a
-/// lead or ASCII byte never equals a continuation byte.
-fn split(s: &str, before: Option<char>, after: Option<char>, rule: &Rule, out: &mut Vec<Part>) {
+/// Splits `orig[from..to]` where `rule` matches, ignoring ASCII case. A
+/// match of valid UTF-8 in valid UTF-8 starts and ends on a character
+/// boundary, since a lead or ASCII byte never equals a continuation byte.
+fn split(orig: &str, from: usize, to: usize, rule: &Rule, out: &mut Vec<Part>) {
+    let s = &orig[from..to];
     let (hay, needle) = (s.as_bytes(), rule.value.as_bytes());
     let (mut start, mut i) = (0, 0);
     while i + needle.len() <= hay.len() {
         if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
             let end = i + needle.len();
-            let b = if i == 0 {
-                before
-            } else {
-                s[..i].chars().next_back()
-            };
-            let a = if end == hay.len() {
-                after
-            } else {
-                s[end..].chars().next()
-            };
-            if rule.bound.allows(b, a) {
+            if rule.bound.allows(orig, from + i, from + end) {
                 if start < i {
                     out.push(Part {
                         was: s[start..i].to_string(),
@@ -440,7 +488,8 @@ mod tests {
             ],
             roots: vec!["/home/alice/pics".into(), "/srv/data".into()],
             ids: vec![ID.into()],
-            secrets: vec!["1.2.3.4:5".into(), "0123abcd0123abcd".into()],
+            secrets: vec!["1.2.3.4:5".into()],
+            index_hashes: vec!["0123abcd0123abcd".into()],
         }
     }
 
@@ -481,7 +530,7 @@ mod tests {
         let r = Redactor::new(&private());
         assert_eq!(
             r.text("dial 1.2.3.4:5 failed; /x/0123abcd0123abcd.v3.sqlite"),
-            "dial <set> failed; /x/<set>.v3.sqlite"
+            "dial <set> failed; /x/index-1.v3.sqlite"
         );
     }
 
@@ -533,6 +582,89 @@ mod tests {
             r.text("alice@box gui/1000 /data/alice/x 10000 boxes"),
             "<user>@<host> gui/<uid> /data/<user>/x 10000 boxes"
         );
+    }
+
+    /// A uid or a number at the end of a sentence or before a suffix is
+    /// still hidden; only a `.` between digits keeps it.
+    #[test]
+    fn uid_next_to_a_dot() {
+        let r = Redactor::new(&private());
+        assert_eq!(
+            r.text("Failed to start user@1000.service"),
+            "Failed to start user@<uid>.service"
+        );
+        assert_eq!(
+            r.text("permission denied for uid 1000."),
+            "permission denied for uid <uid>."
+        );
+        assert_eq!(r.text("v1.1000.2"), "v1.1000.2");
+    }
+
+    /// A root or home recorded with a trailing separator still matches the
+    /// path without it.
+    #[test]
+    fn trailing_separators_are_trimmed() {
+        let p = Private {
+            home: Some("/home/alice/".into()),
+            roots: vec!["/srv/data/".into(), "/".into(), r"C:\".into()],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        assert_eq!(
+            r.text("cannot open /srv/data: No such file"),
+            "cannot open <root-1>: No such file"
+        );
+        assert_eq!(r.text("/home/alice/.config"), "~/.config");
+        // A lone `/` or a drive root stays as it is, matched as a word.
+        assert_eq!(r.text(r"x / y C:\"), "x <root-2> y <root-3>");
+        assert_eq!(r.text(r"/a/b C:\x"), r"/a/b C:\x");
+    }
+
+    /// A secret that is one plain word (a service name, a protocol) is
+    /// matched only as a whole word; tokens and URLs anywhere.
+    #[test]
+    fn plain_word_secrets_are_whole_words() {
+        let p = Private {
+            secrets: vec![
+                "irsync".into(),
+                "otlp".into(),
+                "grpc".into(),
+                "Bearer abc".into(),
+            ],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        assert_eq!(r.text("/usr/bin/irsync"), "/usr/bin/<set>");
+        assert_eq!(
+            r.text("irsync-cli 0.5.0 /usr/bin/irsyncd otlp_grpc grpc"),
+            "irsync-cli 0.5.0 /usr/bin/irsyncd otlp_grpc <set>"
+        );
+        assert_eq!(r.text("hdr=Bearer abcdef"), "hdr=<set>def");
+    }
+
+    /// An index hash has the same stand-in in free text as in the index
+    /// group.
+    #[test]
+    fn index_hash_in_text() {
+        let r = Redactor::new(&private());
+        assert_eq!(
+            r.text("cannot open /s/index/0123abcd0123abcd.v2.sqlite: locked"),
+            "cannot open /s/index/index-1.v2.sqlite: locked"
+        );
+    }
+
+    /// Windows' long paths (`\\?\C:\...`) still start with the home.
+    #[test]
+    fn home_after_long_path_prefix() {
+        let p = Private {
+            home: Some(r"C:\Users\alice".into()),
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        assert_eq!(r.text(r"\\?\C:\Users\alice\x"), r"\\?\~\x");
+        assert_eq!(r.text(r"C:\Users\alice\x"), r"~\x");
+        // Not where a path starts.
+        assert_eq!(r.text(r"D:\C:\Users\alice"), r"D:\C:\Users\alice");
     }
 
     /// Run as root, uid 0 must not eat the zeros of a version, an address
@@ -679,7 +811,8 @@ mod tests {
             panic!("no files")
         };
         assert_eq!(files[0].get("name"), Some(&Node::from("index-1.v1.sqlite")));
-        assert_eq!(files[1].get("name"), Some(&Node::from("index-2.v3.sqlite")));
+        // Both files are of one root: one hash, one number.
+        assert_eq!(files[1].get("name"), Some(&Node::from("index-1.v3.sqlite")));
         assert_eq!(files[1].get("root"), Some(&Node::from("<root-1>")));
         assert_eq!(
             out.get("dir"),

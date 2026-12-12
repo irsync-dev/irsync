@@ -53,7 +53,7 @@ fn file(path: &Path, p: &mut Private) -> Node {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (hash, schema) = parse_name(&name);
-    p.note_secret(hash);
+    p.note_index_hash(hash);
     let current = Index::is_current_file(path);
     let meta = std::fs::metadata(path);
     let mut n = Node::map()
@@ -139,7 +139,7 @@ mod tests {
             .expect("the old file");
         assert_eq!(old.get("schema"), Some(&Node::Int(1)));
         assert_eq!(old.get("rows"), None);
-        assert!(p.secrets.contains(&"ffff".to_string()), "{p:?}");
+        assert!(p.index_hashes.contains(&"ffff".to_string()), "{p:?}");
         assert_eq!(p.roots.len(), 1, "{p:?}");
     }
 }
