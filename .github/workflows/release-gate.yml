@@ -53,6 +53,7 @@ jobs:
   # Quick checks first, so a typo fails in seconds, not after the tests.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -96,6 +97,7 @@ jobs:
     needs: [check, test]
     if: needs.test.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write
       # To create and delete the pinned/ branch.
@@ -244,6 +246,7 @@ jobs:
   draft:
     needs: [check, release]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       # Draft releases are visible only with write access; read gets a 404.
       contents: write

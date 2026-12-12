@@ -34,6 +34,16 @@ CONFIG = "dist-workspace.toml"
 WORKFLOW = ".github/workflows/release.yml"
 JOB_RE = re.compile(r"  [A-Za-z0-9_-]+:")
 DEV_SETUP = "tools/dev-setup.py"
+# Each job's time limit in minutes, a few times its longest run, so a hung
+# step fails the job instead of holding the release open for GitHub's
+# default 6 hours (#644). The builds took up to 27 minutes.
+TIMEOUTS = {
+    "plan": 15,
+    "build-local-artifacts": 60,
+    "build-global-artifacts": 20,
+    "host": 20,
+    "announce": 10,
+}
 # The step dist writes into plan, and the one it writes into
 # build-local-artifacts, which runs the installer the plan names
 # (curl | sh, or irm | iex on Windows).
@@ -169,7 +179,21 @@ def generate(tmp):
     if not done:
         die("no '- id: cargo-dist' step in build-global-artifacts; "
             "did dist change its template?")
-    return pin_dist(out)
+    return pin_dist(add_timeouts(out))
+
+
+def add_timeouts(lines):
+    """Puts each job's timeout-minutes after its runs-on line."""
+    out, job = [], None
+    for l in lines:
+        out.append(l)
+        if JOB_RE.fullmatch(l):
+            job = l.strip().rstrip(":")
+        elif l.startswith("    runs-on: ") and job is not None:
+            if job not in TIMEOUTS:
+                die(f"no time limit for the job {job} dist wrote; add it to TIMEOUTS")
+            out.append(f"    timeout-minutes: {TIMEOUTS[job]}")
+    return out
 
 
 def dist_pins():

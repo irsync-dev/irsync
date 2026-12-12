@@ -41,6 +41,8 @@ env:
 # The checks themselves are in tools/ci.sh, one job there per job here, so
 # they run the same on a developer's machine. This file keeps what is
 # GitHub's: the triggers, the runners and the tool installs.
+# Every job on a runner has a timeout-minutes, a few times its longest run,
+# so a hung step fails in minutes instead of 6 hours (#644).
 jobs:
   # Does this change need the builds? A pull request that changes only
   # Markdown, book/ or site/ does not (see code-changed.sh). Such a change can
@@ -50,6 +52,7 @@ jobs:
   # it brings (see already-tested.sh, #601).
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       # already-tested.sh reads the artifacts and runs of the pull request
@@ -97,6 +100,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -194,6 +198,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -272,6 +277,7 @@ jobs:
     needs: changes
     if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -381,6 +387,7 @@ jobs:
   # workflow change is code too. Cheap, so it doesn't wait for `changes`.
   workflows:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -426,6 +433,7 @@ jobs:
   # `changes`.
   shellcheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -462,6 +470,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -482,6 +491,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -534,6 +544,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     continue-on-error: ${{ !inputs.plan }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -552,6 +563,7 @@ jobs:
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -585,6 +597,7 @@ jobs:
     if: always()
     needs: [changes, check, windows, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
