@@ -357,7 +357,7 @@ impl RedbStore {
                 &Meta {
                     schema_version: SCHEMA_VERSION,
                     generation: 0,
-                    tool_version: env!("CARGO_PKG_VERSION").to_string(),
+                    tool_version: crate::VERSION.to_string(),
                     created_at: t,
                     updated_at: t,
                     unfinished: true,

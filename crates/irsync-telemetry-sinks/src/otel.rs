@@ -95,7 +95,10 @@ fn resource_with(
     };
     let mut b = Resource::builder_empty()
         .with_service_name(default_name)
-        .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")))
+        .with_attribute(KeyValue::new(
+            "service.version",
+            irsync_engine::build_info::LONG_VERSION.as_str(),
+        ))
         .with_detectors(&[
             Box::new(TelemetryResourceDetector),
             Box::new(EnvResourceDetector::new()),
@@ -245,7 +248,7 @@ mod tests {
         assert_eq!(name(&r).as_deref(), Some("custom"));
         assert_eq!(
             get("service.version").as_deref(),
-            Some(env!("CARGO_PKG_VERSION"))
+            Some(irsync_engine::build_info::LONG_VERSION.as_str())
         );
         assert_eq!(get("irsync.endpoint_id").as_deref(), Some("abc"));
         // Without it, the side's name, unless `OTEL_RESOURCE_ATTRIBUTES`

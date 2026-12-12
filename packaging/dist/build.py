@@ -71,8 +71,8 @@ def build(target):
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
     exe = ".exe" if windows else ""
 
-    # Run from the repo root, a real git checkout, so irsync's build.rs bakes
-    # in the commit. Default features only: never netsim or test-hooks.
+    # Run from the repo root, a real git checkout, so esh-version bakes in
+    # the commit and its date (ADR-0040). Default features only: never netsim or test-hooks.
     run(["cargo", "build", "--locked", "--profile", "dist", "--target", target,
          "-p", "irsync", "-p", "fileset"], cwd=REPO_ROOT, env=env)
 

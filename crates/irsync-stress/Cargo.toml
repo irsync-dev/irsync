@@ -12,6 +12,7 @@ name = "irsync-stress"
 path = "src/main.rs"
 
 [dependencies]
+esh-version = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

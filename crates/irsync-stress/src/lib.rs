@@ -1,3 +1,6 @@
+/// This build's version and commit, as `--version` prints it.
+pub const VERSION: &str = esh_version::git_version!();
+
 pub mod cli;
 pub mod client;
 pub mod concurrent;

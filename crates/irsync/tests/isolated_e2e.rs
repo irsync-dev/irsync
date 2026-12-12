@@ -255,10 +255,11 @@ fn client_and_daemon_sync_over_localhost_with_no_relay_or_lookup() {
     // Both ends announce their own build at startup, at info (-vv on the client).
     let build = irsync_engine::build_info::BuildInfo::current();
     let own = format!(
-        "version={} commit={} dirty={}",
+        "version={} commit={} dirty={} date={}",
         build.version,
         build.commit,
-        build.dirty.map_or("unknown".to_string(), |d| d.to_string())
+        build.dirty.map_or("unknown".to_string(), |d| d.to_string()),
+        build.date_label()
     );
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
@@ -273,10 +274,11 @@ fn client_and_daemon_sync_over_localhost_with_no_relay_or_lookup() {
     // Each end also reports the other's build once the session is up;
     // both ends run this same binary here.
     let peer = format!(
-        "peer_version={} peer_commit={} peer_dirty={}",
+        "peer_version={} peer_commit={} peer_dirty={} peer_date={}",
         build.version,
         build.commit,
-        build.dirty_label()
+        build.dirty_label(),
+        build.date_label()
     );
     assert!(
         err.lines()

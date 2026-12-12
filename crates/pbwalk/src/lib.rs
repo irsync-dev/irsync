@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+/// This build's version and commit, as `--version` prints it.
+pub const VERSION: &str = esh_version::git_version!();
+
 pub mod account;
 pub mod program;
 pub mod render;
@@ -25,6 +28,7 @@ use totals::Totals;
 #[derive(clap::Parser, Debug, Clone)]
 #[command(
     name = "pbwalk",
+    version = VERSION,
     about = "List every field of a protobuf capture with its size"
 )]
 pub struct Args {
@@ -1010,6 +1014,7 @@ mod tests {
                     version: "0.1.0".into(),
                     commit: "abc".into(),
                     dirty: None,
+                    commit_date: String::new(),
                 }),
                 ..Default::default()
             })),

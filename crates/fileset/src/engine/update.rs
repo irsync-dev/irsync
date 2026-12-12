@@ -265,7 +265,7 @@ pub fn update(
     })?;
     store.set_meta(&Meta {
         generation,
-        tool_version: env!("CARGO_PKG_VERSION").to_string(),
+        tool_version: crate::VERSION.to_string(),
         updated_at: unix_now()?,
         unfinished: false,
         ..old_meta

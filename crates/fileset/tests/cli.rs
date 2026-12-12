@@ -1044,3 +1044,19 @@ fn man_runs_man_for_fileset() {
         "1 fileset\n".repeat(4)
     );
 }
+
+#[test]
+fn version_flag_prints_the_long_version() {
+    let out = bin().arg("--version").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("fileset {}\n", fileset::VERSION)
+    );
+    // Built in a checkout, so the commit follows the version.
+    let v = fileset::VERSION;
+    assert!(
+        v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")),
+        "{v}"
+    );
+}

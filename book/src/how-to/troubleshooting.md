@@ -103,7 +103,7 @@ dials that address only.
 
 ```text
 irsync: pairing with myserver over ssh
-irsync: pairing with myserver over ssh failed: myserver runs linux aarch64, this irsync is macos aarch64 and a development build (0.1.0-beta.1 (1a2b3c4, dirty)). Only release builds install on another OS or CPU. Install irsync on both machines and set the server up by hand: https://irsync.org/book/tutorial/first-sync#set-the-server-up-by-hand
+irsync: pairing with myserver over ssh failed: myserver runs linux aarch64, this irsync is macos aarch64 and a development build (0.1.0-beta.1 (1a2b3c4d5-dirty 2026-11-05)). Only release builds install on another OS or CPU. Install irsync on both machines and set the server up by hand: https://irsync.org/book/tutorial/first-sync#set-the-server-up-by-hand
 ```
 
 **Cause.** When the server's OS or CPU differs from the client's, `irsync pair`
@@ -178,7 +178,7 @@ These stop `pair` after the files reached the server:
 ## pair stops: --no-ssh-install
 
 ```text
-irsync: pairing with myserver over ssh failed: --no-ssh-install: myserver has no irsync 0.1.0-beta.1 (ae5ebe5) at ~/.local/bin/irsync (found none). Install that version there, or run without --no-ssh-install (or set ssh_install = true in the config). Nothing was changed.
+irsync: pairing with myserver over ssh failed: --no-ssh-install: myserver has no irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) at ~/.local/bin/irsync (found none). Install that version there, or run without --no-ssh-install (or set ssh_install = true in the config). Nothing was changed.
 ```
 
 **Cause.** With `--no-ssh-install`, or `ssh_install = false` in the config file,

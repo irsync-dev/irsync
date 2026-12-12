@@ -45,7 +45,7 @@ impl Acks {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "irsync-netstress", version)]
+#[command(name = "irsync-netstress", version = crate::VERSION)]
 pub struct Cli {
     #[command(flatten)]
     pub run: RunArgs,

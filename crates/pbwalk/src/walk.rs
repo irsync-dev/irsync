@@ -514,6 +514,7 @@ mod tests {
                 version: "1.0".into(),
                 commit: "abc".into(),
                 dirty: Some(false),
+                commit_date: String::new(),
             }),
             traceparent: "00-abc".into(),
             tracestate: "k=v".into(),
@@ -577,6 +578,7 @@ mod tests {
                             version: "2".into(),
                             commit: "unknown".into(),
                             dirty: None,
+                            commit_date: String::new(),
                         }),
                         single_name: b"s".to_vec(),
                         platform: 1,
@@ -1055,6 +1057,7 @@ mod tests {
                 version: "0.1.0".into(),
                 commit: "abc".into(),
                 dirty: Some(false),
+                commit_date: String::new(),
             }),
             ..Default::default()
         }

@@ -1,3 +1,6 @@
+/// This build's version and commit, as `--version` prints it.
+pub const VERSION: &str = esh_version::git_version!();
+
 // The crate under its own name, so `tests/common/mod.rs`, which the unit
 // tests of `run.rs` include, reaches the platform module as `filegen::`
 // from both places.

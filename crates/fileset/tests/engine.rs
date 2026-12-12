@@ -174,7 +174,7 @@ fn update_records_every_kind(b: Backend) {
     assert_eq!(s.blake3, None);
     let meta = store.meta().unwrap();
     assert_eq!(meta.generation, 1);
-    assert_eq!(meta.tool_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(meta.tool_version, fileset::VERSION);
     store
         .for_each(&mut |k, e| {
             assert_eq!(e.generation, 1, "{}", String::from_utf8_lossy(k));

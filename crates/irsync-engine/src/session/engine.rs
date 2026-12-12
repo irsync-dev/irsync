@@ -769,6 +769,7 @@ pub(super) async fn run_client_inner(
         peer_version = %peer_build.version,
         peer_commit = %peer_build.commit,
         peer_dirty = %peer_build.dirty_label(),
+        peer_date = %peer_build.date_label(),
         "session started"
     );
     let record = if ack.resumed {
@@ -1419,6 +1420,7 @@ async fn accept_session(
         peer_version = %peer_build.version,
         peer_commit = %peer_build.commit,
         peer_dirty = %peer_build.dirty_label(),
+        peer_date = %peer_build.date_label(),
         "session started"
     );
     let granted = Granted {

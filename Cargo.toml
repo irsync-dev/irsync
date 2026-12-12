@@ -95,7 +95,8 @@ serde_json = "1"
 anyhow = "1"
 thiserror = "2"
 minisign-verify = "0.3"
-vergen-gitcl = "10"
+# Version text with the commit, and its parts (ADR-0040).
+esh-version = "0.2.2"
 # Tests only: signs fake releases with the test key.
 minisign = { version = "0.10", default-features = false }
 ct-codecs = "1"
