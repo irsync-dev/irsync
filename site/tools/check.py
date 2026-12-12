@@ -245,6 +245,23 @@ def _is_command(binary, name):
     return r.returncode == 0 and usage is not None and usage.group(1) == name
 
 
+# Flags the help hides on purpose, as (command words, flag). A flag counts
+# only when the binary accepts it: `show --debug --help` prints the help and
+# exits 0, and an unknown flag exits 2.
+HIDDEN_FLAGS = [(("show",), "--debug")]
+
+
+def hidden_flags(binary):
+    return {
+        flag
+        for path, flag in HIDDEN_FLAGS
+        if subprocess.run(
+            [str(binary), *path, flag, "--help"], capture_output=True, text=True
+        ).returncode
+        == 0
+    }
+
+
 def cli_flags(binary, _path=(), also=()):
     """Every --long and -s option of `binary --help`, and of its subcommands.
 
@@ -380,7 +397,8 @@ def main(argv=None):
         pages = sorted((repo / "book/src").rglob("*.md"))
         pages += [repo / "site/index.html", repo / "README.md"]
         # The pages may use a command the help hides; its flags count too.
-        problems += check_flags(pages, cli_flags(args.irsync, also=documented_commands(pages)))
+        known = cli_flags(args.irsync, also=documented_commands(pages))
+        problems += check_flags(pages, known | hidden_flags(args.irsync))
     for p in problems:
         print(p)
     return 1 if problems else 0

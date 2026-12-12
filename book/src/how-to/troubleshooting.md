@@ -323,3 +323,13 @@ net.core.wmem_max = 16777216
 
 On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
 `/etc/sysctl.conf`.
+
+## Report a problem
+
+Run `irsync show --debug` and paste its output into an issue. It reports the
+build, the binary, the config, the identities, the daemon, the user service,
+the index files and the system. It hides names, paths, ids, host and user, so
+you can paste it as it is. It changes nothing on the machine.
+
+For tools, `irsync show --debug=json` prints the same report as JSON. See
+[Reporting a problem](../reference/management.md#reporting-a-problem).
