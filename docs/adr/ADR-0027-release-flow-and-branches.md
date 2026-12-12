@@ -162,6 +162,8 @@ From the branch-per-line design (2026-11-26):
 Non-goals named in the sources:
 
 - Publishing crates to crates.io. All workspace crates stay unpublished.
+  (Changed on 2026-12-12: every crate is published, see
+  [ADR-0041](ADR-0041-publish-crates-to-crates-io.md).)
 - Shipping the test tools (`irsync-stress`, `irsync-netstress`,
   `filegen`). A release holds exactly two programs, `irsync` and
   `fileset`.

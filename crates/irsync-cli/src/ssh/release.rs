@@ -33,14 +33,11 @@ pub fn target_for(os: Option<&str>, arch: Option<&str>) -> Option<&'static str> 
 
 /// `v<version>` if this build can have a release; `None` for a development
 /// build: uncommitted changes or not known to have none, an unknown
-/// commit, no commit date (a build from a packaged crate, whose version
-/// text can never match the release binary's), or built with `netsim`.
+/// commit, or built with `netsim`. A build from a packaged crate
+/// (crates.io) knows its commit but not its date; it still has a release,
+/// as the install checks compare builds without the date (ADR-0041).
 pub fn release_tag(info: &BuildInfo) -> Option<String> {
-    if cfg!(feature = "netsim")
-        || info.dirty != Some(false)
-        || info.commit == "unknown"
-        || info.date.is_none()
-    {
+    if cfg!(feature = "netsim") || info.dirty != Some(false) || info.commit == "unknown" {
         return None;
     }
     Some(format!("v{}", info.version))
@@ -309,10 +306,10 @@ mod tests {
             release_tag(&b(Some("ae5ebe5d1"), Some(false))).as_deref(),
             Some("v0.1.0-beta.1")
         );
-        // Built from a packaged crate: the commit is known but not its date,
-        // so its version can never match the release binary's.
+        // Built from a packaged crate (crates.io): the commit is known but
+        // not its date. The release of that commit is its release.
         let packed = BuildInfo::from_parts("0.1.0-beta.1", Some("ae5ebe5d1"), Some(false), None);
-        assert_eq!(release_tag(&packed), None);
+        assert_eq!(release_tag(&packed).as_deref(), Some("v0.1.0-beta.1"));
         // Unknown changes (`git status` failed) are not a release.
         assert_eq!(release_tag(&b(Some("ae5ebe5d1"), None)), None);
         assert_eq!(release_tag(&b(Some("ae5ebe5d1"), Some(true))), None);

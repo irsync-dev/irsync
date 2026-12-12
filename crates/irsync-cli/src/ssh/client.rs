@@ -12,7 +12,7 @@ use super::payload::{Contents, Packed, Staged};
 use super::release;
 use super::setup::Limited;
 use super::setup::SetupReport;
-use irsync_engine::build_info::{BuildInfo, LONG_VERSION};
+use irsync_engine::build_info::{build_id, BuildInfo, BUILD_ID_SED, LONG_VERSION};
 use irsync_engine::config::names::short_host_name;
 
 /// irsync on the server, relative to the remote home: where the release
@@ -199,8 +199,10 @@ pub enum Install {
 /// `no_install` copies nothing: the irsync already in `~/.local/bin` must be
 /// this exact build, or this fails and the server is left as it was.
 pub fn ensure_installed(rsh: &Rsh, dest: &str, probe: &Probe, no_install: bool) -> Result<Install> {
-    // `--version` prints the program name, then LONG_VERSION.
-    if probe.installed.as_deref() == Some(format!("irsync {}", *LONG_VERSION).as_str()) {
+    // `--version` prints the program name, then LONG_VERSION. The commit
+    // date may be missing on either side (a build from crates.io has none).
+    let ours = build_id(&format!("irsync {}", *LONG_VERSION));
+    if probe.installed.as_deref().map(build_id).as_deref() == Some(ours.as_str()) {
         return Ok(Install::Current);
     }
     if no_install {
@@ -300,9 +302,9 @@ fn install_release(
             return Ok(Err(format!("release {tag} is another build")))
         }
         Upload::NotThisVersion => bail!(
-            "release {tag} is not this build ({}): this irsync is a development build with \
-             a release's version number, so it cannot install on {dest}. Nothing was \
-             changed there.",
+            "release {tag} is not this build ({}): this irsync is a development build, or \
+             was built from another commit than that release, so it cannot install on \
+             {dest}. Nothing was changed there.",
             *LONG_VERSION
         ),
         Upload::DoesNotRun => bail!(
@@ -376,9 +378,10 @@ impl Upload {
 fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed) -> Result<Upload> {
     let file = std::fs::File::open(packed.path()).context("cannot read the packed files")?;
     let len = packed.len();
-    // `--version` prints the program name, then LONG_VERSION. The text sits
-    // in double quotes in the remote sh command.
-    let want = format!("irsync {}", *LONG_VERSION);
+    // `--version` prints the program name, then LONG_VERSION. Both sides
+    // are compared without the commit date (`build_id`). The text sits in
+    // double quotes in the remote sh command.
+    let want = build_id(&format!("irsync {}", *LONG_VERSION));
     debug_assert!(!want.contains(['"', '$', '`']), "{want}");
     // Exit 3 marks a short upload, 4 an irsync that reports another
     // version, 5 one that prints no version at all (it does not run), 6 a
@@ -391,7 +394,7 @@ fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed) -> Result<Upload> {
          cat > \"$w/in.tar\" || exit 7; \
          [ \"$(wc -c < \"$w/in.tar\")\" -eq {len} ] || exit 3; \
          tar -xf \"$w/in.tar\" -C \"$w\" || exit 7; \
-         v=$(\"$w/files/irsync\" --version 2>/dev/null | head -n 1); \
+         v=$(\"$w/files/irsync\" --version 2>/dev/null | head -n 1 | sed \"{BUILD_ID_SED}\"); \
          [ -n \"$v\" ] || exit 5; \
          [ \"$v\" = \"{want}\" ] || exit 4; \
          sh \"$w/installer.sh\" --from \"$w/files\" || exit 6"

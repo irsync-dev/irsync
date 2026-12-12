@@ -89,6 +89,13 @@ ADR-002 and ADR-004.
 - **Keep vergen for the parts, esh-version for the text:** two runs of git
   that can disagree, and #462 stays.
 
+## What changed later
+
+- **2026-12-12:** a build from a packaged crate counts as a release again.
+  The SSH install checks compare version and commit without the date, so
+  `release_tag` no longer needs one
+  ([ADR-0041](ADR-0041-publish-crates-to-crates-io.md)).
+
 ## Consequences
 
 - The text changes: a 9-character commit instead of 7, the commit date,
