@@ -384,7 +384,7 @@ whatever reached outside had to change:
 | `signature.rs` included `packaging/signing/release-keys.pub` | the crate keeps its own copy, `crates/irsync-engine/src/release-keys.pub`; a test checks it is byte for byte the original (my call) |
 | `ssh/installer.rs` included `packaging/installer/irsync-installer.sh.in` | the same: a copy in `crates/irsync-cli/src/ssh/` and a test (my call) |
 | `irsync-proto/build.rs` read `proto/` at the repository root | left to the builder: either a checked copy inside the crate, or move `proto/` into `irsync-proto` and point the tools there. [#477](https://github.com/irsync-dev/irsync/pull/477) moved it: the files are in `crates/irsync-proto/proto/`, and there is no `proto/` at the root any more |
-| the vergen `build.rs` of `build_info` reads git | it must build from a packed crate with no `.git`. `crates/irsync-engine/build.rs` leaves the variables unset outside a checkout, and the binary reports "unknown" |
+| the vergen `build.rs` of `build_info` reads git | it must build from a packed crate with no `.git`. `crates/irsync-engine/build.rs` leaves the variables unset outside a checkout, and the binary reports "unknown". Since [ADR-0040](ADR-0040-version-from-esh-version.md) esh-version does this: it reads the packed crate's `.cargo_vcs_info.json`, or gives the bare version |
 
 The test for the two copies is `crates/irsync/tests/packed_copies.rs`.
 The minisign test files moved into `irsync-engine` ([#477](https://github.com/irsync-dev/irsync/pull/477)).

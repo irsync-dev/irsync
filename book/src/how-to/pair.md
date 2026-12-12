@@ -242,7 +242,7 @@ client, for every server platform, and checks their SHA-256:
 ```text
 irsync: downloading irsync v0.1.0-beta.1 for linux aarch64
 irsync: set up myserver over ssh:
-irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5) in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)
+irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)
 ```
 
 If the download fails and the server has the same OS and CPU, irsync says so
@@ -250,7 +250,7 @@ and installs this machine's own files instead. Then `fileset` and the manual
 pages come along only if they sit beside this machine's `irsync`:
 
 ```text
-irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5) in ~/.local/bin (no fileset, no manual pages: this machine has none beside its irsync)
+irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin (no fileset, no manual pages: this machine has none beside its irsync)
 ```
 
 The download happens on the client, which needs `curl` or `wget`, and a
