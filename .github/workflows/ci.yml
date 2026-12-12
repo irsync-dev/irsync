@@ -51,7 +51,8 @@ jobs:
   # Nor does a push to a pull request that adds only such changes on top of a
   # head CI already passed on, such as a fix to a bump's release notes (#330).
   # A push does not when a pull request run already passed on exactly what
-  # it brings (see already-tested.sh, #601).
+  # it brings (see already-tested.sh, #601), or on an earlier commit of the
+  # pull request and the rest changes no code (#656).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -618,7 +619,9 @@ jobs:
       # A pull request run that built and passed records the tree it tested
       # (the pull request merged into main as main was then). When main has
       # not moved by the merge, the push of the merge brings the same tree,
-      # and already-tested.sh skips its builds (#601).
+      # and already-tested.sh skips its builds (#601). A run that skipped its
+      # builds records nothing; already-tested.sh then looks for an earlier
+      # run of the pull request that did (#656).
       - name: Record the tree this run tested
         id: tree
         if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'

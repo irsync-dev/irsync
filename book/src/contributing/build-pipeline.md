@@ -721,8 +721,11 @@ Two things on this push are new compared with the pull request:
   builds then, and recorded no tree. For it, `already-tested.sh` looks for
   an earlier run of the pull request that built and passed. It rebuilds the
   files that run tested, and skips the builds when everything that differs
-  from them is docs, on the branch and on `main` alike (#656). Then only the checks of the workflows and the shell scripts
-  run, and the run takes about 2 minutes. Otherwise every job runs on the
+  from them is docs, on the branch and on `main` alike (#656), as long as
+  the pull request is merged with a merge commit: a squash or rebase merge
+  makes new commits, which hold none of the run's. Then only the checks of
+  the workflows and the shell scripts run, and the run takes about 2
+  minutes. Otherwise every job runs on the
   merge commit, the first time this exact combination of code is
   tested, and this run saves the Rust caches the next pull requests start
   from. That is how #401 and #378 were caught: each passed alone, and
