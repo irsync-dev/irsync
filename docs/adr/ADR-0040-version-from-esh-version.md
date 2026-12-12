@@ -59,8 +59,10 @@ ADR-002 and ADR-004.
 - **The protocol's `BuildInfo`** gets a field for the commit date. irsync
   has no users yet, so the message changes without a compatibility path.
   The "starting irsync" and "session started" traces log the date too.
-- **`release_tag`** keeps its rule: a release needs a known commit and
-  `dirty == Some(false)`.
+- **`release_tag`** needs a known commit and `dirty == Some(false)`.
+  Until now an unknown dirty state passed; with esh-version it only
+  happens when `git status` fails, and such a build should not count as
+  a release.
 - **The other programs** set clap's `version` from
   `esh_version::git_version!()` in their own crate, so their `--version`
   shows the same text as `irsync`'s.
@@ -93,5 +95,4 @@ ADR-002 and ADR-004.
 - Each crate that calls the macros runs git when it compiles, and Cargo
   rebuilds it after a commit or a checkout.
 - A commit in a worktree now reaches the build, which should fix #462.
-- `release_tag` treats an unknown dirty state as not a release, as
-  before.
+- `release_tag` no longer treats an unknown dirty state as a release.
