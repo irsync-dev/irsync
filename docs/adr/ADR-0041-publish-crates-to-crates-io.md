@@ -80,7 +80,9 @@ Linux server.
   another OS or CPU. Publishing from the tag avoids it.
 - Two builds of the same commit with different dates count as one build.
   A date can only differ when one side lacks it, so nothing is lost.
-- A dry run (`cargo package`) that repeats a version it already used
-  reuses the copies it unpacked last time in `~/.cargo/registry/src`, and
-  fails with build errors that have nothing to do with the change. Use a
-  fresh `CARGO_HOME` for repeated dry runs.
+- Cargo takes a crate from a registry to be unchanged as long as its
+  version is. A second `cargo package` at the same version, after the
+  code changed, builds on what the first one compiled and fails with
+  errors that have nothing to do with the change. `tools/ci.sh check`
+  therefore runs `cargo clean -p` on every workspace crate before it
+  packs; a dry run by hand should do the same.
