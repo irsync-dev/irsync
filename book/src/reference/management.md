@@ -211,7 +211,8 @@ writes that string as a grant entry that matches nobody.
 ## show
 
 ```text
-irsync show [--identity FILE] [--passphrase-file PATH]
+irsync show [--redacted[=yes|no]] [--identity FILE]
+            [--passphrase-file PATH]
 ```
 
 Prints the config file's path, the client's `EndpointId` and public key line,
@@ -219,3 +220,40 @@ the servers as `server list` prints them under `servers:`, the clients (with the
 daemon's `EndpointId` and the exports as `export list` prints them. `show` generates
 the client's key if it does not exist yet, but never the daemon's: without
 one it prints `daemon identity: none`.
+
+`show` hides private details by default, so its output is safe to paste. A
+server, client or export name becomes `server-1`, `client-1` or `export-1`.
+A folder becomes `<root-1>`, and your home folder becomes `~`. An id is cut to
+its first 8 characters and `…`, and a public key line becomes `<hidden>`. The
+host name, the user name and the user id become `<host>`, `<user>` and
+`<uid>`. An address, a URL or an ssh target becomes `<set>`. The output ends with the line `Private details are hidden
+(names, paths, ids, host and user); --redacted=no shows them.`
+
+`--redacted=no` shows the real values and leaves the line out. A script that
+reads the output of `show` needs it. `--redacted` alone means `--redacted=yes`.
+
+`show` does not ask for the passphrase of an encrypted client key: it reads
+only the public half. It still refuses a key file that other users can read.
+
+### Reporting a problem
+
+`irsync show --debug` prints a full report of the install. It is not in
+`--help`. Paste its output into an issue. It holds these groups:
+
+- the irsync build, and the binary (its path and SHA-256);
+- `PATH`, the config file and every key in it;
+- the client's and the daemon's identity, and the state directory;
+- the daemon lock and the user service (systemd or launchd);
+- the index files, the environment and the system.
+
+It changes none of your files, keys or settings, and asks no question.
+Reading an index may leave SQLite's `-shm` and `-wal` files beside it. It
+counts every row of every index, so on a large index it can take a few
+seconds. It hides private details like plain `show` does, and `--redacted=no`
+shows them. Look at the report before you paste it if you have set
+`--redacted=no`.
+
+`irsync show --debug=json` prints the same report as JSON, for tools. It
+starts with `"format": 1`, which changes when the layout does, and `"redacted"`,
+which says whether details are hidden. The closing line goes to stderr, so
+stdout stays JSON.

@@ -640,7 +640,7 @@ pub fn run(
     };
 
     let home = usable_home(irsync_engine::config::paths::home_dir());
-    let log = state.join("daemon.log");
+    let log = service::daemon_log(state);
     let exe = std::env::current_exe().context("finding this executable")?;
     // 2. The grant.
     let grant = if let Some(want) = limited {

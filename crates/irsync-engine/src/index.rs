@@ -12,7 +12,80 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, LockResult, Mutex, MutexGuard, TryLockError, TryLockResult};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// The SQLite library's version, for the debug report.
+pub fn sqlite_version() -> &'static str {
+    rusqlite::version()
+}
+
+/// One value of an index's `meta` table. A blob is reported by its size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaValue {
+    Int(i64),
+    Text(String),
+    Bytes(usize),
+}
+
+/// What [`inspect_file`] found in an index file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReport {
+    /// The canonical root the index was made for, if it records one.
+    pub root: Option<PathBuf>,
+    /// The other `meta` entries, in key order.
+    pub meta: Vec<(String, MetaValue)>,
+    /// Table name and row count, for each table.
+    pub rows: Vec<(String, u64)>,
+}
+
+/// The canonical root and the other `meta` values, and how many rows
+/// each table holds, read from the index file at `file`. It opens the
+/// file read-only and writes nothing; a lock held by another process
+/// longer than `busy` is an error.
+pub fn inspect_file(file: &Path, busy: Duration) -> Result<FileReport> {
+    use rusqlite::types::ValueRef;
+    let conn = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(busy)?;
+    let mut root = None;
+    let mut meta = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT key, value FROM meta ORDER BY key")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let key: String = r.get(0)?;
+            let value = match r.get_ref(1)? {
+                ValueRef::Integer(i) => MetaValue::Int(i),
+                ValueRef::Text(t) => MetaValue::Text(String::from_utf8_lossy(t).into_owned()),
+                ValueRef::Real(f) => MetaValue::Text(f.to_string()),
+                ValueRef::Null => MetaValue::Text(String::new()),
+                ValueRef::Blob(b) if key == "root_path" => {
+                    root = Some(PathBuf::from(crate::platform::bytes_to_os(b)?));
+                    continue;
+                }
+                ValueRef::Blob(b) => MetaValue::Bytes(b.len()),
+            };
+            if key != "root_path" {
+                meta.push((key, value));
+            }
+        }
+    }
+    let mut counts = Vec::new();
+    for table in [
+        "entries",
+        "chunks",
+        "partials",
+        "sessions",
+        "session_entries",
+    ] {
+        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+        counts.push((table.to_string(), n as u64));
+    }
+    Ok(FileReport {
+        root,
+        meta,
+        rows: counts,
+    })
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
@@ -1472,5 +1545,58 @@ impl Index {
             .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
             .execute([&id[..]])?;
         Ok(n > 0)
+    }
+}
+
+#[cfg(test)]
+mod inspect_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn index_file(state: &Path) -> PathBuf {
+        std::fs::read_dir(state.join("index"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| Index::is_current_file(p))
+            .unwrap()
+    }
+
+    #[test]
+    fn inspect_file_reports_root_meta_and_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("f"), b"x").unwrap();
+        let mut idx = Index::open(state.path(), root.path()).unwrap();
+        let path = RelPath::new(b"f").unwrap();
+        let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
+        idx.put_entry(&path, &entry, ctime, None).unwrap();
+        drop(idx);
+        let r = inspect_file(&index_file(state.path()), Duration::from_secs(1)).unwrap();
+        assert_eq!(r.root, Some(std::fs::canonicalize(root.path()).unwrap()));
+        assert_eq!(r.rows[0], ("entries".to_string(), 1));
+        assert_eq!(r.rows.len(), 5);
+        assert!(r
+            .meta
+            .iter()
+            .any(|(k, v)| k == "schema_version" && *v == MetaValue::Int(SCHEMA_VERSION)));
+        assert!(r.meta.iter().all(|(k, _)| k != "root_path"));
+    }
+
+    #[test]
+    fn inspect_file_busy_gives_error() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        drop(Index::open(state.path(), root.path()).unwrap());
+        let file = index_file(state.path());
+        let holder = Connection::open(&file).unwrap();
+        // The index runs in WAL mode, where readers are never blocked; go back
+        // to a rollback journal so an exclusive lock does block them.
+        holder
+            .execute_batch("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE")
+            .unwrap();
+        let t = Instant::now();
+        let r = inspect_file(&file, Duration::from_millis(100));
+        assert!(r.is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
     }
 }

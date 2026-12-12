@@ -629,3 +629,17 @@ fn a_short_sleep_is_short_after_raise_timer_resolution() {
         "a 2 ms sleep took {best:?} (best median of 5 rounds): the timer resolution was not raised"
     );
 }
+
+#[test]
+fn os_info_is_filled() {
+    let info = os_info();
+    assert!(!info.kernel.is_empty(), "{info:?}");
+    if cfg!(target_os = "linux") {
+        assert!(!info.name.is_empty(), "{info:?}");
+    }
+}
+
+#[test]
+fn host_name_is_some() {
+    assert!(host_name().is_ok());
+}

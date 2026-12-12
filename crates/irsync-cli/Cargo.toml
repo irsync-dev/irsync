@@ -40,6 +40,11 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 anyhow = { workspace = true }
 indicatif = { workspace = true }
 console = { workspace = true }
+# `show --debug`: the report as JSON, the config file as written, and times.
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml_edit = { workspace = true }
+jiff = { workspace = true }
 
 [dev-dependencies]
 # Runs the test-hooks tests under a plain `cargo test -p irsync-cli`.

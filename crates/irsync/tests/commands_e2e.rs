@@ -265,7 +265,7 @@ fn id_show_on_a_server_points_at_the_daemon_id() {
 fn show_never_creates_the_daemon_identity() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
-    let o = irsync(&home, &["show"]);
+    let o = irsync(&home, &["show", "--redacted=no"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains("daemon identity: none"), "{out}");
@@ -276,7 +276,7 @@ fn show_never_creates_the_daemon_identity() {
     let o = irsync(&home, &["id", "show", "--daemon"]);
     let daemon = String::from_utf8(o.stdout).unwrap();
     let daemon = daemon.lines().last().unwrap();
-    let out = String::from_utf8(irsync(&home, &["show"]).stdout).unwrap();
+    let out = String::from_utf8(irsync(&home, &["show", "--redacted=no"]).stdout).unwrap();
     assert!(out.contains(&format!("daemon identity: {daemon}")), "{out}");
 }
 
@@ -371,7 +371,7 @@ fn show_lists_files_identities_exports_and_flags_unknown_names() {
         text.replace("rw = [\"laptop\"]", "rw = [\"laptop\", \"ghost\"]"),
     )
     .unwrap();
-    let o = irsync(&home, &["show"]);
+    let o = irsync(&home, &["show", "--redacted=no"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
@@ -668,7 +668,7 @@ fn export_list_prints_the_export_blocks_of_show() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
-    let show_out = String::from_utf8(irsync(&home, &["show"]).stdout).unwrap();
+    let show_out = String::from_utf8(irsync(&home, &["show", "--redacted=no"]).stdout).unwrap();
     let o = irsync(&home, &["export", "list"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let list_out = String::from_utf8(o.stdout).unwrap();
@@ -999,7 +999,7 @@ fn server_list_prints_the_servers_section_of_show() {
         list,
         format!("laptop: {id}\n    relay = \"https://r.example/\"\n    parallel = 4\ndesk: {id}\n")
     );
-    let show = ok(&home, &["show"]);
+    let show = ok(&home, &["show", "--redacted=no"]);
     let section: Vec<&str> = show
         .lines()
         .skip_while(|l| *l != "servers:")
@@ -1054,7 +1054,7 @@ fn grant_list_lines_appear_verbatim_in_show() {
     ok(&home, &["grant", "add", "p", &other, "--ro"]);
     ok(&home, &["client", "set", "laptop", "all_exports=ro"]);
     let list = ok(&home, &["grant", "list"]);
-    let show = ok(&home, &["show"]);
+    let show = ok(&home, &["show", "--redacted=no"]);
     let show_lines: Vec<&str> = show.lines().collect();
     // The export blocks of `grant list` are in show line for line; the
     // blocks of the clients' rights are in the clients section instead.
@@ -1123,7 +1123,7 @@ fn show_names_the_config_file_once() {
     let home = d.path().join("home");
     let cfg = home.join(".config").join("irsync");
     std::fs::create_dir_all(&cfg).unwrap();
-    let out = ok(&home, &["show"]);
+    let out = ok(&home, &["show", "--redacted=no"]);
     let file = cfg.join("irsync.toml").display().to_string();
     assert_eq!(out.matches(&file).count(), 1, "{out}");
     assert!(out.starts_with(&format!("config: {file}")), "{out}");
@@ -2664,7 +2664,7 @@ fn servers_and_clients_list_show_rename_and_remove() {
         format!("desk: {client} all_paths=rw\nphone: {phone} all_paths=rw\n")
     );
     // `show` has the same lines, and a grant is for the client id.
-    let show = ok(&home, &["show"]);
+    let show = ok(&home, &["show", "--redacted=no"]);
     assert!(
         show.contains(&format!("servers:\n{servers}clients:\n{clients}exports:")),
         "{show}"

@@ -157,6 +157,25 @@ impl PassphraseSource {
     }
 }
 
+/// Refuses (`TooOpen`) a key file that other users can read or change, or
+/// that another user owns, unless `allow_open`. A file that cannot be
+/// looked at passes: the read that follows reports it.
+pub fn refuse_open_key(path: &Path, allow_open: bool) -> Result<(), IdentityError> {
+    if allow_open {
+        return Ok(());
+    }
+    match std::fs::metadata(path)
+        .ok()
+        .and_then(|m| crate::fs::private::open_file_problem(&m))
+    {
+        Some(problem) => Err(IdentityError::TooOpen(crate::fs::private::refusal(
+            path,
+            &format!("(a private key) {problem}"),
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Loads an identity, asking `src` for a passphrase only if the key is
 /// encrypted. A key file that other users can read or change, or that
 /// another user owns, is refused (`TooOpen`) unless `src.allow_open`.
@@ -165,17 +184,7 @@ pub fn load_identity_interactive(
     src: &PassphraseSource,
 ) -> Result<SecretKey, IdentityError> {
     check_key_path(path)?;
-    // A file that cannot be looked at is reported by the read below.
-    if let Some(problem) = std::fs::metadata(path)
-        .ok()
-        .and_then(|m| crate::fs::private::open_file_problem(&m))
-        .filter(|_| !src.allow_open)
-    {
-        return Err(IdentityError::TooOpen(crate::fs::private::refusal(
-            path,
-            &format!("(a private key) {problem}"),
-        )));
-    }
+    refuse_open_key(path, src.allow_open)?;
     match load_secret_key(path, None) {
         Err(IdentityError::PassphraseRequired) => {}
         r => return r,
@@ -387,6 +396,30 @@ pub fn public_key_line(secret: &SecretKey, comment: &str) -> String {
         .expect("an Ed25519 public key encodes")
 }
 
+/// The public half of a key file, read without unlocking it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicIdentity {
+    pub id: EndpointId,
+    /// The OpenSSH public key line, as [`public_key_line`] makes it.
+    pub line: String,
+    /// Whether the private key is passphrase-protected.
+    pub encrypted: bool,
+}
+
+/// Read the public half of the OpenSSH Ed25519 key at `path`. It never
+/// decrypts, asks for a passphrase or warns about the file's mode.
+pub fn read_public(path: &Path, comment: &str) -> Result<PublicIdentity, IdentityError> {
+    let key = PrivateKey::read_openssh_file(path)?;
+    let id = endpoint_id_of_public_key(key.public_key()).ok_or(IdentityError::NotEd25519)?;
+    let data = ssh_key::public::KeyData::Ed25519(ssh_key::public::Ed25519PublicKey(*id.as_bytes()));
+    let line = ssh_key::PublicKey::new(data, comment).to_openssh()?;
+    Ok(PublicIdentity {
+        id,
+        line,
+        encrypted: key.is_encrypted(),
+    })
+}
+
 /// Parse an endpoint id in any format iroh prints (hex) or z-base-32.
 pub fn parse_endpoint_id(s: &str) -> Result<EndpointId, IdentityError> {
     let s = s.trim();
@@ -433,5 +466,26 @@ mod tests {
         assert!(message.contains("--identity"), "{message}");
         // The daemon's key has no default without a config folder either.
         assert!(message.contains("[daemon]"), "{message}");
+    }
+
+    #[test]
+    fn read_public_matches_public_key_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k");
+        let secret = generate_openssh(&path, "irsync").unwrap();
+        let p = read_public(&path, "irsync").unwrap();
+        assert_eq!(p.line, public_key_line(&secret, "irsync"));
+        assert_eq!(p.id, secret.public());
+        assert!(!p.encrypted);
+    }
+
+    #[test]
+    fn read_public_of_encrypted_key_needs_no_passphrase() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k");
+        let secret = generate_openssh_with(&path, "irsync", Some("pw")).unwrap();
+        let p = read_public(&path, "irsync").unwrap();
+        assert!(p.encrypted);
+        assert_eq!(p.id, secret.public());
     }
 }

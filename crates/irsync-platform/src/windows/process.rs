@@ -4,7 +4,7 @@
 use std::io;
 
 use super::native;
-use crate::Usage;
+use crate::{OsInfo, Usage};
 
 // ---------------------------------------------------------------------------
 // Limits. Windows has no open-file limit to raise: a process can hold far
@@ -61,6 +61,27 @@ pub fn host_name() -> io::Result<String> {
     std::env::var_os("COMPUTERNAME")
         .map(|name| name.to_string_lossy().into_owned())
         .ok_or_else(|| io::Error::other("the COMPUTERNAME environment variable is not set"))
+}
+
+// ---------------------------------------------------------------------------
+// The operating system's name.
+
+/// What Windows calls itself, from the registry: the product name, the
+/// display version (`24H2`) and the build, as `CurrentBuild.UBR`. Anything
+/// not found is left empty.
+pub fn os_info() -> OsInfo {
+    let get = |name: &str| native::current_version_value(name).unwrap_or_default();
+    let (build, ubr) = (get("CurrentBuild"), get("UBR"));
+    let kernel = if ubr.is_empty() {
+        build
+    } else {
+        format!("{build}.{ubr}")
+    };
+    OsInfo {
+        name: get("ProductName"),
+        version: get("DisplayVersion"),
+        kernel,
+    }
 }
 
 // ---------------------------------------------------------------------------
