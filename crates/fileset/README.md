@@ -7,7 +7,8 @@ flipped or any metadata drifted. It also validates irsync independently: what it
 records and checks shares no code with irsync (only the wildcard matcher of
 `fileset list`, `irsync-glob`, and the man page code, `irsync-man`, are shared). Run `init` on the client's tree, let
 irsync carry the tree and its manifest to the daemon, and run `check` there. Install it with
-`cargo install --git https://github.com/irsync-dev/irsync fileset`. Commands,
+`cargo install fileset@0.1.0-beta.9` (Cargo does not pick a beta on its
+own, so name the version). Commands,
 options, output and exit codes are in the
 [fileset reference](https://irsync.org/book/fileset/reference). For what
 it is for, verifying copies made by any tool and finding bitrot, see the

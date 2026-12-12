@@ -5,6 +5,9 @@ rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["rsync", "sync", "iroh", "p2p", "file-transfer"]
+categories = ["command-line-utilities", "network-programming", "filesystem"]
 description = "Fast file sync over flaky networks: the irsync program"
 
 [features]

@@ -67,7 +67,10 @@ tools/ci.sh check
 ```
 
 `tools/ci.sh check` also runs `cargo package`, which reads the crates.io
-index, so it needs the network. It does not run it on Windows, where the
+index, so it needs the network. Just before, it runs `cargo clean -p` on
+every workspace crate: cargo takes a packed crate of an unchanged version
+to be unchanged, and would otherwise build on what an earlier pack
+compiled. It does not run it on Windows, where the
 second build fills the disk of GitHub's runner, nor on GitHub's slow macOS
 runner; Linux checks it there.
 

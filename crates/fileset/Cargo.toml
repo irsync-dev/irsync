@@ -5,6 +5,9 @@ rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["manifest", "checksum", "bitrot", "verify", "backup"]
+categories = ["command-line-utilities", "filesystem"]
 description = "Records a file tree in a manifest and compares trees, to check what a sync copied"
 
 [[bin]]

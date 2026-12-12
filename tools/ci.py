@@ -76,6 +76,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zipfile
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -570,6 +571,17 @@ def smoke_irsync():
     stop_smoke_daemon()
 
 
+def workspace_crates():
+    """The names of the workspace's crates (`members = ["crates/*"]`)."""
+    names = []
+    for d in sorted(os.listdir("crates")):
+        manifest = os.path.join("crates", d, "Cargo.toml")
+        if os.path.isfile(manifest):
+            with open(manifest, "rb") as f:
+                names.append(tomllib.load(f)["package"]["name"])
+    return names
+
+
 def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -642,6 +654,12 @@ def job_check():
     # runs it: on Windows its second build of every crate filled the disk
     # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
     if os_name != "Windows" and not (on_github and os_name == "Darwin"):
+        # Cargo takes a crate from a registry to be the same as long as its
+        # version is, so a second pack at the same version would build on
+        # the copies an earlier pack compiled, and fail on code since
+        # changed. Clean the workspace's crates first; the pack builds
+        # them anew anyway.
+        run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))])
         run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
         smoke_tools()

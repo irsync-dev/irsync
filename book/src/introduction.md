@@ -110,14 +110,19 @@ v0.1.0-beta.8 have no Windows files.
 You can also download a tarball or a Windows zip from the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases).
 
-For anything else, build from source with Rust's `cargo`. You need Rust 1.96
+For anything else, build from source with Rust's `cargo`. From
+v0.1.0-beta.9 on, irsync and fileset are on crates.io. You need Rust 1.96
 or newer. If you have no Rust yet, or an older one, get it from
 [rustup.rs](https://rustup.rs) first. The build takes a few minutes.
+`cargo install` installs no man pages.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install --git https://github.com/irsync-dev/irsync irsync
+cargo install irsync@0.1.0-beta.9 fileset@0.1.0-beta.9
 ```
+
+Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,
+`cargo install irsync fileset` gets the latest stable release.
 
 Release binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon,
 and Windows on x64 and ARM64. Other Linux and macOS machines can build from
@@ -127,7 +132,8 @@ With ssh, the client is enough: `irsync pair` installs irsync, fileset and
 the manual pages on the server. A released irsync downloads the release files
 for the server's platform on this machine, whatever that platform is. If the
 download fails and the server has the same OS and CPU, it sends this machine's
-own files instead. The server needs no internet access. A build from source
+own files instead. The server needs no internet access. A build from
+crates.io counts as a released irsync here. A build from a git checkout
 sends only its own files, so it can set up only a server with the same OS and
 CPU. For another server, and for a platform with no release files (an Intel
 Mac, for example), install irsync on both machines and set the server up by

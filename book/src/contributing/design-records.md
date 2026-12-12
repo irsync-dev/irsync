@@ -54,6 +54,7 @@ numbered in the order the decisions were first made.
 | [ADR-0038](../../../docs/adr/ADR-0038-one-job-per-crate.md) | Split crates/irsync into crates with one job each | `irsync`, `irsync-engine`, `irsync-client`, `irsync-daemon`, `irsync-cli`, `irsync-tui`, `irsync-multicall`, `irsync-platform`, `irsync-proto`, `irsync-telemetry`, `irsync-telemetry-sinks`, `irsync-glob`, `area:client`, `area:daemon`, `area:protocol`, `rust` |
 | [ADR-0039](../../../docs/adr/ADR-0039-issue-labels-and-milestones.md) | Sort issues by labels, milestones and sub-issues, with rules agents apply | `area:ci` |
 | [ADR-0040](../../../docs/adr/ADR-0040-version-from-esh-version.md) | Every version text comes from esh-version | `irsync-engine`, `irsync-proto`, `irsync-cli`, `filegen`, `fileset`, `pbwalk`, `irsync-stress`, `irsync-netstress`, `area:client`, `area:protocol`, `area:fileset`, `area:telemetry`, `area:tests` |
+| [ADR-0041](../../../docs/adr/ADR-0041-publish-crates-to-crates-io.md) | Publish every crate to crates.io, by hand for now | `irsync-engine`, `irsync-cli`, `area:packaging`, `area:client` |
 
 The areas are the crates and the issue labels (see
 [`labels.toml`](../../../.github/labels.toml)) that a decision touches.

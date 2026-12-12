@@ -5,9 +5,21 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def workspace_crates():
+    """The names of the workspace's crates, read from crates/*/Cargo.toml."""
+    names = []
+    for d in sorted(os.listdir(os.path.join(ROOT, "crates"))):
+        manifest = os.path.join(ROOT, "crates", d, "Cargo.toml")
+        if os.path.isfile(manifest):
+            with open(manifest, "rb") as f:
+                names.append(tomllib.load(f)["package"]["name"])
+    return names
 CI = os.path.join(ROOT, "tools", "ci.sh")
 # The program tools/ci.sh runs under uv (#389).
 CI_PY = os.path.join(ROOT, "tools", "ci.py")
@@ -526,6 +538,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             # the flags the book shows, against the irsync the tests built:
             # no build of its own, which would compile again (#599)
             f"python3 site/tools/check.py --irsync {self.target}/debug/irsync",
+            "cargo clean --locked " + " ".join(f"-p {c}" for c in workspace_crates()),
             "cargo package --locked --allow-dirty --workspace",
         ])
 
@@ -549,6 +562,22 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(len(packs), 1, calls)
         self.assertIn("--workspace", packs[0])
         self.assertNotIn("--no-verify", packs[0])
+
+    def test_check_cleans_every_crate_before_it_packs(self):
+        # A pack at an unchanged version builds on what an earlier pack
+        # compiled, as cargo takes a registry crate of the same version to be
+        # unchanged; the clean right before it drops those copies.
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        r, calls = self.run_check(["check"], "echo Linux", fakes)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        at = [i for i, c in enumerate(calls) if c.startswith("cargo package")][0]
+        clean = calls[at - 1].split()
+        self.assertEqual(clean[:3], ["cargo", "clean", "--locked"], calls)
+        self.assertEqual(clean[3::2], ["-p"] * len(workspace_crates()), clean)
+        names = clean[4::2]
+        self.assertIn("irsync-proto", names)
+        self.assertEqual(sorted(names), sorted(workspace_crates()))
+        self.assertEqual(len(names), len(os.listdir(os.path.join(ROOT, "crates"))))
 
     def test_check_on_githubs_macos_does_not_pack(self):
         # Linux packs on GitHub; on the slow macOS runner it took eight

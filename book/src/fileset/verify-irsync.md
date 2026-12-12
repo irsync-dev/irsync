@@ -18,7 +18,7 @@ Install `fileset` on both machines (see
 [Introduction](introduction.md#install)):
 
 ```sh
-cargo install --git https://github.com/irsync-dev/irsync fileset
+cargo install fileset@0.1.0-beta.9
 ```
 
 ## 1. Record a manifest on the client

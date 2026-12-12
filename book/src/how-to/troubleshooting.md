@@ -108,8 +108,10 @@ irsync: pairing with myserver over ssh failed: myserver runs linux aarch64, this
 
 **Cause.** When the server's OS or CPU differs from the client's, `irsync pair`
 installs the release binary of the client's own version. That needs a
-client that is itself a release: a build from source has no matching release
-binary. The same stop, worded "there is no release binary for that
+client that is itself a release: a build from a git checkout with changes,
+or from a commit no release was made from, has no matching release binary.
+`cargo install irsync` gives a release build: it is built from the
+commit of its release. The same stop, worded "there is no release binary for that
 platform", comes for a server no release is built for, such as an Intel Mac.
 
 **Fix.** Use a released irsync on the client
@@ -132,7 +134,8 @@ Other messages from this step:
   number, which means the client is a development build. Then use a
   released irsync.
 - `release v… is not this build`: the client is a development build that
-  carries a release's version number. Use a released irsync.
+  carries a release's version number, or was built from another commit
+  than that release. Use a released irsync.
 - `the release binary for … does not run on myserver`: the server could not
   run the binary, for example because its home directory is mounted
   `noexec`. Install irsync on the server yourself and set it up by hand.

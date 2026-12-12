@@ -10,6 +10,7 @@ edition = "2021"
 rust-version = "1.96"
 license = "MIT"
 repository = "https://github.com/irsync-dev/irsync"
+homepage = "https://irsync.org"
 
 # unsafe code must say why it is sound: an unsafe call inside an unsafe fn
 # needs its own unsafe block, and every unsafe block a SAFETY comment.

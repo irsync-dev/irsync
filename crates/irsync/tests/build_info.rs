@@ -6,7 +6,7 @@ mod bin;
 
 use std::process::{Command, Stdio};
 
-use irsync_engine::build_info::{BuildInfo, LONG_VERSION};
+use irsync_engine::build_info::{build_id, BuildInfo, LONG_VERSION};
 
 fn irsync(args: &[&str]) -> std::process::Output {
     let home = tempfile::tempdir().unwrap();
@@ -139,4 +139,67 @@ fn build_info_survives_the_wire_and_an_absent_one_is_unknown() {
     let b = BuildInfo::from_wire(Some(&wire));
     assert_eq!(b.date, None);
     assert_eq!(b.to_string(), "0.2.0 (def567890)");
+}
+
+#[test]
+fn build_id_drops_only_the_commit_date() {
+    assert_eq!(
+        build_id("irsync 0.1.0 (abc123456 2026-11-05)"),
+        "irsync 0.1.0 (abc123456)"
+    );
+    assert_eq!(
+        build_id("irsync 0.1.0 (abc123456-dirty 2026-11-05) [netsim]"),
+        "irsync 0.1.0 (abc123456-dirty) [netsim]"
+    );
+    // Already without a date, or without a commit: unchanged.
+    for same in [
+        "irsync 0.1.0 (abc123456)",
+        "irsync 0.1.0",
+        "",
+        "irsync 0.1.0 (abc123456 2026-11-05",
+        "irsync 0.1.0 (abc123456 2026-1-05)",
+        "irsync 0.1.0 (abc123456 2026x11-05)",
+    ] {
+        assert_eq!(build_id(same), same);
+    }
+}
+
+/// The same build from crates.io (no date) and from the release (with
+/// its date) has the same id.
+#[test]
+fn a_packaged_build_has_the_release_build_id() {
+    let release =
+        BuildInfo::from_parts("0.1.0", Some("abc123456"), Some(false), Some("2026-11-05"));
+    let packaged = BuildInfo::from_parts("0.1.0", Some("abc123456"), Some(false), None);
+    assert_eq!(build_id(&release.to_string()), packaged.to_string());
+    let other = BuildInfo::from_parts("0.1.0", Some("def456789"), Some(false), None);
+    assert_ne!(build_id(&release.to_string()), other.to_string());
+}
+
+/// The remote shell's sed gives the same text as `build_id`.
+#[cfg(unix)]
+#[test]
+fn build_id_sed_matches_build_id() {
+    use irsync_engine::build_info::BUILD_ID_SED;
+    for text in [
+        "irsync 0.1.0 (abc123456 2026-11-05)".to_string(),
+        "irsync 0.1.0 (abc123456-dirty 2026-11-05) [netsim]".to_string(),
+        "irsync 0.1.0 (abc123456)".to_string(),
+        "irsync 0.1.0".to_string(),
+        format!("irsync {}", *LONG_VERSION),
+    ] {
+        let o = Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf '%s\\n' \"$1\" | sed \"{BUILD_ID_SED}\""))
+            .arg("sh")
+            .arg(&text)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        assert_eq!(
+            String::from_utf8(o.stdout).unwrap().trim_end(),
+            build_id(&text),
+            "{text}"
+        );
+    }
 }

@@ -122,6 +122,35 @@ impl fmt::Display for BuildInfo {
     }
 }
 
+/// `text` without its commit date: `irsync 0.4.0 (3acc79c0c 2026-11-05)`
+/// becomes `irsync 0.4.0 (3acc79c0c)`; a text without a date is returned
+/// as it is. Two builds of the same version and commit are the same build,
+/// whether or not they know the commit's date. A build from a packaged
+/// crate (crates.io) knows its commit but not its date, so the SSH install
+/// checks compare this rather than the whole text (ADR-0041). The remote
+/// shell does the same with [`BUILD_ID_SED`].
+pub fn build_id(text: &str) -> String {
+    let b = text.as_bytes();
+    // A space, `YYYY-MM-DD`, then the closing parenthesis.
+    let is_date = |d: &[u8]| {
+        d.len() >= 11
+            && d[10] == b')'
+            && d[..10].iter().enumerate().all(|(i, c)| match i {
+                4 | 7 => *c == b'-',
+                _ => c.is_ascii_digit(),
+            })
+    };
+    match (0..b.len()).find(|&i| b[i] == b' ' && is_date(&b[i + 1..])) {
+        // Both cuts sit next to ASCII bytes, so they are char boundaries.
+        Some(i) => format!("{}{}", &text[..i], &text[i + 11..]),
+        None => text.to_string(),
+    }
+}
+
+/// A sed program that does what [`build_id`] does, for a remote shell. It
+/// goes in double quotes there: it holds no `$`, `\``, `"`, `\` or `'`.
+pub const BUILD_ID_SED: &str = "s/ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])/)/";
+
 /// The long version, for clap's `--version` and help.
 pub static LONG_VERSION: LazyLock<String> = LazyLock::new(|| {
     let version = build::LONG_VERSION.to_string();

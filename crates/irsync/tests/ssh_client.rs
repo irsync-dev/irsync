@@ -424,6 +424,51 @@ fn other_platform_has_no_fallback() {
     assert_no_work_dir(&f);
 }
 
+/// The version text of this build with another commit date, or with none:
+/// what the release of the same commit prints when this is a crates.io
+/// build, and the other way round.
+fn same_build_other_dates() -> Vec<String> {
+    let id = irsync_engine::build_info::build_id(&format!("irsync {}", *LONG_VERSION));
+    let mut v = vec![id.clone()];
+    if let Some(at) = id.rfind(')') {
+        v.push(format!("{} 1999-01-02{}", &id[..at], &id[at..]));
+    }
+    v
+}
+
+/// A release of the same version and commit installs, though its version
+/// text has another commit date, or none: a build from crates.io knows
+/// its commit but not its date.
+#[test]
+fn release_of_the_same_commit_installs_without_the_same_date() {
+    let (uname, target, platform) = release::other_platform();
+    for text in same_build_other_dates() {
+        let f = fake(Some(uname));
+        let rel = tempfile::tempdir().unwrap();
+        let theirs = fake_exe(&f, Some(&text));
+        set_release_url(&release::full_release(rel.path(), target, &theirs));
+        let p = probe(&f.rsh, "myserver").unwrap();
+        let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
+        assert_eq!(
+            r,
+            Install::Downloaded {
+                replaced: None,
+                platform: platform.into(),
+                contents: ALL
+            },
+            "{text}"
+        );
+        // Next time it is the build already there.
+        let p = probe(&f.rsh, "myserver").unwrap();
+        assert_eq!(p.installed.as_deref(), Some(text.as_str()));
+        assert_eq!(
+            ensure_installed(&f.rsh, "myserver", &p, true).unwrap(),
+            Install::Current,
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn home_with_a_space() {
     let f = fake_at(None, "my home");
