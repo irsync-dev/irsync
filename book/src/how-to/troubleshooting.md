@@ -329,7 +329,8 @@ On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
 Run `irsync show --debug` and paste its output into an issue. It reports the
 build, the binary, the config, the identities, the daemon, the user service,
 the index files and the system. It hides names, paths, ids, host and user, so
-you can paste it as it is. It changes nothing on the machine.
+you can paste it as it is. It changes none of your files, keys or settings.
+On a large index it can take a few seconds, because it counts every row.
 
 For tools, `irsync show --debug=json` prints the same report as JSON. See
 [Reporting a problem](../reference/management.md#reporting-a-problem).

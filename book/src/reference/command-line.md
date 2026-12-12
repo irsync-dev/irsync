@@ -436,9 +436,9 @@ and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
   key of its own and ignores the flag.
 - `irsync show --redacted[=yes|no]` hides names, paths, ids, host and user
   by default; `no` shows them. See [Management commands](management.md#show).
-- `irsync show --passphrase-file PATH` reads both the client's and the
-  daemon's key. Both must exist already: without the flag it would generate
-  the missing one.
+- `irsync show` reads only the public half of each key, so it never needs a
+  passphrase. It generates the client's key when there is none; with
+  `--passphrase-file` it fails instead, as above.
 
 Any other sync option given before a command is an error, for example
 `-a is a sync option and cannot be used with 'gc'`. That holds for `sync`

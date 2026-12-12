@@ -224,9 +224,9 @@ one it prints `daemon identity: none`.
 `show` hides private details by default, so its output is safe to paste. A
 server, client or export name becomes `server-1`, `client-1` or `export-1`.
 A folder becomes `<root-1>`, and your home folder becomes `~`. An id is cut to
-its first 8 characters and `…`. The host name, the user name and the user id
-become `<host>`, `<user>` and `<uid>`. An address, a URL or an ssh target
-becomes `<set>`. The output ends with the line `Private details are hidden
+its first 8 characters and `…`, and a public key line becomes `<hidden>`. The
+host name, the user name and the user id become `<host>`, `<user>` and
+`<uid>`. An address, a URL or an ssh target becomes `<set>`. The output ends with the line `Private details are hidden
 (names, paths, ids, host and user); --redacted=no shows them.`
 
 `--redacted=no` shows the real values and leaves the line out. A script that
@@ -246,9 +246,12 @@ only the public half. It still refuses a key file that other users can read.
 - the daemon lock and the user service (systemd or launchd);
 - the index files, the environment and the system.
 
-It never writes a file, makes a key or asks a question. It hides private
-details like plain `show` does, and `--redacted=no` shows them. Look at the
-report before you paste it if you have set `--redacted=no`.
+It changes none of your files, keys or settings, and asks no question.
+Reading an index may leave SQLite's `-shm` and `-wal` files beside it. It
+counts every row of every index, so on a large index it can take a few
+seconds. It hides private details like plain `show` does, and `--redacted=no`
+shows them. Look at the report before you paste it if you have set
+`--redacted=no`.
 
 `irsync show --debug=json` prints the same report as JSON, for tools. It
 starts with `"format": 1`, which changes when the layout does, and `"redacted"`,
