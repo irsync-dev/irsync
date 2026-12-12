@@ -175,7 +175,8 @@ fn client_waits_until_sigint() {
         "{metrics}"
     );
     assert!(metrics.contains("irsync_files_total{"), "{metrics}");
-    assert!(get(addr, "/debug/timing").contains("session"));
+    let timing = get(addr, "/debug/timing");
+    assert!(timing.contains("\nsession "), "{timing}");
     assert!(
         guard.0.try_wait().unwrap().is_none(),
         "exited without a signal"

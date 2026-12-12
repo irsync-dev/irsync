@@ -1690,9 +1690,9 @@ async fn run_role(
         )
         .await
     };
-    heartbeat.abort();
+    stop(heartbeat).await;
     if let Some(w) = watchdog {
-        w.abort();
+        stop(w).await;
     }
     // The role failed because the watchdog closed the connection: a
     // transport failure (the client reconnects and resumes).
@@ -1730,15 +1730,18 @@ async fn run_role(
             // reading while the writer still holds more than the stream
             // window takes would otherwise hold the session forever, the
             // watchdog being gone.
-            if !await_end(&ctx, &mut writer, side == Side::Daemon).await {
-                writer.abort();
+            // Given up on, the writer may still run, or have ended (a
+            // daemon gives up on the client's close too): only a running
+            // one is stopped, the other already awaited.
+            if !await_end(&ctx, &mut writer, side == Side::Daemon).await && !writer.is_finished() {
+                stop(writer).await;
             }
-            reader.abort();
+            stop(reader).await;
             // The sender's listing ended before the receiver could finish;
             // the receiver's last listing frames may still be on their way
             // (the sender, done, drops them).
-            listing_reader.abort();
-            listing_writer.abort();
+            stop(listing_reader).await;
+            stop(listing_writer).await;
             tracing::info!(
                 files = o.files_transferred,
                 bytes = o.bytes_transferred,
@@ -1783,6 +1786,16 @@ async fn run_role(
             Err(e)
         }
     }
+}
+
+/// Aborts `task` and waits until it has ended. An aborted task is dropped a
+/// moment later, on whichever worker thread gets to it, and with it its
+/// copy of the session span, which closes only then: a session that
+/// returned before would leave its span open past its end, missing from
+/// `/debug/timing` while the debug port waits (#638).
+async fn stop(task: tokio::task::JoinHandle<()>) {
+    task.abort();
+    let _ = task.await;
 }
 
 /// How long a side waits at a session's end for its writer (and the daemon
