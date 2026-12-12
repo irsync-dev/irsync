@@ -559,6 +559,16 @@ change touches what the site is built from (`book/`, `site/`, `crates/`,
 has a section for the current version, because that test lives in the
 skipped builds.
 
+A new push to a pull request that changes code is also judged on what
+the push adds (#330). A version bump's pull request changes code, and its
+release notes are often fixed after the first run. When the push only
+adds commits on top of the head before it, those commits change no code
+by the rules above, and a CI run of this pull request passed on that head,
+`code-changed.sh` prints `code=false` and the builds are skipped. A
+rebase or force-push, a merge of `main` that brings code, or a head
+whose run failed or was cancelled runs everything. The release gate runs
+every build anyway, so nothing is released untested.
+
 Every job installs exactly pinned tools, each download checked against its
 SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
 (Swatinem/rust-cache) are saved only by runs on `main`: a pull request

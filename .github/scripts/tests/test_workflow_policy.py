@@ -296,6 +296,18 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0]["if"], "github.event_name == 'pull_request'")
 
+    def test_a_push_to_a_pull_request_is_judged_on_what_it_adds(self):
+        # A docs-only push on top of a head CI passed on skips the builds
+        # (#330): the changes job hands code-changed.sh the head before the
+        # push and the pull request, and may read the runs.
+        job = jobs(self.ci)["changes"]
+        self.assertEqual(job["permissions"]["actions"], "read")
+        step = [s for s in job["steps"] if s.get("id") == "changes"][0]
+        self.assertEqual(step["env"]["BEFORE"], "${{ github.event.before }}")
+        self.assertEqual(step["env"]["PR"], "${{ github.event.pull_request.number }}")
+        self.assertIn('.github/scripts/code-changed.sh "$BASE" "$HEAD" "$BEFORE" "$PR"',
+                      step["run"])
+
     def ci_script_runs(self, job, command):
         """ci.yml runs `tools/ci.sh JOB`, and that job runs `command`, the
         Python list of its words, and fails when it fails: job_JOB in
