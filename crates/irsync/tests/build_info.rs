@@ -127,7 +127,6 @@ fn build_info_survives_the_wire_and_an_absent_one_is_unknown() {
         ("unknown", "unknown")
     );
     assert_eq!(none.dirty, None);
-    assert_eq!(none.dirty, None);
     assert_eq!(none.date, None);
     assert_eq!(none.to_string(), "unknown");
     // A peer that sends no commit date.
