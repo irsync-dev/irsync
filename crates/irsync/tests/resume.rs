@@ -50,9 +50,9 @@ fn tree_listing(root: &Path) -> Vec<String> {
 /// The bytes of `src`'s files a fresh session to `dst` need not send
 /// again: a file already there with the same content whole, and of a
 /// partial (`.irsync.NAME.part`) the chunks that already hold the
-/// source's bytes at their place, but the last of them: the receiver
-/// may have written it and not yet checked it when the connection
-/// dropped, and then it is sent again.
+/// source's bytes at their place. That includes a chunk the receiver
+/// wrote but had not checked yet when the connection dropped: the next
+/// session checks it on disk and keeps it (#548).
 fn reusable_bytes(src: &Path, dst: &Path) -> u64 {
     fn walk(src: &Path, dst: &Path, total: &mut u64) {
         for e in fs::read_dir(src).unwrap().flatten() {
@@ -77,7 +77,7 @@ fn reusable_bytes(src: &Path, dst: &Path) -> u64 {
                 })
                 .map(|c| u64::from(c.len))
                 .collect();
-            *total += good.iter().rev().skip(1).sum::<u64>();
+            *total += good.iter().sum::<u64>();
         }
     }
     let mut total = 0;

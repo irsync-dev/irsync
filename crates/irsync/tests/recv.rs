@@ -1479,3 +1479,49 @@ async fn a_partial_dir_that_is_a_link_is_not_followed() {
     assert!(names_in(outside.path()).is_empty());
     assert!(!final_path(&e.root).exists());
 }
+
+/// A chunk whose pieces were all written, but which the connection dropped
+/// before it was checked, is held whole in the record: the next writer
+/// checks it on disk and keeps it, instead of asking for it again (#548).
+#[tokio::test]
+async fn a_chunk_written_whole_in_pieces_but_unchecked_is_kept_by_the_next_writer() {
+    let e = env();
+    let data = content(43);
+    let cl = chunk_list(&data);
+    let first = piece(&data, &cl, 0);
+    {
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
+        w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
+        assert_eq!(w.held_bytes(0), cl.chunks[0].len);
+    }
+    let w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    assert!(!w.missing_chunks().contains(&0));
+    assert_eq!(w.held_bytes(0), 0);
+    let mut w = w;
+    let rest: Vec<u32> = (1..cl.chunks.len() as u32).collect();
+    write_all(&mut w, &data, &cl, &rest).await;
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+    assert_eq!(fs::read(final_path(&e.root)).unwrap(), data);
+}
+
+/// The same chunk, damaged on disk before the next writer opens: it fails
+/// the check there, so it is neither kept nor held, and is asked for whole.
+#[tokio::test]
+async fn a_damaged_chunk_written_whole_in_pieces_is_asked_for_again() {
+    let e = env();
+    let data = content(47);
+    let cl = chunk_list(&data);
+    let first = piece(&data, &cl, 0);
+    {
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        w.write_piece(0, 0, bytes(&first[..1000])).await.unwrap();
+        w.write_piece(0, 1000, bytes(&first[1000..])).await.unwrap();
+    }
+    damage_part(&e.root, 10);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    assert!(w.missing_chunks().contains(&0));
+    assert_eq!(w.held_bytes(0), 0);
+    w.write_chunk(0, first).await.unwrap();
+    assert!(!w.missing_chunks().contains(&0));
+}
