@@ -7,7 +7,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 #[derive(Parser, Debug)]
 #[command(
     name = "fileset",
-    version,
+    version = crate::VERSION,
     about = "Manifest and verify a directory tree"
 )]
 pub struct Cli {

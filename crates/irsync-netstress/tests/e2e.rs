@@ -320,3 +320,18 @@ fn concurrent_netstress_runs() {
     assert!(out.contains("network:   test-blackout"), "{out}");
     assert!(out.contains("iter 0002/0002"), "{out}");
 }
+
+#[test]
+fn version_flag_prints_the_long_version() {
+    let out = Command::new(bin()).arg("--version").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("irsync-netstress {}\n", irsync_netstress::VERSION)
+    );
+    // Built in a checkout, so the commit follows the version.
+    let v = irsync_netstress::VERSION;
+    assert!(v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")), "{v}");
+    // The same text as irsync's own, built from the same commit.
+    assert_eq!(irsync_netstress::VERSION, irsync_engine::build_info::build::LONG_VERSION);
+}

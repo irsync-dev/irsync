@@ -780,3 +780,16 @@ fn cli_never_writes_beside_the_root() {
         "only root, out and canary beside the root"
     );
 }
+
+#[test]
+fn version_flag_prints_the_long_version() {
+    let out = Command::new(env!("CARGO_BIN_EXE_filegen")).arg("--version").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("filegen {}\n", filegen::VERSION)
+    );
+    // Built in a checkout, so the commit follows the version.
+    let v = filegen::VERSION;
+    assert!(v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")), "{v}");
+}

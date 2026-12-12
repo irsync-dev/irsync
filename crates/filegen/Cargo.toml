@@ -12,6 +12,7 @@ name = "filegen"
 path = "src/main.rs"
 
 [dependencies]
+esh-version = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }

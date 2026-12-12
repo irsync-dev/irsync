@@ -693,3 +693,16 @@ fn a_dead_daemon_fails_the_round_and_ends_the_run() {
     let rounds = std::fs::read_to_string(root.join("logs/rounds.tsv")).unwrap();
     assert_eq!(rounds.lines().count(), 1, "{rounds}");
 }
+
+#[test]
+fn version_flag_prints_the_long_version() {
+    let out = Command::new(bin()).arg("--version").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("irsync-stress {}\n", irsync_stress::VERSION)
+    );
+    // Built in a checkout, so the commit follows the version.
+    let v = irsync_stress::VERSION;
+    assert!(v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")), "{v}");
+}

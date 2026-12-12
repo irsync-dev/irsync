@@ -11,7 +11,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Parser, Debug)]
-#[command(name = "filegen", version, about = "Filesystem workload generator")]
+#[command(name = "filegen", version = crate::VERSION, about = "Filesystem workload generator")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,

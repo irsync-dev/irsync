@@ -12,6 +12,7 @@ name = "pbwalk"
 path = "src/main.rs"
 
 [dependencies]
+esh-version = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 irsync-proto = { workspace = true }

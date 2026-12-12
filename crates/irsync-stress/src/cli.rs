@@ -133,7 +133,7 @@ impl RunArgs {
 /// Fill a tree with filegen, sync it with irsync, check the copy with
 /// fileset, change the tree and sync again, for many rounds.
 #[derive(Debug, Parser)]
-#[command(name = "irsync-stress", version)]
+#[command(name = "irsync-stress", version = crate::VERSION)]
 pub struct Args {
     #[command(flatten)]
     pub run: RunArgs,

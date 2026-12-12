@@ -1103,6 +1103,7 @@ dependencies = [
  "clap",
  "cpu-time",
  "crossbeam-channel",
+ "esh-version",
  "fjall",
  "indicatif",
  "irsync-glob",
@@ -3086,6 +3087,7 @@ version = "0.1.0-beta.8"
 dependencies = [
  "anyhow",
  "clap",
+ "esh-version",
  "irsync-proto",
  "pbcap",
  "prost",

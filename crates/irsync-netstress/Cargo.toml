@@ -12,6 +12,7 @@ name = "irsync-netstress"
 path = "src/main.rs"
 
 [dependencies]
+esh-version = { workspace = true }
 irsync-stress = { workspace = true }
 filegen = { workspace = true }
 clap = { workspace = true }

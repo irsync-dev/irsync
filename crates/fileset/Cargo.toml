@@ -12,6 +12,7 @@ name = "fileset"
 path = "src/main.rs"
 
 [dependencies]
+esh-version = { workspace = true }
 irsync-glob = { workspace = true }
 irsync-man = { workspace = true }
 clap = { workspace = true }
