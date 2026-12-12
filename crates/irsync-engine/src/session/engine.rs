@@ -34,6 +34,7 @@ use super::family::{self, Families};
 use super::limits::{out_ceiling, LISTING_QUEUE};
 use super::listing_stream::{self, ListingSink};
 use super::single::{is_one_component, SingleFile};
+use super::span_scope::{EndScope, SpanScope};
 use super::{
     receiver, sender, DaemonSessions, IndexScope, LocalSide, Outcome, SessionClaim, SessionKey,
     SessionRecord, SideHooks, SyncHello, HASH_WORKERS,
@@ -1666,12 +1667,17 @@ async fn run_role(
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (peer_ev_tx, peer_ev_rx) = control::PeerTx::channel(&ctx.hooks);
     let (send, recv, control_tap) = control;
+    // The stream tasks run in the session span only while the session
+    // does: a failed session leaves them draining (see `span_scope`).
+    let scope = SpanScope::current();
+    let _end_scope = EndScope(scope.clone());
     let (out, mut writer) = control::spawn_writer(
         send,
         ev_tx.clone(),
         &ctx.hooks,
         out_ceiling(&ctx.hooks, sends),
         control_tap.clone(),
+        &scope,
     );
     let (listing_send, listing_recv, listing_tap) = listing;
     // The gate holds back an empty listing half until the role has ended
@@ -1681,6 +1687,7 @@ async fn run_role(
         ev_tx.clone(),
         &ctx.hooks,
         listing_tap.clone(),
+        &scope,
     );
     let scan = Arc::new(listing_stream::PeerScan::default());
     let (peer_tx, peer_rx) = mpsc::channel(LISTING_QUEUE);
@@ -1698,6 +1705,7 @@ async fn run_role(
         ctx.activity.clone(),
         scan.clone(),
         listing_tap,
+        &scope,
     );
     let reader = control::spawn_reader(
         recv,
@@ -1707,6 +1715,7 @@ async fn run_role(
         ctx.progress.clone(),
         scan,
         control_tap,
+        &scope,
     );
     let idle = Arc::new(AtomicBool::new(false));
     // Spawned tasks do not inherit the span: their events belong to the session.

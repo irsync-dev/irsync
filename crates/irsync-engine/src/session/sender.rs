@@ -2491,6 +2491,7 @@ mod tests {
             &ctx.hooks,
             usize::MAX,
             crate::net::tap::StreamTap::off(),
+            &crate::session::span_scope::SpanScope::current(),
         );
         let sender = Arc::new(Sender::new(
             ctx.conn.clone(),

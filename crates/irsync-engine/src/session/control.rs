@@ -19,7 +19,6 @@ use prost::Message as _;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tracing::Instrument;
 
 use super::engine::{Ctx, PeerEvents};
 use super::limits::{Backlog, ByteBudget, OUT_BUDGET, PEER_EVENTS};
@@ -259,33 +258,30 @@ pub(super) fn spawn_writer(
     hooks: &super::SideHooks,
     ceiling: usize,
     tap: StreamTap,
+    scope: &super::span_scope::SpanScope,
 ) -> (Out, JoinHandle<()>) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Option<Queued>>();
     let budget = Arc::new(ByteBudget::new(OUT_BUDGET));
     let backlog = Arc::new(Backlog::new(ceiling));
     let tamper = hooks.tamper();
     let (written, unqueued, writer_events) = (budget.clone(), backlog.clone(), events.clone());
-    let task = tokio::spawn(
-        async move {
-            while let Some(Some(q)) = rx.recv().await {
-                for msg in q.frame.msg.into_iter().flat_map(|m| tamper.frames(m)) {
-                    let c = Control { msg: Some(msg) };
-                    if let Err(e) = write_msg_tapped(&mut send, &c, &tap).await {
-                        let _ =
-                            writer_events.send(Ev::WriterFailed(format!("control stream: {e}")));
-                        return;
-                    }
+    let task = scope.spawn(async move {
+        while let Some(Some(q)) = rx.recv().await {
+            for msg in q.frame.msg.into_iter().flat_map(|m| tamper.frames(m)) {
+                let c = Control { msg: Some(msg) };
+                if let Err(e) = write_msg_tapped(&mut send, &c, &tap).await {
+                    let _ = writer_events.send(Ev::WriterFailed(format!("control stream: {e}")));
+                    return;
                 }
-                written.release(q.paced);
-                unqueued.sub(q.len);
             }
-            if send.finish().is_ok() {
-                tap.finished();
-                let _ = tokio::time::timeout(DRAIN_TIMEOUT, send.stopped()).await;
-            }
+            written.release(q.paced);
+            unqueued.sub(q.len);
         }
-        .instrument(tracing::Span::current()),
-    );
+        if send.finish().is_ok() {
+            tap.finished();
+            let _ = tokio::time::timeout(DRAIN_TIMEOUT, send.stopped()).await;
+        }
+    });
     let out = Out {
         tx,
         budget,
@@ -336,11 +332,11 @@ pub(super) fn spawn_reader(
     progress: Arc<std::sync::atomic::AtomicBool>,
     scan: Arc<PeerScan>,
     tap: StreamTap,
+    scope: &super::span_scope::SpanScope,
 ) -> JoinHandle<()> {
-    tokio::spawn(
-        read_control(recv, events, bus, activity, progress, scan, tap)
-            .instrument(tracing::Span::current()),
-    )
+    scope.spawn(read_control(
+        recv, events, bus, activity, progress, scan, tap,
+    ))
 }
 
 /// A reader that bumps `activity` on every read that brings bytes, so a

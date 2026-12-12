@@ -1612,6 +1612,7 @@ mod tests {
             &ctx.hooks,
             usize::MAX,
             crate::net::tap::StreamTap::off(),
+            &crate::session::span_scope::SpanScope::current(),
         );
         let route = Route {
             gen: 1,
