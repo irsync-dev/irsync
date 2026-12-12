@@ -91,10 +91,18 @@ pub fn judge(
         _ => true,
     };
 
-    // 1. Absent.
+    // 1. Absent: a complete state, or a step that removes the path for a
+    // moment on its way from one state to the next.
     let Some(d) = dest else {
-        return match complete().find(|(_, e)| e.is_none()) {
-            Some((which, _)) => Verdict::Held(format!("absent: {which}")),
+        if let Some((which, _)) = complete().find(|(_, e)| e.is_none()) {
+            return Verdict::Held(format!("absent: {which}"));
+        }
+        return match in_flight.iter().find(|f| passes_through_absent(f.op)) {
+            Some(f) => Verdict::Held(format!(
+                "absent: in flight: step {} ({})",
+                f.step,
+                f.op.name()
+            )),
             None => Verdict::NotHeld("absent, but the source path always existed".into()),
         };
     };
@@ -156,6 +164,14 @@ pub fn judge(
 
     // 7.
     Verdict::NotHeld("no state the source held".into())
+}
+
+/// Whether `op` leaves its path absent for a moment, between two
+/// complete states that both have it: filegen re-points a symlink by
+/// removing it, then making the new one. A reader in between finds
+/// nothing there.
+pub fn passes_through_absent(op: OpKind) -> bool {
+    matches!(op, OpKind::RepointSymlink)
 }
 
 /// Rule 6's time check. An mtime equal to `pre`'s means no write landed
@@ -770,6 +786,32 @@ mod tests {
             content_ok: false,
         };
         assert!(held(&judge(None, &states, &[fl], false)));
+    }
+
+    #[test]
+    fn absent_held_while_a_symlink_is_repointed() {
+        let link = |t: &[u8]| StateEntry {
+            kind: EntryKind::Symlink,
+            size: t.len() as u64,
+            mode: 0o777,
+            mtime_ns: 1,
+            hash: None,
+            target: Some(t.to_vec()),
+            owner: None,
+        };
+        let states = [state(0, Some(link(b"."))), state(1, Some(link(b"f")))];
+        let fl = |op| InFlight {
+            step: 1,
+            op,
+            pre: Some(link(b".")),
+            post: Some(link(b"f")),
+            content_ok: false,
+        };
+        // filegen removes the old link before it makes the new one.
+        let v = judge(None, &states, &[fl(OpKind::RepointSymlink)], false);
+        assert!(held(&v), "{v:?}");
+        // A step that never removes the path gives no such gap.
+        assert!(!held(&judge(None, &states, &[fl(OpKind::Chmod)], false)));
     }
 
     #[test]

@@ -25,7 +25,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::Parser;
 
 use crate::judge::{
-    in_flight_content_ok, judge, write_of, InFlight, State, StateEntry, Verdict, Write,
+    in_flight_content_ok, judge, passes_through_absent, write_of, InFlight, State, StateEntry,
+    Verdict, Write,
 };
 use crate::snapshot::{clone_or_copy_file, copy_tree, kind_of, walk_meta, EntryKind, Meta};
 use crate::sys;
@@ -552,12 +553,15 @@ impl History {
                     show(p)
                 )));
             };
-            if new.as_ref() == self.cur.get(p) {
+            // A re-pointed link may end as it began, but it was absent for
+            // a moment all the same.
+            if new.as_ref() == self.cur.get(p) && !passes_through_absent(live.op) {
                 continue;
             }
             // Only a step that writes bytes in sequence has states in
-            // between; any other step goes from one complete state to the
-            // next.
+            // between, and a step that removes the path for a moment
+            // ([`passes_through_absent`]); any other step goes from one
+            // complete state to the next.
             let pre_size = self
                 .cur
                 .get(p)
@@ -565,6 +569,7 @@ impl History {
                 .map(|e| e.size);
             let flight = match write_of(live.op, &live.details, pre_size) {
                 Some(w) => Some(self.content_ok(ctx, p, &new, clone, &pre_group, &w)?),
+                None if passes_through_absent(live.op) => Some(false),
                 None => None,
             };
             changes.push((p.clone(), new, flight));
