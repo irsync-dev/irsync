@@ -37,6 +37,10 @@ and the push, from BEFORE to SHA, changes nothing the Rust caches' keys are
 made of (CACHE_INPUTS): only runs on main save the caches, and a skipped run
 would not.
 
+An earlier run counts only after a merge commit: a squash or rebase merge
+makes new commits, so the run's commit is not among those the push brings,
+and the builds run.
+
 BEFORE and SHA are the push's github.event.before and github.sha, and both
 must be in the checkout. Anything in doubt prints "code=true": an all-zero
 or unknown BEFORE, a diff git cannot make, an answer GitHub does not give.
