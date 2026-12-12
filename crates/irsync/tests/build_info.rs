@@ -69,6 +69,13 @@ fn display_matches_esh_version() {
 }
 
 #[test]
+fn date_label_is_the_date_or_unknown() {
+    let b = BuildInfo::from_parts("0.1.0", Some("abc123456"), None, Some("2026-11-05"));
+    assert_eq!(b.date_label(), "2026-11-05");
+    assert_eq!(BuildInfo::from_parts("0.1.0", None, None, None).date_label(), "unknown");
+}
+
+#[test]
 fn a_build_outside_a_checkout_reports_unknown() {
     let b = BuildInfo::from_parts("0.1.0", None, None, None);
     assert_eq!(b.commit, "unknown");

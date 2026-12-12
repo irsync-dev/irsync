@@ -86,12 +86,18 @@ impl BuildInfo {
         }
     }
 
+    /// The commit date, or "unknown".
+    pub fn date_label(&self) -> &str {
+        self.date.as_deref().unwrap_or("unknown")
+    }
+
     /// Announces this build at info; called once logging is up.
     pub fn log_startup(&self) {
         tracing::info!(
             version = %self.version,
             commit = %self.commit,
             dirty = %self.dirty_label(),
+            date = %self.date_label(),
             "starting irsync"
         );
     }
