@@ -648,7 +648,7 @@ impl<'a> Facts<'a> {
 }
 
 /// The variable whose value is never kept, only whether it is set.
-const PASSPHRASE: &str = "IRSYNC_PASSPHRASE";
+pub(super) const PASSPHRASE: &str = "IRSYNC_PASSPHRASE";
 
 /// Whether the variable `name` (in capitals) holds a setting whose value
 /// is private: every `IRSYNC_*` and `OTEL_*` one but the passphrase, whose

@@ -2,3 +2,4 @@
 
 mod facts;
 mod node;
+mod redact;
