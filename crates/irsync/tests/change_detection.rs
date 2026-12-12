@@ -1489,13 +1489,29 @@ async fn unchanged_links_are_checked_and_made() {
 /// back until the receiver is about to re-request, and the receiver sends
 /// its request once list 2 has gone out. Held back by timing alone, list 2
 /// could reach the receiver before the streams' end did, and the receiver,
-/// on to list 2, never asked again (#639). Each wait gives up after
+/// on to list 2, never asked again (#639). Before that, the sender resets
+/// the file's second stream when it meets the changed tail, and waits
+/// until the receiver has read that stream's header: a reset that arrives
+/// first takes the header with it, the receiver cannot tell whose chunks
+/// went missing, and never asks again either. Each wait gives up after
 /// `SIGNAL_WAIT`, so a missed setup fails the assertion, not the timeout.
 fn cross_rerequest_with_new_list(
     sender: &mut SideHooks,
     receiver: &mut SideHooks,
 ) -> Arc<AtomicU32> {
     const SIGNAL_WAIT: Duration = Duration::from_secs(10);
+    let (headers_read, headers) = tokio::sync::watch::channel(0u32);
+    receiver.after_stream_header = Some(Arc::new(move |_| {
+        headers_read.send_modify(|n| *n += 1);
+        Box::pin(async {})
+    }));
+    sender.before_stream_reset = Some(Arc::new(move |_| {
+        let mut headers = headers.clone();
+        Box::pin(async move {
+            // The first stream carries chunk 0 alone; the second, the rest.
+            let _ = tokio::time::timeout(SIGNAL_WAIT, headers.wait_for(|&n| n >= 2)).await;
+        })
+    }));
     let rerequesting = Arc::new(Notify::new());
     let list2_sent = Arc::new(Notify::new());
     let r = rerequesting.clone();
