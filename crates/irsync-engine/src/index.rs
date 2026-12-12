@@ -27,7 +27,7 @@ pub enum MetaValue {
     Bytes(usize),
 }
 
-/// What [`Index::inspect_file`] found in an index file.
+/// What [`inspect_file`] found in an index file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileReport {
     /// The canonical root the index was made for, if it records one.
@@ -36,6 +36,55 @@ pub struct FileReport {
     pub meta: Vec<(String, MetaValue)>,
     /// Table name and row count, for each table.
     pub rows: Vec<(String, u64)>,
+}
+
+/// The canonical root and the other `meta` values, and how many rows
+/// each table holds, read from the index file at `file`. It opens the
+/// file read-only and writes nothing; a lock held by another process
+/// longer than `busy` is an error.
+pub fn inspect_file(file: &Path, busy: Duration) -> Result<FileReport> {
+    use rusqlite::types::ValueRef;
+    let conn = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(busy)?;
+    let mut root = None;
+    let mut meta = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT key, value FROM meta ORDER BY key")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let key: String = r.get(0)?;
+            let value = match r.get_ref(1)? {
+                ValueRef::Integer(i) => MetaValue::Int(i),
+                ValueRef::Text(t) => MetaValue::Text(String::from_utf8_lossy(t).into_owned()),
+                ValueRef::Real(f) => MetaValue::Text(f.to_string()),
+                ValueRef::Null => MetaValue::Text(String::new()),
+                ValueRef::Blob(b) if key == "root_path" => {
+                    root = Some(PathBuf::from(crate::platform::bytes_to_os(b)?));
+                    continue;
+                }
+                ValueRef::Blob(b) => MetaValue::Bytes(b.len()),
+            };
+            if key != "root_path" {
+                meta.push((key, value));
+            }
+        }
+    }
+    let mut counts = Vec::new();
+    for table in [
+        "entries",
+        "chunks",
+        "partials",
+        "sessions",
+        "session_entries",
+    ] {
+        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+        counts.push((table.to_string(), n as u64));
+    }
+    Ok(FileReport {
+        root,
+        meta,
+        rows: counts,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1116,56 +1165,6 @@ impl Index {
         )
     }
 
-    /// The canonical root and the other `meta` values, and how many rows
-    /// each table holds, read from the index file at `file`. It opens the
-    /// file read-only and writes nothing; a lock held by another process
-    /// longer than `busy` is an error.
-    pub fn inspect_file(file: &Path, busy: Duration) -> Result<FileReport> {
-        use rusqlite::types::ValueRef;
-        let conn = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        conn.busy_timeout(busy)?;
-        let mut root = None;
-        let mut meta = Vec::new();
-        {
-            let mut stmt = conn.prepare("SELECT key, value FROM meta ORDER BY key")?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let key: String = r.get(0)?;
-                let value = match r.get_ref(1)? {
-                    ValueRef::Integer(i) => MetaValue::Int(i),
-                    ValueRef::Text(t) => MetaValue::Text(String::from_utf8_lossy(t).into_owned()),
-                    ValueRef::Real(f) => MetaValue::Text(f.to_string()),
-                    ValueRef::Null => MetaValue::Text(String::new()),
-                    ValueRef::Blob(b) if key == "root_path" => {
-                        root = Some(PathBuf::from(crate::platform::bytes_to_os(b)?));
-                        continue;
-                    }
-                    ValueRef::Blob(b) => MetaValue::Bytes(b.len()),
-                };
-                if key != "root_path" {
-                    meta.push((key, value));
-                }
-            }
-        }
-        let mut counts = Vec::new();
-        for table in [
-            "entries",
-            "chunks",
-            "partials",
-            "sessions",
-            "session_entries",
-        ] {
-            let n: i64 =
-                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
-            counts.push((table.to_string(), n as u64));
-        }
-        Ok(FileReport {
-            root,
-            meta,
-            rows: counts,
-        })
-    }
-
     /// When garbage collection last walked this root (seconds since the epoch).
     pub fn last_gc_at(&self) -> Result<Option<i64>> {
         Ok(self
@@ -1572,7 +1571,7 @@ mod inspect_tests {
         let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
         idx.put_entry(&path, &entry, ctime, None).unwrap();
         drop(idx);
-        let r = Index::inspect_file(&index_file(state.path()), Duration::from_secs(1)).unwrap();
+        let r = inspect_file(&index_file(state.path()), Duration::from_secs(1)).unwrap();
         assert_eq!(r.root, Some(std::fs::canonicalize(root.path()).unwrap()));
         assert_eq!(r.rows[0], ("entries".to_string(), 1));
         assert_eq!(r.rows.len(), 5);
@@ -1596,7 +1595,7 @@ mod inspect_tests {
             .execute_batch("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE")
             .unwrap();
         let t = Instant::now();
-        let r = Index::inspect_file(&file, Duration::from_millis(100));
+        let r = inspect_file(&file, Duration::from_millis(100));
         assert!(r.is_err());
         assert!(t.elapsed() < Duration::from_secs(2));
     }
