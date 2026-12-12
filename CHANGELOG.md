@@ -5,6 +5,14 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## Unreleased
+
+### Upgrading
+
+- `irsync show` now hides private details: names, folders, ids, host and
+  user. Scripts that read its output need `--redacted=no`, which gives the
+  old output. [#667]
+
 ## v0.1.0-beta.9
 
 The first release on crates.io: `cargo install irsync@0.1.0-beta.9` now
