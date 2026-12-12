@@ -214,7 +214,10 @@ and it has no `.cmd`: on Windows it runs in Git Bash.
 `job_*` functions in [`tools/ci.py`](../../../tools/ci.py). uv puts its
 own Python first on `PATH` while a program runs; `ci.py` and
 `dev-setup.py` take it out again, so the `python3` they run is the
-system's, with PyYAML.
+system's. The tests in `.github/scripts/tests` run under uv instead, as a
+small uv project of their own: `uv run --locked --project
+.github/scripts/tests python -m unittest discover -s .github/scripts/tests`.
+Their `uv.lock` pins PyYAML by hash, and Dependabot updates it.
 
 The release programs in [`.github/scripts`](../../../.github/scripts) share
 [`releaselib.py`](../../../.github/scripts/releaselib.py): the checks of
@@ -306,7 +309,7 @@ irsync is built for and for both Windows targets, so it also checks the crates
 only a Windows build uses. The `deny-license-check` job checks the licenses of
 every platform's dependencies; on GitHub its failure blocks a release, not
 a pull request. The `workflows` job runs the workflow rule tests, actionlint
-and zizmor, which needs PyYAML, actionlint and zizmor
+and zizmor, which needs uv, actionlint and zizmor
 ([Supply chain](supply-chain.md),
 [Static analysis](testing.md#static-analysis)). The `shell-scripts` job runs shellcheck on every shell script, on every pull
 request. A warning that is wrong for one line is turned off on that line,

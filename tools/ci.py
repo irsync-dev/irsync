@@ -151,8 +151,8 @@ def err(msg):
 def outside_uv():
     """The environment the script was started in. uv runs this program in an
     environment of its own and puts that environment's bin directory, with a
-    python3 in it, first on PATH. The jobs run the system's python3 (the
-    workflow tests need its PyYAML), so that entry and VIRTUAL_ENV go."""
+    python3 in it, first on PATH. The jobs run the system's python3, so that
+    entry and VIRTUAL_ENV go."""
     venv = os.environ.pop("VIRTUAL_ENV", None)
     if not venv:
         return
@@ -314,7 +314,8 @@ def needs_deny_license_check():
 
 
 def needs_workflows():
-    need("PyYAML (the Python yaml module)", ["python3", "-c", "import yaml"])
+    # Runs the workflow rule tests, which bring their own PyYAML.
+    need("uv", ["uv", "--version"])
     need("actionlint", ["actionlint", "-version"])
     need("zizmor", ["zizmor", "--version"])
 
@@ -688,7 +689,11 @@ def job_workflows():
     ignore, each with its reason, from .github/zizmor.yml. --offline: no
     GitHub API calls, so no token is needed and a run here and on GitHub
     finds the same."""
-    run(["python3", "-m", "unittest", "discover", "-s", ".github/scripts/tests"])
+    # PyYAML comes from .github/scripts/tests/uv.lock, pinned by hash.
+    # --locked: a lock out of date fails the run; it is never resolved
+    # afresh.
+    run(["uv", "run", "--locked", "--project", ".github/scripts/tests",
+         "python", "-m", "unittest", "discover", "-s", ".github/scripts/tests"])
     # actionlint's own shellcheck run is off: it would also lint the
     # generated release.yml.
     run(["actionlint", "-shellcheck=", "-pyflakes="])

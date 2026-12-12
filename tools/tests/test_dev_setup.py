@@ -298,9 +298,9 @@ class DevSetupCheckTests(unittest.TestCase):
 
     def test_ci_tools_are_optional_and_named(self):
         # What tools/ci.sh needs beyond the build: none of it is here.
-        r, out = self.check(python3='case "$1" in -c) exit 1 ;; *) echo "Python 3.12.3" ;; esac')
+        r, out = self.check()
         self.assertEqual(r.returncode, 0, out)
-        for tool in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "cargo-dist", "PyYAML",
+        for tool in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "cargo-dist",
                      "actionlint", "zizmor"]:
             self.assertRegex(out, rf"missing +{tool}.*tools/ci\.sh.*\(optional\)")
 
@@ -308,7 +308,6 @@ class DevSetupCheckTests(unittest.TestCase):
         r, out = self.check(actionlint=f"echo {self.actionlint_pin()}; echo 'installed by building from source'",
                             cargo='[ "$1" = deny ] && echo "cargo-deny 0.1.0"',
                             mdbook="echo mdbook v0.0.1")
-        self.assertRegex(out, r"ok +PyYAML")
         self.assertRegex(out, rf"ok +actionlint {re.escape(self.actionlint_pin())}")
         # Another version than CI's is reported, with the one CI uses.
         self.assertRegex(out, r"missing +cargo-deny \d+\.\d+\.\d+, have 0\.1\.0.*\(optional\)")
@@ -1040,13 +1039,11 @@ esac
 
     def test_freebsd_names_pkg_packages(self):
         r, out = self.check(
-            uname=FREEBSD, rsync=None, cc=None,
-            python3='case "$1" in -c) exit 1 ;; *) echo "Python 3.12.3" ;; esac')
+            uname=FREEBSD, rsync=None, cc=None)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("sudo pkg install rsync", out)
         self.assertIn("sudo pkg install llvm", out)
         self.assertIn("sudo pkg install node npm", out)
-        self.assertIn("sudo pkg install py312-pyyaml", out)
         self.assertNotIn("apt install", out)
         self.assertNotIn("brew install", out)
         # Linux-only tools are not asked for.

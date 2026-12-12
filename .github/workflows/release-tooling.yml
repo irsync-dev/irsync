@@ -58,8 +58,9 @@ jobs:
       - name: Test the installer under bash
         run: INSTALLER_TEST_SHELL=bash python3 -m unittest discover -s packaging/tests -p 'test_installer.py'
 
+      # With the PyYAML .github/scripts/tests/uv.lock pins by hash (#658).
       - name: Test the release scripts
-        run: python3 -m unittest discover -s .github/scripts/tests
+        run: uv run --locked --project .github/scripts/tests python -m unittest discover -s .github/scripts/tests
 
       - name: Test the install script under dash
         run: INSTALLER_TEST_SHELL=dash python3 -m unittest discover -s site/tools -p 'test_install.py'

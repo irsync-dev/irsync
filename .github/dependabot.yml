@@ -29,6 +29,18 @@ updates:
       fuzz:
         patterns: ["*"]
 
+  # PyYAML for the tests in .github/scripts/tests, pinned in their
+  # pyproject.toml and uv.lock (#658).
+  - package-ecosystem: uv
+    directory: /.github/scripts/tests
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      script-tests:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     # dist writes release.yml; a Dependabot edit there would fail CI's

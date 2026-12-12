@@ -16,6 +16,9 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
+# How CI runs these tests: under uv, with the PyYAML tests/uv.lock pins.
+SCRIPT_TESTS = ("uv run --locked --project .github/scripts/tests "
+                "python -m unittest discover -s .github/scripts/tests")
 
 # A pinned third-party Action: owner/repo[/path]@<40 hex> # v<version>.
 PIN = re.compile(r"^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")
@@ -161,10 +164,11 @@ class DependabotTests(unittest.TestCase):
             cfg = yaml.safe_load(f)
         self.assertEqual(cfg["version"], 2)
         # Cargo twice: the workspace, and the fuzz targets with their own
-        # Cargo.lock.
+        # Cargo.lock. uv for the PyYAML of these tests (#658).
         by_dir = {(u["package-ecosystem"], u["directory"]): u for u in cfg["updates"]}
         self.assertEqual(len(by_dir), len(cfg["updates"]), "an ecosystem and directory twice")
-        self.assertEqual(set(by_dir), {("cargo", "/"), ("cargo", "/fuzz"), ("github-actions", "/")})
+        self.assertEqual(set(by_dir), {("cargo", "/"), ("cargo", "/fuzz"), ("github-actions", "/"),
+                                        ("uv", "/.github/scripts/tests")})
         for key, u in by_dir.items():
             self.assertEqual(u["schedule"]["interval"], "weekly", key)
             self.assertEqual(u["cooldown"]["default-days"], 7, key)
@@ -327,8 +331,7 @@ class CiWorkflowTests(unittest.TestCase):
         # The rules in this file and actionlint must run on every pull request
         # that touches a workflow, inside a job "CI result" needs. The
         # commands are in tools/ci.sh, which ci.yml runs.
-        self.ci_script_runs("workflows",
-                            '["python3", "-m", "unittest", "discover", "-s", ".github/scripts/tests"]')
+        self.ci_script_runs("workflows", repr(SCRIPT_TESTS.split()).replace("'", '"'))
         self.ci_script_runs("workflows", '["actionlint", "-shellcheck=", "-pyflakes="]')
         self.ci_script_runs("release-build", '[".github/scripts/release-yml.sh", "check"]')
         # dist's side of our installer, which build-global-artifacts runs.
@@ -397,6 +400,26 @@ class CiWorkflowTests(unittest.TestCase):
                                         f"{name} job {job_id} runs the script tests "
                                         "without installing minisign first")
         self.assertIn(("ci.yml", "workflows"), found)
+        self.assertIn(("release-tooling.yml", "scripts"), found)
+
+    def test_script_tests_use_the_locked_pyyaml(self):
+        # PyYAML is the one package from PyPI these tests use. It comes
+        # pinned by hash from tests/uv.lock, and --locked makes uv fail
+        # rather than resolve it afresh when the lock is out of date
+        # (#658). Dependabot updates it (DependabotTests).
+        with open(os.path.join(HERE, "uv.lock"), "rb") as f:
+            lock = tomllib.load(f)
+        [pkg] = [p for p in lock["package"] if p["name"] == "pyyaml"]
+        files = pkg["wheels"] + [pkg["sdist"]]
+        self.assertTrue(all(re.fullmatch(r"sha256:[0-9a-f]{64}", w["hash"]) for w in files), pkg)
+        found = []
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                for st in job.get("steps") or []:
+                    run = st.get("run", "")
+                    if ".github/scripts/tests" in run:
+                        found.append((name, job_id))
+                        self.assertIn(SCRIPT_TESTS, run, name)
         self.assertIn(("release-tooling.yml", "scripts"), found)
 
     def test_deny_job_present(self):

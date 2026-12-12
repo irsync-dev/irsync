@@ -405,17 +405,14 @@ jobs:
       # zizmor finds security problems in the workflows. install-action
       # checks the download against the SHA-256 it keeps for the version.
       # No fallback: cargo-binstall would be handed the GitHub token. uv
-      # runs the Python programs the workflow rule tests run (#389), and
+      # runs the workflow rule tests, with the PyYAML their uv.lock pins
+      # by hash (#658), the Python programs they run (#389), and
       # install-minisign.sh.
       - name: Install zizmor and uv
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: zizmor@1.32.0,uv@0.13.8
           fallback: none
-      # PyYAML is for the workflow rule tests. It comes from the Ubuntu
-      # archive, like pandoc, so nothing is fetched from PyPI.
-      - name: Install PyYAML
-        run: sudo apt-get update && sudo apt-get install -y python3-yaml
       # minisign is for the sign-release.sh tests with the real minisign,
       # which fail without it when CI is set. The Ubuntu 26.04 runners can't
       # find its package, so this takes the pinned release from GitHub.
