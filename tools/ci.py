@@ -570,16 +570,6 @@ def smoke_irsync():
     stop_smoke_daemon()
 
 
-def touch(path):
-    """touch, which the tests fake; a Windows cmd.exe has none."""
-    if shutil.which("touch"):
-        rc = call(["touch", path])
-        if rc:
-            raise Failed(rc)
-    else:
-        os.utime(path)
-
-
 def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -591,10 +581,6 @@ def job_check():
     if os.environ.get("GITHUB_ACTIONS") == "true" and os_name == "Darwin":
         profile = "ci-macos"
     scope = ["--workspace"]
-    # Re-runs the build script, which bakes in the git commit; a test
-    # compares the two. A fresh checkout does not need it, a used one does.
-    touch("crates/irsync-engine/build.rs")
-
     run(["cargo", "fmt", "--all", "--check"])
     if os_name != "Windows":
         # The fuzz targets are outside the workspace, so cargo fmt skips them.
@@ -908,8 +894,6 @@ def job_coverage():
     counting it moved the total by a hundredth of a percent."""
     out = os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "coverage")
     os.makedirs(out, exist_ok=True)
-    # As in check: a test compares the commit the build script baked in.
-    touch("crates/irsync-engine/build.rs")
     # What an earlier run recorded and built: --no-report below keeps it
     # otherwise, and the report would count it too.
     run(["cargo", "llvm-cov", "clean", "--workspace"])

@@ -44,7 +44,7 @@ Facts the design had to live with:
   runs, and every test, the slow network-fault tests included (six then;
   five today).
 - The build bakes in the git commit (`crates/irsync/build.rs` then,
-  `crates/irsync-engine/build.rs` today), so a release build must run
+  esh-version in `irsync-engine` today, see ADR-0040), so a release build must run
   from a real checkout of the released commit.
 - The `irsync` crate's default features were `["otel"]`. Release builds
   use the defaults. The `netsim` and `test-hooks` features must never be

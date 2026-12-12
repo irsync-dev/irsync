@@ -45,8 +45,8 @@ def ci_job_runs(job):
 UTILS = ["bash", "env", "dirname", "uname", "awk", "sed", "mkdir", "mktemp", "rm", "tr", "sh", "sleep"]
 # What uname prints in Git Bash, which ci.sh takes for Windows.
 WINDOWS = "echo MINGW64_NT-10.0-26100"
-# The fakes check needs on Windows: touch, which the PATH of UTILS lacks.
-WINDOWS_FAKES = {"touch": ""}
+# The fakes check needs on Windows, beyond the PATH of UTILS: none.
+WINDOWS_FAKES = {}
 # What the fake cargo prints for the smoke run's irsync daemon and client id.
 DAEMON_ID = "d" * 64
 DAEMON_ADDR = "127.0.0.1:9"
@@ -414,9 +414,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
         scope = "--workspace"
-        self.assertEqual(calls[1:7], [
-            # irsync's build script bakes in the commit, as elsewhere.
-            "touch crates/irsync-engine/build.rs",
+        self.assertEqual(calls[1:6], [
             "cargo fmt --all --check",
             # tools/sync-fuzz-lock.sh --check: its one cargo call; the fake
             # exits 0 with no output, which the script takes as a good lock.
@@ -426,16 +424,16 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             f"cargo test --locked {scope} --all-features --doc",
         ])
         # Before the smoke run, no crate by name.
-        self.assertFalse([c for c in calls[:7] if " -p " in c], calls)
+        self.assertFalse([c for c in calls[:6] if " -p " in c], calls)
         # One clippy only: the build without OpenTelemetry is checked elsewhere.
         self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), 1)
 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[7:19]
+        smoke = calls[6:18]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[19:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(calls[18:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 12, smoke)
         # Each program is the one the tests built, run as it is: a cargo
         # run -p would build it again for that package alone (#599).
@@ -503,7 +501,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # A Linux uname, so the run is the same on every host. The tools the
         # check needs there are fakes that succeed and log their calls. The
         # list is what tools/ci.sh on main ran for Linux, word for word.
-        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         r, calls = self.run_check(["check"], "echo Linux", fakes)
         self.assertEqual(r.returncode, 0, r.stderr)
         targets = sorted(f for f in os.listdir(os.path.join(ROOT, "fuzz", "fuzz_targets")) if f.endswith(".rs"))
@@ -516,7 +514,6 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             "pandoc --version",
             "mandoc -T ascii /dev/null",
             # job_check
-            "touch crates/irsync-engine/build.rs",
             "cargo fmt --all --check",
             f"rustfmt --edition 2021 --check {targets}",
             # tools/sync-fuzz-lock.sh --check
@@ -535,7 +532,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
     def test_check_without_the_built_irsync_fails_plainly(self):
         # The flag check takes the irsync the tests built. Without it, the
         # check says so instead of building it or running something else.
-        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         r, calls = self.run_check(["check"], "echo Linux", fakes, built=())
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"ci.sh: {self.target}/debug/irsync is missing: the tests should have built it",
@@ -545,7 +542,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
     def test_check_packs_the_whole_workspace(self):
         # Each crate is packed and built from its packed files, so a file
         # that reaches outside its crate fails here and not at publish time.
-        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         r, calls = self.run_check(["check"], "echo Linux", fakes)
         self.assertEqual(r.returncode, 0, r.stderr)
         packs = [c for c in calls if c.startswith("cargo package")]
@@ -556,7 +553,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
     def test_check_on_githubs_macos_does_not_pack(self):
         # Linux packs on GitHub; on the slow macOS runner it took eight
         # minutes. A Mac of your own still packs.
-        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         r, calls = self.run_check(["check"], "echo Darwin", fakes, env={"GITHUB_ACTIONS": "true"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse([c for c in calls if c.startswith("cargo package")], calls)
@@ -583,7 +580,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
-        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "touch", "rustfmt")}
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         r, calls = self.run_check(["check"], "echo Linux", fakes, env={"GITHUB_ACTIONS": "true"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
