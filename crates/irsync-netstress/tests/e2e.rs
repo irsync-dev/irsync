@@ -331,7 +331,13 @@ fn version_flag_prints_the_long_version() {
     );
     // Built in a checkout, so the commit follows the version.
     let v = irsync_netstress::VERSION;
-    assert!(v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")), "{v}");
+    assert!(
+        v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")),
+        "{v}"
+    );
     // The same text as irsync's own, built from the same commit.
-    assert_eq!(irsync_netstress::VERSION, irsync_engine::build_info::build::LONG_VERSION);
+    assert_eq!(
+        irsync_netstress::VERSION,
+        irsync_engine::build_info::build::LONG_VERSION
+    );
 }

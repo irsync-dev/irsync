@@ -704,5 +704,8 @@ fn version_flag_prints_the_long_version() {
     );
     // Built in a checkout, so the commit follows the version.
     let v = irsync_stress::VERSION;
-    assert!(v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")), "{v}");
+    assert!(
+        v.starts_with(concat!(env!("CARGO_PKG_VERSION"), " (")),
+        "{v}"
+    );
 }
