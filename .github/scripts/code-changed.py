@@ -16,9 +16,30 @@ tools/build-man.sh reads and CI checks.
 
 An all-zero or unknown BASE (a new branch, a shallow clone) prints "true" for
 both, and so does a diff git cannot make: when in doubt, test.
+
+With BEFORE and PR, the head of pull request PR before this push and its
+number, a push that changes only what is not code prints "code=false" even
+when the pull request as a whole changes code, if a run of CI already passed
+on BEFORE (#330). A fix to the release notes on a version bump's pull request
+then does not run every build again. It counts only when
+
+- BEFORE is an ancestor of HEAD: the push added commits on top, so what was
+  tested is still there (after a rebase or a force-push it is not),
+- the diff from BEFORE to HEAD touches no code, by the same rules as above
+  (so a merge of main that brings code runs the builds),
+- a pull_request run of .github/workflows/ci.yml for pull request PR, on
+  BEFORE as its head, succeeded.
+
+The run on BEFORE may itself have skipped its builds this way; then the one
+before it passed, and so on back to a run that built. Anything in doubt
+runs the builds. "site" always comes from the whole pull request. GH_REPO
+names the repository; gh needs a token that may read its actions.
 """
 import fnmatch
+import json
+import os
 import re
+import sys
 import subprocess
 
 import releaselib as rl
@@ -40,31 +61,73 @@ def matches(path, pats):
     return any(fnmatch.fnmatchcase(path, p) for p in pats)
 
 
+WORKFLOW = ".github/workflows/ci.yml"
+
+
 def is_code(path):
     return matches(path, MAN_INPUTS) or not matches(path, DOCS)
 
 
+def say(msg):
+    print(f"code-changed.sh: {msg}", file=sys.stderr)
+
+
+def known(sha):
+    return bool(sha) and not re.fullmatch(r"0+", sha) and subprocess.run(
+        ["git", "cat-file", "-e", f"{sha}^{{commit}}"], stderr=subprocess.DEVNULL).returncode == 0
+
+
+def changed(base, head, dots):
+    """The paths the diff names, or None when git cannot make it. --no-renames:
+    a file moved from crates/ to docs/ is a change to both paths."""
+    diff = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}{dots}{head}"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return None if diff.returncode else diff.stdout.splitlines()
+
+
+def passed_before(before, head, pr):
+    """The run that already passed on BEFORE, when the push from BEFORE to
+    HEAD changes no code, or None; with the reason why."""
+    if not known(before):
+        return None, f"the head before the push, {before or 'none'}, is not known"
+    if subprocess.run(["git", "merge-base", "--is-ancestor", before, head],
+                      stderr=subprocess.DEVNULL).returncode:
+        return None, f"the push does not build on {before} (a rebase or a force-push)"
+    paths = changed(before, head, "..")
+    if paths is None:
+        return None, f"git cannot compare {before} with {head}"
+    code = [p for p in paths if is_code(p)]
+    if code:
+        return None, f"the push changes code: {', '.join(code[:5])}"
+    out = rl.gh("api", f"repos/{os.environ['GH_REPO']}/actions/workflows/{os.path.basename(WORKFLOW)}"
+                f"/runs?event=pull_request&head_sha={before}&status=success&per_page=100")
+    if out is None:
+        return None, "GitHub did not list the runs"
+    for run in json.loads(out)["workflow_runs"]:
+        if (run["event"] == "pull_request" and run["path"] == WORKFLOW
+                and run["conclusion"] == "success" and run["head_sha"] == before
+                and any(str(p["number"]) == pr for p in run.get("pull_requests") or [])):
+            return run, f"run {run['id']} passed on {before}, and the push changes no code"
+    return None, f"no run of pull request {pr} passed on {before}"
+
+
 def run(argv):
-    if len(argv) != 2:
+    if len(argv) not in (2, 4):
         raise rl.Usage
-    base, head = argv
-    known = subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"],
-                           stderr=subprocess.DEVNULL).returncode == 0
-    if re.fullmatch(r"0+", base) or not known:
+    base, head = argv[:2]
+    # base...head: only what the change itself did, not newer commits on main.
+    paths = changed(base, head, "...") if known(base) else None
+    if paths is None:
         print("code=true\nsite=true")
         return
-    # --no-renames: a file moved from crates/ to docs/ is a change to both
-    # paths. base...head: only what the change itself did, not newer commits
-    # on main.
-    diff = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}...{head}"],
-                          stdout=subprocess.PIPE, text=True)
-    if diff.returncode:
-        print("code=true\nsite=true")
-        return
-    paths = diff.stdout.splitlines()
-    print(f"code={str(any(is_code(p) for p in paths)).lower()}")
+    code = any(is_code(p) for p in paths)
+    if code and len(argv) == 4:
+        found, why = passed_before(argv[2], head, argv[3])
+        say(f"{'skipping the builds' if found else 'running the builds'}: {why}")
+        code = found is None
+    print(f"code={str(code).lower()}")
     print(f"site={str(any(matches(p, SITE) for p in paths)).lower()}")
 
 
 if __name__ == "__main__":
-    rl.main(run, "code-changed.sh BASE HEAD", __doc__)
+    rl.main(run, "code-changed.sh BASE HEAD [BEFORE PR]", __doc__)

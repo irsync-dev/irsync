@@ -1321,8 +1321,141 @@ class CodeChangedTests(unittest.TestCase):
         self.assertEqual(out, {"code": "true", "site": "false"})
 
 
-ALREADY_TESTED = os.path.join(SCRIPTS, "already-tested.sh")
 CI = ".github/workflows/ci.yml"
+
+
+class CodeChangedPushTests(FakeGh):
+    """code-changed.sh BASE HEAD BEFORE PR: a push to a pull request that
+    changes code, which adds only docs on top of a head CI passed on (#330)."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "repo")
+        os.mkdir(self.repo)
+        self.git("init", "-q")
+        self.write("crates/x.rs", "fn main() {}\n")
+        self.base = self.commit()
+        # The bump: code, with its release notes.
+        self.write("Cargo.toml", "version = 2\n")
+        self.write("CHANGELOG.md", "## v2\n")
+        self.before = self.commit()
+        # The fix to the notes.
+        self.write("CHANGELOG.md", "## v2\n\nBetter.\n")
+        self.head = self.commit()
+        self.set_state(workflow_runs=[self.pr_run()])
+
+    def pr_run(self, **kw):
+        return {"id": 11, "event": "pull_request", "path": CI, "conclusion": "success",
+                "head_sha": self.before, "pull_requests": [{"number": 7}], **kw}
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, path, text):
+        full = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def changed(self, before=None, pr="7"):
+        r = self.run_script(CODE_CHANGED, self.base, self.head,
+                            self.before if before is None else before, pr, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    def runs(self, *runs):
+        self.set_state(workflow_runs=list(runs))
+
+    def test_a_docs_push_on_a_passed_head_skips_the_builds(self):
+        self.assertEqual(self.changed(), {"code": "false", "site": "true"})
+
+    def test_without_before_the_whole_pull_request_counts(self):
+        r = self.run_script(CODE_CHANGED, self.base, self.head, cwd=self.repo)
+        self.assertEqual(r.stdout, "code=true\nsite=true\n")
+        self.assertEqual(self.state().get("calls", []), [])
+
+    def test_an_empty_zero_or_unknown_before_runs_the_builds(self):
+        # An opened or reopened pull request has no BEFORE.
+        for before in ["", "0" * 40, "1" * 40]:
+            self.assertEqual(self.changed(before=before)["code"], "true", before)
+
+    def test_a_push_that_changes_code_runs_the_builds(self):
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.head = self.commit()
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_a_push_that_changes_a_man_page_source_runs_the_builds(self):
+        self.write("book/src/reference/command-line.md", "changed\n")
+        self.head = self.commit()
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_any_commit_of_the_push_counts(self):
+        # The code is in an earlier commit of the push, the last only docs.
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.commit()
+        self.write("README.md", "hi\n")
+        self.head = self.commit()
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_a_rebase_runs_the_builds(self):
+        # BEFORE is no longer in the branch's history.
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write("CHANGELOG.md", "## v2\n\nBetter.\n")
+        self.write("Cargo.toml", "version = 2\n")
+        self.head = self.commit()
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_a_merge_of_main_with_code_runs_the_builds(self):
+        self.git("checkout", "-q", "-b", "upstream", self.base)
+        self.write("crates/y.rs", "fn y() {}\n")
+        self.commit()
+        self.git("checkout", "-q", self.head)
+        self.git("merge", "-q", "--no-edit", "upstream")
+        self.head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_a_failed_or_unfinished_run_does_not_count(self):
+        for conclusion in ["failure", "cancelled", None]:
+            self.runs(self.pr_run(conclusion=conclusion))
+            self.assertEqual(self.changed()["code"], "true", conclusion)
+
+    def test_no_run_on_before_runs_the_builds(self):
+        self.runs(self.pr_run(head_sha=self.head))
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_only_a_pull_request_run_of_ci_counts(self):
+        for run in [self.pr_run(event="push"), self.pr_run(path=".github/workflows/x.yml")]:
+            self.runs(run)
+            self.assertEqual(self.changed()["code"], "true", run)
+
+    def test_another_pull_requests_run_does_not_count(self):
+        for prs in [[{"number": 8}], []]:
+            self.runs(self.pr_run(pull_requests=prs))
+            self.assertEqual(self.changed()["code"], "true", prs)
+
+    def test_any_passing_run_counts(self):
+        # A failed run, then a passing rerun.
+        self.runs(self.pr_run(id=10, conclusion="failure"), self.pr_run())
+        self.assertEqual(self.changed()["code"], "false")
+
+    def test_github_failing_runs_the_builds(self):
+        self.set_state(workflow_runs=[self.pr_run()], api_fails=["actions/"])
+        self.assertEqual(self.changed()["code"], "true")
+
+    def test_a_docs_only_pull_request_asks_github_nothing(self):
+        self.base = self.before
+        self.assertEqual(self.changed()["code"], "false")
+        self.assertEqual(self.state().get("calls", []), [])
+
+
+ALREADY_TESTED = os.path.join(SCRIPTS, "already-tested.sh")
 
 
 class AlreadyTestedTests(FakeGh):

@@ -29,6 +29,9 @@ State lives in the JSON file named by FAKE_GH_STATE:
   artifacts: [{"name": str, "run": int, "expired": bool}, ...] (what
     actions/artifacts?name= lists; the run's head_sha comes from run_ids)
   run_ids: {"ID": {"event", "path", "conclusion", "head_sha"}} (actions/runs/ID)
+  workflow_runs: [{"id", "event", "path", "conclusion", "head_sha",
+    "pull_requests": [{"number": N}]}, ...] (what
+    actions/workflows/ci.yml/runs?...&head_sha=SHA lists, those with head_sha SHA)
   calls: [argv, ...] (appended by every call)
 Only the calls the scripts make are understood; anything else fails.
 """
@@ -216,6 +219,10 @@ elif args[0] == "api":
             {"expired": a.get("expired", False),
              "workflow_run": {"id": a["run"], "head_sha": state["run_ids"][str(a["run"])]["head_sha"]}}
             for a in state.get("artifacts", []) if a["name"] == name]}))
+    elif endpoint.startswith(f"repos/{repo}/actions/workflows/ci.yml/runs?"):
+        query = dict(q.split("=", 1) for q in endpoint.split("?", 1)[1].split("&"))
+        print(json.dumps({"workflow_runs": [
+            r for r in state.get("workflow_runs", []) if r["head_sha"] == query["head_sha"]]}))
     elif endpoint.startswith(f"repos/{repo}/actions/runs/"):
         run = state.get("run_ids", {}).get(endpoint.rsplit("/", 1)[1])
         if run is None:
