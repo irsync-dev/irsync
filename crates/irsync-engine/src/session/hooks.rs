@@ -20,6 +20,7 @@ pub struct FaultInjector {
     fired: std::sync::atomic::AtomicBool,
     after_ack: std::sync::atomic::AtomicBool,
     stall: std::sync::atomic::AtomicBool,
+    pause: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(feature = "test-hooks")]
@@ -57,6 +58,18 @@ impl FaultInjector {
 
     pub(crate) fn take_stall(&self) -> bool {
         self.stall.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The next session only: after `HelloAck`, wait until the client
+    /// closes the connection (at most 5 s), and 1 s more, then carry on as
+    /// usual: a daemon so slow to set the session up that the client's
+    /// next connection comes first.
+    pub fn pause_after_ack_once(&self) {
+        self.pause.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_pause(&self) -> bool {
+        self.pause.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn fired(&self) -> bool {

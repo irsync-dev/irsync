@@ -767,7 +767,7 @@ Still open or seen since on FreeBSD:
   [#238](https://github.com/irsync-dev/irsync/issues/238) (fixed by
   [#242](https://github.com/irsync-dev/irsync/pull/242)),
   [#253](https://github.com/irsync-dev/irsync/issues/253) (closed) and
-  [#423](https://github.com/irsync-dev/irsync/issues/423) (open).
+  [#423](https://github.com/irsync-dev/irsync/issues/423) (fixed).
 - The VM lost `uv` when the scripts moved to Python
   ([#410](https://github.com/irsync-dev/irsync/issues/410),
   [#414](https://github.com/irsync-dev/irsync/pull/414)), and the tool tests

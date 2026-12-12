@@ -1330,6 +1330,11 @@ async fn accept_session(
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).expect("the system's random source");
         let claim = shared.registry.claim(id, conn).await?;
+        // Stored before the client learns the id, so the client can resume
+        // it however soon the connection is lost: the role stores it again,
+        // but a slow daemon may not get there before the client's next
+        // connection asks for it (#423).
+        store_new_session(index, id, &key, remote).await;
         (id, None, claim)
     } else {
         // Only the key that created a session may resume it, and only for
@@ -1377,11 +1382,16 @@ async fn accept_session(
     session.record("resumed", resumed);
     #[cfg(feature = "test-hooks")]
     if shared.fault.as_ref().is_some_and(|f| f.drops_after_ack()) {
+        // The client has the `HelloAck` once anything comes from it: a
+        // control frame, or its listing stream, all a resumed sender sends
+        // before the receiver's first frame.
         let mut byte = [0u8; 1];
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tokio::io::AsyncReadExt::read(recv, &mut byte),
-        )
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                _ = tokio::io::AsyncReadExt::read(recv, &mut byte) => {}
+                _ = conn.accept_bi() => {}
+            }
+        })
         .await;
         tracing::warn!("fault injection: dropping the connection after HelloAck");
         conn.close(99u32.into(), b"fault");
@@ -1392,6 +1402,12 @@ async fn accept_session(
         tracing::warn!("fault injection: stalling after HelloAck");
         conn.closed().await;
         bail!("fault injection: stalled");
+    }
+    #[cfg(feature = "test-hooks")]
+    if shared.fault.as_ref().is_some_and(|f| f.take_pause()) {
+        tracing::warn!("fault injection: pausing after HelloAck until the connection is lost");
+        let _ = tokio::time::timeout(Duration::from_secs(5), conn.closed()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let listing = match tokio::time::timeout(
         HELLO_TIMEOUT,
@@ -1432,6 +1448,41 @@ async fn accept_session(
         families,
     };
     Ok((granted, claim, listing))
+}
+
+/// Stores the empty record of a session the daemon is about to
+/// acknowledge (see [`accept_session`]). A failure is logged: the session
+/// still runs, and only a resume of it before its role saves it would fail.
+async fn store_new_session(index: &IndexHandle, id: [u8; 16], key: &[u8], owner: EndpointId) {
+    let now = crate::index::now_secs();
+    let row = SessionRecord {
+        id,
+        key: key.to_vec(),
+        plan: irsync_proto::v1::SessionPlan {
+            owner: owner.as_bytes().to_vec(),
+            ..Default::default()
+        },
+        progress: Default::default(),
+        created_at: now,
+        updated_at: now,
+    }
+    .to_row();
+    let index = index.clone();
+    let saved = blocking(move || {
+        index
+            .lock()
+            .map_err(|_| io::Error::other("index poisoned"))?
+            .save_session(&row)
+            .map_err(io::Error::other)
+    })
+    .await;
+    match saved {
+        Ok(Some(evicted)) => {
+            tracing::info!(evicted = ?control::hex(&evicted), "replaced older session with the same key");
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "storing the new session failed"),
+    }
 }
 
 /// The role's context for a daemon session: its hashers, its options from
