@@ -1,6 +1,8 @@
 /.claude/
 /.superpowers/
 /target
+# the environment uv makes for the script tests (.github/scripts/tests)
+/.github/scripts/tests/.venv
 # fileset manifests from manual runs of the tool, anywhere in the tree
 .fileset*
 /book/theme/tokens.css

@@ -1138,18 +1138,6 @@ def system_tools():
 
     uv_tool()
 
-    # The workflow rule tests (tools/ci.sh workflows) read YAML.
-    if have("python3") and status(["python3", "-c", "import yaml"], quiet=True) == 0:
-        ok("PyYAML")
-    elif OS == "Darwin":
-        warn("PyYAML, for tools/ci.sh workflows", "python3 -m pip install pyyaml")
-    elif OS == "FreeBSD":
-        # The package is named after the Python it is for: py311-pyyaml.
-        parts = (py_v or "3.11").split("\n")[0].split(".") + ["", ""]
-        warn("PyYAML, for tools/ci.sh workflows", f"sudo pkg install py{parts[0]}{parts[1]}-pyyaml")
-    else:
-        warn("PyYAML, for tools/ci.sh workflows", "sudo apt install python3-yaml")
-
     # curl, and a tar that writes and reads .tar.xz, for the tests of the
     # release download (crates/irsync/tests/ssh_release.rs). GNU tar needs the
     # xz program for that; macOS's tar has xz built in.
@@ -1222,8 +1210,7 @@ def checkout():
 def leave_uv_environment():
     """uv runs this program in an environment of its own and puts its bin,
     with a python3 in it, first on PATH. The checks are of the system's
-    tools, the system's python3 among them (it needs PyYAML), so take it off
-    again."""
+    tools, the system's python3 among them, so take it off again."""
     venv = os.environ.pop("VIRTUAL_ENV", None)
     if venv:
         # A Windows environment keeps its programs in Scripts.
