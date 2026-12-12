@@ -940,6 +940,23 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("--status success", download[0])
         self.assertIn("conclusion", download[0])
 
+    def test_site_deploys_try_again(self):
+        # A passing Cloudflare API error failed staging once and marked main
+        # as failing until the job was re-run (#673): each deploy tries
+        # three times, 30 s apart, and fails the job if every try fails.
+        deploys = []
+        for job in jobs(load_workflows()["site.yml"]).values():
+            for step in job.get("steps", []):
+                run = str(step.get("run", ""))
+                if "wrangler@" in run:
+                    deploys.append(run)
+        self.assertEqual(len(deploys), 2)
+        for run in deploys:
+            self.assertIn("for try in 1 2 3; do", run)
+            self.assertIn("exit 0", run)
+            self.assertIn("sleep 30", run)
+            self.assertTrue(run.rstrip().endswith("exit 1"), run)
+
     def test_site_check_blocks_pull_requests_without_secrets(self):
         # A book- or site-only pull request skips CI's builds, so CI calls
         # site.yml to build and check it, and CI result waits for that
