@@ -126,6 +126,18 @@ reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
 which does the rest. On Windows it runs in Git Bash and checks only what
 the Windows jobs need; see "Windows" in `book/src/contributing/setup.md`.
 
+Run `tools/dev-setup.sh --check` before any `tools/ci.sh` job, and do
+not run the job unless the tools are in shape: the check must end with
+`Ready.` (exit 0), and no line marked `missing ... (optional)` may name
+a tool that job needs. Such a line says what the tool is for; the pinned
+pandoc (`pandoc 3.14, for the text man pages`), for example, is optional
+for setup but `check` fails without it. When something is missing, run
+`tools/dev-setup.sh` to install it, then check again. If it cannot
+install it (a system tool, or no network), stop and tell the user what is
+missing. Never work around a missing tool to get a run through, for
+example with `MAN_TEXT_REQUIRED=0`, and never report a run with parts
+skipped for want of a tool as passing.
+
 ## Scripts
 
 New scripts are Python, run by uv: `foo.py` (shebang
