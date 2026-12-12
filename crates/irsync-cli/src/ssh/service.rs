@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// The kind of user service manager.
 pub use irsync_engine::platform::ServiceManager as Manager;
@@ -273,13 +274,25 @@ fn tool(name: &str) -> Option<PathBuf> {
 
 /// Runs `name args`; its output, or why it failed, as one message.
 fn run(name: &str, args: &[&str]) -> Result<String, String> {
+    run_until(name, args, None)
+}
+
+/// Like [`run`], but with a `deadline`: a command still running when it
+/// passes is killed, and that is the error.
+pub fn run_until(name: &str, args: &[&str], deadline: Option<Duration>) -> Result<String, String> {
     let shown = format!("{name} {}", args.join(" "));
     let exe = tool(name).ok_or_else(|| format!("{name} not found"))?;
-    let out = Command::new(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("`{shown}`: {e}"))?;
+    run_exe_until(&exe, &shown, args, deadline)
+}
+
+/// Runs `exe args` (`shown` names it in messages), with an optional deadline.
+fn run_exe_until(
+    exe: &Path,
+    shown: &str,
+    args: &[&str],
+    deadline: Option<Duration>,
+) -> Result<String, String> {
+    let out = exec_until(exe, shown, args, deadline)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -291,6 +304,117 @@ fn run(name: &str, args: &[&str]) -> Result<String, String> {
             format!("`{shown}` failed: {err}")
         })
     }
+}
+
+/// Runs `exe args` and collects what it printed. With a `deadline`, it is
+/// polled every 20 ms and killed when time is up; that is an error.
+fn exec_until(
+    exe: &Path,
+    shown: &str,
+    args: &[&str],
+    deadline: Option<Duration>,
+) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null());
+    let Some(limit) = deadline else {
+        return cmd.output().map_err(|e| format!("`{shown}`: {e}"));
+    };
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("`{shown}`: {e}"))?;
+    // Read on threads, so a full pipe never stops the command.
+    fn drain(
+        pipe: Option<impl std::io::Read + Send + 'static>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if start.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The reader threads end when the pipes close; one a
+                // grandchild still holds open is left to finish alone.
+                return Err(format!("`{shown}` took longer than {limit:?}"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("`{shown}`: {e}")),
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
+
+/// The service file's first word of the start command: the binary the
+/// service runs. `None` when the text has no start command.
+pub fn service_binary(text: &str, m: Manager, home: &Path) -> Option<PathBuf> {
+    let words = match m {
+        Manager::Systemd => exec_start_words(text, home),
+        Manager::Launchd => program_arguments(text),
+    };
+    words.into_iter().next().map(PathBuf::from)
+}
+
+/// Whether the service is running, asked without changing anything and
+/// within `deadline`. systemd: `systemctl --user is-active irsync`; a
+/// stopped or unknown unit is `false`. launchd: whether any domain knows
+/// the job. An error: the tool is missing, or did not answer in time.
+pub fn query(m: Manager, deadline: Duration) -> Result<bool, String> {
+    match m {
+        Manager::Systemd => {
+            let args = ["--user", "is-active", UNIT];
+            let shown = format!("systemctl {}", args.join(" "));
+            let exe = tool("systemctl").ok_or("systemctl not found")?;
+            let out = exec_until(&exe, &shown, &args, Some(deadline))?;
+            if out.status.success() {
+                return Ok(true);
+            }
+            let said = String::from_utf8_lossy(&out.stdout);
+            match said.trim() {
+                "inactive" | "failed" | "unknown" | "activating" | "deactivating" => Ok(false),
+                _ => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    Err(format!("`{shown}` failed ({}): {}", out.status, err.trim()))
+                }
+            }
+        }
+        Manager::Launchd => {
+            tool("launchctl").ok_or("launchctl not found")?;
+            let mut last = None;
+            for d in launchd_domains() {
+                match run_until(
+                    "launchctl",
+                    &["print", &format!("{d}/{LABEL}")],
+                    Some(deadline),
+                ) {
+                    Ok(_) => return Ok(true),
+                    Err(e) if e.contains("took longer than") => last = Some(e),
+                    Err(_) => {}
+                }
+            }
+            last.map_or(Ok(false), Err)
+        }
+    }
+}
+
+/// Where the daemon's log is, in its state directory.
+pub fn daemon_log(state_dir: &Path) -> PathBuf {
+    state_dir.join("daemon.log")
 }
 
 /// The user service manager this session can talk to, if any: the one the
@@ -572,6 +696,48 @@ mod tests {
             t.contains("<key>StandardOutPath</key><string>/s&lt;1&gt;/daemon.log</string>"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn service_binary_reads_exec_start_and_plist() {
+        let exe = Path::new("/opt/irsync");
+        for m in [Manager::Systemd, Manager::Launchd] {
+            let t = unit_text(m, exe, Path::new(CONFIG), Path::new(LOG));
+            assert_eq!(
+                service_binary(&t, m, Path::new(HOME)),
+                Some(PathBuf::from("/opt/irsync")),
+                "{t}"
+            );
+            assert_eq!(service_binary("", m, Path::new(HOME)), None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_until_kills_after_deadline() {
+        let t = std::time::Instant::now();
+        let e = run_exe_until(
+            Path::new("/bin/sleep"),
+            "sleep 5",
+            &["5"],
+            Some(Duration::from_millis(200)),
+        )
+        .unwrap_err();
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(e, "`sleep 5` took longer than 200ms");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_until_returns_output_within_deadline() {
+        let out = run_exe_until(
+            Path::new("/bin/echo"),
+            "echo hi",
+            &["hi"],
+            Some(Duration::from_secs(5)),
+        )
+        .unwrap();
+        assert_eq!(out, "hi\n");
     }
 
     #[test]
