@@ -172,8 +172,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_DEV }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx --yes "wrangler@$WRANGLER_VERSION" deploy \
-            --config site/wrangler.jsonc --name irsync-dev --assets target/site
+          # Cloudflare's API now and then fails a request for no fault of
+          # ours (code 10013, #673); the same files deploy on a later try.
+          # A deploy that fails three times fails the job.
+          for try in 1 2 3; do
+            if npx --yes "wrangler@$WRANGLER_VERSION" deploy \
+              --config site/wrangler.jsonc --name irsync-dev --assets target/site; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then
+              echo "::warning::deploy to irsync-dev failed (try $try of 3); trying again in 30 s"
+              sleep 30
+            fi
+          done
+          echo "::error::deploy to irsync-dev failed 3 times" >&2
+          exit 1
 
   promote:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -232,7 +245,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PUB }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx --yes "wrangler@$WRANGLER_VERSION" deploy \
-            --config site/wrangler.jsonc --name irsync-pub --assets site-out
+          # Cloudflare's API now and then fails a request for no fault of
+          # ours (code 10013, #673); the same files deploy on a later try.
+          # A deploy that fails three times fails the job.
+          for try in 1 2 3; do
+            if npx --yes "wrangler@$WRANGLER_VERSION" deploy \
+              --config site/wrangler.jsonc --name irsync-pub --assets site-out; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then
+              echo "::warning::deploy to irsync-pub failed (try $try of 3); trying again in 30 s"
+              sleep 30
+            fi
+          done
+          echo "::error::deploy to irsync-pub failed 3 times" >&2
+          exit 1
       - name: Summary
         run: echo "Promoted $(cat site-out/BUILD) to irsync.org" >> "$GITHUB_STEP_SUMMARY"
