@@ -15,7 +15,6 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use irsync_proto::v1::{listing_frame::Frame, ListingFrame, ListingStreamHeader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-use tracing::Instrument;
 
 use super::control::{view_of, Ev, Listed, PeerTx, DRAIN_TIMEOUT, MAX_DONE_ERRORS};
 use super::limits::LISTING_QUEUE;
@@ -113,36 +112,34 @@ pub(super) fn spawn_listing_writer(
     events: mpsc::UnboundedSender<Ev>,
     hooks: &SideHooks,
     tap: StreamTap,
+    scope: &super::span_scope::SpanScope,
 ) -> (ListingOut, oneshot::Sender<()>, JoinHandle<()>) {
     let tamper = hooks.tamper();
     let (tx, mut rx) = mpsc::channel::<Frame>(LISTING_QUEUE);
     let (gate, gated) = oneshot::channel::<()>();
-    let task = tokio::spawn(
-        async move {
-            // The last frame the role queued was `end`: the half is
-            // complete. (Judged before the test hook that tampers with what
-            // goes out, so a test can still cut a running role's half short.)
-            let mut ended = false;
-            while let Some(f) = rx.recv().await {
-                ended = matches!(f, Frame::End(_));
-                for frame in tamper.listing_frames(f) {
-                    let c = ListingFrame { frame: Some(frame) };
-                    if let Err(e) = write_msg_tapped(&mut send, &c, &tap).await {
-                        let _ = events.send(Ev::WriterFailed(format!("listing stream: {e}")));
-                        return;
-                    }
+    let task = scope.spawn(async move {
+        // The last frame the role queued was `end`: the half is
+        // complete. (Judged before the test hook that tampers with what
+        // goes out, so a test can still cut a running role's half short.)
+        let mut ended = false;
+        while let Some(f) = rx.recv().await {
+            ended = matches!(f, Frame::End(_));
+            for frame in tamper.listing_frames(f) {
+                let c = ListingFrame { frame: Some(frame) };
+                if let Err(e) = write_msg_tapped(&mut send, &c, &tap).await {
+                    let _ = events.send(Ev::WriterFailed(format!("listing stream: {e}")));
+                    return;
                 }
             }
-            if !ended {
-                let _ = gated.await;
-            }
-            if send.finish().is_ok() {
-                tap.finished();
-                let _ = tokio::time::timeout(DRAIN_TIMEOUT, send.stopped()).await;
-            }
         }
-        .instrument(tracing::Span::current()),
-    );
+        if !ended {
+            let _ = gated.await;
+        }
+        if send.finish().is_ok() {
+            tap.finished();
+            let _ = tokio::time::timeout(DRAIN_TIMEOUT, send.stopped()).await;
+        }
+    });
     (
         ListingOut {
             tx,
@@ -206,12 +203,12 @@ pub(super) fn spawn_listing_reader(
     activity: Arc<AtomicU64>,
     scan: Arc<PeerScan>,
     tap: StreamTap,
+    scope: &super::span_scope::SpanScope,
 ) -> JoinHandle<()> {
     let hooks = hooks.clone();
-    tokio::spawn(
-        read_listing(recv, sink, ids, events, hooks, bus, activity, scan, tap)
-            .instrument(tracing::Span::current()),
-    )
+    scope.spawn(read_listing(
+        recv, sink, ids, events, hooks, bus, activity, scan, tap,
+    ))
 }
 
 /// A listing path at or before the last one.

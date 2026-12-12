@@ -368,7 +368,21 @@ pub async fn dial_once(
     target: &EndpointAddr,
     limit: Option<Duration>,
 ) -> Result<Connection, String> {
-    let dial = endpoint.connect(target.clone(), irsync_proto::ALPN);
+    // Dialled in a task of its own, which no span follows: the QUIC library
+    // spawns the connection's driver in the span current while it dials,
+    // and that task lasts as long as the connection. In the caller's
+    // `connect` span it would keep `connect`, and the `session` above it,
+    // open until the connection has drained (#657). Aborted if given up on.
+    let dial = {
+        let (endpoint, target) = (endpoint.clone(), target.clone());
+        let task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            endpoint.connect(target, irsync_proto::ALPN).await
+        }));
+        async move {
+            task.await
+                .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+        }
+    };
     let conn = match limit {
         Some(limit) => match tokio::time::timeout(limit, dial).await {
             Ok(r) => r.map_err(|e| describe_dial(&target.id, &e))?,

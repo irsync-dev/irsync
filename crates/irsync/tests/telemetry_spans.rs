@@ -29,6 +29,8 @@ struct Rec {
     level: Level,
     parent: Option<u64>,
     fields: HashMap<String, String>,
+    /// The span has closed (its last copy is gone).
+    closed: bool,
 }
 
 #[derive(Default)]
@@ -69,7 +71,16 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Capture {
             level: *attrs.metadata().level(),
             parent,
             fields: f.0,
+            closed: false,
         });
+    }
+
+    fn on_close(&self, id: Id, _ctx: Context<'_, S>) {
+        // Ids are reused once a span closes: the latest span of this id.
+        let mut recs = RECS.lock().unwrap();
+        if let Some(r) = recs.iter_mut().rev().find(|r| r.id == id.into_u64()) {
+            r.closed = true;
+        }
     }
 
     fn on_record(&self, id: &Id, values: &Record<'_>, _ctx: Context<'_, S>) {
@@ -366,5 +377,42 @@ async fn a_session_that_gives_up_still_counts_its_reconnects() {
         (1..=reconnects).contains(&recorded),
         "{recorded} of {reconnects}: {:?}",
         client[0]
+    );
+}
+
+/// A session that fails has closed its `session` span by the time it
+/// returns, as one that succeeds has: the tasks it leaves to drain its
+/// streams, so that the peer reads its `Error`, hold no copy of the span
+/// (#657). Here the client names a path outside the export in its first
+/// `PlanItem`, and the daemon refuses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_session_span_closes_before_it_returns() {
+    use irsync_proto::v1::control::Msg;
+    let _serial = capture().await;
+    let h = Harness::new().await;
+    fs::write(h.export.path().join("a"), b"refused").unwrap();
+    let mut local = h.local_side();
+    local.hooks.tamper_frames = Some(std::sync::Arc::new(|msg| match msg {
+        Msg::Plan(mut p) => {
+            p.path = b"../outside".to_vec();
+            vec![Msg::Plan(p)]
+        }
+        m => vec![m],
+    }));
+    let (out, _) = h
+        .run_reconnect(&archive_opts(), Flow::Pull, fast(), local)
+        .await;
+    let err = format!("{:#}", out.expect_err("the daemon took the path"));
+    let all = recs();
+    let client = side(&all, "session", "client");
+    assert_eq!(client.len(), 1, "{err}");
+    let open: Vec<_> = all
+        .iter()
+        .filter(|r| !r.closed && ancestors(&all, r).iter().any(|a| a.id == client[0].id))
+        .map(|r| r.name)
+        .collect();
+    assert!(
+        client[0].closed,
+        "the client's session span is still open after it failed, with {open:?} under it: {err}"
     );
 }

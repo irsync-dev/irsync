@@ -24,6 +24,7 @@ mod record;
 mod registry;
 mod sender;
 pub mod single;
+mod span_scope;
 
 pub use events::{Busy, Event, EventBus, Party, SessionSummary};
 pub use hello::{hello, SyncHello};
