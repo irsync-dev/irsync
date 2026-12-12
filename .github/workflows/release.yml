@@ -341,6 +341,9 @@ jobs:
           rm -f artifacts/*-dist-manifest.json
           # Our own copy, not the artifact: the artifact list can miss it.
           cp dist-manifest.json artifacts/dist-manifest.json
+          # dist ends sha256.sum with an empty line, which shasum on macOS
+          # warns about (#518). Before the attest step, which hashes it.
+          sed -i '/^$/d' artifacts/sha256.sum
       - name: Attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
