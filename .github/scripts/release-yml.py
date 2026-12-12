@@ -131,6 +131,10 @@ def generate(tmp):
     # so sign-release.sh refused them. The host job's own copy, written by
     # `dist host` a few steps earlier, goes in directly instead, before the
     # attest step.
+    #
+    # dist also ends sha256.sum with an empty line, which shasum on macOS
+    # warns about ("1 line is improperly formatted", #518). The same step
+    # drops it, so the attest step hashes the file as it is released.
     cleanup = "rm -f artifacts/*-dist-manifest.json"
     line = f"          {cleanup}"
     found = lines.count(line)
@@ -139,7 +143,10 @@ def generate(tmp):
             "did dist change its template?")
     i = lines.index(line) + 1
     lines[i:i] = ["          # Our own copy, not the artifact: the artifact list can miss it.",
-                  "          cp dist-manifest.json artifacts/dist-manifest.json"]
+                  "          cp dist-manifest.json artifacts/dist-manifest.json",
+                  "          # dist ends sha256.sum with an empty line, which shasum on macOS",
+                  "          # warns about (#518). Before the attest step, which hashes it.",
+                  "          sed -i '/^$/d' artifacts/sha256.sum"]
 
     # uv, for the build scripts (packaging/dist/build.sh and
     # packaging/installer/build-installer.sh run their .py under uv, #389).

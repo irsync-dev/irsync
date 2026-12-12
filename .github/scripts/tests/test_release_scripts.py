@@ -1703,6 +1703,9 @@ class ReleaseYmlTests(unittest.TestCase):
     CLEANUP = "          rm -f artifacts/*-dist-manifest.json\n"
     COPY = ("          # Our own copy, not the artifact: the artifact list can miss it.\n"
             "          cp dist-manifest.json artifacts/dist-manifest.json\n")
+    STRIP = ("          # dist ends sha256.sum with an empty line, which shasum on macOS\n"
+             "          # warns about (#518). Before the attest step, which hashes it.\n"
+             "          sed -i '/^$/d' artifacts/sha256.sum\n")
 
     def setUp(self):
         self.repo = tempfile.mkdtemp(prefix="relyml-")
@@ -1843,7 +1846,7 @@ class ReleaseYmlTests(unittest.TestCase):
                      + installed("$RUNNER_TEMP/dist-bin", DIST_PINS))
     WRITTEN = (TOP_READ + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
                + GLOBAL.replace("      - id:", SETUP + "      - id:")
-               + "  host:\n" + CLEANUP + COPY + DRAFT + "done\n")
+               + "  host:\n" + CLEANUP + COPY + STRIP + DRAFT + "done\n")
 
     def test_write_adds_draft_before_artifacts(self):
         r = self.run_script("write")
@@ -1906,6 +1909,13 @@ class ReleaseYmlTests(unittest.TestCase):
         r = self.run_script("write")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(self.CLEANUP + self.COPY, self.read_repo(".github/workflows/release.yml"))
+
+    def test_write_strips_the_empty_line_from_the_checksums(self):
+        # In the cleanup step too, so the attest step hashes the fixed file.
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.CLEANUP + self.COPY + self.STRIP,
+                      self.read_repo(".github/workflows/release.yml"))
 
     def test_write_makes_the_top_level_permission_read_only(self):
         r = self.run_script("write")
