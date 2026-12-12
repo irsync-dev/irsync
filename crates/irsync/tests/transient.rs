@@ -118,7 +118,9 @@ fn the_default_schedule_is_bounded_to_about_a_second() {
     assert!(w.windows(2).all(|p| p[0] <= p[1]), "waits grow: {w:?}");
 }
 
-/// Held by a test while it fills the descriptor table: one at a time.
+/// Held for the whole of each test that fills the descriptor table, setup
+/// included: one at a time, and no such test opens files while another
+/// holds the table full.
 #[cfg(unix)]
 static EXHAUSTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -145,6 +147,9 @@ fn exhaust_descriptors() -> Vec<std::fs::File> {
 #[tokio::test]
 #[cfg(unix)]
 async fn a_writer_opens_its_part_once_descriptors_free_up() {
+    // First: while another test holds the table full, even this test's
+    // setup (the index) cannot open its files.
+    let _turn = EXHAUSTING.lock().await;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
@@ -157,7 +162,6 @@ async fn a_writer_opens_its_part_once_descriptors_free_up() {
     let mut w = FileWriter::open(&root, &rel, &cl, None, index).unwrap();
     let first = cl.chunks[0].len as usize;
 
-    let _turn = EXHAUSTING.lock().await;
     let held = exhaust_descriptors();
     let writer = tokio::spawn(async move {
         let r = w.write_chunk(0, &data[..first]).await;
@@ -178,6 +182,9 @@ async fn a_writer_opens_its_part_once_descriptors_free_up() {
 #[tokio::test]
 #[cfg(unix)]
 async fn a_writer_opens_its_directory_once_descriptors_free_up() {
+    // First: while another test holds the table full, even this test's
+    // setup (the index) cannot open its files.
+    let _turn = EXHAUSTING.lock().await;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
@@ -186,7 +193,6 @@ async fn a_writer_opens_its_directory_once_descriptors_free_up() {
     let index = Index::open(&state, &root).unwrap().into_handle();
     let cl = digest_bytes(&[7u8; 100_000]);
 
-    let _turn = EXHAUSTING.lock().await;
     let held = exhaust_descriptors();
     let opener = tokio::task::spawn_blocking(move || {
         let rel = RelPath::new(b"dir/f.bin").unwrap();
@@ -205,6 +211,9 @@ async fn a_writer_opens_its_directory_once_descriptors_free_up() {
 #[tokio::test]
 #[cfg(unix)]
 async fn an_inplace_writer_opens_its_directory_once_descriptors_free_up() {
+    // First: while another test holds the table full, even this test's
+    // setup (the index) cannot open its files.
+    let _turn = EXHAUSTING.lock().await;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
@@ -216,7 +225,6 @@ async fn an_inplace_writer_opens_its_directory_once_descriptors_free_up() {
     let cl = digest_bytes(&data);
     let index = Index::open(&state, &root).unwrap().into_handle();
 
-    let _turn = EXHAUSTING.lock().await;
     let held = exhaust_descriptors();
     let opener = tokio::task::spawn_blocking(move || {
         let rel = RelPath::new(b"dir/f.bin").unwrap();
