@@ -5,6 +5,56 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## v0.1.0-beta.9
+
+The first release on crates.io: `cargo install irsync@0.1.0-beta.9` now
+works. It also brings rsync-style listings, the manual on Windows, and fixes
+for resuming and for changed files.
+
+### Upgrading
+
+- The protocol changed again. An older irsync cannot talk to this one, so
+  update the client and every server together. [#620]
+- `irsync HOST:PATH` and `irsync list HOST:PATH` list only the top level
+  of the directory, as rsync does. Add `-r` to list the whole tree.
+  `--no-recursive` no longer applies to listings. [#520]
+
+### New
+
+- Every crate is on crates.io. `cargo install irsync@0.1.0-beta.9` and
+  `cargo install fileset@0.1.0-beta.9` build the programs from source. A
+  build from crates.io counts as this release, so `irsync pair` can set up
+  a server of another system or CPU from it. [#626]
+- Listings show directories, with a `/` at the end, and symlinks. [#520]
+- `irsync man` and `fileset man` show the manual on every system. On
+  Windows they open an HTML copy in the browser, or print the page as text
+  over SSH or into a pipe. Every download and package now has HTML copies
+  of the man pages. [#546]
+- Every release now goes to winget by itself, a beta as
+  `irsync.irsync.beta` and `irsync.irsync.alpha`.
+- `--version` of every program shows the commit it was built from and its
+  date, like `0.1.0-beta.9 (882c501c8 2026-12-12)`. `pbwalk` has a
+  `--version` now.
+- The daemon removes `daemon.addr` when it stops cleanly. [#393]
+
+### Fixed
+
+- A session whose connection broke right after it started could not be
+  resumed and started over. It now resumes. [#423]
+- A file that changed while it was sent could end with a protocol error on
+  the sender, although it arrived intact. [#620]
+- On Windows, a symlink to a path of 260 characters or more can be synced.
+  [#592]
+- `fileset check` of an irsync copy no longer reports the junctions irsync
+  skips as deleted. It counts them under `notpossible`. [#494]
+- On FreeBSD, the open-file count in the metrics is exact. [#313]
+
+### Behind the scenes
+
+- iroh 1.6.0 from crates.io, and all dependencies upgraded, serde_json for
+  two advisories among them. Many flaky tests fixed, the stress harnesses
+  tested on Windows, and CI faster and stricter.
+
 ## v0.1.0-beta.8
 
 The Windows release. irsync now runs on Windows and syncs between Windows,

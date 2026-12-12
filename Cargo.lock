@@ -1317,7 +1317,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "filegen"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "clap",
  "ctrlc",
@@ -1342,7 +1342,7 @@ dependencies = [
 
 [[package]]
 name = "fileset"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "irsync"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-cli"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "clap",
@@ -2408,7 +2408,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-client"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "iroh",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-daemon"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "iroh",
@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-engine"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2490,18 +2490,18 @@ dependencies = [
 
 [[package]]
 name = "irsync-glob"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 
 [[package]]
 name = "irsync-man"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "irsync-multicall"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "filegen",
  "fileset",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-netstress"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "clap",
@@ -2528,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-platform"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-proto"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "blake3",
  "fastcdc",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-stress"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-telemetry"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "irsync-platform",
  "metrics",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-telemetry-sinks"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "irsync-engine",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-tui"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -3779,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "pbcap"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "prost",
  "prost-build",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "pbwalk"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.9"
 dependencies = [
  "anyhow",
  "clap",
