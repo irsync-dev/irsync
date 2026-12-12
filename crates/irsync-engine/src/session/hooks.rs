@@ -283,6 +283,11 @@ pub struct SideHooks {
     /// newer chunk list).
     #[cfg(feature = "test-hooks")]
     pub before_rerequest: Option<PathHook>,
+    /// Sender: runs once the new digest of a file sent again (after it
+    /// changed) is ready, before its new chunk list is queued (a test holds
+    /// the list back until the receiver has asked again under the old one).
+    #[cfg(feature = "test-hooks")]
+    pub before_relist: Option<PathHook>,
     /// Receiver: runs when a file's chunk list is about to be opened,
     /// before the old file is looked at (a test changes it meanwhile).
     #[cfg(feature = "test-hooks")]

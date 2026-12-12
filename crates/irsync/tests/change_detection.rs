@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use tokio::sync::Notify;
 
 use common::{archive_opts, within30, Flow, Harness};
 use irsync_engine::fs::paths::RelPath;
@@ -1477,21 +1478,55 @@ async fn unchanged_links_are_checked_and_made() {
     .await;
 }
 
-/// Delays the receiver's re-request for the chunks a file's first streams
-/// left missing, and the opening of the file's second chunk list, so the
-/// re-request (about list 1) reaches the sender after it sent list 2, and
-/// a stream answering it would reach the receiver while it still holds
-/// list 1. The sender must drop that request: its indices name list 1's
-/// chunks (#620). Returns how many re-requests were delayed.
-fn cross_rerequest_with_new_list(hooks: &mut SideHooks) -> Arc<AtomicU32> {
+/// Makes the receiver's re-request for the chunks a file's first streams
+/// left missing (about list 1) reach the sender after it sent the file's
+/// second chunk list, and delays the receiver's opening of that list, so a
+/// stream answering the request would reach the receiver while it still
+/// holds list 1. The sender must drop that request: its indices name list
+/// 1's chunks (#620). Returns how many re-requests went out under list 1.
+///
+/// The order is set by signals, not by timing: the sender holds list 2
+/// back until the receiver is about to re-request, and the receiver sends
+/// its request once list 2 has gone out. Held back by timing alone, list 2
+/// could reach the receiver before the streams' end did, and the receiver,
+/// on to list 2, never asked again (#639). Each wait gives up after
+/// `SIGNAL_WAIT`, so a missed setup fails the assertion, not the timeout.
+fn cross_rerequest_with_new_list(
+    sender: &mut SideHooks,
+    receiver: &mut SideHooks,
+) -> Arc<AtomicU32> {
+    const SIGNAL_WAIT: Duration = Duration::from_secs(10);
+    let rerequesting = Arc::new(Notify::new());
+    let list2_sent = Arc::new(Notify::new());
+    let r = rerequesting.clone();
+    sender.before_relist = Some(Arc::new(move |_| {
+        let r = r.clone();
+        Box::pin(async move {
+            let _ = tokio::time::timeout(SIGNAL_WAIT, r.notified()).await;
+        })
+    }));
+    let (starts, sent) = (Arc::new(AtomicU32::new(0)), list2_sent.clone());
+    sender.tamper_frames = Some(Arc::new(move |m| {
+        if matches!(m, Msg::ChunkListStart(_)) && starts.fetch_add(1, Ordering::SeqCst) == 1 {
+            sent.notify_one();
+        }
+        vec![m]
+    }));
     let delayed = Arc::new(AtomicU32::new(0));
     let d = delayed.clone();
-    hooks.before_rerequest = Some(Arc::new(move |_| {
+    receiver.before_rerequest = Some(Arc::new(move |_| {
         d.fetch_add(1, Ordering::SeqCst);
-        Box::pin(tokio::time::sleep(Duration::from_millis(300)))
+        rerequesting.notify_one();
+        let sent = list2_sent.clone();
+        Box::pin(async move {
+            let _ = tokio::time::timeout(SIGNAL_WAIT, sent.notified()).await;
+        })
     }));
+    // Time for a stream answering the stale request to arrive while the
+    // receiver still holds list 1 (it is refused there, without the fix
+    // from #620). Only the check of that fix depends on it, not the setup.
     let opened = Arc::new(AtomicU32::new(0));
-    hooks.before_open = Some(Arc::new(move |_| {
+    receiver.before_open = Some(Arc::new(move |_| {
         let second = opened.fetch_add(1, Ordering::SeqCst) == 1;
         Box::pin(async move {
             if second {
@@ -1510,15 +1545,14 @@ async fn stale_rerequest_is_dropped_for(flow: Flow) {
     let fired = Arc::new(AtomicU32::new(0));
     let hook = tail_after_first_chunk(h.src(flow).to_path_buf(), fired.clone());
     let mut local = h.local_side();
-    let delayed = match flow {
-        Flow::Push => {
-            local.hooks.on_first_chunk_sent = Some(hook);
-            cross_rerequest_with_new_list(&mut h.daemon.hooks.lock().unwrap())
-        }
-        Flow::Pull => {
-            h.daemon.hooks.lock().unwrap().on_first_chunk_sent = Some(hook);
-            cross_rerequest_with_new_list(&mut local.hooks)
-        }
+    let delayed = {
+        let mut daemon = h.daemon.hooks.lock().unwrap();
+        let (sender, receiver) = match flow {
+            Flow::Push => (&mut local.hooks, &mut *daemon),
+            Flow::Pull => (&mut *daemon, &mut local.hooks),
+        };
+        sender.on_first_chunk_sent = Some(hook);
+        cross_rerequest_with_new_list(sender, receiver)
     };
     let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
     assert_eq!(
