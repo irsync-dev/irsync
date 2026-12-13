@@ -1,6 +1,10 @@
 # actionlint 1.7.7 (the version CI pins) predates GitHub's Windows ARM
-# runners and its macos-15-intel image, and does not know their labels.
+# runners, Ubuntu 26.04 and the macOS 26 images, and does not know their
+# labels.
 self-hosted-runner:
   labels:
     - windows-11-arm
-    - macos-15-intel
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
+    - macos-26
+    - macos-26-intel

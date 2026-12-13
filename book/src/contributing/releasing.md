@@ -652,9 +652,12 @@ After the first publish, add the other maintainers as owners
 
 ## Testing a version on FreeBSD
 
-FreeBSD is not a release target yet. Until it is, one workflow checks a
-version there by hand and gives you a tarball to try. It never blocks a
-pull request or a release, and nothing starts it for you.
+FreeBSD is Tier 3 ([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)):
+not a release target yet, and never blocking. A prerelease-extra run tests
+both FreeBSD targets, x86_64 and arm64, through
+[`freebsd.yml`](../../../.github/workflows/freebsd.yml), which you can also
+start alone to check a version there and get a tarball to try. Nothing
+starts it on a schedule.
 
 Start it with the tag or branch to test, then fetch the result:
 
@@ -666,7 +669,8 @@ gh run download <run-id> -n irsync-x86_64-unknown-freebsd
 
 Without `-f ref=...` it tests the branch the run starts on, `main` by
 default. The download holds `irsync-x86_64-unknown-freebsd.tar.xz`, laid out
-like the release tarballs, and its `.sha256` file.
+like the release tarballs, and its `.sha256` file; `-n
+irsync-aarch64-unknown-freebsd` gets the arm64 one.
 
 The run builds on FreeBSD 14: a binary built on 14 also runs on newer
 releases, and not the other way round. `-f freebsd=15` picks another
@@ -675,15 +679,17 @@ release.
 Inside the VM it runs `tools/ci.sh check freebsd-build` as an ordinary
 user, with the Rust version in [`rust-toolchain.toml`](../../../rust-toolchain.toml). That is the full
 regression, then the release build. A failing test means no tarball.
-Nothing is cached in the VM, so a run takes a while.
+Nothing is cached in the VM, so a run takes a while: the arm64 VM is
+emulated in software on an x86_64 runner, and may take hours.
 
 The limits:
 
-- x86_64 only.
 - A version from before this workflow existed can't be tested. The run
   uses the scripts of the version under test, and stops with a message
   when they are missing.
-- The tarball is not on the release page, and it has no attestation.
+- The tarball is not on the release page, and it has no attestation
+  ([#692](https://github.com/irsync-dev/irsync/issues/692) adds Tier 3
+  files to a release).
 - irsync does not upload itself to a FreeBSD server over ssh. Install the
   two programs there by hand.
 

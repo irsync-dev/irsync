@@ -46,6 +46,12 @@ on:
         required: true
         default: dry-run
         type: string
+  # prerelease.yml calls it as a dry run (#683).
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do

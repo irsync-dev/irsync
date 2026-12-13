@@ -148,12 +148,22 @@ class TimeoutTests(unittest.TestCase):
         self.assertEqual(missing, [], "jobs without timeout-minutes")
 
     def test_time_limits_are_minutes_not_hours(self):
-        bad = [f"{name}: {job_id}: {job['timeout-minutes']!r}"
+        def limits(job):
+            """The job's limits: its own, or each of its matrix's
+            `minutes` when it takes it from there."""
+            if job["timeout-minutes"] == "${{ matrix.minutes }}":
+                return [e.get("minutes") for e in job["strategy"]["matrix"]["include"]]
+            return [job["timeout-minutes"]]
+
+        # The one exception to 120: FreeBSD on arm64 (freebsd.yml), a VM
+        # emulated in software, Tier 3 (ADR-0043), never waited for.
+        longest = {("freebsd.yml", "freebsd"): 340}
+        bad = [f"{name}: {job_id}: {m!r}"
                for name, wf in load_workflows().items()
                for job_id, job in jobs(wf).items()
                if "timeout-minutes" in job
-               and not (isinstance(job["timeout-minutes"], int)
-                        and 10 <= job["timeout-minutes"] <= 120)]
+               for m in limits(job)
+               if not (isinstance(m, int) and 10 <= m <= longest.get((name, job_id), 120))]
         self.assertEqual(bad, [], "limits must be whole minutes from 10 to 120")
 
 
@@ -263,41 +273,62 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(res["if"], "always()")
         self.assertEqual(set(res["needs"]), set(j) - {"ci-result"})
 
-    # The tier of each target CI builds (#683,
-    # docs/adr/ADR-0043-target-tiers.md), by job.
-    TIERS = {
-        "check": {"x86_64-unknown-linux-musl": 1, "aarch64-unknown-linux-musl": 1,
-                  "aarch64-apple-darwin": 1, "x86_64-unknown-linux-gnu": 2,
-                  "x86_64-apple-darwin": 3},
-        "windows": {"x86_64-pc-windows-msvc": 1, "aarch64-pc-windows-msvc": 2},
-        "release-build": {"x86_64-unknown-linux-musl": 1, "aarch64-unknown-linux-musl": 1,
-                          "x86_64-pc-windows-msvc": 1, "aarch64-pc-windows-msvc": 2},
-    }
+    # Each target's tier (#683, docs/adr/ADR-0043-target-tiers.md) and its
+    # runner, as ci.yml's check job lists them.
+    TIER1 = {"x86_64-unknown-linux-musl": "ubuntu-26.04", "aarch64-unknown-linux-musl": "ubuntu-26.04-arm",
+             "aarch64-apple-darwin": "macos-26"}
+    TIER2 = {"x86_64-unknown-linux-gnu": "ubuntu-26.04", "aarch64-unknown-linux-gnu": "ubuntu-26.04-arm"}
 
-    def test_targets_block_by_their_tier(self):
-        # A failed job with continue-on-error counts as passed for "CI
-        # result": Tier 1 always blocks, Tier 2 blocks a release run only
-        # (inputs.plan is set), Tier 3 never.
-        j = jobs(self.ci)
-        for job_id, tiers in self.TIERS.items():
-            with self.subTest(job=job_id):
-                job = j[job_id]
-                include = job["strategy"]["matrix"]["include"]
-                self.assertEqual({e["target"]: e["tier"] for e in include}, tiers)
-                self.assertEqual(job["continue-on-error"],
-                                 "${{ matrix.tier == 3 || (matrix.tier == 2 && !inputs.plan) }}")
-                self.assertIn("(tier ${{ matrix.tier }})", job["name"])
-                self.assertIs(job["strategy"]["fail-fast"], False)
-                self.assertIn(job_id, j["ci-result"]["needs"])
+    def check_matrices(self):
+        """The check job's two lists, (release run, every other run), each
+        as {target: runner}."""
+        include = jobs(self.ci)["check"]["strategy"]["matrix"]["include"]
+        m = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.plan && '(.*)' \|\| '(.*)'\) \}\}", include)
+        self.assertIsNotNone(m, include)
+        return [{e["target"]: e["runner"] for e in json.loads(g)} for g in m.groups()]
 
-    def test_check_tests_the_shipped_musl_builds_on_every_run(self):
-        # The same targets on a pull request as in a release run: the
-        # matrix does not depend on inputs.plan.
-        check = jobs(self.ci)["check"]
-        self.assertNotIn("inputs.plan", json.dumps(check["strategy"]["matrix"]))
-        musl = [s for s in check["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
+    def test_every_run_tests_tier_1_and_a_release_run_tier_2(self):
+        release, other = self.check_matrices()
+        self.assertEqual(other, self.TIER1)
+        self.assertEqual(release, {**self.TIER1, **self.TIER2})
+
+    def test_check_runs_check_yml(self):
+        job = jobs(self.ci)["check"]
+        self.assertEqual(job["uses"], "./.github/workflows/check.yml")
+        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}"})
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        # A failure blocks, in every tier this job runs.
+        self.assertNotIn("allow-failure", job["with"])
+        self.assertIn("check", jobs(self.ci)["ci-result"]["needs"])
+
+    def test_check_yml_aims_cargo_at_musl_targets(self):
+        check = load_workflows()["check.yml"]
+        self.assertEqual(set(triggers(check)), {"workflow_call"})
+        job = jobs(check)["check"]
+        self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
+        self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure }}")
+        musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
         self.assertEqual(len(musl), 1)
-        self.assertEqual(musl[0]["if"], "endsWith(matrix.target, '-musl')")
+        self.assertEqual(musl[0]["if"], "endsWith(inputs.target, '-musl')")
+        runs = [s.get("run", "").strip() for s in job["steps"]]
+        self.assertIn("tools/ci.sh check", runs)
+
+    def test_typecheck_on_every_change(self):
+        # Every target of every tier compiles on every change (ADR-0043).
+        j = jobs(self.ci)
+        job = j["typecheck"]
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "needs.changes.outputs.code == 'true'")
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("typecheck", j["ci-result"]["needs"])
+        runs = [s.get("run", "").strip() for s in job["steps"]]
+        self.assertIn("tools/ci.sh typecheck", runs)
+        self.assertTrue(any("tools/typecheck-targets" in r and "rustup target add" in r for r in runs))
+        with open(os.path.join(ROOT, "tools", "typecheck-targets")) as f:
+            listed = {l.split("#")[0].split()[0] for l in f if l.split("#")[0].split()}
+        for target in [*self.TIER1, *self.TIER2, "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc",
+                       "x86_64-apple-darwin", "x86_64-unknown-freebsd", "aarch64-unknown-freebsd"]:
+            self.assertIn(target, listed)
 
     def test_windows_job(self):
         # The workspace on Windows, x86_64 and ARM64, on every pull request
@@ -305,8 +336,11 @@ class CiWorkflowTests(unittest.TestCase):
         j = jobs(self.ci)
         self.assertIn("windows", j)
         win = j["windows"]
-        self.assertEqual([e["os"] for e in win["strategy"]["matrix"]["include"]],
-                         ["windows-latest", "windows-11-arm"])
+        # Both are Tier 1 (ADR-0043): a failure blocks.
+        self.assertEqual({e["target"]: e["os"] for e in win["strategy"]["matrix"]["include"]},
+                         {"x86_64-pc-windows-msvc": "windows-2025",
+                          "aarch64-pc-windows-msvc": "windows-11-arm"})
+        self.assertNotIn("continue-on-error", win)
         self.assertIs(win["strategy"]["fail-fast"], False)
         self.assertEqual(win["runs-on"], "${{ matrix.os }}")
         self.assertEqual(win["defaults"]["run"]["shell"], "bash")
@@ -581,9 +615,9 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn(("ci.yml", "ci-result"), checked)
 
     def test_nextest_pins_agree(self):
-        # ci.yml pins cargo-nextest in more than one job; tools/dev-setup.sh
-        # reads only the first.
-        versions = re.findall(r"cargo-nextest@([0-9.]+)", read("ci.yml"))
+        # ci.yml and check.yml pin cargo-nextest; tools/dev-setup.sh reads
+        # only the first in ci.yml.
+        versions = re.findall(r"cargo-nextest@([0-9.]+)", read("ci.yml") + read("check.yml"))
         self.assertGreaterEqual(len(versions), 2)
         self.assertEqual(len(set(versions)), 1, versions)
 
@@ -1121,8 +1155,57 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("refs/heads/", text)
 
 
+class PrereleaseTests(unittest.TestCase):
+    """prerelease.yml, prerelease-extra.yml and the nightly start of
+    prerelease.yml (#683, ADR-0043)."""
+
+    def test_prerelease_starts_by_hand_and_tests_as_a_release(self):
+        wf = load_workflows()["prerelease.yml"]
+        self.assertEqual(set(triggers(wf)), {"workflow_dispatch"})
+        j = jobs(wf)
+        self.assertEqual(j["test"]["uses"], "./.github/workflows/ci.yml")
+        # plan set: Tier 2 runs and every check blocks, as in the release gate.
+        self.assertTrue(j["test"]["with"]["plan"])
+        self.assertEqual(j["build"]["uses"], "./.github/workflows/release.yml")
+        # A dry run builds every release file and publishes nothing.
+        self.assertEqual(j["build"]["with"], {"tag": "dry-run"})
+
+    def test_release_yml_can_be_called(self):
+        on = triggers(load_workflows()["release.yml"])
+        self.assertEqual(set(on), {"workflow_dispatch", "workflow_call"})
+        self.assertEqual(set(on["workflow_call"]["inputs"]), {"tag"})
+        # The host job, the only one that writes, runs only for a real tag.
+        host = jobs(load_workflows()["release.yml"])["host"]
+        self.assertIn("needs.plan.outputs.publishing == 'true'", host["if"])
+
+    def test_prerelease_extra_runs_tier_3_by_hand_only(self):
+        wf = load_workflows()["prerelease-extra.yml"]
+        self.assertEqual(set(triggers(wf)), {"workflow_dispatch"})
+        j = jobs(wf)
+        mac = j["x86_64-apple-darwin"]
+        self.assertEqual(mac["uses"], "./.github/workflows/check.yml")
+        self.assertEqual(mac["with"], {"target": "x86_64-apple-darwin", "runner": "macos-26-intel",
+                                       "allow-failure": True})
+        # Nothing starts or calls it; only a person does.
+        for name in workflow_files():
+            if name != "prerelease-extra.yml":
+                self.assertNotIn("workflows/prerelease-extra.yml", read(name), name)
+                self.assertNotIn("workflow run prerelease-extra", read(name), name)
+
+    def test_nightly_starts_prerelease_only(self):
+        wf = load_workflows()["nightly.yml"]
+        job = jobs(wf)["prerelease"]
+        self.assertEqual(job["permissions"], {"contents": "read", "actions": "write"})
+        script = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn("gh workflow run prerelease.yml", script)
+        self.assertNotIn("${{", script)
+        # Tier 3 never starts on a schedule.
+        self.assertNotIn("prerelease-extra", read("nightly.yml"))
+
+
 class FreeBsdTests(unittest.TestCase):
-    """freebsd.yml: the FreeBSD test run and build, started by hand."""
+    """freebsd.yml: the FreeBSD test run and build, Tier 3 (ADR-0043): by
+    hand, or from prerelease-extra.yml."""
 
     def wf(self):
         return load_workflows()["freebsd.yml"]
@@ -1134,23 +1217,38 @@ class FreeBsdTests(unittest.TestCase):
         (s,) = [s for s in self.steps() if s.get("uses", "").startswith(action + "@")]
         return s
 
-    def test_starts_only_by_hand(self):
+    def test_starts_only_by_hand_or_called(self):
         on = triggers(self.wf())
-        self.assertEqual(set(on), {"workflow_dispatch"})
+        self.assertEqual(set(on), {"workflow_dispatch", "workflow_call"})
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"ref", "freebsd"})
         self.assertEqual(on["workflow_dispatch"]["inputs"]["freebsd"]["default"], "14")
+        self.assertEqual(set(on["workflow_call"]["inputs"]), {"ref", "freebsd", "allow-failure"})
 
-    def test_no_workflow_calls_it(self):
+    def test_only_prerelease_extra_calls_it(self):
         # It must never become part of `CI result` or of a release.
         for name in workflow_files():
-            if name != "freebsd.yml":
+            if name not in ("freebsd.yml", "prerelease-extra.yml"):
                 self.assertNotIn("freebsd.yml", read(name), name)
+        caller = jobs(load_workflows()["prerelease-extra.yml"])["freebsd"]
+        self.assertEqual(caller["uses"], "./.github/workflows/freebsd.yml")
+        self.assertIs(caller["with"]["allow-failure"], True)
+
+    def test_both_cpus(self):
+        job = jobs(self.wf())["freebsd"]
+        self.assertEqual({e["arch"]: e["target"] for e in job["strategy"]["matrix"]["include"]},
+                         {"x86_64": "x86_64-unknown-freebsd", "aarch64": "aarch64-unknown-freebsd"})
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure || false }}")
 
     def test_read_only_and_time_limited(self):
         self.assertEqual(self.wf()["permissions"], {"contents": "read"})
         job = jobs(self.wf())["freebsd"]
         self.assertNotIn("permissions", job)
-        self.assertEqual(job["timeout-minutes"], 120)
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
+        # Each limit in minutes and under GitHub's 6 hours.
+        for e in job["strategy"]["matrix"]["include"]:
+            self.assertIsInstance(e["minutes"], int)
+            self.assertLess(e["minutes"], 360)
 
     def test_ref_defaults_to_the_started_branch(self):
         with_ = self.step_using("actions/checkout")["with"]
@@ -1170,7 +1268,7 @@ class FreeBsdTests(unittest.TestCase):
         with_ = self.step_using("vmactions/freebsd-vm")["with"]
         self.assertEqual(with_["run"].strip(), ".github/scripts/freebsd-vm.sh")
         self.assertEqual(with_["release"], "${{ inputs.freebsd }}")
-        self.assertEqual(with_["arch"], "x86_64")
+        self.assertEqual(with_["arch"], "${{ matrix.arch }}")
 
     def test_upload_only_after_success(self):
         up = self.step_using("actions/upload-artifact")

@@ -1,0 +1,38 @@
+# The Tier 3 targets (docs/adr/ADR-0043-target-tiers.md): the tests for
+# Intel Macs and FreeBSD, and the FreeBSD tarballs (#692 adds the Intel
+# Mac release files). A target that fails shows as a red job, but the run
+# passes, and nothing waits for it. Only by hand:
+#
+#   gh workflow run prerelease-extra.yml --ref release-1.2
+#
+# Tier 1 and 2 are in prerelease.yml.
+
+name: Prerelease extra
+run-name: Prerelease extra, ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease-extra-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  x86_64-apple-darwin:
+    uses: ./.github/workflows/check.yml
+    with:
+      target: x86_64-apple-darwin
+      runner: macos-26-intel
+      allow-failure: true
+    permissions:
+      contents: read
+
+  freebsd:
+    uses: ./.github/workflows/freebsd.yml
+    with:
+      allow-failure: true
+    permissions:
+      contents: read

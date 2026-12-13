@@ -113,6 +113,19 @@ def generate(tmp):
     if " --draft artifacts/*" not in create:
         die("could not add --draft before artifacts/*; did dist change its template?")
 
+    # prerelease.yml calls the workflow as a dry run (#683): the same build,
+    # with the files kept on the run and nothing published.
+    dispatch = ["on:", "  workflow_dispatch:", "    inputs:", "      tag:",
+                "        description: Release Tag", "        required: true",
+                "        default: dry-run", "        type: string"]
+    found = sum(lines[i:i + len(dispatch)] == dispatch for i in range(len(lines)))
+    if found != 1:
+        die(f"expected one workflow_dispatch trigger with a tag input in what dist wrote, "
+            f"found {found}; did dist change its template?")
+    i = next(i for i in range(len(lines)) if lines[i:i + len(dispatch)] == dispatch) + len(dispatch)
+    lines[i:i] = ["  # prerelease.yml calls it as a dry run (#683).", "  workflow_call:",
+                  "    inputs:", "      tag:", "        required: true", "        type: string"]
+
     # dist gives the whole workflow write access to the repo. Only the host
     # job creates the release, and it asks for contents: write itself; plan,
     # the builds and announce only read. OpenSSF Scorecard counts a top-level

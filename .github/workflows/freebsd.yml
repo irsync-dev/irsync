@@ -1,16 +1,16 @@
-# Tests one version of irsync in a FreeBSD VM and, if everything passes,
-# hands back a tarball laid out like the release ones. FreeBSD is not a
-# release target yet; this is how a beta or a stable release is checked
-# there, and how a binary gets onto a FreeBSD machine to try.
+# Tests irsync in a FreeBSD VM, on x86_64 and arm64, and, if everything
+# passes, hands back a tarball laid out like the release ones. FreeBSD is
+# Tier 3 (docs/adr/ADR-0043-target-tiers.md): prerelease-extra.yml calls
+# this, and a red FreeBSD run blocks nothing. GitHub has no FreeBSD
+# runners, so the VM runs inside a Linux one (vmactions/freebsd-vm).
 #
-# It only starts by hand:
+# It also starts by hand, to check FreeBSD alone:
 #
 #   gh workflow run freebsd.yml -f ref=v1.2.3
 #   gh run download <run-id> -n irsync-x86_64-unknown-freebsd
 #
 # It must never start on a push or a pull request, and never become part of
-# `CI result` (ci.yml) or of a release: a red FreeBSD run blocks nothing.
-# test_workflow_policy.py checks this.
+# `CI result` (ci.yml) or of a release. test_workflow_policy.py checks this.
 #
 # The commands are in .github/scripts/freebsd-vm.sh and tools/ci.sh (jobs
 # check and freebsd-build), so they also run on a FreeBSD machine by hand.
@@ -33,16 +33,37 @@ on:
         description: 'FreeBSD release'
         type: string
         default: '14'
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+      freebsd:
+        type: string
+        default: '14'
+      allow-failure:
+        # A failure shows as a red job but does not fail the caller (Tier 3).
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   freebsd:
-    name: FreeBSD ${{ inputs.freebsd }} x86_64
-    runs-on: ubuntu-latest
+    name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
+    # The VM uses the runner's hardware virtualisation on x86_64. arm64
+    # runs emulated on the same runner, much slower, hence its own limit.
+    runs-on: ubuntu-26.04
+    continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 120}
+          - {arch: aarch64, target: aarch64-unknown-freebsd, minutes: 340}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,7 +85,7 @@ jobs:
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: ${{ inputs.freebsd }}
-          arch: x86_64
+          arch: ${{ matrix.arch }}
           sync: rsync
           run: .github/scripts/freebsd-vm.sh
 
@@ -72,6 +93,6 @@ jobs:
       - name: Upload the tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: irsync-x86_64-unknown-freebsd
+          name: irsync-${{ matrix.target }}
           path: freebsd-out/
           if-no-files-found: error

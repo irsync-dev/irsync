@@ -1,0 +1,123 @@
+# tools/ci.sh check for one target on one runner: formatting, the
+# dev-setup tests, clippy twice, the tests with nextest and the doc tests.
+# ci.yml calls it for the Tier 1 targets on every change and for Tier 2 in
+# a release or prerelease run; prerelease-extra.yml calls it for the Tier 3
+# ones (docs/adr/ADR-0043-target-tiers.md). It starts only through them.
+
+name: Check
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: The Rust target triple
+        type: string
+        required: true
+      runner:
+        description: The runner label
+        type: string
+        required: true
+      allow-failure:
+        description: A failure shows as a red job but does not fail the caller (Tier 3)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: ${{ inputs.target }}
+    runs-on: ${{ inputs.runner }}
+    continue-on-error: ${{ inputs.allow-failure }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc --version
+      - name: Install musl-tools and aim cargo at the target
+        if: endsWith(inputs.target, '-musl')
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          # tools/ci.sh check builds for this target. It also makes the
+          # netstress tests' nested fault build use it.
+          echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: ${{ inputs.target }}
+      # uv runs the Python programs (tools/*.py) and fetches the Python
+      # they pin. tools/dev-setup.sh reads its version from here.
+      - name: Install cargo-nextest and uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.151,uv@0.13.8
+          fallback: none
+      - name: Install rsync (reference implementation for the comparison test)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # The system rsync is 2.6.9/openrsync; the comparison test needs GNU 3.1+.
+            brew install rsync
+            echo "$(brew --prefix rsync)/bin" >> "$GITHUB_PATH"
+          elif ! command -v rsync >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y rsync
+          fi
+      - name: Show rsync version the tests will use
+        run: rsync --version | head -1
+      - name: Install pandoc and mandoc (to build the man pages)
+        env:
+          # On Linux, the pandoc in crates/irsync-man/pages/pandoc-version, from
+          # its release page: the Windows text pages checked in there are
+          # compared with what it makes (tools/tests/test_build_man_formats.py).
+          # To move to a new version, change that file, these hashes and the
+          # one in ci.yml's release-build job (the release's sha256 digests),
+          # and rebuild the pages.
+          PANDOC_SHA256_AMD64: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+          PANDOC_SHA256_ARM64: c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # macOS ships /usr/bin/mandoc.
+            brew install pandoc
+            pandoc --version | head -1
+          else
+            sudo apt-get update && sudo apt-get install -y mandoc
+            v=$(cat crates/irsync-man/pages/pandoc-version)
+            case "$(uname -m)" in
+              x86_64) arch=amd64 sum=$PANDOC_SHA256_AMD64 ;;
+              aarch64) arch=arm64 sum=$PANDOC_SHA256_ARM64 ;;
+              *) echo "no pandoc for $(uname -m)" >&2; exit 1 ;;
+            esac
+            f="pandoc-$v-linux-$arch.tar.gz"
+            curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
+            echo "$sum  $RUNNER_TEMP/$f" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/pandoc-$v/bin" >> "$GITHUB_PATH"
+            echo "MAN_TEXT_REQUIRED=1" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/pandoc-$v/bin/pandoc" --version | head -1
+          fi
+      # Format, the dev-setup tests, clippy twice, the tests with nextest
+      # and the doc tests. On macOS it leaves out slow tests that Linux
+      # covers (the ci-macos profile).
+      - name: Format, clippy and tests
+        run: tools/ci.sh check

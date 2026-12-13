@@ -493,20 +493,19 @@ site: "site\nsite.yml's build job\n3-4 min"
 builds: "Only when code changed" {
   grid-columns: 3
   grid-gap: 16
-  lmx: "check, tier 1\nx86_64 linux musl\nubuntu-latest"
-  lma: "check, tier 1\naarch64 linux musl\nubuntu-24.04-arm"
-  macos: "check, tier 1\naarch64 apple darwin\nmacos-latest\n15-21 min" {style.fill: "#fbe7c6"}
-  ubuntu: "check, tier 2\nx86_64 linux gnu\nubuntu-latest\n10-14 min"
-  mi: "check, tier 3\nx86_64 apple darwin\nmacos-15-intel"
+  lmx: "check\nx86_64 linux musl\nubuntu-26.04"
+  lma: "check\naarch64 linux musl\nubuntu-26.04-arm"
+  macos: "check\naarch64 apple darwin\nmacos-26\n15-21 min" {style.fill: "#fbe7c6"}
+  tc: "typecheck\nevery target, every tier\nubuntu-26.04"
   deny: "deny\n< 1 min"
-  wx: "windows, tier 1\nx86_64 msvc\nwindows-latest\n13-20 min" {style.fill: "#fbe7c6"}
-  wa: "windows, tier 2\naarch64 msvc\nwindows-11-arm\n13-20 min"
+  wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {style.fill: "#fbe7c6"}
+  wa: "windows\naarch64 msvc\nwindows-11-arm\n13-20 min"
   lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
   l1: "release build\nx86_64 linux musl\n3-5 min"
   l2: "release build\naarch64 linux musl\n2-3 min"
   fuzz: "fuzz-build\n2-7 min"
   w1: "release build\nx86_64 windows\n4-6 min"
-  w2: "release build, tier 2\naarch64 windows\n11-12 min"
+  w2: "release build\naarch64 windows\n11-12 min"
 }
 
 always: "Always" {
@@ -517,7 +516,7 @@ always: "Always" {
   depreview: "dependency-review\n< 1 min"
 }
 
-result: "CI result\nci-result.sh: every job\nsucceeded or was skipped;\na red tier 2 or 3 job\ncounts as passed" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {style.fill: "#d7f5dd"; style.stroke-width: 3}
 
 changes -> gate
 gate -> builds: "yes"
@@ -530,12 +529,11 @@ sitegate -> result: "no: skipped" {style.stroke-dash: 3}
 site -> result
 ```
 
-Each job of `check`, `windows` and `release-build` builds one target, and
-the target's tier says what its failure stops
-([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)): a Tier 1 job
-blocks the merge, a Tier 2 job blocks only a release, and a Tier 3 job
-never blocks. A Tier 2 or 3 job that fails is red on the pull request, but
-its `continue-on-error` makes it count as passed for `CI result`. The
+A pull request tests the Tier 1 targets
+([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)): each `check` job
+runs [`check.yml`](../../../.github/workflows/check.yml) for one target, and
+`windows` the two Windows ones. The `typecheck` job compiles every target
+of every tier. Tier 2 and 3 are tested in the prerelease runs instead; the
 setup page lists the targets of each tier
 ([Continuous integration](setup.md#continuous-integration)).
 
@@ -769,6 +767,7 @@ daily: "Every day" {
   fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
   miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
   adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use"
+  pre: "Nightly, 02:43 UTC: prerelease\nprerelease.yml for main and each\nactive release-X.Y: Tier 1 and 2,\nand every release file"
 }
 weekly: "Every Monday" {
   grid-columns: 1
@@ -781,8 +780,11 @@ weekly: "Every Monday" {
 ### Releases
 
 A release is its own pipeline, started by hand, on a `release-X.Y` branch.
-Its gate calls the same `ci.yml` as a pull request, where Tier 2 jobs
-and `deny-license-check` then block as well.
+Its gate calls the same `ci.yml` as a pull request, which then tests
+Tier 2 too, and where `deny-license-check` then blocks.
+[`prerelease.yml`](../../../.github/workflows/prerelease.yml) runs the same
+tests and builds every release file without publishing anything, nightly for
+`main` and each active `release-X.Y` branch, or by hand.
 See [Releasing](releasing.md).
 
 ## Where to start optimizing

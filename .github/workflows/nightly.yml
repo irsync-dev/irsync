@@ -10,6 +10,10 @@
 # And measures how much of the code the tests run (tools/ci.sh coverage).
 # The numbers are on the run's page, in its coverage artifact and on
 # Codecov. See "Coverage" in the same chapter.
+#
+# And starts a prerelease run (prerelease.yml: Tier 1 and 2 with the
+# release files, ADR-0043) for main and for each release-X.Y branch with a
+# commit in the last 90 days, as long as GitHub keeps a run's files.
 
 name: Nightly
 
@@ -22,6 +26,33 @@ permissions:
   contents: read
 
 jobs:
+  prerelease:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # actions: write starts the runs; a run started with this token is
+    # started all the same (workflow_dispatch is the exception to the rule
+    # that the token's events start nothing).
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start a prerelease run for main and the active release branches
+        run: |
+          set -euo pipefail
+          since=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          branches=main
+          for b in $(gh api --paginate "repos/$GH_REPO/branches?per_page=100" --jq '.[].name' | grep '^release-[0-9]*\.[0-9]*$' || true); do
+            date=$(gh api "repos/$GH_REPO/commits/$b" --jq .commit.committer.date)
+            if [[ "$date" > "$since" ]]; then branches="$branches $b"; fi
+          done
+          for b in $branches; do
+            echo "prerelease.yml on $b"
+            gh workflow run prerelease.yml --ref "$b"
+          done
+
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 90

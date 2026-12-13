@@ -101,7 +101,7 @@ class CiScriptTests(unittest.TestCase):
     def test_freebsd_build_refuses_elsewhere(self):
         r = subprocess.run([CI, "freebsd-build"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("ci.sh: freebsd-build runs on FreeBSD x86_64 only", r.stderr)
+        self.assertIn("ci.sh: freebsd-build runs on FreeBSD x86_64 and arm64 only", r.stderr)
 
     def run_with(self, args, cargo, env=None, rustup=RUSTUP, uname=None, fakes=None):
         """Runs tools/ci.sh on a PATH of the real UTILS, a fake rustup and
@@ -659,9 +659,12 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
 
     def test_job_builds_then_packs(self):
         runs = ci_job_runs("freebsd-build")
-        build = runs.index(["env", "CARGO_DIST_TARGET=x86_64-unknown-freebsd", "packaging/dist/build.sh"])
-        pack = runs.index(["packaging/tarball.sh", "x86_64-unknown-freebsd", "packaging/dist", "target/distrib"])
+        build = runs.index(["env", "f'CARGO_DIST_TARGET={target}'", "packaging/dist/build.sh"])
+        pack = runs.index(["packaging/tarball.sh", "target", "packaging/dist", "target/distrib"])
         self.assertLess(build, pack)
+        # Both CPUs, by what FreeBSD's uname -m says.
+        self.assertEqual(ci_constant("FREEBSD_TARGETS"),
+                         {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"})
 
     def typecheck_lines(self):
         """tools/typecheck-targets as (target, [crate to leave out, ...]) pairs."""
@@ -702,7 +705,8 @@ esac"""
     def test_typecheck_covers_every_platform(self):
         targets = [t for t, _ in self.typecheck_lines()]
         for cpu in ("x86_64", "aarch64"):
-            for rest in ("unknown-linux-musl", "apple-darwin", "unknown-freebsd", "pc-windows-msvc"):
+            for rest in ("unknown-linux-musl", "unknown-linux-gnu", "apple-darwin", "unknown-freebsd",
+                         "pc-windows-msvc"):
                 self.assertIn(f"{cpu}-{rest}", targets)
 
     def test_typecheck_runs_the_workspace_without_what_each_target_leaves_out(self):
