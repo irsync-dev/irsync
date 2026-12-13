@@ -5,6 +5,7 @@ when a rule from docs/adr/ADR-0029-repository-governance-and-hardening.md
 ("One plan against three threats") is broken.
 """
 import ast
+import json
 import os
 import re
 import unittest
@@ -262,13 +263,50 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(res["if"], "always()")
         self.assertEqual(set(res["needs"]), set(j) - {"ci-result"})
 
-    def test_windows_job_blocks_a_merge(self):
+    # The tier of each target CI builds (#683,
+    # docs/adr/ADR-0043-target-tiers.md), by job.
+    TIERS = {
+        "check": {"x86_64-unknown-linux-musl": 1, "aarch64-unknown-linux-musl": 1,
+                  "aarch64-apple-darwin": 1, "x86_64-unknown-linux-gnu": 2,
+                  "x86_64-apple-darwin": 3},
+        "windows": {"x86_64-pc-windows-msvc": 1, "aarch64-pc-windows-msvc": 2},
+        "release-build": {"x86_64-unknown-linux-musl": 1, "aarch64-unknown-linux-musl": 1,
+                          "x86_64-pc-windows-msvc": 1, "aarch64-pc-windows-msvc": 2},
+    }
+
+    def test_targets_block_by_their_tier(self):
+        # A failed job with continue-on-error counts as passed for "CI
+        # result": Tier 1 always blocks, Tier 2 blocks a release run only
+        # (inputs.plan is set), Tier 3 never.
+        j = jobs(self.ci)
+        for job_id, tiers in self.TIERS.items():
+            with self.subTest(job=job_id):
+                job = j[job_id]
+                include = job["strategy"]["matrix"]["include"]
+                self.assertEqual({e["target"]: e["tier"] for e in include}, tiers)
+                self.assertEqual(job["continue-on-error"],
+                                 "${{ matrix.tier == 3 || (matrix.tier == 2 && !inputs.plan) }}")
+                self.assertIn("(tier ${{ matrix.tier }})", job["name"])
+                self.assertIs(job["strategy"]["fail-fast"], False)
+                self.assertIn(job_id, j["ci-result"]["needs"])
+
+    def test_check_tests_the_shipped_musl_builds_on_every_run(self):
+        # The same targets on a pull request as in a release run: the
+        # matrix does not depend on inputs.plan.
+        check = jobs(self.ci)["check"]
+        self.assertNotIn("inputs.plan", json.dumps(check["strategy"]["matrix"]))
+        musl = [s for s in check["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
+        self.assertEqual(len(musl), 1)
+        self.assertEqual(musl[0]["if"], "endsWith(matrix.target, '-musl')")
+
+    def test_windows_job(self):
         # The workspace on Windows, x86_64 and ARM64, on every pull request
-        # that changes code. "CI result" needs it, so a failure stops a merge.
+        # that changes code; its tiers are in TIERS.
         j = jobs(self.ci)
         self.assertIn("windows", j)
         win = j["windows"]
-        self.assertEqual(win["strategy"]["matrix"]["os"], ["windows-latest", "windows-11-arm"])
+        self.assertEqual([e["os"] for e in win["strategy"]["matrix"]["include"]],
+                         ["windows-latest", "windows-11-arm"])
         self.assertIs(win["strategy"]["fail-fast"], False)
         self.assertEqual(win["runs-on"], "${{ matrix.os }}")
         self.assertEqual(win["defaults"]["run"]["shell"], "bash")

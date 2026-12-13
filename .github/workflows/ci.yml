@@ -101,18 +101,32 @@ jobs:
         if: github.event_name == 'pull_request'
         run: .github/scripts/changelog-section.sh --current > /dev/null
 
+  # Each target has a tier (#683, docs/adr/ADR-0043-target-tiers.md). A
+  # Tier 1 failure blocks, always. A Tier 2 failure blocks a release run
+  # only, and a Tier 3 failure never does. Such a failure still shows as a
+  # red job; `CI result` sees it as passed (continue-on-error). In a called
+  # workflow github.event_name is the caller's event, so `inputs.plan`
+  # tells a release run (it is set) from a normal one.
   check:
-    name: ${{ matrix.os }}${{ matrix.target && format(' {0}', matrix.target) || '' }}
+    name: ${{ matrix.target }} (tier ${{ matrix.tier }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.tier == 3 || (matrix.tier == 2 && !inputs.plan) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # In a called workflow github.event_name is the caller's event, so
-        # `inputs.plan` tells a release run (it is set) from a normal one.
-        include: ${{ fromJSON(inputs.plan && '[{"os":"ubuntu-latest","target":""},{"os":"macos-latest","target":""},{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl"},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"}]' || '[{"os":"ubuntu-latest","target":""},{"os":"macos-latest","target":""}]') }}
+        include:
+          # The Linux builds we ship.
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl, tier: 1}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, tier: 1}
+          - {os: macos-latest, target: aarch64-apple-darwin, tier: 1}
+          # Not shipped, but what a developer's cargo test and cargo install
+          # build on most Linux machines.
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu, tier: 2}
+          # Intel Macs; GitHub's last Intel image.
+          - {os: macos-15-intel, target: x86_64-apple-darwin, tier: 3}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,10 +139,10 @@ jobs:
           export RUSTUP_HOME="$RUNNER_TEMP/rustup"
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
-          if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
+          rustup target add "${{ matrix.target }}"
           rustc --version
       - name: Install musl-tools and aim cargo at the target
-        if: matrix.target != ''
+        if: endsWith(matrix.target, '-musl')
         run: |
           sudo apt-get update && sudo apt-get install -y musl-tools
           # tools/ci.sh check builds for this target. It also makes the
@@ -196,19 +210,23 @@ jobs:
       - name: Format, clippy and tests
         run: tools/ci.sh check
 
-  # The workspace on Windows, without the stress harnesses. `CI result` needs
-  # it, so a failure blocks a merge. A release run (inputs.plan is set) runs
-  # it too: the release ships Windows builds (#369).
+  # The workspace on Windows, without the stress harnesses. A release run
+  # (inputs.plan is set) runs it too: the release ships Windows builds
+  # (#369). The tiers are as in `check`.
   windows:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.target }} (tier ${{ matrix.tier }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.tier == 3 || (matrix.tier == 2 && !inputs.plan) }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        include:
+          - {os: windows-latest, target: x86_64-pc-windows-msvc, tier: 1}
+          # Shipped, but a slow and scarce runner.
+          - {os: windows-11-arm, target: aarch64-pc-windows-msvc, tier: 2}
     defaults:
       run:
         shell: bash
@@ -279,29 +297,35 @@ jobs:
   # build shows up here and not in a release run. The release gate
   # skips it: release.yml runs the same build there anyway.
   release-build:
-    name: release build ${{ matrix.target }}
+    name: release build ${{ matrix.target }} (tier ${{ matrix.tier }})
     needs: changes
     if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}
+    # The tiers are as in `check`.
+    continue-on-error: ${{ matrix.tier == 3 || (matrix.tier == 2 && !inputs.plan) }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
+            tier: 1
             runner: ubuntu-latest
             dist: cargo-dist-x86_64-unknown-linux-gnu
             dist_sha256: 7fee44ff3ff71ed0064b32d4ec62fee6b58bd37c5887b12a86aedddc5af0c7b5
           - target: aarch64-unknown-linux-musl
+            tier: 1
             runner: ubuntu-24.04-arm
             dist: cargo-dist-aarch64-unknown-linux-gnu
             dist_sha256: 58efb33edf01342875bfd0c3ce2befa9d73075579ca1b3e5dd75b98c88f92e83
           - target: x86_64-pc-windows-msvc
+            tier: 1
             runner: windows-latest
             dist: cargo-dist-x86_64-pc-windows-msvc
             dist_sha256: 7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6
           # dist has no ARM64 Windows build; the x86_64 one runs emulated.
           - target: aarch64-pc-windows-msvc
+            tier: 2
             runner: windows-11-arm
             dist: cargo-dist-x86_64-pc-windows-msvc
             dist_sha256: 7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6

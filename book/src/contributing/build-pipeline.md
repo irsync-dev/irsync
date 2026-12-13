@@ -493,17 +493,20 @@ site: "site\nsite.yml's build job\n3-4 min"
 builds: "Only when code changed" {
   grid-columns: 3
   grid-gap: 16
-  ubuntu: "check\nubuntu-latest\n10-14 min"
-  macos: "check\nmacos-latest\n15-21 min" {style.fill: "#fbe7c6"}
+  lmx: "check, tier 1\nx86_64 linux musl\nubuntu-latest"
+  lma: "check, tier 1\naarch64 linux musl\nubuntu-24.04-arm"
+  macos: "check, tier 1\naarch64 apple darwin\nmacos-latest\n15-21 min" {style.fill: "#fbe7c6"}
+  ubuntu: "check, tier 2\nx86_64 linux gnu\nubuntu-latest\n10-14 min"
+  mi: "check, tier 3\nx86_64 apple darwin\nmacos-15-intel"
   deny: "deny\n< 1 min"
-  wx: "windows\nwindows-latest\n13-20 min" {style.fill: "#fbe7c6"}
-  wa: "windows\nwindows-11-arm\n13-20 min"
+  wx: "windows, tier 1\nx86_64 msvc\nwindows-latest\n13-20 min" {style.fill: "#fbe7c6"}
+  wa: "windows, tier 2\naarch64 msvc\nwindows-11-arm\n13-20 min"
   lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
   l1: "release build\nx86_64 linux musl\n3-5 min"
   l2: "release build\naarch64 linux musl\n2-3 min"
   fuzz: "fuzz-build\n2-7 min"
   w1: "release build\nx86_64 windows\n4-6 min"
-  w2: "release build\naarch64 windows\n11-12 min"
+  w2: "release build, tier 2\naarch64 windows\n11-12 min"
 }
 
 always: "Always" {
@@ -514,7 +517,7 @@ always: "Always" {
   depreview: "dependency-review\n< 1 min"
 }
 
-result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped;\na red tier 2 or 3 job\ncounts as passed" {style.fill: "#d7f5dd"; style.stroke-width: 3}
 
 changes -> gate
 gate -> builds: "yes"
@@ -526,6 +529,15 @@ sitegate -> site: "yes"
 sitegate -> result: "no: skipped" {style.stroke-dash: 3}
 site -> result
 ```
+
+Each job of `check`, `windows` and `release-build` builds one target, and
+the target's tier says what its failure stops
+([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)): a Tier 1 job
+blocks the merge, a Tier 2 job blocks only a release, and a Tier 3 job
+never blocks. A Tier 2 or 3 job that fails is red on the pull request, but
+its `continue-on-error` makes it count as passed for `CI result`. The
+setup page lists the targets of each tier
+([Continuous integration](setup.md#continuous-integration)).
 
 The `changes` job decides whether the builds run. It runs
 [`code-changed.sh`](../../../.github/scripts/code-changed.py) on the pull
@@ -769,8 +781,8 @@ weekly: "Every Monday" {
 ### Releases
 
 A release is its own pipeline, started by hand, on a `release-X.Y` branch.
-Its gate calls the same `ci.yml` as a pull request, with two more Linux
-musl runs for the release targets, and `deny-license-check` then blocks.
+Its gate calls the same `ci.yml` as a pull request, where Tier 2 jobs
+and `deny-license-check` then block as well.
 See [Releasing](releasing.md).
 
 ## Where to start optimizing

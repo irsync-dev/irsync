@@ -262,9 +262,23 @@ build would.
 The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 `windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `D:\t`,
 on the checkout's drive so that the cache can hold it.
-It covers the workspace without `stress` and `netstress`, as above. `CI result`
-needs it, so a failure there blocks a merge, as on Linux and macOS. A release
+It covers the workspace without `stress` and `netstress`, as above. A release
 runs it too, since it ships Windows builds.
+
+Each job of `check`, `windows` and `release-build` is named after its
+target and tier, such as `x86_64-unknown-linux-musl (tier 1)`. The tier
+says what a failure stops
+([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)):
+
+| Tier | A failure blocks | Targets |
+| --- | --- | --- |
+| 1 | every merge and every release | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` |
+| 2 | a release, not a merge | `x86_64-unknown-linux-gnu`, `aarch64-pc-windows-msvc` |
+| 3 | nothing | `x86_64-apple-darwin` |
+
+A Tier 2 or Tier 3 failure still shows as a red job on the pull request,
+while `CI result` stays green. Look at it before you merge: a Tier 2
+failure left in `main` stops the next release.
 
 The `release-build` job runs the release build itself for the two
 Linux targets (x86_64 and arm64 musl) and the two Windows targets (x86_64

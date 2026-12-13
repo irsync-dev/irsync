@@ -282,9 +282,14 @@ cargo test -p irsync-netstress -- --include-ignored
 - **CI runs on GitHub** (`.github/workflows/ci.yml`, Linux, macOS and
   Windows) for every push to `main` and every pull request. Its jobs run
   `tools/ci.sh` (its jobs are in `tools/ci.py`), so change a check there, not in the workflow. Run it locally
-  first anyway: a macOS-only failure is cheaper to find here. The `windows`
-  job (`windows-latest` and `windows-11-arm`) blocks a merge like the others:
-  `CI result` needs it. A release run leaves it out.
+  first anyway: a macOS-only failure is cheaper to find here. Each
+  target has a tier (`docs/adr/ADR-0043-target-tiers.md`): a Tier 1 job
+  (`x86_64-` and `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`,
+  `aarch64-apple-darwin`) blocks a merge; a Tier 2 job
+  (`x86_64-unknown-linux-gnu`, `aarch64-pc-windows-msvc`) blocks only a
+  release; a Tier 3 job (`x86_64-apple-darwin`) never blocks. A red Tier 2
+  or 3 job leaves `CI result` green, so look at the jobs themselves, and
+  tell the user about such a failure rather than call the run passing.
 - **Every platform-specific call goes in
   `crates/irsync-platform/src/`**, behind `Dir` and the crate's other
   functions: `crates/irsync/tests/platform_rule.rs` fails when a file of
