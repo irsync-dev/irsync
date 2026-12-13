@@ -71,10 +71,14 @@ were picked by runner rather than by what ships:
    `x86_64-apple-darwin` joins the release, a failure of its build must
    leave the release, the installers and the Homebrew formula working
    without it ([#683](https://github.com/irsync-dev/irsync/issues/683)).
-5. **FreeBSD keeps its hand-started workflow for now.**
-   `x86_64-unknown-freebsd` is Tier 2 by this table, but the release gate
-   does not run it yet; whether it should is left to
-   [#683](https://github.com/irsync-dev/irsync/issues/683).
+5. **`x86_64-unknown-freebsd` joins the release gate, as any Tier 2
+   target.** Its tests run in a FreeBSD VM (`freebsd.yml`, started by
+   hand until now). CI runs it on every pull request that changes code,
+   where a failure does not block, and the release gate runs it and stops
+   on a failure. `aarch64-unknown-freebsd` runs beside it as Tier 3.
+   Until that is built
+   ([#683](https://github.com/irsync-dev/irsync/issues/683)), FreeBSD is
+   tested only by hand.
 
 ## Approaches considered
 
