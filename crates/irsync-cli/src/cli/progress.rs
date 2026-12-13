@@ -160,6 +160,20 @@ pub(super) fn shown(p: &RelPath) -> String {
     }
 }
 
+/// The line for an error at `p`, without its newline. An error for the
+/// session root has no path part, rather than an empty one (`irsync: : ...`).
+pub fn error_line(p: &RelPath, msg: &str) -> String {
+    if p.as_bytes().is_empty() {
+        format!("irsync: {}", escape_text(msg))
+    } else {
+        format!(
+            "irsync: {}: {}",
+            escape_path(p.as_bytes()),
+            escape_text(msg)
+        )
+    }
+}
+
 pub(super) fn conn_label(c: ConnState) -> String {
     match c {
         ConnState::Connecting => "connecting".into(),
@@ -404,11 +418,7 @@ impl Reporter {
             Event::Failed(p, msg) => {
                 if !self.screen.is_tty() {
                     // Both may be the peer's: a name it listed, its message.
-                    let line = format!(
-                        "irsync: {}: {}\n",
-                        escape_path(p.as_bytes()),
-                        escape_text(&msg)
-                    );
+                    let line = format!("{}\n", error_line(&p, &msg));
                     let _ = self.errors.write_all(line.as_bytes());
                     let _ = self.errors.flush();
                     *self.shown.entry((p, msg)).or_default() += 1;
