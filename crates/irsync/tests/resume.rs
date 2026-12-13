@@ -450,7 +450,10 @@ async fn incomplete_plan_resumes_with_fresh_listing() {
         let h = Harness::new().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(30 * MIB as u64);
+        // Cut after files are placed, not after bytes are sent: on a busy
+        // machine the client can have the bytes but not yet have placed a
+        // single file (#686).
+        h.daemon.fault.drop_after_files(5);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
