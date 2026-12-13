@@ -176,7 +176,8 @@ same, and takes `myserver` for `myserver:`:
   `NAME PATH ACCESS` line each, `ACCESS` being `rw` or `ro` with `read_only`
   applied.
 - `irsync myserver:photos/` prints what `photos` holds, one path per line,
-  a directory with a trailing `/`, and writes nothing. As with rsync, it
+  a directory with a trailing `/` and a symlink as `link -> target`, and
+  writes nothing. A symlink is not followed. As with rsync, it
   lists the top level only; `-r` lists the whole tree:
 
   ```console

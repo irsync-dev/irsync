@@ -184,6 +184,29 @@ fn host_path_with_r_lists_the_whole_tree() {
     assert_eq!(out, "a/\nb.jpg\nxxx/\n");
 }
 
+/// A symlink is listed as rsync shows it, `link -> target`, and not
+/// followed (#682).
+#[test]
+fn host_path_lists_symlinks() {
+    use irsync_engine::platform::testutil::symlink;
+    if !common::symlinks_available() {
+        return;
+    }
+    let s = setup();
+    symlink(Path::new("a"), &s.photos.join("to_a")).unwrap();
+    symlink(Path::new("b.jpg"), &s.photos.join("to_b")).unwrap();
+    let operand = format!("{}:photos/", s.daemon_id);
+    let out = ok(&s.client, &["--address", &s.address, &operand]);
+    assert_eq!(out, "a/\nb.jpg\nto_a -> a\nto_b -> b.jpg\n");
+    let out = ok(&s.client, &["-r", "--address", &s.address, &operand]);
+    assert_eq!(out, "a/\na/x.jpg\nb.jpg\nto_a -> a\nto_b -> b.jpg\n");
+    // The link itself lists as itself.
+    let link = format!("{}:photos/to_b", s.daemon_id);
+    let out = ok(&s.client, &["--address", &s.address, &link]);
+    assert_eq!(out, "to_b -> b.jpg\n");
+    assert!(!s.client.join("photos").exists());
+}
+
 #[test]
 fn directory_listing_leaves_no_state() {
     let s = setup();
