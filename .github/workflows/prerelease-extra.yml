@@ -1,11 +1,12 @@
-# The Tier 3 targets (docs/adr/ADR-0043-target-tiers.md): the tests for
-# Intel Macs and FreeBSD, and the FreeBSD tarballs (#692 adds the Intel
-# Mac release files). A target that fails shows as a red job, but the run
-# passes, and nothing waits for it. Only by hand:
+# The Tier 3 targets (docs/adr/ADR-0043-target-tiers.md): Intel Macs and
+# FreeBSD. They are built, not tested (#696): the release build of each,
+# and the FreeBSD tarballs (#692 adds the Intel Mac release files). A
+# target that fails shows as a red job, but the run passes, and nothing
+# waits for it. Only by hand:
 #
 #   gh workflow run prerelease-extra.yml --ref release-1.2
 #
-# Tier 1 and 2 are in prerelease.yml.
+# Tier 1 and 2 are tested in prerelease.yml.
 
 name: Prerelease extra
 run-name: Prerelease extra, ${{ github.ref_name }}
@@ -21,14 +22,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The release build script (packaging/dist/build.py), as dist runs it,
+  # without dist: the binaries, the man pages, and its check that they run.
   x86_64-apple-darwin:
-    uses: ./.github/workflows/check.yml
-    with:
-      target: x86_64-apple-darwin
-      runner: macos-26-intel
-      allow-failure: true
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 45
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so the build can bake in the commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: |
+          # rustup's own folder, new and empty (#498), as in check.yml.
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustc --version
+      # For the man pages: the pandoc in crates/irsync-man/pages/pandoc-version,
+      # from its release page. Homebrew has no ready-made one for Intel Macs
+      # and builds it from source, which took past an hour (#696). macOS
+      # ships mandoc.
+      - name: Install pandoc
+        env:
+          PANDOC_SHA256_MACOS_X86_64: 891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270
+        run: |
+          v=$(cat crates/irsync-man/pages/pandoc-version)
+          f="pandoc-$v-x86_64-macOS.zip"
+          curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
+          echo "$PANDOC_SHA256_MACOS_X86_64  $RUNNER_TEMP/$f" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/$f" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/pandoc-$v-x86_64/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pandoc-$v-x86_64/bin/pandoc" --version | head -1
+      # uv runs packaging/dist/build.py.
+      - name: Install uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - name: Build
+        env:
+          CARGO_DIST_TARGET: x86_64-apple-darwin
+        run: packaging/dist/build.sh
 
   freebsd:
     uses: ./.github/workflows/freebsd.yml

@@ -1,8 +1,9 @@
 # tools/ci.sh check for one target on one runner: formatting, the
 # dev-setup tests, clippy twice, the tests with nextest and the doc tests.
 # ci.yml calls it for the Tier 1 targets on every change and for Tier 2 in
-# a release or prerelease run; prerelease-extra.yml calls it for the Tier 3
-# ones (docs/adr/ADR-0043-target-tiers.md). It starts only through them.
+# a release or prerelease run (docs/adr/ADR-0043-target-tiers.md). It
+# starts only through ci.yml. Tier 3 is built, not tested
+# (prerelease-extra.yml, #696).
 
 name: Check
 
@@ -17,10 +18,6 @@ on:
         description: The runner label
         type: string
         required: true
-      allow-failure:
-        description: A failure shows as a red job but does not fail the caller (Tier 3)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -33,7 +30,6 @@ jobs:
   check:
     name: ${{ inputs.target }}
     runs-on: ${{ inputs.runner }}
-    continue-on-error: ${{ inputs.allow-failure }}
     timeout-minutes: 60
     permissions:
       contents: read

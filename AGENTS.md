@@ -293,8 +293,8 @@ cargo test -p irsync-netstress -- --include-ignored
   request tests Tier 1 (the musl, MSVC and `aarch64-apple-darwin`
   targets) and compiles every tier (`typecheck`). Tier 2 (the two
   `-linux-gnu` targets) runs in `prerelease.yml`, nightly or by hand,
-  and in the release gate. Tier 3 (`x86_64-apple-darwin`, FreeBSD) runs
-  only in `prerelease-extra.yml`, by hand, where a red job leaves the run
+  and in the release gate. Tier 3 (`x86_64-apple-darwin`, FreeBSD) is only built, never
+  tested, in `prerelease-extra.yml`, by hand, where a red job leaves the run
   green: look at the jobs themselves, and tell the user about such a
   failure rather than call the run passing.
 - **Every platform-specific call goes in

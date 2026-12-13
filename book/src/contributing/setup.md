@@ -267,15 +267,15 @@ on the checkout's drive so that the cache can hold it.
 It covers the workspace without `stress` and `netstress`, as above. A release
 runs it too, since it ships Windows builds.
 
-Each target irsync is built for has a tier, which says when its tests run
-and what a failure stops
+Each target irsync is built for has a tier, which says when it is tested
+or built and what a failure stops
 ([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)):
 
 | Tier | Tested | A failure blocks | Targets |
 | --- | --- | --- | --- |
 | 1 | on every pull request and push to `main` | the merge and the release | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `aarch64-apple-darwin` |
 | 2 | in every prerelease run and in the release gate | the release | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` |
-| 3 | in a prerelease-extra run, by hand | nothing | `x86_64-apple-darwin`, `x86_64-unknown-freebsd`, `aarch64-unknown-freebsd` |
+| 3 | never: only built, in a prerelease-extra run, by hand | nothing | `x86_64-apple-darwin`, `x86_64-unknown-freebsd`, `aarch64-unknown-freebsd` |
 
 Every target of every tier also compiles on every pull request: the
 `typecheck` job runs `tools/ci.sh typecheck`, clippy for each line of
@@ -294,10 +294,11 @@ gh workflow run prerelease.yml --ref release-1.2
 gh run download <run-id>
 ```
 
-Tier 3 runs only when you start
+Tier 3 is built, and only when you start
 [`prerelease-extra.yml`](../../../.github/workflows/prerelease-extra.yml):
-`gh workflow run prerelease-extra.yml --ref BRANCH`. A Tier 3 job that fails
-shows red, but the run passes.
+`gh workflow run prerelease-extra.yml --ref BRANCH`. It runs the release
+build script for each target, which also runs `irsync --version`, and runs
+no tests. A Tier 3 job that fails shows red, but the run passes.
 
 The `release-build` job runs the release build itself for the two
 Linux targets (x86_64 and arm64 musl) and the two Windows targets (x86_64
@@ -322,9 +323,9 @@ inside (`crt-static`), so they run without the Visual C++ Redistributable,
 and refuses a program that still needs its DLLs.
 
 The `freebsd-build` job builds the FreeBSD tarball with the same build
-script. It runs on FreeBSD x86_64 only, and CI does not run it. GitHub runs
-it in a workflow you start by hand: see
-[Testing a version on FreeBSD](releasing.md#testing-a-version-on-freebsd).
+script. It runs on FreeBSD x86_64 and arm64, and CI does not run it. GitHub
+runs it in a workflow you start by hand: see
+[Building a version on FreeBSD](releasing.md#building-a-version-on-freebsd).
 
 The `fuzz-build` job builds the fuzz targets in [`fuzz/`](../../../fuzz) with their pinned
 nightly and runs each on its checked-in inputs. The long fuzz runs are in a

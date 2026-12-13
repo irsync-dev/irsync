@@ -306,7 +306,8 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(set(triggers(check)), {"workflow_call"})
         job = jobs(check)["check"]
         self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
-        self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure }}")
+        self.assertNotIn("continue-on-error", job)
+        self.assertNotIn("allow-failure", triggers(check)["workflow_call"]["inputs"])
         musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
         self.assertEqual(len(musl), 1)
         self.assertEqual(musl[0]["if"], "endsWith(inputs.target, '-musl')")
@@ -1223,10 +1224,14 @@ class PrereleaseTests(unittest.TestCase):
         wf = load_workflows()["prerelease-extra.yml"]
         self.assertEqual(set(triggers(wf)), {"workflow_dispatch"})
         j = jobs(wf)
+        # Built, not tested (#696): the release build script, never blocking.
         mac = j["x86_64-apple-darwin"]
-        self.assertEqual(mac["uses"], "./.github/workflows/check.yml")
-        self.assertEqual(mac["with"], {"target": "x86_64-apple-darwin", "runner": "macos-26-intel",
-                                       "allow-failure": True})
+        self.assertEqual(mac["runs-on"], "macos-26-intel")
+        self.assertIs(mac["continue-on-error"], True)
+        build = mac["steps"][-1]
+        self.assertEqual(build["run"], "packaging/dist/build.sh")
+        self.assertEqual(build["env"], {"CARGO_DIST_TARGET": "x86_64-apple-darwin"})
+        self.assertNotIn("ci.sh", read("prerelease-extra.yml"))
         # Nothing starts or calls it; only a person does.
         for name in workflow_files():
             if name != "prerelease-extra.yml":
@@ -1245,8 +1250,8 @@ class PrereleaseTests(unittest.TestCase):
 
 
 class FreeBsdTests(unittest.TestCase):
-    """freebsd.yml: the FreeBSD test run and build, Tier 3 (ADR-0043): by
-    hand, or from prerelease-extra.yml."""
+    """freebsd.yml: the FreeBSD build, Tier 3 (ADR-0043): by hand, or from
+    prerelease-extra.yml. Built, not tested (#696)."""
 
     def wf(self):
         return load_workflows()["freebsd.yml"]
@@ -1323,16 +1328,16 @@ class FreeBsdTests(unittest.TestCase):
         for s in self.steps():
             self.assertNotIn("${{", s.get("run", ""))
 
-    def test_script_runs_the_ci_jobs_with_cis_nextest(self):
+    def test_script_builds_only(self):
+        # Tier 3 is built, not tested (#696): no `check`, no nextest.
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
             script = f.read()
-        self.assertRegex(script, r"(?m)^\s*tools/ci\.sh check freebsd-build$")
-        ci = re.search(r"cargo-nextest@([\d.]+)", read("ci.yml")).group(1)
-        self.assertRegex(script, rf"(?m)^NEXTEST_VERSION={re.escape(ci)}$")
+        self.assertRegex(script, r"(?m)^tools/ci\.sh freebsd-build$")
+        self.assertNotRegex(script, r"ci\.sh check")
+        self.assertNotIn("nextest", script)
 
-    def test_checks_run_strict_in_the_vm(self):
-        # `su -l` drops the environment. Without CI set, tests that must not
-        # skip on CI (no usable rsync, say) would skip and the run go green.
+    def test_build_runs_as_in_ci_in_the_vm(self):
+        # `su -l` drops the environment; the build sees CI as everywhere else.
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
             script = f.read()
         self.assertRegex(
@@ -1351,8 +1356,7 @@ class FreeBsdTests(unittest.TestCase):
         self.assertNotRegex(script, r"(?m)^rustup toolchain install$")
         self.assertRegex(
             script,
-            r'(?m)^rustup toolchain install "\$channel" --profile minimal '
-            r"--component rustfmt --component clippy$")
+            r'(?m)^rustup toolchain install "\$channel" --profile minimal$')
 
 
 # A pipe into grep -q; the same as in test_release_scripts.py.
