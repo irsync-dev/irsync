@@ -1,5 +1,5 @@
 # Sends a published release's winget manifests to microsoft/winget-pkgs, as
-# pull requests that winget's moderators merge. release-resume.yml calls it
+# pull requests that winget's moderators merge. release-distribute.yml calls it
 # for every release tag except a stable tag marked as a pre-release, in the
 # run sign-release.sh starts after it published the release, or in a run
 # started by hand to finish a release. It runs in the `release` environment:

@@ -1,5 +1,5 @@
 # Adds GitHub's list of changes to a release's notes, under "## What's
-# changed" (see .github/scripts/release-notes.sh). Release-resume.yml
+# changed" (see .github/scripts/release-notes.sh). release-distribute.yml
 # calls this; it is never started on its own. Safe to run
 # again: it does nothing if the heading is already there.
 

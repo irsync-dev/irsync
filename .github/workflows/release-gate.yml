@@ -21,7 +21,7 @@
 # The gate ends at the draft. A maintainer then signs the files offline with
 # .github/scripts/sign-release.sh X.Y.Z, checks the draft, and publishes it
 # with sign-release.sh --publish X.Y.Z. Publishing creates the tag vX.Y.Z,
-# and the script starts release-resume.yml on it. That run adds GitHub's
+# and the script starts release-distribute.yml on it. That run adds GitHub's
 # change list to the notes and, for a stable release, publishes the .deb/.rpm packages and the
 # Homebrew formula after an approval of the `release` environment.
 #
@@ -43,8 +43,8 @@ on:
 permissions:
   contents: read
 
-# The same group as release-resume.yml for this tag, so a gate run and a
-# resume run for the same version never run at the same time.
+# The same group as release-distribute.yml for this tag, so a gate run and a
+# distribute run for the same version never run at the same time.
 concurrency:
   group: release-v${{ inputs.version }}
   cancel-in-progress: false
@@ -242,7 +242,7 @@ jobs:
           fi
 
   # The end of the gate: the draft is ready. Signing and publishing happen
-  # offline (sign-release.sh), which then starts release-resume.yml.
+  # offline (sign-release.sh), which then starts release-distribute.yml.
   draft:
     needs: [check, release]
     runs-on: ubuntu-latest

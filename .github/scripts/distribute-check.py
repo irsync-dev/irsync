@@ -3,7 +3,7 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Decides what release-resume.yml does for the existing release TAG. Prints
+"""Decides what release-distribute.yml does for the existing release TAG. Prints
 "packages=", "homebrew=", "winget=", "crates=" and "notes=" (true|false),
 ready for $GITHUB_OUTPUT. It creates no branch: release-prepare.yml makes release-X.Y.
 
@@ -36,7 +36,7 @@ def run(argv):
     # runner it may be unset.
     ref = os.environ.get("GITHUB_REF", "")
     if ref and ref != f"refs/tags/{tag}":
-        rl.fail(f"Run this workflow on the tag: gh workflow run release-resume.yml --ref {tag} "
+        rl.fail(f"Run this workflow on the tag: gh workflow run release-distribute.yml --ref {tag} "
                 f"-f tag={tag} (this run is on {ref}).")
 
     info = rl.gh("release", "view", tag, "--json", "isDraft,isPrerelease", "--jq",
@@ -68,4 +68,4 @@ def run(argv):
 
 
 if __name__ == "__main__":
-    rl.main(run, "resume-check.sh TAG true|false", __doc__)
+    rl.main(run, "distribute-check.sh TAG true|false", __doc__)

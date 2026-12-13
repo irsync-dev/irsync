@@ -15,7 +15,7 @@ Only three kinds of version release anything:
 | `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`), crates.io |
 | `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`), crates.io |
 
-crates.io gets every release from v0.1.0-beta.9 on. The resume run
+crates.io gets every release from v0.1.0-beta.9 on. The distribute run
 publishes the crates once the GitHub Release is out (see
 [Publishing to crates.io](#publishing-to-cratesio)).
 
@@ -145,7 +145,7 @@ There are three cases. They differ only in where the version bump goes:
    .github/scripts/sign-release.sh --key /media/$USER/irsync-key/irsync-release.key --publish 1.2.3
    ```
 
-   It signs again, publishes the release and starts the resume run. It
+   It signs again, publishes the release and starts the distribute run. It
    also re-runs the newest staging build of the site, which now reads the
    release from its tag. See [Signing the release](#signing-the-release).
 9. Put the new version on irsync.org. The script ends by printing the
@@ -307,12 +307,12 @@ You then run [`sign-release.sh`](../../../.github/scripts/sign-release.sh), on y
 publishes the draft. Publishing creates the tag `vX.Y.Z`. That is the point
 of no return: the release is immutable from then on, and no file on it can
 be replaced or added. The script then starts
-[`release-resume.yml`](../../../.github/workflows/release-resume.yml) on the new tag. That run does the
+[`release-distribute.yml`](../../../.github/workflows/release-distribute.yml) on the new tag. That run does the
 rest, because the secrets of the `release` environment open only for runs
 on a `v*` tag:
 
 - **Packages and Homebrew** (stable releases only). Both jobs wait for
-  you to approve the `release` environment. Open the resume run, click
+  you to approve the `release` environment. Open the distribute run, click
   "Review deployments", tick `release` and approve: one click lets both
   start.
   - [`packages.yml`](../../../.github/workflows/packages.yml) builds the `.deb` and `.rpm` files
@@ -488,26 +488,27 @@ Actions tab under the release workflow: it may still be running.
 
 **The tag exists, but the release is not finished.** The gate refuses to
 start again, since the tag can't be reused. Finish the release with the
-resume workflow (see below).
+distribute workflow (see below).
 
-**The packages, Homebrew or winget step failed.** Fix the cause (often a
-token in the `release` environment), then re-run that job from the resume
-run, or start a new resume run. Both are safe to run again. If the packages
+**The packages, Homebrew, winget or crates.io step failed.** Fix the cause (often a
+token in the `release` environment), then re-run that job from the distribute
+run, or start a new distribute run. Both are safe to run again. If the packages
 repo already has this version, the packages job builds nothing and changes
 nothing there. If the tap already has the formula, the Homebrew job pushes
 nothing. The winget job leaves out each package that `winget-pkgs` already
-has at this version, or has an open pull request for.
+has at this version, or has an open pull request for. The crates.io job
+leaves out each crate that crates.io already has at this version.
 
-**The notes step failed.** Re-run that job, or start a new resume run. It
+**The notes step failed.** Re-run that job, or start a new distribute run. It
 does nothing if the heading is already there.
 
-**The release is out, but the packages, Homebrew, winget or the notes did
-not happen.** This is what you see if the resume run was cancelled, or
+**The release is out, but the packages, Homebrew, winget, crates.io or the
+notes did not happen.** This is what you see if the distribute run was cancelled, or
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) could not start it. Start the
-resume run by hand:
+distribute run by hand:
 
 ```sh
-gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3
+gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 ```
 
 Two traps:
@@ -517,18 +518,18 @@ Two traps:
 - **Starting the gate twice for the same version** makes the second run
   delete the first run's draft. Don't.
 
-### Finishing a release with the resume workflow
+### Finishing a release with the distribute workflow
 
-[`release-resume.yml`](../../../.github/workflows/release-resume.yml) is the second half of every release:
+[`release-distribute.yml`](../../../.github/workflows/release-distribute.yml) is the second half of every release:
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) starts it on the new tag. You start it yourself to
-finish a release that already exists but whose resume run failed or never
+finish a release that already exists but whose distribute run failed or never
 ran. It runs the same packages, Homebrew, winget, crates.io and notes steps. It never
 builds or publishes a release. Start it **on the tag**, so the `release`
-environment opens. In the browser, go to Actions, Release resume, Run
+environment opens. In the browser, go to Actions, Distribute release, Run
 workflow, and pick the tag under "Use workflow from". Or run:
 
 ```sh
-gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3
+gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 ```
 
 It stops with an error if it runs on anything but that tag. It checks that
@@ -537,7 +538,9 @@ published. For a stable release it runs the packages, Homebrew, winget and
 crates.io steps (after you approve `release`) and the notes. For a
 pre-release it runs winget, crates.io and the notes. A stable tag whose release is marked as a
 pre-release gets only the notes. It runs the scripts as they were at the tag. A fix to a release
-script on `main` reaches the next release, not this one.
+script on `main` reaches the next release, not this one. Tags up to
+`v0.1.0-beta.9` hold this workflow under its old name: finish one of
+those with `release-resume.yml` instead.
 
 With `-f dry-run=true` it builds and signs the packages, for any release,
 pre-releases too. It checks that the token may push to the packages repo,
@@ -570,7 +573,7 @@ in. It stops at the first check that fails:
 6. It uploads the `.minisig` files and checks that every file has one.
 7. It checks that the tag still does not exist. Then it publishes the
    draft, which creates the tag, checks that the release is immutable and
-   starts [`release-resume.yml`](../../../.github/workflows/release-resume.yml) on the tag. Then it re-runs the newest
+   starts [`release-distribute.yml`](../../../.github/workflows/release-distribute.yml) on the tag. Then it re-runs the newest
    staging build of the site, so the site reads this release from its tag.
    If that cannot be started, for example because that run is still going,
    it prints the commands to do it by hand; the release is published either
@@ -609,9 +612,9 @@ only uploads files to the draft.
 - You can't fix it, or the build itself is wrong: delete the draft
   (`gh release delete vX.Y.Z`) and start the gate again with the same
   version. It deletes a leftover draft anyway.
-- The release is published, but the resume run did not start: start it by
+- The release is published, but the distribute run did not start: start it by
   hand (see
-  [Finishing a release with the resume workflow](#finishing-a-release-with-the-resume-workflow)).
+  [Finishing a release with the distribute workflow](#finishing-a-release-with-the-distribute-workflow)).
   Never run the script on a published release: it refuses.
 
 Once the release is published, its files can't change. A wrong signature
@@ -621,8 +624,8 @@ means a new version.
 
 Every crate of the workspace goes to crates.io, at the release's version
 ([ADR-0041](../../../docs/adr/ADR-0041-publish-crates-to-crates-io.md)).
-The resume run publishes them, after you approve `release`
-([ADR-0043](../../../docs/adr/ADR-0043-publish-crates-from-the-resume-run.md)).
+The distribute run publishes them, after you approve `release`
+([ADR-0044](../../../docs/adr/ADR-0044-publish-crates-from-the-distribute-run.md)).
 [`publish-crates.yml`](../../../.github/workflows/publish-crates.yml) checks
 out the tag, so each crate records the tag's commit. `irsync pair` relies
 on that: a build from crates.io downloads the release of its own commit for
@@ -636,14 +639,14 @@ on each other, and waits until each one is in the index before the next.
 It logs in to crates.io with *trusted publishing*: GitHub vouches for the
 run, and crates.io gives it a token that lasts 30 minutes and is revoked
 when the job ends. No crates.io token is stored in GitHub. crates.io
-accepts only a run of `release-resume.yml` in this repository, in the
+accepts only a run of `release-distribute.yml` in this repository, in the
 environment `release`. It checks the workflow the run started with, not
-the called `publish-crates.yml`. So if you rename `release-resume.yml` or
+the called `publish-crates.yml`. So if you rename `release-distribute.yml` or
 move the job to another environment, change every crate's trusted
 publisher on crates.io first, or the next release fails to publish.
 
-If the job stops halfway, fix the cause and run the resume workflow again
-([Finishing a release with the resume workflow](#finishing-a-release-with-the-resume-workflow)).
+If the job stops halfway, fix the cause and run the distribute workflow again
+([Finishing a release with the distribute workflow](#finishing-a-release-with-the-distribute-workflow)).
 Its other steps are safe to run again too. crates.io refuses a version it
 already has, so the job leaves out every crate whose version is already
 there ([`crates-to-publish.py`](../../../.github/scripts/crates-to-publish.py)).
@@ -664,7 +667,7 @@ Settings, Trusted Publishing, and adds a GitHub publisher:
 | --- | --- |
 | Repository owner | `irsync-dev` |
 | Repository name | `irsync` |
-| Workflow filename | `release-resume.yml` |
+| Workflow filename | `release-distribute.yml` |
 | Environment | `release` |
 
 Add the other maintainers as owners too (`cargo owner --add`).
@@ -674,7 +677,7 @@ Add the other maintainers as owners too (`cargo owner --add`).
 crates.io accepts trusted publishing only for a crate it already has. So
 the first release with a new workspace crate fails to publish it, and the
 crates that depend on it. Publish the new crate by hand, from the release
-tag, set up its trusted publisher as above, then run the resume workflow
+tag, set up its trusted publisher as above, then run the distribute workflow
 again to publish the rest.
 
 To publish by hand, make a crates.io API token on your own account, with
@@ -947,7 +950,7 @@ Do the one-time setup first. Then:
    without publishing:
 
    ```sh
-   gh workflow run release-resume.yml --ref v0.1.0-beta.4 -f tag=v0.1.0-beta.4 -f dry-run=true
+   gh workflow run release-distribute.yml --ref v0.1.0-beta.4 -f tag=v0.1.0-beta.4 -f dry-run=true
    ```
 
    This uses the GPG secrets, the packages repo token, nfpm and Ubuntu's

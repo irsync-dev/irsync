@@ -31,7 +31,7 @@ It stops at the first failed check:
 10. Only with --publish: the tag must still not exist (a tag pushed by hand
     while the draft waited would take over the release). The release is
     published, must then be immutable with the same files (checked as in
-    9), and release-resume.yml is started. It then re-runs the newest
+    9), and release-distribute.yml is started. It then re-runs the newest
     staging build of the site, so the site reads this release from its
     tag, and prints how to promote the site to irsync.org; it does not
     start that.
@@ -167,8 +167,8 @@ def run(argv):
     (is_draft, commit, rid), assets = head_and_rest(info, 3)
     if is_draft != "true":
         die(f"{tag} is not a draft. Only a draft can be signed: a published release is "
-            "immutable. If this script published it but could not start release-resume.yml, "
-            f"start it with: gh workflow run release-resume.yml --ref {tag} -f tag={tag}")
+            "immutable. If this script published it but could not start release-distribute.yml, "
+            f"start it with: gh workflow run release-distribute.yml --ref {tag} -f tag={tag}")
     if not re.fullmatch(r"[0-9]+", rid):
         die(f"gh gave the release id '{rid}', which is not a number.")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -412,15 +412,15 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
                        "-F", "draft=false", "-f", "make_latest=legacy"],
                       stdout=subprocess.DEVNULL).returncode:
         die(f"Publishing {tag} failed. It is signed; run this script again.")
-    check_release("false", "It was published; check it on GitHub. release-resume.yml has not "
+    check_release("false", "It was published; check it on GitHub. release-distribute.yml has not "
                   "been started.")
     print(f"Published {tag}.")
 
-    if subprocess.run(["gh", "workflow", "run", "release-resume.yml", "--ref", tag,
+    if subprocess.run(["gh", "workflow", "run", "release-distribute.yml", "--ref", tag,
                        "-f", f"tag={tag}"]).returncode:
-        die("Could not start release-resume.yml. Start it with: gh workflow run "
-            f"release-resume.yml --ref {tag} -f tag={tag}")
-    print(f"Started release-resume.yml for {tag}: packages, Homebrew and release notes.")
+        die("Could not start release-distribute.yml. Start it with: gh workflow run "
+            f"release-distribute.yml --ref {tag} -f tag={tag}")
+    print(f"Started release-distribute.yml for {tag}: packages, Homebrew and release notes.")
 
     # Rebuild the staging site. It has shown this version since its bump was
     # merged, built from the branch, which may have moved on since. Now the tag

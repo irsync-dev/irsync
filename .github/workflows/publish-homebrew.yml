@@ -1,5 +1,5 @@
 # Pushes the Homebrew formula of a published release to
-# irsync-dev/homebrew-tap. release-resume.yml calls it for stable tags, in the
+# irsync-dev/homebrew-tap. release-distribute.yml calls it for stable tags, in the
 # run sign-release.sh starts after it published the release, or in a run
 # started by hand to finish a release. It replaces dist's built-in
 # Homebrew job so it can run in the `release` environment: HOMEBREW_TAP_TOKEN

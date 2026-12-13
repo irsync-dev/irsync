@@ -1,11 +1,11 @@
 # The second half of every release. sign-release.sh starts it on the new tag
 # once it has signed and published the draft release. Start it by hand on the
-# tag to finish a release whose resume run failed (for example because the
+# tag to finish a release whose distribute run failed (for example because the
 # Homebrew push failed). It runs on the tag, so the
 # release secrets (environment `release`, v* tags only) open and the tagged
 # scripts run:
 #
-#   gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3
+#   gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 #
 # It never builds or publishes a release, and creates no branch
 # (release-prepare.yml makes release-X.Y). It runs packages.yml and
@@ -24,7 +24,7 @@
 # artifacts. Use it to try the packaging on the alpha rehearsal before the
 # first stable release.
 
-name: Release resume
+name: Distribute release
 
 on:
   workflow_dispatch:
@@ -78,7 +78,7 @@ jobs:
       # Also checks that this run is on the tag itself (GITHUB_REF).
       - name: Check the tag and the release
         id: check
-        run: .github/scripts/resume-check.sh "$TAG" "$DRY_RUN" >> "$GITHUB_OUTPUT"
+        run: .github/scripts/distribute-check.sh "$TAG" "$DRY_RUN" >> "$GITHUB_OUTPUT"
 
   packages:
     needs: check

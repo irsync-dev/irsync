@@ -859,7 +859,7 @@ class AttestationTests(unittest.TestCase):
             self.assertEqual(job["permissions"].get(k), v)
 
     def test_package_callers_grant_attest_permissions(self):
-        perms = jobs(load_workflows()["release-resume.yml"])["packages"]["permissions"]
+        perms = jobs(load_workflows()["release-distribute.yml"])["packages"]["permissions"]
         self.assertEqual(perms, {"contents": "read", **self.WRITE})
 
 
@@ -962,8 +962,8 @@ class EnvironmentTests(unittest.TestCase):
     def test_release_env_callers_inherit_secrets(self):
         # A called workflow's job sees its environment's secrets only when the
         # caller passes `secrets: inherit`: without it they arrive empty (seen
-        # on the v0.1.0-beta.2 resume dry run).
-        for job_id, job in jobs(load_workflows()["release-resume.yml"]).items():
+        # on the v0.1.0-beta.2 distribute dry run).
+        for job_id, job in jobs(load_workflows()["release-distribute.yml"]).items():
             target = job.get("uses", "")
             if target in ("./.github/workflows/packages.yml",
                           "./.github/workflows/publish-homebrew.yml",
@@ -971,7 +971,7 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(job.get("secrets"), "inherit", job_id)
 
     def test_gate_has_no_release_env_jobs(self):
-        # The gate hands packages and Homebrew to the resume run it starts.
+        # The gate hands packages and Homebrew to the distribute run it starts.
         for job_id, job in jobs(load_workflows()["release-gate.yml"]).items():
             self.assertNotIn(job.get("uses"), ("./.github/workflows/packages.yml",
                                                "./.github/workflows/publish-homebrew.yml",
@@ -1079,14 +1079,14 @@ class EnvironmentTests(unittest.TestCase):
         self.assertIsNone(RELEASE_SECRET.search(read("release.yml")))
 
     def homebrew_caller(self):
-        callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
+        callers = [j for j in jobs(load_workflows()["release-distribute.yml"]).values()
                    if j.get("uses") == "./.github/workflows/publish-homebrew.yml"]
         self.assertEqual(len(callers), 1)
         return callers[0]
 
     def test_homebrew_job_skips_prereleases(self):
-        resume = self.homebrew_caller()
-        self.assertEqual(resume["if"], "needs.check.outputs.homebrew == 'true'")
+        distribute = self.homebrew_caller()
+        self.assertEqual(distribute["if"], "needs.check.outputs.homebrew == 'true'")
 
     def test_homebrew_job_in_release_env(self):
         own = jobs(load_workflows()["publish-homebrew.yml"])["homebrew"]
@@ -1111,7 +1111,7 @@ class EnvironmentTests(unittest.TestCase):
         self.assertIs(irsync[0]["with"].get("persist-credentials"), False)
 
     def crates_caller(self):
-        callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
+        callers = [j for j in jobs(load_workflows()["release-distribute.yml"]).values()
                    if j.get("uses") == "./.github/workflows/publish-crates.yml"]
         self.assertEqual(len(callers), 1)
         return callers[0]
@@ -1123,7 +1123,7 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("secrets", caller)
 
     def test_crates_job_in_release_env(self):
-        # crates.io's trusted publisher names release-resume.yml and the
+        # crates.io's trusted publisher names release-distribute.yml and the
         # environment `release`: changing either stops publishing.
         own = jobs(load_workflows()["publish-crates.yml"])["crates"]
         self.assertEqual(env_name(own), "release")
@@ -1152,7 +1152,7 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(token), 1)
 
     def winget_caller(self):
-        callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
+        callers = [j for j in jobs(load_workflows()["release-distribute.yml"]).values()
                    if j.get("uses") == "./.github/workflows/publish-winget.yml"]
         self.assertEqual(len(callers), 1)
         return callers[0]
@@ -1188,8 +1188,8 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(install), 1)
         self.assertIn('sha256sum --check', install[0]["run"])
 
-    def test_resume_has_no_main_guard(self):
-        text = read("release-resume.yml")
+    def test_distribute_has_no_main_guard(self):
+        text = read("release-distribute.yml")
         self.assertNotIn("MAIN_REF", text)
         self.assertNotIn("refs/heads/main", text)
         self.assertNotIn("default_branch", text)
@@ -1433,9 +1433,9 @@ class GateTests(unittest.TestCase):
         self.assertIn("in_progress", text)
         self.assertIn("queued", text)
 
-    def test_resume_makes_no_branch(self):
-        self.assertNotIn("branch", jobs(load_workflows()["release-resume.yml"]))
-        self.assertNotIn("new-branch", read("release-resume.yml"))
+    def test_distribute_makes_no_branch(self):
+        self.assertNotIn("branch", jobs(load_workflows()["release-distribute.yml"]))
+        self.assertNotIn("new-branch", read("release-distribute.yml"))
 
     def test_gate_check_outputs(self):
         self.assertEqual(set(jobs(self.gate())["check"]["outputs"]), {"tag", "branch"})
@@ -1472,9 +1472,9 @@ class GateTests(unittest.TestCase):
         self.assertIn("isDraft", text)
         self.assertLess(text.index("isDraft"), text.index("gh workflow run release.yml"))
 
-    def test_gate_and_resume_share_concurrency(self):
+    def test_gate_and_distribute_share_concurrency(self):
         self.assertEqual(self.gate()["concurrency"]["group"], "release-v${{ inputs.version }}")
-        self.assertEqual(load_workflows()["release-resume.yml"]["concurrency"]["group"],
+        self.assertEqual(load_workflows()["release-distribute.yml"]["concurrency"]["group"],
                          "release-${{ inputs.tag }}")
 
     def test_ci_runs_on_release_branches(self):

@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(SCRIPTS))
 CHECK = os.path.join(SCRIPTS, "check-release-tag.sh")
 NOTES = os.path.join(SCRIPTS, "release-notes.sh")
 RELEASE_YML = os.path.join(SCRIPTS, "release-yml.sh")
-RESUME = os.path.join(SCRIPTS, "resume-check.sh")
+DISTRIBUTE = os.path.join(SCRIPTS, "distribute-check.sh")
 CRATES = os.path.join(SCRIPTS, "crates-to-publish.sh")
 BUMP = os.path.join(SCRIPTS, "bump-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
@@ -414,18 +414,18 @@ class NotesTests(FakeGh):
         self.assertNotEqual(r.returncode, 0)
 
 
-class ResumeTests(FakeGh):
+class DistributeCheckTests(FakeGh):
     def setUp(self):
         super().setUp()
         # On a runner GITHUB_REF is always set; here only where a test sets it.
         self.env.pop("GITHUB_REF", None)
 
-    def resume(self, tag, dry_run, release=None, ref=None, branches=("main",)):
+    def distribute(self, tag, dry_run, release=None, ref=None, branches=("main",)):
         releases = {tag: release} if release else {}
         self.set_state(releases=releases, tags=[tag], branches=list(branches), generated="x")
         if ref is not None:
             self.env["GITHUB_REF"] = ref
-        return self.run_script(RESUME, tag, "true" if dry_run else "false")
+        return self.run_script(DISTRIBUTE, tag, "true" if dry_run else "false")
 
     def out(self, r):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -435,67 +435,67 @@ class ResumeTests(FakeGh):
     PRE = {"body": "", "isDraft": False, "isPrerelease": True}
 
     def test_stable(self):
-        self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED)),
+        self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PUBLISHED)),
                          {"packages": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
     def test_prerelease_tag_gets_winget_crates_and_notes(self):
-        self.assertEqual(self.out(self.resume("v1.2.3-beta.1", False, self.PRE)),
+        self.assertEqual(self.out(self.distribute("v1.2.3-beta.1", False, self.PRE)),
                          {"packages": "false", "homebrew": "false", "winget": "true",
                           "crates": "true", "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
-        self.assertEqual(self.out(self.resume("v1.2.3", False, self.PRE)),
+        self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PRE)),
                          {"packages": "false", "homebrew": "false", "winget": "false",
                           "crates": "false", "notes": "true"})
 
     def test_dry_run_on_alpha(self):
-        self.assertEqual(self.out(self.resume("v0.1.0-alpha.1", True, self.PRE)),
+        self.assertEqual(self.out(self.distribute("v0.1.0-alpha.1", True, self.PRE)),
                          {"packages": "true", "homebrew": "false", "winget": "false",
                           "crates": "true", "notes": "false"})
 
     def test_dry_run_on_stable(self):
-        self.assertEqual(self.out(self.resume("v1.2.3", True, self.PUBLISHED)),
+        self.assertEqual(self.out(self.distribute("v1.2.3", True, self.PUBLISHED)),
                          {"packages": "true", "homebrew": "false", "winget": "false",
                           "crates": "true", "notes": "false"})
 
     def test_no_branch_output(self):
         for tag, rel in [("v1.3.0", self.PUBLISHED), ("v1.3.0-beta.1", self.PRE)]:
-            self.assertNotIn("new-branch", self.resume(tag, False, rel).stdout)
+            self.assertNotIn("new-branch", self.distribute(tag, False, rel).stdout)
 
     def test_draft_fails(self):
-        r = self.resume("v1.2.3", False, {"body": "", "isDraft": True, "isPrerelease": False})
+        r = self.distribute("v1.2.3", False, {"body": "", "isDraft": True, "isPrerelease": False})
         self.assertEqual(r.returncode, 1)
         self.assertIn("draft", r.stderr)
         self.assertEqual(r.stdout, "")
 
     def test_missing_release_fails(self):
         for dry in (False, True):
-            r = self.resume("v1.2.3", dry)
+            r = self.distribute("v1.2.3", dry)
             self.assertEqual(r.returncode, 1)
             self.assertIn("no GitHub Release", r.stderr)
             self.assertEqual(r.stdout, "")
 
-    def test_resume_refuses_branch_ref(self):
-        r = self.resume("v1.2.3", False, self.PUBLISHED, ref="refs/heads/main")
+    def test_distribute_refuses_branch_ref(self):
+        r = self.distribute("v1.2.3", False, self.PUBLISHED, ref="refs/heads/main")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3", r.stderr)
+        self.assertIn("gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3", r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
 
-    def test_resume_refuses_other_tag_ref(self):
-        r = self.resume("v1.2.3", False, self.PUBLISHED, ref="refs/tags/v1.2.4")
+    def test_distribute_refuses_other_tag_ref(self):
+        r = self.distribute("v1.2.3", False, self.PUBLISHED, ref="refs/tags/v1.2.4")
         self.assertEqual(r.returncode, 1)
         self.assertIn("--ref v1.2.3", r.stderr)
 
-    def test_resume_accepts_matching_tag_ref(self):
-        self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED,
+    def test_distribute_accepts_matching_tag_ref(self):
+        self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PUBLISHED,
                                               ref="refs/tags/v1.2.3")),
                          {"packages": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
     def test_bad_tag_fails_before_gh(self):
-        r = self.resume("v1.2.3;id", True, self.PUBLISHED)
+        r = self.distribute("v1.2.3;id", True, self.PUBLISHED)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
@@ -1185,11 +1185,11 @@ class StartCheckTests(FakeGh):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("::warning::", r.stderr)
 
-    def test_tag_exists_points_to_resume(self):
+    def test_tag_exists_points_to_distribute(self):
         self.set_state(releases={"v1.3.0": REL}, tags=["v1.3.0"], branches=["main", "release-1.3"])
         r = self.start("1.3.0", "refs/heads/release-1.3")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("gh workflow run release-resume.yml --ref v1.3.0 -f tag=v1.3.0", r.stderr)
+        self.assertIn("gh workflow run release-distribute.yml --ref v1.3.0 -f tag=v1.3.0", r.stderr)
 
     def test_failed_lookup_stops(self):
         # A failed gh call must not read as "the tag (or branch) is not there".
@@ -2358,7 +2358,7 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
 
-    def test_signs_uploads_publishes_and_resumes(self):
+    def test_signs_uploads_publishes_and_distributes(self):
         r = self.sign()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(COMMIT, r.stdout)
@@ -2378,16 +2378,16 @@ class SignTests(FakeGh):
         patch = calls.index(["api", "-X", "PATCH", "repos/irsync-dev/irsync/releases/42",
                              "-F", "draft=false", "-f", "make_latest=legacy"])
         self.assertLess(calls.index(upload[0]), patch)
-        resume = calls.index(["workflow", "run", "release-resume.yml", "--ref", "v1.2.3",
+        distribute = calls.index(["workflow", "run", "release-distribute.yml", "--ref", "v1.2.3",
                               "-f", "tag=v1.2.3"])
-        self.assertLess(patch, resume)
+        self.assertLess(patch, distribute)
         # Then it rebuilds the staging site: the tag exists now, so the site
         # build reads the release from it.
         site = calls.index(["run", "list", "--workflow", "site.yml", "--branch", "main",
                             "--event", "push", "--limit", "1", "--json", "databaseId",
                             "--jq", ".[0].databaseId // empty"])
         rerun = calls.index(["run", "rerun", "7001"])
-        self.assertLess(resume, site)
+        self.assertLess(distribute, site)
         self.assertLess(site, rerun)
         self.assertEqual(calls[-1], calls[rerun])
         self.assertIn("Rebuilding the staging site (run 7001), so it shows v1.2.3 as published.\n",
@@ -2435,7 +2435,7 @@ class SignTests(FakeGh):
         self.release["isDraft"] = False
         r = self.sign()
         self.assert_refused(r, "not a draft",
-                            "gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3")
+                            "gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3")
         self.assertEqual(self.calls("release", "download"), [])
         self.assert_nothing_signed()
 
@@ -2630,10 +2630,10 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
 
-    def test_no_resume_when_an_asset_changed_on_publish(self):
+    def test_no_distribute_when_an_asset_changed_on_publish(self):
         self.extra_state["swap_on_publish"] = {"irsync.rb": "swapped"}
         r = self.sign()
-        self.assert_refused(r, "irsync.rb", "release-resume.yml has not been started")
+        self.assert_refused(r, "irsync.rb", "release-distribute.yml has not been started")
         self.assertEqual(len(self.calls("api", "-X", "PATCH")), 1)
         self.assertEqual(self.calls("workflow"), [])
 
@@ -2662,7 +2662,7 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
 
-    def test_no_resume_unless_immutable(self):
+    def test_no_distribute_unless_immutable(self):
         self.extra_state["not_immutable"] = True
         r = self.sign()
         self.assert_refused(r, "immutable")
@@ -2734,7 +2734,7 @@ class PinTests(FakeGh):
         r = self.pin(branches=["main"], tags=["v1.3.0"])
         self.assertEqual(r.returncode, 1)
         self.assertIn("The tag v1.3.0 exists now", r.stderr)
-        self.assertIn("release-resume.yml", r.stderr)
+        self.assertIn("release-distribute.yml", r.stderr)
         self.assertNotIn("refs", self.state())
 
     def test_failed_tag_lookup_stops(self):
