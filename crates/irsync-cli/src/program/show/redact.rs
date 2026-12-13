@@ -56,7 +56,8 @@ enum Bound {
     /// [`Bound::Number`]: the uid.
     AlnumNumber,
     /// A whole path, for roots and the home: no word or path character
-    /// before (or right after Windows' `\\?\` or `\\?\UNC\`); after, the
+    /// before (or right after Windows' `\\?\` or `\\?\UNC\`, or a
+    /// `file://` URL's scheme, as in `file:///srv/data`); after, the
     /// end, a separator or another character that is not a word
     /// character. A `.` after ends it only when no word character follows
     /// the `.`: `/tmp.X` and `/data.bak` are other folders, but a path at
@@ -91,7 +92,8 @@ impl Bound {
             Bound::Path => {
                 let starts = (!is_word(before) && !matches!(before, Some('/' | '\\' | '.')))
                     || left.ends_with(r"\\?\")
-                    || left.ends_with(r"\\?\UNC\");
+                    || left.ends_with(r"\\?\UNC\")
+                    || ends_with_ignore_case(left, "file://");
                 let ends = match after {
                     Some('.') => !is_word(right[1..].chars().next()),
                     c => !is_word(c),
@@ -120,13 +122,21 @@ pub(super) fn plain_word(v: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// A word character: a letter, digit, `_` or `-`.
+/// A word character: a letter, digit, `_` or `-`. Letters and digits of
+/// any script count, so `/srv/dataé` is another folder than `/srv/data`.
 fn is_word(c: Option<char>) -> bool {
-    c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
+/// A letter or digit, of any script.
 fn is_alnum(c: Option<char>) -> bool {
-    c.is_some_and(|c| c.is_ascii_alphanumeric())
+    c.is_some_and(char::is_alphanumeric)
+}
+
+/// Whether `s` ends with `suffix`, ignoring ASCII case.
+fn ends_with_ignore_case(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
 }
 
 /// One recorded value and what it becomes.
@@ -585,6 +595,51 @@ mod tests {
             ("/home/alice.old/x", "/home/alice.old/x"),
             ("/home/alicex", "/home/alicex"),
             ("/home/alice/tmp", "~/tmp"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(r.text(input), want, "for {input:?}");
+        }
+    }
+
+    /// A root right after `file://` is the path the URL names.
+    #[test]
+    fn root_in_file_url() {
+        let p = Private {
+            roots: vec!["/srv/data".into()],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        let cases = [
+            ("file:///srv/data", "file://<root-1>"),
+            ("FILE:///srv/data/x", "FILE://<root-1>/x"),
+            ("file:///x/srv/data", "file:///x/srv/data"),
+            ("http:///srv/data", "http:///srv/data"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(r.text(input), want, "for {input:?}");
+        }
+    }
+
+    /// A letter of any script next to a value joins it into another word
+    /// or folder, as an ASCII letter does.
+    #[test]
+    fn non_ascii_letters_are_word_characters() {
+        let p = Private {
+            home: Some("/home/alice".into()),
+            user: Some("bob".into()),
+            names: vec![(NameKind::Server, "nas".into())],
+            roots: vec!["/srv/data".into()],
+            ..Private::default()
+        };
+        let r = Redactor::new(&p);
+        let cases = [
+            ("/srv/dataé/x", "/srv/dataé/x"),
+            ("/srv/data.ü", "/srv/data.ü"),
+            ("/srv/data/é", "<root-1>/é"),
+            ("/home/aliceß", "/home/aliceß"),
+            ("nasö nas", "nasö server-1"),
+            ("ébob bob", "ébob <user>"),
+            ("«/srv/data»", "«<root-1>»"),
         ];
         for (input, want) in cases {
             assert_eq!(r.text(input), want, "for {input:?}");
