@@ -159,10 +159,13 @@ mod tests {
             ],
             3,
         );
-        let out = std::process::Command::new(p)
-            .env("FAKE_PROBE", "seen")
-            .output()
-            .unwrap();
+        let out = crate::process::output(
+            std::process::Command::new(p)
+                .env("FAKE_PROBE", "seen")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped()),
+        )
+        .unwrap();
         assert_eq!(out.status.code(), Some(3));
         assert_eq!(
             String::from_utf8_lossy(&out.stdout)
