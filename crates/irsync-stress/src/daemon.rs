@@ -740,9 +740,10 @@ mod tests {
         // The child has exited and both lines wait in the channel: the
         // daemon did start, so this is a startup, not "exited before startup".
         let t = tempfile::tempdir().unwrap();
-        let mut child = Command::new(fake_tool(t.path(), "done", &[], 0))
-            .spawn()
-            .unwrap();
+        // process::spawn, not a bare spawn: it retries the ETXTBSY that a
+        // fresh script hits while another test's fork still holds it open.
+        let mut child =
+            crate::process::spawn(&mut Command::new(fake_tool(t.path(), "done", &[], 0))).unwrap();
         child.wait().unwrap();
         let rx = channel_of(&["endpoint id: x", "listening on: 127.0.0.1:1"]);
         let s = wait_for_startup(&mut child, &rx, Duration::from_secs(5))
