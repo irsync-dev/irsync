@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`
 - **Issues:** [#627](https://github.com/irsync-dev/irsync/issues/627)
-- **Pull requests:** none yet
+- **Pull requests:** [#697](https://github.com/irsync-dev/irsync/pull/697)
 - **Supersedes:** [ADR-0041](ADR-0041-publish-crates-to-crates-io.md), its "by hand for now"
 
 ## Summary
