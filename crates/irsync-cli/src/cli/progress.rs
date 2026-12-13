@@ -362,10 +362,16 @@ impl Reporter {
                     self.line(&format!("would delete {path}"));
                 }
             }
+            Event::WouldLink(p, target) => {
+                if self.listing {
+                    self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
+                }
+            }
             Event::Itemized(p, code) => {
                 if self.listing {
-                    // The root is the listed directory itself.
-                    if !p.as_bytes().is_empty() {
+                    // The root is the listed directory itself; a symlink
+                    // is listed with its target, by `WouldLink`.
+                    if !p.as_bytes().is_empty() && code.as_bytes().get(1) != Some(&b'L') {
                         let slash = if code.as_bytes().get(1) == Some(&b'd') {
                             "/"
                         } else {

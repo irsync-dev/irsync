@@ -115,8 +115,8 @@ names `irsync pair`; see [irsync pair](#irsync-pair).
   server shares no exports with this client, it prints nothing there and says
   so on stderr instead.
   `irsync HOST:PATH` prints what `PATH` holds, one path per line, a
-  directory with a trailing `/` (just that file, if `PATH` is a file), and
-  writes nothing. As with rsync, it lists the top level only; `-r`
+  directory with a trailing `/` and a symlink as `link -> target` (just
+  that file, if `PATH` is a file), and writes nothing. As with rsync, it lists the top level only; `-r`
   (`--recursive`) lists the whole tree. A listing does not redial: if the
   connection fails, it exits instead of waiting out the reconnect window.
   `irsync HOST:` retries a server that has not answered yet as a pull does

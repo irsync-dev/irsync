@@ -67,6 +67,9 @@ pub enum Event {
     /// A dry run (`-n`) found this file would be transferred; listed for
     /// `-v`, counted nowhere.
     WouldTransfer(RelPath),
+    /// A dry run (`-n`) found this symlink would be made; its target.
+    /// Follows the link's `Itemized`.
+    WouldLink(RelPath, Vec<u8>),
     /// The planner found this regular file up to date; its size.
     Skipped(RelPath, u64),
     /// Bytes of source files the peer's planner skipped so far (cumulative).

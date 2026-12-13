@@ -695,6 +695,8 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
         // As rsync lists: the top level, directories included (-d), and
         // the whole tree only with -r.
         opts.preserve.dirs = true;
+        // Symlinks are listed too, as `link -> target`, and not followed.
+        opts.preserve.links = true;
         // A listing is a question: with the daemon unreachable it fails
         // now rather than waiting out a sync's reconnect window.
         opts.reconnect = Some(std::time::Duration::ZERO);

@@ -107,15 +107,15 @@ an error that names irsync pair; see irsync pair.
   is rw or ro with the export's read_only applied. When the server shares no
   exports with this client, it prints nothing there and says so on stderr
   instead. irsync HOST:PATH prints what PATH holds, one path per line, a
-  directory with a trailing / (just that file, if PATH is a file), and writes
-  nothing. As with rsync, it lists the top level only; -r (--recursive) lists
-  the whole tree. A listing does not redial: if the connection fails, it exits
-  instead of waiting out the reconnect window. irsync HOST: retries a server
-  that has not answered yet as a pull does (--dial-retries). It takes the
-  flags that say how to reach the server (--relay, --pq-key-exchange,
-  --no-dht, --no-dns, --no-mdns, --address, --dial-retries, --idle-timeout),
-  the filters and -r. A sync's other flags, such as -a or --delete, are
-  refused.
+  directory with a trailing / and a symlink as link -> target (just that file,
+  if PATH is a file), and writes nothing. As with rsync, it lists the top
+  level only; -r (--recursive) lists the whole tree. A listing does not
+  redial: if the connection fails, it exits instead of waiting out the
+  reconnect window. irsync HOST: retries a server that has not answered yet as
+  a pull does (--dial-retries). It takes the flags that say how to reach the
+  server (--relay, --pq-key-exchange, --no-dht, --no-dns, --no-mdns,
+  --address, --dial-retries, --idle-timeout), the filters and -r. A sync's
+  other flags, such as -a or --delete, are refused.
 
 The daemon honours the client's flags in both directions, filters included.
 
@@ -1489,8 +1489,9 @@ and takes myserver for myserver::
   NAME PATH ACCESS line each, ACCESS being rw or ro with read_only applied.
 
 - irsync myserver:photos/ prints what photos holds, one path per line, a
-  directory with a trailing /, and writes nothing. As with rsync, it lists the
-  top level only; -r lists the whole tree:
+  directory with a trailing / and a symlink as link -> target, and writes
+  nothing. A symlink is not followed. As with rsync, it lists the top level
+  only; -r lists the whole tree:
 
       $ irsync myserver:photos/
       2024/

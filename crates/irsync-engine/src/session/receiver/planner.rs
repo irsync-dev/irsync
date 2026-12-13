@@ -898,6 +898,12 @@ impl Planner {
                 {
                     bus.emit(crate::session::Event::WouldTransfer(path.clone()));
                 }
+                if self.ctx.opts.dry_run && decision == Decision::Symlink {
+                    bus.emit(crate::session::Event::WouldLink(
+                        path.clone(),
+                        src.entry.link_target.clone(),
+                    ));
+                }
             }
         }
         if self.ctx.opts.dry_run {
