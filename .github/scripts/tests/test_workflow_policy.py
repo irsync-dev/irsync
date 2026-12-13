@@ -1110,6 +1110,47 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(irsync), 1)
         self.assertIs(irsync[0]["with"].get("persist-credentials"), False)
 
+    def crates_caller(self):
+        callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
+                   if j.get("uses") == "./.github/workflows/publish-crates.yml"]
+        self.assertEqual(len(callers), 1)
+        return callers[0]
+
+    def test_crates_job_runs_when_the_check_says(self):
+        caller = self.crates_caller()
+        self.assertEqual(caller["if"], "needs.check.outputs.crates == 'true'")
+        # Trusted publishing: no secret goes to crates.io's job.
+        self.assertNotIn("secrets", caller)
+
+    def test_crates_job_in_release_env(self):
+        # crates.io's trusted publisher names release-resume.yml and the
+        # environment `release`: changing either stops publishing.
+        own = jobs(load_workflows()["publish-crates.yml"])["crates"]
+        self.assertEqual(env_name(own), "release")
+        self.assertEqual(own["permissions"], {"contents": "read", "id-token": "write"})
+
+    def test_crates_publish_builds_nothing(self):
+        # No build script may run while the job can get a crates.io token:
+        # the release gate built the packed crates already, so cargo publish
+        # skips that with --no-verify. The token is only in its step.
+        job = jobs(load_workflows()["publish-crates.yml"])["crates"]
+        self.assertNotIn("CARGO_REGISTRY_TOKEN", str(job.get("env")))
+        steps = job["steps"]
+        auth = [i for i, s in enumerate(steps) if step_uses(s, "rust-lang/crates-io-auth-action")]
+        self.assertEqual(len(auth), 1)
+        cargo = [i for i, s in enumerate(steps) if "cargo " in s.get("run", "")]
+        for i in cargo:
+            run = steps[i]["run"]
+            if i < auth[0]:
+                self.assertIn("cargo --version", run)
+            else:
+                self.assertIn("cargo publish", run)
+                self.assertIn("--no-verify", run)
+        token = [i for i, s in enumerate(steps)
+                 if "CARGO_REGISTRY_TOKEN" in str(s.get("env", ""))]
+        self.assertEqual(token, [i for i in cargo if i > auth[0]])
+        self.assertEqual(len(token), 1)
+
     def winget_caller(self):
         callers = [j for j in jobs(load_workflows()["release-resume.yml"]).values()
                    if j.get("uses") == "./.github/workflows/publish-winget.yml"]

@@ -15,8 +15,9 @@ Only three kinds of version release anything:
 | `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`), crates.io |
 | `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`), crates.io |
 
-crates.io gets every release from v0.1.0-beta.9 on, published by hand once
-the GitHub Release is out (see [Publishing to crates.io](#publishing-to-cratesio)).
+crates.io gets every release from v0.1.0-beta.9 on. The resume run
+publishes the crates once the GitHub Release is out (see
+[Publishing to crates.io](#publishing-to-cratesio)).
 
 The tag is the version with a `v` in front: `vX.Y.Z`. Any other version
 stops the gate with an error within seconds, before the tests. Nothing is
@@ -341,6 +342,10 @@ on a `v*` tag:
   and bots check and merge the pull requests, usually within a day or two;
   watch them for questions. Each package links to the book of the release's
   channel, since the zips have no man pages.
+- **crates.io** (every release). This job waits for the same approval of
+  `release`. [`publish-crates.yml`](../../../.github/workflows/publish-crates.yml)
+  publishes every workspace crate at the release's version, from the tag's
+  commit. See [Publishing to crates.io](#publishing-to-cratesio).
 - **Notes.** It adds GitHub's list of changes to the release notes, below
   what the draft already has, under the heading `## What's changed`. For a stable release the list starts
   at the previous stable release, so it covers the betas in between too.
@@ -517,7 +522,7 @@ Two traps:
 [`release-resume.yml`](../../../.github/workflows/release-resume.yml) is the second half of every release:
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) starts it on the new tag. You start it yourself to
 finish a release that already exists but whose resume run failed or never
-ran. It runs the same packages, Homebrew, winget and notes steps. It never
+ran. It runs the same packages, Homebrew, winget, crates.io and notes steps. It never
 builds or publishes a release. Start it **on the tag**, so the `release`
 environment opens. In the browser, go to Actions, Release resume, Run
 workflow, and pick the tag under "Use workflow from". Or run:
@@ -528,15 +533,16 @@ gh workflow run release-resume.yml --ref v1.2.3 -f tag=v1.2.3
 
 It stops with an error if it runs on anything but that tag. It checks that
 the tag is a release tag and that its GitHub Release exists and is
-published. For a stable release it runs the packages, Homebrew and winget
-steps (after you approve `release`) and the notes. For a pre-release it
-runs winget and the notes. A stable tag whose release is marked as a
+published. For a stable release it runs the packages, Homebrew, winget and
+crates.io steps (after you approve `release`) and the notes. For a
+pre-release it runs winget, crates.io and the notes. A stable tag whose release is marked as a
 pre-release gets only the notes. It runs the scripts as they were at the tag. A fix to a release
 script on `main` reaches the next release, not this one.
 
 With `-f dry-run=true` it builds and signs the packages, for any release,
 pre-releases too. It checks that the token may push to the packages repo,
-but publishes nothing: no push, no Homebrew, no winget, no notes. The packages and the
+and packs the crates that crates.io does not have yet, but publishes
+nothing: no push, no Homebrew, no winget, no crates, no notes. The packages and the
 updated repo are kept as artifacts of the run, for you to look at. Use it
 on a pre-release to check the key and tokens before the first stable
 release.
@@ -614,29 +620,33 @@ means a new version.
 ## Publishing to crates.io
 
 Every crate of the workspace goes to crates.io, at the release's version
-([ADR-0041](../../../docs/adr/ADR-0041-publish-crates-to-crates-io.md)). You
-publish them by hand, after the release is published and its tag exists;
-[#627](https://github.com/irsync-dev/irsync/issues/627) will move this into
-the release workflow.
+([ADR-0041](../../../docs/adr/ADR-0041-publish-crates-to-crates-io.md)).
+The resume run publishes them, after you approve `release`
+([ADR-0043](../../../docs/adr/ADR-0043-publish-crates-from-the-resume-run.md)).
+[`publish-crates.yml`](../../../.github/workflows/publish-crates.yml) checks
+out the tag, so each crate records the tag's commit. `irsync pair` relies
+on that: a build from crates.io downloads the release of its own commit for
+a server of another OS or CPU.
 
-Publish from the commit of the tag, in a clean checkout. Each crate records
-the commit it was packed from, and `irsync pair` relies on it: a build from
-crates.io downloads the release of its own commit for a server of another OS
-or CPU. A crate packed from another commit has no release, and a dirty tree
-marks the build as a development build.
+The job builds nothing. The release gate already packed every crate and
+built it from its packed files, from the same commit, so `cargo publish`
+runs with `--no-verify`. It publishes the crates in the order they depend
+on each other, and waits until each one is in the index before the next.
 
-```sh
-git fetch origin --tags
-git switch --detach vX.Y.Z
-git status --short                              # must print nothing
-cargo publish --workspace --locked --dry-run    # packs and builds every crate
-cargo publish --workspace --locked
-```
+It logs in to crates.io with *trusted publishing*: GitHub vouches for the
+run, and crates.io gives it a token that lasts 30 minutes and is revoked
+when the job ends. No crates.io token is stored in GitHub. crates.io
+accepts only a run of `release-resume.yml` in this repository, in the
+environment `release`. It checks the workflow the run started with, not
+the called `publish-crates.yml`. So if you rename `release-resume.yml` or
+move the job to another environment, change every crate's trusted
+publisher on crates.io first, or the next release fails to publish.
 
-`cargo publish --workspace` publishes the crates in the order they depend on
-each other, and waits until each one is in the index before the next. If it
-stops halfway, fix the cause and run it again: crates.io refuses a version
-it already has, so publish the rest by name with `-p`.
+If the job stops halfway, fix the cause and run the resume workflow again
+([Finishing a release with the resume workflow](#finishing-a-release-with-the-resume-workflow)).
+Its other steps are safe to run again too. crates.io refuses a version it
+already has, so the job leaves out every crate whose version is already
+there ([`crates-to-publish.py`](../../../.github/scripts/crates-to-publish.py)).
 
 Then check one install from crates.io, `cargo install irsync@X.Y.Z`, and
 that `irsync --version` names the tag's commit.
@@ -645,10 +655,42 @@ A version on crates.io can't be deleted or replaced, only yanked
 (`cargo yank --version X.Y.Z CRATE`), which stops new projects from picking
 it. A wrong crate means a new version.
 
-The first time, log in once with `cargo login` and a crates.io API token
-of your own account, with the scopes `publish-new` and `publish-update`.
-After the first publish, add the other maintainers as owners
-(`cargo owner --add`) to each crate.
+### Setting up trusted publishing
+
+Once per crate, an owner of the crate opens its page on crates.io,
+Settings, Trusted Publishing, and adds a GitHub publisher:
+
+| Field | Value |
+| --- | --- |
+| Repository owner | `irsync-dev` |
+| Repository name | `irsync` |
+| Workflow filename | `release-resume.yml` |
+| Environment | `release` |
+
+Add the other maintainers as owners too (`cargo owner --add`).
+
+### A new crate
+
+crates.io accepts trusted publishing only for a crate it already has. So
+the first release with a new workspace crate fails to publish it, and the
+crates that depend on it. Publish the new crate by hand, from the release
+tag, set up its trusted publisher as above, then run the resume workflow
+again to publish the rest.
+
+To publish by hand, make a crates.io API token on your own account, with
+the scope `publish-new`, limited to the new crate's name. Then, in a clean
+checkout:
+
+```sh
+git fetch origin --tags
+git switch --detach vX.Y.Z
+git status --short                  # must print nothing
+cargo login
+cargo publish -p CRATE --locked
+cargo logout
+```
+
+Then delete the token on crates.io.
 
 ## Testing a version on FreeBSD
 

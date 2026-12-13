@@ -14,6 +14,7 @@ CHECK = os.path.join(SCRIPTS, "check-release-tag.sh")
 NOTES = os.path.join(SCRIPTS, "release-notes.sh")
 RELEASE_YML = os.path.join(SCRIPTS, "release-yml.sh")
 RESUME = os.path.join(SCRIPTS, "resume-check.sh")
+CRATES = os.path.join(SCRIPTS, "crates-to-publish.sh")
 BUMP = os.path.join(SCRIPTS, "bump-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
@@ -436,27 +437,27 @@ class ResumeTests(FakeGh):
     def test_stable(self):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED)),
                          {"packages": "true", "homebrew": "true", "winget": "true",
-                          "notes": "true"})
+                          "crates": "true", "notes": "true"})
 
-    def test_prerelease_tag_gets_winget_and_notes(self):
+    def test_prerelease_tag_gets_winget_crates_and_notes(self):
         self.assertEqual(self.out(self.resume("v1.2.3-beta.1", False, self.PRE)),
                          {"packages": "false", "homebrew": "false", "winget": "true",
-                          "notes": "true"})
+                          "crates": "true", "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PRE)),
                          {"packages": "false", "homebrew": "false", "winget": "false",
-                          "notes": "true"})
+                          "crates": "false", "notes": "true"})
 
     def test_dry_run_on_alpha(self):
         self.assertEqual(self.out(self.resume("v0.1.0-alpha.1", True, self.PRE)),
                          {"packages": "true", "homebrew": "false", "winget": "false",
-                          "notes": "false"})
+                          "crates": "true", "notes": "false"})
 
     def test_dry_run_on_stable(self):
         self.assertEqual(self.out(self.resume("v1.2.3", True, self.PUBLISHED)),
                          {"packages": "true", "homebrew": "false", "winget": "false",
-                          "notes": "false"})
+                          "crates": "true", "notes": "false"})
 
     def test_no_branch_output(self):
         for tag, rel in [("v1.3.0", self.PUBLISHED), ("v1.3.0-beta.1", self.PRE)]:
@@ -491,13 +492,110 @@ class ResumeTests(FakeGh):
         self.assertEqual(self.out(self.resume("v1.2.3", False, self.PUBLISHED,
                                               ref="refs/tags/v1.2.3")),
                          {"packages": "true", "homebrew": "true", "winget": "true",
-                          "notes": "true"})
+                          "crates": "true", "notes": "true"})
 
     def test_bad_tag_fails_before_gh(self):
         r = self.resume("v1.2.3;id", True, self.PUBLISHED)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
+
+
+class CratesToPublishTests(unittest.TestCase):
+    """crates-to-publish.sh, with a fake cargo and an index in a directory."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="crates-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        bindir = os.path.join(self.tmp, "bin")
+        os.mkdir(bindir)
+        cargo = os.path.join(bindir, "cargo")
+        with open(cargo, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport os, sys\n"
+                    "sys.stdout.write(open(os.environ['FAKE_CARGO_METADATA']).read())\n")
+        os.chmod(cargo, 0o755)
+        self.metadata = os.path.join(self.tmp, "metadata.json")
+        self.index = os.path.join(self.tmp, "index")
+        os.mkdir(self.index)
+        self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
+                        FAKE_CARGO_METADATA=self.metadata, CRATES_IO_INDEX=self.index)
+
+    def crates(self, *crates, outside=()):
+        """Workspace crates as (name, version) or (name, version, publish),
+        and crates outside the workspace."""
+        packages, members = [], []
+        for c in [*crates, *outside]:
+            name, version, publish = (*c, None)[:3]
+            pid = f"path+file:///w/{name}#{version}"
+            packages.append({"name": name, "version": version, "id": pid, "publish": publish})
+            if c in crates:
+                members.append(pid)
+        with open(self.metadata, "w") as f:
+            json.dump({"packages": packages, "workspace_members": members}, f)
+
+    def on_index(self, name, *versions):
+        n = name.lower()
+        path = (f"{len(n)}/{n}" if len(n) <= 2 else f"3/{n[0]}/{n}" if len(n) == 3
+                else f"{n[:2]}/{n[2:4]}/{n}")
+        full = os.path.join(self.index, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            for v in versions:
+                f.write(json.dumps({"name": name, "vers": v, "deps": []}) + "\n")
+
+    def run_it(self, tag):
+        return subprocess.run([CRATES, tag], env=self.env, capture_output=True, text=True)
+
+    def out(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return dict(l.split("=", 1) for l in r.stdout.splitlines())
+
+    def test_nothing_published_yet(self):
+        self.crates(("irsync", "1.2.3"), ("pbcap", "1.2.3"))
+        self.assertEqual(self.out(self.run_it("v1.2.3")),
+                         {"publish": "irsync pbcap", "exclude": ""})
+
+    def test_leaves_out_what_crates_io_has(self):
+        # A run that stopped halfway: irsync-glob is out, the rest is not.
+        self.crates(("irsync", "1.2.3"), ("irsync-glob", "1.2.3"), ("ab", "1.2.3"),
+                    ("abc", "1.2.3"))
+        self.on_index("irsync-glob", "1.2.2", "1.2.3")
+        self.on_index("irsync", "1.2.2")
+        self.on_index("ab", "1.2.3")
+        self.on_index("abc", "1.2.3-beta.1")
+        r = self.run_it("v1.2.3")
+        self.assertEqual(self.out(r), {"publish": "abc irsync", "exclude": "ab irsync-glob"})
+        self.assertIn("crates.io already has irsync-glob 1.2.3.", r.stderr)
+
+    def test_everything_published(self):
+        self.crates(("irsync", "1.2.3-beta.1"))
+        self.on_index("irsync", "1.2.3-beta.1")
+        r = self.run_it("v1.2.3-beta.1")
+        self.assertEqual(self.out(r), {"publish": "", "exclude": "irsync"})
+        self.assertIn("nothing to publish", r.stderr)
+
+    def test_skips_unpublishable_and_outside_crates(self):
+        self.crates(("irsync", "1.2.3"), ("private", "0.0.1", []),
+                    outside=[("serde", "1.0.0")])
+        self.assertEqual(self.out(self.run_it("v1.2.3")), {"publish": "irsync", "exclude": ""})
+
+    def test_version_mismatch_fails(self):
+        self.crates(("irsync", "1.2.3"), ("pbcap", "1.2.2"))
+        r = self.run_it("v1.2.3")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("pbcap 1.2.2", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_bad_tag_fails(self):
+        self.crates(("irsync", "1.2.3"))
+        r = self.run_it("v1.2.3;id")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not a release tag", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_usage(self):
+        r = subprocess.run([CRATES], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
 
 
 class StrayTagTests(FakeGh):

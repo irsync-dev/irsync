@@ -9,14 +9,20 @@
 #
 # It never builds or publishes a release, and creates no branch
 # (release-prepare.yml makes release-X.Y). It runs packages.yml and
-# publish-homebrew.yml (stable releases), publish-winget.yml (every release
-# but a stable tag marked as a pre-release) and the notes step for a GitHub
-# Release that already exists. All are safe to run again.
+# publish-homebrew.yml (stable releases), publish-winget.yml and
+# publish-crates.yml (every release but a stable tag marked as a
+# pre-release) and the notes step for a GitHub Release that already exists.
+# All are safe to run again.
+#
+# crates.io trusts this workflow, by its file name, in the environment
+# `release` (publish-crates.yml): renaming it stops publishing to crates.io
+# until every crate's trusted publisher names the new file.
 #
 # Dry run: builds and signs the packages for any release, including a
-# pre-release, and checks the packages repo token, but publishes nothing. The
-# packages and the repo tree are kept as workflow artifacts. Use it to try the
-# packaging on the alpha rehearsal before the first stable release.
+# pre-release, checks the packages repo token and packs the crates, but
+# publishes nothing. The packages and the repo tree are kept as workflow
+# artifacts. Use it to try the packaging on the alpha rehearsal before the
+# first stable release.
 
 name: Release resume
 
@@ -50,6 +56,7 @@ jobs:
       packages: ${{ steps.check.outputs.packages }}
       homebrew: ${{ steps.check.outputs.homebrew }}
       winget: ${{ steps.check.outputs.winget }}
+      crates: ${{ steps.check.outputs.crates }}
       notes: ${{ steps.check.outputs.notes }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -114,6 +121,18 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
+
+  crates:
+    needs: check
+    if: needs.check.outputs.crates == 'true'
+    uses: ./.github/workflows/publish-crates.yml
+    with:
+      tag: ${{ inputs.tag }}
+      dry-run: ${{ inputs.dry-run }}
+    # No secrets: crates.io takes the run's OIDC token (trusted publishing).
+    permissions:
+      contents: read
+      id-token: write
 
   notes:
     needs: check
