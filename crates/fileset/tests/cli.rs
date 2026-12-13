@@ -577,6 +577,32 @@ fn retry<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     }
 }
 
+/// How long an attach is tried again after the image was detached.
+#[cfg(target_os = "macos")]
+const ATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Runs `f` until it succeeds or `window` has passed, waiting a second after the
+/// first failure and twice as long after each one after it, up to 8 s; the result is
+/// its last one.
+#[cfg(target_os = "macos")]
+fn retry_for<T>(
+    window: std::time::Duration,
+    mut f: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let end = std::time::Instant::now() + window;
+    let mut wait = std::time::Duration::from_secs(1);
+    loop {
+        match f() {
+            Err(e) if std::time::Instant::now() + wait < end => {
+                eprintln!("retrying in {wait:?}: {e}");
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(std::time::Duration::from_secs(8));
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 impl Drop for Attached<'_> {
     fn drop(&mut self) {
@@ -634,9 +660,10 @@ fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
         attached.detach()?;
         Ok::<_, String>(before)
     })();
-    // The image can still be busy for a moment after the detach, so the attach for
-    // reading only gets a few tries.
-    let attach_read_only = || retry(|| Attached::new(&image, &mount, true));
+    // macOS's disk image helper can hold the image file for several seconds after the
+    // detach, and refuses a new attach until it lets go ("Resource temporarily
+    // unavailable"), so the attach for reading only keeps trying for half a minute.
+    let attach_read_only = || retry_for(ATTACH_WINDOW, || Attached::new(&image, &mount, true));
     let attached = made.and_then(|before| Ok((before, attach_read_only()?)));
     let (before, _attached) = match attached {
         Ok(a) => a,
