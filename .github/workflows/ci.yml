@@ -200,10 +200,18 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
+      # These images format D: with ReFS since 30 November 2026 (ADR-0043),
+      # so the ReFS tests run in a folder there. They check the file system
+      # themselves and fail, not skip, if D: is ever NTFS again (#694).
+      - name: Make a folder on the ReFS drive for the ReFS tests
+        run: |
+          fsutil fsinfo volumeinfo D: || true
+          mkdir -p /d/refs-tests
       - name: Format, clippy, tests and the smoke run
         env:
           # A netstress test that fails keeps its run folder here (#678).
           IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
+          IRSYNC_TEST_REFS: D:\refs-tests
         run: tools/ci.sh check
       # The kept folders' reports and logs. Not the trees: filegen names files
       # there that the upload cannot take (unpaired surrogates), and the
