@@ -670,6 +670,37 @@ Settings, Trusted Publishing, and adds a GitHub publisher:
 | Workflow filename | `release-distribute.yml` |
 | Environment | `release` |
 
+crates.io adds a publisher only for an owner with a verified email
+(Account Settings).
+
+To set up every crate at once, make a crates.io API token (Account
+Settings, API Tokens) with the scope `trusted-publishing` only and a short
+expiry, and run this from a checkout of `main`. It types the token in
+without echo, so it stays out of your shell's history:
+
+```sh
+read -rs CRATES_TOKEN && export CRATES_TOKEN
+for c in $(cargo metadata --no-deps --format-version 1 |
+           python3 -c 'import json, sys; print(*(p["name"] for p in json.load(sys.stdin)["packages"]))'); do
+  curl -fsS -X POST https://crates.io/api/v1/trusted_publishing/github_configs \
+    -H "Authorization: $CRATES_TOKEN" -H "Content-Type: application/json" \
+    -A "irsync-maintainer-setup" \
+    -d "{\"github_config\":{\"crate\":\"$c\",\"repository_owner\":\"irsync-dev\",\"repository_name\":\"irsync\",\"workflow_filename\":\"release-distribute.yml\",\"environment\":\"release\"}}" \
+    >/dev/null && echo "ok      $c" || echo "FAILED  $c"
+done
+unset CRATES_TOKEN
+```
+
+Every line should say `ok`, and crates.io sends a mail for each new
+publisher. A crate that already has this publisher fails; check it on its
+settings page. Then delete the token on crates.io.
+
+Once trusted publishing works, no crates.io token is needed for a release.
+Log out of the one you published by hand with (`cargo logout`) and
+delete it under API Tokens. Each crate's settings page can also be set to accept
+trusted publishing only; then publishing by hand means turning that off
+first.
+
 Add the other maintainers as owners too (`cargo owner --add`).
 
 ### A new crate
