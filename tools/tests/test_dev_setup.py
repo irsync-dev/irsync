@@ -529,6 +529,8 @@ echo "$sha" > "$HOME/expected-hash"
         hashes = self.pandoc_hashes()
         self.assertIn(f"PANDOC_SHA256_AMD64: {hashes['linux-amd64']}\n", text)
         self.assertIn(f"PANDOC_SHA256_ARM64: {hashes['linux-arm64']}\n", text)
+        self.assertIn(f"PANDOC_SHA256_MACOS_ARM64: {hashes['arm64-macOS']}\n", text)
+        self.assertIn(f"PANDOC_SHA256_MACOS_X86_64: {hashes['x86_64-macOS']}\n", text)
 
     def test_pinned_pandoc_is_optional_and_named(self):
         pin = re.escape(self.pandoc_pin())

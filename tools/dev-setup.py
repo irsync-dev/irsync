@@ -174,7 +174,7 @@ SHELLCHECK_SHA256 = {
 # next to the cargo tools; the system's pandoc stays and builds the man
 # pages. There is none for FreeBSD. To move to a new version, change
 # pandoc-version, rebuild the pages, and take these lines from the release
-# page (check.yml has the two Linux ones as well);
+# page (check.yml has the Linux and macOS ones as well);
 # tools/tests/test_dev_setup.py holds them together.
 PANDOC_HASHES_FOR = "3.14"
 PANDOC_SHA256 = {

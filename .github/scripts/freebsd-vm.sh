@@ -86,8 +86,10 @@ rustup toolchain install "$channel" --profile minimal --component rustfmt --comp
 rustc --version
 
 # No ready-made binary is fetched here; this builds it, which takes a few
-# minutes.
-cargo install --locked "cargo-nextest@$NEXTEST_VERSION"
+# minutes. Without its default features: they bring in usdt-impl, which
+# does not compile on arm64 FreeBSD (#696), and nextest's self-update,
+# which nothing here uses.
+cargo install --locked --no-default-features "cargo-nextest@$NEXTEST_VERSION"
 
 rsync --version | head -1
 uv --version

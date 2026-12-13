@@ -95,11 +95,26 @@ jobs:
           # and rebuild the pages.
           PANDOC_SHA256_AMD64: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
           PANDOC_SHA256_ARM64: c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f
+          # On macOS the same pandoc, from its release page too: Homebrew has
+          # no ready-made one for Intel Macs and built it from source, past
+          # the job's time limit (#696).
+          PANDOC_SHA256_MACOS_ARM64: 58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304
+          PANDOC_SHA256_MACOS_X86_64: 891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             # macOS ships /usr/bin/mandoc.
-            brew install pandoc
-            pandoc --version | head -1
+            v=$(cat crates/irsync-man/pages/pandoc-version)
+            case "$(uname -m)" in
+              arm64) arch=arm64 sum=$PANDOC_SHA256_MACOS_ARM64 ;;
+              x86_64) arch=x86_64 sum=$PANDOC_SHA256_MACOS_X86_64 ;;
+              *) echo "no pandoc for $(uname -m)" >&2; exit 1 ;;
+            esac
+            f="pandoc-$v-$arch-macOS.zip"
+            curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
+            echo "$sum  $RUNNER_TEMP/$f" | shasum -a 256 -c -
+            unzip -q "$RUNNER_TEMP/$f" -d "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/pandoc-$v-$arch/bin" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/pandoc-$v-$arch/bin/pandoc" --version | head -1
           else
             sudo apt-get update && sudo apt-get install -y mandoc
             v=$(cat crates/irsync-man/pages/pandoc-version)
