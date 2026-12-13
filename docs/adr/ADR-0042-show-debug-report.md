@@ -192,8 +192,12 @@ so labels and JSON keys stay as they are. The rules:
   folders. Outside the home, `~` does not hide them, so the folder each
   one is in becomes a root too. Not a system folder (`/usr`, `/opt`,
   `/etc`, `/var/lib`, `/bin`, `/sbin`, `/lib`, `/Library`, `/System`,
-  `C:\Program Files`, `C:\Windows`), and never `/` or a bare drive. The
-  path of the binary itself stays: it says where irsync is installed.
+  `C:\Program Files`, `C:\Windows`), and never `/` or a bare drive. A
+  relative path (`--config ./irsync.toml`) is made absolute first. The
+  binary this process runs from is not made a root of its own: where
+  irsync is installed is useful to know. It is still hidden when its
+  folder is a root for another reason, as when the daemon's binary in
+  the lock is in the same folder outside the home.
 - **EndpointIds:** the first 8 characters, then `…`. Public key lines
   become `<hidden>`, in plain `show` too.
 - **Index file names:** an index file is named by a hash of its root's

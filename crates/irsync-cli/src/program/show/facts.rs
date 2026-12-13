@@ -668,7 +668,19 @@ impl<'a> Facts<'a> {
 
     /// Records the folder of `path`, a path irsync chose, as a root when it
     /// is private (see [`own_root`]).
+    /// A relative path (`--config ./irsync.toml`) is made absolute first:
+    /// its folder as given (`.`) would match inside unrelated text.
     fn note_own_path(&self, path: &Path) {
+        let absolute;
+        let path = if path.is_relative() && !path.as_os_str().is_empty() {
+            let Ok(p) = std::path::absolute(path) else {
+                return;
+            };
+            absolute = p;
+            &absolute
+        } else {
+            path
+        };
         if let Some(root) = own_root(path, self.home().as_deref()) {
             self.private.borrow_mut().note_root(&root);
         }
@@ -1104,6 +1116,34 @@ mod tests {
                 "{want:?} in {p:?}"
             );
         }
+    }
+
+    /// A relative config path is recorded by its absolute folder, never
+    /// as `.`, which would match inside unrelated text.
+    #[test]
+    fn relative_own_paths_are_made_absolute() {
+        let files = FilesArgs {
+            config: Some(PathBuf::from("./irsync-show-test.toml")),
+            passphrase_file: None,
+            identity: None,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let vars = ["HOME", "USERPROFILE"]
+            .map(|k| (k.to_string(), home.path().as_os_str().to_owned()))
+            .into();
+        let facts = Facts::with_env(&files, vars);
+        let p = facts.private();
+        let cwd = std::env::current_dir().unwrap();
+        assert!(
+            p.roots.iter().all(|r| Path::new(r).is_absolute()),
+            "{:?}",
+            p.roots
+        );
+        assert!(
+            p.roots.contains(&cwd.to_string_lossy().into_owned()),
+            "{cwd:?} in {:?}",
+            p.roots
+        );
     }
 
     /// The config error's kind: the loader's, or TOML's own.
