@@ -35,7 +35,7 @@ def run(argv):
                        '.[].ref | ltrimstr("refs/tags/")')
     if tag in tags:
         rl.fail(f"The tag {tag} exists now: an earlier attempt published the release while the "
-                "tests ran. Finish it with release-resume.yml (see the releasing guide), and do "
+                "tests ran. Finish it with release-distribute.yml (see the releasing guide), and do "
                 "not start the gate again.")
     heads = rl.gh_lines(f"repos/{repo}/git/matching-refs/heads/{pin}",
                         '.[].ref | ltrimstr("refs/heads/")')

@@ -1,6 +1,6 @@
 # ADR-0041: Publish every crate to crates.io, by hand for now
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0044](ADR-0044-publish-crates-from-the-distribute-run.md)
 - **Date:** 2026-12-12
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-cli`, `area:packaging`, `area:client`

@@ -70,7 +70,7 @@ def run(argv):
         releases = rl.gh_lines(f"repos/{repo}/releases", ".[].tag_name", paginate=True)
         if tag in releases:
             rl.error(f"{tag} is already released. To finish it, run: gh workflow run "
-                     f"release-resume.yml --ref {tag} -f tag={tag}")
+                     f"release-distribute.yml --ref {tag} -f tag={tag}")
         else:
             rl.error(f"The tag {tag} exists but has no GitHub Release: it was pushed by hand. "
                      "This number can't be used; release the next version.")

@@ -1,7 +1,7 @@
 # Builds the .deb and .rpm packages for a stable release, adds them to the
 # signed apt/dnf repo (irsync-dev/packages, served at https://dist.irsync.org)
 # and attests them. They are not attached to the GitHub Release: releases are
-# immutable once published. release-resume.yml calls this, in the run
+# immutable once published. release-distribute.yml calls this, in the run
 # sign-release.sh starts on the new tag after it published the release, and
 # in a run started by hand to finish a release. It is never started on its
 # own.

@@ -246,8 +246,8 @@ None open.
       maintainer. For the group phase, add a tag ruleset with a `creation`
       rule and a maintainer bypass (see `book/src/contributing/supply-chain.md`,
       "When more maintainers join").
-- [ ] Releases tagged before 2026-11-15 can't be finished with the resume
-      workflow: their copy requires `main`, the new one refuses it. Only
+- [ ] Releases tagged before 2026-11-15 can't be finished with the distribute
+      workflow (then `release-resume.yml`): their copy requires `main`, the new one refuses it. Only
       pre-releases exist from then, so nothing needs it today.
 - [ ] `book/src/how-to/verify-a-download.md` calls the tap `irsync-dev/tap`
       (Homebrew's short name). The repository is `irsync-dev/homebrew-tap`.

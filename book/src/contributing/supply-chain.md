@@ -317,9 +317,9 @@ for s in HOMEBREW_TAP_TOKEN PACKAGES_REPO_TOKEN PACKAGES_GPG_PRIVATE_KEY \
 gh secret list    # prints nothing
 ```
 
-Before the first stable release, check the key and tokens with a resume dry
+Before the first stable release, check the key and tokens with a distribute dry
 run on a pre-release. See
-[Finishing a release with the resume workflow](releasing.md#finishing-a-release-with-the-resume-workflow).
+[Finishing a release with the distribute workflow](releasing.md#finishing-a-release-with-the-distribute-workflow).
 
 ## When more maintainers join
 
@@ -330,7 +330,7 @@ These are settings changes in [`github_settings.py`](../../../tools/github_setti
   [`dist-workspace.toml`](../../../dist-workspace.toml), [`deny.toml`](../../../deny.toml) and [`install.sh`](../../../site/install.sh) need a
   maintainer's review;
 - the `release` environment gets `prevent_self_review`, so whoever starts
-  the resume run can't also approve it. That person is the one who runs
-  `sign-release.sh --publish`: the script starts the resume run with their
+  the distribute run can't also approve it. That person is the one who runs
+  `sign-release.sh --publish`: the script starts the distribute run with their
   own `gh` login. So the one who signs and publishes a release needs a
   second maintainer for the approval.

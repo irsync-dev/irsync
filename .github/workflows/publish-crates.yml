@@ -1,0 +1,98 @@
+# Publishes the workspace crates of a release to crates.io. release-distribute.yml
+# calls it for every release tag except a stable tag marked as a
+# pre-release, in the run sign-release.sh starts after it published the
+# release, or in a run started by hand to finish a release.
+#
+# It logs in with crates.io's trusted publishing (ADR-0044): no token is
+# stored anywhere. rust-lang/crates-io-auth-action hands GitHub's OIDC token
+# for this run to crates.io, which gives back a token for 30 minutes, and
+# the action revokes it when the job ends. crates.io accepts only runs that
+# match each crate's trusted publisher: this repository, the workflow
+# release-distribute.yml and the environment `release`. crates.io checks the
+# workflow the run started with, not this called one, so renaming
+# release-distribute.yml or this job's environment means changing every crate's
+# setting on crates.io first.
+#
+# Nothing is built here: the release gate packed every crate and built it
+# from its packed files (tools/ci.sh check), from the same commit. So
+# cargo publish runs with --no-verify, and no build script runs while the
+# job may ask for a crates.io token.
+#
+# Safe to run again: crates.io refuses a version twice, so a crate whose
+# version is already there is left out (crates-to-publish.py).
+#
+# Dry run: packs the crates still to publish and stops before the upload,
+# without a token.
+
+name: Publish crates
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      dry-run:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  crates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # the OIDC token crates.io takes for trusted publishing
+    env:
+      TAG: ${{ inputs.tag }}
+      DRY_RUN: ${{ inputs.dry-run }}
+    steps:
+      # The crates are those of the release's tag: each records the commit
+      # it was packed from, and `irsync pair` downloads that commit's
+      # release (ADR-0041).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag }}
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: |
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install --profile minimal
+          cargo --version
+
+      - name: Find the crates crates.io does not have yet
+        id: todo
+        run: .github/scripts/crates-to-publish.sh "$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Get a crates.io token
+        id: auth
+        if: steps.todo.outputs.publish != '' && !inputs.dry-run
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # In dependency order; cargo waits for each crate to reach the index
+      # before it publishes the ones that need it. The token is only in this
+      # step's environment.
+      - name: Publish
+        if: steps.todo.outputs.publish != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          EXCLUDE: ${{ steps.todo.outputs.exclude }}
+        run: |
+          set -euo pipefail
+          args=(--workspace --locked --no-verify)
+          for crate in $EXCLUDE; do args+=(--exclude "$crate"); done
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          cargo publish "${args[@]}"

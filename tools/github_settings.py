@@ -49,7 +49,7 @@ def desired(maintainer_id):
             "private_vulnerability_reporting": True,
             # Needed by dependency review in ci.yml. No API turns it on.
             "dependency_graph": True,
-            # Every Actions secret lives in an environment. The resume run
+            # Every Actions secret lives in an environment. The distribute run
             # calls packages.yml, publish-homebrew.yml and publish-winget.yml
             # with `secrets: inherit`, so a repo-wide secret would reach them.
             "repo_wide_secrets": [],

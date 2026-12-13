@@ -25,14 +25,14 @@ rules:
       - release.yml # written by dist
   secrets-inherit:
     ignore:
-      - release-resume.yml # on purpose: environment secrets reach a called workflow only with inherit, and none is stored repo-wide
+      - release-distribute.yml # on purpose: environment secrets reach a called workflow only with inherit, and none is stored repo-wide
   self-repository:
     # zizmor suggests calling our own workflows as `uses: $/.github/workflows/X.yml`
     # instead of `uses: ./.github/workflows/X.yml`. actionlint 1.7.7, which CI
     # pins, reports the `$/` form as an error, so the files keep `./`.
     ignore:
       - release-gate.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
-      - release-resume.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
+      - release-distribute.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
       - ci.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
       - prerelease.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
       - prerelease-extra.yml # file-wide on purpose: keeps uses ./.github/workflows/..., because actionlint 1.7.7 rejects the $/ form zizmor suggests
