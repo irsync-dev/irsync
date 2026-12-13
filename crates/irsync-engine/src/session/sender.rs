@@ -2285,7 +2285,8 @@ pub(super) async fn run(
             Ev::PeerListingEnd(e, _) => {
                 if e.incomplete {
                     let msg = "the receiver's listing is incomplete".to_string();
-                    tracing::warn!("{msg}");
+                    // The session's errors report it, as an `irsync:` line.
+                    tracing::debug!("{msg}");
                     s.errors.push((RelPath::root(), msg));
                 }
                 Ok(())

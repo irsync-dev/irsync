@@ -355,11 +355,7 @@ fn run_sync_or_listing(args: &Args, opts: &SyncOptions, listing: bool) -> i32 {
             // Those the reporter printed as they happened are not repeated.
             for (path, msg) in &outcome.errors {
                 if !reporter.as_mut().is_some_and(|r| r.take_shown(path, msg)) {
-                    eprintln!(
-                        "irsync: {}: {}",
-                        escape_path(path.as_bytes()),
-                        escape_text(msg)
-                    );
+                    eprintln!("{}", crate::cli::progress::error_line(path, msg));
                 }
             }
             if outcome.max_delete_reached {

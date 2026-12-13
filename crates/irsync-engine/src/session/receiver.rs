@@ -1495,8 +1495,9 @@ impl Receiver {
             Ev::Ctrl(Msg::LinksChecked(_)) => self.on_links_checked()?,
             Ev::Ctrl(Msg::SourceError(e)) => self.on_source_error(e.file_id, e.message).await,
             Ev::PeerListingEnd(e, gaps) => {
+                // The session's errors report it, as an `irsync:` line.
                 if e.incomplete {
-                    tracing::warn!("the sender's listing is incomplete");
+                    tracing::debug!("the sender's listing is incomplete");
                 }
                 self.peer_listing_incomplete = e.incomplete;
                 self.peer_gaps = gaps;

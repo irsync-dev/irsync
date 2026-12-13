@@ -572,6 +572,45 @@ fn remote_index_exits_23_on_a_failed_file() {
     assert!(log.contains("secret-name"), "{log}");
 }
 
+/// A folder the daemon cannot read is named once, in an `irsync: ` line;
+/// no log line in the log format, and no error with an empty path
+/// (`irsync: : ...`) for the incomplete listing as a whole.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_source_folder_prints_only_irsync_lines() {
+    use irsync_engine::platform::testutil::set_mode;
+    if irsync_engine::platform::is_root() {
+        eprintln!("skipping: running as root, mode 0o000 does not stop reads");
+        return;
+    }
+    let s = setup(Some(Access::ReadWrite));
+    photos(&s, 1);
+    ok(&s.server, &["grant", "add", "photos", &s.client_id]);
+    let locked = s.server.join("Photos/locked/foo");
+    std::fs::create_dir_all(&locked).unwrap();
+    set_mode(&locked, 0o000).unwrap();
+    let dst = s.client.join("pulled");
+    let pull = irsync(
+        &s.client,
+        &["-a", "myserver:photos/", dst.to_str().unwrap()],
+    );
+    let list = irsync(&s.client, &["-r", "myserver:photos/"]);
+    set_mode(&locked, 0o755).unwrap();
+    for (what, o) in [("pull", &pull), ("list", &list)] {
+        let err = stderr(o);
+        assert_eq!(o.status.code(), Some(23), "{what}: {err}");
+        assert!(
+            err.lines().all(|l| l.starts_with("irsync: ")),
+            "{what}: a line not from irsync:\n{err}"
+        );
+        assert!(!err.contains("irsync: : "), "{what}: an empty path:\n{err}");
+        assert!(
+            err.contains("irsync: locked/foo: ") && err.contains("Permission denied"),
+            "{what}: the folder is not named:\n{err}"
+        );
+    }
+}
+
 #[test]
 fn remote_index_of_an_unknown_export_is_an_error() {
     let s = setup(Some(Access::ReadWrite));
