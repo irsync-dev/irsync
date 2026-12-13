@@ -1,6 +1,6 @@
 # ADR-0044: Publish the crates from the distribute run, with trusted publishing
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`
