@@ -1932,14 +1932,32 @@ class ReleaseYmlTests(unittest.TestCase):
     LOCAL = "  build-local-artifacts:\n    steps:\n" + RUSTUP + SETUP + MATRIX
     GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
 
+    # dist's trigger: by hand, with the tag.
+    TRIGGER = ("on:\n  workflow_dispatch:\n    inputs:\n      tag:\n"
+               "        description: Release Tag\n        required: true\n"
+               "        default: dry-run\n        type: string\n")
+    CALL = ("  # prerelease.yml calls it as a dry run (#683).\n  workflow_call:\n"
+            "    inputs:\n      tag:\n        required: true\n        type: string\n")
+
     def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL,
-                   top=TOP_WRITE, plan=PLAN):
-        workflow = (top + "jobs:\n" + plan + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
+                   top=TOP_WRITE, plan=PLAN, trigger=TRIGGER):
+        workflow = (top + trigger + "jobs:\n" + plan + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
                     + self.CREATE * create_lines + "done\n")
         env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ["PATH"],
                    FAKE_WORKFLOW=workflow)
         return subprocess.run([RELEASE_YML, mode], cwd=self.repo, env=env,
                               capture_output=True, text=True)
+
+    def test_write_lets_prerelease_call_it(self):
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.TRIGGER + self.CALL, self.read_repo(".github/workflows/release.yml"))
+
+    def test_no_dispatch_trigger_fails(self):
+        r = self.run_script("write", trigger="on:\n  push:\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("workflow_dispatch trigger", r.stderr)
+        self.assertEqual(self.read_repo(".github/workflows/release.yml"), self.OLD)
 
     def test_write_gives_each_job_its_time_limit(self):
         plan = self.PLAN.replace("  plan:\n", '  plan:\n    runs-on: "ubuntu-22.04"\n')
@@ -1963,7 +1981,7 @@ class ReleaseYmlTests(unittest.TestCase):
                     + installed("$HOME/.cargo/bin", DIST_PINS) + "      - name: Cache dist\n")
     LOCAL_WRITTEN = ("  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
                      + installed("$RUNNER_TEMP/dist-bin", DIST_PINS))
-    WRITTEN = (TOP_READ + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
+    WRITTEN = (TOP_READ + TRIGGER + CALL + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
                + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + STRIP + DRAFT + "done\n")
 

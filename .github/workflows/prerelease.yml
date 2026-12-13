@@ -1,0 +1,53 @@
+# A prerelease run: everything a release run tests, plus the release files,
+# without publishing anything (docs/adr/ADR-0043-target-tiers.md). It runs
+# ci.yml as the release gate does (Tier 1 and 2, every check blocking),
+# and release.yml as a dry run, which builds every release file and keeps
+# it on this run. #692 will release from such a run.
+#
+# Nightly (nightly.yml starts it for main and each active release-X.Y
+# branch), or by hand on any branch:
+#
+#   gh workflow run prerelease.yml --ref release-1.2
+#   gh run download <run-id>
+#
+# Tier 3 is in prerelease-extra.yml, which only starts by hand.
+
+name: Prerelease
+run-name: Prerelease, ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per branch at a time; a new one waits for the one before.
+concurrency:
+  group: prerelease-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      plan: prerelease
+    # GitHub refuses to start the call unless this covers what every job of
+    # ci.yml asks for, even the ones that do not run here (as in
+    # release-gate.yml). All of them read only.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+
+  # dist's own build of every release target, as a release runs it. With
+  # the tag dry-run, release.yml publishes nothing: its host job, which
+  # alone writes, runs only for a real tag. GitHub refuses to start the call
+  # unless these permissions cover that job anyway.
+  build:
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: dry-run
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write

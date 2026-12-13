@@ -21,7 +21,13 @@ NEXTEST_VERSION=0.9.151
 
 user=ci
 work=/home/$user/irsync
-tarball=irsync-x86_64-unknown-freebsd.tar.xz
+# The target of this machine's CPU, as tools/ci.py's FREEBSD_TARGETS.
+case "$(uname -m)" in
+    amd64) target=x86_64-unknown-freebsd ;;
+    arm64) target=aarch64-unknown-freebsd ;;
+    *) echo "freebsd-vm.sh: no irsync target for $(uname -m)" >&2; exit 1 ;;
+esac
+tarball=irsync-$target.tar.xz
 
 if [ "$(id -u)" -eq 0 ]; then
     start=$(pwd)

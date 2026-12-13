@@ -1,0 +1,136 @@
+# ADR-0043: Test every target by its tier
+
+- **Status:** Accepted
+- **Date:** 2026-12-13
+- **Author:** Michael Wildpaner @lambdanature
+- **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`, `os:windows`
+- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692)
+- **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689)
+- **Supersedes:** none
+
+## Summary
+
+Each target irsync is built for has a tier. The tier says when its tests
+run and what a failure there stops:
+
+- **Tier 1:** tested on every pull request and every push to `main`. A
+  failure blocks the merge and the release.
+- **Tier 2:** tested in every prerelease run (nightly, or by hand) and in
+  the release gate. A failure fails the prerelease run and blocks the
+  release, but never a merge.
+- **Tier 3:** tested only in a prerelease-extra run, which starts by hand.
+  A failure blocks nothing.
+
+Every target of every tier also compiles, with clippy and warnings as
+errors, on every pull request (`tools/ci.sh typecheck`), and a failure
+there blocks the merge.
+
+Targets are named by their Rust target triple: architecture, OS and,
+where there is a choice, the C library.
+
+| Target | Tier | Why | Runner |
+| --- | --- | --- | --- |
+| `x86_64-unknown-linux-musl` | 1 | What we ship for most Linux servers | `ubuntu-26.04` |
+| `aarch64-unknown-linux-musl` | 1 | What we ship for ARM Linux servers | `ubuntu-26.04-arm` |
+| `x86_64-pc-windows-msvc` | 1 | What we ship for most Windows machines | `windows-2025` |
+| `aarch64-pc-windows-msvc` | 1 | What we ship for ARM Windows machines | `windows-11-arm` |
+| `aarch64-apple-darwin` | 1 | What we ship for every Mac sold today | `macos-26` |
+| `x86_64-unknown-linux-gnu` | 2 | Not shipped, but what contributors and `cargo install` build | `ubuntu-26.04` |
+| `aarch64-unknown-linux-gnu` | 2 | Not shipped, but what `cargo install` builds on ARM Linux | `ubuntu-26.04-arm` |
+| `x86_64-apple-darwin` | 3 | Intel Macs are no longer sold | `macos-26-intel` |
+| `x86_64-unknown-freebsd` | 3 | Few users; GitHub has no FreeBSD runner, so it runs in a VM from a third-party action | FreeBSD VM on `ubuntu-26.04` |
+| `aarch64-unknown-freebsd` | 3 | Few users; also a VM from a third-party action, emulated in software | FreeBSD VM on `ubuntu-26.04` |
+
+| Run | Started by | Tiers |
+| --- | --- | --- |
+| `ci.yml` | each pull request and push to `main` | Tier 1, plus `typecheck` for every tier |
+| `prerelease.yml` | nightly for `main` and each `release-X.Y` branch with a commit in the last 90 days (`nightly.yml`), or by hand | Tier 1 and 2, and every release file, built by `release.yml` as a dry run |
+| `prerelease-extra.yml` | by hand only | Tier 3, and the FreeBSD tarballs |
+| Release gate | by hand | Tier 1 and 2 |
+
+## Context
+
+Before this decision every target CI ran blocked a merge, and the targets
+were picked by runner rather than by what ships:
+
+- Pull requests tested `x86_64-unknown-linux-gnu`, which is not shipped.
+  The Linux builds that are, `x86_64-unknown-linux-musl` and
+  `aarch64-unknown-linux-musl`, ran their tests only in the release gate.
+  A bug that shows only on musl, where the C code of the dependencies
+  (bundled SQLite, aws-lc) is built with `musl-gcc` and DNS lookup, the
+  allocator and static linking all differ, was found at release time.
+- Intel Macs and both FreeBSD targets were only compiled, by hand
+  (`tools/ci.sh typecheck`), or tested by hand (`freebsd.yml`, x86_64).
+- The runners were `-latest` labels, which GitHub moves to a new OS on
+  its own schedule.
+
+## Decision
+
+1. **The tiers and runners above.** This table is where a target's tier
+   is decided; `ci.yml`, `check.yml`, `prerelease*.yml`, `freebsd.yml`
+   and `.github/scripts/tests/test_workflow_policy.py` follow it.
+2. **Each runner is the newest standard GitHub runner for its OS and CPU,
+   named by its version.** Moving to a new OS version is then a change of
+   its own, not something GitHub does on a release day. `release-build`
+   in `ci.yml` and `[dist.github-custom-runners]` in
+   `dist-workspace.toml` name the same runners, so the release is built
+   where it is tested. `macos-26-intel` is the last Intel image GitHub
+   will offer: macOS 26 is the last macOS for Intel Macs.
+3. **One check, called per target.** `check.yml` runs `tools/ci.sh check`
+   for one target on one runner. `ci.yml`'s `check` job calls it for Tier
+   1, and for Tier 2 too when `inputs.plan` is set: in the release gate
+   (`vX.Y.Z`) and in a prerelease run (`prerelease`).
+   `prerelease-extra.yml` calls it for `x86_64-apple-darwin`, and
+   `freebsd.yml` (now for both CPUs) for FreeBSD, both with
+   `allow-failure`: a failing Tier 3 job shows red, but the run passes.
+4. **`typecheck` on every pull request.** `tools/ci.sh typecheck` runs
+   clippy for every line of `tools/typecheck-targets`, which now lists
+   the two `-linux-gnu` targets too. It needs no C compiler for the
+   other platforms and runs nothing, so it takes minutes on one Linux
+   runner.
+5. **Prerelease runs build the release files.** `prerelease.yml` calls
+   `release.yml` with the tag `dry-run`, which builds every release file
+   and keeps it on the run. `.github/scripts/release-yml.sh` adds a
+   `workflow_call` trigger to what dist writes. Its `host` job, the only
+   one that writes, runs only for a real tag; GitHub still asks the caller
+   to grant what that job asks for. Releasing from such a run is
+   [#692](https://github.com/irsync-dev/irsync/issues/692), which also adds
+   the Intel Mac release files and `release-extra.yml` for Tier 3.
+
+## Approaches considered
+
+- **Every target blocks every merge, as before.** A slow or rarely used
+  runner holds up every merge, and adding a target makes every merge
+  slower and more fragile.
+- **Tier 2 on every pull request, without blocking.** Tried first in #689:
+  a red job that `CI result` counts as passed is easy to miss, and a
+  pull request merged with one records its tree as tested, so the push
+  to `main` skips the rerun. Running Tier 2 nightly instead shows a
+  failure within a day, in a run that fails.
+- **Tier 3 nightly as well.** It would spend the scarce macOS and the
+  slow emulated FreeBSD runs every night on targets no release waits for.
+- **Rust's tier model.** Rust's Tier 2 only builds on every change and
+  runs no tests; its Tier 3 may not even build. Ours keep the same three
+  names but promise more: every tier builds on every change (`typecheck`),
+  Tier 2 runs the full tests before every release, and Tier 3 runs them
+  whenever asked. A reader who knows Rust's tiers should not read ours as
+  theirs. Where we differ from Rust's placement, it is because we ship
+  musl and not glibc: Rust has the `-linux-gnu` targets in Tier 1 and the
+  `-linux-musl` ones in Tier 2, and we have it the other way round.
+
+## Consequences
+
+- The shipped Linux builds are tested on every pull request.
+- A pull request no longer tests glibc. A break there shows in the next
+  nightly prerelease run, or in a contributor's own `cargo test`.
+- Every target is tested on one OS version, the runner's. Older versions
+  are not tested: Windows 10 and Server 2022, macOS before 26, Ubuntu
+  before 26.04 and FreeBSD after 14. "Supported" in the book means
+  "should work there", not "tested there".
+- `windows-2025` and `windows-11-arm` put the workspace on a `D:` drive
+  formatted with ReFS since 30 November 2026, not NTFS.
+- The FreeBSD runs depend on `vmactions/freebsd-vm` and the images it
+  downloads, and can fail for reasons outside irsync. Tier 3 keeps that
+  from holding anything up.
+- The jobs are named by target. `CI result` is the only required check,
+  so the branch ruleset is untouched.

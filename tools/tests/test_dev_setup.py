@@ -523,7 +523,8 @@ echo "$sha" > "$HOME/expected-hash"
     def test_pandoc_hashes_are_for_the_pin_and_match_ci(self):
         with open(CORE) as f:
             self.assertIn(f'PANDOC_HASHES_FOR = "{self.pandoc_pin()}"\n', f.read())
-        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        # check.yml installs it for ci.yml's check job (#683).
+        with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
             text = f.read()
         hashes = self.pandoc_hashes()
         self.assertIn(f"PANDOC_SHA256_AMD64: {hashes['linux-amd64']}\n", text)

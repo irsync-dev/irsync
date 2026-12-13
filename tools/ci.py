@@ -33,7 +33,7 @@ local run and CI run the same commands.
   release-build  the release build for this machine's Linux musl target,
                  dist's global build, and our installer run on the result;
                  on Windows, the zip for this machine's Windows target
-  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 only
+  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only
   fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
                  seeds (fuzz/seeds), with the nightly in
                  fuzz/rust-toolchain.toml
@@ -385,9 +385,9 @@ def needs_release_build():
 
 def needs_freebsd_build():
     global missing
-    # FreeBSD calls x86_64 amd64.
-    if os_name != "FreeBSD" or uname("-m") != "amd64":
-        err("ci.sh: freebsd-build runs on FreeBSD x86_64 only")
+    # FreeBSD calls x86_64 amd64 and aarch64 arm64.
+    if os_name != "FreeBSD" or uname("-m") not in FREEBSD_TARGETS:
+        err("ci.sh: freebsd-build runs on FreeBSD x86_64 and arm64 only")
         missing = True
         return
     need("pandoc", ["pandoc", "--version"])
@@ -1186,14 +1186,18 @@ def job_release_build():
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+# What FreeBSD's uname -m says, and the target irsync is built for there.
+FREEBSD_TARGETS = {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"}
+
+
 def job_freebsd_build():
-    """The FreeBSD tarball. dist cannot build on FreeBSD yet, so this runs
-    the release build script itself and packs its two binaries the way dist
-    would. GitHub runs it in the hand-started FreeBSD workflow
-    (freebsd.yml)."""
-    target = "x86_64-unknown-freebsd"
-    run(["env", "CARGO_DIST_TARGET=x86_64-unknown-freebsd", "packaging/dist/build.sh"])
-    run(["packaging/tarball.sh", "x86_64-unknown-freebsd", "packaging/dist", "target/distrib"])
+    """The FreeBSD tarball, for this machine's CPU. dist cannot build on
+    FreeBSD yet, so this runs the release build script itself and packs its
+    two binaries the way dist would. GitHub runs it in freebsd.yml, which
+    prerelease-extra.yml calls (Tier 3, ADR-0043)."""
+    target = FREEBSD_TARGETS[uname("-m")]
+    run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
+    run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
     print("\n== the tarball holds both binaries, the man pages and the HTML pages", flush=True)
     contents = tar_list(target)
     for name in ("irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",

@@ -260,8 +260,8 @@ Every `unsafe` block needs a `// SAFETY:` comment saying why that call is
 sound; clippy refuses one without.
 
 `tools/ci.sh freebsd-build` builds the FreeBSD tarball, on FreeBSD x86_64
-only. CI does not run it; the hand-started FreeBSD workflow does (see
-`book/src/contributing/releasing.md`).
+or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
+`prerelease-extra.yml` (see `book/src/contributing/releasing.md`).
 
 A new test of irsync through the fault layer should run in-process on
 tokio's paused clock (`with_netsim` in `crates/irsync/tests/common`, as
@@ -282,9 +282,15 @@ cargo test -p irsync-netstress -- --include-ignored
 - **CI runs on GitHub** (`.github/workflows/ci.yml`, Linux, macOS and
   Windows) for every push to `main` and every pull request. Its jobs run
   `tools/ci.sh` (its jobs are in `tools/ci.py`), so change a check there, not in the workflow. Run it locally
-  first anyway: a macOS-only failure is cheaper to find here. The `windows`
-  job (`windows-latest` and `windows-11-arm`) blocks a merge like the others:
-  `CI result` needs it. A release run leaves it out.
+  first anyway: a macOS-only failure is cheaper to find here. Each
+  target has a tier (`docs/adr/ADR-0043-target-tiers.md`). A pull
+  request tests Tier 1 (the musl, MSVC and `aarch64-apple-darwin`
+  targets) and compiles every tier (`typecheck`). Tier 2 (the two
+  `-linux-gnu` targets) runs in `prerelease.yml`, nightly or by hand,
+  and in the release gate. Tier 3 (`x86_64-apple-darwin`, FreeBSD) runs
+  only in `prerelease-extra.yml`, by hand, where a red job leaves the run
+  green: look at the jobs themselves, and tell the user about such a
+  failure rather than call the run passing.
 - **Every platform-specific call goes in
   `crates/irsync-platform/src/`**, behind `Dir` and the crate's other
   functions: `crates/irsync/tests/platform_rule.rs` fails when a file of

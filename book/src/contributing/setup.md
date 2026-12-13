@@ -262,9 +262,40 @@ build would.
 The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 `windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `D:\t`,
 on the checkout's drive so that the cache can hold it.
-It covers the workspace without `stress` and `netstress`, as above. `CI result`
-needs it, so a failure there blocks a merge, as on Linux and macOS. A release
+It covers the workspace without `stress` and `netstress`, as above. A release
 runs it too, since it ships Windows builds.
+
+Each target irsync is built for has a tier, which says when its tests run
+and what a failure stops
+([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)):
+
+| Tier | Tested | A failure blocks | Targets |
+| --- | --- | --- | --- |
+| 1 | on every pull request and push to `main` | the merge and the release | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `aarch64-apple-darwin` |
+| 2 | in every prerelease run and in the release gate | the release | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` |
+| 3 | in a prerelease-extra run, by hand | nothing | `x86_64-apple-darwin`, `x86_64-unknown-freebsd`, `aarch64-unknown-freebsd` |
+
+Every target of every tier also compiles on every pull request: the
+`typecheck` job runs `tools/ci.sh typecheck`, clippy for each line of
+[`tools/typecheck-targets`](../../../tools/typecheck-targets), and a failure
+there blocks the merge.
+
+A prerelease run ([`prerelease.yml`](../../../.github/workflows/prerelease.yml))
+tests Tier 1 and 2 as the release gate does, and builds every release file
+with `release.yml` as a dry run, without publishing anything. The
+`prerelease` job of [`nightly.yml`](../../../.github/workflows/nightly.yml) starts
+one each night for `main` and for each `release-X.Y` branch with a commit in
+the last 90 days. Start one yourself to try a branch's release files:
+
+```sh
+gh workflow run prerelease.yml --ref release-1.2
+gh run download <run-id>
+```
+
+Tier 3 runs only when you start
+[`prerelease-extra.yml`](../../../.github/workflows/prerelease-extra.yml):
+`gh workflow run prerelease-extra.yml --ref BRANCH`. A Tier 3 job that fails
+shows red, but the run passes.
 
 The `release-build` job runs the release build itself for the two
 Linux targets (x86_64 and arm64 musl) and the two Windows targets (x86_64

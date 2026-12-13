@@ -126,7 +126,10 @@ Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,
 
 Release binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon,
 and Windows on x64 and ARM64. Other Linux and macOS machines can build from
-source. All of these are supported, as client and as daemon.
+source. All of these are supported, as client and as daemon. A change that
+breaks one of the release binaries is not merged. One that breaks a build
+from source on Linux is fixed before the next release. Intel Macs and
+FreeBSD are tested too, but a fix there may wait.
 
 With ssh, the client is enough: `irsync pair` installs irsync, fileset and
 the manual pages on the server. A released irsync downloads the release files

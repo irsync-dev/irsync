@@ -493,11 +493,13 @@ site: "site\nsite.yml's build job\n3-4 min"
 builds: "Only when code changed" {
   grid-columns: 3
   grid-gap: 16
-  ubuntu: "check\nubuntu-latest\n10-14 min"
-  macos: "check\nmacos-latest\n15-21 min" {style.fill: "#fbe7c6"}
+  lmx: "check\nx86_64 linux musl\nubuntu-26.04"
+  lma: "check\naarch64 linux musl\nubuntu-26.04-arm"
+  macos: "check\naarch64 apple darwin\nmacos-26\n15-21 min" {style.fill: "#fbe7c6"}
+  tc: "typecheck\nevery target, every tier\nubuntu-26.04"
   deny: "deny\n< 1 min"
-  wx: "windows\nwindows-latest\n13-20 min" {style.fill: "#fbe7c6"}
-  wa: "windows\nwindows-11-arm\n13-20 min"
+  wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {style.fill: "#fbe7c6"}
+  wa: "windows\naarch64 msvc\nwindows-11-arm\n13-20 min"
   lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
   l1: "release build\nx86_64 linux musl\n3-5 min"
   l2: "release build\naarch64 linux musl\n2-3 min"
@@ -526,6 +528,14 @@ sitegate -> site: "yes"
 sitegate -> result: "no: skipped" {style.stroke-dash: 3}
 site -> result
 ```
+
+A pull request tests the Tier 1 targets
+([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)): each `check` job
+runs [`check.yml`](../../../.github/workflows/check.yml) for one target, and
+`windows` the two Windows ones. The `typecheck` job compiles every target
+of every tier. Tier 2 and 3 are tested in the prerelease runs instead; the
+setup page lists the targets of each tier
+([Continuous integration](setup.md#continuous-integration)).
 
 The `changes` job decides whether the builds run. It runs
 [`code-changed.sh`](../../../.github/scripts/code-changed.py) on the pull
@@ -757,6 +767,7 @@ daily: "Every day" {
   fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
   miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
   adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use"
+  pre: "Nightly, 02:43 UTC: prerelease\nprerelease.yml for main and each\nactive release-X.Y: Tier 1 and 2,\nand every release file"
 }
 weekly: "Every Monday" {
   grid-columns: 1
@@ -769,8 +780,11 @@ weekly: "Every Monday" {
 ### Releases
 
 A release is its own pipeline, started by hand, on a `release-X.Y` branch.
-Its gate calls the same `ci.yml` as a pull request, with two more Linux
-musl runs for the release targets, and `deny-license-check` then blocks.
+Its gate calls the same `ci.yml` as a pull request, which then tests
+Tier 2 too, and where `deny-license-check` then blocks.
+[`prerelease.yml`](../../../.github/workflows/prerelease.yml) runs the same
+tests and builds every release file without publishing anything, nightly for
+`main` and each active `release-X.Y` branch, or by hand.
 See [Releasing](releasing.md).
 
 ## Where to start optimizing

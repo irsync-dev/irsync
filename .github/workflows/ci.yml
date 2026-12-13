@@ -101,106 +101,33 @@ jobs:
         if: github.event_name == 'pull_request'
         run: .github/scripts/changelog-section.sh --current > /dev/null
 
+  # Each target has a tier (#683, docs/adr/ADR-0043-target-tiers.md). Every
+  # change runs Tier 1; a release run (the release gate) and a prerelease
+  # run (prerelease.yml) also run Tier 2, and `plan` is set in both. In a
+  # called workflow github.event_name is the caller's event, so
+  # `inputs.plan` tells them from a normal run. Tier 3 runs only in
+  # prerelease-extra.yml.
   check:
-    name: ${{ matrix.os }}${{ matrix.target && format(' {0}', matrix.target) || '' }}
+    name: ${{ matrix.target }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # In a called workflow github.event_name is the caller's event, so
-        # `inputs.plan` tells a release run (it is set) from a normal one.
-        include: ${{ fromJSON(inputs.plan && '[{"os":"ubuntu-latest","target":""},{"os":"macos-latest","target":""},{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl"},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"}]' || '[{"os":"ubuntu-latest","target":""},{"os":"macos-latest","target":""}]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust (the version in rust-toolchain.toml)
-        run: |
-          # rustup's own folder, new and empty, for this and every later step:
-          # only the toolchain installed here exists, not the runner image's,
-          # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
-          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-          rustup toolchain install
-          if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
-          rustc --version
-      - name: Install musl-tools and aim cargo at the target
-        if: matrix.target != ''
-        run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
-          # tools/ci.sh check builds for this target. It also makes the
-          # netstress tests' nested fault build use it.
-          echo "CARGO_BUILD_TARGET=${{ matrix.target }}" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Saved on main only: a pull request restores main's caches, but
-          # nothing else can use its own, and over the repo's 10 GB they push
-          # main's out (#502).
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: ${{ matrix.target }}
-      # uv runs the Python programs (tools/*.py) and fetches the Python
-      # they pin. tools/dev-setup.sh reads its version from here.
-      - name: Install cargo-nextest and uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-nextest@0.9.151,uv@0.13.8
-          fallback: none
-      - name: Install rsync (reference implementation for the comparison test)
-        run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            # The system rsync is 2.6.9/openrsync; the comparison test needs GNU 3.1+.
-            brew install rsync
-            echo "$(brew --prefix rsync)/bin" >> "$GITHUB_PATH"
-          elif ! command -v rsync >/dev/null; then
-            sudo apt-get update && sudo apt-get install -y rsync
-          fi
-      - name: Show rsync version the tests will use
-        run: rsync --version | head -1
-      - name: Install pandoc and mandoc (to build the man pages)
-        env:
-          # On Linux, the pandoc in crates/irsync-man/pages/pandoc-version, from
-          # its release page: the Windows text pages checked in there are
-          # compared with what it makes (tools/tests/test_build_man_formats.py).
-          # To move to a new version, change that file, these hashes and the
-          # one in the release-build job (the release's sha256 digests), and
-          # rebuild the pages.
-          PANDOC_SHA256_AMD64: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
-          PANDOC_SHA256_ARM64: c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f
-        run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            # macOS ships /usr/bin/mandoc.
-            brew install pandoc
-            pandoc --version | head -1
-          else
-            sudo apt-get update && sudo apt-get install -y mandoc
-            v=$(cat crates/irsync-man/pages/pandoc-version)
-            case "$(uname -m)" in
-              x86_64) arch=amd64 sum=$PANDOC_SHA256_AMD64 ;;
-              aarch64) arch=arm64 sum=$PANDOC_SHA256_ARM64 ;;
-              *) echo "no pandoc for $(uname -m)" >&2; exit 1 ;;
-            esac
-            f="pandoc-$v-linux-$arch.tar.gz"
-            curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/jgm/pandoc/releases/download/$v/$f"
-            echo "$sum  $RUNNER_TEMP/$f" | sha256sum -c -
-            tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
-            echo "$RUNNER_TEMP/pandoc-$v/bin" >> "$GITHUB_PATH"
-            echo "MAN_TEXT_REQUIRED=1" >> "$GITHUB_ENV"
-            "$RUNNER_TEMP/pandoc-$v/bin/pandoc" --version | head -1
-          fi
-      # Format, the dev-setup tests, clippy twice, the tests with nextest
-      # and the doc tests. On macOS it leaves out slow tests that Linux
-      # covers (the ci-macos profile).
-      - name: Format, clippy and tests
-        run: tools/ci.sh check
+        include: ${{ fromJSON(inputs.plan && '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"},{"target":"aarch64-apple-darwin","runner":"macos-26"},{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-gnu","runner":"ubuntu-26.04-arm"}]' || '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"},{"target":"aarch64-apple-darwin","runner":"macos-26"}]') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+    with:
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
 
-  # The workspace on Windows, without the stress harnesses. `CI result` needs
-  # it, so a failure blocks a merge. A release run (inputs.plan is set) runs
-  # it too: the release ships Windows builds (#369).
+  # The workspace on Windows, without the stress harnesses. Both targets
+  # are Tier 1 (ADR-0043), so a failure blocks a merge. A release run
+  # (inputs.plan is set) runs it too: the release ships Windows builds
+  # (#369).
   windows:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.target }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
@@ -208,7 +135,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        include:
+          - {os: windows-2025, target: x86_64-pc-windows-msvc}
+          - {os: windows-11-arm, target: aarch64-pc-windows-msvc}
     defaults:
       run:
         shell: bash
@@ -274,6 +203,47 @@ jobs:
       - name: Format, clippy, tests and the smoke run
         run: tools/ci.sh check
 
+  # Every target of every tier (tools/typecheck-targets) compiles, with
+  # clippy and warnings as errors, on every change: Rust's Tier 2 promise
+  # ("always builds") for all of ours (ADR-0043). It runs nothing; the
+  # tests of Tier 2 and 3 run in the release and prerelease runs.
+  typecheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (the version in rust-toolchain.toml) and every target
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          sed -e 's/#.*//' tools/typecheck-targets | awk 'NF { print $1 }' | xargs rustup target add
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: typecheck
+      # uv runs tools/typecheck-target.py.
+      - name: Install uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - name: Clippy for every platform
+        run: tools/ci.sh typecheck
+
   # Runs the release build itself (dist and packaging/dist/build.py) for the
   # Linux and Windows targets, on the same runners as release.yml, so a broken release
   # build shows up here and not in a release run. The release gate
@@ -289,15 +259,15 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
             dist: cargo-dist-x86_64-unknown-linux-gnu
             dist_sha256: 7fee44ff3ff71ed0064b32d4ec62fee6b58bd37c5887b12a86aedddc5af0c7b5
           - target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
             dist: cargo-dist-aarch64-unknown-linux-gnu
             dist_sha256: 58efb33edf01342875bfd0c3ce2befa9d73075579ca1b3e5dd75b98c88f92e83
           - target: x86_64-pc-windows-msvc
-            runner: windows-latest
+            runner: windows-2025
             dist: cargo-dist-x86_64-pc-windows-msvc
             dist_sha256: 7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6
           # dist has no ARM64 Windows build; the x86_64 one runs emulated.
@@ -598,7 +568,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, check, windows, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
+    needs: [changes, check, windows, typecheck, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
