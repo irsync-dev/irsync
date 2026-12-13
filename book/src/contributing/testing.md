@@ -155,8 +155,11 @@ test that needs a file nobody can read holds it open with sharing denied.
 irsync on ReFS, exFAT and FAT32 is tested on real volumes, and only when
 `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` each name
 a directory on such a volume, for example `R:\`. Each test checks that the
-directory is on that file system. One whose variable is not set prints a
-`skipping:` line and passes; CI has no such volumes. The tests are
+directory is on that file system, and fails when it is not. One whose
+variable is not set prints a `skipping:` line and passes. CI's Windows
+jobs look for a ReFS volume with 2 GB free and, if there is one, set
+`IRSYNC_TEST_REFS` to a folder on it. The runner images have none so
+far, nor an exFAT or FAT32 volume, so these tests skip in CI. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
 [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs)
 and those in [`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
