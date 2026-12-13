@@ -127,9 +127,9 @@ were picked by runner rather than by what ships:
   are not tested: Windows 10 and Server 2022, macOS before 26, Ubuntu
   before 26.04 and FreeBSD after 14. "Supported" in the book means
   "should work there", not "tested there".
-- `windows-2025` and `windows-11-arm` put the workspace on a `D:` drive
-  formatted with ReFS since 30 November 2026, not NTFS. The `windows`
-  job runs the ReFS tests there
+- `windows-2025` and `windows-11-arm` put the workspace on an NTFS
+  `D:` drive, as a CI run showed in December 2026. The `windows` job
+  runs the ReFS tests only if a later image has a ReFS volume with room
   ([#694](https://github.com/irsync-dev/irsync/issues/694)).
 - The FreeBSD runs depend on `vmactions/freebsd-vm` and the images it
   downloads, and can fail for reasons outside irsync. Tier 3 keeps that

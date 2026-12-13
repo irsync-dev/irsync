@@ -200,18 +200,31 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
-      # These images format D: with ReFS since 30 November 2026 (ADR-0043),
-      # so the ReFS tests run in a folder there. They check the file system
-      # themselves and fail, not skip, if D: is ever NTFS again (#694).
-      - name: Make a folder on the ReFS drive for the ReFS tests
+      # The ReFS tests run only when IRSYNC_TEST_REFS names a folder on a
+      # ReFS volume. The runner images have none so far (D: is NTFS), so
+      # look for one with room, use it if there is, and else let those
+      # tests skip (#694). The tests check the file system themselves.
+      - name: Look for a ReFS volume for the ReFS tests
+        shell: pwsh
         run: |
-          fsutil fsinfo volumeinfo D: || true
-          mkdir -p /d/refs-tests
+          Get-Volume | Where-Object DriveLetter |
+            Format-Table -AutoSize DriveLetter, FileSystemType, Size, SizeRemaining
+          $refs = Get-Volume |
+            Where-Object { $_.DriveLetter -and $_.FileSystemType -eq 'ReFS' -and $_.SizeRemaining -ge 2GB } |
+            Sort-Object SizeRemaining -Descending |
+            Select-Object -First 1
+          if ($refs) {
+            $dir = "$($refs.DriveLetter):\refs-tests"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Add-Content -Path $env:GITHUB_ENV -Value "IRSYNC_TEST_REFS=$dir"
+            "The ReFS tests run in $dir"
+          } else {
+            "No ReFS volume with 2 GB free: the ReFS tests skip"
+          }
       - name: Format, clippy, tests and the smoke run
         env:
           # A netstress test that fails keeps its run folder here (#678).
           IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
-          IRSYNC_TEST_REFS: D:\refs-tests
         run: tools/ci.sh check
       # The kept folders' reports and logs. Not the trees: filegen names files
       # there that the upload cannot take (unpaired surrogates), and the
