@@ -138,24 +138,55 @@ fn run_with_tools(
 }
 
 /// Runs the rig against the fault build; the root is `<tempdir>/run`, and
-/// the temp dir is returned with it.
+/// the temp dir is returned with it. With `IRSYNC_NETSTRESS_KEEP_FAILED` set
+/// to a folder, the temp dir is made there and kept when the test fails, so
+/// CI can upload the run's logs (#678).
 fn run_rig(args: &[&str]) -> (Output, RunRoot) {
-    let t = tempfile::tempdir().unwrap();
-    let root = t.path().join("run");
+    let keep = std::env::var_os("IRSYNC_NETSTRESS_KEEP_FAILED").filter(|v| !v.is_empty());
+    let t = match &keep {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).unwrap();
+            // The test's name, as the test harness names its thread.
+            let name = thread::current().name().unwrap_or("netstress").to_owned();
+            tempfile::Builder::new()
+                .prefix(&format!("{}-", name.replace("::", "-")))
+                .tempdir_in(dir)
+                .unwrap()
+        }
+        None => tempfile::tempdir().unwrap(),
+    };
+    // Held before the run, so a rig that times out keeps its folder too.
+    let root = RunRoot {
+        root: t.path().join("run"),
+        t: Some(t),
+        keep_on_failure: keep.is_some(),
+    };
     let o = run_with_tools(
         &fault_tool("irsync"),
         &fault_tool("filegen"),
         &fault_tool("fileset"),
-        &root,
+        root.path(),
         args,
     );
-    (o, RunRoot { _t: t, root })
+    (o, root)
 }
 
-/// The run root and the temp dir holding it.
+/// The run root and the temp dir holding it, which is deleted when this is
+/// dropped unless the test is failing and `keep_on_failure` is set.
 struct RunRoot {
-    _t: tempfile::TempDir,
+    t: Option<tempfile::TempDir>,
     root: PathBuf,
+    keep_on_failure: bool,
+}
+
+impl Drop for RunRoot {
+    fn drop(&mut self) {
+        if self.keep_on_failure && thread::panicking() {
+            if let Some(t) = self.t.take() {
+                eprintln!("kept the run folder: {}", t.keep().display());
+            }
+        }
+    }
 }
 
 impl RunRoot {

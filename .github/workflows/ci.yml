@@ -272,7 +272,26 @@ jobs:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
       - name: Format, clippy, tests and the smoke run
+        env:
+          # A netstress test that fails keeps its run folder here (#678).
+          IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
         run: tools/ci.sh check
+      # The kept folders' reports and logs. Not the trees: filegen names files
+      # there that the upload cannot take (unpaired surrogates), and the
+      # config folders hold the run's keys.
+      - name: Upload the failed netstress runs
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: netstress-failed-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/netstress-failed/*/run/logs/
+            ${{ runner.temp }}/netstress-failed/*/run/filegen/
+            ${{ runner.temp }}/netstress-failed/*/run/run.toml
+            ${{ runner.temp }}/netstress-failed/*/run/DST/config/state/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Runs the release build itself (dist and packaging/dist/build.py) for the
   # Linux and Windows targets, on the same runners as release.yml, so a broken release
