@@ -216,8 +216,9 @@ irsync show [--redacted[=yes|no]] [--identity FILE]
 ```
 
 Prints the config file's path, the client's `EndpointId` and public key line,
-the servers as `server list` prints them under `servers:`, the clients (with their rights) as `client list` prints them under `clients:`, and under `exports:` the
-daemon's `EndpointId` and the exports as `export list` prints them. `show` generates
+the daemon's `EndpointId`, the servers as `server list` prints them under
+`servers:`, the clients (with their rights) as `client list` prints them under
+`clients:`, and the exports as `export list` prints them under `exports:`. `show` generates
 the client's key if it does not exist yet, but never the daemon's: without
 one it prints `daemon identity: none`.
 

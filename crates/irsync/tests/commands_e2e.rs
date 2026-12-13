@@ -278,6 +278,9 @@ fn show_never_creates_the_daemon_identity() {
     let daemon = daemon.lines().last().unwrap();
     let out = String::from_utf8(irsync(&home, &["show", "--redacted=no"]).stdout).unwrap();
     assert!(out.contains(&format!("daemon identity: {daemon}")), "{out}");
+    // With the client's identity at the top, not under `exports:` (#671).
+    let at = |p: &str| out.lines().position(|l| l.starts_with(p)).unwrap();
+    assert!(at("daemon identity: ") < at("servers:"), "{out}");
 }
 
 /// Unix only: on Windows irsync never looks in `.ssh`, and the key it looks
@@ -674,7 +677,7 @@ fn export_list_prints_the_export_blocks_of_show() {
     let list_out = String::from_utf8(o.stdout).unwrap();
     let blocks: Vec<&str> = show_out
         .lines()
-        .skip_while(|l| !l.starts_with("daemon identity:"))
+        .skip_while(|l| *l != "exports:")
         .skip(1)
         .collect();
     assert_eq!(list_out, blocks.join("\n") + "\n", "show:\n{show_out}");
