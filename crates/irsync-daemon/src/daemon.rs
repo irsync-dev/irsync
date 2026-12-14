@@ -1083,7 +1083,8 @@ fn platform_check(hello: &Hello) -> Result<(), (Code, String)> {
 }
 
 /// What a push or a pull must agree on besides the protocol version: the
-/// chunking parameters, and the preserve flags every client sends.
+/// chunking parameters, the preserve flags every client sends, and a
+/// compression algorithm this side knows.
 fn sync_check(req: &SyncRequest) -> Result<(), (Code, String)> {
     if (req.chunk_min, req.chunk_avg, req.chunk_max)
         != (CHUNK_PARAMS.min, CHUNK_PARAMS.avg, CHUNK_PARAMS.max)
@@ -1095,6 +1096,14 @@ fn sync_check(req: &SyncRequest) -> Result<(), (Code, String)> {
             Code::VersionMismatch,
             "a Hello for a push or a pull must hold the preserve flags".into(),
         ));
+    }
+    if let Some(c) = req.compress {
+        if irsync_proto::v1::Compression::try_from(c).is_err() {
+            return Err((
+                Code::BadRequest,
+                format!("compression algorithm {c} unsupported"),
+            ));
+        }
     }
     Ok(())
 }

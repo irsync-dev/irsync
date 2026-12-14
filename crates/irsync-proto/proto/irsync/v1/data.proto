@@ -3,6 +3,8 @@
 syntax = "proto3";
 package irsync.v1;
 
+import "irsync/v1/common.proto";
+
 // One unidirectional stream per range, sender -> receiver. `offset` is
 // where the range starts in the file: the first chunk's offset, or inside
 // the first chunk when the receiver already holds that many of its bytes
@@ -21,9 +23,16 @@ message DataStreamHeader {
 // offered a `ChunkBasis` for, the operations that rebuild the whole chunk
 // in `ops`, in one frame (then `data` is empty). The bytes must hash to
 // the chunk's record like any other; the receiver verifies them.
+//
+// `compression`: `data` holds the piece compressed with this algorithm,
+// on its own (a frame), and decompresses to at most 64 KiB, the piece's
+// bytes. Absent: `data` is the piece as it is. A sender asked for
+// compression (`SyncRequest.compress`) sends a piece as it is when
+// compressing does not make it smaller. `ops` are never compressed.
 message DataChunk {
   bytes data = 1;
   repeated DeltaOp ops = 2;
+  optional Compression compression = 3;
 }
 // `len` bytes at `offset` of the receiver's old file, inside the region
 // the receiver signed for the chunk.

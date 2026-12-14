@@ -20,8 +20,6 @@
   may cross n0's relay before a sync notices a path change and stops.
   [Configuration](configuration.md#defaults) has the keys, and
   [Connections](../explanation/connections.md#relays) explains relays.
-- **No compression.** `irsync` has no counterpart to rsync's `-z`; data
-  crosses the link as it is stored.
 - **Several sources with `--delete` can delete what an earlier source
   copied.** Each source is its own session, one after the other. In
   `irsync --delete a.iso photos/ myserver:T/`, the `photos/` session deletes
@@ -48,7 +46,6 @@ only those an rsync user is likely to reach for.
 | `--backup` | Replaced and deleted files are not kept. |
 | `-e` | The transport is always iroh QUIC. `irsync pair --rsh` names the ssh command, but only for setting the server up, never for the data. |
 | `-W`, `--whole-file` | No switch to turn the delta off. |
-| `-z`, `--compress` | No compression. |
 | `-L`, `--copy-links` | Symlinks are copied as symlinks with `-l`, or skipped. |
 | `--partial` | Partial files are kept and resumed without a flag; `--partial-dir` moves them. `-P` is accepted, as `--progress`. |
 | `--size-only`, `--ignore-existing`, `--existing`, `--remove-source-files`, `--chmod` | Not available. |

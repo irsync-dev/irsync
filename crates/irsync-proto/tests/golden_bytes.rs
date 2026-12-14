@@ -9,7 +9,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 12);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 13);
 }
 
 fn enc(m: Msg) -> Vec<u8> {
@@ -199,7 +199,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_12() {
+fn hello_golden_bytes_carry_protocol_version_13() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -208,7 +208,27 @@ fn hello_golden_bytes_carry_protocol_version_12() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0C, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0D, 0x4A, 0x00, 0x50, 0x02]);
+}
+
+#[test]
+fn compression_golden_bytes() {
+    use irsync_proto::v1::{Compression, DataChunk, SyncRequest};
+    // An optional enum set to its default value is still sent: zstd.
+    // SyncRequest.compress = 29 (two-byte tag), DataChunk.compression = 3.
+    let zstd = Some(Compression::Zstd as i32);
+    let r = SyncRequest {
+        compress: zstd,
+        ..Default::default()
+    };
+    assert_eq!(r.encode_to_vec(), [0xE8, 0x01, 0x00]);
+    let d = DataChunk {
+        data: vec![0xAB].into(),
+        ops: vec![],
+        compression: zstd,
+    };
+    assert_eq!(d.encode_to_vec(), [0x0A, 0x01, 0xAB, 0x18, 0x00]);
+    assert_eq!(DataChunk::default().encode_to_vec(), [0u8; 0]);
 }
 
 #[test]

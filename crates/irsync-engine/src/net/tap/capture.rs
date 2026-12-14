@@ -502,6 +502,7 @@ mod tests {
             connection: 1,
             msg: Some(Msg::DataChunk(DataChunk {
                 data: secret.clone().into(),
+                compression: None,
                 ops: vec![],
             })),
             ..Default::default()

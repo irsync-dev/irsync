@@ -57,6 +57,7 @@ rand = { workspace = true, optional = true }
 rand_chacha = { workspace = true, optional = true }
 rusqlite = { workspace = true }
 blake3 = { workspace = true }
+zstd = { workspace = true }
 jwalk = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }

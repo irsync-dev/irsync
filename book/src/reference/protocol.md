@@ -25,7 +25,7 @@ a change to it needs no new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `12`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `13`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -37,7 +37,7 @@ a change to it needs no new version.
 | `SyncRequest.filters` | At most 16,384 rules; a pattern at most 4,096 bytes; all patterns together at most 1 MiB. The daemon refuses a `Hello` with more. |
 | Path in `PlanItem` and `CheckLink` | At most 64 KiB, and a valid relative path; anything else is a protocol error |
 | Chunk basis | Blocks of 512 B to 4 KiB, at most 8,192 blocks; at most 32 MiB of bases held per session |
-| `DataChunk` | A piece of one chunk, at most 64 KiB of data; or the operations that rebuild one whole chunk |
+| `DataChunk` | A piece of one chunk, at most 64 KiB of data (before decompression, with `compression`); or the operations that rebuild one whole chunk |
 | Heartbeat | At most one every 500 ms |
 | Hello timeout | The daemon waits 10 s for `Hello` |
 
@@ -91,6 +91,13 @@ unidirectional ones.
   starts with a `DataStreamHeader` (session id, file id, offset, length,
   index of the first chunk) and carries each chunk's bytes in `DataChunk`
   frames of at most 64 KiB, in order; a frame never runs into the next chunk.
+  With `-z` (`SyncRequest.compress`) the sender compresses each frame's
+  `data` on its own and sets `compression` to the algorithm, zstd; the
+  64 KiB is then what it decompresses to. A piece that does not get smaller
+  goes as it is, without `compression`. The receiver decompresses a piece
+  into at most what is left of its chunk, and of 64 KiB, and treats a piece
+  that needs more, or names an algorithm it does not know, as a protocol
+  error. `ops` are never compressed.
   The offset is the first chunk's, or inside it when the receiver already
   holds that chunk's first bytes (see
   [Requests, bases and operations](#requests-bases-and-operations)). A
@@ -168,7 +175,12 @@ A `SyncRequest` holds:
   so on a push the daemon does neither;
 - `bwlimit`: `--bwlimit` in bytes per second. The side that sends
   the file data paces it, so the daemon honours it only when it sends (a
-  pull); on a push the client paces itself. Absent or 0 means no limit.
+  pull); on a push the client paces itself. Absent or 0 means no limit;
+- `compress`: `-z`, the algorithm the side that sends the file data
+  compresses it with. `Compression`'s default value is zstd, so the field
+  is optional: absent means no compression. The daemon compresses when it
+  sends (a pull). It refuses a request that names an algorithm it does not
+  know with `BAD_REQUEST`.
 
 A push or a pull is answered with `ack`: a `HelloAck` with the session id,
 whether the session was resumed, the daemon's `BuildInfo`, the daemon's

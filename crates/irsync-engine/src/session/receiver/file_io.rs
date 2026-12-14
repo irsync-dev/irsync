@@ -1415,7 +1415,22 @@ async fn read_range(
                 });
                 break;
             }
-            let piece = frame.data;
+            // Counted below as the bytes it brings, as the sender counts
+            // it, whatever `-z` saved on the wire.
+            let piece = match frame.compression {
+                None => frame.data,
+                Some(c) => {
+                    let room = (len - at).min(irsync_proto::DATA_PIECE as u32) as usize;
+                    match unpack(c, &frame.data, room) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            tracing::warn!(file_id, idx, error = %e, "data stream piece does not decompress");
+                            broken = true;
+                            break 'chunks;
+                        }
+                    }
+                }
+            };
             if piece.is_empty() || u64::from(at) + piece.len() as u64 > u64::from(len) {
                 tracing::warn!(file_id, idx, "data stream piece does not fit its chunk");
                 broken = true;
@@ -1538,6 +1553,20 @@ async fn read_range(
     n
 }
 
+/// A compressed piece's bytes (`DataChunk.compression`), at most `room`:
+/// what is left of its chunk, and never more than a piece. A piece that
+/// would decompress to more, or names an algorithm this side does not
+/// know, is the sender's error.
+fn unpack(c: i32, data: &[u8], room: usize) -> io::Result<prost::bytes::Bytes> {
+    let bad = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
+    match irsync_proto::v1::Compression::try_from(c) {
+        Ok(irsync_proto::v1::Compression::Zstd) => zstd::bulk::decompress(data, room)
+            .map(prost::bytes::Bytes::from)
+            .map_err(|e| bad(format!("zstd: {e}"))),
+        Err(_) => Err(bad(format!("unknown compression {c}"))),
+    }
+}
+
 /// Counts `wire` bytes of a data stream as received: progress for the
 /// watchdogs and the display, and the session's byte count.
 fn account(ctx: &Ctx, route: &Route, bytes: &AtomicU64, wire: u64) {
@@ -1575,6 +1604,23 @@ pub(super) async fn accept_streams(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A compressed piece comes back as its bytes; one that would grow
+    /// past the room left, or names an algorithm this side does not know,
+    /// is refused rather than decompressed.
+    #[test]
+    fn unpack_keeps_to_its_room() {
+        let zstd = irsync_proto::v1::Compression::Zstd as i32;
+        let piece = vec![7u8; 60_000];
+        let packed = zstd::bulk::compress(&piece, 1).unwrap();
+        assert!(packed.len() < 100);
+        assert_eq!(&unpack(zstd, &packed, 65_536).unwrap()[..], &piece[..]);
+        assert_eq!(&unpack(zstd, &packed, 60_000).unwrap()[..], &piece[..]);
+        let e = unpack(zstd, &packed, 59_999).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(unpack(zstd, b"not zstd", 65_536).is_err());
+        assert!(unpack(99, &packed, 65_536).is_err());
+    }
 
     fn chunks(lens: &[u32]) -> Vec<ChunkRecord> {
         let mut off = 0;

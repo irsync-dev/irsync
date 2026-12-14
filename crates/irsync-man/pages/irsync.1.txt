@@ -353,6 +353,16 @@ rsync spelling, different meaning.
   (also KiB to PiB) are powers of 1024, KB to PB powers of 1000, b is bytes;
   decimals are allowed (1.5M). 0 means no limit.
 
+-z, --compress
+
+  Compress file data on the wire, on a push and on a pull. The side that sends
+  the data compresses it with zstd, each piece of up to 64 KiB on its own, and
+  sends a piece as it is when compressing does not make it smaller, as with
+  photos, video and archives. Off by default, as in rsync. On a slow link it
+  saves time: typical text and program files shrink to about a third. On a
+  fast LAN it can cost more CPU than it saves: one core compresses about 750
+  MB/s.
+
 --numeric-ids
 
   Apply owner and group ids as sent. By default the sender's user and group
@@ -1806,8 +1816,6 @@ LIMITATIONS
   set relay = "transfer" to accept n0's relays. A few packets may cross n0's
   relay before a sync notices a path change and stops. irsync.toml(5) has the
   keys, and “Connections” in the book explains relays.
-- No compression. irsync has no counterpart to rsync's -z; data crosses the
-  link as it is stored.
 - Several sources with --delete can delete what an earlier source copied. Each
   source is its own session, one after the other. In
   irsync --delete a.iso photos/ myserver:T/, the photos/ session deletes the
@@ -1861,10 +1869,6 @@ only those an rsync user is likely to reach for.
 -W, --whole-file
 
   No switch to turn the delta off.
-
--z, --compress
-
-  No compression.
 
 -L, --copy-links
 

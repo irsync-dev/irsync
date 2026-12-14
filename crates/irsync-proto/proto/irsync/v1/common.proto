@@ -133,6 +133,16 @@ message SyncRequest {
   // listings follow it.
   bool recursive = 27;
   bool dirs = 28; // -d: with recursion off, directories themselves, without contents
+  // -z: the side that sends the file data compresses it with this
+  // algorithm (see DataChunk.compression). Absent: no compression. Honoured
+  // in both directions: a daemon compresses what it sends on a pull.
+  optional Compression compress = 29;
+}
+// How a DataChunk's `data` is compressed. Zstandard is the default value,
+// so an optional field set to it means zstd; a later algorithm gets a new
+// value, and a peer that does not know it refuses the request.
+enum Compression {
+  COMPRESSION_ZSTD = 0;
 }
 // No session: the daemon answers with the ExportList of what this key may
 // reach, then closes.

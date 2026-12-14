@@ -2118,6 +2118,9 @@ pub(super) async fn run(
         ctx.opts.bwlimit,
     ));
     sender.set_meter(ctx.meter.clone());
+    if let Some(c) = ctx.opts.compress {
+        sender.set_compress(c);
+    }
     {
         let (bus, activity) = (ctx.bus.clone(), ctx.activity.clone());
         #[cfg(feature = "test-hooks")]
