@@ -20,31 +20,10 @@ you posted while we work on a fix.
 irsync is beta software. Only the latest commit on `main` gets security
 fixes.
 
-## How irsync protects data
+## Release signing keys
 
-How keys, grants and relays work is explained in
-[Identity and trust](https://irsync.org/book/explanation/identity-and-trust)
-and [Connections](https://irsync.org/book/explanation/connections).
-
-Who can send irsync data, what stops each of them, and what irsync does not
-defend against is in the
-[Threat model](https://irsync.org/book/explanation/threat-model).
-
-## How releases are built
-
-Every release is built by GitHub Actions. Publishing the release
-creates its tag, and the tag can't be moved or deleted afterwards. Each
-archive, installer and package carries a signed
-attestation of the commit and workflow that built it, and a published
-release can't be changed. To check a download, see
-[Verify a download](https://irsync.org/book/how-to/verify-a-download).
-
-Every file on a release is also signed with
-[minisign](https://jedisct1.github.io/minisign/). The key that makes those
-signatures is kept offline, never on GitHub, and a maintainer signs each
-release on their own machine. So someone who takes over the GitHub
-organisation or a workflow still can't make a release that passes the
-check. The public key:
+Every file on a release is signed with
+[minisign](https://jedisct1.github.io/minisign/). The public key:
 
 ```text
 RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
@@ -54,17 +33,18 @@ Check a file with `minisign -Vm FILE -P <key>`, and make sure the trusted
 comment reads `irsync vX.Y.Z` for your version. irsync and `install.sh`
 check this signature themselves.
 
-The apt and dnf repositories at dist.irsync.org are signed with a different
-key, the GPG key `irsync releases <releases@irsync.org>`, with this fingerprint:
+The apt and dnf repositories at dist.irsync.org are signed with the GPG key
+`irsync releases <releases@irsync.org>`, with this fingerprint:
 
 ```
 58A0 F740 B554 8CE7 3D16  1CCD ABDF 7107 434D F0E0
 ```
 
-The signatures come from a signing subkey of that key. The primary key is
-kept offline.
+[Verify a download](https://irsync.org/book/how-to/verify-a-download) shows
+every check, step by step.
 
-The project's OpenSSF Scorecard result is at
-[scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync).
-The low checks we accept are listed in
-[Supply chain security](https://irsync.org/book/contributing/supply-chain).
+## More
+
+What irsync protects, how its releases are built and signed, and what it
+does not defend against: [Security](https://dev.irsync.org/dev/explanation/security)
+in the book.
