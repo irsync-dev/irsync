@@ -162,7 +162,6 @@ directory instead of downloading."
         case $os/$arch in
           Darwin/x86_64) extra=x86_64-apple-darwin ;;
           FreeBSD/amd64 | FreeBSD/x86_64) extra=x86_64-unknown-freebsd ;;
-          FreeBSD/arm64 | FreeBSD/aarch64) extra=aarch64-unknown-freebsd ;;
           *) extra= ;;
         esac
         hint=

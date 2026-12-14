@@ -3005,7 +3005,7 @@ class ReleaseExtraTests(FakeGh):
         body = self.notes(body=old, assets=[f"irsync-{t}.tar.xz" for t in self.ALL])
         self.assertEqual(body.count("## Best-effort builds"), 1)
         self.assertNotIn("old text", body)
-        self.assertIn("FreeBSD on arm64", body)
+        self.assertIn("FreeBSD on x86_64", body)
 
     def test_notes_keep_a_later_section(self):
         old = "Notes.\n\n## Best-effort builds\n\nstale words\n\n## Later\n\nkept\n"

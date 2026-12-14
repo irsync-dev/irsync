@@ -377,16 +377,16 @@ class InstallTests(Base):
 
     def test_tier3_platform_names_its_best_effort_build(self):
         for uname, target in [(("Darwin", "x86_64"), "x86_64-apple-darwin"),
-                              (("FreeBSD", "amd64"), "x86_64-unknown-freebsd"),
-                              (("FreeBSD", "arm64"), "aarch64-unknown-freebsd")]:
+                              (("FreeBSD", "amd64"), "x86_64-unknown-freebsd")]:
             with self.subTest(uname=uname):
                 r = self.install(uname=uname)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(f"irsync-{target}.tar.xz", r.stderr)
                 self.assertIn('"Best-effort builds"', r.stderr)
                 self.assertEqual(self.under_home(), set())
-        r = self.install(uname=("Linux", "riscv64"))
-        self.assertNotIn("Best-effort", r.stderr)
+        for uname in [("Linux", "riscv64"), ("FreeBSD", "arm64")]:
+            r = self.install(uname=uname)
+            self.assertNotIn("Best-effort", r.stderr)
 
     def test_bad_checksum_changes_nothing(self):
         self.assertEqual(self.install().returncode, 0)
