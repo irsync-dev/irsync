@@ -33,7 +33,7 @@ pub enum IdentityError {
     EmptyPassphraseFile(PathBuf),
     #[error(
         "no key at {0}, and a key generated here would not be encrypted; run \
-         `irsync id generate --passphrase-file PATH` first (with --daemon for the daemon's key)"
+         `irsync id add --passphrase-file PATH` first (`irsync id add daemon --passphrase-file PATH` for the daemon's key)"
     )]
     NoKeyWithPassphraseFile(PathBuf),
     #[error("refusing to encrypt a key with an empty passphrase")]
@@ -279,6 +279,57 @@ pub fn generate_openssh_with(
         Ok(()) => {}
     }
     secret_of(&key)
+}
+
+/// Puts a copy of the private key at `src` at `path` (mode 0600), with
+/// its public key line (`comment` on it) beside it as `.pub`, replacing
+/// what is there: `irsync id set`. The key is loaded first (asking `pass`
+/// when it is encrypted), so a file that is not an Ed25519 key changes
+/// nothing. The copy keeps the file's bytes, and with them its encryption.
+pub fn install_key(
+    src: &Path,
+    path: &Path,
+    comment: &str,
+    pass: &PassphraseSource,
+) -> Result<SecretKey, IdentityError> {
+    check_key_path(path)?;
+    let secret = load_identity_interactive(src, pass)?;
+    let bytes = std::fs::read(src).map_err(|source| IdentityError::File {
+        path: src.to_path_buf(),
+        source,
+    })?;
+    let file_err = |p: &Path| {
+        let p = p.to_path_buf();
+        move |source| IdentityError::File { path: p, source }
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        crate::fs::private::create_dir_all(parent).map_err(file_err(parent))?;
+    }
+    let mut pub_path = path.as_os_str().to_owned();
+    pub_path.push(".pub");
+    let pub_path = PathBuf::from(pub_path);
+    // Written beside the old key, then moved over it: `path` never holds
+    // half a key, and a key that was open to others is not kept open.
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let replace = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut tmp = crate::platform::set_temp_file_mode(
+            tempfile::Builder::new().prefix(".irsync-set"),
+            0o600,
+        )
+        .tempfile_in(dir)?;
+        tmp.write_all(&bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    };
+    replace().map_err(file_err(path))?;
+    let line = format!("{}\n", public_key_line(&secret, comment));
+    std::fs::write(&pub_path, line).map_err(file_err(&pub_path))?;
+    Ok(secret)
 }
 
 /// Loads the identity at `path`, generating it (with its parent directories)

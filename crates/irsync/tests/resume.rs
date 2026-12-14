@@ -776,7 +776,7 @@ async fn unreachable_server_gives_up_after_dial_retries() {
             let err = format!("{:#}", res.expect_err("an unreachable server must fail"));
             assert_eq!(retries, dial_retries, "{err}");
             assert!(err.contains(gave_up), "{dial_retries}: {err}");
-            assert!(err.contains("irsync id show --daemon"), "{err}");
+            assert!(err.contains("prints it on its daemon line"), "{err}");
         }
     })
     .await;

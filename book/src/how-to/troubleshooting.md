@@ -8,28 +8,29 @@ The sync waits, then stops with one of two messages. When no address was
 ever published for the ID, which is the usual case for a wrong one:
 
 ```text
-irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: no address found for it. Is this the daemon's EndpointId? On the server, `irsync id show --daemon` prints it (plain `irsync id show` prints the client's). Also check that the daemon is running there.
+irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: no address found for it. Is this the daemon's EndpointId? On the server, `irsync id list` prints it on its daemon line (the client line is another key). Also check that the daemon is running there.
 ```
 
 When an address is known but nothing answers there, for example a daemon
 that has stopped:
 
 ```text
-irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: timed out; if you added this server's ID by hand, it must be the daemon's EndpointId: on the server, irsync id show --daemon prints it (plain irsync id show prints the client's). Also check that the daemon is running there
+irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: timed out; if you added this server's ID by hand, it must be the daemon's EndpointId: on the server, irsync id list prints it on its daemon line (the client line is another key). Also check that the daemon is running there
 ```
 
 The listing, `irsync myserver:`, ends with the same advice.
 
 **Cause.** Most often the client was given the server's *client* ID instead
-of its daemon's. A server has two keys: plain `irsync id show` prints the one
-it uses as a client; clients must connect to the daemon's. Nothing answers to
+of its daemon's. A server has two keys, and `irsync id list` prints both: the
+`client` line is the one it uses as a client; clients must connect to the
+one on the `daemon` line. Nothing answers to
 the wrong one, so the client can only wait. The other cause is a daemon that
 is not running.
 
-**Fix.** On the server, print the daemon's ID:
+**Fix.** On the server, print the daemon's ID, the one on the `daemon` line:
 
 ```sh
-irsync id show --daemon
+irsync id list
 ```
 
 On the client, save it under the server's name, replacing the old one:

@@ -1390,7 +1390,11 @@ fn hand_added_host_that_never_answers_gets_the_id_hint() {
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(!err.contains("checking it over ssh"), "{err}");
     assert!(err.contains("added this server's ID by hand"), "{err}");
-    assert_eq!(err.matches("irsync id show --daemon").count(), 1, "{err}");
+    assert_eq!(
+        err.matches("prints it on its daemon line").count(),
+        1,
+        "{err}"
+    );
 }
 
 /// The same for a listing, the first remote command of a manual setup.
@@ -1404,7 +1408,11 @@ fn hand_added_host_listing_gets_the_id_hint() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("added this server's ID by hand"), "{err}");
-    assert_eq!(err.matches("irsync id show --daemon").count(), 1, "{err}");
+    assert_eq!(
+        err.matches("prints it on its daemon line").count(),
+        1,
+        "{err}"
+    );
 }
 
 /// A server whose name is not its ssh destination: the check goes to the

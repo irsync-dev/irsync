@@ -483,42 +483,6 @@ fn an_unreadable_daemon_key_is_named_in_the_error() {
         .exists());
 }
 
-/// `id list` prints what the machine has: the client's identity (made
-/// when missing), and the daemon's only when there is one.
-#[test]
-fn id_list_prints_the_client_and_the_daemon_when_there_is_one() {
-    let d = tempfile::tempdir().unwrap();
-    let home = d.path().join("home");
-    // Fresh machine: the client identity is created, the daemon's is not.
-    let o = irsync(&home, &["id", "list"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("generated identity"));
-    let out = String::from_utf8(o.stdout).unwrap();
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 3, "{out}");
-    assert_eq!(lines[0], "client:");
-    assert!(common::bin::client_key(&home).exists());
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("daemon_ed25519")
-        .exists());
-    // With a daemon identity: both blocks, exactly what `show -a` prints,
-    // and no pointer on stderr.
-    ok(&home, &["id", "generate", "--daemon"]);
-    let o = irsync(&home, &["id", "list"]);
-    assert!(o.status.success());
-    assert!(
-        o.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    let out = String::from_utf8(o.stdout).unwrap();
-    assert_eq!(out, ok(&home, &["id", "show", "--all"]));
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!((lines.len(), lines[0], lines[3]), (6, "client:", "daemon:"));
-}
-
 /// A daemon key that exists but cannot be read is an error that names the
 /// file, not a daemon quietly left out.
 #[test]
@@ -1488,71 +1452,32 @@ fn config_sets_and_checks_the_telemetry_keys() {
 /// The getting-started text in `--help` must point at the line of
 /// `irsync id show` that holds the EndpointId, which is the last one.
 #[test]
-fn help_points_at_the_last_line_of_id_show() {
+fn help_says_how_to_make_and_print_the_client_id() {
     let d = tempfile::tempdir().unwrap();
     let o = irsync(&d.path().join("home"), &["--help"]);
     assert!(o.status.success());
     let help = String::from_utf8_lossy(&o.stdout);
-    assert!(help.contains("print its id (the last line)"), "{help}");
-    assert!(!help.contains("second line"), "{help}");
+    assert!(help.contains("print its id:\n    irsync id add"), "{help}");
 }
 
-/// A noun typed alone runs its `list`: same output, same exit code.
+/// A noun typed alone prints a short help and exits 2: it runs nothing,
+/// writes nothing and makes no key (#519).
 #[test]
-fn a_bare_noun_runs_its_list() {
+fn a_bare_noun_prints_help_and_changes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
-    std::fs::create_dir_all(home.join("p")).unwrap();
-    let id = iroh::SecretKey::from_bytes(&[5; 32]).public().to_string();
-    ok(&home, &["client", "add", "laptop", &id]);
-    ok(&home, &["server", "add", "laptop", &id]);
-    ok(
-        &home,
-        &["export", "add", &format!("p:{}", home.join("p").display())],
-    );
-    ok(&home, &["grant", "add", "p", "laptop"]);
-    // The client identity exists before the comparison, so neither run
-    // prints "generated identity".
-    ok(&home, &["id", "generate"]);
     for noun in ["id", "server", "client", "export", "grant", "config"] {
-        let bare = irsync(&home, &[noun]);
-        let list = irsync(&home, &[noun, "list"]);
-        assert!(bare.status.success(), "{noun}");
-        assert!(!list.stdout.is_empty(), "{noun}");
-        assert_eq!(bare.stdout, list.stdout, "{noun}");
-        assert_eq!(bare.stderr, list.stderr, "{noun}");
+        let o = irsync(&home, &[noun]);
+        assert_eq!(o.status.code(), Some(2), "{noun}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains(&format!("Usage: irsync {noun}")),
+            "{noun}: {err}"
+        );
+        assert!(err.contains("Examples:"), "{noun}: {err}");
+        assert!(o.stdout.is_empty(), "{noun}");
     }
-    // The flag after a bare noun names the file.
-    let other = d.path().join("other.toml");
-    irsync_engine::fs::private::write(&other, format!("[servers.nas]\nendpoint_id = \"{id}\"\n"))
-        .unwrap();
-    let c = other.to_str().unwrap();
-    assert_eq!(
-        ok(&home, &["server", "--config", c]),
-        ok(&home, &["server", "list", "--config", c])
-    );
-    assert!(ok(&home, &["server", "--config", c]).contains("nas"));
-}
-
-/// A bare noun only lists: it writes nothing, `--help` is still help, and
-/// the arguments of `list` need `list` typed out.
-#[test]
-fn a_bare_noun_changes_nothing_and_takes_no_list_arguments() {
-    let d = tempfile::tempdir().unwrap();
-    let home = d.path().join("home");
-    for noun in ["server", "client", "export", "grant", "config"] {
-        assert!(irsync(&home, &[noun]).status.success(), "{noun}");
-    }
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("irsync.toml")
-        .exists());
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("daemon_ed25519")
-        .exists());
+    assert!(!home.join(".config").exists());
     let o = irsync(&home, &["id", "--help"]);
     assert!(o.status.success());
     assert!(String::from_utf8_lossy(&o.stdout).contains("Usage: irsync id"));
@@ -1561,6 +1486,138 @@ fn a_bare_noun_changes_nothing_and_takes_no_list_arguments() {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(2), "{args:?}");
     }
+}
+
+/// `id list` prints one `ROLE ENDPOINTID` line per identity and makes
+/// none; `id add` makes one and replaces it only with -f; `id set`
+/// copies a key into place; `id remove` deletes one only with -f (#519).
+#[test]
+fn id_list_add_set_and_remove() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let cfg = home.join(".config").join("irsync");
+    let stdout = |o: &std::process::Output| String::from_utf8(o.stdout.clone()).unwrap();
+    let stderr = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    let id_of = |line: &str, role: &str| {
+        let (r, id) = line.split_once(' ').expect("ROLE ID");
+        assert_eq!(r, role, "{line}");
+        irsync_engine::identity::parse_endpoint_id(id).unwrap()
+    };
+
+    // Nothing yet: nothing listed, nothing made.
+    let o = irsync(&home, &["id", "list"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "");
+    assert!(stderr(&o).contains("irsync id add"), "{}", stderr(&o));
+    assert!(!common::bin::client_key(&home).exists());
+
+    // `add` makes the client's by default, once.
+    let o = irsync(&home, &["id", "add"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let client = id_of(stdout(&o).trim_end(), "client");
+    assert!(common::bin::client_key(&home).exists());
+    let o = irsync(&home, &["id", "add", "client"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("--force"), "{}", stderr(&o));
+    let o = irsync(&home, &["id", "list"]);
+    assert_eq!(id_of(stdout(&o).trim_end(), "client"), client);
+    let o = irsync(&home, &["id", "add", "-f"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let client = {
+        let new = id_of(stdout(&o).trim_end(), "client");
+        assert_ne!(new, client);
+        new
+    };
+
+    // The daemon's, then both listed, client first.
+    let o = irsync(&home, &["id", "add", "daemon"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let daemon = id_of(stdout(&o).trim_end(), "daemon");
+    assert!(cfg.join("daemon_ed25519").exists());
+    assert!(cfg.join("daemon_ed25519.pub").exists());
+    let o = irsync(&home, &["id", "list"]);
+    assert_eq!(stderr(&o), "");
+    let out = stdout(&o);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(id_of(lines[0], "client"), client);
+    assert_eq!(id_of(lines[1], "daemon"), daemon);
+
+    // `set` copies a key in, replacing the one there.
+    let other = d.path().join("moved_key");
+    let moved = irsync_engine::identity::generate_openssh(&other, "from-elsewhere").unwrap();
+    let o = irsync(&home, &["id", "set", "daemon", other.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(id_of(stdout(&o).trim_end(), "daemon"), moved.public());
+    assert_eq!(
+        std::fs::read(cfg.join("daemon_ed25519")).unwrap(),
+        std::fs::read(&other).unwrap()
+    );
+    let pub_line = std::fs::read_to_string(cfg.join("daemon_ed25519.pub")).unwrap();
+    assert!(pub_line.starts_with("ssh-ed25519 "), "{pub_line}");
+    // For its owner only (mode 0600; Windows has no modes).
+    assert!(!irsync_engine::identity::open_to_others(
+        &cfg.join("daemon_ed25519")
+    ));
+    assert!(other.exists(), "set copies, it does not move");
+    // A file that is no key changes nothing.
+    let junk = d.path().join("junk");
+    std::fs::write(&junk, "not a key\n").unwrap();
+    let o = irsync(&home, &["id", "set", "daemon", junk.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let o = irsync(&home, &["id", "list"]);
+    assert_eq!(
+        id_of(stdout(&o).lines().nth(1).unwrap(), "daemon"),
+        moved.public()
+    );
+
+    // `remove` needs -f, then deletes the key and its .pub.
+    let o = irsync(&home, &["id", "remove", "daemon"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("--force"), "{}", stderr(&o));
+    assert!(cfg.join("daemon_ed25519").exists());
+    let o = irsync(&home, &["id", "remove", "-f", "daemon"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(!cfg.join("daemon_ed25519").exists());
+    assert!(!cfg.join("daemon_ed25519.pub").exists());
+    let o = irsync(&home, &["id", "list"]);
+    assert_eq!(stdout(&o).lines().count(), 1);
+    let o = irsync(&home, &["id", "remove", "-f", "daemon"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("no daemon identity"), "{}", stderr(&o));
+}
+
+/// The user's ssh key may be the client's identity, but it is theirs:
+/// `id add` does not take its place without -f, and `id remove` never
+/// deletes it.
+#[cfg(unix)]
+#[test]
+fn id_add_and_remove_leave_the_ssh_key_alone() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let ssh_key = common::bin::locations(&home).key.unwrap();
+    std::fs::create_dir_all(ssh_key.parent().unwrap()).unwrap();
+    let ssh = irsync_engine::identity::generate_openssh(&ssh_key, "me@laptop").unwrap();
+    let o = irsync(&home, &["id", "list"]);
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("client {}\n", ssh.public())
+    );
+    let o = irsync(&home, &["id", "add"]);
+    assert_eq!(o.status.code(), Some(1));
+    let o = irsync(&home, &["id", "remove", "-f", "client"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("ssh key"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(ssh_key.exists());
+    // -f makes an irsync key, which then takes precedence.
+    let o = irsync(&home, &["id", "add", "-f"]);
+    assert!(o.status.success());
+    assert!(common::bin::client_key(&home).exists());
+    assert!(ssh_key.exists());
 }
 
 /// A daemon key whose directory cannot be entered is not "no daemon
@@ -2055,10 +2112,10 @@ fn id_generate_encrypts_the_key_with_the_passphrase_file() {
     )
     .status
     .success());
-    // A bare `id` with the flag and an existing key lists; it is not a usage error.
-    let o = irsync(&home, &["id", "--passphrase-file", pf_s]);
+    // `id list` unlocks it the same way.
+    let o = irsync(&home, &["id", "list", "--passphrase-file", pf_s]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(String::from_utf8_lossy(&o.stdout).contains(&id));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), format!("client {id}\n"));
 }
 
 #[test]
@@ -2311,7 +2368,6 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
     for args in [
         &["id", "show", "--passphrase-file", pf_s][..],
         &["--passphrase-file", pf_s, "id", "show"],
-        &["id", "list", "--passphrase-file", pf_s],
         &["show", "--passphrase-file", pf_s],
         &["daemon", "--passphrase-file", pf_s],
         &["export", "add", &export, "--passphrase-file", pf_s],
@@ -2335,10 +2391,7 @@ fn commands_refuse_to_generate_a_key_on_the_side_with_a_passphrase_file() {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr).to_string();
-        assert!(
-            err.contains("id generate --passphrase-file"),
-            "{args:?}: {err}"
-        );
+        assert!(err.contains("id add --passphrase-file"), "{args:?}: {err}");
         assert!(!String::from_utf8_lossy(&o.stdout).contains("endpoint id:"));
         assert!(
             !key.exists() && !pub_key.exists() && !daemon_key.exists(),

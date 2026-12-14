@@ -161,7 +161,7 @@ written; else a key generated at `~/.config/irsync/id_ed25519`. A key named by
 `--identity` or `identity` is the whole answer: when it is missing, a key is
 generated there. An encrypted key needs a passphrase, from
 `--passphrase-file`, `IRSYNC_PASSPHRASE` or a prompt on a terminal. To make
-an encrypted key, run `irsync id generate --passphrase-file PATH`. Only
+an encrypted key, run `irsync id add --passphrase-file PATH`. Only
 file-based Ed25519 keys work.
 
 On Windows the default client key is `%USERPROFILE%\.irsync\id_ed25519`,

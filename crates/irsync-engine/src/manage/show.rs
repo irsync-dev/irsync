@@ -81,7 +81,7 @@ pub fn report(
         Some(id) => {
             let _ = writeln!(out, "daemon identity: {id}");
         }
-        None => out.push_str("daemon identity: none (irsync id generate --daemon makes one)\n"),
+        None => out.push_str("daemon identity: none (irsync id add daemon makes one)\n"),
     }
     for (title, lines) in [("servers:", server_lines), ("clients:", client_lines)] {
         out.push_str(title);

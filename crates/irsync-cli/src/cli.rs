@@ -10,7 +10,7 @@ use irsync_engine::net::addr::HostPort;
 use irsync_engine::options::{Append, DeleteMode, Direction, FilterRule, Preserve, SyncOptions};
 use std::ffi::OsString;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The help of `--debug-addr`: the port stays open until what ends the wait
@@ -88,8 +88,8 @@ Quick start over ssh (irsync installed on the client only):
   directories instead of any path, set the server up by hand as below.
 
 Getting started by hand (irsync installed on both sides):
-  On the client, print its id (the last line):
-    irsync id show
+  On the client, make its identity and print its id:
+    irsync id add                               # `irsync id list` once it has one
 
   On the server, export a directory, let the client in and start the daemon:
     irsync export add photos:/srv/photos        # prints the daemon's id
@@ -106,6 +106,195 @@ Getting started by hand (irsync installed on both sides):
 
   A trailing / on the source copies its contents, as in rsync.
   The book: https://irsync.org/book/";
+
+/// The short help: the commands and a few examples, without the sync
+/// options and the quick start of `--help`. A bare `irsync` prints it,
+/// and so does an unknown first word.
+const SHORT_TEMPLATE: &str = "{name} {version}\n{about-with-newline}\n\
+                              {usage-heading} {usage}\n\nCommands:\n{subcommands}{after-help}";
+
+/// The examples each command's help ends with. A command that needs more
+/// words (`irsync server`, `irsync remote HOST`) prints its short help,
+/// these included (#519).
+mod examples {
+    pub const TOP: &str = "\
+Examples:
+  irsync -av ~/Photos/ myserver:photos/   # push the contents of ~/Photos
+  irsync -av myserver:photos/ ~/Photos/   # pull them back
+  irsync myserver:                        # the exports you may use
+  irsync pair myserver                    # set a server up over ssh
+  irsync id list                          # this machine's identities
+
+A command alone, such as `irsync server`, shows its own help.
+`irsync --help` shows every option and a quick start.";
+
+    pub const SERVER: &str = "\
+Examples:
+  irsync server list
+  irsync server add nas <server-id>       # the daemon line of `irsync id list` there
+  irsync server add nas <server-id> --relay transfer
+  irsync server rename nas backup
+  irsync server remove backup";
+
+    pub const CLIENT: &str = "\
+Examples:
+  irsync client list
+  irsync client add laptop <client-id>    # the client line of `irsync id list` there
+  irsync client set laptop all_exports=ro
+  irsync client rename laptop old-laptop
+  irsync client remove -f old-laptop      # with its grants";
+
+    pub const EXPORT: &str = "\
+Examples:
+  irsync export list
+  irsync export add photos:/srv/photos
+  irsync export set photos read_only=true
+  irsync export rename photos pictures
+  irsync export remove pictures";
+
+    pub const GRANT: &str = "\
+Examples:
+  irsync grant list
+  irsync grant add photos laptop
+  irsync grant add photos laptop --ro     # read-only
+  irsync grant list laptop                # what laptop may reach
+  irsync grant remove photos laptop";
+
+    pub const ID: &str = "\
+Examples:
+  irsync id list                          # each identity and its EndpointId
+  irsync id add                           # make the client's identity
+  irsync id add daemon                    # make the daemon's
+  irsync id set client ~/backup/irsync_key   # copy a saved key into place
+  irsync id remove -f daemon";
+
+    pub const CONFIG: &str = "\
+Examples:
+  irsync config list
+  irsync config get daemon.listen
+  irsync config set exports.photos.read_only true
+  irsync config unset servers.old";
+
+    pub const INDEX: &str = "\
+Examples:
+  irsync index ~/Photos
+  irsync index -n ~/Photos                # count only
+  irsync index --export photos            # as the daemon's account";
+
+    pub const PAIR: &str = "\
+Examples:
+  irsync pair myserver
+  irsync pair me@myserver --export photos=rw
+  irsync pair myserver --no-service";
+
+    pub const REMOTE: &str = "\
+Examples:
+  irsync remote nas export list
+  irsync remote nas export add photos:/srv/photos
+  irsync remote nas grant add photos laptop
+  irsync remote nas client list
+  irsync remote nas show
+  irsync remote nas index photos";
+
+    pub const REMOTE_EXPORT: &str = "\
+Examples:
+  irsync remote nas export list
+  irsync remote nas export add 'photos:~/Photos'
+  irsync remote nas export set photos read_only=true
+  irsync remote nas export rename photos pictures
+  irsync remote nas export remove pictures";
+
+    pub const REMOTE_GRANT: &str = "\
+Examples:
+  irsync remote nas grant list
+  irsync remote nas grant add photos laptop --ro
+  irsync remote nas grant remove photos laptop";
+
+    pub const REMOTE_CLIENT: &str = "\
+Examples:
+  irsync remote nas client list
+  irsync remote nas client add laptop <client-id>
+  irsync remote nas client set laptop admin=ro
+  irsync remote nas client remove laptop";
+
+    pub const REMOTE_CONFIG: &str = "\
+Examples:
+  irsync remote nas config list
+  irsync remote nas config get daemon.listen";
+}
+
+/// The short help of irsync itself.
+fn short_top() -> clap::Command {
+    Args::command_tree()
+        .help_template(SHORT_TEMPLATE)
+        .after_help(examples::TOP)
+}
+
+/// A bare `irsync`: the short help, exit 2, as clap prints a help for a
+/// command that needs more.
+fn top_help() -> clap::Error {
+    short_top()
+        .arg_required_else_help(true)
+        .try_get_matches_from(["irsync"])
+        .expect_err("no arguments: the help")
+}
+
+/// The command at `path` (`["remote", "export"]`) typed without its
+/// subcommand: its short help, exit 2, as for a bare `irsync`.
+fn bare_help(path: &[&str]) -> clap::Error {
+    let mut c = Args::command_tree();
+    c.build();
+    let mut sub = &c;
+    for name in path {
+        sub = sub.find_subcommand(name).expect("a subcommand");
+    }
+    let bin = sub.get_bin_name().unwrap_or(sub.get_name()).to_string();
+    sub.clone()
+        .arg_required_else_help(true)
+        .try_get_matches_from([bin])
+        .expect_err("no arguments: the help")
+}
+
+/// The command a line names but cannot run, for want of its subcommand.
+fn bare_command(cmd: &Option<Command>) -> Option<&'static [&'static str]> {
+    let path: &'static [&'static str] = match cmd.as_ref()? {
+        Command::Server(ServerArgs { cmd: None }) => &["server"],
+        Command::Client(ClientArgs { cmd: None }) => &["client"],
+        Command::Export(ExportArgs { cmd: None }) => &["export"],
+        Command::Grant(GrantArgs { cmd: None }) => &["grant"],
+        Command::Id(IdArgs { cmd: None }) => &["id"],
+        Command::Config(ConfigArgs { cmd: None }) => &["config"],
+        Command::Remote(RemoteArgs { cmd: None, .. }) => &["remote"],
+        Command::Remote(RemoteArgs { cmd: Some(r), .. }) => match r {
+            RemoteCmd::Export(RemoteExportArgs { cmd: None }) => &["remote", "export"],
+            RemoteCmd::Grant(GrantArgs { cmd: None }) => &["remote", "grant"],
+            RemoteCmd::Client(ClientArgs { cmd: None }) => &["remote", "client"],
+            RemoteCmd::Config(RemoteConfigArgs { cmd: None }) => &["remote", "config"],
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(path)
+}
+
+/// A lone first word that is no command and no path: `irsync bogus` is a
+/// mistyped command more likely than a sync missing its DEST.
+fn unknown_command(word: &str) -> Option<clap::Error> {
+    let wordlike = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    if !wordlike || Path::new(word).exists() {
+        return None;
+    }
+    Some(clap::Error::raw(
+        clap::error::ErrorKind::InvalidSubcommand,
+        format!(
+            "unrecognized command '{word}'\n\n{}",
+            short_top().render_help()
+        ),
+    ))
+}
 
 impl Args {
     /// The command with the help template applied to the subcommands too,
@@ -154,6 +343,9 @@ impl Args {
         };
         reject_sync_args_with_command(&m)?;
         let mut args = Args::from_arg_matches(&m)?;
+        if let Some(path) = bare_command(&args.cmd) {
+            return Err(bare_help(path));
+        }
         args.cmd = match args.cmd.take() {
             None => {
                 let mut s = std::mem::take(&mut args.sync);
@@ -222,6 +414,9 @@ impl Args {
                 cmd: Some(IdCmd::Generate { out, .. }),
                 ..
             })) => opt(out),
+            Some(Command::Id(IdArgs {
+                cmd: Some(IdCmd::Set { key, .. }),
+            })) => one(key),
             _ => {}
         }
     }
@@ -302,6 +497,10 @@ fn sub_matches<'a>(m: &'a clap::ArgMatches, name: &str) -> &'a clap::ArgMatches 
 /// every usage error exits 2. Read as any sync operand: on Windows
 /// `irsync C:` is the drive, so a usage error.
 fn sync_or_list(s: SyncArgs, m: &clap::ArgMatches) -> Result<Command, clap::Error> {
+    // Nothing to sync: `irsync` alone, or with flags only.
+    if s.paths.is_empty() {
+        return Err(top_help());
+    }
     let locations = s
         .paths
         .iter()
@@ -309,6 +508,11 @@ fn sync_or_list(s: SyncArgs, m: &clap::ArgMatches) -> Result<Command, clap::Erro
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| usage_error(&e))?;
     if let [one] = locations.as_slice() {
+        if !one.is_remote() {
+            if let Some(e) = unknown_command(&s.paths[0]) {
+                return Err(e);
+            }
+        }
         if one.is_remote() {
             reject_sync_only_args(m)?;
             let mut paths = s.paths;
@@ -434,30 +638,32 @@ pub enum Command {
     /// their index, so a destination irsync did not create contributes
     /// chunks and rename candidates from the first session on. Exits 23
     /// when a file could not be read or a directory could not be listed.
+    #[command(after_help = examples::INDEX, arg_required_else_help = true)]
     Index(IndexArgs),
     /// Manage the servers this machine connects to (edits irsync.toml).
-    /// With no subcommand, runs `list`.
+    #[command(after_help = examples::SERVER)]
     Server(ServerArgs),
     /// Manage the clients this machine's daemon lets in (edits irsync.toml).
-    /// With no subcommand, runs `list`.
+    #[command(after_help = examples::CLIENT)]
     Client(ClientArgs),
     /// Manage exports (edits irsync.toml).
-    /// With no subcommand, runs `list`.
+    #[command(after_help = examples::EXPORT)]
     Export(ExportArgs),
     /// Manage grants: who may use which export (edits irsync.toml).
-    /// With no subcommand, runs `list`.
+    #[command(after_help = examples::GRANT)]
     Grant(GrantArgs),
-    /// This machine's identities (the client's and the daemon's).
-    /// With no subcommand, runs `list`.
+    /// Manage this machine's identities: the client's and the daemon's.
+    #[command(after_help = examples::ID)]
     Id(IdArgs),
     /// Read and edit any key of the config file by its dotted path, as
     /// `git config` does: `config get daemon.listen`, `config set
     /// exports.photos.read_only true`.
-    /// With no subcommand, runs `list`.
+    #[command(after_help = examples::CONFIG)]
     Config(ConfigArgs),
     /// Set a server up over ssh: install irsync there, let this client in,
     /// start the daemon and save the server. Syncs then go over iroh; ssh is
     /// used only here.
+    #[command(after_help = examples::PAIR, arg_required_else_help = true)]
     Pair(PairArgs),
     /// Show the config files, identities, servers, clients and exports.
     Show(ShowArgs),
@@ -475,6 +681,7 @@ pub enum Command {
     ///
     /// Each command changes or reads the server's config file at once, as the
     /// same command does on the server itself.
+    #[command(after_help = examples::REMOTE, arg_required_else_help = true)]
     Remote(RemoteArgs),
     /// The server side of SSH onboarding, run by the client over ssh:
     /// makes sure the daemon identity exists, gives the client
@@ -566,20 +773,24 @@ pub struct RemoteArgs {
     #[arg(value_name = "SERVER")]
     pub server: String,
     #[command(subcommand)]
-    pub cmd: RemoteCmd,
+    pub cmd: Option<RemoteCmd>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum RemoteCmd {
-    /// Manage the server's exports. With no subcommand, runs `list`.
+    /// Manage the server's exports.
+    #[command(after_help = examples::REMOTE_EXPORT)]
     Export(RemoteExportArgs),
-    /// Manage the server's grants. With no subcommand, runs `list`.
+    /// Manage the server's grants.
+    #[command(after_help = examples::REMOTE_GRANT)]
     Grant(GrantArgs),
-    /// Manage the clients the server lets in. With no subcommand, runs `list`.
+    /// Manage the clients the server lets in.
+    #[command(after_help = examples::REMOTE_CLIENT)]
     Client(ClientArgs),
     /// Show the server's identity, clients and exports.
     Show,
-    /// Read the server's config file. With no subcommand, runs `list`.
+    /// Read the server's config file.
+    #[command(after_help = examples::REMOTE_CONFIG)]
     Config(RemoteConfigArgs),
     /// Hash an export's files on the server into its index, and wait until
     /// done. With no name, show the indexing runs since the daemon started.
@@ -653,15 +864,48 @@ pub struct IdArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum IdCmd {
-    /// List the identities this machine has: the client's, then the
-    /// daemon's when there is one, each under a `client:` or `daemon:`
-    /// label. A missing client identity is generated as for a sync; the
-    /// daemon's is never generated.
+    /// List the identities this machine has, one line each: `client` or
+    /// `daemon`, then its EndpointId. Makes none.
     List,
-    /// Print the public key line and EndpointId of the client (default),
-    /// the daemon, or both, each under a `client:` or `daemon:` label. A
-    /// missing client identity is generated as for a sync; a missing daemon
-    /// identity is an error, never generated.
+    /// Make an identity: a new Ed25519 key, and its public key as `.pub`
+    /// beside it. Prints its line as `list` does. Refuses to replace an
+    /// identity that exists unless --force is given.
+    Add {
+        /// `client` (the default) or `daemon`. Other names are refused
+        /// for now.
+        #[arg(value_enum, default_value_t = IdName::Client)]
+        name: IdName,
+        /// Replace an existing key. The old key is gone for good: every
+        /// grant made for it stops working.
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Copy an existing private key into place as identity NAME, replacing
+    /// the one there: to move an identity from another machine or a
+    /// backup. The file is copied as it is, encrypted or not.
+    Set {
+        /// `client` or `daemon`.
+        #[arg(value_enum)]
+        name: IdName,
+        /// The OpenSSH Ed25519 private key to copy.
+        #[arg(value_name = "KEYFILE")]
+        key: PathBuf,
+    },
+    /// Delete identity NAME: its private key and `.pub` file. Needs
+    /// --force, as the key is gone for good. Never deletes your ssh key.
+    Remove {
+        /// `client` or `daemon`.
+        #[arg(value_enum)]
+        name: IdName,
+        /// Delete it: every grant made for it stops working.
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// The older form of `list`: the public key line and EndpointId of the
+    /// client (default), the daemon, or both, each under a `client:` or
+    /// `daemon:` label. A missing client identity is generated as for a
+    /// sync; a missing daemon identity is an error, never generated.
+    #[command(hide = true)]
     Show {
         /// The daemon's identity instead of the client's.
         #[arg(long, conflicts_with = "all")]
@@ -670,9 +914,10 @@ pub enum IdCmd {
         #[arg(short = 'a', long)]
         all: bool,
     },
-    /// Generate an Ed25519 identity and print its public key line and
-    /// EndpointId. Refuses to overwrite an existing key or .pub file
-    /// unless --force is given.
+    /// The older form of `add`: generate an Ed25519 identity and print its
+    /// public key line and EndpointId. Refuses to overwrite an existing key
+    /// or .pub file unless --force is given.
+    #[command(hide = true)]
     Generate {
         /// The daemon's identity instead of the client's: at its
         /// configured path, or at --out.
@@ -687,6 +932,15 @@ pub enum IdCmd {
         #[arg(short, long)]
         force: bool,
     },
+}
+
+/// The identities a machine has. Only these two for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum IdName {
+    /// The key this machine connects to servers with.
+    Client,
+    /// The key this machine's daemon serves with.
+    Daemon,
 }
 
 #[derive(Debug, clap::Args)]
@@ -727,7 +981,8 @@ pub enum ClientCmd {
     Add {
         /// The name (no ':' or '/', not an EndpointId).
         name: String,
-        /// The client's EndpointId (`irsync id show` on that machine).
+        /// The client's EndpointId (the `client` line of `irsync id list`
+        /// on that machine).
         id: String,
     },
     /// Remove a client. Refused while grants name it.
@@ -968,7 +1223,7 @@ pub struct FilesArgs {
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
     /// Read an identity's passphrase from the first line of this file (else
-    /// IRSYNC_PASSPHRASE, else a prompt on a terminal). id generate encrypts
+    /// IRSYNC_PASSPHRASE, else a prompt on a terminal). id add encrypts
     /// the new key with it.
     #[arg(long, global = true, value_name = "PATH")]
     pub passphrase_file: Option<PathBuf>,
@@ -976,7 +1231,7 @@ pub struct FilesArgs {
     /// a listing, pair, remote, id and show (default: `[defaults]
     /// identity`; else on Unix id_ed25519 in the config directory, else
     /// ~/.ssh/id_ed25519; on Windows %USERPROFILE%\.irsync\id_ed25519;
-    /// generated if missing). id generate writes the new client key here.
+    /// generated if missing). id add writes the new client key here.
     #[arg(long, global = true, value_name = "FILE")]
     pub identity: Option<PathBuf>,
 }

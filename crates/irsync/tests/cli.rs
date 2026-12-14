@@ -503,7 +503,7 @@ fn subcommands_parse() {
         parse(&["gc", "--dry-run"]).cmd,
         Some(Command::Gc { dry_run: true, .. })
     ));
-    // `keygen` is gone; a lone word is a sync missing its DEST.
+    // `keygen` is gone: an unknown command.
     assert!(Args::try_parse_from(["irsync", "keygen"]).is_err());
     let a = parse(&["-av", "a", "b", "h:m/"]);
     assert!(matches!(a.cmd, Some(Command::Sync(_))));
@@ -1209,11 +1209,6 @@ fn id_and_show_parse() {
         Some(Command::Id(ref i))
             if matches!(i.cmd, Some(IdCmd::Generate { daemon: true, out: Some(ref p), .. }) if p == &PathBuf::from("/k"))
     ));
-    // A noun alone parses: it runs `list`.
-    for noun in ["id", "server", "client", "export", "grant", "config"] {
-        assert!(Args::try_parse_from(["irsync", noun]).is_ok(), "{noun}");
-    }
-    assert!(matches!(parse(&["id"]).cmd, Some(Command::Id(ref i)) if i.cmd.is_none()));
     assert!(Args::try_parse_from(["irsync", "id", "--daemon"]).is_err());
     let a = parse(&["show", "--config", "/c"]);
     assert!(matches!(a.cmd, Some(Command::Show(_))));
@@ -1311,11 +1306,6 @@ fn config_noun_parses() {
         parse(&["config", "--config", "/c", "list"]).files.config,
         Some("/c".into())
     );
-    // `config` alone is `config list`.
-    assert!(matches!(
-        parse(&["config"]).cmd,
-        Some(Command::Config(ref c)) if c.cmd.is_none()
-    ));
     assert!(Args::try_parse_from(["irsync", "config", "get"]).is_err());
 }
 
@@ -1741,7 +1731,7 @@ fn remote_export_set_and_rename_parse() {
     ]);
     match &a.cmd {
         Some(Command::Remote(r)) => match &r.cmd {
-            RemoteCmd::Export(e) => match &e.cmd {
+            Some(RemoteCmd::Export(e)) => match &e.cmd {
                 Some(RemoteExportCmd::Set { name, settings }) => {
                     assert_eq!(name, "photos");
                     assert_eq!(settings, &["read_only=true"]);
@@ -1759,7 +1749,7 @@ fn remote_export_set_and_rename_parse() {
         &a.cmd,
         Some(Command::Remote(r)) if matches!(
             &r.cmd,
-            RemoteCmd::Export(e) if matches!(
+            Some(RemoteCmd::Export(e)) if matches!(
                 &e.cmd,
                 Some(RemoteExportCmd::Rename { old, new }) if old == "photos" && new == "pictures"
             )
@@ -1796,5 +1786,174 @@ fn local_paths_keeps_a_relative_partial_dir_and_reads_a_rooted_one() {
             irsync_engine::platform::local_path(std::path::Path::new(r"\tmp"))
         );
         assert!(!got.to_string_lossy().ends_with('.'), "{got:?}");
+    }
+}
+
+/// The error `irsync ARGS` stops with, as its kind (clap's `ErrorKind`,
+/// by name), its exit code and its text.
+fn stop(args: &[&str]) -> (String, i32, String) {
+    let mut v = vec!["irsync"];
+    v.extend_from_slice(args);
+    let e = Args::try_parse_from(v).unwrap_err();
+    (format!("{:?}", e.kind()), e.exit_code(), e.to_string())
+}
+
+/// A command that needs more words (a noun, `remote`, `remote HOST`,
+/// a remote noun, `index`, `pair`, irsync itself) does nothing: it
+/// prints a short help with examples and exits 2 (#519).
+#[test]
+fn a_bare_command_prints_a_short_help_with_examples() {
+    for (args, usage) in [
+        (&[][..], "Usage: irsync"),
+        (&["server"], "Usage: irsync server"),
+        (&["client"], "Usage: irsync client"),
+        (&["export"], "Usage: irsync export"),
+        (&["grant"], "Usage: irsync grant"),
+        (&["id"], "Usage: irsync id"),
+        (&["config"], "Usage: irsync config"),
+        (&["index"], "Usage: irsync index"),
+        (&["pair"], "Usage: irsync pair"),
+        (&["remote"], "Usage: irsync remote"),
+        (&["remote", "nas"], "Usage: irsync remote"),
+        (
+            &["remote", "nas", "export"],
+            "Usage: irsync remote <SERVER> export",
+        ),
+        (
+            &["remote", "nas", "grant"],
+            "Usage: irsync remote <SERVER> grant",
+        ),
+        (
+            &["remote", "nas", "client"],
+            "Usage: irsync remote <SERVER> client",
+        ),
+        (
+            &["remote", "nas", "config"],
+            "Usage: irsync remote <SERVER> config",
+        ),
+        // A file flag is no subcommand: still the help.
+        (&["client", "--config", "/c"], "Usage: irsync client"),
+        (&["-v", "id"], "Usage: irsync id"),
+    ] {
+        let (kind, code, text) = stop(args);
+        assert_eq!(
+            kind, "DisplayHelpOnMissingArgumentOrSubcommand",
+            "{args:?}: {text}"
+        );
+        assert_eq!(code, 2, "{args:?}");
+        assert!(text.contains(usage), "{args:?}: {text}");
+        assert!(text.contains("Examples:"), "{args:?}: {text}");
+        // Short: the sync flags and the quick start are for --help.
+        assert!(!text.contains("--bwlimit"), "{args:?}: {text}");
+        assert!(!text.contains("Quick start"), "{args:?}: {text}");
+    }
+    // The commands that need nothing still run.
+    assert!(matches!(parse(&["daemon"]).cmd, Some(Command::Daemon(_))));
+    assert!(matches!(parse(&["gc"]).cmd, Some(Command::Gc { .. })));
+    assert!(matches!(parse(&["show"]).cmd, Some(Command::Show(_))));
+}
+
+/// A first word that is no command and no path says so, with the short
+/// help, instead of asking for SRC and DEST (#519).
+#[test]
+fn an_unknown_first_word_is_an_unknown_command() {
+    for word in ["bogus", "lsit", "keygen"] {
+        let (kind, code, text) = stop(&[word]);
+        assert_eq!(kind, "InvalidSubcommand", "{word}: {text}");
+        assert_eq!(code, 2);
+        assert!(
+            text.contains(&format!("unrecognized command '{word}'")),
+            "{text}"
+        );
+        assert!(text.contains("Examples:"), "{text}");
+        assert!(!text.contains("<SRC>"), "{text}");
+    }
+    // A path alone is still a sync missing its DEST.
+    for path in ["./bogus", "/no/such/dir", "."] {
+        let (_, code, text) = stop(&[path]);
+        assert_eq!(code, 2);
+        assert!(text.contains("<SRC>... <DEST>"), "{path}: {text}");
+    }
+}
+
+/// `id` reads like the other nouns: `list`, `add [-f] [NAME]`, `set
+/// NAME KEYFILE`, `remove -f NAME`. NAME is `client` or `daemon`.
+/// `show` and `generate` still parse but are not in the help (#519).
+#[test]
+fn id_takes_list_add_set_and_remove() {
+    use irsync_cli::cli::{IdCmd, IdName};
+    let id = |args: &[&str]| match parse(args).cmd {
+        Some(Command::Id(i)) => i.cmd.expect("a subcommand"),
+        c => panic!("{args:?}: {c:?}"),
+    };
+    assert!(matches!(id(&["id", "list"]), IdCmd::List));
+    assert!(matches!(
+        id(&["id", "add"]),
+        IdCmd::Add {
+            name: IdName::Client,
+            force: false
+        }
+    ));
+    assert!(matches!(
+        id(&["id", "add", "daemon", "-f"]),
+        IdCmd::Add {
+            name: IdName::Daemon,
+            force: true
+        }
+    ));
+    assert!(matches!(
+        id(&["id", "add", "--force", "client"]),
+        IdCmd::Add {
+            name: IdName::Client,
+            force: true
+        }
+    ));
+    match id(&["id", "set", "daemon", "/k"]) {
+        IdCmd::Set {
+            name: IdName::Daemon,
+            key,
+        } => assert_eq!(key, PathBuf::from("/k")),
+        c => panic!("{c:?}"),
+    }
+    assert!(matches!(
+        id(&["id", "remove", "client"]),
+        IdCmd::Remove {
+            name: IdName::Client,
+            force: false
+        }
+    ));
+    assert!(matches!(
+        id(&["id", "remove", "-f", "daemon"]),
+        IdCmd::Remove {
+            name: IdName::Daemon,
+            force: true
+        }
+    ));
+    // Other names are refused for now; set and remove need their words.
+    for args in [
+        &["id", "add", "laptop"][..],
+        &["id", "set", "daemon"],
+        &["id", "set", "laptop", "/k"],
+        &["id", "remove"],
+        &["id", "add", "--out", "/k"],
+    ] {
+        let (_, code, text) = stop(args);
+        assert_eq!(code, 2, "{args:?}: {text}");
+    }
+    let (_, _, text) = stop(&["id", "add", "laptop"]);
+    assert!(text.contains("client") && text.contains("daemon"), "{text}");
+    // The old verbs are hidden, not gone.
+    let (_, _, help) = stop(&["id", "--help"]);
+    for verb in ["list", "add", "set", "remove"] {
+        assert!(
+            help.lines().any(|l| l.trim_start().starts_with(verb)),
+            "{verb}: {help}"
+        );
+    }
+    for verb in ["show", "generate"] {
+        assert!(
+            !help.lines().any(|l| l.trim_start().starts_with(verb)),
+            "{verb}: {help}"
+        );
     }
 }
