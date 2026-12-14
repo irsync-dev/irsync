@@ -52,9 +52,10 @@ permissions:
 jobs:
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
-    # The VM uses the runner's hardware virtualisation on x86_64. arm64
-    # runs emulated on the same runner, much slower, hence its own limit.
-    runs-on: ubuntu-26.04
+    # Each arch on a runner of its own CPU, so the VM can use the CPU
+    # directly (KVM) instead of emulating it: an emulated arm64 build on
+    # an x86_64 runner took two hours (#696).
+    runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
     timeout-minutes: ${{ matrix.minutes }}
@@ -62,8 +63,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 60}
-          - {arch: aarch64, target: aarch64-unknown-freebsd, minutes: 340}
+          - {arch: x86_64, target: x86_64-unknown-freebsd, runner: ubuntu-26.04, minutes: 60}
+          - {arch: aarch64, target: aarch64-unknown-freebsd, runner: ubuntu-26.04-arm, minutes: 340}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +80,11 @@ jobs:
             exit 1
           fi
 
+      # Without /dev/kvm the VM emulates the CPU, many times slower.
+      - name: Check for KVM
+        run: |
+          ls -l /dev/kvm || echo "::warning::No /dev/kvm on this runner, so the VM is emulated."
+
       # Boots the VM, copies the checkout in, runs the script as root, and
       # copies the folder back (freebsd-out/ with the tarball).
       - name: Build in a FreeBSD VM
@@ -87,6 +93,9 @@ jobs:
           release: ${{ inputs.freebsd }}
           arch: ${{ matrix.arch }}
           sync: rsync
+          # 6 GB (the default) is too little for the final link of irsync
+          # (fat LTO, one codegen unit): it was killed on arm64 (#696).
+          mem: 12288
           run: .github/scripts/freebsd-vm.sh
 
       # No `if:`: a failed build means no tarball.
