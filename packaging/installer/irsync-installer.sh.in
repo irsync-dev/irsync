@@ -157,9 +157,23 @@ directory instead of downloading."
         target=x86_64-unknown-linux-musl
         sha=@SHA256_X86_64_UNKNOWN_LINUX_MUSL@ ;;
       *)
+        # The Tier 3 targets (ADR-0045): a release may carry their tarballs,
+        # which this installer does not install.
+        case $os/$arch in
+          Darwin/x86_64) extra=x86_64-apple-darwin ;;
+          FreeBSD/amd64 | FreeBSD/x86_64) extra=x86_64-unknown-freebsd ;;
+          FreeBSD/arm64 | FreeBSD/aarch64) extra=aarch64-unknown-freebsd ;;
+          *) extra= ;;
+        esac
+        hint=
+        if [ -n "$extra" ]; then
+          hint=". For this system a release may carry a best-effort build,
+    irsync-$extra.tar.xz, listed under \"Best-effort builds\" in its notes:
+    download it with its .sha256 and .minisig, check it and unpack it by hand"
+        fi
         die "there is no irsync build for $os $arch. Builds exist for
     aarch64-apple-darwin (macOS on Apple silicon), aarch64-unknown-linux-musl
-    and x86_64-unknown-linux-musl (Linux). Releases are listed at $page" ;;
+    and x86_64-unknown-linux-musl (Linux). Releases are listed at $page$hint" ;;
     esac
     name=irsync-$target.tar.xz
     url=$base_url/$name
