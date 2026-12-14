@@ -112,6 +112,28 @@ async fn dry_run_verbose_lists_links() {
     }
 }
 
+/// `-v` lists a symlink it made as rsync does, `link -> target` (#715);
+/// `-i` shows its itemize line instead, and without `-v` nothing.
+#[tokio::test]
+async fn verbose_lists_links() {
+    let events = || {
+        vec![
+            Event::FileDone(rp("top.txt"), 3),
+            Event::Itemized(rp("d/link"), "cL+++++++++".into()),
+            Event::Linked(rp("d/link"), b"../top.txt".to_vec()),
+        ]
+    };
+    for (v, itemize, want) in [
+        (1, false, "top.txt\nd/link -> ../top.txt\n"),
+        (1, true, "cL+++++++++ d/link\n"),
+        (0, false, ""),
+    ] {
+        let buf = Buf::default();
+        feed(reporter(&buf, false, v, false, itemize), events()).await;
+        assert_eq!(buf.text(), want, "-v {v}, -i {itemize}");
+    }
+}
+
 #[tokio::test]
 async fn verbose_lists_each_file() {
     let buf = Buf::default();

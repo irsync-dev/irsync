@@ -264,7 +264,7 @@ export.
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
 | `FileAck` | receiver to sender | How the file ended: `DONE`, `HASH_MISMATCH` or `WRITE_ERROR` (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
 | `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver drops it without a reply. |
-| `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-n -v`; in a dry run, with a symlink's target. |
+| `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
 | `Settle` | receiver to sender | With `--paranoid` (not on a dry run), once, in place of the first `SessionDone`: every path is planned and no file is in flight. The sender stats every file it listed again. |
 | `Replan` | sender to receiver | After `Settle`: a listed file that changed since it was listed or last hashed: its entry as it is now, path included. The receiver plans it again, under a new file id. |

@@ -663,6 +663,23 @@ impl Planner {
             .fetch_add(size, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// A link a real run made: its `-i` code, to a daemon's client with the
+    /// link's target (for its `-v` line) and on the local bus.
+    async fn itemize_link(&self, path: &RelPath, code: String, target: Vec<u8>) {
+        if self.ctx.opts.itemize && self.ctx.meter.side() == Side::Daemon {
+            self.out
+                .send_paced(Msg::Itemized(Itemized {
+                    path: path.as_bytes().to_vec(),
+                    code: code.clone(),
+                    link_target: target.clone(),
+                }))
+                .await;
+        }
+        let bus = &self.ctx.bus;
+        bus.emit(crate::session::Event::Itemized(path.clone(), code));
+        bus.emit(crate::session::Event::Linked(path.clone(), target));
+    }
+
     fn touch_parent(&mut self, path: &RelPath) {
         if !path.as_bytes().is_empty() {
             self.report.touched.insert(parent_of(path));
@@ -861,13 +878,18 @@ impl Planner {
             }
         }
         let mut deferred = None;
+        // A link a real run makes is itemized once it is there, as rsync
+        // does: its code and target.
+        let mut link_made = None;
         if decision != Decision::Skip {
             if dst.is_none() {
                 self.report.created += 1;
             }
             let (p, local) = (&self.popts.preserve, self.popts.families);
             let code = itemize(&decision, Some(&src), dst.as_ref(), '>', p, local);
-            if decision == Decision::Delta && !self.ctx.opts.dry_run {
+            if decision == Decision::Symlink && !self.ctx.opts.dry_run {
+                link_made = Some((code, src.entry.link_target.clone()));
+            } else if decision == Decision::Delta && !self.ctx.opts.dry_run {
                 // Itemized by the receiver once the chunk list shows whether
                 // the content changed (a `touch` is an attribute update).
                 let meta = dst
@@ -885,7 +907,7 @@ impl Planner {
                 // link stalls the planner instead of the queue growing.
                 if self.ctx.opts.itemize && self.ctx.meter.side() == Side::Daemon {
                     // A dry run's link goes with its target, for `-n -v`.
-                    let link_target = if self.ctx.opts.dry_run && decision == Decision::Symlink {
+                    let link_target = if decision == Decision::Symlink {
                         src.entry.link_target.clone()
                     } else {
                         Vec::new()
@@ -1121,6 +1143,9 @@ impl Planner {
                 self.made(&new_name);
                 if creates {
                     let _ = self.events.send(Ev::Recv(Done::Created));
+                }
+                if let Some((code, target)) = link_made {
+                    self.itemize_link(&path, code, target).await;
                 }
             }
             Err(e) => {

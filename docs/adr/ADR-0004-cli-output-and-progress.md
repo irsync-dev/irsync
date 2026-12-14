@@ -608,8 +608,9 @@ Feedback and a review of the block led to changes that amend section 4:
     `crates/irsync-engine/src/session/engine.rs`).
   - `-n -v` listed files only, not the symlinks it would make. Since
     changed: it lists each as rsync does, `link -> target`, on a pull
-    and a push (`Event::WouldLink`, #706). A real run with `-v` still
-    lists files only.
+    and a push (`Event::WouldLink`, #706). A real run with `-v` lists
+    each link it made the same way, once it is there (`Event::Linked`,
+    #715).
   - In `--stats`, "Number of files" was recorded as approximate
     (hard-link classification), and the block leaves out rsync's "File
     list generation time" and "File list transfer time". The two lines

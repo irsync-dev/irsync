@@ -296,8 +296,9 @@ pub(crate) fn set_sync_options(req: &mut SyncRequest, o: &SyncOptions, filters: 
     req.max_delete = o.max_delete;
     req.dry_run = o.dry_run;
     req.ignore_errors = o.ignore_errors;
-    // `-n -v` lists what a push would transfer: only the daemon knows.
-    req.itemize = o.itemize || (o.dry_run && o.verbose > 0);
+    // `-v` lists what a push would transfer and the links it makes: only
+    // the daemon knows.
+    req.itemize = o.itemize || o.verbose > 0;
     req.update_only = o.update_only;
     req.no_rename_detection = o.no_rename_detection;
     req.numeric_ids = o.numeric_ids;
