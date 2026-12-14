@@ -162,15 +162,13 @@ state_dir
   Where the client and the daemon keep their indexes, sessions and
   partial-file records.
 
-The client's key is identity in DEFAULTS. It is looked up the way ssh picks
-one: --identity; else identity when the file sets it; else
-~/.config/irsync/id_ed25519 when it exists; else ~/.ssh/id_ed25519 when it
-exists, read as it is and never written; else a key generated at
-~/.config/irsync/id_ed25519. A key named by --identity or identity is the
-whole answer: when it is missing, a key is generated there. An encrypted key
-needs a passphrase, from --passphrase-file, IRSYNC_PASSPHRASE or a prompt on a
-terminal. To make an encrypted key, run irsync id add --passphrase-file PATH.
-Only file-based Ed25519 keys work.
+The client's key is --identity; else identity in DEFAULTS; else
+~/.config/irsync/id_ed25519. irsync never makes a key on its own and never
+reads ~/.ssh: when the key is missing, a command that needs it stops and says
+to run irsync id add. An encrypted key needs a passphrase, from
+--passphrase-file, IRSYNC_PASSPHRASE or a prompt on a terminal. To make an
+encrypted key, run irsync id add --passphrase-file PATH. Only file-based
+Ed25519 keys work.
 
 On Windows the default client key is %USERPROFILE%\.irsync\id_ed25519, both
 the one looked for and the one generated, and .ssh is never looked in. The
@@ -430,8 +428,8 @@ restarted.
 
 identity
 
-  Default: ~/.config/irsync/daemon_ed25519. The daemon's private key,
-  generated when missing.
+  Default: ~/.config/irsync/daemon_ed25519. The daemon's private key.
+  irsync id add daemon makes it; the daemon does not start without it.
 
 idle_timeout
 

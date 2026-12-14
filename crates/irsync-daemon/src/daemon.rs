@@ -1497,20 +1497,23 @@ fn probe_socket_buffers() -> Option<irsync_engine::net::udp_buffers::BufferProbe
     Some(p)
 }
 
-fn load_or_generate_identity(path: &Path, pass: &PassphraseSource) -> Result<SecretKey> {
-    let (secret, generated) =
-        irsync_engine::identity::load_or_generate(path, pass, "irsync-daemon")
-            .with_context(|| format!("identity {}", path.display()))?;
-    if generated {
-        tracing::info!(path = %path.display(), "generated daemon identity");
+/// The daemon's key. It is never made here: a missing one is an error that
+/// says how to make it.
+fn load_identity(path: &Path, pass: &PassphraseSource) -> Result<SecretKey> {
+    use irsync_engine::identity::{load_existing, IdentityError, KeyRole};
+    match load_existing(path, pass, KeyRole::Daemon) {
+        // The error names the path already.
+        Err(e @ (IdentityError::NoKey { .. } | IdentityError::NoKeyWithPassphraseFile(_))) => {
+            Err(e.into())
+        }
+        r => r.with_context(|| format!("identity {}", path.display())),
     }
-    Ok(secret)
 }
 
-/// The daemon's endpoint for `settings`: its identity (generated when
-/// missing), listen sockets, relay, discovery and port mapping.
+/// The daemon's endpoint for `settings`: its identity, listen sockets,
+/// relay, discovery and port mapping.
 async fn endpoint_from_settings(settings: &Settings, pass: &PassphraseSource) -> Result<Endpoint> {
-    let secret = load_or_generate_identity(&settings.daemon.identity, pass)?;
+    let secret = load_identity(&settings.daemon.identity, pass)?;
     let bind_addrs = listen_sockets(&settings.daemon.listen).await?;
     let opts = daemon_endpoint_opts(&settings.daemon, secret, bind_addrs);
     if settings.daemon.discovery.dht && opts.relay == Relay::Disabled {
@@ -1547,11 +1550,13 @@ pub async fn run_from_settings(
         allow_open: settings.unsafe_config_allowed,
         ..pass.clone()
     };
-    // With --passphrase-file and no key the daemon refuses below; refuse
-    // here instead, before the lock writes anything.
-    let identity = &settings.daemon.identity;
-    irsync_engine::identity::refuse_to_generate_with_passphrase_file(identity, pass)
-        .with_context(|| format!("identity {}", identity.display()))?;
+    // Without its key the daemon refuses below; refuse here instead,
+    // before the lock writes anything.
+    irsync_engine::identity::require_existing(
+        &settings.daemon.identity,
+        pass,
+        irsync_engine::identity::KeyRole::Daemon,
+    )?;
     // Held until this function returns; a second daemon on the same state
     // dir fails here, before it binds anything.
     let _lock = crate::daemon_lock::acquire(&settings.state_dir)?;

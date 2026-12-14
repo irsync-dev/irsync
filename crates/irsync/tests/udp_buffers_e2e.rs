@@ -77,6 +77,7 @@ fn push(
         );
         String::from_utf8(o.stdout).unwrap()
     };
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()

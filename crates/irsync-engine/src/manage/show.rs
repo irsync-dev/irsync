@@ -63,20 +63,25 @@ pub fn export_blocks(exports: &Exports, clients: &Clients) -> String {
 /// The report: the config file, the identities (`client` is the id and
 /// the public key line, then the daemon's id), servers and clients (`server_lines` and
 /// `client_lines`, what `server list` and `client list` print) and
-/// exports, each section under its name. `daemon` is none when this
-/// machine has no daemon key.
+/// exports, each section under its name. `client` and `daemon` are none
+/// when this machine has no such key.
 pub fn report(
     paths: &Paths,
     config: &Config,
     server_lines: &[String],
     client_lines: &[String],
-    client: (&EndpointId, &str),
+    client: Option<(&EndpointId, &str)>,
     daemon: Option<&EndpointId>,
 ) -> String {
     let clients = &config.clients;
     let exports = &config.exports;
     let mut out = file_line("config", &paths.config);
-    let _ = writeln!(out, "client identity: {}\n{}", client.0, client.1);
+    match client {
+        Some((id, line)) => {
+            let _ = writeln!(out, "client identity: {id}\n{line}");
+        }
+        None => out.push_str("client identity: none (irsync id add makes one)\n"),
+    }
     match daemon {
         Some(id) => {
             let _ = writeln!(out, "daemon identity: {id}");

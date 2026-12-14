@@ -259,6 +259,7 @@ fn sighup_makes_the_daemon_listen_anew_and_serve_there() {
         );
         String::from_utf8(o.stdout).unwrap()
     };
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()

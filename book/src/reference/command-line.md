@@ -342,7 +342,7 @@ These have no rsync counterpart.
 | `--no-mdns` | Do not look the daemon up with mDNS on the local network for this run. |
 | `--address ADDR` | Dial the daemon at `ip:port`, `[ipv6]:port` or `host:port` directly; repeatable. Turns the relay, DNS, DHT, mDNS and the port mapper off, and binds the client to the local address it dials from (see [Keep to one path](../how-to/direct-and-relay.md#keep-to-one-path)). The daemon's `EndpointId` is still required and still checked. |
 | `--config PATH` | The config file. Default: `~/.config/irsync/irsync.toml`; on Windows `%APPDATA%\irsync\irsync.toml`. |
-| `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519` when it exists, else `~/.ssh/id_ed25519` when it exists, else a key generated at `~/.config/irsync/id_ed25519`. On Windows the default is `%USERPROFILE%\.irsync\id_ed25519`, looked for and generated there; `.ssh` is never used. A named file is the whole answer: when it is missing, a key is generated there. |
+| `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519`; on Windows `%USERPROFILE%\.irsync\id_ed25519`. `.ssh` is never used. No key is made on the way: when the file is missing, the command stops and says to run `irsync id add`. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted key from the first line of this file. Without it, `IRSYNC_PASSPHRASE` is used, else a prompt when stdin is a terminal. |
 | `--no-resume` | Start a fresh plan instead of resuming a dormant session. Partial files are still picked up. |
 | `--no-rename-detection` | Do not fill files from other files on the receiving side that hold the same content or parts of it, so a moved or copied file is transferred again. A changed file still reuses its own old version. |
@@ -428,8 +428,7 @@ and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
 - `-q` logs errors only and prints no summary. It wins over `-v`. A
   management command or `pair` then also leaves out the lines that say what it
   did, such as `removed server myserver from …`. What the command is run for,
-  such as a list or an id, still prints, and so do errors and the note that a
-  key was generated.
+  such as a list or an id, still prints, and so do errors.
 - `RUST_LOG` overrides the log level.
 - `--config PATH` names the config file for every command:
   `irsync --config f server list`.
@@ -437,10 +436,8 @@ and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
   commands that load one. The passphrase is the first line of the file; its
   line ending (LF or CR+LF) is not part of it, and nothing else is trimmed.
   Commands that load no key ignore the flag. `irsync id add` uses it to
-  write the new key encrypted. A key generated automatically is never
-  encrypted. So the commands that would generate a missing key (a sync, a
-  listing, `show`, `export add` and the daemon) fail instead. They write
-  nothing and name `irsync id add --passphrase-file PATH`. The file must be for its owner only (`chmod 600`); see
+  write the new key encrypted. A command that needs a key that is missing
+  names `irsync id add --passphrase-file PATH` when the flag is given. The file must be for its owner only (`chmod 600`); see
   [File permissions](configuration.md#file-permissions).
 - `--identity FILE` names the client's key for every command that uses it:
   a sync, a listing, `pair`, `remote`, `id` and `show`.
@@ -449,8 +446,7 @@ and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
 - `irsync show --redacted[=yes|no]` hides names, paths, ids, host and user
   by default; `no` shows them. See [Management commands](management.md#show).
 - `irsync show` reads only the public half of each key, so it never needs a
-  passphrase. It generates the client's key when there is none; with
-  `--passphrase-file` it fails instead, as above.
+  passphrase. A key that is missing shows as `none`; `show` makes none.
 
 Any other sync option given before a command is an error, for example
 `-a is a sync option and cannot be used with 'gc'`. That holds for `sync`

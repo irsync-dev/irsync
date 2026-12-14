@@ -600,7 +600,6 @@ fn no_folders_name_no_locations() {
     let l = super::locations_with(&none, [nothing, nothing, nothing]);
     assert_eq!(l.config, None);
     assert_eq!(l.state, None);
-    assert_eq!(l.key, None);
     assert_eq!(l.identity, None);
     let roaming = |k: &str| (k == "APPDATA").then(|| r"C:\r".into());
     let l = super::locations_with(&roaming, [nothing, nothing, nothing]);
@@ -626,7 +625,7 @@ fn relative_variables_are_unset() {
     let l = super::locations_with(&relative, [nothing, nothing, nothing]);
     assert_eq!(l.config, None);
     assert_eq!(l.state, None);
-    assert_eq!(l.key, None);
+    assert_eq!(l.identity, None);
 }
 
 #[test]

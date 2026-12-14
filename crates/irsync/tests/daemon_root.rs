@@ -29,6 +29,12 @@ fn home(text: &str) -> (tempfile::TempDir, PathBuf) {
     let home = d.path().join("home");
     std::fs::create_dir_all(home.join(".config/irsync")).unwrap();
     irsync_engine::fs::private::write(home.join(".config/irsync/irsync.toml"), text).unwrap();
+    // The daemon never makes its own key.
+    irsync_engine::identity::generate_openssh(
+        &home.join(".config/irsync/daemon_ed25519"),
+        "irsync-daemon",
+    )
+    .unwrap();
     (d, home)
 }
 
@@ -90,6 +96,10 @@ fn really_root() -> bool {
 #[test]
 fn as_root_the_daemon_refuses_and_creates_nothing() {
     let (_d, home) = home(&config(""));
+    // No key either: the refusal comes before the key is looked at.
+    for f in ["daemon_ed25519", "daemon_ed25519.pub"] {
+        std::fs::remove_file(home.join(".config/irsync").join(f)).unwrap();
+    }
     let r = daemon(&home, true, &[]);
     assert!(!r.started, "{}", r.err);
     assert_eq!(r.code, Some(1), "{}", r.err);

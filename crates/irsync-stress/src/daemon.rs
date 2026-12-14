@@ -105,20 +105,43 @@ pub fn write_private(path: &Path, text: &str) -> Result<()> {
 /// the config file of whoever runs the tool.
 pub fn client_id_generate(irsync: &Path, config_dir: &Path) -> Result<(PathBuf, String, String)> {
     let key = config_dir.join("id_ed25519");
+    let (pub_line, id) = id_generate(irsync, config_dir, &key, false)?;
+    Ok((key, pub_line, id))
+}
+
+/// Runs `irsync id generate --daemon --out <config_dir>/daemon_ed25519`,
+/// the key [`write_config`] names, unless it is there already: the daemon
+/// never makes its own key. Returns the key's path.
+pub fn daemon_id_generate(irsync: &Path, config_dir: &Path) -> Result<PathBuf> {
+    let key = config_dir.join("daemon_ed25519");
+    if key.symlink_metadata().is_err() {
+        id_generate(irsync, config_dir, &key, true)?;
+    }
+    Ok(key)
+}
+
+/// Runs `irsync id generate [--daemon] --out KEY` with `<config_dir>/home`
+/// as its home; returns the public key line and the EndpointId it printed.
+fn id_generate(
+    irsync: &Path,
+    config_dir: &Path,
+    key: &Path,
+    daemon: bool,
+) -> Result<(String, String)> {
     let home = config_dir.join("home");
     std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
+    let mut cmd = Command::new(irsync);
+    cmd.args(["id", "generate"]);
+    if daemon {
+        cmd.arg("--daemon");
+    }
+    cmd.arg("--out").arg(key);
     let out = process::output(
-        sys::private_profile(
-            Command::new(irsync)
-                .args(["id", "generate", "--out"])
-                .arg(&key),
-            &home,
-            None,
-        )
-        .env_remove("IRSYNC_PASSPHRASE")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped()),
+        sys::private_profile(&mut cmd, &home, None)
+            .env_remove("IRSYNC_PASSPHRASE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
     )
     .with_context(|| format!("cannot run {} id generate", irsync.display()))?;
     if !out.status.success() {
@@ -141,7 +164,7 @@ pub fn client_id_generate(irsync: &Path, config_dir: &Path) -> Result<(PathBuf, 
         .filter(|l| !l.is_empty())
         .ok_or_else(|| anyhow!("irsync id generate printed no endpoint id line"))?
         .to_string();
-    Ok((key, pub_line, id))
+    Ok((pub_line, id))
 }
 
 #[derive(Debug, Clone, PartialEq)]

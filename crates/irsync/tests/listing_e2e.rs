@@ -43,6 +43,7 @@ fn setup() -> Setup {
     std::fs::write(photos.join("b.jpg"), b"b").unwrap();
     let daemon = spawn_daemon_binary(&server);
     let (daemon_id, listen) = (daemon.id, daemon.listen);
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()
@@ -95,6 +96,7 @@ fn host_colon_lists_reachable_exports_with_real_paths() {
     // A client with no grant learns nothing.
     let other = s.server.parent().unwrap().join("other").join("home");
     std::fs::create_dir_all(&other).unwrap();
+    common::bin::add_client_key(&other);
     let o = irsync(&other, &["--address", &s.address, &operand]);
     assert!(!o.status.success());
     assert!(
@@ -114,6 +116,7 @@ fn host_colon_says_when_nothing_is_shared() {
         std::fs::create_dir_all(d).unwrap();
     }
     let daemon = spawn_daemon_binary(&server);
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()
@@ -222,6 +225,7 @@ fn directory_listing_leaves_no_state() {
 #[test]
 fn listing_an_unreachable_path_prints_the_hint() {
     let s = setup();
+    common::bin::add_client_key(&s.client);
     let client_id = ok(&s.client, &["id", "show"])
         .lines()
         .last()

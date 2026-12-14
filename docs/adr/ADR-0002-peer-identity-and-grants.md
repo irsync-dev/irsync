@@ -289,9 +289,10 @@ else a key generated at the irsync path. A named path is the whole
 answer: when nothing is there, the key is generated there. The daemon
 keeps its own key.
 
-True now: unchanged (`load_client_identity`). On Windows the default
-key is `%USERPROFILE%\.irsync\id_ed25519` and `.ssh` is never looked
-in.
+True now: replaced by ADR-0046 ([#753](https://github.com/irsync-dev/irsync/issues/753)). The client's key is
+`--identity`, else `identity` in the config, else the irsync key; `~/.ssh`
+is never read and no key is generated on the way (`load_existing`).
+On Windows the default key is `%USERPROFILE%\.irsync\id_ed25519`.
 
 ### 5. Clients do not publish their address; daemons do (date not recorded)
 

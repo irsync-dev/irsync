@@ -84,6 +84,12 @@ fn start_daemon(tmp: &Path, debug_addr: Option<&str>) -> Daemon {
     std::fs::write(tmp.join("src/a.txt"), b"hello").unwrap();
     let config = tmp.join("irsync.toml");
     let o = irsync(tmp)
+        .args(["id", "add", "--config"])
+        .arg(&config)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = irsync(tmp)
         .args(["id", "show", "--config"])
         .arg(&config)
         .output()
@@ -107,6 +113,11 @@ fn start_daemon(tmp: &Path, debug_addr: Option<&str>) -> Daemon {
         ),
     )
     .unwrap();
+    // The daemon never makes its own key.
+    if tmp.join("daemon_key").symlink_metadata().is_err() {
+        irsync_engine::identity::generate_openssh(&tmp.join("daemon_key"), "irsync-daemon")
+            .unwrap();
+    }
     append_config(
         &tmp.join("irsync.toml"),
         format!(

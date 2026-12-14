@@ -255,6 +255,7 @@ fn start_daemon<'a>(
     let (daemon_config, daemon_data) = layout.daemon_side(cli.direction);
     let (key, _pub_line, client_id) =
         daemon::client_id_generate(&tools.irsync.path, client_config)?;
+    daemon::daemon_id_generate(&tools.irsync.path, daemon_config)?;
     let files = daemon::write_config(&DaemonConfig {
         config_dir: daemon_config,
         export_path: daemon_data,

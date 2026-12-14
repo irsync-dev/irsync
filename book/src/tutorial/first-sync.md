@@ -14,9 +14,9 @@ which serves its directories. The two machines find each other by the
 daemon's identity, an `EndpointId`, not by an address: you need no port
 forwarding, dynamic DNS or SSH tunnel.
 
-You write no configuration file by hand. Each machine generates its key the
-first time a command needs it and says so on stderr:
-`irsync: generated identity <path>`.
+You write no configuration file by hand. irsync makes a machine's key only
+when asked: `irsync id add` makes the client's, `irsync id add daemon` the
+daemon's, and `irsync pair` makes the ones it needs.
 
 ## The quick way: over ssh
 
@@ -168,17 +168,18 @@ client a3e4753e5ea74e64e745e9c4d10b0fd751dbe03049d742eb0ea545c89703dfba
 ```
 
 If the client already has an identity, `irsync id add` says so and changes
-nothing; `irsync id list` prints it. That is the case when it has an ssh key
-at `~/.ssh/id_ed25519`: `irsync` uses that key instead of making one, and
-reads it without changing it.
+nothing; `irsync id list` prints it. irsync never uses your ssh key on its
+own; `irsync id set client ~/.ssh/id_ed25519` copies it in if you want it.
 
 Copy the id. You paste it on the server in step 3.
 
 ### 2. Export two directories on the server
 
-On the server, create the directories and export them under a name:
+On the server, make the daemon's identity, create the directories and
+export them under a name:
 
 ```sh
+irsync id add daemon
 sudo mkdir -p /srv/photos /backup
 sudo chown "$USER" /srv/photos /backup
 irsync export add photos:/srv/photos

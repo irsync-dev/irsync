@@ -154,12 +154,10 @@ changes nothing; see [Known limitations](limitations.md#windows).
 | --- | --- | --- |
 | `state_dir` | `~/.local/state/irsync`; `$XDG_STATE_HOME/irsync` when that is set | Where the client and the daemon keep their indexes, sessions and partial-file records. |
 
-The client's key is `identity` in [`[defaults]`](#defaults). It is looked
-up the way ssh picks one: `--identity`; else `identity` when the file sets
-it; else `~/.config/irsync/id_ed25519` when it exists; else `~/.ssh/id_ed25519` when it exists, read as it is and never
-written; else a key generated at `~/.config/irsync/id_ed25519`. A key named by
-`--identity` or `identity` is the whole answer: when it is missing, a key is
-generated there. An encrypted key needs a passphrase, from
+The client's key is `--identity`; else `identity` in
+[`[defaults]`](#defaults); else `~/.config/irsync/id_ed25519`. irsync never
+makes a key on its own and never reads `~/.ssh`: when the key is missing, a
+command that needs it stops and says to run `irsync id add`. An encrypted key needs a passphrase, from
 `--passphrase-file`, `IRSYNC_PASSPHRASE` or a prompt on a terminal. To make
 an encrypted key, run `irsync id add --passphrase-file PATH`. Only
 file-based Ed25519 keys work.
@@ -287,7 +285,7 @@ the daemon is restarted.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `identity` | `~/.config/irsync/daemon_ed25519` | The daemon's private key, generated when missing. |
+| `identity` | `~/.config/irsync/daemon_ed25519` | The daemon's private key. `irsync id add daemon` makes it; the daemon does not start without it. |
 | `idle_timeout` | `30m` | Drop an authenticated connection that has had no traffic and no local progress, such as hashing or writing, for this long. The client reconnects and resumes. `0` disables it. |
 | `dormant_session_timeout` | `7d` | How long the daemon keeps an interrupted session, and its partial files, for a client to resume. |
 | `max_dormant_sessions_per_key` | `25` | How many interrupted sessions one client key may leave waiting in an export. When a key has more, the daemon drops the one that went longest without progress; the sync it belonged to plans afresh on its next run. A session that a connection is using does not count. `0` removes the limit. |

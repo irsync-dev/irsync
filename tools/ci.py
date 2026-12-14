@@ -556,6 +556,9 @@ def smoke_daemon(irsync, tree):
         f.write('[daemon]\nrelay = "disabled"\nportmap = false\ndht = false\ndns = false\nmdns = false\n')
     # irsync refuses a config others may read, on Unix; Windows ignores it.
     os.chmod(f"{server}/config/irsync/irsync.toml", 0o600)
+    # irsync makes no key on its own: one for each side.
+    irsync_in(irsync, client, "id", "add")
+    irsync_in(irsync, server, "id", "add", "daemon")
     # Its last line; the line that names the command goes with the rest.
     cmd, env = irsync_cmd(irsync, client, "id", "show")
     lines = output(cmd, env=env).split("\n")

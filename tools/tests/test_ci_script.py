@@ -443,10 +443,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[6:20]
+        smoke = calls[6:22]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[20:], ["cmd //c tools\\bench-link.cmd --help"])
-        self.assertEqual(len(smoke), 14, smoke)
+        self.assertEqual(calls[22:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(len(smoke), 16, smoke)
         # Each program is the one the tests built, run as it is: a cargo
         # run -p would build it again for that package alone (#599).
         debug = os.path.join(self.target, "debug")
@@ -456,12 +456,12 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # filegen starts fresh from a seed, then resumes from the state file
         # it left in the output directory.
         self.assertRegex(smoke[0], rf"^{filegen} run --seed 1 --steps \d+ ")
-        self.assertRegex(smoke[9], rf"^{filegen} run --resume \S+ --steps \d+ ")
+        self.assertRegex(smoke[11], rf"^{filegen} run --resume \S+ --steps \d+ ")
         # fileset: init and check, then, after filegen's changes, update and
         # check again.
-        for c in (smoke[1], smoke[2], smoke[10], smoke[11]):
+        for c in (smoke[1], smoke[2], smoke[12], smoke[13]):
             self.assertTrue(c.startswith(fileset + " "), c)
-        verbs = [c.split()[1] for c in (smoke[1], smoke[2], smoke[10], smoke[11])]
+        verbs = [c.split()[1] for c in (smoke[1], smoke[2], smoke[12], smoke[13])]
         self.assertEqual(verbs, ["init", "check", "update", "check"])
         # The output directory is beside the tree, not inside it.
         first = smoke[0].split()
@@ -470,17 +470,19 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         top = os.path.dirname(tree)
         self.assertEqual(os.path.dirname(out), top)
         self.assertNotEqual(out, tree)
-        self.assertIn(f"--resume {out}/filegen-1.state.yaml ", smoke[9])
-        for c in (smoke[1], smoke[2], smoke[10], smoke[11], smoke[9]):
+        self.assertIn(f"--resume {out}/filegen-1.state.yaml ", smoke[11])
+        for c in (smoke[1], smoke[2], smoke[12], smoke[13], smoke[11]):
             self.assertTrue(c.endswith(" " + tree), c)
         # Then irsync, which has no local copy: a daemon exports the tree,
         # a client pulls it into a copy beside it, each with its key in a
-        # home of its own there.
+        # home of its own there, made on purpose: irsync makes no key itself.
         client, server = f"{top}/client", f"{top}/server"
         irsync = f"{debug}/irsync.exe --identity"
         copy = f"{top}/copy"
         pull = f"{irsync} {client}/id_ed25519 -q --address {DAEMON_ADDR} -a -c --delete {DAEMON_ID}:m/ {copy}/"
-        self.assertEqual(smoke[3:8], [
+        self.assertEqual(smoke[3:10], [
+            f"{irsync} {client}/id_ed25519 id add",
+            f"{irsync} {server}/id_ed25519 id add daemon",
             f"{irsync} {client}/id_ed25519 id show",
             f"{irsync} {server}/id_ed25519 export add m:{tree}",
             f"{irsync} {server}/id_ed25519 grant add m {CLIENT_ID}",
@@ -491,8 +493,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # first pull and again after the second, which brings filegen's
         # changes into the same copy.
         check_copy = f"{fileset} check --quiet --manifest {tree}/.fileset.sqlite {copy}"
-        self.assertEqual(smoke[8], check_copy)
-        self.assertEqual(smoke[12:], [pull, check_copy])
+        self.assertEqual(smoke[10], check_copy)
+        self.assertEqual(smoke[14:], [pull, check_copy])
         # No cargo after the tests: nothing is built again.
         self.assertFalse([c for c in calls[7:] if c.startswith("cargo ")], calls)
         # The temporary directory is gone.

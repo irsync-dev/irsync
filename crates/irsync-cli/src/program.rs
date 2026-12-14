@@ -25,7 +25,7 @@ use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::config::settings::Settings;
 use irsync_engine::fs::paths::{escape_os_path, escape_path, escape_text};
-use irsync_engine::identity::{load_or_generate, parse_endpoint_id, KeySource, PassphraseSource};
+use irsync_engine::identity::{load_existing, parse_endpoint_id, IdentityError, PassphraseSource};
 use irsync_engine::index::Index;
 use irsync_engine::location::Location;
 use irsync_engine::options::{Direction, SyncOptions};
@@ -592,8 +592,7 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 Some(name) => crate::ssh::onboard::check(name, &t.dest)?,
                 None => crate::ssh::onboard::check_dest(&t.dest)?,
             }
-            let secret =
-                irsync_client::client_key(files.identity.as_deref(), &config.settings, &pass)?;
+            let secret = pair_client_key(files.identity.as_deref(), &config.settings, &pass, say)?;
             let rsh = crate::ssh::client::Rsh::from_opts(a.rsh.as_deref());
             say(&format!("irsync: pairing with {} over ssh", t.host));
             let flags = SetupFlags {
@@ -1254,20 +1253,19 @@ fn run_export(e: &ExportArgs, log: LogArgs, files: &FilesArgs) -> i32 {
                     settings.unsafe_config_allowed,
                 );
                 let daemon_key = &settings.daemon.identity;
-                // With --passphrase-file and no daemon key, refuse before the
-                // config lock creates anything.
-                irsync_engine::identity::refuse_to_generate_with_passphrase_file(daemon_key, &pass)
-                    .with_context(|| format!("identity {}", daemon_key.display()))?;
                 let flags = manage::exports::ExportFlags {
                     read_only: a.read_only,
                     index_at_start: a.index_at_start,
                     fsync: a.fsync,
                 };
+                // An existing daemon key that cannot be read stops the
+                // export; a missing one is no reason to refuse it.
                 let ((old, secret), _) = manage::edit_as_is(&paths.config, |msg| {
+                    let secret = match daemon_key.symlink_metadata() {
+                        Ok(_) => Some(existing_identity(daemon_key, IdRole::Daemon, &pass)?),
+                        Err(_) => None,
+                    };
                     let old = manage::exports::add_export(msg, &name, &path, flags)?;
-                    // The daemon identity comes first: when it cannot be had,
-                    // the export is not added either.
-                    let secret = identity_of(daemon_key, "irsync-daemon", &pass)?;
                     Ok((old, secret))
                 })?;
                 say!(
@@ -1275,7 +1273,15 @@ fn run_export(e: &ExportArgs, log: LogArgs, files: &FilesArgs) -> i32 {
                     "{}",
                     manage::exports::added_line(&name, &path, old.as_deref(), &paths.config)
                 );
-                println!("{}", secret.public());
+                match secret {
+                    Some(secret) => println!("{}", secret.public()),
+                    None => say!(
+                        log,
+                        "irsync: no daemon identity at {} yet; {} makes one",
+                        daemon_key.display(),
+                        IdRole::Daemon.key_role().add_command()
+                    ),
+                }
                 Ok(())
             })(),
         ),
@@ -1443,18 +1449,50 @@ fn run_client(c: &ClientArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     }
 }
 
-/// Loads (generating if missing, with a stderr notice) the identity at `path`.
-fn identity_of(
+/// The client key for `pair`. `pair` sets a pairing up on purpose, so
+/// it makes the default key when there is none and says so, as
+/// `ssh-setup` makes the daemon's, until `irsync setup` does both
+/// (ADR-0046). A key named with `--identity` or in the config must exist.
+fn pair_client_key(
+    explicit: Option<&Path>,
+    settings: &Settings,
+    pass: &PassphraseSource,
+    say: impl Fn(&str),
+) -> anyhow::Result<iroh::SecretKey> {
+    let path = &settings.identity;
+    if explicit.is_none() && path.symlink_metadata().is_err() {
+        irsync_engine::identity::refuse_to_generate_with_passphrase_file(path, pass)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            irsync_engine::fs::private::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        match irsync_engine::identity::generate_openssh(path, IdRole::Client.comment()) {
+            Ok(_) => say(&format!(
+                "irsync: made the client identity {}",
+                path.display()
+            )),
+            // Another process made it first: load that one below.
+            Err(IdentityError::AlreadyExists(_)) => {}
+            Err(e) => return Err(e).with_context(|| format!("identity {}", path.display())),
+        }
+    }
+    irsync_client::client_key(explicit, settings, pass)
+}
+
+/// Loads the identity of `role` at `path`. A missing key is an error
+/// that says how to make one; none is made here.
+fn existing_identity(
     path: &std::path::Path,
-    comment: &str,
+    role: IdRole,
     pass: &PassphraseSource,
 ) -> anyhow::Result<iroh::SecretKey> {
-    let (secret, generated) = load_or_generate(path, pass, comment)
-        .with_context(|| format!("identity {}", path.display()))?;
-    if generated {
-        eprintln!("irsync: generated identity {}", path.display());
+    match load_existing(path, pass, role.key_role()) {
+        // The error names the path already.
+        Err(e @ (IdentityError::NoKey { .. } | IdentityError::NoKeyWithPassphraseFile(_))) => {
+            Err(e.into())
+        }
+        r => r.with_context(|| format!("identity {}", path.display())),
     }
-    Ok(secret)
 }
 
 fn run_id(i: &IdArgs, log: LogArgs, files: &FilesArgs) -> i32 {
@@ -1471,17 +1509,15 @@ fn run_id(i: &IdArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     }
 }
 
-/// The key file of `role`, and the user's ssh key when that serves as
-/// the client's while there is nothing at the file.
-fn id_path(f: &FilesArgs, settings: &Settings, role: IdRole) -> (PathBuf, Option<PathBuf>) {
+/// The key file of `role`.
+fn id_path(f: &FilesArgs, settings: &Settings, role: IdRole) -> PathBuf {
     match role {
-        // `--identity` names the client's key for every command, and is
-        // then the whole answer.
-        IdRole::Client => match &f.identity {
-            Some(p) => (p.clone(), None),
-            None => (settings.identity.clone(), settings.ssh_identity.clone()),
-        },
-        IdRole::Daemon => (settings.daemon.identity.clone(), None),
+        // `--identity` names the client's key for every command.
+        IdRole::Client => f
+            .identity
+            .clone()
+            .unwrap_or_else(|| settings.identity.clone()),
+        IdRole::Daemon => settings.daemon.identity.clone(),
     }
 }
 
@@ -1550,18 +1586,9 @@ fn id_add(f: &FilesArgs, log: LogArgs, role: IdRole, force: bool) -> i32 {
         "id add",
         (|| {
             let settings = Config::load(&file_paths(f))?.settings;
-            let (path, ssh) = id_path(f, &settings, role);
-            let key = irsync_engine::identity::client_key_path(&path, ssh.as_deref());
-            if !force && key.symlink_metadata().is_ok() {
+            let path = id_path(f, &settings, role);
+            if !force && path.symlink_metadata().is_ok() {
                 let r = role.label();
-                if key != path {
-                    anyhow::bail!(
-                        "the {r} identity exists already: your ssh key {}; \
-                         `irsync id add --force {r}` makes an irsync key at {} that takes its place",
-                        key.display(),
-                        path.display()
-                    );
-                }
                 anyhow::bail!(
                     "the {r} identity exists already: {}; `irsync id add --force {r}` \
                      replaces it, and every grant made for it stops working",
@@ -1585,7 +1612,7 @@ fn id_set(f: &FilesArgs, log: LogArgs, role: IdRole, key: &Path) -> i32 {
                 f.passphrase_file.clone(),
                 settings.unsafe_config_allowed,
             );
-            let (path, _) = id_path(f, &settings, role);
+            let path = id_path(f, &settings, role);
             let secret = irsync_engine::identity::install_key(key, &path, role.comment(), &pass)
                 .with_context(|| format!("key {}", key.display()))?;
             say!(log, "copied {} to {}", key.display(), path.display());
@@ -1596,21 +1623,15 @@ fn id_set(f: &FilesArgs, log: LogArgs, role: IdRole, key: &Path) -> i32 {
 }
 
 /// `irsync id remove`: deletes an identity's key and `.pub`, only with
-/// `force`. The user's ssh key is never irsync's to delete.
+/// `force`.
 fn id_remove(f: &FilesArgs, log: LogArgs, role: IdRole, force: bool) -> i32 {
     finish(
         "id remove",
         (|| {
             let settings = Config::load(&file_paths(f))?.settings;
-            let (path, ssh) = id_path(f, &settings, role);
+            let path = id_path(f, &settings, role);
             let r = role.label();
             if path.symlink_metadata().is_err() {
-                if let Some(ssh) = ssh.filter(|s| s.symlink_metadata().is_ok()) {
-                    anyhow::bail!(
-                        "the {r} identity is your ssh key {}; irsync does not remove it",
-                        ssh.display()
-                    );
-                }
                 anyhow::bail!("no {r} identity at {}", path.display());
             }
             if !force {
@@ -1654,7 +1675,7 @@ fn id_generate(
             };
             let path = match out {
                 Some(p) => p.to_path_buf(),
-                None => id_path(f, &settings, role).0,
+                None => id_path(f, &settings, role),
             };
             let secret = write_key(f, log, &settings, &path, role.comment(), force)?;
             println!(
@@ -1692,6 +1713,14 @@ impl IdRole {
         }
     }
 
+    /// The same role as the identity code names it.
+    fn key_role(self) -> irsync_engine::identity::KeyRole {
+        match self {
+            IdRole::Client => irsync_engine::identity::KeyRole::Client,
+            IdRole::Daemon => irsync_engine::identity::KeyRole::Daemon,
+        }
+    }
+
     /// The comment on the public key line.
     fn comment(self) -> &'static str {
         match self {
@@ -1712,17 +1741,13 @@ fn print_identity(secret: &iroh::SecretKey, role: IdRole) {
     println!("{}", secret.public());
 }
 
-/// The client's identity (`--identity` when given), generated when no key
-/// serves.
+/// The client's identity (`--identity` when given). Never made here.
 fn print_client_identity(
     explicit: Option<&Path>,
     settings: &Settings,
     pass: &PassphraseSource,
 ) -> anyhow::Result<()> {
-    let (secret, source) = irsync_client::client_identity(explicit, settings, pass)?;
-    if let KeySource::Generated(p) = &source {
-        eprintln!("irsync: generated identity {}", p.display());
-    }
+    let secret = irsync_client::client_identity(explicit, settings, pass)?;
     print_identity(&secret, IdRole::Client);
     Ok(())
 }
@@ -1734,15 +1759,8 @@ fn has_daemon_identity(settings: &Settings) -> bool {
 
 /// The daemon's identity. Showing is read-only: it is never created.
 fn print_daemon_identity(settings: &Settings, pass: &PassphraseSource) -> anyhow::Result<()> {
-    let path = &settings.daemon.identity;
-    if !has_daemon_identity(settings) {
-        anyhow::bail!(
-            "no daemon identity at {}; run the daemon once or `irsync id add daemon`",
-            path.display()
-        );
-    }
-    let comment = IdRole::Daemon.comment();
-    print_identity(&identity_of(path, comment, pass)?, IdRole::Daemon);
+    let secret = existing_identity(&settings.daemon.identity, IdRole::Daemon, pass)?;
+    print_identity(&secret, IdRole::Daemon);
     Ok(())
 }
 
@@ -1789,13 +1807,13 @@ fn id_list(f: &FilesArgs) -> i32 {
             );
             let mut any = false;
             for role in [IdRole::Client, IdRole::Daemon] {
-                let (path, ssh) = id_path(f, &settings, role);
-                let key = irsync_engine::identity::client_key_path(&path, ssh.as_deref());
+                let key = id_path(f, &settings, role);
                 let what = || format!("{} identity {}", role.label(), key.display());
                 match key.symlink_metadata() {
                     Ok(_) => {
-                        let secret = irsync_engine::identity::load_identity_interactive(key, &pass)
-                            .with_context(what)?;
+                        let secret =
+                            irsync_engine::identity::load_identity_interactive(&key, &pass)
+                                .with_context(what)?;
                         println!("{} {}", role.label(), secret.public());
                         any = true;
                     }

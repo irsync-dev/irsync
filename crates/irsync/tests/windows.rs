@@ -731,6 +731,7 @@ fn the_client_prints_a_daemons_warning_once_and_q_leaves_it_out() {
         );
         String::from_utf8(o.stdout).unwrap()
     };
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()
@@ -855,7 +856,7 @@ fn files_below(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     out
 }
 
-/// The client key is generated in `%USERPROFILE%\.irsync`, the default
+/// `id add` makes the client key in `%USERPROFILE%\.irsync`, the default
 /// `identity` says so, and an ssh key in `%USERPROFILE%\.ssh` is neither
 /// used nor changed. Nothing is written beside the config.
 #[test]
@@ -867,14 +868,15 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
     let ssh_key =
         irsync_engine::identity::generate_openssh(&ssh.join("id_ed25519"), "me@pc").unwrap();
     let before = files_below(&ssh);
+    let key = std::path::absolute(home.join(".irsync").join("id_ed25519")).unwrap();
+    // No key yet: none is made, and the ssh key does not stand in.
+    let o = common::irsync_bin(&home, &["id", "show"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!key.exists());
+    common::bin::add_client_key(&home);
     let o = common::irsync_bin(&home, &["id", "show"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");
-    let key = std::path::absolute(home.join(".irsync").join("id_ed25519")).unwrap();
-    assert!(
-        err.contains(&format!("generated identity {}", key.display())),
-        "{err}"
-    );
     assert!(key.is_file() && key.with_extension("pub").is_file());
     let shown = String::from_utf8(o.stdout).unwrap();
     let id = irsync_engine::identity::parse_endpoint_id(shown.lines().last().unwrap()).unwrap();
@@ -998,6 +1000,7 @@ fn an_interrupted_sync_leaves_a_part_file_the_next_run_deals_with() {
         .collect();
     fs::write(export.join("big.bin"), &data).unwrap();
     let daemon = common::spawn_daemon_binary(&server);
+    common::bin::add_client_key(&client);
     let client_id = bin_ok(&client, &["id", "show"])
         .lines()
         .last()
