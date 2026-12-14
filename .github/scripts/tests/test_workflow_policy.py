@@ -1225,7 +1225,7 @@ class PrereleaseTests(unittest.TestCase):
         mac = j["x86_64-apple-darwin"]
         self.assertEqual(mac["runs-on"], "macos-26-intel")
         self.assertIs(mac["continue-on-error"], True)
-        build = mac["steps"][-1]
+        build = next(s for s in mac["steps"] if s.get("name") == "Build")
         self.assertEqual(build["run"], "packaging/dist/build.sh")
         self.assertEqual(build["env"], {"CARGO_DIST_TARGET": "x86_64-apple-darwin"})
         self.assertNotIn("ci.sh", read("prerelease-extra.yml"))
@@ -1519,6 +1519,65 @@ class GateTests(unittest.TestCase):
     def test_ci_runs_on_release_branches(self):
         push = triggers(load_workflows()["ci.yml"])["push"]
         self.assertEqual(push["branches"], ["main", "release-*"])
+
+
+class ReleaseExtraTests(unittest.TestCase):
+    """release-extra.yml and the Tier 3 tarballs it adds (ADR-0045)."""
+
+    def wf(self):
+        return load_workflows()["release-extra.yml"]
+
+    def extra_targets(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(WORKFLOWS), "scripts", "releaselib.py")
+        spec = importlib.util.spec_from_file_location("releaselib", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return set(module.EXTRA_TARGETS)
+
+    def test_starts_only_by_hand_with_a_version(self):
+        on = triggers(self.wf())
+        self.assertEqual(set(on), {"workflow_dispatch"})
+        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"version", "run"})
+
+    def test_shares_the_release_concurrency_group(self):
+        self.assertEqual(self.wf()["concurrency"]["group"], "release-v${{ inputs.version }}")
+
+    def test_checks_then_attests_then_adds_without_replacing(self):
+        steps = jobs(self.wf())["add"]["steps"]
+        names = [s.get("name") for s in steps]
+        check = steps[names.index("Check the draft and the prerelease-extra run")]
+        self.assertEqual(check["run"], '.github/scripts/release-extra.sh check "$VERSION" '
+                                       '"$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUN" >> "$GITHUB_OUTPUT"')
+        self.assertEqual(check["env"]["RUN"], "${{ inputs.run }}")
+        fetch = steps[names.index("Fetch the run's tarballs")]
+        self.assertEqual(fetch["with"]["run-id"], "${{ steps.run.outputs.run }}")
+        order = ["Check the draft and the prerelease-extra run", "Fetch the run's tarballs",
+                 "Pick the tarballs to add", "Attest", "Add them to the draft",
+                 "Write the notes section"]
+        self.assertEqual([n for n in names if n in order], order)
+        self.assertIn("sha256sum --check", steps[names.index("Pick the tarballs to add")]["run"])
+        add = steps[names.index("Add them to the draft")]["run"]
+        self.assertIn('gh release upload "$TAG" upload/*', add)
+        self.assertNotIn("--clobber", read("release-extra.yml"))
+        self.assertEqual(jobs(self.wf())["add"]["permissions"],
+                         {"actions": "read", "contents": "write",
+                          "attestations": "write", "id-token": "write"})
+
+    def test_prerelease_extra_builds_every_tier3_target(self):
+        # Each Tier 3 target leaves irsync-TARGET on the run, which
+        # release-extra.yml downloads.
+        kept = set()
+        mac = jobs(load_workflows()["prerelease-extra.yml"])["x86_64-apple-darwin"]
+        names = [s.get("name") for s in mac["steps"]]
+        self.assertLess(names.index("Build"), names.index("Pack the tarball"))
+        self.assertLess(names.index("Pack the tarball"), names.index("Upload the tarball"))
+        upload = mac["steps"][names.index("Upload the tarball")]
+        self.assertNotIn("if", upload)
+        kept.add(upload["with"]["name"].removeprefix("irsync-"))
+        matrix = jobs(load_workflows()["freebsd.yml"])["freebsd"]["strategy"]["matrix"]["include"]
+        kept |= {m["target"] for m in matrix}
+        self.assertEqual(kept, self.extra_targets())
 
 
 REPLACE_KEY = ("replace the test key with the real release key "

@@ -61,10 +61,10 @@ What was found out for this decision (December 2026, dist 0.34.0):
 - **Published releases are immutable** (ADR-0031, decision 6; the
   repository setting is on). A draft still takes new files; a published
   release takes none, from anyone.
-- **Tier 3 files are not built for a release yet.** `prerelease-extra.yml`
-  tests the Intel Mac and builds the FreeBSD tarballs (`freebsd.yml`: a
-  tarball and its `.sha256` only when the tests passed). Nothing builds an
-  Intel Mac tarball.
+- **Tier 3 files are not on a release yet.** `prerelease-extra.yml`
+  builds the Intel Mac and the x86_64 FreeBSD release builds, without
+  tests (#696), and keeps the FreeBSD tarball (`freebsd.yml`). Nothing
+  keeps an Intel Mac tarball.
 - The book's "Verify a download" tells users to check attestations with
   `--signer-workflow irsync-dev/irsync/.github/workflows/release.yml`.
 
@@ -80,8 +80,8 @@ What was found out for this decision (December 2026, dist 0.34.0):
 - Must: every file on the release has an attestation and, once signed, a
   minisign signature, as today.
 - Must: Tier 3 never holds up a release.
-- Must: a Tier 3 file is added only when its tests passed, and only from a
-  run of the same commit.
+- Must: a Tier 3 file is added only when its build passed, and only from
+  a run of the same commit.
 - Must: nothing on the draft is replaced or removed by adding Tier 3 files.
 - Should: releasing stays one command for the usual case.
 
@@ -216,15 +216,19 @@ gate.
 
 ### 2. Tier 3 files are built in prerelease-extra runs
 
-- **`x86_64-apple-darwin`:** `prerelease-extra.yml` builds it with
-  `dist build` on `macos-26-intel`, as `release.yml` builds the other
-  targets, and keeps `irsync-x86_64-apple-darwin.tar.xz` and its `.sha256`
-  on the run, only when the target's `check` job passed. It stays out of
-  `targets` in `dist-workspace.toml`, so `release.yml`, the installers
-  and the formula never see it.
-- **FreeBSD:** `freebsd.yml` already keeps a tarball and its `.sha256` per
-  CPU, only when the tests passed, laid out like a dist tarball (binaries,
-  `man/`, `doc/`).
+Tier 3 is built, not tested (#696).
+
+- **`x86_64-apple-darwin`:** `prerelease-extra.yml` already runs the
+  release build script (`packaging/dist/build.sh`) on `macos-26-intel`.
+  It now packs the result with `packaging/tarball.sh` and keeps
+  `irsync-x86_64-apple-darwin.tar.xz` and its `.sha256` on the run, only
+  after a passing build. It stays out of `targets` in
+  `dist-workspace.toml`, so `release.yml`, the installers and the formula
+  never see it; dist builds only its own targets
+  (`dist plan --target=x86_64-apple-darwin` lists no archive).
+- **FreeBSD on x86_64:** `freebsd.yml` already keeps a tarball and its
+  `.sha256`, laid out like a dist tarball (binaries, `man/`, `doc/`).
+  arm64 FreeBSD has no CI build (#696), so no release file.
 
 ### 3. `release-extra.yml` adds them to the draft
 
@@ -234,20 +238,25 @@ gh workflow run release-extra.yml -f version=1.2.0 [-f run=<run-id>]
 
 - **Which run.** With `run`, that run; without, the newest
   `prerelease-extra.yml` run of the draft's commit.
-- **Checks:** a draft release vX.Y.Z exists (a published one is refused,
-  with a line saying why); the run built exactly the draft's commit; its
-  files have not expired.
-- **Only what passed.** It uploads the Tier 3 files the run has, and
+- **Checks** (`.github/scripts/release-extra.py`): it runs on
+  `release-X.Y` at the draft's commit, so its attestations name the
+  same commit and branch as the gate's; a draft release vX.Y.Z exists (a
+  published one is refused, with a line saying why); the run is a green
+  `prerelease-extra.yml` run of that branch and commit. An expired
+  tarball counts as missing.
+- **Only what built.** It uploads the Tier 3 files the run has, and
   nothing that is already on the draft. The run's summary names the
   targets that are missing. Started again after a new prerelease-extra
   run, it adds what was missing.
 - **Attested** in the same run, before the upload.
-- **Release notes.** It adds a section "Best-effort builds" to the draft's
-  notes, once: it names the targets, says they passed the full tests, are
-  not installed by the installers and never hold up a release, and links
-  ADR-0043.
+- **Release notes.** It writes a section "Best-effort builds" into the
+  draft's notes, in place of the one it wrote before: it lists the Tier 3
+  tarballs on the draft, says they are built from the same commit but not tested, are not
+  installed by the installers and never hold up a release.
 - **Signed with the rest:** `sign-release.sh` signs every file on the
-  draft, so nothing changes there.
+  draft. It accepts each Tier 3 tarball with its `.sha256`, or neither,
+  and checks their attestations against `release-extra.yml`. The list of
+  Tier 3 targets is `EXTRA_TARGETS` in `.github/scripts/releaselib.py`.
 
 Order for a release with Tier 3 files: gate, `release-extra.yml`,
 `sign-release.sh`, `sign-release.sh --publish`. Without, skip
@@ -291,8 +300,8 @@ best-effort build for that system.
 
 ## Impact
 
-- **Users:** new release files for `x86_64-apple-darwin`,
-  `x86_64-unknown-freebsd` and `aarch64-unknown-freebsd`, when they passed.
+- **Users:** new release files for `x86_64-apple-darwin` and
+  `x86_64-unknown-freebsd`, when they built.
   Attestations of new releases name `release-gate.yml` (or
   `release-extra.yml` for Tier 3 files) as the signer workflow.
 - **Wire protocol:** none.

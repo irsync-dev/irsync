@@ -151,7 +151,9 @@ There are three cases. They differ only in where the version bump goes:
 
    It checks the draft, asks you to confirm, asks for the key's password
    once, signs every file and uploads the signatures. The release stays a
-   draft. Look at it on GitHub.
+   draft. Look at it on GitHub. To add the Intel Mac and FreeBSD tarballs
+   to this release, do that before you sign: see
+   [Tier 3 files on a release](#tier-3-files-on-a-release).
 9. Publish it by running the same command with `--publish`:
 
    ```sh
@@ -771,11 +773,57 @@ The limits:
 - A version from before this workflow existed can't be built. The run
   uses the scripts of the version under test, and stops with a message
   when they are missing.
-- The tarball is not on the release page, and it has no attestation
-  ([#692](https://github.com/irsync-dev/irsync/issues/692) adds Tier 3
-  files to a release).
+- A tarball from a run started alone stays on that run. A release gets
+  the FreeBSD and Intel Mac tarballs of a prerelease-extra run through
+  `release-extra.yml`; see [Tier 3 files on a release](#tier-3-files-on-a-release).
 - irsync does not upload itself to a FreeBSD server over ssh. Install the
   two programs there by hand.
+
+## Tier 3 files on a release
+
+A release can carry tarballs for the Tier 3 targets as well: Intel Macs
+(`x86_64-apple-darwin`) and FreeBSD on x86_64
+([ADR-0045](../../../docs/adr/ADR-0045-release-from-a-prerelease-run.md)).
+They are never needed: a release without them is complete, and nothing
+waits for them. The installers, `irsync pair`, Homebrew and winget don't
+know them; users download them from the release page.
+
+A published release is immutable, so they go onto the draft, after the
+gate and before you sign it:
+
+1. Start a prerelease-extra run of the branch, at the commit the draft is
+   at, and wait for it. The run passes even when a target fails.
+
+   ```sh
+   gh workflow run prerelease-extra.yml --ref release-1.2
+   ```
+
+   Each target that built leaves its tarball on the run, as
+   `irsync-TARGET`. These targets are built, not tested. The Intel Mac's
+   comes from the release build script (`packaging/dist/build.sh`) and
+   `packaging/tarball.sh`, FreeBSD's from `tools/ci.sh freebsd-build`,
+   since dist builds only its own targets.
+2. Add them to the draft:
+
+   ```sh
+   gh workflow run release-extra.yml --ref release-1.2 -f version=1.2.3
+   ```
+
+   It takes the newest green prerelease-extra run of the draft's commit
+   (or `-f run=<run-id>`), and refuses a published release, a draft at
+   another commit, and a run of another commit or branch. It adds the
+   tarballs the run has and the draft doesn't, each with its `.sha256`,
+   checked and attested, and writes the section "Best-effort builds" of the
+   notes, which lists them. It never replaces a file on the draft. Its
+   summary names the targets the run had no tarball for. Started again
+   after a new prerelease-extra run, it adds those that were missing.
+3. Sign and publish as usual. `sign-release.sh` accepts each Tier 3
+   tarball with its `.sha256` (one without the other is refused), checks
+   their attestations from `release-extra.yml`, and signs them with the
+   rest.
+
+A Tier 3 target that is broken on the day misses that release; its fix
+ships with the next one.
 
 ## One-time setup
 

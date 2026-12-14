@@ -1,0 +1,129 @@
+# Adds the Tier 3 tarballs (Intel Mac, FreeBSD) of a prerelease-extra run to
+# the draft release vX.Y.Z, before it is signed and published
+# (docs/adr/ADR-0045-release-from-a-prerelease-run.md). A published release
+# is immutable, so this runs between the release gate and sign-release.sh.
+# Start a prerelease-extra run of the draft's commit first (see
+# prerelease-extra.yml), then this, by hand on release-X.Y:
+#
+#   gh workflow run release-extra.yml --ref release-1.2 -f version=1.2.0
+#   gh workflow run release-extra.yml --ref release-1.2 -f version=1.2.0 -f run=<run-id>
+#
+# Without a run id it takes the newest green prerelease-extra run of the
+# draft's commit. It adds only the tarballs that run has (a target whose
+# build failed has none), never replaces a file on the draft, attests what
+# it adds, and writes the "Best-effort builds" section of the notes. Started
+# again after a new prerelease-extra run, it adds what was missing.
+# sign-release.sh then signs these files with the rest. The installers,
+# Homebrew and winget never name them.
+
+name: Release extra
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version of the draft release, without the v, for example 1.2.3
+        type: string
+        required: true
+      run:
+        description: The prerelease-extra.yml run to take the tarballs from, by id. Empty means the newest green one of the draft's commit.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# The group of the release gate and the distribute run for this version.
+concurrency:
+  group: release-v${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # To read the prerelease-extra run and download its files.
+      actions: read
+      # To read and change the draft release.
+      contents: write
+      # To attest the files.
+      attestations: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+
+      - name: Check the draft and the prerelease-extra run
+        id: run
+        env:
+          RUN: ${{ inputs.run }}
+        run: .github/scripts/release-extra.sh check "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUN" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the run's tarballs
+        if: steps.run.outputs.targets != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: irsync-*
+          path: extra
+          run-id: ${{ steps.run.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # Only the targets the check named, each tarball checked against its
+      # .sha256 before it is attested.
+      - name: Pick the tarballs to add
+        if: steps.run.outputs.targets != ''
+        env:
+          TARGETS: ${{ steps.run.outputs.targets }}
+        run: |
+          set -euo pipefail
+          mkdir upload
+          for t in $TARGETS; do
+            f=irsync-$t.tar.xz
+            cp "extra/irsync-$t/$f" "extra/irsync-$t/$f.sha256" upload/
+            (cd upload && sha256sum --check --strict "$f.sha256")
+          done
+          ls -l upload
+
+      - name: Attest
+        if: steps.run.outputs.targets != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            upload/*
+
+      # gh refuses a name the draft already has: nothing is replaced.
+      - name: Add them to the draft
+        if: steps.run.outputs.targets != ''
+        env:
+          TAG: ${{ steps.run.outputs.tag }}
+        run: gh release upload "$TAG" upload/*
+
+      - name: Write the notes section
+        run: .github/scripts/release-extra.sh notes "$VERSION"
+
+      - name: Say what was added
+        env:
+          TAG: ${{ steps.run.outputs.tag }}
+          RUN_ID: ${{ steps.run.outputs.run }}
+          TARGETS: ${{ steps.run.outputs.targets }}
+          SKIPPED: ${{ steps.run.outputs.skipped }}
+        run: |
+          {
+            echo "Draft $TAG, from prerelease-extra run $RUN_ID."
+            echo "Added: ${TARGETS:-nothing new}."
+            echo "No tarball in that run (its build failed, or it expired): ${SKIPPED:-none}."
+            echo "Sign the draft: .github/scripts/sign-release.sh $VERSION"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -116,6 +116,10 @@ if args[:2] == ["release", "view"]:
     elif want == "assets":
         for name in rel["assets"]:
             print(name)
+    elif want == "isDraft,targetCommitish,assets":
+        print(f'{str(rel["isDraft"]).lower()} {rel["targetCommitish"]}')
+        for name in rel["assets"]:
+            print(name)
     elif want == "isDraft,isImmutable,databaseId,assets":
         print(f'{str(rel["isDraft"]).lower()} {str(rel.get("immutable", False)).lower()} '
               f'{rel["databaseId"]}')

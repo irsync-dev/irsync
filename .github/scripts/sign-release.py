@@ -14,11 +14,13 @@ It stops at the first failed check:
  2. The release vVERSION exists and is a draft. Its commit is on the
     branch the release is cut from (release-branch.sh), and the keys file
     here is the same as in that commit, which irsync is built from.
- 3. It holds exactly the files a release should have (signatures aside).
+ 3. It holds exactly the files a release should have (signatures aside),
+    and, for each Tier 3 target, its tarball and .sha256 or neither.
  4. Every checksum in sha256.sum and in the .sha256 files matches.
  5. Every file has an attestation from release-gate.yml, made from that
     commit on release-X.Y (where the gate runs and makes the draft from a
-    prerelease run's files, ADR-0045), on a GitHub-hosted runner.
+    prerelease run's files, ADR-0045), on a GitHub-hosted runner; a Tier 3
+    tarball and its .sha256 one from release-extra.yml, made the same way.
  6. You say yes to the list of files.
  7. minisign signs them all in one go, with the trusted comment
     "irsync vVERSION". --key picks the secret key; minisign's default is
@@ -213,10 +215,16 @@ def run(argv):
     files += ["source.tar.gz", "source.tar.gz.sha256", "irsync-installer.sh",
               "irsync-installer.ps1", "irsync.rb",
               "sha256.sum", "dist-manifest.json"]
+    names = [a for a in assets if a]
+    # The Tier 3 tarballs release-extra.yml may have added (ADR-0045): each
+    # with its .sha256, or not at all.
+    for t in rl.EXTRA_TARGETS:
+        pair = [f"irsync-{t}.tar.xz", f"irsync-{t}.tar.xz.sha256"]
+        if any(p in names for p in pair):
+            files += pair
 
     want = sorted(files)
     want_set = set(want)
-    names = [a for a in assets if a]
     have = sorted(a for a in names if not a.endswith(".minisig"))
     missing = sorted((Counter(want) - Counter(have)).elements())
     extra = sorted((Counter(have) - Counter(want)).elements())
@@ -234,6 +242,13 @@ def run(argv):
 
     with tempfile.TemporaryDirectory() as tmp:
         return sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_set)
+
+
+def signer(name):
+    """The workflow that attests a release file: release-extra.yml for a
+    Tier 3 tarball, the release gate for the rest (ADR-0045)."""
+    extra = {f"irsync-{t}.tar.xz{s}" for t in rl.EXTRA_TARGETS for s in ("", ".sha256")}
+    return "release-extra.yml" if name in extra else "release-gate.yml"
 
 
 def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_set):
@@ -283,7 +298,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     print("Checking the build attestations...")
     for f in files:
         r = subprocess.run(["gh", "attestation", "verify", os.path.join(d, f), "--repo", REPO,
-                            "--signer-workflow", f"{REPO}/.github/workflows/release-gate.yml",
+                            "--signer-workflow", f"{REPO}/.github/workflows/{signer(f)}",
                             "--source-digest", commit,
                             "--source-ref", f"refs/heads/{rl.release_branch(version)}",
                             "--deny-self-hosted-runners"],

@@ -20,6 +20,7 @@ STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
 CHANGELOG = os.path.join(SCRIPTS, "changelog-section.sh")
 PROMOTE = os.path.join(SCRIPTS, "promote-check.sh")
+EXTRA = os.path.join(SCRIPTS, "release-extra.sh")
 BRANCH = os.path.join(SCRIPTS, "release-branch.sh")
 LINE = os.path.join(SCRIPTS, "release-line.sh")
 BUMP_BRANCH = os.path.join(SCRIPTS, "bump-branch.sh")
@@ -2507,6 +2508,42 @@ class SignTests(FakeGh):
                        "--deny-self-hosted-runners"],
                       [c[3:] for c in attest])
 
+    def add_tier3(self, target="x86_64-unknown-freebsd", checksum=True):
+        name = f"irsync-{target}.tar.xz"
+        self.release["assets"][name] = f"tarball for {target}"
+        if checksum:
+            self.release["assets"][name + ".sha256"] = f"{sha256(f'tarball for {target}')}  {name}\n"
+        return name
+
+    def test_signs_tier3_tarballs_attested_by_release_extra(self):
+        name = self.add_tier3()
+        r = self.sign(publish=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        signed = [os.path.basename(f) for f in
+                  self.signing_calls()[0][self.signing_calls()[0].index("-m") + 1:]]
+        self.assertIn(name, signed)
+        self.assertIn(name + ".sha256", signed)
+        signer = {os.path.basename(c[2]): c[c.index("--signer-workflow") + 1]
+                  for c in self.calls("attestation", "verify")}
+        extra = "irsync-dev/irsync/.github/workflows/release-extra.yml"
+        gate = "irsync-dev/irsync/.github/workflows/release-gate.yml"
+        self.assertEqual(signer[name], extra)
+        self.assertEqual(signer[name + ".sha256"], extra)
+        self.assertEqual({signer[f] for f in self.files}, {gate})
+
+    def test_refuses_a_tier3_tarball_without_its_checksum(self):
+        self.add_tier3(checksum=False)
+        r = self.sign()
+        self.assert_refused(r, "missing these files", "irsync-x86_64-unknown-freebsd.tar.xz.sha256")
+        self.assert_nothing_signed()
+
+    def test_refuses_a_tier3_tarball_that_does_not_match(self):
+        name = self.add_tier3()
+        self.release["assets"][name] = "changed"
+        r = self.sign()
+        self.assert_refused(r, "checksum", name)
+        self.assert_nothing_signed()
+
     def test_attestation_must_name_the_commit_and_release_branch(self):
         for key, value in [("attested_commit", "f" * 40),
                            ("attested_ref", "refs/heads/some-branch")]:
@@ -2846,6 +2883,154 @@ class PromoteTests(FakeGh):
             self.assertEqual(r.returncode, 1, args)
         r = self.run_script(PROMOTE, "v1.3.0", "release-1.3", self.SHA, cwd=self.dir)
         self.assertEqual(r.returncode, 2)
+
+
+class ReleaseExtraTests(FakeGh):
+    """release-extra.sh: which Tier 3 tarballs go onto a draft, and its notes
+    section (ADR-0045)."""
+    SHA = "a" * 40
+    OLD = "b" * 40
+    RUN = 5151
+    ALL = ["x86_64-apple-darwin", "x86_64-unknown-freebsd"]
+
+    def good_run(self, **kw):
+        return {"id": self.RUN, "event": "workflow_dispatch",
+                "path": ".github/workflows/prerelease-extra.yml", "status": "completed",
+                "conclusion": "success", "head_sha": self.SHA, "head_branch": "release-1.3", **kw}
+
+    def state_for(self, built=None, assets=(), draft=True, commit=None, run_info=None,
+                  listed=None, body="Notes.\n", **state):
+        info = self.good_run() if run_info is None else run_info
+        built = self.ALL if built is None else built
+        self.set_state(**{
+            "releases": {"v1.3.0": {"body": body, "isDraft": draft, "isPrerelease": False,
+                                    "targetCommitish": commit or self.SHA,
+                                    "assets": {a: "x" for a in assets}}},
+            "tags": [], "run_ids": {str(self.RUN): info},
+            "workflow_runs": [info] if listed is None else listed,
+            "artifacts": [{"name": f"irsync-{t}", "run": self.RUN} for t in built], **state})
+
+    def check(self, run="", branch="release-1.3", **state):
+        self.state_for(**state)
+        return self.run_script(EXTRA, "check", "1.3.0", branch, self.SHA, run)
+
+    def outputs(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return dict(l.split("=", 1) for l in r.stdout.splitlines())
+
+    def assert_refused(self, r, *words):
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stdout, "")
+        for w in words:
+            self.assertIn(w, r.stderr)
+
+    def test_adds_every_tarball_of_the_newest_green_run(self):
+        out = self.outputs(self.check())
+        self.assertEqual(out, {"tag": "v1.3.0", "run": str(self.RUN),
+                               "targets": " ".join(self.ALL), "skipped": ""})
+
+    def test_adds_only_what_the_run_built(self):
+        out = self.outputs(self.check(built=["x86_64-unknown-freebsd"]))
+        self.assertEqual(out["targets"], "x86_64-unknown-freebsd")
+        self.assertEqual(out["skipped"], "x86_64-apple-darwin")
+
+    def test_expired_tarball_is_skipped(self):
+        self.state_for()
+        s = self.state()
+        s["artifacts"][0]["expired"] = True
+        self.set_state(**s)
+        r = self.run_script(EXTRA, "check", "1.3.0", "release-1.3", self.SHA, "")
+        self.assertEqual(self.outputs(r)["skipped"], "x86_64-apple-darwin")
+
+    def test_leaves_out_what_the_draft_has(self):
+        out = self.outputs(self.check(assets=["irsync-x86_64-apple-darwin.tar.xz"]))
+        self.assertEqual(out["targets"], "x86_64-unknown-freebsd")
+        out = self.outputs(self.check(assets=[f"irsync-{t}.tar.xz" for t in self.ALL]))
+        self.assertEqual(out["targets"], "")
+
+    def test_takes_a_run_by_id(self):
+        out = self.outputs(self.check(run=str(self.RUN), listed=[]))
+        self.assertEqual(out["run"], str(self.RUN))
+
+    def test_wrong_branch(self):
+        self.assert_refused(self.check(branch="main"),
+                            "Start release-extra.yml on release-1.3, not on main")
+
+    def test_no_release(self):
+        self.set_state(releases={}, tags=[])
+        r = self.run_script(EXTRA, "check", "1.3.0", "release-1.3", self.SHA, "")
+        self.assert_refused(r, "There is no release v1.3.0")
+
+    def test_published_release(self):
+        self.assert_refused(self.check(draft=False), "v1.3.0 is published", "immutable")
+
+    def test_draft_at_another_commit(self):
+        self.assert_refused(self.check(commit=self.OLD),
+                            f"The draft v1.3.0 is at {self.OLD}, but release-1.3 is at {self.SHA}")
+
+    def test_no_green_run(self):
+        self.assert_refused(self.check(listed=[]), "No green prerelease-extra run of release-1.3",
+                            "gh workflow run prerelease-extra.yml --ref release-1.3")
+
+    def test_odd_run_id(self):
+        self.assert_refused(self.check(run="1;2"), "is not a run id")
+
+    def test_run_of_another_workflow_branch_or_commit(self):
+        for kw, words in [({"path": ".github/workflows/prerelease.yml"}, "not of .github/workflows/prerelease-extra.yml"),
+                          ({"conclusion": "failure"}, "did not finish green"),
+                          ({"head_branch": "main"}, "ran on main, not on release-1.3"),
+                          ({"head_sha": self.OLD}, f"built {self.OLD}, but the draft")]:
+            with self.subTest(kw=kw):
+                self.assert_refused(self.check(run=str(self.RUN), run_info=self.good_run(**kw)),
+                                    words)
+
+    def notes(self, **state):
+        self.state_for(**state)
+        r = self.run_script(EXTRA, "notes", "1.3.0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.state()["releases"]["v1.3.0"]["body"]
+
+    def test_notes_list_the_tier3_tarballs_on_the_draft(self):
+        body = self.notes(assets=["irsync-x86_64-unknown-freebsd.tar.xz",
+                                  "irsync-x86_64-apple-darwin.tar.xz", "irsync.rb",
+                                  "irsync-aarch64-unknown-freebsd.tar.xz"])
+        self.assertTrue(body.startswith("Notes.\n\n## Best-effort builds\n"), body)
+        self.assertIn("- `irsync-x86_64-apple-darwin.tar.xz`: macOS on Intel\n"
+                      "- `irsync-x86_64-unknown-freebsd.tar.xz`: FreeBSD on x86_64\n", body)
+        self.assertNotIn("aarch64-unknown-freebsd", body)
+
+    def test_notes_replace_the_section_written_before(self):
+        old = ("Notes.\n\n## Best-effort builds\n\nold text\n- `irsync-x86_64-apple-darwin.tar.xz`"
+               ": macOS on Intel\n")
+        body = self.notes(body=old, assets=[f"irsync-{t}.tar.xz" for t in self.ALL])
+        self.assertEqual(body.count("## Best-effort builds"), 1)
+        self.assertNotIn("old text", body)
+        self.assertIn("FreeBSD on arm64", body)
+
+    def test_notes_keep_a_later_section(self):
+        old = "Notes.\n\n## Best-effort builds\n\nstale words\n\n## Later\n\nkept\n"
+        body = self.notes(body=old, assets=["irsync-x86_64-apple-darwin.tar.xz"])
+        self.assertIn("## Later\n\nkept", body)
+        self.assertNotIn("stale words", body)
+
+    def test_notes_without_tier3_tarballs_have_no_section(self):
+        body = self.notes(body="Notes.\n\n## Best-effort builds\n\nold\n", assets=["irsync.rb"])
+        self.assertEqual(body, "Notes.\n")
+
+    def test_notes_refuse_a_published_release(self):
+        self.state_for(draft=False)
+        r = self.run_script(EXTRA, "notes", "1.3.0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("published", r.stderr)
+        self.assertFalse(self.calls_edit())
+
+    def calls_edit(self):
+        return [c for c in self.state()["calls"] if c[:2] == ["release", "edit"]]
+
+    def test_usage(self):
+        self.set_state(releases={}, tags=[])
+        for args in [(), ("check", "1.3.0"), ("notes",), ("other", "1.3.0")]:
+            self.assertEqual(self.run_script(EXTRA, *args).returncode, 2, args)
 
 
 class NoPipeIntoGrepQTests(unittest.TestCase):

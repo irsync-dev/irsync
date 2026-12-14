@@ -268,6 +268,8 @@ sound; clippy refuses one without.
 `tools/ci.sh freebsd-build` builds the FreeBSD tarball, on FreeBSD x86_64
 or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
 `prerelease-extra.yml` (see `book/src/contributing/releasing.md`).
+`prerelease-extra.yml` also packs the Intel Mac tarball, and
+`release-extra.yml` adds both tarballs to a draft release (ADR-0045).
 
 A new test of irsync through the fault layer should run in-process on
 tokio's paused clock (`with_netsim` in `crates/irsync/tests/common`, as
