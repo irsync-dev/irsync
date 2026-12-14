@@ -41,8 +41,8 @@ const ALLOWED: [(&str, &str, &str); 10] = [
     ),
     (
         "daemon_lock.rs",
-        r#"env!("CARGO_BIN_EXE_irsync"),"#,
-        "the binary's path in an expected error message",
+        r#"std::path::Path::new(env!("CARGO_BIN_EXE_irsync")),"#,
+        "compares the path in the daemon's error message with the binary's",
     ),
     (
         "onboard_e2e.rs",

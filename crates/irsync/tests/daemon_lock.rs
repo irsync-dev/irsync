@@ -27,13 +27,24 @@ fn second_daemon_refuses() {
     let out = irsync_bin(home.path(), &["daemon", "--listen", "127.0.0.1:0"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    let want = format!(
-        "another irsync daemon (pid {}, {}) is already running for {}",
-        _d.pid(),
-        env!("CARGO_BIN_EXE_irsync"),
+    let head = format!("another irsync daemon (pid {}, ", _d.pid());
+    let tail = format!(
+        ") is already running for {}",
         home.path().join("xdg").join("irsync").display()
     );
-    assert!(err.contains(&want), "stderr: {err}\nwanted: {want}");
+    let exe = err
+        .split_once(&head)
+        .and_then(|(_, rest)| rest.split_once(&tail))
+        .map(|(exe, _)| exe)
+        .unwrap_or_else(|| panic!("stderr: {err}\nwanted: {head}EXE{tail}"));
+    // As a path: the daemon names its exe as the system does, while
+    // Cargo's path to the binary keeps CARGO_TARGET_DIR as it was written,
+    // `C:/t` with a forward slash on Windows, say (#721).
+    assert_eq!(
+        std::path::Path::new(exe),
+        std::path::Path::new(env!("CARGO_BIN_EXE_irsync")),
+        "stderr: {err}"
+    );
 }
 
 #[test]
