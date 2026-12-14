@@ -222,32 +222,40 @@ async fn connection_drop_mid_transfer_completes_byte_exact() {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// On tokio's paused clock over a clean link (`test-wan`), so the time
+/// it takes is irsync's own waits, not how busy the machine is (#705).
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
-    within60(async {
-        for flow in [Flow::Push, Flow::Pull] {
+    use irsync_engine::net::netsim::ProfileName;
+    for flow in [Flow::Push, Flow::Pull] {
+        common::with_netsim(ProfileName::TestWan, 1, async {
             let h = Harness::new().await;
             fs::write(h.src(flow).join("f"), data(100 * 1024, 3)).unwrap();
             // The daemon acknowledges Hello, then goes silent.
             h.daemon.fault.stall_after_ack_once();
             let mut opts = archive_opts();
             opts.idle_timeout = Some(Duration::from_secs(2));
-            let start = std::time::Instant::now();
+            let start = tokio::time::Instant::now();
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let elapsed = start.elapsed();
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
-            // Redialled (the daemon stored the session before its
-            // `HelloAck`, so the next connection resumes it).
-            assert!(reconnects >= 1, "{flow:?}");
+            // Redialled once and resumed (the daemon stored the session
+            // before its `HelloAck`).
+            assert_eq!(reconnects, 1, "{flow:?}");
+            assert!(out.resumed, "{flow:?}: the redial did not resume");
+            // Dropped after the idle timeout, not before it, and only once:
+            // a second timeout would take the run past twice the timeout.
+            let timeout = opts.idle_timeout.unwrap();
             assert!(
-                elapsed < Duration::from_secs(6),
+                (timeout..2 * timeout).contains(&elapsed),
                 "{flow:?}: took {elapsed:?}"
             );
             assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
-        }
-    })
-    .await;
+        })
+        .await;
+    }
 }
 
 /// The connection is lost before the daemon has set up the session it
