@@ -698,14 +698,13 @@ volume, the space check) belong to filegen's volume limits in
 
 ### What gets worse, or harder
 
-- Three copies of the WTF-8 conversion exist: in `fileset`, in `filegen`
-  and in `irsync` (today `crates/irsync-platform/src/wtf8.rs`). A test,
-  `crates/fileset/tests/wtf8_copies.rs`, fails when they stop being the
-  same code.
+- Three WTF-8 conversions exist: in `fileset`, in `filegen` and in
+  `irsync` (today `crates/irsync-platform/src/wtf8.rs`). They began as
+  copies of the same code, held so by a test, which
   [#311](https://github.com/irsync-dev/irsync/issues/311)
-  points out that copies a test forces to stay
-  identical are shared code in all but name, which is what the first
-  anti-goal was meant to prevent. It is open.
+  pointed out was shared code in all but name, against the first
+  anti-goal. Since #311 each is written its own way, and a shared file of
+  test cases, `testdata/wtf8.txt`, fixes the format all three must pass.
 - The rules of a mixed session are written twice, in `irsync` and in
   `crates/fileset/src/cross.rs`. When `irsync` changes what it carries,
   `fileset` must follow by hand.
@@ -906,8 +905,9 @@ The tests that hold the decisions:
 - `crates/fileset/tests/platform_rule.rs` and
   `crates/filegen/tests/platform_rule.rs`: no platform API outside
   `platform/`.
-- The unit tests of each `src/wtf8.rs`: round trips, invalid WTF-8, a pair
-  written as two three-byte forms. On every platform, and under Miri for
+- The unit tests of each `src/wtf8.rs`, which read the shared cases in
+  `testdata/wtf8.txt`: round trips, invalid WTF-8, a pair written as two
+  three-byte forms. On every platform, and under Miri for
   `fileset`.
 - `crates/fileset/tests/windows.rs`: a tree deeper than 260 characters,
   names the shell refuses, hard links, the three symlink kinds, a junction
@@ -941,10 +941,6 @@ The tests that hold the decisions:
   and to the formats, and must tell data-holding reparse tags apart.
 - When `irsync` changes what it carries between Unix and Windows:
   `crates/fileset/src/cross.rs` must say the same.
-- When
-  [#311](https://github.com/irsync-dev/irsync/issues/311)
-  is decided: the three WTF-8 copies and the test that holds
-  them identical.
 - When
   [#494](https://github.com/irsync-dev/irsync/issues/494)
   is taken up: what a missing `other` entry means.
