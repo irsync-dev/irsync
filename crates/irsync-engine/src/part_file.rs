@@ -1390,6 +1390,17 @@ impl FileWriter {
         Ok(())
     }
 
+    /// Records this writer's unsaved progress, waiting for the index if
+    /// another task holds it, and closes the writer. Use it instead of
+    /// dropping the writer wherever there is time to wait: a drop records
+    /// progress only if the index is free at that moment.
+    pub async fn close(mut self) -> io::Result<()> {
+        if !self.done && (self.chunks_since_persist > 0 || self.held_dirty) {
+            self.persist().await?;
+        }
+        Ok(())
+    }
+
     fn partial_record(&self) -> Partial {
         let held = self.held_of(&self.held.keys().copied().collect::<Vec<_>>());
         Partial {

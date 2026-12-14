@@ -764,7 +764,18 @@ impl Receiver {
             .remove(&file_id);
         if let Some(r) = route {
             // Held by others only for local disk work (see `Slot`).
-            let received = r.slot.lock().await.take().map_or(0, |w| w.received());
+            let writer = r.slot.lock().await.take();
+            let received = match writer {
+                Some(w) => {
+                    let received = w.received();
+                    // Waits for the index where a drop would not.
+                    if let Err(e) = w.close().await {
+                        tracing::warn!(file_id, error = %e, "recording a writer's progress failed");
+                    }
+                    received
+                }
+                None => 0,
+            };
             if let Some(f) = self.files.get_mut(&file_id) {
                 f.received_before += received;
             }
@@ -1565,6 +1576,17 @@ impl Receiver {
             tracing::warn!("file tasks still running after the session failed");
         }
         while let Ok(ev) = events.try_recv() {
+            // A writer that got all its chunks but was not verified yet
+            // records them for the next connection.
+            if let Ev::Recv(Done::Ready {
+                file_id, writer, ..
+            }) = ev
+            {
+                if let Err(e) = writer.close().await {
+                    tracing::warn!(file_id, error = %e, "recording a writer's progress failed");
+                }
+                continue;
+            }
             if let Ev::Recv(Done::Finalized {
                 file_id,
                 gen,
