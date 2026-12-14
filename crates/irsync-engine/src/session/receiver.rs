@@ -255,6 +255,7 @@ fn emit_itemized(ctx: &Ctx, out: &Out, path: &RelPath, code: String) {
         out.send(Msg::Itemized(Itemized {
             path: path.as_bytes().to_vec(),
             code: code.clone(),
+            link_target: Vec::new(),
         }));
     }
     ctx.bus.emit(super::Event::Itemized(path.clone(), code));

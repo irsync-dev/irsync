@@ -185,7 +185,33 @@ async fn dry_run_pull_lists_files_for_verbose() {
         assert!(events
             .iter()
             .any(|e| matches!(e, Event::WouldTransfer(p) if p.as_bytes() == b"top.txt")));
+        assert!(
+            events.iter().any(|e| matches!(e, Event::WouldLink(p, t)
+                if p.as_bytes() == b"d/link" && t == b"top.txt")),
+            "{events:?}"
+        );
         assert_eq!(fs::read_dir(h.dst(Flow::Pull)).unwrap().count(), 0);
+    })
+    .await;
+}
+
+/// A push's planner runs on the daemon, which sends each symlink's target
+/// with its itemize code, so `-n -v` lists links on a push too (#706).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dry_run_verbose_push_lists_links() {
+    within30(async {
+        let h = Harness::new().await;
+        tree(h.src(Flow::Push));
+        let (_, events) = run(&h, &opts(&["-n", "-v"]), Flow::Push).await;
+        let links: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::WouldLink(p, t) => Some((p.as_bytes().to_vec(), t.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, vec![(b"d/link".to_vec(), b"top.txt".to_vec())]);
+        assert_eq!(fs::read_dir(h.dst(Flow::Push)).unwrap().count(), 0);
     })
     .await;
 }

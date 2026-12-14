@@ -377,7 +377,8 @@ impl Reporter {
                 }
             }
             Event::WouldLink(p, target) => {
-                if self.listing {
+                // As rsync's `-n -v` and its listing show a link.
+                if self.listing || (self.verbosity >= 1 && !self.itemize) {
                     self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
                 }
             }

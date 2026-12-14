@@ -884,10 +884,17 @@ impl Planner {
                 // metadata-only changes take no in-flight slot), so a slow
                 // link stalls the planner instead of the queue growing.
                 if self.ctx.opts.itemize && self.ctx.meter.side() == Side::Daemon {
+                    // A dry run's link goes with its target, for `-n -v`.
+                    let link_target = if self.ctx.opts.dry_run && decision == Decision::Symlink {
+                        src.entry.link_target.clone()
+                    } else {
+                        Vec::new()
+                    };
                     self.out
                         .send_paced(Msg::Itemized(Itemized {
                             path: path.as_bytes().to_vec(),
                             code: code.clone(),
+                            link_target,
                         }))
                         .await;
                 }

@@ -1390,6 +1390,7 @@ async fn the_daemon_stops_waiting_for_a_writer_the_client_does_not_read() {
                     let tail = Msg::Itemized(irsync_proto::v1::Itemized {
                         path: vec![b'x'; 3600],
                         code: ".d..p......".into(),
+                        link_target: Vec::new(),
                     });
                     let mut v = vec![tail; 5000];
                     v.push(m);
@@ -1447,6 +1448,7 @@ async fn the_client_stops_waiting_for_a_writer_the_daemon_does_not_read() {
                 let tail = Msg::Itemized(irsync_proto::v1::Itemized {
                     path: vec![b'x'; 3600],
                     code: ".d..p......".into(),
+                    link_target: Vec::new(),
                 });
                 let mut v = vec![m];
                 v.extend(std::iter::repeat_n(tail, 8000));

@@ -758,7 +758,15 @@ impl SenderRole {
             Some(rest) => format!("<{rest}"),
             None => i.code,
         };
-        self.ctx.bus.emit(super::Event::Itemized(path, code));
+        self.ctx
+            .bus
+            .emit(super::Event::Itemized(path.clone(), code));
+        // `-n -v` lists a link the receiver would make with its target.
+        if self.ctx.opts.dry_run && !i.link_target.is_empty() {
+            self.ctx
+                .bus
+                .emit(super::Event::WouldLink(path, i.link_target));
+        }
     }
 
     fn on_digested(

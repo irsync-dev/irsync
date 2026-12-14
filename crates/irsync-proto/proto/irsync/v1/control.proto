@@ -272,6 +272,9 @@ message SessionDone {
 message Itemized {
   bytes path = 1;
   string code = 2;
+  // In a dry run, the target of a symlink the receiver would make, for the
+  // sender's `-n -v` line `link -> target`; empty otherwise.
+  bytes link_target = 3;
 }
 // "I am busy": sent by either side while it makes local progress (hashing,
 // writing, finalizing) that the peer cannot otherwise see, so the peer's
