@@ -443,10 +443,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[6:18]
+        smoke = calls[6:20]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[18:], ["cmd //c tools\\bench-link.cmd --help"])
-        self.assertEqual(len(smoke), 12, smoke)
+        self.assertEqual(calls[20:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(len(smoke), 14, smoke)
         # Each program is the one the tests built, run as it is: a cargo
         # run -p would build it again for that package alone (#599).
         debug = os.path.join(self.target, "debug")
@@ -456,11 +456,12 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # filegen starts fresh from a seed, then resumes from the state file
         # it left in the output directory.
         self.assertRegex(smoke[0], rf"^{filegen} run --seed 1 --steps \d+ ")
-        self.assertRegex(smoke[3], rf"^{filegen} run --resume \S+ --steps \d+ ")
-        # fileset: init, check, then update and check again.
-        for c in (smoke[1], smoke[2], smoke[4], smoke[5]):
+        self.assertRegex(smoke[9], rf"^{filegen} run --resume \S+ --steps \d+ ")
+        # fileset: init and check, then, after filegen's changes, update and
+        # check again.
+        for c in (smoke[1], smoke[2], smoke[10], smoke[11]):
             self.assertTrue(c.startswith(fileset + " "), c)
-        verbs = [c.split()[1] for c in (smoke[1], smoke[2], smoke[4], smoke[5])]
+        verbs = [c.split()[1] for c in (smoke[1], smoke[2], smoke[10], smoke[11])]
         self.assertEqual(verbs, ["init", "check", "update", "check"])
         # The output directory is beside the tree, not inside it.
         first = smoke[0].split()
@@ -469,8 +470,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         top = os.path.dirname(tree)
         self.assertEqual(os.path.dirname(out), top)
         self.assertNotEqual(out, tree)
-        self.assertIn(f"--resume {out}/filegen-1.state.yaml ", smoke[3])
-        for c in (smoke[1], smoke[2], smoke[4], smoke[5], smoke[3]):
+        self.assertIn(f"--resume {out}/filegen-1.state.yaml ", smoke[9])
+        for c in (smoke[1], smoke[2], smoke[10], smoke[11], smoke[9]):
             self.assertTrue(c.endswith(" " + tree), c)
         # Then irsync, which has no local copy: a daemon exports the tree,
         # a client pulls it into a copy beside it, each with its key in a
@@ -478,20 +479,47 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         client, server = f"{top}/client", f"{top}/server"
         irsync = f"{debug}/irsync.exe --identity"
         copy = f"{top}/copy"
-        self.assertEqual(smoke[6:11], [
+        pull = f"{irsync} {client}/id_ed25519 -q --address {DAEMON_ADDR} -a -c --delete {DAEMON_ID}:m/ {copy}/"
+        self.assertEqual(smoke[3:8], [
             f"{irsync} {client}/id_ed25519 id show",
             f"{irsync} {server}/id_ed25519 export add m:{tree}",
             f"{irsync} {server}/id_ed25519 grant add m {CLIENT_ID}",
             f"{irsync} {server}/id_ed25519 daemon --listen 127.0.0.1:0",
-            f"{irsync} {client}/id_ed25519 -q --address {DAEMON_ADDR} -a {DAEMON_ID}:m/ {copy}/",
+            pull,
         ])
-        # fileset checks the copy against the tree's manifest.
-        self.assertEqual(smoke[11],
-                         f"{fileset} check --quiet --manifest {tree}/.fileset.sqlite {copy}")
+        # fileset checks the copy against the tree's manifest, after the
+        # first pull and again after the second, which brings filegen's
+        # changes into the same copy.
+        check_copy = f"{fileset} check --quiet --manifest {tree}/.fileset.sqlite {copy}"
+        self.assertEqual(smoke[8], check_copy)
+        self.assertEqual(smoke[12:], [pull, check_copy])
         # No cargo after the tests: nothing is built again.
         self.assertFalse([c for c in calls[7:] if c.startswith("cargo ")], calls)
         # The temporary directory is gone.
         self.assertFalse(os.path.exists(top))
+
+    def test_release_build_runs_the_smoke_run_with_the_archives_programs(self):
+        # The tests run a debug build, so the release build is the one place
+        # the optimised irsync and fileset copy files (#711): each release
+        # job unpacks its archive and hands its programs to the smoke run.
+        calls = {}
+        for node in ci_program().body:
+            if isinstance(node, ast.FunctionDef):
+                calls[node.name] = [ast.unparse(c) for c in ast.walk(node) if isinstance(c, ast.Call)]
+        for job in ("job_release_build", "job_release_build_windows"):
+            smoke = [c for c in calls[job] if c.startswith("release_smoke_run(")]
+            self.assertEqual(len(smoke), 1, (job, calls[job]))
+            self.assertIn("unpacked", smoke[0])
+        # filegen only makes the tree: a debug build of it, then the shared
+        # smoke run with the archive's fileset and irsync.
+        self.assertIn(["cargo", "build", "--locked", "-p", "filegen"],
+                      [[e.value for e in c.args[0].elts]
+                       for c in ast.walk(next(n for n in ci_program().body
+                                              if getattr(n, "name", "") == "release_smoke_run"))
+                       if isinstance(c, ast.Call) and getattr(c.func, "id", None) == "run"])
+        smoke = [c for c in calls["release_smoke_run"] if c.startswith("smoke_run(")]
+        self.assertEqual(smoke, ["smoke_run(built('filegen'), f'{programs}/fileset{exe}', "
+                                 "f'{programs}/irsync{exe}')"])
 
     def test_check_needs_uv(self):
         # uv runs tools/ci.py and the other Python programs: without it the
@@ -640,7 +668,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertNotEqual(r.returncode, 0)
         # The calls stop at the failing update: no check after it.
         self.assertIn("fileset.exe update ", calls[-1])
-        self.assertEqual(len([c for c in calls if "fileset.exe check " in c]), 1, calls)
+        # Two checks before it: the tree's and the first copy's.
+        self.assertEqual(len([c for c in calls if "fileset.exe check " in c]), 2, calls)
         self.assertNotIn("passed", r.stdout)
         # The temporary directory is gone all the same.
         tree = calls[-1].split()[-1]
