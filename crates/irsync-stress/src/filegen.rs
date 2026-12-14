@@ -321,17 +321,33 @@ mod tests {
         );
     }
 
-    /// Waits up to 10 s for `p` to exist.
+    /// Waits for `running`'s fake to create `p`. The limit only bounds a
+    /// hang: under a full test run a shell can take seconds to start, so
+    /// it is long. On a timeout the panic says whether the fake still runs
+    /// and shows the end of its log, to tell a slow start from a broken one.
     #[cfg(unix)]
-    fn wait_for(p: &Path) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    fn wait_for(p: &Path, running: &mut RunningFilegen, log: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !p.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{} never appeared",
-                p.display()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            if Instant::now() >= deadline {
+                let state = match running.child.as_mut().map(Child::try_wait) {
+                    Some(Ok(None)) => "still running".to_string(),
+                    Some(Ok(Some(status))) => format!("exited ({status})"),
+                    Some(Err(e)) => format!("cannot be waited for ({e})"),
+                    None => "already reaped".to_string(),
+                };
+                let text = std::fs::read_to_string(log).unwrap_or_default();
+                let tail: Vec<&str> = text.lines().rev().take(20).collect();
+                let tail: Vec<&str> = tail.into_iter().rev().collect();
+                panic!(
+                    "{} never appeared; the fake (pid {}) is {state}; end of {}:\n{}",
+                    p.display(),
+                    running.pid(),
+                    log.display(),
+                    tail.join("\n")
+                );
+            }
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -348,8 +364,8 @@ mod tests {
             "slow.sh",
             "trap 'sleep 1; exit 143' TERM; : > \"$1\"; while :; do sleep 0.05; done",
         );
-        let running = spawn(&f, &[ready.clone().into()], &log).unwrap();
-        wait_for(&ready);
+        let mut running = spawn(&f, &[ready.clone().into()], &log).unwrap();
+        wait_for(&ready, &mut running, &log);
         let started = std::time::Instant::now();
         stop(running, false).unwrap();
         assert!(started.elapsed() >= std::time::Duration::from_secs(1));
@@ -412,8 +428,8 @@ mod tests {
             "forever.sh",
             ": > \"$1\"; while :; do sleep 0.05; done",
         );
-        let running = spawn(&f, &[ready.clone().into()], &log).unwrap();
-        wait_for(&ready);
+        let mut running = spawn(&f, &[ready.clone().into()], &log).unwrap();
+        wait_for(&ready, &mut running, &log);
         let pid = nix::unistd::Pid::from_raw(running.pid() as i32);
         drop(running);
         // Reaped by the drop, so the pid no longer exists.
