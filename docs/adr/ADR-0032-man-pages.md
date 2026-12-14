@@ -347,7 +347,11 @@ formula is caught instead of silently shipping no pages. The workflow
 needed a second checkout, of irsync at the tag, to get the script; it runs
 the script before the tap token is checked out.
 
-The tap's formula then differs by those two lines from the attested
+Since [#558](https://github.com/irsync-dev/irsync/issues/558) (2026-12-14) the script inserts a third line,
+`doc.install Dir["doc/*.html"]`, which puts the HTML copies in
+`share/doc/irsync`, where `irsync man --html` looks.
+
+The tap's formula then differs by those three lines from the attested
 `irsync.rb` on the release. The design asked for this to be recorded with
 the supply-chain decisions; see
 [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md).
@@ -611,7 +615,9 @@ irsync crate, so `fileset` can use it and stay apart from irsync.
 - [#557](https://github.com/irsync-dev/irsync/issues/557) (open): `irsync pair` sends the server the man pages but not
   their HTML copies, so `irsync man --html` there points to the online
   book.
-- [#558](https://github.com/irsync-dev/irsync/issues/558) (open): the Homebrew formula does not install the HTML copies.
+- [#558](https://github.com/irsync-dev/irsync/issues/558) taught the formula script to install the HTML copies;
+  the release rehearsal's `brew install` checks them, but none had run
+  it when it merged.
 - [#519](https://github.com/irsync-dev/irsync/issues/519) (open): how subcommands behave with no arguments; [#546](https://github.com/irsync-dev/irsync/issues/546)
   asked that `man` fit in with it.
 - [#555](https://github.com/irsync-dev/irsync/pull/555) did not try `irsync man` opening a real browser, and left the

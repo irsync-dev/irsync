@@ -1824,6 +1824,8 @@ class FormulaManPagesTests(unittest.TestCase):
     ANCHOR = 'leftover_contents = Dir["*"] - doc_files'
     MAN1 = '    man1.install Dir["man/man1/*.1"]'
     MAN5 = '    man5.install Dir["man/man5/*.5"]'
+    DOC = '    doc.install Dir["doc/*.html"]'
+    LINES = (MAN1, MAN5, DOC)
 
     def setUp(self):
         d = tempfile.mkdtemp(prefix="formula-")
@@ -1846,20 +1848,20 @@ class FormulaManPagesTests(unittest.TestCase):
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = self.text().splitlines()
-        for want in (self.MAN1, self.MAN5):
+        for want in self.LINES:
             self.assertEqual(lines.count(want), 1)
         anchor = next(i for i, l in enumerate(lines) if self.ANCHOR in l)
-        self.assertEqual(lines[anchor - 2:anchor], [self.MAN1, self.MAN5])
+        self.assertEqual(lines[anchor - 3:anchor], list(self.LINES))
         last_bin = max(i for i, l in enumerate(lines) if "bin.install " in l)
         self.assertLess(last_bin, lines.index(self.MAN1))
 
-    def test_only_two_lines_added(self):
+    def test_only_three_lines_added(self):
         self.run_script()
         with open(FORMULA) as f:
             old = f.read().splitlines()
         new = self.text().splitlines()
-        self.assertEqual(len(new), len(old) + 2)
-        self.assertEqual([l for l in new if l not in (self.MAN1, self.MAN5)], old)
+        self.assertEqual(len(new), len(old) + 3)
+        self.assertEqual([l for l in new if l not in self.LINES], old)
 
     def test_idempotent(self):
         self.run_script()
@@ -1871,19 +1873,27 @@ class FormulaManPagesTests(unittest.TestCase):
     def test_already_present_with_other_indent_is_unchanged(self):
         text = self.text().replace(
             "    " + self.ANCHOR,
-            '  man1.install Dir["man/man1/*.1"]\n\tman5.install Dir["man/man5/*.5"]\n    ' + self.ANCHOR)
+            '  man1.install Dir["man/man1/*.1"]\n\tman5.install Dir["man/man5/*.5"]\n'
+            '  doc.install Dir["doc/*.html"] \n    ' + self.ANCHOR)
         self.write(text)
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.text(), text)
 
-    def test_only_one_line_present_fails(self):
-        text = self.text().replace("    " + self.ANCHOR, self.MAN1 + "\n    " + self.ANCHOR)
-        self.write(text)
-        r = self.run_script()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("one of the two", r.stderr)
-        self.assertEqual(self.text(), text)
+    def test_some_lines_present_fails(self):
+        # The man page lines alone are what the script added before #558.
+        for have in ([self.MAN1], [self.MAN1, self.MAN5], [self.DOC]):
+            with self.subTest(have=have):
+                self.write(self.text_with(have))
+                r = self.run_script()
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("only some of the", r.stderr)
+                self.assertEqual(self.text(), self.text_with(have))
+
+    def text_with(self, have):
+        with open(FORMULA) as f:
+            text = f.read()
+        return text.replace("    " + self.ANCHOR, "\n".join(have) + "\n    " + self.ANCHOR)
 
     def test_missing_anchor_fails(self):
         text = self.text().replace(self.ANCHOR, "leftovers = []")
