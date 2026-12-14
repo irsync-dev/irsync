@@ -28,16 +28,18 @@ mod release;
 /// code runs. (nextest also runs each test in a process of its own.)
 static ENV: Mutex<()> = Mutex::new(());
 
-/// Neither `fileset` nor the man pages.
+/// Neither `fileset` nor the man pages nor their HTML copies.
 const ALONE: Contents = Contents {
     fileset: false,
     man: false,
+    html: false,
 };
 
-/// `fileset` and the man pages.
+/// `fileset`, the man pages and their HTML copies.
 const ALL: Contents = Contents {
     fileset: true,
     man: true,
+    html: true,
 };
 
 fn fake_ssh() -> PathBuf {
@@ -868,12 +870,17 @@ fn assert_nothing_installed(f: &Fake) {
     assert_no_work_dir(f);
 }
 
-/// `fileset` and the three man pages are in place under `~/.local`.
+/// `fileset`, the three man pages and their HTML copies are in place
+/// under `~/.local`.
 fn assert_extras_installed(f: &Fake) {
     let fileset = f.home.join(".local/bin/fileset");
     assert_ne!(mode_of(&fileset.metadata().unwrap()) & 0o111, 0);
     for page in ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"] {
         let p = f.home.join(".local/share/man").join(page);
+        assert!(p.is_file(), "{} missing", p.display());
+    }
+    for doc in ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"] {
+        let p = f.home.join(".local/share/doc/irsync").join(doc);
         assert!(p.is_file(), "{} missing", p.display());
     }
 }

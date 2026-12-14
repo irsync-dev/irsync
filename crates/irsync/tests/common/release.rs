@@ -124,7 +124,7 @@ pub const PAGES: [&str; 3] = [
 ];
 
 /// A release as the real ones are: a copy of `bin` as `irsync`, a stand-in
-/// `fileset` and the three man pages.
+/// `fileset`, the three man pages and their HTML copies.
 pub fn full_release(dir: &Path, target: &str, bin: &Path) -> String {
     pack(dir, target, |inner| {
         std::fs::copy(bin, inner.join("irsync")).unwrap();
@@ -132,7 +132,16 @@ pub fn full_release(dir: &Path, target: &str, bin: &Path) -> String {
     })
 }
 
-/// A stand-in `fileset` and the three man pages, in `dir`.
+/// The HTML copies of the man pages a release holds, relative to its
+/// directory.
+pub const DOCS: [&str; 3] = [
+    "doc/irsync.1.html",
+    "doc/fileset.1.html",
+    "doc/irsync.toml.5.html",
+];
+
+/// A stand-in `fileset`, the three man pages and their HTML copies, in
+/// `dir`.
 pub fn put_extras(dir: &Path) {
     let fileset = dir.join("fileset");
     std::fs::write(&fileset, "#!/bin/sh\necho 'fileset (stand-in)'\n").unwrap();
@@ -141,5 +150,10 @@ pub fn put_extras(dir: &Path) {
         let p = dir.join(page);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, ".TH STAND-IN 1\n").unwrap();
+    }
+    for doc in DOCS {
+        let p = dir.join(doc);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "<html>stand-in</html>\n").unwrap();
     }
 }
