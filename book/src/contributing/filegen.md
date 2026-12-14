@@ -9,7 +9,9 @@ chmod, set mtime, punch a hole, remove a subtree, and more) and applies each
 one somewhere in a directory tree. Every decision, the bytes written
 included, comes from a seeded generator, so a run is reproducible from its
 seed and can be resumed from its saved state as if it had never stopped. It
-shares no code with irsync or fileset.
+shares no code with irsync or fileset. Even its WTF-8 code for Windows names
+is its own, held to the same format as theirs by a shared file of test cases
+(see [the internals](filegen-internals.md)).
 
 It is the mutating half of the stress loop: `filegen run` mutates a source
 tree, `fileset update` records it in the tree's manifest, irsync carries

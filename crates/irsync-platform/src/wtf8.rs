@@ -11,9 +11,10 @@
 //!
 //! This is safe, platform-neutral code, compiled and tested everywhere (and
 //! under Miri); only the step between units and an `OsString` is in
-//! `windows/`. It is irsync's own copy of the conversion;
-//! `fileset` and `filegen` have copies of their own, kept the same code by
-//! fileset's `tests/wtf8_copies.rs`.
+//! `windows/`. fileset and filegen have WTF-8 code of their own, written
+//! apart from this, so that one bug cannot hide in all of them. The format
+//! they must agree on is fixed by the test cases in `testdata/wtf8.txt`, at
+//! the top of the repository, which the tests here read.
 
 #![deny(unsafe_code)]
 
@@ -136,6 +137,46 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u16>, Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hex numbers separated by spaces, or `-` for none.
+    fn hex<T>(s: &str, parse: fn(&str, u32) -> Result<T, std::num::ParseIntError>) -> Vec<T> {
+        if s == "-" {
+            return Vec::new();
+        }
+        s.split_whitespace()
+            .map(|h| parse(h, 16).unwrap_or_else(|e| panic!("{h}: {e}")))
+            .collect()
+    }
+
+    /// The format's test cases, shared with irsync's and the other tool's
+    /// WTF-8 code (see the file for its lines).
+    #[test]
+    fn shared_test_cases() {
+        let text = include_str!("../../../testdata/wtf8.txt");
+        let mut cases = 0;
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            cases += 1;
+            if let Some(rest) = line.strip_prefix("ok ") {
+                let (units, bytes) = rest.split_once('=').expect(line);
+                let units = hex(units.trim(), u16::from_str_radix);
+                let bytes = hex(bytes.trim(), u8::from_str_radix);
+                assert_eq!(encode(&units), bytes, "encode: {line}");
+                assert_eq!(decode(&bytes), Ok(units), "decode: {line}");
+            } else if let Some(rest) = line.strip_prefix("bad ") {
+                let (bytes, at) = rest.split_once('@').expect(line);
+                let bytes = hex(bytes.trim(), u8::from_str_radix);
+                let at = at.trim().parse().expect(line);
+                assert_eq!(decode(&bytes), Err(Invalid { at }), "decode: {line}");
+            } else {
+                panic!("not a case: {line}");
+            }
+        }
+        assert!(cases > 50, "only {cases} cases read");
+    }
 
     #[test]
     fn fixed_vectors() {

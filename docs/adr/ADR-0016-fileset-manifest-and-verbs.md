@@ -876,9 +876,11 @@ Named in rulings and not built: a `--check-only` scan for nested
 manifests before `init` (R21), and a rule that `update` also looks upward
 (R25).
 
-Open today: [#311](https://github.com/irsync-dev/irsync/issues/311), on how fileset stays independent of irsync without
-copying code. It decided to share formats, not code, for the WTF-8 name
-handling, and left the shared `irsync-glob` crate out of its scope.
+[#311](https://github.com/irsync-dev/irsync/issues/311) settled how fileset stays independent of irsync without
+copying code: it shares formats, not code, for the WTF-8 name handling.
+fileset, filegen and irsync each convert names their own way and pass the
+shared test cases in `testdata/wtf8.txt`. The shared `irsync-glob` crate
+was out of its scope.
 
 ## Impact
 

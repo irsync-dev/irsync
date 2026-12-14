@@ -1,0 +1,111 @@
+# WTF-8 test cases: the format of a name on Windows, as bytes.
+#
+# irsync (crates/irsync-platform), fileset and filegen each have WTF-8 code
+# of their own, written apart on purpose, so that one bug cannot hide in all
+# three (#311). This file is what they must agree on: each crate's tests read
+# it and fail on any case its code gets wrong. A data file is not shared
+# code: change it only when the format itself changes.
+#
+# The format is WTF-8 (https://simonsapin.github.io/wtf-8/), with one rule
+# of our own: a surrogate pair written as two three-byte forms is refused,
+# so every name has exactly one stored form.
+#
+# One case per line; # starts a comment.
+#
+#   ok UNITS = BYTES   encoding UNITS gives BYTES, and decoding BYTES gives
+#                      UNITS back.
+#   bad BYTES @ N      decoding BYTES is refused, and the first bad sequence
+#                      starts at byte N. For a pair written as two
+#                      three-byte forms, that is where the high one starts.
+#
+# UNITS are 16-bit units, BYTES are bytes, both in hex and separated by
+# spaces. A lone - stands for none.
+
+# Nothing
+ok - = -
+
+# ASCII: one byte
+ok 0061 = 61
+ok 0000 = 00
+ok 007F = 7F
+ok 0061 002F 0062 = 61 2F 62
+
+# Two bytes
+ok 0080 = C2 80
+ok 00E9 = C3 A9
+ok 07FF = DF BF
+
+# Three bytes, around the surrogates
+ok 0800 = E0 A0 80
+ok 65E5 672C = E6 97 A5 E6 9C AC
+ok D7FF = ED 9F BF
+ok E000 = EE 80 80
+ok FFFD = EF BF BD
+ok FFFF = EF BF BF
+
+# A surrogate pair is its code point, in four bytes
+ok D800 DC00 = F0 90 80 80
+ok D83D DE00 = F0 9F 98 80
+ok DBFF DFFF = F4 8F BF BF
+
+# A lone surrogate is written in the three-byte form UTF-8 would use for it
+ok D800 = ED A0 80
+ok DBFF = ED AF BF
+ok DC00 = ED B0 80
+ok DFFF = ED BF BF
+
+# Lone surrogates next to other units
+ok DE00 D83D = ED B8 80 ED A0 BD
+ok D800 0061 = ED A0 80 61
+ok 0061 D800 = 61 ED A0 80
+ok 0061 DC00 0062 = 61 ED B0 80 62
+ok D800 0061 DC00 = ED A0 80 61 ED B0 80
+ok DC00 DC00 = ED B0 80 ED B0 80
+ok D800 D800 = ED A0 80 ED A0 80
+ok D800 D83D DE00 = ED A0 80 F0 9F 98 80
+ok D83D DE00 DE00 = F0 9F 98 80 ED B8 80
+ok D83D DE00 D83D = F0 9F 98 80 ED A0 BD
+
+# A pair written as two three-byte forms: it has a four-byte form
+bad ED A0 80 ED B0 80 @ 0
+bad ED A0 BD ED B8 80 @ 0
+bad ED AF BF ED BF BF @ 0
+bad 61 ED A0 BD ED B8 80 @ 1
+bad ED A0 80 ED A0 BD ED B8 80 @ 3
+bad F0 9F 98 80 ED A0 BD ED B8 80 @ 4
+
+# Bytes that never start a sequence
+bad 80 @ 0
+bad BF @ 0
+bad F8 88 80 80 80 @ 0
+bad FE @ 0
+bad FF @ 0
+
+# Overlong forms: a longer sequence than the code point needs
+bad C0 80 @ 0
+bad C1 BF @ 0
+bad E0 80 80 @ 0
+bad E0 9F BF @ 0
+bad F0 80 80 80 @ 0
+bad F0 8F BF BF @ 0
+
+# Above U+10FFFF
+bad F4 90 80 80 @ 0
+bad F5 80 80 80 @ 0
+bad F7 BF BF BF @ 0
+
+# Cut short, at the end or by a byte that does not continue it
+bad C3 @ 0
+bad E2 82 @ 0
+bad ED A0 @ 0
+bad F0 9F 98 @ 0
+bad C3 41 @ 0
+bad E2 41 82 @ 0
+bad E2 82 61 @ 0
+bad F0 9F 98 61 @ 0
+bad ED A0 BD ED B8 @ 3
+
+# The offset counts the good bytes before
+bad 61 62 FF @ 2
+bad C3 A9 80 @ 2
+bad 61 C3 @ 1

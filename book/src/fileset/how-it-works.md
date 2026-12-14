@@ -52,7 +52,10 @@ symlinks. A Windows manifest holds these values:
   three-byte form for an unpaired surrogate, which NTFS allows. A well-formed
   name has the same bytes in a Windows manifest as in a Unix one. Bytes that
   are not valid WTF-8 are an error, never repaired or replaced. Stored paths
-  use `/` on both systems, and so do the patterns of `list`.
+  use `/` on both systems, and so do the patterns of `list`. `fileset`
+  converts names with code of its own, not `irsync`'s; a shared file of test
+  cases, [`testdata/wtf8.txt`](../../../testdata/wtf8.txt), holds both to the
+  same format.
 - **Links are never followed.** The walk does not enter a symlink, a junction
   or a mounted volume, and hashing opens a file without following a reparse
   point, so a link swapped in after the walk is an error and not another
