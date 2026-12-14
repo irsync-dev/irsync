@@ -13,5 +13,7 @@ pub mod one_line;
 pub mod otel;
 #[cfg(feature = "otel")]
 pub mod otel_bridge;
+pub mod plain;
 
 pub use init::{init, OtlpConfig, Telemetry, TelemetryConfig};
+pub use plain::LogStyle;

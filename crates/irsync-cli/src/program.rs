@@ -34,7 +34,7 @@ use irsync_engine::session::{EventBus, Outcome, Party, HASH_WORKERS};
 use irsync_engine::side::Side;
 use irsync_proto::v1::export_entry;
 use irsync_telemetry_sinks::init::trace_files_from_env;
-use irsync_telemetry_sinks::{self as telemetry, OtlpConfig, Telemetry, TelemetryConfig};
+use irsync_telemetry_sinks::{self as telemetry, LogStyle, OtlpConfig, Telemetry, TelemetryConfig};
 
 mod remote;
 mod show;
@@ -185,9 +185,24 @@ fn log_default(verbose: u8, quiet: bool) -> &'static str {
     }
 }
 
+/// How the client's log lines look, for the same arguments as
+/// [`log_default`]: while they are warnings and errors alone, like irsync's
+/// own `irsync: warning:` lines, whichever library logs them (#385).
+fn log_style(verbose: u8, quiet: bool) -> LogStyle {
+    if quiet || verbose == 0 {
+        LogStyle::Plain
+    } else {
+        LogStyle::Full
+    }
+}
+
 /// Logging alone, for the commands without telemetry.
 fn init_logging(verbose: u8, quiet: bool, writer: LogWriter) {
-    let cfg = TelemetryConfig::logs_only(Side::Client, log_default(verbose, quiet));
+    let cfg = TelemetryConfig::logs_only(
+        Side::Client,
+        log_default(verbose, quiet),
+        log_style(verbose, quiet),
+    );
     init_telemetry(cfg, writer);
 }
 
@@ -249,6 +264,7 @@ fn run_sync_or_listing(args: &Args, opts: &SyncOptions, listing: bool) -> i32 {
                 side: Side::Client,
                 // `-v` lists files; logging starts at `-vv`.
                 log_default: log_default(opts.verbose.saturating_sub(1), opts.quiet).to_string(),
+                log_style: log_style(opts.verbose.saturating_sub(1), opts.quiet),
                 summary: opts.verbose >= 2 && !opts.quiet,
                 debug_addr: opts.debug_addr,
                 otlp: OtlpConfig::resolve(&settings.telemetry),
@@ -941,6 +957,8 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
             TelemetryConfig {
                 side: Side::Daemon,
                 log_default: log_default(log.verbose.saturating_sub(1), log.quiet).to_string(),
+                // A daemon's log is read later: each line keeps its time.
+                log_style: LogStyle::Full,
                 summary: false,
                 debug_addr,
                 otlp: OtlpConfig::resolve(&settings.telemetry),
@@ -1781,6 +1799,19 @@ mod tests {
         assert!(filter_enables_wire(log_default(4, false)));
         assert!(filter_enables_wire(log_default(9, false)));
         assert!(filter_enables_irsync_trace(log_default(3, false)));
+    }
+
+    #[test]
+    fn plain_log_lines_while_only_warnings_show() {
+        // Both take the sync's -v count minus one: plain up to -v, full
+        // from -vv, where irsync's info lines start.
+        for quiet in [false, true] {
+            for v in 0..=5 {
+                let warnings_alone = matches!(log_default(v, quiet), "warn" | "error");
+                let plain = log_style(v, quiet) == LogStyle::Plain;
+                assert_eq!(plain, warnings_alone, "v={v} quiet={quiet}");
+            }
+        }
     }
 
     #[test]
