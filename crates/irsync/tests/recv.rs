@@ -1525,3 +1525,27 @@ async fn a_damaged_chunk_written_whole_in_pieces_is_asked_for_again() {
     w.write_chunk(0, first).await.unwrap();
     assert!(!w.missing_chunks().contains(&0));
 }
+
+/// A writer closed while another task holds the index still records its
+/// chunks: it waits for the index, where a drop would give up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_writer_closed_while_the_index_is_busy_keeps_its_chunks() {
+    let e = env();
+    let data = content(23);
+    let cl = chunk_list(&data);
+    let n = cl.chunks.len() as u32;
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    write_all(&mut w, &data, &cl, &[0, 1]).await;
+    let (locked, wait) = std::sync::mpsc::channel();
+    let index = e.index.clone();
+    let holder = std::thread::spawn(move || {
+        let _busy = index.lock().unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    });
+    wait.recv().unwrap();
+    w.close().await.unwrap();
+    holder.join().unwrap();
+    let w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    assert_eq!(w.missing_chunks(), (2..n).collect::<Vec<_>>());
+}
