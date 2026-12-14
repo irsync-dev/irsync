@@ -2,6 +2,7 @@
 
 use super::flame::{FlameLayer, FlameState};
 use super::http::{self, Routes};
+use super::plain::LogStyle;
 use irsync_engine::config::settings::{OtlpProtocol, TelemetrySettings};
 use irsync_engine::side::Side;
 use irsync_engine::telemetry::publish;
@@ -74,6 +75,8 @@ pub struct TelemetryConfig {
     pub side: Side,
     /// The log filter unless `RUST_LOG` is set.
     pub log_default: String,
+    /// How log lines look; `RUST_LOG` always gets [`LogStyle::Full`].
+    pub log_style: LogStyle,
     /// `-vv`: the per-session summary.
     pub summary: bool,
     /// The debug HTTP port.
@@ -84,11 +87,12 @@ pub struct TelemetryConfig {
 }
 
 impl TelemetryConfig {
-    /// Logs at `log_default` and nothing else.
-    pub fn logs_only(side: Side, log_default: &str) -> TelemetryConfig {
+    /// Logs at `log_default` in `log_style`, and nothing else.
+    pub fn logs_only(side: Side, log_default: &str, log_style: LogStyle) -> TelemetryConfig {
         TelemetryConfig {
             side,
             log_default: log_default.to_string(),
+            log_style,
             summary: false,
             debug_addr: None,
             otlp: None,
@@ -159,13 +163,12 @@ where
     let otel = otel_providers(&mut cfg);
     #[cfg(not(feature = "otel"))]
     warn_without_otel(&mut cfg);
-    let env =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.log_default));
-    let fmt = tracing_subscriber::fmt::layer()
-        // An event stays on one line, whatever text from the other side
-        // its fields hold.
-        .with_writer(super::one_line::OneLine(writer))
-        .with_filter(env);
+    // Who sets `RUST_LOG` wants to know where each line comes from.
+    let (env, style) = match EnvFilter::try_from_default_env() {
+        Ok(env) => (env, LogStyle::Full),
+        Err(_) => (EnvFilter::new(&cfg.log_default), cfg.log_style),
+    };
+    let fmt = super::plain::fmt_layer(style, writer).with_filter(env);
     let state = cfg.debug_addr.map(|_| {
         (
             Arc::new(TimingState::default()),
@@ -365,7 +368,7 @@ mod tests {
 
     #[test]
     fn recorder_choice() {
-        let mut cfg = TelemetryConfig::logs_only(Side::Client, "warn");
+        let mut cfg = TelemetryConfig::logs_only(Side::Client, "warn", LogStyle::Full);
         assert_eq!(recorder_kind(&cfg), None);
         cfg.summary = true;
         assert_eq!(recorder_kind(&cfg), None);

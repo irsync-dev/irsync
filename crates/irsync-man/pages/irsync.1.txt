@@ -747,6 +747,10 @@ irsync -av ./sync myserver: pushes the directory sync.
   trace plus every protocol message. These are irsync's own levels; the
   libraries it uses, such as iroh, log one step lower (warnings at -vv, info
   at -vvv, debug from -vvvv).
+- Up to -v, a warning or error prints like irsync's own messages,
+  irsync: warning: … or irsync: error: …, whether irsync or a library logged
+  it. From -vv, and whenever RUST_LOG is set, each log line shows its time,
+  level and the module that logged it.
 - -q logs errors only and prints no summary. It wins over -v. A management
   command or pair then also leaves out the lines that say what it did, such as
   removed server myserver from …. What the command is run for, such as a list
