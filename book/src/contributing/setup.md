@@ -275,12 +275,14 @@ or built and what a failure stops
 | --- | --- | --- | --- |
 | 1 | on every pull request and push to `main` | the merge and the release | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `aarch64-apple-darwin` |
 | 2 | in every prerelease run and in the release gate | the release | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` |
-| 3 | never: only built, in a prerelease-extra run, by hand | nothing | `x86_64-apple-darwin`, `x86_64-unknown-freebsd`, `aarch64-unknown-freebsd` |
+| 3 | never: only built, in a prerelease-extra run, by hand | nothing | `x86_64-apple-darwin`, `x86_64-unknown-freebsd` |
 
 Every target of every tier also compiles on every pull request: the
 `typecheck` job runs `tools/ci.sh typecheck`, clippy for each line of
 [`tools/typecheck-targets`](../../../tools/typecheck-targets), and a failure
-there blocks the merge.
+there blocks the merge. That includes `aarch64-unknown-freebsd`, which has
+no tier: CI never builds it, since GitHub has no runner that can run an
+arm64 FreeBSD VM at full speed.
 
 A prerelease run ([`prerelease.yml`](../../../.github/workflows/prerelease.yml))
 tests Tier 1 and 2 as the release gate does, and builds every release file
@@ -324,7 +326,7 @@ and refuses a program that still needs its DLLs.
 
 The `freebsd-build` job builds the FreeBSD tarball with the same build
 script. It runs on FreeBSD x86_64 and arm64, and CI does not run it. GitHub
-runs it in a workflow you start by hand: see
+runs it, for x86_64 only, in a workflow you start by hand: see
 [Building a version on FreeBSD](releasing.md#building-a-version-on-freebsd).
 
 The `fuzz-build` job builds the fuzz targets in [`fuzz/`](../../../fuzz) with their pinned

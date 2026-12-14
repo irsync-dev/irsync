@@ -1,8 +1,14 @@
-# Builds irsync in a FreeBSD VM, on x86_64 and arm64, and hands back a
+# Builds irsync in a FreeBSD VM, on x86_64, and hands back a
 # tarball laid out like the release ones. FreeBSD is Tier 3
 # (docs/adr/ADR-0043-target-tiers.md): built, not tested (#696).
 # prerelease-extra.yml calls this, and a red FreeBSD run blocks nothing. GitHub has no FreeBSD
 # runners, so the VM runs inside a Linux one (vmactions/freebsd-vm).
+#
+# Not arm64 (#696): no GitHub runner can run an arm64 VM on its own CPU
+# (the arm64 runners have no KVM), and emulated it took over two hours.
+# It comes back when GitHub has arm64 FreeBSD runners, or arm64 Linux
+# ones with KVM. Until then, build it on FreeBSD with tools/ci.sh
+# freebsd-build.
 #
 # It also starts by hand, to check FreeBSD alone:
 #
@@ -52,10 +58,8 @@ permissions:
 jobs:
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
-    # Each arch on a runner of its own CPU, so the VM can use the CPU
-    # directly (KVM) instead of emulating it: an emulated arm64 build on
-    # an x86_64 runner took two hours (#696).
-    runs-on: ${{ matrix.runner }}
+    # The VM uses the runner's CPU directly (KVM).
+    runs-on: ubuntu-26.04
     continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
     timeout-minutes: ${{ matrix.minutes }}
@@ -63,8 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, target: x86_64-unknown-freebsd, runner: ubuntu-26.04, minutes: 60}
-          - {arch: aarch64, target: aarch64-unknown-freebsd, runner: ubuntu-26.04-arm, minutes: 340}
+          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 60}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,11 +83,6 @@ jobs:
             exit 1
           fi
 
-      # Without /dev/kvm the VM emulates the CPU, many times slower.
-      - name: Check for KVM
-        run: |
-          ls -l /dev/kvm || echo "::warning::No /dev/kvm on this runner, so the VM is emulated."
-
       # Boots the VM, copies the checkout in, runs the script as root, and
       # copies the folder back (freebsd-out/ with the tarball).
       - name: Build in a FreeBSD VM
@@ -93,8 +91,8 @@ jobs:
           release: ${{ inputs.freebsd }}
           arch: ${{ matrix.arch }}
           sync: rsync
-          # 6 GB (the default) is too little for the final link of irsync
-          # (fat LTO, one codegen unit): it was killed on arm64 (#696).
+          # The final link of irsync (fat LTO, one codegen unit) needs a
+          # lot of memory: in the default 6 GB it was killed on arm64 (#696).
           mem: 12288
           run: .github/scripts/freebsd-vm.sh
 

@@ -155,15 +155,12 @@ class TimeoutTests(unittest.TestCase):
                 return [e.get("minutes") for e in job["strategy"]["matrix"]["include"]]
             return [job["timeout-minutes"]]
 
-        # The one exception to 120: FreeBSD on arm64 (freebsd.yml), a VM
-        # emulated in software, Tier 3 (ADR-0043), never waited for.
-        longest = {("freebsd.yml", "freebsd"): 340}
         bad = [f"{name}: {job_id}: {m!r}"
                for name, wf in load_workflows().items()
                for job_id, job in jobs(wf).items()
                if "timeout-minutes" in job
                for m in limits(job)
-               if not (isinstance(m, int) and 10 <= m <= longest.get((name, job_id), 120))]
+               if not (isinstance(m, int) and 10 <= m <= 120)]
         self.assertEqual(bad, [], "limits must be whole minutes from 10 to 120")
 
 
@@ -1279,10 +1276,13 @@ class FreeBsdTests(unittest.TestCase):
         self.assertEqual(caller["uses"], "./.github/workflows/freebsd.yml")
         self.assertIs(caller["with"]["allow-failure"], True)
 
-    def test_both_cpus(self):
+    def test_x86_64_only(self):
+        # Not arm64: no GitHub runner runs an arm64 VM without emulating
+        # it (#696, ADR-0043).
         job = jobs(self.wf())["freebsd"]
         self.assertEqual({e["arch"]: e["target"] for e in job["strategy"]["matrix"]["include"]},
-                         {"x86_64": "x86_64-unknown-freebsd", "aarch64": "aarch64-unknown-freebsd"})
+                         {"x86_64": "x86_64-unknown-freebsd"})
+        self.assertEqual(job["runs-on"], "ubuntu-26.04")
         self.assertIs(job["strategy"]["fail-fast"], False)
         self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure || false }}")
 
@@ -1291,10 +1291,9 @@ class FreeBsdTests(unittest.TestCase):
         job = jobs(self.wf())["freebsd"]
         self.assertNotIn("permissions", job)
         self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
-        # Each limit in minutes and under GitHub's 6 hours.
         for e in job["strategy"]["matrix"]["include"]:
             self.assertIsInstance(e["minutes"], int)
-            self.assertLess(e["minutes"], 360)
+            self.assertLessEqual(e["minutes"], 60)
 
     def test_ref_defaults_to_the_started_branch(self):
         with_ = self.step_using("actions/checkout")["with"]
