@@ -574,7 +574,8 @@ These have no rsync counterpart.
 
   How long to wait for a direct path before the sync stops, written as for
   --reconnect. Default: direct_timeout from the server entry, else from
-  [defaults], else 15s. Keep --idle-timeout above it.
+  [defaults], else 15s. The client waits for the daemon's first answer at
+  least this plus 5 seconds, even with a shorter --idle-timeout.
 
 --pq-key-exchange prefer|require
 

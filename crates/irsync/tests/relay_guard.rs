@@ -166,7 +166,7 @@ impl RelayRig {
         &self,
         relay_guard: Option<RelayGuard>,
     ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
-        self.push_to(b"m", relay_guard).await
+        self.push_to(b"m", relay_guard, &archive_opts()).await
     }
 
     /// As [`RelayRig::push_counting`], to `path` on the daemon. Panics
@@ -175,6 +175,7 @@ impl RelayRig {
         &self,
         path: &[u8],
         relay_guard: Option<RelayGuard>,
+        opts: &irsync_engine::options::SyncOptions,
     ) -> (anyhow::Result<irsync_engine::session::Outcome>, u32) {
         let mut redials = 0;
         let start = Instant::now();
@@ -183,7 +184,6 @@ impl RelayRig {
         let mut hello = Harness::hello(Flow::Push);
         hello.req.path = path.to_vec();
         let remote = format!("daemon:{}/", String::from_utf8_lossy(path));
-        let opts = archive_opts();
         let ropts = ReconnectOpts {
             backoff_min: Duration::from_millis(50),
             backoff_max: Duration::from_millis(200),
@@ -200,7 +200,7 @@ impl RelayRig {
                 h
             },
             Harness::side_for(self.local.path(), self.client_state.path()),
-            &opts,
+            opts,
             ropts,
             |s| match s {
                 ConnState::Reconnecting { .. } => redials += 1,
@@ -317,6 +317,27 @@ async fn connect_daemon_refuses_a_relayed_push() {
     assert!(rig.daemon.session_ids().is_empty(), "a session was hosted");
 }
 
+/// A client whose `--idle-timeout` (1 s) is shorter than the daemon's
+/// wait for a direct path (2 s) still hears the daemon's reason: the wait
+/// for the reply to its Hello outlasts its own `direct_timeout` (#459).
+#[tokio::test]
+async fn short_idle_timeout_still_hears_the_daemons_reason() {
+    let rig = connect_daemon().await;
+    rig.seed();
+    let opts = irsync_engine::options::SyncOptions {
+        idle_timeout: Some(Duration::from_secs(1)),
+        direct_timeout: Some(Duration::from_secs(3)),
+        ..archive_opts()
+    };
+    let (res, redials) = rig.push_to(b"m", None, &opts).await;
+    let err = res.expect_err("no direct path: the daemon must refuse the push");
+    assert!(
+        format!("{err:#}").contains("allows syncs only over a direct path"),
+        "{err:#}"
+    );
+    assert_eq!(redials, 0, "the refusal is final");
+}
+
 /// The client's own wait passes (it holds nothing back), but the daemon
 /// never sees a path off n0's relays and refuses before any session is
 /// acknowledged: the run fails once with the daemon's reason, and does not
@@ -354,7 +375,7 @@ async fn connect_daemon_refuses_an_unknown_path_before_waiting() {
     .await;
     rig.seed();
     let start = Instant::now();
-    let (res, redials) = rig.push_to(b"nope", None).await;
+    let (res, redials) = rig.push_to(b"nope", None, &archive_opts()).await;
     let err = format!("{:#}", res.expect_err("no grant: the push must fail"));
     assert!(err.contains("no access to daemon:nope/"), "{err}");
     assert!(!err.contains("direct path"), "{err}");

@@ -175,6 +175,7 @@ pub async fn connect(
         .map_err(anyhow::Error::msg)?;
     opts.parallel = Some(dial.parallel);
     opts.idle_timeout = Some(dial.idle_timeout).filter(|t| !t.is_zero());
+    opts.direct_timeout = Some(dial.direct_timeout);
     // Any direct address means isolated mode: dial those and nothing else.
     // Resolved before the identity is loaded so a bad address never prompts
     // for a passphrase.

@@ -547,6 +547,22 @@ pub(crate) async fn read_reply_body(recv: &mut RecvStream) -> io::Result<Vec<u8>
 /// refusal (its `error`) is a [`SessionRefused`]; a reply that does not
 /// decode, or holds nothing, is malformed. The wait ends after `timeout`
 /// (`--idle-timeout`; none or zero: no limit).
+/// How much longer than the client's own `direct_timeout` it waits for
+/// the reply to a sync's Hello, for the daemon to decide and answer.
+const HELLO_MARGIN: Duration = Duration::from_secs(5);
+
+/// How long the client waits for the reply to a sync's Hello: `idle`
+/// (`--idle-timeout`; none or zero: no limit), but never less than
+/// `direct` (the client's own `direct_timeout`, unset: the built-in one)
+/// and [`HELLO_MARGIN`]. A daemon that allows syncs only over a direct
+/// path waits up to its `direct_timeout` before it answers, and a shorter
+/// wait here would hide its reason behind a plain timeout. The client
+/// cannot know the daemon's value; both sides have the same default.
+pub fn hello_wait(idle: Option<Duration>, direct: Option<Duration>) -> Option<Duration> {
+    let floor = direct.unwrap_or(crate::config::dial::DEFAULT_DIRECT_TIMEOUT) + HELLO_MARGIN;
+    idle.filter(|t| !t.is_zero()).map(|t| t.max(floor))
+}
+
 pub async fn read_hello_reply(
     recv: &mut RecvStream,
     tap: &StreamTap,
@@ -729,7 +745,8 @@ pub(super) async fn run_client_inner(
     write_msg_tapped(&mut send, &hello.to_hello(), &tap)
         .await
         .map_err(|e| TransportError(format!("sending Hello: {e}")))?;
-    let ack = match read_hello_reply(&mut recv, &tap, opts.idle_timeout).await? {
+    let wait = hello_wait(opts.idle_timeout, opts.direct_timeout);
+    let ack = match read_hello_reply(&mut recv, &tap, wait).await? {
         hello_reply::Reply::Ack(ack) => ack,
         _ => bail!("the daemon's reply does not fit a session"),
     };
@@ -2152,6 +2169,20 @@ pub(super) async fn test_ctx() -> TestCtx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hello_wait_outlasts_the_direct_timeout() {
+        let s = Duration::from_secs;
+        // Off stays off.
+        assert_eq!(hello_wait(None, Some(s(15))), None);
+        assert_eq!(hello_wait(Some(Duration::ZERO), Some(s(15))), None);
+        // A short idle timeout is raised past the direct timeout.
+        assert_eq!(hello_wait(Some(s(3)), Some(s(15))), Some(s(20)));
+        assert_eq!(hello_wait(Some(s(3)), None), Some(s(20)));
+        assert_eq!(hello_wait(Some(s(3)), Some(s(30))), Some(s(35)));
+        // A long one is kept.
+        assert_eq!(hello_wait(Some(s(60)), Some(s(15))), Some(s(60)));
+    }
 
     #[test]
     fn failed_entries_skip_session_errors_and_count_each_path_once() {
