@@ -934,6 +934,16 @@ cat "$HOME/dl/$file.sha" > "$HOME/expected-hash"
         self.assertRegex(out, r"running +download actionlint \S+ \(windows_arm64\)")
         self.assertNotIn("x86_64-pc-windows-msvc", out)
 
+    def test_windows_on_arm_takes_the_x86_64_shellcheck(self):
+        # ShellCheck has no arm64 build for Windows; the x86_64 one runs
+        # there under emulation (#725).
+        self.env = {"CARGO_TARGET_DIR": "C:/t"}
+        out, calls = self.setup(uname=WINDOWS, reg=ARM64_REG, cl="exit 0", curl="exit 22")
+        self.assertRegex(out, r"running +download shellcheck \S+ \(windows\.x86_64\)")
+        r, out = self.check(uname=WINDOWS, reg=ARM64_REG)
+        self.assertRegex(out, r"missing +shellcheck \S+, for tools/ci.sh shell-scripts \(optional\)\n"
+                              r" +tools/dev-setup\.sh\n")
+
     def test_windows_on_arm_downloads_the_arm64_uv(self):
         self.env = {"CARGO_TARGET_DIR": "C:/t"}
         out, calls = self.setup(uname=WINDOWS, reg=ARM64_REG, uv=None, unzip="exit 0", cl="exit 0",
