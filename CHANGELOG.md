@@ -5,13 +5,77 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
-## Unreleased
+## v0.1.0-beta.10
+
+This release adds compression with `-z`, shows symlinks in listings and
+under `-v`, and makes `irsync show` safe to paste into a public issue. It
+also makes resuming lose less work after a dropped connection.
 
 ### Upgrading
 
+- The protocol changed again. An older irsync cannot talk to this one, so
+  update the client and every server together. [#567]
 - `irsync show` now hides private details: names, folders, ids, host and
   user. Scripts that read its output need `--redacted=no`, which gives the
   old output. [#667]
+- A command that needs more words, such as `irsync client` or
+  `irsync server`, now prints a short help and exits with status 2 instead
+  of listing. Type `list` to list: `irsync client list`. [#519]
+- `irsync id list` prints one line per identity: `client` or `daemon`,
+  then its id. It no longer creates the client's key. Scripts that read it
+  must follow the new format. [#519]
+
+### New
+
+- `-z` (`--compress`) compresses file data with zstd, on a push and on a
+  pull. It is off by default, as in rsync. `--stats` counts literal data
+  before compression; the saving shows in the bytes sent and received.
+  [#567]
+- `irsync id add`, `irsync id set` and `irsync id remove` manage the
+  client and daemon identities. A bare `irsync`, or a word that is not a
+  command, prints a short help. [#519]
+- `irsync show --debug` prints a full report of the install, and
+  `--debug=json` prints it as JSON. Both hide private details unless you
+  add `--redacted=no`. Plain `irsync show` no longer asks for a key's
+  passphrase. [#667]
+- Listings with `irsync HOST:PATH` show symlinks as `link -> target`, as
+  rsync does. [#682]
+- `irsync -v` and `irsync -n -v` list the symlinks they make or would
+  make, as `link -> target`. [#706] [#715]
+- `irsync pair` now also copies the HTML manual to the server, so
+  `irsync man --html` works there. [#557]
+- With Homebrew, `irsync man --html` now finds the HTML manual. [#558]
+- `irsync show` lists the daemon identity right after the client
+  identity, instead of among the exports. [#671]
+
+### Fixed
+
+- A dry-run push (`irsync -n`) no longer changes the server: it creates
+  no folder and adds no automatic export. [#456]
+- When a server allows syncs only over a direct path, a client with a short
+  `--idle-timeout` now shows the server's reason instead of "no reply to
+  Hello". [#459]
+- After a dropped connection, the next one resends less: a chunk already
+  written whole is kept when it checks out, and a writer's progress is
+  saved even while the index is busy. [#548] [#679]
+- `--stats` counts every created item after a resume that had to plan
+  again. [#704]
+- A source folder named like irsync's temporary files is left out whole.
+  When a folder can't be created, irsync prints one line with how many
+  entries below it were not created, instead of one error each. [#528]
+- An unreadable source folder prints only `irsync:` lines, without a log
+  line or an empty path. [#681]
+- Warnings from the libraries irsync uses look like irsync's own
+  (`irsync: warning: ...`) up to `-v`. [#385]
+- `irsync show` hides a few more private details: a relative `--config`
+  path, `file://` URLs and names with accented letters. [#672]
+
+### Behind the scenes
+
+- Releases are made from a prerelease run that already passed, and the
+  crates go to crates.io from the release itself. Intel Mac and x86_64
+  FreeBSD are built but not tested, and arm64 FreeBSD is no longer built.
+  Several flaky tests were fixed. [#627] [#692] [#696]
 
 ## v0.1.0-beta.9
 
