@@ -57,10 +57,6 @@ Look at, in this order:
    gives a link the kind of its target; one whose target changed kind during
    that sync is let off until the next one.
 
-The daemon and client logs contain ANSI colour codes from irsync's tracing
-output. Read them with `less -R`, or strip them with
-`sed 's/\x1b\[[0-9;]*m//g'` before searching.
-
 [From a failed iteration to a bug report](bug-hunting.md#from-a-failed-iteration-to-a-bug-report)
 continues from here.
 

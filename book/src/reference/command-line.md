@@ -558,7 +558,7 @@ terminal. `irsync man > irsync.txt` saves it.
 | `RUST_LOG` | The log filter, in place of the one `-v` and `-q` choose. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Export traces and metrics over OpenTelemetry to this endpoint. Overrides `[telemetry]` in the config file. |
 | `TERM` | `dumb` turns the live progress block off. |
-| `NO_COLOR` | When set, to any value, the live progress block is drawn without colour. |
+| `NO_COLOR` | When set, to any value, log lines and the live progress block are drawn without colour. Log lines have colour only on a terminal anyway. |
 
 ## Exit codes
 

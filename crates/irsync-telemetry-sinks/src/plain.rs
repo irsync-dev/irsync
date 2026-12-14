@@ -6,7 +6,9 @@
 //! a crash among irsync's own lines. This format writes the level and the
 //! message the way irsync writes its warnings, and leaves the rest out.
 
+use std::ffi::OsStr;
 use std::fmt;
+use std::io::IsTerminal;
 
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::format::Writer;
@@ -28,8 +30,22 @@ pub enum LogStyle {
 }
 
 /// The fmt layer that writes log lines to `writer` in `style`, each on one
-/// line ([`OneLine`]).
+/// line ([`OneLine`]). The writer is stderr, or the progress screen's
+/// stand-in for it, so colour follows whether stderr is a terminal.
 pub(crate) fn fmt_layer<S, W>(style: LogStyle, writer: W) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    let ansi = colour(
+        std::io::stderr().is_terminal(),
+        std::env::var_os("NO_COLOR").as_deref(),
+    );
+    fmt_layer_with(style, ansi, writer)
+}
+
+/// [`fmt_layer`] with colour on or off as `ansi` says.
+fn fmt_layer_with<S, W>(style: LogStyle, ansi: bool, writer: W) -> Box<dyn Layer<S> + Send + Sync>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
@@ -39,8 +55,16 @@ where
     let layer = tracing_subscriber::fmt::layer().with_writer(OneLine(writer));
     match style {
         LogStyle::Plain => layer.with_ansi(false).event_format(Plain).boxed(),
-        LogStyle::Full => layer.boxed(),
+        LogStyle::Full => layer.with_ansi(ansi).boxed(),
     }
+}
+
+/// Whether log lines get colour codes: only on a terminal, where someone
+/// reads them as they come, and never with `NO_COLOR` set, to any value,
+/// as for the progress block. A log file, a pipe or journald gets plain
+/// text it can be grepped for (#743).
+fn colour(stderr_is_terminal: bool, no_color: Option<&OsStr>) -> bool {
+    stderr_is_terminal && no_color.is_none()
 }
 
 /// The event format of [`LogStyle::Plain`].
@@ -100,11 +124,41 @@ mod tests {
 
     /// What the plain format writes for the events `f` logs.
     fn logged(f: impl FnOnce()) -> String {
+        logged_in(LogStyle::Plain, true, f)
+    }
+
+    /// What `style` writes, with colour on or off, for the events `f` logs.
+    fn logged_in(style: LogStyle, ansi: bool, f: impl FnOnce()) -> String {
         let sink = Sink::default();
-        let sub = tracing_subscriber::registry().with(fmt_layer(LogStyle::Plain, sink.clone()));
+        let sub = tracing_subscriber::registry().with(fmt_layer_with(style, ansi, sink.clone()));
         tracing::subscriber::with_default(sub, f);
         let bytes = sink.0.lock().unwrap().clone();
         String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn colour_only_on_a_terminal_without_no_color() {
+        assert!(colour(true, None));
+        assert!(!colour(true, Some(OsStr::new(""))));
+        assert!(!colour(true, Some(OsStr::new("1"))));
+        assert!(!colour(false, None));
+        assert!(!colour(false, Some(OsStr::new(""))));
+    }
+
+    #[test]
+    fn the_full_style_has_no_colour_codes_off_a_terminal() {
+        let out = logged_in(LogStyle::Full, false, || {
+            tracing::info!(code = 7, "listening")
+        });
+        assert!(out.contains("INFO"), "{out}");
+        assert!(out.contains("listening"), "{out}");
+        assert!(!out.contains('\x1b'), "{out:?}");
+    }
+
+    #[test]
+    fn the_full_style_has_colour_codes_on_a_terminal() {
+        let out = logged_in(LogStyle::Full, true, || tracing::info!("listening"));
+        assert!(out.contains('\x1b'), "{out:?}");
     }
 
     #[test]

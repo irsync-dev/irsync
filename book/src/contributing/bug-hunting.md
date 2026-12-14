@@ -334,8 +334,7 @@ should come with its own end-to-end test, like the existing one.
    [the campaign matrix](#the-campaign-matrix)). Record which side and which
    flag.
 4. Read `logs/iter-NNNN.client.log` and the `=== iteration N ===` section of
-   `logs/daemon.log`. Both carry colour codes;
-   `sed 's/\x1b\[[0-9;]*m//g'` strips them for `grep`.
+   `logs/daemon.log`.
 5. Write the finding into the issue for the bug, in the form of the
    entries under "Bugs found" in
    [ADR-0007](../../../docs/adr/ADR-0007-metadata-and-special-files.md):
