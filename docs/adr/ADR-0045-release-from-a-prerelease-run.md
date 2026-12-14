@@ -1,6 +1,6 @@
 # ADR-0045: Release the files a green prerelease run built, and add Tier 3 files to the draft
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`
