@@ -314,6 +314,8 @@ there the same day, so users can compare the key they import against it.
 the formula it downloads from the release, before it pushes to the tap
 ([#54](https://github.com/irsync-dev/irsync/pull/54), [#51](https://github.com/irsync-dev/irsync/issues/51)). The script inserts a `man1.install` and a
 `man5.install` line ahead of dist's `leftover_contents` line.
+Since [#558](https://github.com/irsync-dev/irsync/issues/558) (2026-12-14) it inserts a third line,
+`doc.install`, for the HTML copies of the man pages.
 
 Why: dist has no hook for this, and its formula puts every leftover file
 in `pkgshare`, where `man` doesn't look.
@@ -442,7 +444,7 @@ the same check for `irsync-installer.ps1`, with `-RequireSignature`.
   tagged.
 - The tap updates minutes after the release is announced.
 - The `.deb` and `.rpm` files are no longer on the release page.
-- The tap's formula differs from the release's `irsync.rb` by two lines.
+- The tap's formula differs from the release's `irsync.rb` by three lines.
 - We maintain our own installers, and `release.yml` through
   `release-yml.sh` rather than through dist alone.
 - Alpine users without curl install it first.

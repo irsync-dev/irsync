@@ -8,7 +8,8 @@
 # `uses: $/.github/...`.)
 #
 # The formula is the irsync.rb that dist built and attached to the release,
-# plus two lines that install the man pages (formula-man-pages.sh, taken from
+# plus three lines that install the man pages and their HTML copies
+# (formula-man-pages.sh, taken from
 # the release's own tag and run before the tap, and its token, is checked
 # out). Safe to run again: if the tap already has that
 # formula, it pushes nothing.

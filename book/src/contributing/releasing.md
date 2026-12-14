@@ -323,9 +323,10 @@ on a `v*` tag:
     not attached to the release.
   - [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) pushes the formula from the
     release to `irsync-dev/homebrew-tap`. First it runs
-    [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds two lines to the
-    formula (`man1.install` and `man5.install`), so brew puts the man
-    pages where `man` looks. This happens before the tap is checked out
+    [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds three lines to the
+    formula (`man1.install`, `man5.install` and `doc.install`), so brew
+    puts the man pages where `man` looks and their HTML copies in
+    `share/doc/irsync`, where `irsync man --html` looks. This happens before the tap is checked out
     with its token. The script fails if dist's formula template changed,
     so look at the formula then.
 - **winget** (every release). This job waits for the same approval of
@@ -968,13 +969,16 @@ Do the one-time setup first. Then:
    cp irsync.rb "$(brew --repository local/rehearsal)/Formula/"
    brew install local/rehearsal/irsync
    man -w irsync fileset irsync.toml
+   ls "$(brew --prefix)/share/doc/irsync"
    brew uninstall irsync
    brew untap local/rehearsal
    rm irsync.rb
    ```
 
    `man -w` should print a path under Homebrew's `share/man` for each of
-   the three pages.
+   the three pages, and `ls` should list their three HTML copies
+   (`irsync.1.html`, `fileset.1.html`, `irsync.toml.5.html`). Use a
+   release from v0.1.0-beta.9 on: older ones have no HTML copies.
 4. **Dry-run the packages on the pre-release.** A pre-release skips
    Homebrew, apt and dnf, so the steps only stable releases run have not
    run yet. Once the rehearsal release from step 3 is published, run them
