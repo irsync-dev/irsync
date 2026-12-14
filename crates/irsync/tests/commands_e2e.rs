@@ -1555,15 +1555,10 @@ fn id_list_add_set_and_remove() {
     );
     let pub_line = std::fs::read_to_string(cfg.join("daemon_ed25519.pub")).unwrap();
     assert!(pub_line.starts_with("ssh-ed25519 "), "{pub_line}");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(cfg.join("daemon_ed25519"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
+    // For its owner only (mode 0600; Windows has no modes).
+    assert!(!irsync_engine::identity::open_to_others(
+        &cfg.join("daemon_ed25519")
+    ));
     assert!(other.exists(), "set copies, it does not move");
     // A file that is no key changes nothing.
     let junk = d.path().join("junk");

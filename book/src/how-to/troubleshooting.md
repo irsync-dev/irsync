@@ -8,14 +8,14 @@ The sync waits, then stops with one of two messages. When no address was
 ever published for the ID, which is the usual case for a wrong one:
 
 ```text
-irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: no address found for it. Is this the daemon's EndpointId? On the server, `irsync id show --daemon` prints it (plain `irsync id show` prints the client's). Also check that the daemon is running there.
+irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: no address found for it. Is this the daemon's EndpointId? On the server, `irsync id list` prints it on its daemon line (the client line is another key). Also check that the daemon is running there.
 ```
 
 When an address is known but nothing answers there, for example a daemon
 that has stopped:
 
 ```text
-irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: timed out; if you added this server's ID by hand, it must be the daemon's EndpointId: on the server, irsync id show --daemon prints it (plain irsync id show prints the client's). Also check that the daemon is running there
+irsync: ~/Photos: gave up after 5 attempts: the daemon never answered: connecting to 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff: timed out; if you added this server's ID by hand, it must be the daemon's EndpointId: on the server, irsync id list prints it on its daemon line (the client line is another key). Also check that the daemon is running there
 ```
 
 The listing, `irsync myserver:`, ends with the same advice.

@@ -192,8 +192,8 @@ step 5.
 This is the ID clients connect to. `irsync id list` prints it again later,
 on its `daemon` line. The `client` line is the server's *client* identity,
 which is a different key: nothing answers to it, so a client given
-that one waits, then gives up with a message that points at
-`irsync id show --daemon`
+that one waits, then gives up with a message that points at the
+`daemon` line of `irsync id list`
 (see [Troubleshoot a first sync](../how-to/troubleshooting.md#a-host-added-by-hand-never-answers)).
 
 ### 3. Grant the client access

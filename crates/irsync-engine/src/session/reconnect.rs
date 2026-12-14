@@ -224,7 +224,7 @@ pub fn no_access_hint(remote: &str, client: &EndpointId) -> String {
         "the daemon rejected this client's key: no access to {remote}. On the daemon's \
          machine, irsync grant list {client} shows what this key may reach; \
          irsync grant add EXPORT {client} grants an export, irsync export add NAME:PATH \
-         exports a directory (irsync id show prints this id)"
+         exports a directory (irsync id list prints this id, on its client line)"
     )
 }
 
@@ -252,8 +252,8 @@ pub(crate) fn describe_dial(target: &EndpointId, err: &ConnectError) -> String {
     if no_address {
         format!(
             "connecting to {target}: no address found for it. Is this the daemon's \
-             EndpointId? On the server, `irsync id show --daemon` prints it (plain \
-             `irsync id show` prints the client's). Also check that the daemon is running there."
+             EndpointId? On the server, `irsync id list` prints it on its daemon line (the \
+             client line is another key). Also check that the daemon is running there."
         )
     } else {
         format!("connecting to {target}: {err}")
@@ -263,8 +263,12 @@ pub(crate) fn describe_dial(target: &EndpointId, err: &ConnectError) -> String {
 /// The usual reason a host added by hand never answers: its entry holds
 /// the server's client ID, not its daemon's.
 pub const WRONG_ID_HINT: &str = "if you added this server's ID by hand, it must be the \
-     daemon's EndpointId: on the server, irsync id show --daemon prints it (plain \
-     irsync id show prints the client's). Also check that the daemon is running there";
+     daemon's EndpointId: on the server, irsync id list prints it on its daemon line \
+     (the client line is another key). Also check that the daemon is running there";
+
+/// The words every pointer to the daemon's id shares, so that one is not
+/// added twice.
+const ID_HINT_MARK: &str = "prints it on its daemon line";
 
 /// A name that is neither a saved server nor an EndpointId. `config_file`
 /// is where saved servers are looked up.
@@ -314,10 +318,10 @@ pub fn never_reached(err: anyhow::Error, paired: Option<&str>) -> anyhow::Error 
 }
 
 /// `err` with [`WRONG_ID_HINT`] after it, unless it already points at
-/// `irsync id show --daemon` (as a dial that found no address does).
+/// the daemon line of `irsync id list` (as a dial that found no address does).
 pub(crate) fn with_wrong_id_hint(err: anyhow::Error) -> anyhow::Error {
     let text = format!("{err:#}");
-    if text.contains("irsync id show --daemon") {
+    if text.contains(ID_HINT_MARK) {
         err
     } else {
         anyhow::anyhow!("{text}; {WRONG_ID_HINT}")
@@ -919,7 +923,7 @@ mod tests {
                 "{msg}"
             );
             assert!(msg.contains("irsync export add NAME:PATH"), "{msg}");
-            assert!(msg.contains("irsync id show"), "{msg}");
+            assert!(msg.contains("irsync id list"), "{msg}");
         }
         assert!(describe_refusal(
             &SessionRefused {
@@ -951,13 +955,17 @@ mod tests {
             .unwrap_err();
         let msg = describe_dial(&target, &err);
         assert!(msg.contains(&target.to_string()), "{msg}");
-        assert!(msg.contains("irsync id show --daemon"), "{msg}");
+        assert!(msg.contains("prints it on its daemon line"), "{msg}");
         ep.close().await;
     }
 
     #[test]
     fn wrong_id_hint_is_added_once() {
-        let count = |e: &anyhow::Error| format!("{e:#}").matches("irsync id show --daemon").count();
+        let count = |e: &anyhow::Error| {
+            format!("{e:#}")
+                .matches("prints it on its daemon line")
+                .count()
+        };
         let e = with_wrong_id_hint(anyhow::anyhow!("gave up after 1 attempt: timed out"));
         let text = format!("{e:#}");
         assert!(text.contains("gave up after 1 attempt"), "{text}");
@@ -966,8 +974,9 @@ mod tests {
         let twice = with_wrong_id_hint(e);
         assert_eq!(count(&twice), 1, "{twice:#}");
         // The no-address dial error already says it: left as it is.
-        let had =
-            anyhow::anyhow!("no address found. On the server, `irsync id show --daemon` prints it");
+        let had = anyhow::anyhow!(
+            "no address found. On the server, `irsync id list` prints it on its daemon line"
+        );
         let before = format!("{had:#}");
         assert_eq!(format!("{:#}", with_wrong_id_hint(had)), before);
     }
@@ -987,7 +996,7 @@ mod tests {
             "{paired}"
         );
         assert!(paired.ends_with("irsync pair myserver"), "{paired}");
-        assert!(!paired.contains("irsync id show --daemon"), "{paired}");
+        assert!(!paired.contains("prints it on its daemon line"), "{paired}");
         let other = format!(
             "{:#}",
             never_reached(anyhow::anyhow!("gave up after 1 attempt"), None)

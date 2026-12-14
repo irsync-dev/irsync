@@ -172,12 +172,12 @@ connects to servers with, and `daemon`, the key its daemon serves with.
 | `irsync id set NAME KEYFILE` | Copy the private key `KEYFILE` into place as identity `NAME`, replacing the one there, and write its `.pub`: to move an identity from another machine or a backup. The file is copied as it is, so an encrypted key stays encrypted; it is read first, with its passphrase if it has one, and a file that is no Ed25519 key changes nothing. Prints its line as `id list` does. |
 | `irsync id remove -f NAME` | Delete identity `NAME`: its key and `.pub` file. Without `-f`/`--force` it only says what it would delete. Never deletes your ssh key. |
 
-The older forms still work, but are no longer in the help: `irsync id show`
-(`--daemon`, `-a`) prints each identity under a `client:` or `daemon:`
+Two older commands still work, for scripts, but are no longer in the
+help. `irsync id show` prints an identity under a `client:` or `daemon:`
 label, with its public key line and `EndpointId`, and makes the client's
-key when there is none; `irsync id generate [--daemon] [--out PATH] [-f]`
-does what `id add` does, or writes the key at `--out PATH`, and prints the
-public key line and `EndpointId`.
+key when there is none. `irsync id generate` makes a key as `id add` does,
+or at a path of your choice, and prints its public key line and
+`EndpointId`. Run either with `--help` for its options.
 
 Some commands generate a missing key automatically: a sync, a listing,
 `show`, `export add` and the daemon. A key generated automatically is never

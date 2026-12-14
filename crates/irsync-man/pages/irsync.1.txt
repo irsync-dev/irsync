@@ -1186,11 +1186,12 @@ irsync id remove -f NAME
   Delete identity NAME: its key and .pub file. Without -f/--force it only says
   what it would delete. Never deletes your ssh key.
 
-The older forms still work, but are no longer in the help: irsync id show
-(--daemon, -a) prints each identity under a client: or daemon: label, with its
-public key line and EndpointId, and makes the client's key when there is none;
-irsync id generate [--daemon] [--out PATH] [-f] does what id add does, or
-writes the key at --out PATH, and prints the public key line and EndpointId.
+Two older commands still work, for scripts, but are no longer in the help.
+irsync id show prints an identity under a client: or daemon: label, with its
+public key line and EndpointId, and makes the client's key when there is none.
+irsync id generate makes a key as id add does, or at a path of your choice,
+and prints its public key line and EndpointId. Run either with --help for its
+options.
 
 Some commands generate a missing key automatically: a sync, a listing, show,
 export add and the daemon. A key generated automatically is never encrypted.
