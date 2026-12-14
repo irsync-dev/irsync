@@ -606,6 +606,10 @@ Feedback and a review of the block led to changes that amend section 4:
     sent `Itemized` only for `Hello.itemize`. Since changed: the client
     asks for itemizing on a verbose dry run (`req.itemize` in
     `crates/irsync-engine/src/session/engine.rs`).
+  - `-n -v` listed files only, not the symlinks it would make. Since
+    changed: it lists each as rsync does, `link -> target`, on a pull
+    and a push (`Event::WouldLink`, #706). A real run with `-v` still
+    lists files only.
   - In `--stats`, "Number of files" was recorded as approximate
     (hard-link classification), and the block leaves out rsync's "File
     list generation time" and "File list transfer time". The two lines

@@ -494,6 +494,7 @@ mod tests {
         })) + len(Msg::Itemized(Itemized {
             path,
             code: ">f.st......".into(),
+            link_target: Vec::new(),
         })) + 2 * len(Msg::Ack(FileAck {
             file_id: u64::MAX,
             status: Status::WriteError as i32,

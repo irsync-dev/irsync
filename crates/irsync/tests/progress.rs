@@ -90,6 +90,28 @@ fn view(kind: Kind, size: u64, mtime: i64) -> PathView {
     }
 }
 
+/// `-n -v` lists a symlink it would make as rsync does, `link -> target`
+/// (#706); `-i` shows its itemize line instead, and without `-v` nothing.
+#[tokio::test]
+async fn dry_run_verbose_lists_links() {
+    let events = || {
+        vec![
+            Event::WouldTransfer(rp("top.txt")),
+            Event::Itemized(rp("d/link"), "cL+++++++++".into()),
+            Event::WouldLink(rp("d/link"), b"../top.txt".to_vec()),
+        ]
+    };
+    for (v, itemize, want) in [
+        (1, false, "top.txt\nd/link -> ../top.txt\n"),
+        (1, true, "cL+++++++++ d/link\n"),
+        (0, false, ""),
+    ] {
+        let buf = Buf::default();
+        feed(reporter(&buf, false, v, false, itemize), events()).await;
+        assert_eq!(buf.text(), want, "-v {v}, -i {itemize}");
+    }
+}
+
 #[tokio::test]
 async fn verbose_lists_each_file() {
     let buf = Buf::default();

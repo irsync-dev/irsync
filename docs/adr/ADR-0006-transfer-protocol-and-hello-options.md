@@ -379,8 +379,10 @@ differ, so it sends the per-item `-i` codes back, and the client turns
 
 Today: `SyncRequest.itemize` is field 16 and `Itemized` is field 12 of
 `Control`. The client also asks for the codes on `-n -v`, since only the
-daemon knows what a push would transfer. The flip is in `on_itemized` in
-`crates/irsync-engine/src/session/sender.rs`. What the user sees is in
+daemon knows what a push would transfer. In a dry run, `Itemized.link_target`
+(field 3) carries the target of a symlink the daemon would make, so the
+client can print `link -> target` as rsync does (#706). The flip is in
+`on_itemized` in `crates/irsync-engine/src/session/sender.rs`. What the user sees is in
 [ADR-0004](ADR-0004-cli-output-and-progress.md).
 
 ### `-u` and `-c` reach a receiving daemon; `--partial-dir` on a push is refused (was R30)

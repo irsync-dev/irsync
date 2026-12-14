@@ -429,6 +429,7 @@ mod tests {
             Msg::Itemized(v1::Itemized {
                 path: b"f".to_vec(),
                 code: ">f+++++++++".into(),
+                link_target: Vec::new(),
             }),
             Msg::Heartbeat(v1::Heartbeat {
                 walking: Some(Vec::new()),
