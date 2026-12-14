@@ -195,6 +195,7 @@ fn setup() -> Setup {
     }
     std::fs::write(tmp.join("src/a.txt"), b"hello").unwrap();
     let daemon = common::spawn_daemon_binary(&server);
+    assert!(run(&client, &["id", "add"]).status.success());
     let client_id = String::from_utf8(run(&client, &["id", "show"]).stdout)
         .unwrap()
         .lines()

@@ -13,7 +13,7 @@ use irsync_engine::config::paths::{state_dir, Paths};
 use irsync_engine::config::servers::{ServerEntry, Servers};
 use irsync_engine::config::settings::{PqKeyExchange, Settings};
 use irsync_engine::identity::{
-    load_client_identity, parse_endpoint_id, KeySource, PassphraseSource,
+    load_existing, parse_endpoint_id, IdentityError, KeyRole, PassphraseSource,
 };
 use irsync_engine::net::relay_guard::guard_for;
 use irsync_engine::net::{build_endpoint, client_endpoint_opts};
@@ -271,16 +271,7 @@ pub fn client_key(
     settings: &Settings,
     pass: &PassphraseSource,
 ) -> anyhow::Result<iroh::SecretKey> {
-    let (secret, source) = client_identity(explicit, settings, pass)?;
-    if let KeySource::Generated(path) = &source {
-        eprintln!("irsync: generated identity {}", path.display());
-        eprintln!(
-            "{}",
-            irsync_engine::identity::public_key_line(&secret, "irsync")
-        );
-        eprintln!("{}", secret.public());
-    }
-    Ok(secret)
+    client_identity(explicit, settings, pass)
 }
 
 /// The transport addresses to dial: the fault layer's custom ones when it is on.
@@ -319,29 +310,22 @@ pub fn use_state_dir(dir: PathBuf) {
     let _ = CLIENT_STATE.set(dir);
 }
 
-/// The client identity: `explicit` (`--identity`) or the config's `identity`
-/// when set, else the default key, else `~/.ssh/id_ed25519`, else a key
-/// generated at the default path. Says where it came from.
+/// The client identity: `explicit` (`--identity`), else the config's
+/// `identity`, else the default key. A missing key is an error that says
+/// how to make one; none is made here.
 pub fn client_identity(
     explicit: Option<&std::path::Path>,
     settings: &irsync_engine::config::settings::Settings,
     pass: &PassphraseSource,
-) -> anyhow::Result<(iroh::SecretKey, KeySource)> {
-    let (path, ssh) = match explicit {
-        Some(p) => (p, None),
-        None => (
-            settings.identity.as_path(),
-            settings.ssh_identity.as_deref(),
-        ),
-    };
-    // Name the file actually read: with nothing at `path`, the ssh key.
-    let key = irsync_engine::identity::client_key_path(path, ssh);
-    let (secret, source) = load_client_identity(path, ssh, pass, "irsync")
-        .with_context(|| format!("loading identity {}", key.display()))?;
-    if let KeySource::Ssh(p) = &source {
-        tracing::info!(path = %p.display(), "using the ssh key as the client identity");
+) -> anyhow::Result<iroh::SecretKey> {
+    let path = explicit.unwrap_or(settings.identity.as_path());
+    match load_existing(path, pass, KeyRole::Client) {
+        // The error names the path already.
+        Err(e @ (IdentityError::NoKey { .. } | IdentityError::NoKeyWithPassphraseFile(_))) => {
+            Err(e.into())
+        }
+        r => r.with_context(|| format!("loading identity {}", path.display())),
     }
-    Ok((secret, source))
 }
 
 /// Dials the daemon of `c` once, bounded as a first dial is, and checks the

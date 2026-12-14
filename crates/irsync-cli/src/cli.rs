@@ -892,7 +892,7 @@ pub enum IdCmd {
         key: PathBuf,
     },
     /// Delete identity NAME: its private key and `.pub` file. Needs
-    /// --force, as the key is gone for good. Never deletes your ssh key.
+    /// --force, as the key is gone for good.
     Remove {
         /// `client` or `daemon`.
         #[arg(value_enum)]
@@ -903,8 +903,7 @@ pub enum IdCmd {
     },
     /// The older form of `list`: the public key line and EndpointId of the
     /// client (default), the daemon, or both, each under a `client:` or
-    /// `daemon:` label. A missing client identity is generated as for a
-    /// sync; a missing daemon identity is an error, never generated.
+    /// `daemon:` label. A missing identity is an error; none is made.
     #[command(hide = true)]
     Show {
         /// The daemon's identity instead of the client's.
@@ -1229,9 +1228,9 @@ pub struct FilesArgs {
     pub passphrase_file: Option<PathBuf>,
     /// The client's private key, for every command that uses it: a sync,
     /// a listing, pair, remote, id and show (default: `[defaults]
-    /// identity`; else on Unix id_ed25519 in the config directory, else
-    /// ~/.ssh/id_ed25519; on Windows %USERPROFILE%\.irsync\id_ed25519;
-    /// generated if missing). id add writes the new client key here.
+    /// identity`; else on Unix id_ed25519 in the config directory, on
+    /// Windows %USERPROFILE%\.irsync\id_ed25519). id add writes the new
+    /// client key here; nothing else makes one.
     #[arg(long, global = true, value_name = "FILE")]
     pub identity: Option<PathBuf>,
 }

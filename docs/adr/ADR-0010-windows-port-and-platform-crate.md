@@ -455,9 +455,9 @@ step of the port.
 
 Was R52. [#376](https://github.com/irsync-dev/irsync/pull/376).
 
-On Unix irsync falls back to `~/.ssh/id_ed25519` when its own key is
-missing, as ssh tries it first. On Windows its key is looked for and
-generated in `.irsync` in the profile, and `.ssh` is neither read nor
+On Unix irsync then fell back to `~/.ssh/id_ed25519` when its own key
+was missing, as ssh tries it first (dropped by ADR-0046). On Windows its key is looked for and
+made in `.irsync` in the profile, and `.ssh` is neither read nor
 written: irsync's keys usually have no passphrase and do not belong
 beside the user's ssh keys.
 

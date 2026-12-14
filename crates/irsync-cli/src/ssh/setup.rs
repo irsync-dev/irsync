@@ -26,7 +26,7 @@ use irsync_engine::config::names::short_host_name;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::config::settings::Relay;
 use irsync_engine::identity::{
-    load_or_generate, parse_endpoint_id, IdentityError, PassphraseSource,
+    load_existing, parse_endpoint_id, IdentityError, KeyRole, PassphraseSource,
 };
 use irsync_proto::config as pb;
 
@@ -625,7 +625,26 @@ pub fn run(
         allow_open: settings.unsafe_config_allowed,
         ..PassphraseSource::default()
     };
-    let (secret, generated) = match load_or_generate(key, &pass, "irsync-daemon") {
+    // The one place that still makes the daemon's key when it is missing,
+    // until `irsync setup` does (ADR-0046).
+    let loaded = match load_existing(key, &pass, KeyRole::Daemon) {
+        Err(IdentityError::NoKey { .. }) => {
+            if let Some(parent) = key.parent().filter(|p| !p.as_os_str().is_empty()) {
+                irsync_engine::fs::private::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            match irsync_engine::identity::generate_openssh(key, "irsync-daemon") {
+                Ok(secret) => Ok((secret, true)),
+                // Another process made it first: load that one.
+                Err(IdentityError::AlreadyExists(_)) => {
+                    load_existing(key, &pass, KeyRole::Daemon).map(|s| (s, false))
+                }
+                Err(e) => Err(e),
+            }
+        }
+        r => r.map(|s| (s, false)),
+    };
+    let (secret, generated) = match loaded {
         Ok(r) => r,
         Err(IdentityError::NoPassphraseSource(_) | IdentityError::PassphraseRequired) => bail!(
             "the daemon identity {} is encrypted: start the daemon by hand with `irsync daemon`",

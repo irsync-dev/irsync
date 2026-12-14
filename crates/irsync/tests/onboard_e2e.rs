@@ -1454,6 +1454,7 @@ fn pair_updates_the_server_not_its_ssh_name() {
 #[test]
 fn name_without_ssh_does_not_fall_back() {
     let w = World::new();
+    common::bin::add_client_key(w.client.path());
     let dead = iroh::SecretKey::from_bytes(&[9; 32]).public().to_string();
     let out = common::irsync_bin(w.client.path(), &["server", "add", "myserver", &dead]);
     assert!(out.status.success(), "{out:?}");

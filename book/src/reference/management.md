@@ -114,7 +114,7 @@ entries.
 
 | Command | Effect |
 | --- | --- |
-| `irsync export add NAME:PATH [--read-only] [--index-at-start] [--fsync]` | Export a directory under `NAME`. For an existing name, change its path and turn the flags given on; its other settings and its grants stay. Prints the daemon's `EndpointId` on stdout, generating the daemon's key if it does not exist yet. |
+| `irsync export add NAME:PATH [--read-only] [--index-at-start] [--fsync]` | Export a directory under `NAME`. For an existing name, change its path and turn the flags given on; its other settings and its grants stay. Prints the daemon's `EndpointId` on stdout. Without a daemon key it makes none, adds the export all the same, and says on stderr to run `irsync id add daemon`. |
 | `irsync export add PATH [--read-only] [--index-at-start] [--fsync]` | The same, named after the directory's last component. |
 | `irsync export set NAME KEY=VALUE...` | Set an export's settings. `KEY` is `read_only`, `index_at_start` or `fsync`, and `VALUE` is `true` or `false`. Give several pairs to change them together: if one is wrong, nothing changes. Prints the export's settings afterwards. |
 | `irsync export rename OLD NEW` | Rename an export. Its path, settings and grants stay, and so does its place in the file. Refused, with nothing changed, when `OLD` is no export, `NEW` is not a valid export name or `NEW` is an export already. Clients then name it `NEW` in `HOST:PATH`. |
@@ -168,28 +168,27 @@ connects to servers with, and `daemon`, the key its daemon serves with.
 | Command | Effect |
 | --- | --- |
 | `irsync id list [--identity FILE] [--passphrase-file PATH]` | Print one line per identity this machine has, the client's first: `client` or `daemon`, a space, then its `EndpointId`. Makes no key: with none, it prints nothing and says on stderr how to make one. |
-| `irsync id add [-f] [NAME] [--passphrase-file PATH]` | Make identity `NAME` (default `client`): a new Ed25519 key at its configured path (for the client's, `--identity FILE` when given), with the public key beside it as `.pub`. Prints its line as `id list` does. Refuses when the identity exists, also when it is your ssh key, unless given `-f`/`--force`. With `--passphrase-file`, the private key is written encrypted with the passphrase on the first line of that file (its line ending, LF or CR+LF, is not part of it). A file that is missing or empty is an error and nothing is written. `IRSYNC_PASSPHRASE` does not encrypt a new key. |
+| `irsync id add [-f] [NAME] [--passphrase-file PATH]` | Make identity `NAME` (default `client`): a new Ed25519 key at its configured path (for the client's, `--identity FILE` when given), with the public key beside it as `.pub`. Prints its line as `id list` does. Refuses when the identity exists, unless given `-f`/`--force`. With `--passphrase-file`, the private key is written encrypted with the passphrase on the first line of that file (its line ending, LF or CR+LF, is not part of it). A file that is missing or empty is an error and nothing is written. `IRSYNC_PASSPHRASE` does not encrypt a new key. |
 | `irsync id set NAME KEYFILE` | Copy the private key `KEYFILE` into place as identity `NAME`, replacing the one there, and write its `.pub`: to move an identity from another machine or a backup. The file is copied as it is, so an encrypted key stays encrypted; it is read first, with its passphrase if it has one, and a file that is no Ed25519 key changes nothing. Prints its line as `id list` does. |
-| `irsync id remove -f NAME` | Delete identity `NAME`: its key and `.pub` file. Without `-f`/`--force` it only says what it would delete. Never deletes your ssh key. |
+| `irsync id remove -f NAME` | Delete identity `NAME`: its key and `.pub` file. Without `-f`/`--force` it only says what it would delete. |
 
 Two older commands still work, for scripts, but are no longer in the
 help. `irsync id show` prints an identity under a `client:` or `daemon:`
-label, with its public key line and `EndpointId`, and makes the client's
-key when there is none. `irsync id generate` makes a key as `id add` does,
+label, with its public key line and `EndpointId`. `irsync id generate` makes a key as `id add` does,
 or at a path of your choice, and prints its public key line and
 `EndpointId`. Run either with `--help` for its options.
 
-Some commands generate a missing key automatically: a sync, a listing,
-`show`, `export add` and the daemon. A key generated automatically is never
-encrypted. So with `--passphrase-file`, these commands do not generate a
-missing key. They fail, write nothing, and tell you to run
-`irsync id add --passphrase-file PATH` first, or
-`irsync id add daemon --passphrase-file PATH` for the daemon's key.
+irsync makes a key only when you ask: `irsync id add` for the client's,
+`irsync id add daemon` for the daemon's. A sync, a listing, `remote`,
+`id show` and the daemon stop when their key is missing, write nothing, and
+say which of the two to run (with `--passphrase-file PATH` when you gave
+one). `irsync pair` is the exception: it sets a pairing up, so it makes the
+client's key when there is none, and the daemon's key on the server.
 
-The client's key is found the way ssh picks one; see
+Where the client's key is: see
 [Configuration](configuration.md#identity-and-state). `--identity FILE`
-names it for one command. After `irsync id add -f` has written
-`~/.config/irsync/id_ed25519`, `~/.ssh/id_ed25519` is no longer consulted.
+names it for one command. To use a key you already have, such as
+`~/.ssh/id_ed25519`, copy it in with `irsync id set client KEYFILE`.
 Replacing or removing a key is permanent: every grant made for the old key
 stops working.
 

@@ -623,12 +623,10 @@ These have no rsync counterpart.
 
   The private key to connect with. Every command that uses the client's key
   takes it; see Flags every command takes. Default: [defaults] identity in the
-  config file, else ~/.config/irsync/id_ed25519 when it exists, else
-  ~/.ssh/id_ed25519 when it exists, else a key generated at
-  ~/.config/irsync/id_ed25519. On Windows the default is
-  %USERPROFILE%\.irsync\id_ed25519, looked for and generated there; .ssh is
-  never used. A named file is the whole answer: when it is missing, a key is
-  generated there.
+  config file, else ~/.config/irsync/id_ed25519; on Windows
+  %USERPROFILE%\.irsync\id_ed25519. .ssh is never used. No key is made on the
+  way: when the file is missing, the command stops and says to run
+  irsync id add.
 
 --passphrase-file PATH
 
@@ -771,8 +769,7 @@ irsync -av ./sync myserver: pushes the directory sync.
 - -q logs errors only and prints no summary. It wins over -v. A management
   command or pair then also leaves out the lines that say what it did, such as
   removed server myserver from …. What the command is run for, such as a list
-  or an id, still prints, and so do errors and the note that a key was
-  generated.
+  or an id, still prints, and so do errors.
 - RUST_LOG overrides the log level.
 - --config PATH names the config file for every command:
   irsync --config f server list.
@@ -780,19 +777,16 @@ irsync -av ./sync myserver: pushes the directory sync.
   commands that load one. The passphrase is the first line of the file; its
   line ending (LF or CR+LF) is not part of it, and nothing else is trimmed.
   Commands that load no key ignore the flag. irsync id add uses it to write
-  the new key encrypted. A key generated automatically is never encrypted. So
-  the commands that would generate a missing key (a sync, a listing, show,
-  export add and the daemon) fail instead. They write nothing and name
-  irsync id add --passphrase-file PATH. The file must be for its owner only
-  (chmod 600); see File permissions (irsync.toml(5)).
+  the new key encrypted. A command that needs a key that is missing names
+  irsync id add --passphrase-file PATH when the flag is given. The file must
+  be for its owner only (chmod 600); see File permissions (irsync.toml(5)).
 - --identity FILE names the client's key for every command that uses it: a
   sync, a listing, pair, remote, id and show. irsync id add writes the new
   client key there. The daemon has a key of its own and ignores the flag.
 - irsync show --redacted[=yes|no] hides names, paths, ids, host and user by
   default; no shows them. See show.
 - irsync show reads only the public half of each key, so it never needs a
-  passphrase. It generates the client's key when there is none; with
-  --passphrase-file it fails instead, as above.
+  passphrase. A key that is missing shows as none; show makes none.
 
 Any other sync option given before a command is an error, for example
 -a is a sync option and cannot be used with 'gc'. That holds for sync and list
@@ -1079,8 +1073,8 @@ irsync export add NAME:PATH [--read-only] [--index-at-start] [--fsync]
 
   Export a directory under NAME. For an existing name, change its path and
   turn the flags given on; its other settings and its grants stay. Prints the
-  daemon's EndpointId on stdout, generating the daemon's key if it does not
-  exist yet.
+  daemon's EndpointId on stdout. Without a daemon key it makes none, adds the
+  export all the same, and says on stderr to run irsync id add daemon.
 
 irsync export add PATH [--read-only] [--index-at-start] [--fsync]
 
@@ -1182,11 +1176,11 @@ irsync id add [-f] [NAME] [--passphrase-file PATH]
   Make identity NAME (default client): a new Ed25519 key at its configured
   path (for the client's, --identity FILE when given), with the public key
   beside it as .pub. Prints its line as id list does. Refuses when the
-  identity exists, also when it is your ssh key, unless given -f/--force. With
-  --passphrase-file, the private key is written encrypted with the passphrase
-  on the first line of that file (its line ending, LF or CR+LF, is not part of
-  it). A file that is missing or empty is an error and nothing is written.
-  IRSYNC_PASSPHRASE does not encrypt a new key.
+  identity exists, unless given -f/--force. With --passphrase-file, the
+  private key is written encrypted with the passphrase on the first line of
+  that file (its line ending, LF or CR+LF, is not part of it). A file that is
+  missing or empty is an error and nothing is written. IRSYNC_PASSPHRASE does
+  not encrypt a new key.
 
 irsync id set NAME KEYFILE
 
@@ -1199,26 +1193,25 @@ irsync id set NAME KEYFILE
 irsync id remove -f NAME
 
   Delete identity NAME: its key and .pub file. Without -f/--force it only says
-  what it would delete. Never deletes your ssh key.
+  what it would delete.
 
 Two older commands still work, for scripts, but are no longer in the help.
 irsync id show prints an identity under a client: or daemon: label, with its
-public key line and EndpointId, and makes the client's key when there is none.
-irsync id generate makes a key as id add does, or at a path of your choice,
-and prints its public key line and EndpointId. Run either with --help for its
-options.
+public key line and EndpointId. irsync id generate makes a key as id add does,
+or at a path of your choice, and prints its public key line and EndpointId.
+Run either with --help for its options.
 
-Some commands generate a missing key automatically: a sync, a listing, show,
-export add and the daemon. A key generated automatically is never encrypted.
-So with --passphrase-file, these commands do not generate a missing key. They
-fail, write nothing, and tell you to run irsync id add --passphrase-file PATH
-first, or irsync id add daemon --passphrase-file PATH for the daemon's key.
+irsync makes a key only when you ask: irsync id add for the client's,
+irsync id add daemon for the daemon's. A sync, a listing, remote, id show and
+the daemon stop when their key is missing, write nothing, and say which of the
+two to run (with --passphrase-file PATH when you gave one). irsync pair is the
+exception: it sets a pairing up, so it makes the client's key when there is
+none, and the daemon's key on the server.
 
-The client's key is found the way ssh picks one; see irsync.toml(5).
---identity FILE names it for one command. After irsync id add -f has written
-~/.config/irsync/id_ed25519, ~/.ssh/id_ed25519 is no longer consulted.
-Replacing or removing a key is permanent: every grant made for the old key
-stops working.
+Where the client's key is: see irsync.toml(5). --identity FILE names it for
+one command. To use a key you already have, such as ~/.ssh/id_ed25519, copy it
+in with irsync id set client KEYFILE. Replacing or removing a key is
+permanent: every grant made for the old key stops working.
 
 config
 
@@ -1581,15 +1574,16 @@ irsync.toml.lock
 
 id_ed25519, id_ed25519.pub
 
-  The client's key, generated when no other key serves. See irsync.toml(5).
+  The client's key, made by irsync id add (or by irsync pair when there is
+  none). See irsync.toml(5).
 
 daemon_ed25519, daemon_ed25519.pub
 
-  The daemon's key, [daemon] identity, generated when missing by the daemon or
-  irsync export add, or on demand by irsync id add daemon.
+  The daemon's key, [daemon] identity, made by irsync id add daemon (or by
+  irsync pair on the server). The daemon does not start without it.
 
-Generated private keys are written with mode 0600, in OpenSSH format. irsync
-refuses a key that other users can read or write; see File permissions
+New private keys are written with mode 0600, in OpenSSH format. irsync refuses
+a key that other users can read or write; see File permissions
 (irsync.toml(5)). On Windows there are no modes and nothing is checked; see
 Windows. The .pub file beside each holds the public key line. irsync id list
 prints the EndpointId of each key, on a client or daemon line; see the id
@@ -1701,9 +1695,9 @@ On Windows
 
 irsync on Windows never looks in .ssh and never writes there. Its keys usually
 have no passphrase, and they do not belong beside your ssh keys. The client's
-key is looked for at %USERPROFILE%\.irsync\id_ed25519 and generated there when
-it is missing; [defaults] identity and --identity still name another file. In
-a configured path, ~ stands for %USERPROFILE%. When an environment variable is
+key is looked for at %USERPROFILE%\.irsync\id_ed25519, and irsync id add makes
+it there; [defaults] identity and --identity still name another file. In a
+configured path, ~ stands for %USERPROFILE%. When an environment variable is
 unset or empty, irsync takes the folder Windows names for it.
 
 The modes on this page are Unix ones. On Windows a file irsync makes, a .part

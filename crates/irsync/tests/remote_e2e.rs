@@ -48,6 +48,7 @@ fn setup_env(admin: Option<Access>, env: &[(&str, &str)]) -> Setup {
     std::fs::create_dir_all(server.join("Photos")).unwrap();
     std::fs::create_dir_all(&client).unwrap();
     let daemon = spawn_daemon_binary_env(&server, env);
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()
@@ -314,6 +315,7 @@ async fn an_older_daemon_is_told_to_update() {
     let dir = tempfile::tempdir().unwrap();
     let client = dir.path().join("client/home");
     std::fs::create_dir_all(&client).unwrap();
+    common::bin::add_client_key(&client);
     let o = tokio::task::spawn_blocking(move || {
         ok(
             &client,

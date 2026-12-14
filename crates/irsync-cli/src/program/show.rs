@@ -11,9 +11,7 @@ use std::io::Write;
 use anyhow::Context;
 use irsync_daemon::manage;
 use irsync_engine::config::file::Config;
-use irsync_engine::identity::{
-    client_key_path, public_key_line, read_public, refuse_open_key, KeySource, PassphraseSource,
-};
+use irsync_engine::identity::{read_public, refuse_open_key};
 
 use crate::cli::{DebugFormat, FilesArgs, LogArgs, ShowArgs};
 use facts::Facts;
@@ -84,42 +82,20 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     let msg = manage::load_message(&paths.config)?;
     let server_lines = manage::servers::server_list(&msg);
     let client_lines = manage::clients::client_list(&msg);
-    let (path, ssh) = match files.identity.as_deref() {
-        Some(p) => (p, None),
-        None => (
-            settings.identity.as_path(),
-            settings.ssh_identity.as_deref(),
-        ),
-    };
-    let key = client_key_path(path, ssh);
-    // A key that exists is read from its public half: no passphrase. One
-    // that does not is generated, as `show` always has.
-    let (client, client_line) = if key.symlink_metadata().is_ok() {
+    let key = files
+        .identity
+        .as_deref()
+        .unwrap_or(settings.identity.as_path());
+    // Read-only, like `id show`: a key that exists is read from its public
+    // half (no passphrase), and a missing one is never made here.
+    let client = if key.symlink_metadata().is_ok() {
         // As before, a key that other users can read stops `show`.
         let p = refuse_open_key(key, settings.unsafe_config_allowed)
             .and_then(|()| read_public(key, "irsync"))
             .with_context(|| format!("loading identity {}", key.display()))?;
-        (p.id, p.line)
+        Some((p.id, p.line))
     } else {
-        let pass = PassphraseSource::from_env(
-            files.passphrase_file.clone(),
-            settings.unsafe_config_allowed,
-        );
-        let (secret, source) =
-            irsync_client::client_identity(files.identity.as_deref(), settings, &pass)?;
-        if let KeySource::Generated(p) = &source {
-            let path = p.display().to_string();
-            let path = if redacted {
-                // The config's names and roots, for a key path outside the
-                // home.
-                let _ = facts.config();
-                Redactor::new(&facts.private()).text(&path)
-            } else {
-                path
-            };
-            eprintln!("irsync: generated identity {path}");
-        }
-        (secret.public(), public_key_line(&secret, "irsync"))
+        None
     };
     // Read-only, like `id show`: the daemon's key is never made here.
     let daemon_path = &settings.daemon.identity;
@@ -137,7 +113,7 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
         &config,
         &server_lines,
         &client_lines,
-        (&client, &client_line),
+        client.as_ref().map(|(id, line)| (id, line.as_str())),
         daemon.as_ref(),
     );
     if !redacted {
@@ -146,9 +122,11 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     // The names, roots and ids the config holds.
     let _ = facts.config();
     let mut private = facts.private();
-    note(&mut private.ids, &client.to_string());
-    // The key line is hidden whole, as in `--debug`.
-    note(&mut private.public_keys, &client_line);
+    if let Some((id, line)) = &client {
+        note(&mut private.ids, &id.to_string());
+        // The key line is hidden whole, as in `--debug`.
+        note(&mut private.public_keys, line);
+    }
     if let Some(id) = &daemon {
         note(&mut private.ids, &id.to_string());
     }

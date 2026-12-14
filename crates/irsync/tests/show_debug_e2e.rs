@@ -165,6 +165,7 @@ fn fixture_with(bad_config: bool) -> Fixture {
     fx.ok(&["server", "add", "homebox", &other(2)]);
     fx.ok(&["config", "set", "servers.homebox.ssh", "bob@example.org"]);
     fx.ok(&["client", "add", "laptop", &other(3)]);
+    fx.ok(&["id", "add", "daemon"]);
     fx.ok(&["export", "add", &format!("photos:{root}")]);
     fx.ok(&["grant", "add", "photos", "laptop"]);
     fx.ok(&["index", &format!("{root}/")]);
@@ -592,10 +593,10 @@ fn plain_word_variables_do_not_garble_the_report() {
     assert!(keys.contains(&"servers.server-2.ssh"), "{keys:?}");
 }
 
-/// Plain `show` on a fresh home generates the client key, and the line on
-/// stderr that says so is hidden too.
+/// Plain `show` on a fresh home makes no key, says there is none, and
+/// shows no private path while it does.
 #[test]
-fn generated_identity_line_is_hidden() {
+fn show_on_a_fresh_home_makes_no_key_and_hides_the_home() {
     let dir = tempfile::tempdir().unwrap();
     let user = irsync_engine::platform::user_name(irsync_engine::platform::euid());
     // A home named after the user, so a leaked home path shows the name.
@@ -613,7 +614,9 @@ fn generated_identity_line_is_hidden() {
     let err = String::from_utf8(o.stderr).unwrap();
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(o.status.success(), "{err}");
-    assert!(err.contains("irsync: generated identity ~"), "{err}");
+    assert!(!err.contains("generated"), "{err}");
+    assert!(out.contains("client identity: none"), "{out}");
+    assert!(!common::bin::client_key(&home).exists());
     let all = format!("{out}\n{err}").to_lowercase();
     let mut needles = vec![home.display().to_string()];
     if let Ok(c) = std::fs::canonicalize(&home) {

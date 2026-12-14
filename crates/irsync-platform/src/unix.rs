@@ -974,8 +974,7 @@ pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::Pat
 /// `$XDG_CONFIG_HOME/irsync/irsync.toml` when that is an absolute path,
 /// else `~/.config/irsync/irsync.toml`; `$XDG_STATE_HOME/irsync` likewise,
 /// else `~/.local/state/irsync` (on every Unix: `dirs` honours the
-/// variables only on Linux); the key ssh tries first, `~/.ssh/id_ed25519`;
-/// the client identity `id_ed25519` beside the config. Without a home,
+/// variables only on Linux); the client identity `id_ed25519` beside the config. Without a home,
 /// only what an XDG variable names: never a folder under the current
 /// directory.
 pub fn default_locations(env: &dyn Fn(&str) -> Option<OsString>) -> super::Locations {
@@ -1002,7 +1001,6 @@ fn locations_with_home(
     super::Locations {
         config: config.as_ref().map(|c| c.join("irsync.toml")),
         state,
-        key: home.map(|h| h.join(".ssh/id_ed25519")),
         identity: config.map(|c| c.join("id_ed25519")),
     }
 }
@@ -1124,7 +1122,6 @@ mod tests {
         assert_eq!(l.config, None);
         assert_eq!(l.state, None);
         assert_eq!(l.identity, None);
-        assert_eq!(l.key, None);
         let config_only = |k: &str| (k == "XDG_CONFIG_HOME").then(|| "/c".into());
         let l = super::locations_with_home(&config_only, None);
         assert_eq!(

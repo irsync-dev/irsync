@@ -131,10 +131,15 @@ struct Daemon {
 }
 
 fn start_daemon(tmp: &Path) -> Daemon {
-    // The client generates its own identity in its home on first use;
-    // `irsync id show` creates it early and prints its EndpointId (the last line).
+    // The client's identity in its home: `irsync id add` makes it, and
+    // `irsync id show` prints its EndpointId (the last line).
     let key = bin::client_key(tmp.join("home"));
     let config_path = tmp.join("irsync.toml");
+    let o = run_client(
+        &["id", "add", "--config", config_path.to_str().unwrap()],
+        tmp,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let o = run_client(
         &["id", "show", "--config", config_path.to_str().unwrap()],
         tmp,
@@ -158,6 +163,11 @@ fn start_daemon(tmp: &Path) -> Daemon {
         ),
     )
     .unwrap();
+    // The daemon never makes its own key.
+    if tmp.join("daemon_key").symlink_metadata().is_err() {
+        irsync_engine::identity::generate_openssh(&tmp.join("daemon_key"), "irsync-daemon")
+            .unwrap();
+    }
     append_config(
         &tmp.join("irsync.toml"),
         format!(
@@ -550,6 +560,7 @@ fn no_exports_warning_names_the_config_file() {
         ),
     )
     .unwrap();
+    irsync_engine::identity::generate_openssh(&tmp.join("daemon_key"), "irsync-daemon").unwrap();
     let child = irsync_command(tmp.join("daemon-home"))
         .args(["daemon", "--config"])
         .arg(tmp.join("irsync.toml"))

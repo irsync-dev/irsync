@@ -47,6 +47,12 @@ pub enum IdentityError {
     #[error("invalid endpoint id: {0}")]
     BadEndpointId(String),
     #[error(
+        "no {role} identity at {}; {} makes one",
+        path.display(),
+        role.add_command()
+    )]
+    NoKey { path: PathBuf, role: KeyRole },
+    #[error(
         "no place for the key: the system names no home or app data folder; name the client key with --identity or `identity` under [defaults], the daemon's with `identity` under [daemon]"
     )]
     NoKeyPlace,
@@ -332,38 +338,70 @@ pub fn install_key(
     Ok(secret)
 }
 
-/// Loads the identity at `path`, generating it (with its parent directories)
-/// when the file does not exist. The flag is `true` when it was generated
-/// now. An existing key that cannot be read or unlocked is an error and is
-/// never replaced; a key another process creates first is loaded.
-pub fn load_or_generate(
+/// Whose key a file is: the client's or the daemon's. Names the command
+/// that makes it when it is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRole {
+    Client,
+    Daemon,
+}
+
+impl KeyRole {
+    /// The command that makes this key.
+    pub fn add_command(self) -> &'static str {
+        match self {
+            KeyRole::Client => "`irsync id add`",
+            KeyRole::Daemon => "`irsync id add daemon`",
+        }
+    }
+}
+
+impl std::fmt::Display for KeyRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeyRole::Client => "client",
+            KeyRole::Daemon => "daemon",
+        })
+    }
+}
+
+/// Loads the identity at `path`. A key is never made here: with nothing
+/// at `path` this is [`IdentityError::NoKey`], which names the command
+/// that makes one, or [`IdentityError::NoKeyWithPassphraseFile`] when a
+/// passphrase file was given for it. An existing key that cannot be read
+/// or unlocked is an error too.
+pub fn load_existing(
     path: &Path,
     src: &PassphraseSource,
-    comment: &str,
-) -> Result<(SecretKey, bool), IdentityError> {
+    role: KeyRole,
+) -> Result<SecretKey, IdentityError> {
+    require_existing(path, src, role)?;
+    load_identity_interactive(path, src)
+}
+
+/// Fails as [`load_existing`] does when there is nothing at `path`, without
+/// reading the key: for commands that must refuse before they write
+/// anything else (the daemon's lock).
+pub fn require_existing(
+    path: &Path,
+    src: &PassphraseSource,
+    role: KeyRole,
+) -> Result<(), IdentityError> {
     check_key_path(path)?;
-    if path.symlink_metadata().is_ok() {
-        return Ok((load_identity_interactive(path, src)?, false));
+    if path.symlink_metadata().is_err() {
+        refuse_to_generate_with_passphrase_file(path, src)?;
+        return Err(IdentityError::NoKey {
+            path: path.to_path_buf(),
+            role,
+        });
     }
-    refuse_to_generate_with_passphrase_file(path, src)?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|source| IdentityError::File {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    match generate_openssh(path, comment) {
-        Err(IdentityError::AlreadyExists(p)) if p == path => {
-            Ok((load_identity_interactive(path, src)?, false))
-        }
-        r => Ok((r?, true)),
-    }
+    Ok(())
 }
 
 /// With `--passphrase-file` given and nothing at `path`, the key would have
 /// to be generated, unencrypted: refuse (`NoKeyWithPassphraseFile`).
-/// [`load_or_generate`] checks this, and so do commands that must refuse
-/// before they write anything else (the daemon's lock, a new export).
+/// [`require_existing`] checks this, and so does `ssh-setup`, the one
+/// place that still makes the daemon's key.
 pub fn refuse_to_generate_with_passphrase_file(
     path: &Path,
     src: &PassphraseSource,
@@ -373,61 +411,6 @@ pub fn refuse_to_generate_with_passphrase_file(
         return Err(IdentityError::NoKeyWithPassphraseFile(path.to_path_buf()));
     }
     Ok(())
-}
-
-/// Where a client identity came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeySource {
-    /// The key at the named (or default) path existed and was loaded.
-    Loaded(PathBuf),
-    /// No irsync key yet: the user's own ssh key was loaded (never written).
-    Ssh(PathBuf),
-    /// Nothing served: a key was generated at the path.
-    Generated(PathBuf),
-}
-
-impl KeySource {
-    pub fn path(&self) -> &Path {
-        match self {
-            KeySource::Loaded(p) | KeySource::Ssh(p) | KeySource::Generated(p) => p,
-        }
-    }
-}
-
-/// The file [`load_client_identity`] reads or creates: `ssh` when there is
-/// nothing at `path` and the ssh key exists, else `path`.
-pub fn client_key_path<'a>(path: &'a Path, ssh: Option<&'a Path>) -> &'a Path {
-    if path.symlink_metadata().is_err() {
-        if let Some(ssh) = ssh.filter(|s| s.symlink_metadata().is_ok()) {
-            return ssh;
-        }
-    }
-    path
-}
-
-/// Resolves the client identity the way ssh picks a key: the key at `path`
-/// when it exists; else `ssh` (`~/.ssh/id_ed25519`) when it exists, loaded
-/// as it is; else a new key generated at `path`. `ssh` is `None` when the
-/// user named a path (`--identity`, or `identity` in the config): that path
-/// is then the whole answer.
-pub fn load_client_identity(
-    path: &Path,
-    ssh: Option<&Path>,
-    src: &PassphraseSource,
-    comment: &str,
-) -> Result<(SecretKey, KeySource), IdentityError> {
-    let key = client_key_path(path, ssh);
-    if key != path {
-        let secret = load_identity_interactive(key, src)?;
-        return Ok((secret, KeySource::Ssh(key.to_path_buf())));
-    }
-    let (secret, generated) = load_or_generate(path, src, comment)?;
-    let source = if generated {
-        KeySource::Generated(path.to_path_buf())
-    } else {
-        KeySource::Loaded(path.to_path_buf())
-    };
-    Ok((secret, source))
 }
 
 /// The iroh endpoint id for an SSH public key, if it is Ed25519.
@@ -489,14 +472,12 @@ mod tests {
     fn no_place_for_the_key_is_refused() {
         let empty = Path::new("");
         let src = PassphraseSource::default();
-        assert!(matches!(
-            load_or_generate(empty, &src, "x"),
-            Err(IdentityError::NoKeyPlace)
-        ));
-        assert!(matches!(
-            load_client_identity(empty, None, &src, "x"),
-            Err(IdentityError::NoKeyPlace)
-        ));
+        for role in [KeyRole::Client, KeyRole::Daemon] {
+            assert!(matches!(
+                load_existing(empty, &src, role),
+                Err(IdentityError::NoKeyPlace)
+            ));
+        }
         assert!(matches!(
             generate_openssh(empty, "x"),
             Err(IdentityError::NoKeyPlace)

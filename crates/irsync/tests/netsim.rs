@@ -47,6 +47,7 @@ fn rig(daemon_env: &[(&str, &str)]) -> Rig {
         std::fs::create_dir_all(d).unwrap();
     }
     let daemon = spawn_daemon_binary_env(&server, daemon_env);
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()

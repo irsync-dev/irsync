@@ -1382,6 +1382,11 @@ pub fn spawn_daemon_binary_with(
          dht = false\ndns = false\nmdns = false\n",
     )
     .unwrap();
+    // The daemon never makes its own key.
+    let key = cfg.join("daemon_ed25519");
+    if key.symlink_metadata().is_err() {
+        irsync_engine::identity::generate_openssh(&key, "irsync-daemon").unwrap();
+    }
     let log = server_home.join("daemon.stderr");
     let mut cmd = irsync_command(server_home);
     cmd.args(["daemon", "-vv", "--listen", "127.0.0.1:0"])

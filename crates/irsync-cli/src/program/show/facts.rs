@@ -21,7 +21,7 @@ use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::{self, Paths};
 use irsync_engine::config::settings::Settings;
 use irsync_engine::config::ConfigError;
-use irsync_engine::identity::{client_key_path, open_to_others, read_public};
+use irsync_engine::identity::{open_to_others, read_public};
 use irsync_engine::platform;
 use toml_edit::DocumentMut;
 
@@ -395,7 +395,7 @@ impl<'a> Facts<'a> {
         let s = self.settings();
         match &self.files.identity {
             Some(p) => p.clone(),
-            None => client_key_path(&s.identity, s.ssh_identity.as_deref()).to_path_buf(),
+            None => s.identity.clone(),
         }
     }
 
@@ -403,11 +403,10 @@ impl<'a> Facts<'a> {
     pub fn client_identity(&self) -> &Node {
         self.client_identity.get_or_init(|| {
             let s = self.settings();
-            let (path, ssh, by) = match &self.files.identity {
-                Some(p) => (p.as_path(), None, "--identity"),
+            let (path, by) = match &self.files.identity {
+                Some(p) => (p.as_path(), "--identity"),
                 None => (
                     s.identity.as_path(),
-                    s.ssh_identity.as_deref(),
                     if self.sets(&["defaults", "identity"]) {
                         "config"
                     } else {
@@ -415,9 +414,7 @@ impl<'a> Facts<'a> {
                     },
                 ),
             };
-            let key = client_key_path(path, ssh);
-            let by = if key != path { "ssh key" } else { by };
-            self.identity(key, by, "irsync")
+            self.identity(path, by, "irsync")
         })
     }
 

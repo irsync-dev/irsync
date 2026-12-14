@@ -16,10 +16,10 @@ On Windows the config directory is `%APPDATA%\irsync`; see
 | --- | --- |
 | `irsync.toml` | The whole configuration: `state_dir`, `[defaults]`, `[daemon]`, `[telemetry]`, the `[servers.*]` and `[clients.*]` tables, and the `[exports.*]` tables. `--config PATH` names another file, and its lock sits beside it. The keys below stay in the config directory all the same, unless `[defaults] identity` and `[daemon] identity` in that file name other paths. See [Configuration](configuration.md). |
 | `irsync.toml.lock` | Present only while a management command edits the file. See [Management commands](management.md#editing-rules). |
-| `id_ed25519`, `id_ed25519.pub` | The client's key, generated when no other key serves. See [Configuration](configuration.md#identity-and-state). |
-| `daemon_ed25519`, `daemon_ed25519.pub` | The daemon's key, `[daemon] identity`, generated when missing by the daemon or `irsync export add`, or on demand by `irsync id add daemon`. |
+| `id_ed25519`, `id_ed25519.pub` | The client's key, made by `irsync id add` (or by `irsync pair` when there is none). See [Configuration](configuration.md#identity-and-state). |
+| `daemon_ed25519`, `daemon_ed25519.pub` | The daemon's key, `[daemon] identity`, made by `irsync id add daemon` (or by `irsync pair` on the server). The daemon does not start without it. |
 
-Generated private keys are written with mode 0600, in OpenSSH format. irsync
+New private keys are written with mode 0600, in OpenSSH format. irsync
 refuses a key that other users can read or write; see
 [File permissions](configuration.md#file-permissions). On Windows there are
 no modes and nothing is checked; see [Known limitations](limitations.md#windows).
@@ -98,8 +98,8 @@ resumed. To remove only what nobody is coming back for, see
 
 irsync on Windows never looks in `.ssh` and never writes there. Its keys
 usually have no passphrase, and they do not belong beside your ssh keys. The
-client's key is looked for at `%USERPROFILE%\.irsync\id_ed25519` and
-generated there when it is missing; `[defaults] identity` and `--identity`
+client's key is looked for at `%USERPROFILE%\.irsync\id_ed25519`, and
+`irsync id add` makes it there; `[defaults] identity` and `--identity`
 still name another file. In a configured path, `~` stands for
 `%USERPROFILE%`. When an environment variable is unset or empty, irsync
 takes the folder Windows names for it.

@@ -46,6 +46,7 @@ fn setup() -> Setup {
     fs::write(photos.join("b.jpg"), b"b").unwrap();
     let daemon = spawn_daemon_binary(&server);
     let (daemon_id, listen) = (daemon.id, daemon.listen);
+    common::bin::add_client_key(&client);
     let client_id = ok(&client, &["id", "show"])
         .lines()
         .last()

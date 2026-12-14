@@ -1664,8 +1664,7 @@ pub fn home_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Option<std::path::Pat
 }
 
 /// `%APPDATA%\irsync\irsync.toml`, `%LOCALAPPDATA%\irsync` and the client
-/// key `%USERPROFILE%\.irsync\id_ed25519`, both the key looked for and the
-/// one generated (`.ssh` is never looked in: irsync's keys usually have no
+/// key `%USERPROFILE%\.irsync\id_ed25519` (`.ssh` is never looked in: irsync's keys usually have no
 /// passphrase and do not belong beside the user's ssh keys); a variable
 /// that is unset or empty is replaced by the system's folder (roaming app
 /// data, local app data, the profile). Each is `None` when the system has
@@ -1691,12 +1690,9 @@ fn locations_with(
     let key = env_or_system(env, "USERPROFILE", profile)
         .map(|h| local_path(&h.join(".irsync").join("id_ed25519")));
     super::Locations {
-        identity: key
-            .clone()
-            .or_else(|| config.as_ref().map(|c| c.join("id_ed25519"))),
+        identity: key.or_else(|| config.as_ref().map(|c| c.join("id_ed25519"))),
         config: config.map(|c| c.join("irsync.toml")),
         state: env_or_system(env, "LOCALAPPDATA", local).map(|s| local_path(&s.join("irsync"))),
-        key,
     }
 }
 

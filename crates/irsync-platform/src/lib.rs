@@ -306,15 +306,9 @@ pub struct Locations {
     /// The state directory (indexes, locks, the daemon's log). `None`
     /// when the system names no folder for it.
     pub state: Option<std::path::PathBuf>,
-    /// The key irsync looks for in the user's home: on Unix the one ssh
-    /// tries first, used when [`Locations::identity`] does not exist yet
-    /// and never generated; on Windows the client key itself, the same
-    /// path as [`Locations::identity`]. `None` without a home.
-    pub key: Option<std::path::PathBuf>,
-    /// The client key, `[defaults] identity` when the config names none:
-    /// loaded, or generated there when nothing else serves. On Unix
-    /// beside the config; on Windows [`Locations::key`], else beside the
-    /// config. `None` when there is neither.
+    /// The client key, `[defaults] identity` when the config names none.
+    /// On Unix beside the config; on Windows `%USERPROFILE%\.irsync\id_ed25519`,
+    /// else beside the config. `None` when there is neither.
     pub identity: Option<std::path::PathBuf>,
 }
 

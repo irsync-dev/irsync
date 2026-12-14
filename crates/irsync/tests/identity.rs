@@ -2,9 +2,9 @@
 mod bin;
 
 use irsync_engine::identity::{
-    endpoint_id_of_public_key, generate_openssh, generate_openssh_with, load_client_identity,
-    load_identity_interactive, load_or_generate, load_secret_key, parse_endpoint_id,
-    public_key_line, read_passphrase_file, write_new, IdentityError, KeySource, PassphraseSource,
+    endpoint_id_of_public_key, generate_openssh, generate_openssh_with, load_existing,
+    load_identity_interactive, load_secret_key, parse_endpoint_id, public_key_line,
+    read_passphrase_file, write_new, IdentityError, KeyRole, PassphraseSource,
 };
 #[cfg(unix)]
 use irsync_engine::platform::mode_of;
@@ -319,66 +319,34 @@ fn id_daemon_unlocks_encrypted_identity_from_env_without_tty() {
     }
 }
 
-/// With no client key of irsync's own, the ssh key is the one read, and an
-/// error loading it names it, not the default path that does not exist.
 #[test]
-fn an_ssh_key_that_does_not_unlock_is_named_in_the_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    // The key irsync looks for in the home: the ssh key on Unix, on Windows
-    // `~/.irsync`, the client key itself.
-    let ssh = bin::locations(&home).key.unwrap();
-    std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
-    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
-        .unwrap()
-        .encrypt(&mut UnwrapErr(SysRng), "the ssh one")
-        .unwrap()
-        .write_openssh_file(&ssh, LineEnding::LF)
-        .unwrap();
-    let cfg = dir.path().join("c.toml");
-    irsync_engine::fs::private::write(
-        &cfg,
-        format!("state_dir = {:?}\n", dir.path().join("state")),
-    )
-    .unwrap();
-    let pf = dir.path().join("pass");
-    irsync_engine::fs::private::write(&pf, "another\n").unwrap();
-    let o = bin::irsync_command(&home)
-        .args(["show", "--config"])
-        .arg(&cfg)
-        .arg("--passphrase-file")
-        .arg(&pf)
-        .env_remove("IRSYNC_PASSPHRASE")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    // `show` reads only the key's public half, which needs no passphrase,
-    // so it succeeds where a command that unlocks the key fails.
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!home
-        .join(".config")
-        .join("irsync")
-        .join("id_ed25519")
-        .exists());
-}
-
-#[test]
-fn load_or_generate_creates_once_then_loads_same_key() {
+fn load_existing_never_makes_a_key() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("deep").join("dir").join("id_ed25519");
     let src = PassphraseSource::default();
-    let (k1, gen1) = load_or_generate(&p, &src, "irsync").unwrap();
-    let (k2, gen2) = load_or_generate(&p, &src, "irsync").unwrap();
-    assert!(gen1 && !gen2);
-    assert_eq!(k1.public(), k2.public());
-    assert!(d
-        .path()
-        .join("deep")
-        .join("dir")
-        .join("id_ed25519.pub")
-        .exists());
-    #[cfg(unix)]
-    assert_eq!(mode_of(&std::fs::metadata(&p).unwrap()) & 0o777, 0o600);
+    for (role, add) in [
+        (KeyRole::Client, "`irsync id add`"),
+        (KeyRole::Daemon, "`irsync id add daemon`"),
+    ] {
+        let e = load_existing(&p, &src, role).unwrap_err();
+        assert!(
+            matches!(e, IdentityError::NoKey { ref path, .. } if path == &p),
+            "{e}"
+        );
+        let msg = e.to_string();
+        assert!(
+            msg.contains(p.to_str().unwrap()) && msg.contains(add),
+            "{msg}"
+        );
+    }
+    assert!(!d.path().join("deep").exists());
+    // A key made on purpose is loaded.
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let made = generate_openssh(&p, "irsync").unwrap();
+    assert_eq!(
+        load_existing(&p, &src, KeyRole::Client).unwrap().public(),
+        made.public()
+    );
 }
 
 #[test]
@@ -389,7 +357,7 @@ fn encrypted_existing_key_without_passphrase_is_error_not_regenerated() {
     let enc = key.encrypt(&mut UnwrapErr(SysRng), "pw").unwrap();
     enc.write_openssh_file(&p, LineEnding::LF).unwrap();
     let before = std::fs::read(&p).unwrap();
-    let e = load_or_generate(&p, &PassphraseSource::default(), "irsync").unwrap_err();
+    let e = load_existing(&p, &PassphraseSource::default(), KeyRole::Client).unwrap_err();
     assert!(
         matches!(e, IdentityError::NoPassphraseSource(ref q) if q == &p),
         "another error than the missing passphrase source"
@@ -409,85 +377,6 @@ fn write_new_never_replaces_an_existing_file() {
     assert_eq!(mode_of(&std::fs::metadata(&p).unwrap()) & 0o777, 0o600);
     // No temporary file is left behind.
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
-}
-
-#[test]
-#[cfg(unix)]
-fn load_or_generate_in_a_read_only_directory_names_the_path() {
-    let d = tempfile::tempdir().unwrap();
-    let dir = d.path().join("ro");
-    std::fs::create_dir(&dir).unwrap();
-    set_mode(&dir, 0o555).unwrap();
-    if std::fs::write(dir.join("probe"), b"").is_ok() {
-        eprintln!("skipping: running as root, mode 0o555 does not stop writes");
-        return;
-    }
-    let p = dir.join("id_ed25519");
-    let e = load_or_generate(&p, &PassphraseSource::default(), "irsync").unwrap_err();
-    assert!(
-        e.to_string().contains(p.to_str().unwrap()),
-        "the error does not name the key file"
-    );
-    set_mode(&dir, 0o755).unwrap();
-}
-
-#[test]
-fn client_identity_prefers_the_irsync_key_then_the_ssh_key_then_generates() {
-    let d = tempfile::tempdir().unwrap();
-    let own = d.path().join("irsync").join("id_ed25519");
-    let ssh = d.path().join("ssh").join("id_ed25519");
-    let src = PassphraseSource::default();
-    // Nothing anywhere: generated at the irsync path, the ssh path untouched.
-    let (generated, source) = load_client_identity(&own, Some(&ssh), &src, "irsync").unwrap();
-    assert_eq!(source, KeySource::Generated(own.clone()));
-    assert!(!ssh.exists());
-    // The irsync key exists: it wins over an ssh key that appears later.
-    std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
-    let ssh_key = generate_openssh(&ssh, "me@laptop").unwrap();
-    let (k, source) = load_client_identity(&own, Some(&ssh), &src, "irsync").unwrap();
-    assert_eq!(source, KeySource::Loaded(own.clone()));
-    assert_eq!(k.public(), generated.public());
-    // No irsync key, an ssh key: the ssh key is used as it is, nothing is written.
-    std::fs::remove_file(&own).unwrap();
-    std::fs::remove_file(d.path().join("irsync").join("id_ed25519.pub")).unwrap();
-    let (k, source) = load_client_identity(&own, Some(&ssh), &src, "irsync").unwrap();
-    assert_eq!(source, KeySource::Ssh(ssh.clone()));
-    assert_eq!(k.public(), ssh_key.public());
-    assert!(!own.exists());
-    // A named identity never falls back: it is generated even beside an ssh key.
-    let (k, source) = load_client_identity(&own, None, &src, "irsync").unwrap();
-    assert_eq!(source, KeySource::Generated(own.clone()));
-    assert_ne!(k.public(), ssh_key.public());
-}
-
-#[test]
-fn an_encrypted_ssh_key_without_a_passphrase_is_an_error_naming_it() {
-    let d = tempfile::tempdir().unwrap();
-    let own = d.path().join("irsync").join("id_ed25519");
-    let ssh = d.path().join("id_ed25519");
-    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
-    key.encrypt(&mut UnwrapErr(SysRng), "pw")
-        .unwrap()
-        .write_openssh_file(&ssh, LineEnding::LF)
-        .unwrap();
-    let e =
-        load_client_identity(&own, Some(&ssh), &PassphraseSource::default(), "irsync").unwrap_err();
-    assert!(
-        matches!(e, IdentityError::NoPassphraseSource(ref q) if q == &ssh),
-        "another error than the missing passphrase source"
-    );
-    // The passphrase unlocks it; no irsync key is made either way.
-    let src = PassphraseSource {
-        env: Some("pw".into()),
-        ..PassphraseSource::default()
-    };
-    let (k, source) = load_client_identity(&own, Some(&ssh), &src, "irsync").unwrap();
-    assert_eq!(source, KeySource::Ssh(ssh.clone()));
-    assert_eq!(
-        k.public().as_bytes(),
-        &key.public_key().key_data().ed25519().unwrap().0
-    );
-    assert!(!own.exists());
 }
 
 #[test]
@@ -535,7 +424,7 @@ fn generate_without_a_passphrase_is_unencrypted_as_before() {
 }
 
 #[test]
-fn nothing_is_generated_on_the_side_with_a_passphrase_file() {
+fn a_missing_key_with_a_passphrase_file_says_how_to_make_it_encrypted() {
     let d = tempfile::tempdir().unwrap();
     let pf = d.path().join("p");
     irsync_engine::fs::private::write(&pf, "hunter2\n").unwrap();
@@ -544,42 +433,33 @@ fn nothing_is_generated_on_the_side_with_a_passphrase_file() {
         ..PassphraseSource::default()
     };
     let path = d.path().join("sub").join("id_ed25519");
-    let e = load_or_generate(&path, &with_file, "irsync").unwrap_err();
+    let e = load_existing(&path, &with_file, KeyRole::Client).unwrap_err();
     assert!(matches!(e, IdentityError::NoKeyWithPassphraseFile(ref p) if p == &path));
     let msg = e.to_string();
     assert!(msg.contains("id add --passphrase-file") && msg.contains("id_ed25519"));
     assert!(!d.path().join("sub").exists());
-    // The same through the client's resolution, with and without an ssh path that is absent.
-    let absent = d.path().join("no-ssh-key");
-    for ssh in [None, Some(absent.as_path())] {
-        let e = load_client_identity(&path, ssh, &with_file, "irsync").unwrap_err();
-        assert!(matches!(e, IdentityError::NoKeyWithPassphraseFile(_)));
-    }
-    assert!(!path.exists());
 
     // An existing key is loaded as before: encrypted with the file, or plain.
     let enc = d.path().join("enc");
     let secret = generate_openssh_with(&enc, "irsync", Some("hunter2")).unwrap();
-    let (k, generated) = load_or_generate(&enc, &with_file, "irsync").unwrap();
-    assert!(!generated && k.public() == secret.public());
+    let k = load_existing(&enc, &with_file, KeyRole::Client).unwrap();
+    assert!(k.public() == secret.public());
     let plain = d.path().join("plain");
     let secret = generate_openssh(&plain, "irsync").unwrap();
-    let (k, generated) = load_or_generate(&plain, &with_file, "irsync").unwrap();
-    assert!(!generated && k.public() == secret.public());
-    // An ssh key serves the client when it has no irsync key: no refusal.
-    let (k, source) = load_client_identity(&path, Some(&plain), &with_file, "irsync").unwrap();
-    assert!(k.public() == secret.public() && source == KeySource::Ssh(plain.clone()));
+    let k = load_existing(&plain, &with_file, KeyRole::Daemon).unwrap();
+    assert!(k.public() == secret.public());
 
-    // The environment variable alone does not refuse.
+    // The environment variable alone makes no key either.
     let env_only = PassphraseSource {
         env: Some("hunter2".into()),
         ..PassphraseSource::default()
     };
     let fresh = d.path().join("fresh");
-    assert!(load_or_generate(&fresh, &env_only, "irsync").unwrap().1);
-    assert!(!PrivateKey::read_openssh_file(&fresh)
-        .unwrap()
-        .is_encrypted());
+    assert!(matches!(
+        load_existing(&fresh, &env_only, KeyRole::Client),
+        Err(IdentityError::NoKey { .. })
+    ));
+    assert!(!fresh.exists());
 }
 
 #[test]
@@ -674,10 +554,7 @@ fn a_key_or_passphrase_file_open_to_other_users_is_refused() {
         assert!(text.contains("chmod 600"));
         assert!(text.contains(plain.to_str().unwrap()));
         // The same through the calls the commands make.
-        let e = load_or_generate(&plain, &strict, "irsync").unwrap_err();
-        assert!(matches!(e, IdentityError::TooOpen(_)), "{mode:o}");
-        let e = load_client_identity(&d.path().join("none"), Some(&plain), &strict, "irsync")
-            .unwrap_err();
+        let e = load_existing(&plain, &strict, KeyRole::Client).unwrap_err();
         assert!(matches!(e, IdentityError::TooOpen(_)), "{mode:o}");
         assert_eq!(
             load_identity_interactive(&plain, &allowed)

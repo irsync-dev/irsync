@@ -261,6 +261,7 @@ fn the_binaries_sync_with_require_on_both_sides() {
     let text = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned();
 
     let daemon = spawn_daemon_binary(&server);
+    assert!(irsync_bin(&client, &["id", "add"]).status.success());
     let o = irsync_bin(&client, &["id", "show"]);
     let client_id = String::from_utf8_lossy(&o.stdout)
         .lines()

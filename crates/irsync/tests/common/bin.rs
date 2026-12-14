@@ -45,9 +45,7 @@ pub fn irsync_command(home: impl AsRef<Path>) -> Command {
 
 /// The default locations a command from [`irsync_command`] with `home`
 /// sees, as the product computes them from the environment it is given:
-/// the config file, the state directory and the key it falls back to
-/// (`~/.ssh/id_ed25519` on Unix; `%USERPROFILE%\.irsync\id_ed25519` on
-/// Windows, which does not look in `.ssh`).
+/// the config file, the state directory and the client key.
 pub fn locations(home: impl AsRef<Path>) -> irsync_engine::platform::Locations {
     let home = home.as_ref().to_path_buf();
     let env = |k: &str| -> Option<std::ffi::OsString> {
@@ -61,13 +59,24 @@ pub fn locations(home: impl AsRef<Path>) -> irsync_engine::platform::Locations {
     irsync_engine::platform::default_locations(&env)
 }
 
-/// The client key a command from [`irsync_command`] with `home` loads or
-/// generates when the config names none: `~/.config/irsync/id_ed25519` on
+/// The client key a command from [`irsync_command`] with `home` loads
+/// when the config names none (`irsync id add` makes it): `~/.config/irsync/id_ed25519` on
 /// Unix, `%USERPROFILE%\.irsync\id_ed25519` on Windows.
 pub fn client_key(home: impl AsRef<Path>) -> PathBuf {
     locations(home)
         .identity
         .expect("a home gives the key a place")
+}
+
+/// Makes the client key [`client_key`] names for `home`, as
+/// `irsync id add` would, unless it is there already: irsync never makes
+/// one on its own.
+pub fn add_client_key(home: impl AsRef<Path>) {
+    let key = client_key(home);
+    if key.symlink_metadata().is_err() {
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        irsync_engine::identity::generate_openssh(&key, "irsync").unwrap();
+    }
 }
 
 /// The state directory of a command from [`irsync_command`].

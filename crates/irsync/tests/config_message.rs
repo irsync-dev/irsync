@@ -168,7 +168,6 @@ fn from_message_applies_defaults_and_expands_tilde() {
     )
     .unwrap();
     assert_eq!(c.settings.identity, dirs::home_dir().unwrap().join("k"));
-    assert_eq!(c.settings.ssh_identity, None); // the file names an identity
     assert_eq!(c.settings.daemon, DaemonSettings::default());
     assert_eq!(c.servers.path, Path::new("f"));
     assert_eq!(c.clients.path, Path::new("f"));

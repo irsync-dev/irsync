@@ -352,14 +352,9 @@ pub struct Settings {
     /// True: the config file, a private key and a passphrase file are used
     /// even when other users can read or change them, or own them.
     pub unsafe_config_allowed: bool,
-    /// The client identity, `[defaults] identity`: the key to load, or to
-    /// generate when nothing else serves (see `ssh_identity`).
+    /// The client identity, `[defaults] identity`: the key to load. It is
+    /// never made on the way; `irsync id add` makes it.
     pub identity: PathBuf,
-    /// `~/.ssh/id_ed25519`, used when `identity` is not set in the file and
-    /// the key at `identity` does not exist yet; never generated. Not a file
-    /// key: `None` once the file names an identity. Always `None` on
-    /// Windows, where irsync does not look in `.ssh`.
-    pub ssh_identity: Option<PathBuf>,
     pub state_dir: PathBuf,
     /// `[defaults]`: this machine's defaults for dialling a server.
     pub defaults: Defaults,
@@ -372,7 +367,6 @@ impl Default for Settings {
         Settings {
             unsafe_config_allowed: false,
             identity: paths::identity(),
-            ssh_identity: paths::ssh_identity(),
             state_dir: paths::state_dir(),
             defaults: Defaults::default(),
             daemon: DaemonSettings::default(),
@@ -479,15 +473,6 @@ impl Settings {
         let defaults = Settings::default();
         let mut settings = Settings {
             unsafe_config_allowed: msg.unsafe_config_allowed.unwrap_or(false),
-            // A named identity is the whole answer; the ssh key is only
-            // consulted for the built-in default.
-            ssh_identity: msg
-                .defaults
-                .as_ref()
-                .and_then(|d| d.identity.as_ref())
-                .is_none()
-                .then_some(defaults.ssh_identity)
-                .flatten(),
             identity: msg
                 .defaults
                 .as_ref()
