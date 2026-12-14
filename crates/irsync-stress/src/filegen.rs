@@ -252,16 +252,6 @@ mod tests {
             .collect()
     }
 
-    /// A `#!/bin/sh` fake with `body`, for the tests that need signals.
-    #[cfg(unix)]
-    fn fake(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
-    }
-
     #[test]
     fn fill_and_mutate_args() {
         let o = FilegenOpts {
@@ -321,38 +311,73 @@ mod tests {
         );
     }
 
-    /// Waits up to 10 s for `p` to exist.
-    #[cfg(unix)]
-    fn wait_for(p: &Path) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !p.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{} never appeared",
-                p.display()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+    /// A real filegen filling `<t>/tree` in the background, with more
+    /// steps than it will get to take, its state in `<t>/out` and its
+    /// stderr in `<t>/filegen.stderr.log`.
+    fn spawn_filegen(t: &Path) -> RunningFilegen {
+        let (tree, out) = (t.join("tree"), t.join("out"));
+        std::fs::create_dir_all(&tree).unwrap();
+        let opts = FilegenOpts {
+            steps: 100_000_000,
+            max_total_size: Some("4M"),
+            max_file_size: Some("64K"),
+            sets: &[],
+        };
+        let args = fill_args(1, &out, &tree, &opts);
+        // A console to send Ctrl-Break through, made where there is none
+        // (a CI runner).
+        #[cfg(windows)]
+        sys::ensure_console().unwrap();
+        let log = t.join("filegen.stderr.log");
+        spawn(&crate::testutil::workspace_bin("filegen"), &args, &log).unwrap()
+    }
+
+    /// Waits until `f`, from [`spawn_filegen`], has taken a step: then its
+    /// handler for SIGTERM (Ctrl-Break on Windows) is set up. The limit
+    /// only bounds a hang: under a full test run a process can take
+    /// seconds to start, so it is long. On a timeout the panic says whether
+    /// filegen still runs and shows the end of its stderr, to tell a slow
+    /// start from a broken one.
+    fn wait_for_a_step(t: &Path, f: &mut RunningFilegen) {
+        let tree = t.join("tree");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while std::fs::read_dir(&tree).unwrap().next().is_none() {
+            if Instant::now() >= deadline {
+                let state = match f.child.as_mut().map(Child::try_wait) {
+                    Some(Ok(None)) => "still running".to_string(),
+                    Some(Ok(Some(status))) => format!("exited ({status})"),
+                    Some(Err(e)) => format!("cannot be waited for ({e})"),
+                    None => "already reaped".to_string(),
+                };
+                let log = t.join("filegen.stderr.log");
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                let tail: Vec<&str> = text.lines().rev().take(20).collect();
+                let tail: Vec<&str> = tail.into_iter().rev().collect();
+                panic!(
+                    "filegen (pid {}) took no step in {}; it is {state}; end of {}:\n{}",
+                    f.pid(),
+                    tree.display(),
+                    log.display(),
+                    tail.join("\n")
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
+    /// A real filegen, filling a tree in the background, gets SIGTERM
+    /// (Ctrl-Break on Windows): it finishes its step, saves its state as
+    /// interrupted, and that counts as a clean stop. Had `stop` killed it
+    /// instead of waiting, its state would not say so.
     #[test]
-    #[cfg(unix)] // SIGTERM; Windows: stop_lets_a_background_filegen_wind_down
-    fn stop_waits_for_the_step_to_finish() {
+    fn stop_lets_a_background_filegen_wind_down() {
         let t = tempfile::tempdir().unwrap();
-        let log = t.path().join("filegen.stderr.log");
-        let ready = t.path().join("ready");
-        // The trap finishes the "step" (a 1 s sleep) and exits 143, as
-        // filegen does on SIGTERM; `ready` says the trap is set.
-        let f = fake(
-            t.path(),
-            "slow.sh",
-            "trap 'sleep 1; exit 143' TERM; : > \"$1\"; while :; do sleep 0.05; done",
-        );
-        let running = spawn(&f, &[ready.clone().into()], &log).unwrap();
-        wait_for(&ready);
-        let started = std::time::Instant::now();
-        stop(running, false).unwrap();
-        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+        let mut f = spawn_filegen(t.path());
+        wait_for_a_step(t.path(), &mut f);
+        stop(f, false).unwrap();
+        let state =
+            std::fs::read_to_string(t.path().join("out").join("filegen-1.state.yaml")).unwrap();
+        assert!(state.contains("interrupted"), "{state}");
     }
 
     #[test]
@@ -369,53 +394,14 @@ mod tests {
         assert!(std::fs::read_to_string(&log).unwrap().contains("broke"));
     }
 
-    /// A real filegen, filling a tree in the background, gets Ctrl-Break:
-    /// it finishes its step, saves its state as interrupted, and that
-    /// counts as a clean stop.
     #[test]
-    #[cfg(windows)]
-    fn stop_lets_a_background_filegen_wind_down() {
-        let t = tempfile::tempdir().unwrap();
-        let (tree, out) = (t.path().join("tree"), t.path().join("out"));
-        std::fs::create_dir_all(&tree).unwrap();
-        let opts = FilegenOpts {
-            steps: 100_000_000,
-            max_total_size: Some("4M"),
-            max_file_size: Some("64K"),
-            sets: &[],
-        };
-        let args = fill_args(1, &out, &tree, &opts);
-        let log = t.path().join("filegen.stderr.log");
-        // A console to send Ctrl-Break through, made where there is none
-        // (a CI runner).
-        sys::ensure_console().unwrap();
-        let f = spawn(&crate::testutil::workspace_bin("filegen"), &args, &log).unwrap();
-        // Taking steps, so its handler is set up.
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while std::fs::read_dir(&tree).unwrap().next().is_none() {
-            assert!(Instant::now() < deadline, "filegen took no step in 30 s");
-            thread::sleep(Duration::from_millis(20));
-        }
-        stop(f, false).unwrap();
-        let state = std::fs::read_to_string(out.join("filegen-1.state.yaml")).unwrap();
-        assert!(state.contains("interrupted"), "{state}");
-    }
-
-    #[test]
-    #[cfg(unix)] // a shell fake that traps SIGTERM
+    #[cfg(unix)] // checks that the pid is gone with kill(pid, 0)
     fn dropping_a_running_filegen_terminates_it() {
         let t = tempfile::tempdir().unwrap();
-        let log = t.path().join("filegen.stderr.log");
-        let ready = t.path().join("ready");
-        let f = fake(
-            t.path(),
-            "forever.sh",
-            ": > \"$1\"; while :; do sleep 0.05; done",
-        );
-        let running = spawn(&f, &[ready.clone().into()], &log).unwrap();
-        wait_for(&ready);
-        let pid = nix::unistd::Pid::from_raw(running.pid() as i32);
-        drop(running);
+        let mut f = spawn_filegen(t.path());
+        wait_for_a_step(t.path(), &mut f);
+        let pid = nix::unistd::Pid::from_raw(f.pid() as i32);
+        drop(f);
         // Reaped by the drop, so the pid no longer exists.
         assert!(nix::sys::signal::kill(pid, None).is_err());
     }
