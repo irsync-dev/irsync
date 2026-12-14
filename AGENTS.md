@@ -29,8 +29,12 @@ and nothing else. When you show an issue draft before filing it, as
 `/maw:capture` does, name its labels. Then run `tools/labels.sh check`;
 it only reads, and lists any open issue that breaks these rules.
 
-- Leave the milestone (the release) to the maintainer, unless they named
-  one.
+- Put every new issue in the nearest release: the open milestone for
+  the lowest version, such as `irsync-0.1.0 stable`. Milestones that are
+  not a release, such as `Post 1.0 Ideas`, do not count. Use another
+  milestone, or none, only when the maintainer says so. To list the
+  open milestones:
+  `gh api repos/irsync-dev/irsync/milestones --jq '.[].title'`.
 - A flaky test gets `type:flaky`, the `area:` of the code it tests (not
   `area:tests`, which is for the test harnesses), and `os:` only when it
   fails on one system alone. If it turns out to catch a real bug in
