@@ -567,14 +567,17 @@ mod tests {
         let barrier = Barrier::new(2);
         // Both threads take their guard, then one holds it 30 ms longer
         // than the other: for that long one guard of the two is left.
-        // Each returns how long it held its guard, measured inside it.
+        // Each returns how long it held its guard, measured inside it from
+        // the barrier on: only the thread that takes the first guard stops
+        // the idle clock, and the other may pass `start` before it has, but
+        // neither passes the barrier before it has.
         let held = std::thread::scope(|s| {
             let threads = [30, 60].map(|ms| {
                 let (m, barrier) = (&m, &barrier);
                 s.spawn(move || {
                     let _g = m.start(Activity::Read);
-                    let r = Instant::now();
                     barrier.wait();
+                    let r = Instant::now();
                     sleep(MS(ms));
                     r.elapsed()
                 })
