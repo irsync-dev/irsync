@@ -32,8 +32,11 @@ State lives in the JSON file named by FAKE_GH_STATE:
     actions/runs/ID/artifacts, those of run ID)
   run_ids: {"ID": {"event", "path", "conclusion", "head_sha"}} (actions/runs/ID)
   workflow_runs: [{"id", "event", "path", "conclusion", "head_sha",
-    "pull_requests": [{"number": N}]}, ...] (what
-    actions/workflows/ci.yml/runs?...&head_sha=SHA lists, those with head_sha SHA)
+    "head_branch", "pull_requests": [{"number": N}]}, ...] (what
+    actions/workflows/NAME/runs?...&head_sha=SHA lists: those of NAME (path,
+    default ci.yml) with head_sha SHA, and, when the query has them, on
+    branch=B (head_branch, default B) and with status=S (conclusion))
+  refs: {branch: sha} (git/ref/heads/BRANCH; also written when a ref is made)
   calls: [argv, ...] (appended by every call)
 Only the calls the scripts make are understood; anything else fails.
 """
@@ -113,6 +116,10 @@ if args[:2] == ["release", "view"]:
     elif want == "assets":
         for name in rel["assets"]:
             print(name)
+    elif want == "isDraft,targetCommitish,assets":
+        print(f'{str(rel["isDraft"]).lower()} {rel["targetCommitish"]}')
+        for name in rel["assets"]:
+            print(name)
     elif want == "isDraft,isImmutable,databaseId,assets":
         print(f'{str(rel["isDraft"]).lower()} {str(rel.get("immutable", False)).lower()} '
               f'{rel["databaseId"]}')
@@ -189,6 +196,11 @@ elif args[0] == "api":
         state.setdefault("branches", []).append(name)
         state.setdefault("refs", {})[name] = fields()["sha"]
         print("{}")
+    elif endpoint.startswith(f"repos/{repo}/git/ref/heads/"):
+        name = endpoint[len(f"repos/{repo}/git/ref/heads/"):]
+        if name not in state.get("refs", {}):
+            fail("gh: Not Found (HTTP 404)")
+        print(json.dumps({"object": {"sha": state["refs"][name]}}))
     elif endpoint.startswith(f"repos/{repo}/git/refs/heads/") and opt("-X") == "DELETE":
         name = endpoint[len(f"repos/{repo}/git/refs/heads/"):]
         if name not in state.get("branches", []):
@@ -222,10 +234,15 @@ elif args[0] == "api":
             {"expired": a.get("expired", False),
              "workflow_run": {"id": a["run"], "head_sha": state["run_ids"][str(a["run"])]["head_sha"]}}
             for a in state.get("artifacts", []) if a["name"] == name]}))
-    elif endpoint.startswith(f"repos/{repo}/actions/workflows/ci.yml/runs?"):
+    elif endpoint.startswith(f"repos/{repo}/actions/workflows/") and "/runs?" in endpoint:
+        name = endpoint.split("/")[-2]
         query = dict(q.split("=", 1) for q in endpoint.split("?", 1)[1].split("&"))
         print(json.dumps({"workflow_runs": [
-            r for r in state.get("workflow_runs", []) if r["head_sha"] == query["head_sha"]]}))
+            r for r in state.get("workflow_runs", [])
+            if r["head_sha"] == query["head_sha"]
+            and r.get("path", ".github/workflows/ci.yml") == f".github/workflows/{name}"
+            and r.get("head_branch", query.get("branch")) == query.get("branch")
+            and ("status" not in query or r.get("conclusion") == query["status"])]}))
     elif endpoint.startswith(f"repos/{repo}/actions/runs/") and "/artifacts?" in endpoint:
         run_id = int(endpoint.split("/")[-2])
         print(json.dumps({"artifacts": [

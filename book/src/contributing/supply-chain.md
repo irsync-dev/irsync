@@ -35,8 +35,7 @@ maintainer can do. Why each choice was made is in
   `release-branch` environment, which opens only for runs on `main` and
   only after a maintainer approves; the job that checks the version holds
   no secret. A ruleset can't name one deploy key, so it lets every deploy
-  key past, and the settings check reports any key but this one. The
-  `pinned/*` branches the gate makes can't be moved.
+  key past, and the settings check reports any key but this one.
 - The signing key and the tokens for the packages repo and the Homebrew tap
   live in the `release` environment. It opens only for jobs running on a
   `v*` tag, and only after a maintainer approves. A change merged to `main`

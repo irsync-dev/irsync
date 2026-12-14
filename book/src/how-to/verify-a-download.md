@@ -74,16 +74,21 @@ Download the file from the
 ```sh
 gh attestation verify irsync-x86_64-unknown-linux-musl.tar.xz \
   --repo irsync-dev/irsync \
-  --signer-workflow irsync-dev/irsync/.github/workflows/release.yml
+  --signer-workflow irsync-dev/irsync/.github/workflows/release-gate.yml
 ```
+
+For a release made before the release gate took its files from a
+prerelease run (v0.1.0-beta.9 and older), name
+`irsync-dev/irsync/.github/workflows/release.yml` instead: that workflow
+both built and attested the files then.
 
 `--signer-workflow` matters: without it, a file attested by any workflow in
 the repository would pass, including one someone pushed on a branch. A good
 file prints `Verification succeeded!` and the commit it was built from. That commit
-is the one the release tag points to. The release workflow runs on a
-temporary branch, `pinned/vX.Y.Z`, which is deleted afterwards, so the
-attestation names that branch and not the tag. Don't use
-`--source-ref refs/tags/vX.Y.Z`: it will not match. A
+is the one the release tag points to. The attestation is made before the
+tag exists, on the branch `release-X.Y` (on a temporary branch,
+`pinned/vX.Y.Z`, for the older releases), so it names that branch and not
+the tag. Don't use `--source-ref refs/tags/vX.Y.Z`: it will not match. A
 failure means: don't use the file, and please
 [report it](../../../SECURITY.md).
 
@@ -130,5 +135,5 @@ find it in Homebrew's cache and verify it as above:
 ```sh
 gh attestation verify "$(brew --cache irsync)" \
   --repo irsync-dev/irsync \
-  --signer-workflow irsync-dev/irsync/.github/workflows/release.yml
+  --signer-workflow irsync-dev/irsync/.github/workflows/release-gate.yml
 ```

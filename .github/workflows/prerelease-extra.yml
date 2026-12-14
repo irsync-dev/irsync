@@ -1,10 +1,13 @@
 # The Tier 3 targets (docs/adr/ADR-0043-target-tiers.md): Intel Macs and
-# FreeBSD on x86_64. They are built, not tested (#696): the release build of each,
-# and the FreeBSD tarballs (#692 adds the Intel Mac release files). A
-# target that fails shows as a red job, but the run passes, and nothing
-# waits for it. Only by hand:
+# FreeBSD on x86_64. They are built, not tested (#696): the release build of
+# each, packed as a tarball laid out like the release ones and kept on the
+# run as irsync-TARGET. A target that fails shows as a red job, but the run
+# passes, and nothing waits for it. Only by hand:
 #
 #   gh workflow run prerelease-extra.yml --ref release-1.2
+#
+# release-extra.yml adds the tarballs of such a run to a draft release
+# (docs/adr/ADR-0045-release-from-a-prerelease-run.md).
 #
 # Tier 1 and 2 are tested in prerelease.yml.
 
@@ -68,6 +71,21 @@ jobs:
         env:
           CARGO_DIST_TARGET: x86_64-apple-darwin
         run: packaging/dist/build.sh
+      # As dist packs a release tarball: the binaries, man/ and doc/, with
+      # its .sha256. dist builds only its own targets, and this one is not
+      # among them, so its installers and formula never name it.
+      - name: Pack the tarball
+        run: packaging/tarball.sh x86_64-apple-darwin packaging/dist target/distrib
+      # Only after a passing build: a failed step skips the rest, so a
+      # broken build leaves no tarball for release-extra.yml.
+      - name: Upload the tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: irsync-x86_64-apple-darwin
+          path: |
+            target/distrib/irsync-x86_64-apple-darwin.tar.xz
+            target/distrib/irsync-x86_64-apple-darwin.tar.xz.sha256
+          if-no-files-found: error
 
   freebsd:
     uses: ./.github/workflows/freebsd.yml

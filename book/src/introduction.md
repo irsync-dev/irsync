@@ -129,7 +129,9 @@ and Windows on x64 and ARM64. Other Linux and macOS machines can build from
 source. All of these are supported, as client and as daemon. A change that
 breaks one of the release binaries is not merged. One that breaks a build
 from source on Linux is fixed before the next release. Intel Macs and
-FreeBSD are built, but not tested, and a fix there may wait.
+FreeBSD are built, but not tested, and a fix there may wait. A release may
+also carry best-effort tarballs for them, listed under "Best-effort builds"
+in its notes; the installers do not use them.
 
 With ssh, the client is enough: `irsync pair` installs irsync, fileset and
 the manual pages on the server. A released irsync downloads the release files

@@ -39,14 +39,7 @@ permissions:
 # If there's a prerelease-style suffix to the version, then the release(s)
 # will be marked as a prerelease.
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release Tag
-        required: true
-        default: dry-run
-        type: string
-  # prerelease.yml calls it as a dry run (#683).
+  # Only prerelease.yml calls it, as a dry run (#683, ADR-0045).
   workflow_call:
     inputs:
       tag:

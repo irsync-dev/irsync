@@ -9,6 +9,17 @@ import subprocess
 import sys
 import tomllib
 
+# The Tier 3 targets CI builds (docs/adr/ADR-0043-target-tiers.md) and how
+# the release notes name them. They are not dist targets: prerelease-extra.yml
+# builds their tarballs, without testing them (#696), and release-extra.yml adds those to a draft release
+# (ADR-0045). sign-release.sh accepts them on a release, each with its
+# .sha256, and test_workflow_policy.py checks that prerelease-extra.yml
+# builds every one.
+EXTRA_TARGETS = {
+    "x86_64-apple-darwin": "macOS on Intel",
+    "x86_64-unknown-freebsd": "FreeBSD on x86_64",
+}
+
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?")
 STABLE_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 

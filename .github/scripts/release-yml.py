@@ -3,8 +3,9 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Keeps .github/workflows/release.yml. dist writes it, with these changes: the
-release is made as a draft (`gh release create --draft`), so a maintainer
+"""Keeps .github/workflows/release.yml. dist writes it, with these changes: it
+only builds, called by prerelease.yml (its trigger is workflow_call, not
+workflow_dispatch); the release is made as a draft (`gh release create --draft`), so a maintainer
 can sign the files before anyone sees them; the workflow's token may only
 read the repo, and the one job that writes, host, asks for its own rights;
 and dist itself is installed from a release archive checked against its pin
@@ -113,8 +114,11 @@ def generate(tmp):
     if " --draft artifacts/*" not in create:
         die("could not add --draft before artifacts/*; did dist change its template?")
 
-    # prerelease.yml calls the workflow as a dry run (#683): the same build,
-    # with the files kept on the run and nothing published.
+    # Only prerelease.yml runs the workflow, as a dry run (#683): the same
+    # build, with the files kept on the run and nothing published. The
+    # release gate makes the release from such a run's files (ADR-0045), so
+    # nothing may start release.yml by hand: dist's workflow_dispatch trigger
+    # becomes a workflow_call.
     dispatch = ["on:", "  workflow_dispatch:", "    inputs:", "      tag:",
                 "        description: Release Tag", "        required: true",
                 "        default: dry-run", "        type: string"]
@@ -122,9 +126,10 @@ def generate(tmp):
     if found != 1:
         die(f"expected one workflow_dispatch trigger with a tag input in what dist wrote, "
             f"found {found}; did dist change its template?")
-    i = next(i for i in range(len(lines)) if lines[i:i + len(dispatch)] == dispatch) + len(dispatch)
-    lines[i:i] = ["  # prerelease.yml calls it as a dry run (#683).", "  workflow_call:",
-                  "    inputs:", "      tag:", "        required: true", "        type: string"]
+    i = next(i for i in range(len(lines)) if lines[i:i + len(dispatch)] == dispatch)
+    lines[i + 1:i + len(dispatch)] = [
+        "  # Only prerelease.yml calls it, as a dry run (#683, ADR-0045).", "  workflow_call:",
+        "    inputs:", "      tag:", "        required: true", "        type: string"]
 
     # dist gives the whole workflow write access to the repo. Only the host
     # job creates the release, and it asks for contents: write itself; plan,
