@@ -383,6 +383,7 @@ mod tests {
     async fn a_data_frame_is_read_into_a_buffer_of_its_size() {
         let m = irsync_proto::v1::DataChunk {
             data: vec![7u8; irsync_proto::DATA_PIECE].into(),
+            compression: None,
             ops: vec![],
         };
         let (mut w, mut r) = tokio::io::duplex(1 << 20);
@@ -398,6 +399,7 @@ mod tests {
     fn a_data_piece_is_decoded_without_a_copy() {
         let m = irsync_proto::v1::DataChunk {
             data: vec![7u8; 1000].into(),
+            compression: None,
             ops: vec![],
         };
         let body = m.encode_to_vec();
@@ -436,6 +438,7 @@ mod tests {
         let pool = pool();
         let m = irsync_proto::v1::DataChunk {
             data: vec![7u8; irsync_proto::DATA_PIECE].into(),
+            compression: None,
             ops: vec![],
         };
         let d = read_from(&m, pool).await;

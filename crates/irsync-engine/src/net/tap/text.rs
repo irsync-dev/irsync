@@ -235,6 +235,7 @@ mod tests {
     #[test]
     fn literal_bytes_never_print() {
         let d = DataChunk {
+            compression: None,
             ops: vec![DeltaOp {
                 op: Some(irsync_proto::v1::delta_op::Op::Literal(vec![b'y'; 300])),
             }],

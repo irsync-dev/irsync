@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use iroh::endpoint::{Connection, VarInt};
 use irsync_proto::chunk::{ChunkRecord, FileDigest};
-use irsync_proto::v1::{DataChunk, DataStreamHeader};
+use irsync_proto::v1::{Compression, DataChunk, DataStreamHeader};
 use irsync_proto::DATA_PIECE;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -116,6 +116,8 @@ struct Inner {
     progress: std::sync::OnceLock<ProgressFn>,
     /// Times the disk reads and stream writes, and counts literal bytes.
     meter: std::sync::OnceLock<Arc<Meter>>,
+    /// `-z`: the algorithm pieces are compressed with.
+    compress: std::sync::OnceLock<Compression>,
     #[cfg(feature = "test-hooks")]
     truncate: std::sync::OnceLock<Arc<TruncateHook>>,
     /// Runs before a stream is reset (see `SideHooks::before_stream_reset`).
@@ -212,6 +214,7 @@ impl Sender {
                 acking: AtomicU32::new(0),
                 progress: std::sync::OnceLock::new(),
                 meter: std::sync::OnceLock::new(),
+                compress: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
                 truncate: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
@@ -246,6 +249,12 @@ impl Sender {
     /// Installs (once) the meter that times reads and stream writes.
     pub(crate) fn set_meter(&self, m: Arc<Meter>) {
         let _ = self.inner.meter.set(m);
+    }
+
+    /// Installs (once) `-z`: each piece of a chunk's bytes goes out
+    /// compressed with `c`, or as it is when that is not smaller.
+    pub fn set_compress(&self, c: Compression) {
+        let _ = self.inner.compress.set(c);
     }
 
     /// Installs (once) a hook that cuts data streams short.
@@ -644,6 +653,8 @@ impl Inner {
                 // work, not sending.
                 let _encoding = meter.map(|m| m.start(Activity::Hash));
                 payload(data, idx, bases.clone()).await?
+            } else if let Some(&c) = self.compress.get() {
+                compressed_pieces(data, c).await?
             } else {
                 pieces(data)
             };
@@ -652,7 +663,7 @@ impl Inner {
                     // A `--bwlimit` pause holds the stream back like the peer's
                     // window does: sending, not waiting for the peer.
                     let _send = timed();
-                    self.throttle(n).await;
+                    self.throttle(wire_len(&frame, n)).await;
                     write_msg_tapped(send, &frame, tap).await?;
                 }
                 if let Some(m) = meter {
@@ -719,6 +730,7 @@ async fn payload(
         if n * 4 < data.len() * 3 {
             let frame = DataChunk {
                 data: Default::default(),
+                compression: None,
                 ops: ops.iter().map(Op::to_wire).collect(),
             };
             vec![(frame, n as u64)]
@@ -745,12 +757,59 @@ fn pieces(data: Vec<u8>) -> Vec<(DataChunk, u64)> {
             (
                 DataChunk {
                     data: p,
+                    compression: None,
                     ops: Vec::new(),
                 },
                 n,
             )
         })
         .collect()
+}
+
+/// What frame `f`, counted as `n` bytes, puts on the wire: its compressed
+/// data, else `n`.
+fn wire_len(f: &DataChunk, n: u64) -> u64 {
+    match f.compression {
+        Some(_) => f.data.len() as u64,
+        None => n,
+    }
+}
+
+/// Zstandard's level for `-z`: on one core about 750 MB/s of typical
+/// files in, a third of them out (measured in #567).
+const ZSTD_LEVEL: i32 = 1;
+
+/// [`pieces`], each compressed on its own with `c` (off the async
+/// runtime), or left as it is when compressing does not make it smaller:
+/// a piece still covers the same bytes of its chunk, so a receiver keeps
+/// what arrived and a request can start after it, as without `-z`. Each
+/// with the bytes of the chunk it carries, as [`pieces`] counts them: the
+/// statistics count file data (rsync's "Literal data") before compression,
+/// and only `--bwlimit` paces by what goes on the wire ([`wire_len`]).
+async fn compressed_pieces(data: Vec<u8>, c: Compression) -> io::Result<Vec<(DataChunk, u64)>> {
+    tokio::task::spawn_blocking(move || {
+        let raw = pieces(data);
+        let mut z = match c {
+            Compression::Zstd => zstd::bulk::Compressor::new(ZSTD_LEVEL)?,
+        };
+        raw.into_iter()
+            .map(|(frame, n)| {
+                let packed = z.compress(&frame.data)?;
+                Ok(if packed.len() < frame.data.len() {
+                    let frame = DataChunk {
+                        data: packed.into(),
+                        ops: Vec::new(),
+                        compression: Some(c as i32),
+                    };
+                    (frame, n)
+                } else {
+                    (frame, n)
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 /// Reads chunk `idx` with `pread` and checks it still hashes to the digest.
@@ -793,6 +852,47 @@ async fn read_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each piece covers the same bytes as without `-z`: compressed when
+    /// that makes it smaller, as it is otherwise, and counted as the bytes
+    /// it carries.
+    #[tokio::test]
+    async fn compressed_pieces_cover_the_same_bytes() {
+        let mut x = 1u32;
+        let mut noise = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        };
+        // A piece and a half of zeros, then a piece and a half of noise.
+        let mut data = vec![0u8; DATA_PIECE * 3 / 2];
+        data.extend((0..DATA_PIECE * 3 / 2).map(|_| noise()));
+        let frames = compressed_pieces(data.clone(), Compression::Zstd)
+            .await
+            .unwrap();
+        let plain = pieces(data.clone());
+        assert_eq!(frames.len(), plain.len());
+        let zstd = Some(Compression::Zstd as i32);
+        let kinds: Vec<bool> = frames.iter().map(|(f, _)| f.compression == zstd).collect();
+        assert_eq!(kinds, [true, true, false]);
+        let mut back = Vec::new();
+        for ((f, n), (p, _)) in frames.iter().zip(&plain) {
+            assert_eq!(*n, p.data.len() as u64);
+            if f.compression.is_some() {
+                assert!(wire_len(f, *n) < *n);
+            } else {
+                assert_eq!(wire_len(f, *n), *n);
+            }
+            let bytes = match f.compression {
+                Some(_) => zstd::bulk::decompress(&f.data, DATA_PIECE).unwrap(),
+                None => f.data.to_vec(),
+            };
+            assert_eq!(bytes, p.data.to_vec());
+            back.extend(bytes);
+        }
+        assert_eq!(back, data);
+    }
 
     /// A send cancelled while it waits is no longer counted as waiting.
     #[tokio::test]

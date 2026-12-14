@@ -561,6 +561,7 @@ mod tests {
                 paranoid: true,
                 single_file: true,
                 bwlimit: Some(1 << 20),
+                compress: Some(v1::Compression::Zstd as i32),
             })),
         }
     }
@@ -658,6 +659,7 @@ mod tests {
                 "irsync.v1.DataChunk",
                 v1::DataChunk {
                     data: vec![0xaa; 300].into(),
+                    compression: None,
                     ops: vec![
                         v1::DeltaOp {
                             op: Some(delta_op::Op::Literal(b"lit".to_vec())),

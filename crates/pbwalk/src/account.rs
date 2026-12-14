@@ -424,6 +424,7 @@ mod tests {
             }),
             msg: Some(Msg::DataChunk(v1::DataChunk {
                 data: Default::default(),
+                compression: None,
                 ops: Vec::new(),
             })),
             ..Default::default()

@@ -21,6 +21,7 @@ use anyhow::{bail, Context};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::EndpointId;
 use irsync_proto::v1::sync_request::{AppendMode as WireAppend, DeleteMode as WireDeleteMode};
+use irsync_proto::v1::Compression;
 use irsync_proto::v1::{
     error::Code, hello_reply, Error, ExportEntry, FileEntry, Hello, HelloAck, HelloReply,
     SyncRequest,
@@ -110,6 +111,8 @@ pub(super) struct RoleOpts {
     pub partial_dir: Option<PathBuf>,
     pub parallel: usize,
     pub bwlimit: Option<u64>,
+    /// Sender only: `-z`, the algorithm file data is compressed with.
+    pub compress: Option<Compression>,
     /// Receiver only: when (and whether) to delete extraneous paths.
     pub delete: DeleteMode,
     pub delete_excluded: bool,
@@ -152,6 +155,7 @@ impl RoleOpts {
             partial_dir: o.partial_dir.clone(),
             parallel: o.parallel.map_or(DEFAULT_PARALLEL, |p| p.max(1) as usize),
             bwlimit: o.bwlimit,
+            compress: o.compress.then_some(Compression::Zstd),
             delete: o.delete,
             delete_excluded: o.delete_excluded,
             max_delete: o.max_delete,
@@ -227,6 +231,13 @@ impl RoleOpts {
             // The sending side paces the data: honoured when the daemon
             // sends. It only slows what this client is sent.
             bwlimit: req.bwlimit.filter(|&b| !receives && b != 0),
+            // The sending side compresses: honoured when the daemon sends.
+            // An algorithm this side does not know was refused with the
+            // Hello (`daemon::sync_check`).
+            compress: req
+                .compress
+                .and_then(|c| Compression::try_from(c).ok())
+                .filter(|_| !receives),
             delete,
             delete_excluded: receives && req.delete_excluded,
             max_delete: req.max_delete,
@@ -307,6 +318,7 @@ pub(crate) fn set_sync_options(req: &mut SyncRequest, o: &SyncOptions, filters: 
     req.fsync = o.fsync;
     req.paranoid = o.paranoid;
     req.bwlimit = o.bwlimit;
+    req.compress = o.compress.then_some(Compression::Zstd as i32);
     req.append = match o.append {
         Append::Off => WireAppend::AppendOff,
         Append::Append => WireAppend::Append,
@@ -2141,6 +2153,7 @@ pub(super) async fn test_ctx() -> TestCtx {
             partial_dir: None,
             parallel: 1,
             bwlimit: None,
+            compress: None,
             delete: DeleteMode::Off,
             delete_excluded: false,
             max_delete: None,

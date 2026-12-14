@@ -256,6 +256,7 @@ mod tests {
         };
         let mut r = record_with(Msg::DataChunk(DataChunk {
             data: Default::default(),
+            compression: None,
             ops: vec![lit(b"abc"), copy.clone(), lit(b"hello")],
         }));
         scrub(&mut r);

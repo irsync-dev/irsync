@@ -1497,6 +1497,10 @@ pub struct SyncArgs {
     /// decimals allowed (1.5M); 0 = unlimited.
     #[arg(long, value_name = "RATE", value_parser = parse_bwlimit)]
     pub bwlimit: Option<u64>,
+    /// Compress file data on the wire (zstd), push or pull. Saves time on
+    /// slow links; on a fast LAN it can cost more CPU than it saves.
+    #[arg(short = 'z', long)]
+    pub compress: bool,
     /// Apply owner and group ids as sent, instead of mapping the sender's
     /// user and group names to this side's ids (rsync's default).
     #[arg(long)]
@@ -1800,6 +1804,7 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         update_only: a.update,
         filters: a.filters.clone(),
         bwlimit: a.bwlimit.filter(|&b| b != 0),
+        compress: a.compress,
         numeric_ids: a.numeric_ids,
         partial_dir: a.partial_dir.clone(),
         ignore_errors: a.ignore_errors,

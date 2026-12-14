@@ -22,6 +22,7 @@ fn hello_roundtrips() {
         fsync: true,
         paranoid: true,
         bwlimit: Some(1 << 20),
+        compress: Some(irsync_proto::v1::Compression::Zstd as i32),
         single_file: true,
         append: sync_request::AppendMode::AppendVerify as i32,
         recursive: false,
@@ -278,12 +279,14 @@ fn data_header_roundtrips() {
     );
     let c = DataChunk {
         data: vec![0xab; 1 << 20].into(),
+        compression: None,
         ops: vec![],
     };
     assert_eq!(DataChunk::decode(c.encode_to_vec().as_slice()).unwrap(), c);
     use irsync_proto::v1::{delta_op::Op, CopyOld, DeltaOp};
     let d = DataChunk {
         data: Default::default(),
+        compression: None,
         ops: vec![
             DeltaOp {
                 op: Some(Op::Literal(vec![1, 2, 3])),

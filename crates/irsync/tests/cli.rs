@@ -493,6 +493,9 @@ fn irsync_flags_and_misc() {
     assert!(opts(&["--fsync", "a", "h:m"]).fsync);
     assert!(!o.paranoid, "no second hash unless asked");
     assert!(opts(&["--paranoid", "a", "h:m"]).paranoid);
+    assert!(!o.compress, "no compression unless asked, as in rsync");
+    assert!(opts(&["-z", "a", "h:m"]).compress);
+    assert!(opts(&["--compress", "a", "h:m"]).compress);
     assert_eq!(o.max_delete, Some(5));
     assert_eq!(o.partial_dir, Some(PathBuf::from(".p")));
 }

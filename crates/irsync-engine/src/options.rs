@@ -106,6 +106,8 @@ pub struct SyncOptions {
     /// `--paranoid`: the sending side hashes each sent file again before
     /// it is placed.
     pub paranoid: bool,
+    /// `-z`: the side that sends the file data compresses it (zstd).
+    pub compress: bool,
     pub append: Append,
     pub debug_addr: Option<SocketAddr>,
     pub debug_no_wait: bool,

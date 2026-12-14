@@ -150,7 +150,7 @@ The first hides the per-file round trips; the second fills the link.
 | Whole-file integrity | MD5 (xxh3 negotiable in 3.2+), one redo | BLAKE3, folded from the verified chunks; a mismatch re-offers the file once |
 | Change during transfer | noticed at the final whole-file check; whole file redone | a change while the file is hashed, or after it, is noticed (the sender stats the file after hashing, the receiver asks the sender before placing, and each chunk is checked as it leaves), and the file is re-offered once, then given up with exit 23; `--paranoid` also sends from a reflink clone or hashes again, and re-checks every listed file at the end ([Files that change during a sync](correctness.md#files-that-change-during-a-sync)) |
 | Sparse files | `-S` finds zero runs at write granularity | all-zero chunks are left as holes |
-| Compression | `-z` | none |
+| Compression | `-z`, zlib or zstd over the whole stream | `-z`, zstd per 64 KiB piece; a piece that does not shrink is sent as it is |
 | Largest file | no protocol limit | 2^24 chunks per list, about 4 TiB of typical data |
 | Transport | TCP or SSH | iroh QUIC, NAT traversal, pinned Ed25519 identities |
 
@@ -204,9 +204,12 @@ The first hides the per-file round trips; the second fills the link.
 
 ## Where rsync is ahead
 
-- **Compression.** rsync's `-z` reduces the bytes on the wire for
-  compressible data; irsync has no compression (see
-  [Known limitations](../reference/limitations.md)).
+- **Compression ratio.** rsync's `-z` compresses its whole stream, so
+  what it learnt from one file helps with the next. irsync's `-z` compresses
+  each 64 KiB piece on its own, so that a piece still covers known bytes of
+  its chunk and resume works as without it. That costs a little: on
+  `/usr/share`, zstd level 1 gets 0.39 of the size per piece against 0.37
+  per 256 KiB chunk, and small files compress less well than in one stream.
 - **Zero round trips before the first data byte.** rsync's generator runs
   ahead and the sender's token stream follows without waiting. irsync spends
   four control messages per file and 1.5 round trips before its first data
