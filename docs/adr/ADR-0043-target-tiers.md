@@ -4,7 +4,7 @@
 - **Date:** 2026-12-13
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`, `os:windows`
-- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692)
+- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696)
 - **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689)
 - **Supersedes:** none
 
@@ -18,8 +18,8 @@ run and what a failure there stops:
 - **Tier 2:** tested in every prerelease run (nightly, or by hand) and in
   the release gate. A failure fails the prerelease run and blocks the
   release, but never a merge.
-- **Tier 3:** tested only in a prerelease-extra run, which starts by hand.
-  A failure blocks nothing.
+- **Tier 3:** built, not tested, in a prerelease-extra run, which starts
+  by hand. A failure blocks nothing.
 
 Every target of every tier also compiles, with clippy and warnings as
 errors, on every pull request (`tools/ci.sh typecheck`), and a failure
@@ -39,14 +39,16 @@ where there is a choice, the C library.
 | `aarch64-unknown-linux-gnu` | 2 | Not shipped, but what `cargo install` builds on ARM Linux | `ubuntu-26.04-arm` |
 | `x86_64-apple-darwin` | 3 | Intel Macs are no longer sold | `macos-26-intel` |
 | `x86_64-unknown-freebsd` | 3 | Few users; GitHub has no FreeBSD runner, so it runs in a VM from a third-party action | FreeBSD VM on `ubuntu-26.04` |
-| `aarch64-unknown-freebsd` | 3 | Few users; also a VM from a third-party action, emulated in software | FreeBSD VM on `ubuntu-26.04` |
 
 | Run | Started by | Tiers |
 | --- | --- | --- |
 | `ci.yml` | each pull request and push to `main` | Tier 1, plus `typecheck` for every tier |
 | `prerelease.yml` | nightly for `main` and each `release-X.Y` branch with a commit in the last 90 days (`nightly.yml`), or by hand | Tier 1 and 2, and every release file, built by `release.yml` as a dry run |
-| `prerelease-extra.yml` | by hand only | Tier 3, and the FreeBSD tarballs |
+| `prerelease-extra.yml` | by hand only | Tier 3, built only: the release build script, and the FreeBSD tarballs |
 | Release gate | by hand | Tier 1 and 2 |
+
+`aarch64-unknown-freebsd` has no tier: no run builds or tests it
+(decision 7). `typecheck` still compiles it.
 
 ## Context
 
@@ -80,15 +82,21 @@ were picked by runner rather than by what ships:
    for one target on one runner. `ci.yml`'s `check` job calls it for Tier
    1, and for Tier 2 too when `inputs.plan` is set: in the release gate
    (`vX.Y.Z`) and in a prerelease run (`prerelease`).
-   `prerelease-extra.yml` calls it for `x86_64-apple-darwin`, and
-   `freebsd.yml` (now for both CPUs) for FreeBSD, both with
-   `allow-failure`: a failing Tier 3 job shows red, but the run passes.
-4. **`typecheck` on every pull request.** `tools/ci.sh typecheck` runs
+4. **Tier 3 is built, not tested** (#696). `prerelease-extra.yml` runs
+   the release build script (`packaging/dist/build.sh`) for
+   `x86_64-apple-darwin`, and `freebsd.yml` runs
+   `tools/ci.sh freebsd-build` in a FreeBSD VM. A failing Tier 3 job shows
+   red, but the run passes. The first runs with tests showed why: Homebrew
+   has no ready-made rsync or pandoc for Intel Macs and built them from
+   source past the job's hour, and the emulated arm64 FreeBSD VM ran for
+   hours. The build still shows that the target compiles and links its C
+   code, and the script starts `irsync --version` once.
+5. **`typecheck` on every pull request.** `tools/ci.sh typecheck` runs
    clippy for every line of `tools/typecheck-targets`, which now lists
    the two `-linux-gnu` targets too. It needs no C compiler for the
    other platforms and runs nothing, so it takes minutes on one Linux
    runner.
-5. **Prerelease runs build the release files.** `prerelease.yml` calls
+6. **Prerelease runs build the release files.** `prerelease.yml` calls
    `release.yml` with the tag `dry-run`, which builds every release file
    and keeps it on the run. `.github/scripts/release-yml.sh` adds a
    `workflow_call` trigger to what dist writes. Its `host` job, the only
@@ -96,6 +104,14 @@ were picked by runner rather than by what ships:
    to grant what that job asks for. Releasing from such a run is
    [#692](https://github.com/irsync-dev/irsync/issues/692), which also adds
    the Intel Mac release files and `release-extra.yml` for Tier 3.
+7. **No arm64 FreeBSD build** (#696). GitHub has no FreeBSD runners, and
+   none of its runners can run an arm64 FreeBSD VM on its own CPU: the
+   x86_64 ones can only emulate arm64, and the arm64 ones have no KVM, so
+   the VM is emulated there too. Emulated, the build took over two hours,
+   and its final link was killed for want of memory. It gets a tier back
+   when GitHub has arm64 FreeBSD runners, or arm64 Linux runners with
+   KVM. Until then, `tools/ci.sh freebsd-build` builds it on an arm64
+   FreeBSD machine, and `typecheck` compiles it on every pull request.
 
 ## Approaches considered
 
@@ -108,12 +124,12 @@ were picked by runner rather than by what ships:
   to `main` skips the rerun. Running Tier 2 nightly instead shows a
   failure within a day, in a run that fails.
 - **Tier 3 nightly as well.** It would spend the scarce macOS and the
-  slow emulated FreeBSD runs every night on targets no release waits for.
+  slow FreeBSD VM runs every night on targets no release waits for.
 - **Rust's tier model.** Rust's Tier 2 only builds on every change and
   runs no tests; its Tier 3 may not even build. Ours keep the same three
   names but promise more: every tier builds on every change (`typecheck`),
-  Tier 2 runs the full tests before every release, and Tier 3 runs them
-  whenever asked. A reader who knows Rust's tiers should not read ours as
+  Tier 2 runs the full tests before every release, and Tier 3 makes its
+  release build whenever asked, without tests. A reader who knows Rust's tiers should not read ours as
   theirs. Where we differ from Rust's placement, it is because we ship
   musl and not glibc: Rust has the `-linux-gnu` targets in Tier 1 and the
   `-linux-musl` ones in Tier 2, and we have it the other way round.
@@ -131,6 +147,12 @@ were picked by runner rather than by what ships:
   `D:` drive, as a CI run showed in December 2026. The `windows` job
   runs the ReFS tests only if a later image has a ReFS volume with room
   ([#694](https://github.com/irsync-dev/irsync/issues/694)).
+- arm64 FreeBSD is never built by CI. A break there that `typecheck`
+  does not catch, such as in linking or in C code, is found by whoever
+  builds it.
+- No test runs on an Intel Mac or on FreeBSD. A bug that shows only
+  there, at run time, is found by a user. The release build script does
+  run `irsync --version`, so a binary that cannot start is still caught.
 - The FreeBSD runs depend on `vmactions/freebsd-vm` and the images it
   downloads, and can fail for reasons outside irsync. Tier 3 keeps that
   from holding anything up.

@@ -1,8 +1,14 @@
-# Tests irsync in a FreeBSD VM, on x86_64 and arm64, and, if everything
-# passes, hands back a tarball laid out like the release ones. FreeBSD is
-# Tier 3 (docs/adr/ADR-0043-target-tiers.md): prerelease-extra.yml calls
-# this, and a red FreeBSD run blocks nothing. GitHub has no FreeBSD
+# Builds irsync in a FreeBSD VM, on x86_64, and hands back a
+# tarball laid out like the release ones. FreeBSD is Tier 3
+# (docs/adr/ADR-0043-target-tiers.md): built, not tested (#696).
+# prerelease-extra.yml calls this, and a red FreeBSD run blocks nothing. GitHub has no FreeBSD
 # runners, so the VM runs inside a Linux one (vmactions/freebsd-vm).
+#
+# Not arm64 (#696): no GitHub runner can run an arm64 VM on its own CPU
+# (the arm64 runners have no KVM), and emulated it took over two hours.
+# It comes back when GitHub has arm64 FreeBSD runners, or arm64 Linux
+# ones with KVM. Until then, build it on FreeBSD with tools/ci.sh
+# freebsd-build.
 #
 # It also starts by hand, to check FreeBSD alone:
 #
@@ -12,10 +18,10 @@
 # It must never start on a push or a pull request, and never become part of
 # `CI result` (ci.yml) or of a release. test_workflow_policy.py checks this.
 #
-# The commands are in .github/scripts/freebsd-vm.sh and tools/ci.sh (jobs
-# check and freebsd-build), so they also run on a FreeBSD machine by hand.
-# They are the scripts of the version under test, so a version from before
-# this workflow cannot be tested.
+# The commands are in .github/scripts/freebsd-vm.sh and tools/ci.sh (job
+# freebsd-build), so they also run on a FreeBSD machine by hand. They are
+# the scripts of the version under test, so a version from before this
+# workflow cannot be built.
 
 name: FreeBSD
 run-name: FreeBSD ${{ inputs.freebsd }}, ${{ inputs.ref || github.ref_name }}
@@ -24,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Tag or branch to test. Empty means the branch this run starts on.'
+        description: 'Tag or branch to build. Empty means the branch this run starts on.'
         type: string
         required: false
       freebsd:
@@ -52,8 +58,7 @@ permissions:
 jobs:
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
-    # The VM uses the runner's hardware virtualisation on x86_64. arm64
-    # runs emulated on the same runner, much slower, hence its own limit.
+    # The VM uses the runner's CPU directly (KVM).
     runs-on: ubuntu-26.04
     continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
@@ -62,8 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 120}
-          - {arch: aarch64, target: aarch64-unknown-freebsd, minutes: 340}
+          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 60}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,15 +85,18 @@ jobs:
 
       # Boots the VM, copies the checkout in, runs the script as root, and
       # copies the folder back (freebsd-out/ with the tarball).
-      - name: Test and build in a FreeBSD VM
+      - name: Build in a FreeBSD VM
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: ${{ inputs.freebsd }}
           arch: ${{ matrix.arch }}
           sync: rsync
+          # The final link of irsync (fat LTO, one codegen unit) needs a
+          # lot of memory: in the default 6 GB it was killed on arm64 (#696).
+          mem: 12288
           run: .github/scripts/freebsd-vm.sh
 
-      # No `if:`: a failed test means no tarball.
+      # No `if:`: a failed build means no tarball.
       - name: Upload the tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

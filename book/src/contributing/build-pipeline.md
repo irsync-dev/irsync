@@ -539,7 +539,8 @@ A pull request tests the Tier 1 targets
 ([ADR-0043](../../../docs/adr/ADR-0043-target-tiers.md)): each `check` job
 runs [`check.yml`](../../../.github/workflows/check.yml) for one target, and
 `windows` the two Windows ones. The `typecheck` job compiles every target
-of every tier. Tier 2 and 3 are tested in the prerelease runs instead; the
+of every tier. Tier 2 is tested in the prerelease runs instead, and Tier 3
+only built there; the
 setup page lists the targets of each tier
 ([Continuous integration](setup.md#continuous-integration)).
 

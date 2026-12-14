@@ -105,7 +105,7 @@ jobs:
   # change runs Tier 1; a release run (the release gate) and a prerelease
   # run (prerelease.yml) also run Tier 2, and `plan` is set in both. In a
   # called workflow github.event_name is the caller's event, so
-  # `inputs.plan` tells them from a normal run. Tier 3 runs only in
+  # `inputs.plan` tells them from a normal run. Tier 3 is only built, in
   # prerelease-extra.yml.
   check:
     name: ${{ matrix.target }}
@@ -246,7 +246,8 @@ jobs:
   # Every target of every tier (tools/typecheck-targets) compiles, with
   # clippy and warnings as errors, on every change: Rust's Tier 2 promise
   # ("always builds") for all of ours (ADR-0043). It runs nothing; the
-  # tests of Tier 2 and 3 run in the release and prerelease runs.
+  # tests of Tier 2 run in the release and prerelease runs, and Tier 3 is
+  # never tested.
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'
