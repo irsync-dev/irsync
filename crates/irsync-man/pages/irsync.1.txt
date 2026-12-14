@@ -1542,7 +1542,8 @@ TERM
 
 NO_COLOR
 
-  When set, to any value, the live progress block is drawn without colour.
+  When set, to any value, log lines and the live progress block are drawn
+  without colour. Log lines have colour only on a terminal anyway.
 
 FILES
 

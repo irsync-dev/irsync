@@ -145,9 +145,6 @@ Lower `JOBS` if syncs slow down enough to cause timeouts of their own.
 
 ### Reading the logs
 
-The logs contain colour codes; read them with `less -R`, or strip the codes
-before searching with `grep`.
-
 The fault layer writes these lines, all at `warn` so they show at any log
 level:
 
@@ -192,17 +189,14 @@ In the daemon log around the same time, expect
 layer, `failed closing path err=LastOpenPath`. An occasional `SendDatagram`
 warning from iroh is also normal. None of these fail a run.
 
-Useful searches (on a log with colour codes stripped):
+Useful searches:
 
 ```sh
-# strip colour codes
-sed 's/\x1b\[[0-9;]*m//g' logs/iter-0003.client.log > /tmp/iter3.log
-
 # the network story of one sync
-grep -E 'netsim|no activity|reconnecting|session started|session failed' /tmp/iter3.log
+grep -E 'netsim|no activity|reconnecting|session started|session failed' logs/iter-0003.client.log
 
 # every file that failed, and why
-grep failed /tmp/iter3.log
+grep failed logs/iter-0003.client.log
 
 # the daemon's side of iteration 3
 sed -n '/=== iteration 3 ===/,/=== iteration 4 ===/p' logs/daemon.log
