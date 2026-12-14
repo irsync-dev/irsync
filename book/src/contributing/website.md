@@ -433,7 +433,9 @@ It enforces five things:
   way, against the build: both sites serve it. Because irsync.org has no
   `/dev/`, a link to `https://irsync.org/dev/…` is refused, and so is a
   relative link into `dev/` from a page outside it. Other external links
-  are not fetched. This covers the landing page and all five books.
+  are not fetched. This covers the landing page and all five books, and
+  the links to the two sites in [`README.md`](../../../README.md) and [`SECURITY.md`](../../../SECURITY.md), which
+  GitHub shows (`REPO_DOCS` in [`check.py`](../../../site/tools/check.py)).
 - **No `.html` addresses.** No link inside the built site ends in `.html`
   (see [Addresses without `.html`](#addresses-without-html)).
 - **No fonts but the site's own.** No font file and no `fonts/` directory

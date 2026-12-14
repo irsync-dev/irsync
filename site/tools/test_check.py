@@ -6,8 +6,8 @@ from pathlib import Path
 import contextlib
 import io
 
-from check import (check_flags, check_fonts, check_html_links, check_links, check_moved, cli_flags,
-                   documented_commands, main)
+from check import (check_doc_links, check_flags, check_fonts, check_html_links, check_links,
+                   check_moved, cli_flags, documented_commands, main)
 
 
 def write(root, rel, text):
@@ -77,6 +77,38 @@ class LinkTests(TmpCase):
         self.assertEqual(len(problems), 2, problems)
         self.assertIn("https://irsync.org/book/gone: no such file", problems[0])
         self.assertIn("no id #gone", problems[1])
+
+
+class DocLinkTests(TmpCase):
+    """Links from README.md and SECURITY.md to the two sites (#334)."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.d / "repo"
+        self.site = self.d / "site"
+        write(self.site, "index.html", "<p>home</p>")
+        write(self.site, "book/how-to/verify.html", '<h1 id="keys">v</h1>')
+        write(self.site, "dev/explanation/security.html", "<h1>s</h1>")
+
+    def test_links_that_the_build_has_pass(self):
+        write(self.repo, "SECURITY.md",
+              "[Verify](https://irsync.org/book/how-to/verify#keys) and\n"
+              "[Security](https://dev.irsync.org/dev/explanation/security)\n"
+              "in the book, and <https://irsync.org/>.")
+        self.assertEqual(check_doc_links(self.repo, self.site, ["SECURITY.md"]), [])
+
+    def test_a_page_or_id_the_build_lacks_is_reported(self):
+        write(self.repo, "SECURITY.md",
+              "[Security](https://irsync.org/book/explanation/security).\n"
+              "[Verify](https://irsync.org/book/how-to/verify#gone)\n"
+              "[Old](https://irsync.org/dev/explanation/security)\n"
+              "[Elsewhere](https://example.org/book/gone)")
+        problems = check_doc_links(self.repo, self.site, ["SECURITY.md"])
+        self.assertEqual(len(problems), 3, problems)
+        self.assertEqual(problems[0], "SECURITY.md: https://irsync.org/book/explanation/security: "
+                                      "no such file")
+        self.assertIn("no id #gone", problems[1])
+        self.assertIn("irsync.org has no /dev/", problems[2])
 
     def test_dev_book_is_only_on_dev_irsync_org(self):
         # The promote leaves dev/ out of irsync.org.

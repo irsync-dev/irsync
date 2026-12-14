@@ -119,7 +119,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://dist.irsync.org/irsync.asc | gpg -
 ```
 
 Compare the 40-character fingerprint it prints with the one in
-[SECURITY.md](../../../SECURITY.md#how-releases-are-built).
+[SECURITY.md](../../../SECURITY.md#release-signing-keys).
 The two must match exactly.
 
 If irsync's signing key ever changes its subkey, apt and dnf need the key

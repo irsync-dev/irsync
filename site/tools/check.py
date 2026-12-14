@@ -68,6 +68,45 @@ def _in_dev(path):
     return path == "/dev" or path.startswith("/dev/")
 
 
+def _ref_problem(site_dir, pages, src, rel_src, ref):
+    """What is wrong with `ref` on page `src` (shown as `rel_src`), or None.
+    `pages` caches the parsed pages by path."""
+    dev_dir = site_dir / "dev"
+    parts = urlsplit(ref)
+    site = (parts.scheme, parts.netloc) in _SITES
+    if site:
+        if parts.netloc == _PUB.netloc and _in_dev(parts.path):
+            return (f"{rel_src}: {ref}: irsync.org has no /dev/; "
+                    f"link to {DEV_URL}{parts.path} instead")
+        target = site_dir / unquote(parts.path).lstrip("/")
+    elif parts.scheme or parts.netloc:
+        return None
+    elif parts.path.startswith("/"):
+        target = site_dir / unquote(parts.path).lstrip("/")
+    elif parts.path:
+        target = src.parent / unquote(parts.path)
+    else:
+        target = src
+    target = target.resolve()
+    if (not site and target.is_relative_to(dev_dir)
+            and not src.is_relative_to(dev_dir)):
+        return (f"{rel_src}: {ref}: dev/ is only on dev.irsync.org; "
+                f"link to {DEV_URL}/dev/... instead")
+    if target.is_dir():
+        target = target / "index.html"
+    elif not target.exists() and target.with_name(target.name + ".html").is_file():
+        # x for x.html, as Cloudflare serves the page (pretty_urls.py).
+        target = target.with_name(target.name + ".html")
+    if not target.is_file():
+        return f"{rel_src}: {ref}: no such file"
+    if parts.fragment and parts.fragment != "top" and target.suffix == ".html":
+        if target not in pages:
+            pages[target] = _parse(target)
+        if unquote(parts.fragment) not in pages[target].ids:
+            return f"{rel_src}: {ref}: no id #{parts.fragment}"
+    return None
+
+
 def check_links(site_dir):
     """Every relative href/src resolves to a file; a #fragment to an id in it.
 
@@ -76,47 +115,39 @@ def check_links(site_dir):
     leaves it out), so a link there must name dev.irsync.org, and a relative
     one may only come from a page inside dev/."""
     site_dir = Path(site_dir).resolve()
-    dev_dir = site_dir / "dev"
     pages = {p: _parse(p) for p in sorted(site_dir.rglob("*.html"))}
     problems = []
-    for src, page in pages.items():
+    for src, page in list(pages.items()):
         rel_src = src.relative_to(site_dir)
         for ref in page.refs:
-            parts = urlsplit(ref)
-            site = (parts.scheme, parts.netloc) in _SITES
-            if site:
-                if parts.netloc == _PUB.netloc and _in_dev(parts.path):
-                    problems.append(f"{rel_src}: {ref}: irsync.org has no /dev/; "
-                                    f"link to {DEV_URL}{parts.path} instead")
-                    continue
-                target = site_dir / unquote(parts.path).lstrip("/")
-            elif parts.scheme or parts.netloc:
-                continue
-            elif parts.path.startswith("/"):
-                target = site_dir / unquote(parts.path).lstrip("/")
-            elif parts.path:
-                target = src.parent / unquote(parts.path)
-            else:
-                target = src
-            target = target.resolve()
-            if (not site and target.is_relative_to(dev_dir)
-                    and not src.is_relative_to(dev_dir)):
-                problems.append(f"{rel_src}: {ref}: dev/ is only on dev.irsync.org; "
-                                f"link to {DEV_URL}/dev/... instead")
-                continue
-            if target.is_dir():
-                target = target / "index.html"
-            elif not target.exists() and target.with_name(target.name + ".html").is_file():
-                # x for x.html, as Cloudflare serves the page (pretty_urls.py).
-                target = target.with_name(target.name + ".html")
-            if not target.is_file():
-                problems.append(f"{rel_src}: {ref}: no such file")
-                continue
-            if parts.fragment and parts.fragment != "top" and target.suffix == ".html":
-                if target not in pages:
-                    pages[target] = _parse(target)
-                if unquote(parts.fragment) not in pages[target].ids:
-                    problems.append(f"{rel_src}: {ref}: no id #{parts.fragment}")
+            problem = _ref_problem(site_dir, pages, src, rel_src, ref)
+            if problem:
+                problems.append(problem)
+    return problems
+
+
+# The Markdown files of the repository that GitHub shows and that link to the
+# site: their links to irsync.org and dev.irsync.org are checked like the
+# site's own (#334).
+REPO_DOCS = ["README.md", "SECURITY.md"]
+
+_SITE_URL = re.compile(r"https://(?:dev\.)?irsync\.org(?:/[^\s)>\]`'\"]*)?")
+
+
+def check_doc_links(repo, site_dir, docs=REPO_DOCS):
+    """Every link to irsync.org or dev.irsync.org in `docs`, files of `repo`,
+    names a page and an id that this build has."""
+    site_dir = Path(site_dir).resolve()
+    pages = {}
+    problems = []
+    for doc in docs:
+        text = (Path(repo) / doc).read_text(encoding="utf-8")
+        for ref in _SITE_URL.findall(text):
+            # The link stands outside the site, like a page outside dev/.
+            problem = _ref_problem(site_dir, pages, site_dir / "index.html", doc,
+                                   ref.rstrip(".,;:"))
+            if problem:
+                problems.append(problem)
     return problems
 
 
@@ -391,6 +422,7 @@ def main(argv=None):
     problems = []
     if args.site_dir is not None:
         problems += check_links(args.site_dir) + check_html_links(args.site_dir)
+        problems += check_doc_links(repo, args.site_dir)
         problems += check_fonts(args.site_dir)
         problems += check_moved(repo, MOVED_FILES)
     if args.irsync:
