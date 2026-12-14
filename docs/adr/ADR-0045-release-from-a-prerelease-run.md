@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`
 - **Issues:** [#692](https://github.com/irsync-dev/irsync/issues/692)
-- **Pull requests:** none yet
+- **Pull requests:** [#722](https://github.com/irsync-dev/irsync/pull/722)
 - **Supersedes:** the testing and building part of [ADR-0027](ADR-0027-release-flow-and-branches.md)'s release flow (decision 1, "only when all CI tests pass", and decision 2, the pinned branch)
 
 ## Summary
