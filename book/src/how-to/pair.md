@@ -231,9 +231,10 @@ The daemon then ignores `all_paths`, and you grant exports by hand as in
 ## What gets installed, and from where
 
 `pair` installs the same files as `install.sh`: `irsync` and `fileset` in
-`~/.local/bin`, and the three manual pages under `~/.local/share/man`. It
-runs the installer script on files the client sends. The installer never
-edits your shell startup files. When the server's login shell does not find
+`~/.local/bin`, the three manual pages under `~/.local/share/man`, and
+their HTML copies, which `irsync man --html` opens, in
+`~/.local/share/doc/irsync`. It runs the installer script on files the
+client sends. The installer never edits your shell startup files. When the server's login shell does not find
 `irsync`, `pair` shows the line to add.
 
 A released irsync downloads the release files of its own version on the
@@ -242,15 +243,16 @@ client, for every server platform, and checks their SHA-256:
 ```text
 irsync: downloading irsync v0.1.0-beta.1 for linux aarch64
 irsync: set up myserver over ssh:
-irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)
+irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin, with fileset, the manual pages and the HTML manual (release files for linux aarch64)
 ```
 
 If the download fails and the server has the same OS and CPU, irsync says so
-and installs this machine's own files instead. Then `fileset` and the manual
-pages come along only if they sit beside this machine's `irsync`:
+and installs this machine's own files instead. Then `fileset`, the manual
+pages and the HTML manual come along only if this machine has them where its
+own `irsync` finds them:
 
 ```text
-irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin (no fileset, no manual pages: this machine has none beside its irsync)
+irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin (no fileset, no manual pages, no HTML manual: this machine has none beside its irsync)
 ```
 
 The download happens on the client, which needs `curl` or `wget`, and a

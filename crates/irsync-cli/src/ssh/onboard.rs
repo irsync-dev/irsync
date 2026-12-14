@@ -512,15 +512,30 @@ fn service_line(s: &ServiceOutcome, log: &std::path::Path) -> Option<String> {
 }
 
 /// What an install put beside `irsync`, as the tail of the install line:
-/// `, with fileset and the manual pages` and so on, then `note`.
+/// `, with fileset, the manual pages and the HTML manual`, or what it
+/// left out and why, then `note`.
 fn contents_phrase(c: &Contents, note: &str) -> String {
     const WHY: &str = "this machine has none beside its irsync";
-    match (c.fileset, c.man) {
-        (true, true) => format!(", with fileset and the manual pages{note}"),
-        (true, false) => format!(", with fileset (no manual pages: {WHY}){note}"),
-        (false, true) => format!(", with the manual pages (no fileset: {WHY}){note}"),
-        (false, false) => format!(" (no fileset, no manual pages: {WHY}){note}"),
+    let parts = [
+        (c.fileset, "fileset", "no fileset"),
+        (c.man, "the manual pages", "no manual pages"),
+        (c.html, "the HTML manual", "no HTML manual"),
+    ];
+    let with: Vec<&str> = parts.iter().filter(|p| p.0).map(|p| p.1).collect();
+    let without: Vec<&str> = parts.iter().filter(|p| !p.0).map(|p| p.2).collect();
+    let mut s = String::new();
+    if let Some((last, rest)) = with.split_last() {
+        s += ", with ";
+        if !rest.is_empty() {
+            s += &rest.join(", ");
+            s += " and ";
+        }
+        s += last;
     }
+    if !without.is_empty() {
+        s += &format!(" ({}: {WHY})", without.join(", "));
+    }
+    s + note
 }
 
 /// A service file's path with the home part shown as `~`. The two files
@@ -652,6 +667,7 @@ mod tests {
     const ALONE: Contents = Contents {
         fileset: false,
         man: false,
+        html: false,
     };
 
     fn id(b: u8) -> EndpointId {
@@ -856,6 +872,7 @@ mod tests {
     const ALL: Contents = Contents {
         fileset: true,
         man: true,
+        html: true,
     };
 
     #[test]
@@ -871,7 +888,7 @@ mod tests {
         );
         let s = summary(&o);
         let want = format!(
-            "  installed irsync {} in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)",
+            "  installed irsync {} in ~/.local/bin, with fileset, the manual pages and the HTML manual (release files for linux aarch64)",
             *LONG_VERSION
         );
         assert!(s.contains(&want), "{s:?}");
@@ -886,7 +903,7 @@ mod tests {
         );
         let s = summary(&o);
         let want = format!(
-            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)",
+            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset, the manual pages and the HTML manual (release files for linux aarch64)",
             *LONG_VERSION
         );
         assert!(s.contains(&want), "{s:?}");
@@ -898,15 +915,19 @@ mod tests {
         let why = "this machine has none beside its irsync";
         let v = &*LONG_VERSION;
         for (contents, want) in [
-            (ALL, format!("  installed irsync {v} in ~/.local/bin, with fileset and the manual pages")),
-            (ALONE, format!("  installed irsync {v} in ~/.local/bin (no fileset, no manual pages: {why})")),
+            (ALL, format!("  installed irsync {v} in ~/.local/bin, with fileset, the manual pages and the HTML manual")),
+            (ALONE, format!("  installed irsync {v} in ~/.local/bin (no fileset, no manual pages, no HTML manual: {why})")),
             (
-                Contents { fileset: true, man: false },
-                format!("  installed irsync {v} in ~/.local/bin, with fileset (no manual pages: {why})"),
+                Contents { fileset: true, man: false, html: false },
+                format!("  installed irsync {v} in ~/.local/bin, with fileset (no manual pages, no HTML manual: {why})"),
             ),
             (
-                Contents { fileset: false, man: true },
-                format!("  installed irsync {v} in ~/.local/bin, with the manual pages (no fileset: {why})"),
+                Contents { fileset: false, man: true, html: true },
+                format!("  installed irsync {v} in ~/.local/bin, with the manual pages and the HTML manual (no fileset: {why})"),
+            ),
+            (
+                Contents { fileset: true, man: true, html: false },
+                format!("  installed irsync {v} in ~/.local/bin, with fileset and the manual pages (no HTML manual: {why})"),
             ),
         ] {
             let o = onboarded(
@@ -934,7 +955,7 @@ mod tests {
         o.report.service = ServiceOutcome::Unavailable;
         let s = summary(&o).join("\n");
         assert!(s.contains(&format!(
-            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset and the manual pages",
+            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset, the manual pages and the HTML manual",
             *LONG_VERSION
         )));
         assert!(s.contains("  restarted the daemon (was 0.0.1 (old))"));

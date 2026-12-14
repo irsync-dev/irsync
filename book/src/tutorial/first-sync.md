@@ -36,7 +36,7 @@ log in to must not be root: irsync refuses to set up a daemon as root.
 ```text
 irsync: pairing with myserver over ssh
 irsync: set up myserver over ssh:
-irsync:   installed irsync 0.1.0 (1a2b3c4d5 2026-11-05) in ~/.local/bin, with fileset and the manual pages
+irsync:   installed irsync 0.1.0 (1a2b3c4d5 2026-11-05) in ~/.local/bin, with fileset, the manual pages and the HTML manual
 irsync:   generated the daemon identity
 irsync:   granted this client (myclient, a3e4753e5e) access to any path
 irsync:   started the daemon

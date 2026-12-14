@@ -612,9 +612,9 @@ irsync crate, so `fileset` can use it and stay apart from irsync.
   it merged: a real `brew install` of the edited formula, and an install
   in a Rosetta shell. Whether they have been run since is not recorded in
   the sources.
-- [#557](https://github.com/irsync-dev/irsync/issues/557) (open): `irsync pair` sends the server the man pages but not
-  their HTML copies, so `irsync man --html` there points to the online
-  book.
+- [#557](https://github.com/irsync-dev/irsync/issues/557) made `irsync pair` send the HTML copies too, all three or
+  none, from the release or from where this machine's `irsync man --html`
+  finds them.
 - [#558](https://github.com/irsync-dev/irsync/issues/558) taught the formula script to install the HTML copies;
   the release rehearsal's `brew install` checks them, but none had run
   it when it merged.
