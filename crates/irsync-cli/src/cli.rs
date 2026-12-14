@@ -239,8 +239,18 @@ fn top_help() -> clap::Error {
         .expect_err("no arguments: the help")
 }
 
+/// The short help of a command with no subcommands, such as `pair`: its
+/// usage and examples, without the options.
+const BARE_TEMPLATE: &str = "{name} {version}\n{about-with-newline}\n\
+                             {usage-heading} {usage}{after-help}";
+
+/// Where a short help points for the options it leaves out.
+const BARE_HINT: &str = "With -h, the command shows all its options.";
+
 /// The command at `path` (`["remote", "export"]`) typed without its
-/// subcommand: its short help, exit 2, as for a bare `irsync`.
+/// subcommand or its arguments: its short help, exit 2, as for a bare
+/// `irsync`. It leaves the options out, the global ones included, and
+/// says where to find them (#740).
 fn bare_help(path: &[&str]) -> clap::Error {
     let mut c = Args::command_tree();
     c.build();
@@ -249,10 +259,55 @@ fn bare_help(path: &[&str]) -> clap::Error {
         sub = sub.find_subcommand(name).expect("a subcommand");
     }
     let bin = sub.get_bin_name().unwrap_or(sub.get_name()).to_string();
+    let template = if sub.has_subcommands() {
+        SHORT_TEMPLATE
+    } else {
+        BARE_TEMPLATE
+    };
+    let after = match sub.get_after_help() {
+        Some(examples) => format!("{examples}\n\n{BARE_HINT}"),
+        None => BARE_HINT.to_string(),
+    };
     sub.clone()
+        .help_template(template)
+        .after_help(after)
         .arg_required_else_help(true)
         .try_get_matches_from([bin])
         .expect_err("no arguments: the help")
+}
+
+/// The commands a line names, in order (`irsync -v remote`: `["remote"]`),
+/// for a line clap found to name a command without its arguments: the
+/// words that are subcommands, with the flags and their values skipped.
+fn named_commands(argv: &[OsString]) -> Vec<String> {
+    let mut c = Args::command_tree();
+    c.build();
+    let mut cur = &c;
+    let mut path = Vec::new();
+    let mut words = argv.iter().skip(1).filter_map(|a| a.to_str());
+    while let Some(word) = words.next() {
+        let flag = if let Some(long) = word.strip_prefix("--") {
+            (!long.contains('='))
+                .then(|| cur.get_arguments().find(|a| a.get_long() == Some(long)))
+                .flatten()
+        } else if let Some(short) = word.strip_prefix('-') {
+            let mut chars = short.chars();
+            match (chars.next(), chars.next()) {
+                (Some(ch), None) => cur.get_arguments().find(|a| a.get_short() == Some(ch)),
+                _ => None,
+            }
+        } else if let Some(sub) = cur.find_subcommand(word) {
+            path.push(sub.get_name().to_string());
+            cur = sub;
+            continue;
+        } else {
+            None
+        };
+        if flag.is_some_and(|a| a.get_action().takes_values()) {
+            words.next();
+        }
+    }
+    path
 }
 
 /// The command a line names but cannot run, for want of its subcommand.
@@ -338,6 +393,18 @@ impl Args {
             // name after the flags (`-v gc host:path`) keeps its error.
             Err(e) => match sync_reading(&argv) {
                 Ok(m) if paths_given(&m) && !names_a_command(&m) => m,
+                // `irsync pair` alone: the short help, as for a bare
+                // `irsync server`, not clap's whole help.
+                _ if e.kind()
+                    == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand =>
+                {
+                    let path = named_commands(&argv);
+                    if path.is_empty() {
+                        return Err(e);
+                    }
+                    let path: Vec<&str> = path.iter().map(String::as_str).collect();
+                    return Err(bare_help(&path));
+                }
                 _ => return Err(e),
             },
         };
