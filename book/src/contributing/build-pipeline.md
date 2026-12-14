@@ -270,7 +270,7 @@ ship: "5. What users see" {
 win: "6. Windows only" {
   grid-rows: 1
   grid-gap: 16
-  a: "smoke run: filegen → fileset\n→ irsync daemon → irsync\npull → fileset check" {style.stroke-dash: 3}
+  a: "smoke run: filegen → fileset\n→ irsync daemon → irsync\npull → fileset check;\nfilegen changes, pull again" {style.stroke-dash: 3}
   b: "every .cmd stand-in\nruns with --help" {style.stroke-dash: 3}
 }
 ```
@@ -424,15 +424,21 @@ yml: ".github/scripts/release-yml.sh check\n(release.yml is what dist generates)
 dist: "dist build --artifacts=local\n--target=ARCH-unknown-linux-musl\n(runs packaging/dist/build.sh)"
 look: "the tarball holds irsync, fileset,\n3 man pages, 3 HTML pages"
 lint: "mandoc -T lint and groff -ww\non each man page"
+smoke: "the smoke run, with the tarball's\nirsync and fileset (filegen:\na debug build)"
 inst: "build our installer; dist's global build\nmust produce the same file"
 run: "run the installer into a temp HOME\nfrom target/distrib"
 ver: "the installed irsync reports\nthe version in dist.toml;\nman -w finds each page"
 
-yml -> dist -> look -> lint -> inst -> run -> ver
+yml -> dist -> look -> lint -> smoke -> inst -> run -> ver
 ```
 
+The smoke run is the one `check` ends with on Windows, run here with the
+release's own programs: the tests run a debug build, so this is the one
+place the optimised `irsync` and `fileset` copy files ([#711](https://github.com/irsync-dev/irsync/issues/711)).
+
 On Windows it builds the zip instead, checks that it holds both programs
-and the HTML pages and no man pages, installs it with our PowerShell
+and the HTML pages and no man pages, runs the smoke run with the zip's
+programs, installs it with our PowerShell
 installer under a registry key of its own, and runs that installer's tests.
 
 ## 2. The pull request

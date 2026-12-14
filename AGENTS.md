@@ -221,7 +221,9 @@ cargo test -q --workspace --all-features --no-fail-fast
 and the full run is `tools/ci.sh check` in Git Bash, which covers the same
 crates and ends with a smoke run: `filegen` makes a tree, `fileset` records
 it, and `irsync` pulls it from a daemon on loopback into a copy that
-`fileset` checks against the tree's manifest. It needs
+`fileset` checks against the tree's manifest; then once more after
+`filegen` changes the tree. `tools/ci.sh release-build` runs the same
+smoke run with the release archive's `irsync` and `fileset`. It needs
 cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;

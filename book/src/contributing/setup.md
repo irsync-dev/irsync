@@ -151,7 +151,9 @@ GitHub, where Linux checks it), one clippy
 run, nextest and the doc tests for those crates, and then a smoke run:
 `filegen` fills and changes a tree, and `fileset` records it and checks it.
 Then an `irsync` daemon on loopback exports the tree, `irsync` pulls it into
-a copy, and `fileset` checks the copy against the tree's manifest. The
+a copy, and `fileset` checks the copy against the tree's manifest. Then
+`filegen` changes the tree, `fileset` records the changes, and `irsync`
+pulls again into the same copy, which `fileset` checks once more. The
 daemon and the client keep their config, state and keys in the smoke run's
 temporary directory. Last, it runs each Python program's `.cmd` stand-in
 with `--help`. A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
@@ -303,14 +305,17 @@ and ARM64 MSVC): `dist build`, which runs
 [`build.py`](../../../packaging/dist/build.py), on the same runners as a release. It checks that [`release.yml`](../../../.github/workflows/release.yml) is what
 `.github/scripts/release-yml.sh write` makes, that each tarball holds the three man pages, and
 that our installer, run on the tarball with a temporary home, installs a
-working `irsync` and pages that `man` finds. A change that
+working `irsync` and pages that `man` finds. Before that it runs the same
+smoke run as `check` on Windows, with the tarball's `irsync` and
+`fileset` and a debug build of `filegen`: the tests run a debug build,
+so this is the one place the optimised programs copy files. A change that
 would break a release fails here, before anyone tags it. On your machine it
 builds the one musl target that matches it and needs dist and `musl-gcc`.
 On Windows, `tools/ci.sh release-build` (by name: a bare `tools/ci.sh`
 runs `check` only) builds the zip for the machine's own target and checks
 that it holds `irsync.exe` and `fileset.exe` and no man pages (Windows has
 no man; its `man/` folder is empty, as dist puts the folder in every
-archive), then has our PowerShell installer install that zip into a
+archive), runs the smoke run with the zip's programs, then has our PowerShell installer install that zip into a
 temporary `LOCALAPPDATA`, with a registry key of its own in place of your
 `PATH`, and runs the installer's tests; it needs dist and pwsh. `build.py` builds the Windows programs with the C runtime
 inside (`crt-static`), so they run without the Visual C++ Redistributable,

@@ -466,28 +466,38 @@ def built(name):
     return path
 
 
-def smoke_tools():
-    """A short run of filegen and fileset together, on a tree filegen
-    builds: each tool's own tests stop at the other's edge. fileset must take
-    the tree filegen leaves, also after filegen changes it again. The tree
-    and filegen's output directory are beside each other in a temporary
-    directory, removed on exit. Each tool is the one the tests built."""
+def smoke_run(filegen, fileset, irsync):
+    """A short run of filegen, fileset and irsync together: each tool's own
+    tests stop at the other's edge. filegen makes a tree and fileset records
+    it; an irsync daemon on loopback exports the tree, a client pulls it
+    into a copy, and fileset checks the copy against the tree's manifest.
+    Then filegen changes the tree, fileset records the changes, and the
+    client pulls again into the same copy, so the second pull sends only
+    what changed and deletes what is gone. The programs come by path: those
+    the tests built (check on Windows), or those in the release archive
+    (release-build, #711). The tree, filegen's output directory, the copy
+    and each irsync's home are side by side in a temporary directory,
+    removed on exit."""
     d = Smoke.dir = tempfile.mkdtemp()
     at_exit.append(remove_smoke_dir)
-    os.mkdir(f"{d}/tree")
-    os.mkdir(f"{d}/out")
-    print(f"\n== smoke run of filegen and fileset in {d}", flush=True)
-    filegen, fileset = built("filegen"), built("fileset")
-    run([filegen, "run", "--seed", "1", "--steps", "300", "--quiet",
-         "--out-dir", f"{d}/out", f"{d}/tree"])
-    run([fileset, "init", "--quiet", f"{d}/tree"])
-    run([fileset, "check", "--quiet", f"{d}/tree"])
-    run([filegen, "run", "--resume", f"{d}/out/filegen-1.state.yaml",
-         "--steps", "100", "--quiet", f"{d}/tree"])
+    tree, out, copy = f"{d}/tree", f"{d}/out", f"{d}/copy"
+    os.mkdir(tree)
+    os.mkdir(out)
+    print(f"\n== smoke run of filegen, fileset and irsync in {d}", flush=True)
+    run([filegen, "run", "--seed", "1", "--steps", "300", "--quiet", "--out-dir", out, tree])
+    run([fileset, "init", "--quiet", tree])
+    run([fileset, "check", "--quiet", tree])
+    pull = smoke_daemon(irsync, tree)
+    pull()
+    run([fileset, "check", "--quiet", "--manifest", f"{tree}/.fileset.sqlite", copy])
+    run([filegen, "run", "--resume", f"{out}/filegen-1.state.yaml", "--steps", "100", "--quiet",
+         tree])
     # update exits 0 unless --fail-on-warnings is given, so 0 is required.
-    run([fileset, "update", "--quiet", f"{d}/tree"])
-    run([fileset, "check", "--quiet", f"{d}/tree"])
-    smoke_irsync()
+    run([fileset, "update", "--quiet", tree])
+    run([fileset, "check", "--quiet", tree])
+    pull()
+    run([fileset, "check", "--quiet", "--manifest", f"{tree}/.fileset.sqlite", copy])
+    stop_smoke_daemon()
 
 
 def native_path(path):
@@ -497,19 +507,21 @@ def native_path(path):
     return path.replace("\\", "/") if NATIVE_WINDOWS else path
 
 
-def irsync_cmd(home, *args):
-    """The command that runs the built irsync with its config, state and
-    client key under home, so the smoke run never reads or writes the real
-    profile, and its environment: APPDATA and LOCALAPPDATA."""
+def irsync_cmd(irsync, home, *args):
+    """The command that runs irsync with its config, state and client key
+    under home, so the smoke run never reads or writes the real profile,
+    and its environment: APPDATA and LOCALAPPDATA on Windows, the XDG
+    directories elsewhere."""
     env = dict(os.environ, APPDATA=native_path(f"{home}/config"),
-               LOCALAPPDATA=native_path(f"{home}/state"))
-    cmd = [built("irsync"), "--identity", native_path(f"{home}/id_ed25519"), *args]
+               LOCALAPPDATA=native_path(f"{home}/state"),
+               XDG_CONFIG_HOME=f"{home}/config", XDG_STATE_HOME=f"{home}/state")
+    cmd = [irsync, "--identity", native_path(f"{home}/id_ed25519"), *args]
     return cmd, env
 
 
-def irsync_in(home, *args):
+def irsync_in(irsync, home, *args):
     """Prints, then runs that command."""
-    cmd, env = irsync_cmd(home, *args)
+    cmd, env = irsync_cmd(irsync, home, *args)
     show(["irsync_in", home, *args])
     rc = call(cmd, env=env)
     if rc:
@@ -529,26 +541,29 @@ def lines_after(text, prefix):
     return "\n".join(l[len(prefix):] for l in text.splitlines() if l.startswith(prefix))
 
 
-def smoke_irsync():
-    """The smoke run's third part: an irsync daemon on loopback exports
-    filegen's tree, a client pulls it into a copy, and fileset checks the
-    copy against the tree's manifest. irsync has no local copy, so it takes
-    a daemon; its config turns off everything that would reach the
-    network."""
+def smoke_daemon(irsync, tree):
+    """Starts the smoke run's irsync daemon on loopback, exporting tree to
+    the client's key, and returns what pulls the tree into the copy beside
+    it. irsync has no local copy, so it takes a daemon; its config turns off
+    everything that would reach the network. The pull compares files by
+    checksum (-c): filegen may change a file and set its time back, which
+    the size and time alone would miss."""
     d = Smoke.dir
     server, client, copy = f"{d}/server", f"{d}/client", f"{d}/copy"
     os.makedirs(f"{server}/config/irsync", exist_ok=True)
     os.makedirs(client, exist_ok=True)
     with open(f"{server}/config/irsync/irsync.toml", "w", newline="\n") as f:
         f.write('[daemon]\nrelay = "disabled"\nportmap = false\ndht = false\ndns = false\nmdns = false\n')
+    # irsync refuses a config others may read, on Unix; Windows ignores it.
+    os.chmod(f"{server}/config/irsync/irsync.toml", 0o600)
     # Its last line; the line that names the command goes with the rest.
-    cmd, env = irsync_cmd(client, "id", "show")
+    cmd, env = irsync_cmd(irsync, client, "id", "show")
     lines = output(cmd, env=env).split("\n")
     client_id = lines[-1]
-    irsync_in(server, "export", "add", "m:" + native_path(f"{d}/tree"))
-    irsync_in(server, "grant", "add", "m", client_id)
+    irsync_in(irsync, server, "export", "add", "m:" + native_path(tree))
+    irsync_in(irsync, server, "grant", "add", "m", client_id)
     print(f"\n== irsync daemon in {server}", flush=True)
-    cmd, env = irsync_cmd(server, "daemon", "--listen", "127.0.0.1:0")
+    cmd, env = irsync_cmd(irsync, server, "daemon", "--listen", "127.0.0.1:0")
     with open(f"{server}/daemon.out", "w") as out, open(f"{server}/daemon.err", "w") as errf:
         Smoke.daemon = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                         stderr=errf)
@@ -567,9 +582,21 @@ def smoke_irsync():
         i += 1
         time.sleep(0.1)
     daemon_id = lines_after(read(f"{server}/daemon.out"), "endpoint id: ")
-    irsync_in(client, "-q", "--address", addr, "-a", f"{daemon_id}:m/", f"{copy}/")
-    run([built("fileset"), "check", "--quiet", "--manifest", f"{d}/tree/.fileset.sqlite", copy])
-    stop_smoke_daemon()
+
+    def pull():
+        irsync_in(irsync, client, "-q", "--address", addr, "-a", "-c", "--delete",
+                  f"{daemon_id}:m/", f"{copy}/")
+    return pull
+
+
+def release_smoke_run(programs):
+    """The smoke run with the release's own irsync and fileset, from the
+    archive unpacked in programs: the tests run a debug build, so this is
+    the one place the optimised build copies files (#711). filegen only
+    makes the tree, so a debug build of it does."""
+    run(["cargo", "build", "--locked", "-p", "filegen"])
+    exe = ".exe" if os_name == "Windows" else ""
+    smoke_run(built("filegen"), f"{programs}/fileset{exe}", f"{programs}/irsync{exe}")
 
 
 def workspace_crates():
@@ -663,7 +690,7 @@ def job_check():
         run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))])
         run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
-        smoke_tools()
+        smoke_run(built("filegen"), built("fileset"), built("irsync"))
         smoke_cmd_stand_ins()
 
 
@@ -1016,6 +1043,12 @@ def job_release_build_windows(target):
         err(f"ci.sh: {path} holds man pages: {' '.join(pages)}")
         raise Failed(1)
 
+    unpacked = tempfile.mkdtemp()
+    at_exit.append(lambda: shutil.rmtree(unpacked, ignore_errors=True))
+    with zipfile.ZipFile(path) as z:
+        z.extractall(unpacked)
+    release_smoke_run(unpacked)
+
     print("\n== our PowerShell installer installs from the zip", flush=True)
     # The other Windows zip was not built here; a stand-in fills in its
     # checksum. The installer picks this machine's own.
@@ -1094,6 +1127,11 @@ def job_release_build():
             shutil.rmtree(pages, ignore_errors=True)
             raise Failed(1)
     shutil.rmtree(pages, ignore_errors=True)
+
+    unpacked = tempfile.mkdtemp()
+    at_exit.append(lambda: shutil.rmtree(unpacked, ignore_errors=True))
+    run(["tar", "-xJf", f"target/distrib/irsync-{target}.tar.xz", "-C", unpacked])
+    release_smoke_run(f"{unpacked}/irsync-{target}")
 
     print("\n== our installer installs from the tarball", flush=True)
     tmp = tempfile.mkdtemp()
