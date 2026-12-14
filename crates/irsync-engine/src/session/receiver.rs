@@ -89,6 +89,8 @@ pub(super) enum Done {
     Planned(Box<Planned>),
     /// A hard link to place once every regular file is placed.
     Linked(Box<Linked>),
+    /// The planner made an item the destination did not have.
+    Created,
     PlannerFinished(Box<PlannerReport>),
     /// `--delete-before`: every candidate is known; delete once both
     /// listings have ended and reply with what was deleted.
@@ -479,6 +481,7 @@ impl Receiver {
             action: action as i32,
             entry: Some(entry.clone()),
             append_from,
+            created: again.created,
         });
         // Requested as the files of a resumed plan are, within the cap, and
         // itemized once its chunk list is resolved (bounded by the files in
@@ -504,6 +507,8 @@ impl Receiver {
                 path: name,
                 entry: link,
                 target: path.clone(),
+                // Kept at the destination: linked again, not created.
+                created: false,
             });
         }
         self.queued
@@ -582,6 +587,9 @@ impl Receiver {
             report.created,
         );
         self.plan_complete = true;
+        // Saved now, not with the next round: a connection lost before
+        // then would plan again rather than resume this plan.
+        self.persist.flush().await;
     }
 
     /// Waits for this side's walk to end and records its problems.
@@ -1025,6 +1033,7 @@ impl Receiver {
                     action: p.action as i32,
                     entry: Some(p.entry.clone()),
                     append_from: p.append_from,
+                    created: p.created,
                 });
                 let p = *p;
                 self.register(
@@ -1053,7 +1062,11 @@ impl Receiver {
                     append_from: p.append_from,
                 }));
             }
+            Done::Created => self.persist.made(),
             Done::PlannerFinished(mut r) => {
+                // What earlier connections created is there now, so this
+                // plan did not count it.
+                r.created += self.persist.created_before();
                 self.max_id = self.max_id.max(r.max_id);
                 self.regular = std::mem::take(&mut r.regular);
                 self.kept_links = Some(std::mem::take(&mut r.kept_links));

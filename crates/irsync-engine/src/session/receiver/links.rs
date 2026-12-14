@@ -22,6 +22,7 @@ impl Receiver {
             action: Action::Whole as i32,
             entry: Some(l.entry.clone()),
             append_from: 0,
+            created: l.created,
         });
         self.links.push(l);
     }
@@ -37,6 +38,8 @@ impl Receiver {
                 path: path.clone(),
                 entry: entry.clone(),
                 target,
+                // Already stored: only `on_linked` reads this.
+                created: false,
             }),
             Err(_) => self
                 .errors
@@ -112,7 +115,7 @@ impl Receiver {
                 tracing::info!(?path, target = ?l.target, "no longer a hard link; sending it as a file");
                 // Its stored plan entry is a link: done with, so a resumed
                 // session does not link it after all.
-                self.persist.done(l.file_id);
+                self.persist.withdrawn(l.file_id);
                 self.plan_again(path, entry).await;
             }
             Some(_) => anyhow::bail!("protocol error: Unlinked with an entry of another kind"),

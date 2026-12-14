@@ -870,6 +870,8 @@ pub(super) struct Persister {
     rec: SessionRecord,
     /// Bytes counted by earlier connections of this session.
     base_bytes: u64,
+    /// Items earlier connections of this session created.
+    base_created: u64,
     /// Position of each file id in `rec.plan.entries`.
     planned: HashMap<u64, usize>,
     done: HashSet<u64>,
@@ -918,6 +920,7 @@ impl Persister {
         let mut p = Persister {
             index: ctx.index().clone(),
             base_bytes: rec.progress.bytes_transferred,
+            base_created: rec.progress.created,
             rec,
             planned,
             done,
@@ -1024,11 +1027,39 @@ impl Persister {
         &self.rec.progress.placed
     }
 
+    /// A planned file was placed: if the destination did not have it,
+    /// the session created it.
     pub fn done(&mut self, file_id: u64) {
+        if self.done.insert(file_id) {
+            self.rec.progress.done_file_ids.push(file_id);
+            let i = self.planned.get(&file_id);
+            if i.is_some_and(|&i| self.rec.plan.entries[i].created) {
+                self.rec.progress.created += 1;
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// A planned file is done with but was not placed (a hard link sent
+    /// again as a file of its own): it created nothing.
+    pub fn withdrawn(&mut self, file_id: u64) {
         if self.done.insert(file_id) {
             self.rec.progress.done_file_ids.push(file_id);
             self.dirty = true;
         }
+    }
+
+    /// The planner made an item the destination did not have (a
+    /// directory, a link or a special file).
+    pub fn made(&mut self) {
+        self.rec.progress.created += 1;
+        self.dirty = true;
+    }
+
+    /// What earlier connections of this session created: a connection that
+    /// plans again finds those items there, and starts its count from this.
+    pub fn created_before(&self) -> u64 {
+        self.base_created
     }
 
     /// This connection's byte count so far.
@@ -1215,6 +1246,31 @@ mod tests {
             .unwrap()
             .expect("a stored session");
         SessionRecord::from_row(&row).unwrap()
+    }
+
+    /// The created count: a planned file counts once placed, and only if
+    /// the destination did not have it; a withdrawn one never; an item the
+    /// planner made at once.
+    #[tokio::test]
+    async fn counts_what_the_session_created() {
+        let t = super::super::engine::test_ctx().await;
+        let mut p = Persister::start(&t.ctx).await;
+        let new = |id, path| PlanEntry {
+            created: true,
+            ..entry(id, path)
+        };
+        p.plan(new(1, "a"));
+        p.plan(entry(2, "b"));
+        p.plan(new(3, "c"));
+        p.done(1);
+        p.done(1);
+        p.done(2);
+        p.withdrawn(3);
+        p.made();
+        assert_eq!(p.rec.progress.created, 2);
+        assert_eq!(p.created_before(), 0);
+        p.flush().await;
+        assert_eq!(stored(&p).progress.created, 2);
     }
 
     /// Entries added and replaced over several saves read back as the

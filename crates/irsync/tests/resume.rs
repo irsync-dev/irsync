@@ -487,6 +487,48 @@ async fn incomplete_plan_resumes_with_fresh_listing() {
     .await;
 }
 
+/// A session whose plan was not saved complete before the drop plans
+/// again on the next connection. What the first connection created is at
+/// the destination by then, but still counts as created: `--stats` shows
+/// the same count as an undisturbed run (#704).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incomplete_plan_resume_reports_the_created_count() {
+    within60(async {
+        let opts = archive_opts();
+        // Pull: the client is the receiver, so its stored plan decides.
+        let flow = Flow::Pull;
+        let h = Harness::new().await;
+        twenty_files(h.src(flow));
+        h.daemon.sender_parallel(4);
+        h.daemon.fault.drop_after_files(5);
+        let (first, _) = h
+            .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
+            .await;
+        assert!(first.is_err());
+        let id = h.daemon.session_ids()[0];
+
+        // As if the connection had dropped before the complete plan was saved.
+        let mut ix =
+            irsync_engine::index::Index::open(h.client_state.path(), h.local.path()).unwrap();
+        let row = ix.load_session_by_id(&id).unwrap().expect("stored session");
+        let mut rec = irsync_engine::session::SessionRecord::from_row(&row).unwrap();
+        assert!(
+            !rec.progress.done_file_ids.is_empty(),
+            "nothing placed in run 1"
+        );
+        rec.plan.plan_complete = false;
+        ix.save_session(&rec.to_row()).unwrap();
+        drop(ix);
+
+        let (out, _) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
+        let out = out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(out.resumed);
+        // The files and the directory.
+        assert_eq!(out.created, FILES as u64 + 1);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unknown_session_falls_back_to_fresh() {
     within60(async {

@@ -165,6 +165,7 @@ mod tests {
                     action: Action::Delta as i32,
                     entry: None,
                     append_from: 0,
+                    created: true,
                 }],
                 plan_complete: true,
                 owner: vec![4; 32],
@@ -174,6 +175,7 @@ mod tests {
                 done_file_ids: vec![1],
                 bytes_transferred: 9,
                 deleted_count: 3,
+                created: 2,
                 placed: vec![irsync_proto::v1::PlacedStat {
                     path: b"a".to_vec(),
                     stat: Some(irsync_proto::v1::SourceStat {
