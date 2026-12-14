@@ -82,7 +82,7 @@ answering, a sync waits 15 seconds, then stops and says what to check.
 Without SSH, set the server up by hand:
 
 ```sh
-irsync id show                             # client: the last line is its EndpointId
+irsync id add                              # client: prints its EndpointId
 irsync export add photos:/srv/photos       # server: prints the daemon's EndpointId
 irsync grant add photos <client-id>        # server: let the client's key in
 irsync daemon                              # server: serve until interrupted

@@ -547,7 +547,7 @@ fn nothing_is_generated_on_the_side_with_a_passphrase_file() {
     let e = load_or_generate(&path, &with_file, "irsync").unwrap_err();
     assert!(matches!(e, IdentityError::NoKeyWithPassphraseFile(ref p) if p == &path));
     let msg = e.to_string();
-    assert!(msg.contains("id generate --passphrase-file") && msg.contains("id_ed25519"));
+    assert!(msg.contains("id add --passphrase-file") && msg.contains("id_ed25519"));
     assert!(!d.path().join("sub").exists());
     // The same through the client's resolution, with and without an ssh path that is absent.
     let absent = d.path().join("no-ssh-key");

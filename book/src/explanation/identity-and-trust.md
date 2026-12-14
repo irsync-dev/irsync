@@ -28,7 +28,7 @@ on one machine and reach each other:
   `irsync show` needs it. `irsync show` prints ids cut short unless you add
   `--redacted=no`.
 
-A key is the identity for good. Replacing it with `irsync id generate --force`
+A key is the identity for good. Replacing it with `irsync id add --force`
 gives the machine a new `EndpointId`: every grant made for the old one stops
 matching, and every client that pinned the old daemon id fails to connect.
 Only file-based keys work; see

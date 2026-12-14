@@ -17,14 +17,14 @@ On Windows the config directory is `%APPDATA%\irsync`; see
 | `irsync.toml` | The whole configuration: `state_dir`, `[defaults]`, `[daemon]`, `[telemetry]`, the `[servers.*]` and `[clients.*]` tables, and the `[exports.*]` tables. `--config PATH` names another file, and its lock sits beside it. The keys below stay in the config directory all the same, unless `[defaults] identity` and `[daemon] identity` in that file name other paths. See [Configuration](configuration.md). |
 | `irsync.toml.lock` | Present only while a management command edits the file. See [Management commands](management.md#editing-rules). |
 | `id_ed25519`, `id_ed25519.pub` | The client's key, generated when no other key serves. See [Configuration](configuration.md#identity-and-state). |
-| `daemon_ed25519`, `daemon_ed25519.pub` | The daemon's key, `[daemon] identity`, generated when missing by the daemon or `irsync export add`, or on demand by `irsync id generate --daemon`. |
+| `daemon_ed25519`, `daemon_ed25519.pub` | The daemon's key, `[daemon] identity`, generated when missing by the daemon or `irsync export add`, or on demand by `irsync id add daemon`. |
 
 Generated private keys are written with mode 0600, in OpenSSH format. irsync
 refuses a key that other users can read or write; see
 [File permissions](configuration.md#file-permissions). On Windows there are
 no modes and nothing is checked; see [Known limitations](limitations.md#windows).
-The `.pub` file beside each holds the public key line. `irsync id show` prints the
-`EndpointId` of either key, under a `client:` or `daemon:` label; see
+The `.pub` file beside each holds the public key line. `irsync id list` prints the
+`EndpointId` of each key, on a `client` or `daemon` line; see
 [the `id` commands](management.md#id).
 
 A new `irsync.toml` is written with mode 0600, since it names exports, peers

@@ -154,25 +154,25 @@ running, so step 4 would start a second one, and step 5 would replace the
 
 ### 1. Find the client's EndpointId
 
-On the client, print its identity:
+On the client, make its identity:
 
 ```sh
-irsync id show
+irsync id add
 ```
 
-Under the `client:` label, the first line is the public key in OpenSSH form,
-the second the client's `EndpointId`, 64 hexadecimal characters:
+It prints the client's `EndpointId`, 64 hexadecimal characters, after the
+word `client`:
 
 ```text
-client:
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKPkdT5ep05k50XpxNELD9dR2+AwSddC6w6lRciXA9+6 irsync
-a3e4753e5ea74e64e745e9c4d10b0fd751dbe03049d742eb0ea545c89703dfba
+client a3e4753e5ea74e64e745e9c4d10b0fd751dbe03049d742eb0ea545c89703dfba
 ```
 
-If the client already has an ssh key at `~/.ssh/id_ed25519`, `irsync` uses it
-instead of generating one, and reads it without changing it.
+If the client already has an identity, `irsync id add` says so and changes
+nothing; `irsync id list` prints it. That is the case when it has an ssh key
+at `~/.ssh/id_ed25519`: `irsync` uses that key instead of making one, and
+reads it without changing it.
 
-Copy the last line. You paste it on the server in step 3.
+Copy the id. You paste it on the server in step 3.
 
 ### 2. Export two directories on the server
 
@@ -189,9 +189,9 @@ irsync export add backup:/backup
 daemon's `EndpointId` on stdout. Copy it. You paste it on the client in
 step 5.
 
-This is the ID clients connect to. `irsync id show --daemon` prints it again
-later. Plain `irsync id show` on the server prints the server's *client*
-identity, which is a different key: nothing answers to it, so a client given
+This is the ID clients connect to. `irsync id list` prints it again later,
+on its `daemon` line. The `client` line is the server's *client* identity,
+which is a different key: nothing answers to it, so a client given
 that one waits, then gives up with a message that points at
 `irsync id show --daemon`
 (see [Troubleshoot a first sync](../how-to/troubleshooting.md#a-host-added-by-hand-never-answers)).

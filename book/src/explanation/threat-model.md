@@ -294,7 +294,7 @@ symlink while a sync runs in a tree they can write.
 **What is left:**
 
 - Whoever can read a private key file is that identity. An encrypted key
-  (`irsync id generate --passphrase-file`) helps against a copied file.
+  (`irsync id add --passphrase-file`) helps against a copied file.
 - irsync does not defend a sync against another user who can write in the
   source or destination tree while it runs. Do not sync as root into, or
   out of, a tree that other users can change.

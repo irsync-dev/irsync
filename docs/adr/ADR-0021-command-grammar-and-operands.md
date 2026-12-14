@@ -221,6 +221,16 @@ stops looking for a command once it has seen any flag, global or not.
 The issue also offered guessing whether `sync` is a path. Rejected: less
 predictable, and the other command names do not do it either.
 
+### A command on its own, again (2026-12-14, [#519](https://github.com/irsync-dev/irsync/issues/519))
+
+1. **Help for every command that needs more words.** Chosen by the
+   maintainer. One rule, and no command runs something the user did not
+   name.
+2. **A default action everywhere, with a note that says which one ran.**
+   Rejected: a bare `remote HOST` or `pair` has no harmless default, so
+   the rule would still have exceptions; and a failing default (a config
+   the mode check refuses) hides that a command ran at all.
+
 ### Remote paths and single files
 
 Not recorded at the time as competing options. The decisions below name
@@ -472,7 +482,7 @@ rulings, each recorded with its cost if wrong:
   `book/src/reference/limitations.md`; the same already happened with
   `a/ b/`.
 
-### 4. A noun on its own runs `list` (2026-11-16, [#32](https://github.com/irsync-dev/irsync/issues/32), [#39](https://github.com/irsync-dev/irsync/pull/39))
+### 4. A noun on its own runs `list` (2026-11-16, [#32](https://github.com/irsync-dev/irsync/issues/32), [#39](https://github.com/irsync-dev/irsync/pull/39); replaced by decision 7)
 
 We will run `list` when `id`, `host`, `export` or `grant` is given
 with no subcommand, and add `irsync id list`. `irsync id show` keeps its
@@ -611,9 +621,48 @@ form the rsync-compatible shorthand, not legacy.
 - `irsync sync localdir`, and `irsync list` with no operand or two, are
   usage errors.
 
+### 7. A command on its own prints help; `id` gets `add`, `set` and `remove` (2026-12-14, [#519](https://github.com/irsync-dev/irsync/issues/519))
+
+This replaces decision 4. A command that needs more words, typed
+alone, prints a short help with examples and exits 2: the nouns
+`server`, `client`, `export`, `grant`, `id` and `config`, `remote`,
+`remote SERVER` and the remote nouns, `index` and `pair`. A file flag
+(`irsync client --config C`) is no verb: still the help. `daemon`, `gc`
+and `show` need no more words and run.
+
+`irsync` alone prints its own short help, the command list and a few
+examples, not the sync options of `--help`. A lone first word that is no
+command and no existing path, made of letters, digits, `-` and `_`
+(`irsync bogus`), is reported as `unrecognized command`, with the same
+short help. Anything that looks like a path (`./bogus`, `.`) is still a
+sync that lacks its destination.
+
+`id` reads like the other nouns:
+
+- `id list` prints one line per identity, `client ID` then `daemon ID`,
+  and makes no key (it used to make the client's).
+- `id add [-f] [NAME]` makes one: `client` by default, or `daemon`.
+  Other names are refused for now. It refuses an identity that exists,
+  also when that is the user's ssh key, without `-f`.
+- `id set NAME KEYFILE` copies a private key into place. The issue asked
+  for `id set NAME ENDPOINTID`, but an EndpointId is only the public half
+  of a key: nothing can be set from it. The file is copied byte for byte,
+  so an encrypted key stays encrypted.
+- `id remove -f NAME` deletes the key and its `.pub`; without `-f` it
+  only says what it would delete. It never deletes the ssh key.
+- `id show` and `id generate` stay as hidden commands, so scripts and
+  the stress harness that read their output keep working. `--out` is on
+  `generate` only.
+
+The help is built by clap itself: in `Args::try_parse_from`, a group
+parsed without its subcommand is parsed again, alone, as a copy of that
+subcommand with `arg_required_else_help`, which gives clap's own help
+error. The messages that name `id show --daemon` after a failed dial
+still do; that command still works.
+
 ### What is true now
 
-The six decisions stand. Later work changed these details; the code and
+Decisions 1 to 3, 5 and 6 stand; decision 7 replaced decision 4. Later work changed these details; the code and
 the book are the reference.
 
 - **The nouns.** `host` was split into `server` (a daemon this machine
@@ -768,17 +817,9 @@ the book are the reference.
 
 ### Open points
 
-- [#519](https://github.com/irsync-dev/irsync/issues/519): bare commands
-  still react in five ways. The nouns run `list`; `daemon`, `gc` and
-  `show` run straight away; `remote` prints help; `remote HOST` gives a
-  clap error that asks for a subcommand; `index` and `pair` give a clap
-  error for a missing argument. `irsync` alone or `irsync bogus` asks for
-  `<SRC>... <DEST>`, because an unknown word is read as a source path.
-  One rule is to be picked.
-- [#485](https://github.com/irsync-dev/irsync/issues/485): `irsync id`
-  and `irsync show` create a missing client key. That was the deliberate
-  call of decision 4; whether display-only commands should do so is to
-  be revisited.
+- [#485](https://github.com/irsync-dev/irsync/issues/485): `irsync show`
+  creates a missing client key. `id list` no longer does (decision 7);
+  whether `show` should is to be revisited.
 - [#456](https://github.com/irsync-dev/irsync/issues/456): a dry-run
   push with `all_paths` can create a directory on the server, in the
   automatic-export step that runs before the session.
@@ -882,8 +923,6 @@ All six decisions are built. Where to look today:
 
 ### When to revisit
 
-- When [#519](https://github.com/irsync-dev/irsync/issues/519) picks one
-  rule for bare commands: it may change what a noun alone does.
 - When [#485](https://github.com/irsync-dev/irsync/issues/485) is
   decided: it changes which commands create a key.
 - If a new command name collides with a path people really sync by its

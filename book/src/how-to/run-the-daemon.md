@@ -59,7 +59,7 @@ gets `--config` explicitly.
    sudo -u irsync irsync client add myclient <id> --config /etc/irsync/irsync.toml
    sudo -u irsync irsync grant add photos myclient --config /etc/irsync/irsync.toml
    sudo -u irsync irsync config set daemon.listen 0.0.0.0:4433 --config /etc/irsync/irsync.toml
-   sudo -u irsync irsync id show --daemon --config /etc/irsync/irsync.toml
+   sudo -u irsync irsync id list --config /etc/irsync/irsync.toml
    sudo -u irsync irsync show --config /etc/irsync/irsync.toml
    ```
 
@@ -77,8 +77,9 @@ if it fixes the ownership afterwards.
 `irsync show` hides names, folders and ids by default. Add `--redacted=no` to
 see the real values. See [Management commands](../reference/management.md#show).
 
-`irsync show` and `irsync id show -a` also load the client key that
-`[defaults] identity` names in the same file, and generate it if it is missing.
+`irsync show` also loads the client key that `[defaults] identity` names in
+the same file, and generates it if it is missing. `irsync id list` loads it
+too, but makes none.
 
 ### Do not run it as root
 

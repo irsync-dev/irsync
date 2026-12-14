@@ -12,8 +12,8 @@ use crate::cli::progress::screen::{LogWriter, Screen, WriterTerm};
 use crate::cli::progress::Reporter;
 use crate::cli::{
     Args, ClientArgs, ClientCmd, Command, ConfigArgs, ConfigCmd, DaemonArgs, ExportArgs, ExportCmd,
-    FilesArgs, GrantArgs, GrantCmd, IdArgs, IdCmd, IndexArgs, LogArgs, PairArgs, RemoteArgs,
-    ServerAddArgs, ServerArgs, ServerCmd,
+    FilesArgs, GrantArgs, GrantCmd, IdArgs, IdCmd, IdName, IndexArgs, LogArgs, PairArgs,
+    RemoteArgs, ServerAddArgs, ServerArgs, ServerCmd,
 };
 use crate::ssh::onboard::SetupFlags;
 use anyhow::{bail, Context};
@@ -747,7 +747,10 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
 /// `irsync remote SERVER COMMAND`: one change or one read of the
 /// server's config, printed as the same command prints it locally.
 fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
-    let plan = match remote::plan(&r.server, &r.cmd) {
+    let Some(cmd) = &r.cmd else {
+        unreachable!("parsing turns a bare `remote HOST` into its help")
+    };
+    let plan = match remote::plan(&r.server, cmd) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("irsync remote: {}", escape_text(&format!("{e:#}")));
@@ -1437,14 +1440,178 @@ fn identity_of(
 }
 
 fn run_id(i: &IdArgs, log: LogArgs, files: &FilesArgs) -> i32 {
-    // A noun alone lists.
+    // Parsing turns a bare `id` into its help.
     match i.cmd.as_ref().unwrap_or(&IdCmd::List) {
         IdCmd::List => id_list(files),
+        IdCmd::Add { name, force } => id_add(files, log, (*name).into(), *force),
+        IdCmd::Set { name, key } => id_set(files, log, (*name).into(), key),
+        IdCmd::Remove { name, force } => id_remove(files, log, (*name).into(), *force),
         IdCmd::Show { daemon, all } => id_show(files, log, *daemon, *all),
         IdCmd::Generate { daemon, out, force } => {
             id_generate(files, log, *daemon, out.as_deref(), *force)
         }
     }
+}
+
+/// The key file of `role`, and the user's ssh key when that serves as
+/// the client's while there is nothing at the file.
+fn id_path(f: &FilesArgs, settings: &Settings, role: IdRole) -> (PathBuf, Option<PathBuf>) {
+    match role {
+        // `--identity` names the client's key for every command, and is
+        // then the whole answer.
+        IdRole::Client => match &f.identity {
+            Some(p) => (p.clone(), None),
+            None => (settings.identity.clone(), settings.ssh_identity.clone()),
+        },
+        IdRole::Daemon => (settings.daemon.identity.clone(), None),
+    }
+}
+
+/// Writes a new key pair at `path`, encrypted with `--passphrase-file`
+/// when given; replaces an existing file only with `force`.
+fn write_key(
+    f: &FilesArgs,
+    log: LogArgs,
+    settings: &Settings,
+    path: &Path,
+    comment: &str,
+    force: bool,
+) -> anyhow::Result<iroh::SecretKey> {
+    let allow_open = settings.unsafe_config_allowed;
+    // Read the passphrase before touching any file: a bad file must
+    // leave nothing written and nothing removed.
+    let passphrase = match &f.passphrase_file {
+        None => None,
+        Some(p) => {
+            // `File` already names the path; say it once.
+            let pass = irsync_engine::identity::read_passphrase_file(p, allow_open).map_err(
+                |e| match e {
+                    irsync_engine::identity::IdentityError::File { path, source } => {
+                        anyhow::anyhow!("reading passphrase file: {}: {source}", path.display())
+                    }
+                    e => e.into(),
+                },
+            )?;
+            if pass.is_empty() {
+                return Err(
+                    irsync_engine::identity::IdentityError::EmptyPassphraseFile(p.clone()).into(),
+                );
+            }
+            Some(pass)
+        }
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let pub_path = pub_path_of(path);
+    if force {
+        for p in [path, &pub_path] {
+            if p.symlink_metadata().is_ok() {
+                std::fs::remove_file(p).with_context(|| format!("removing {}", p.display()))?;
+            }
+        }
+    }
+    let secret =
+        irsync_engine::identity::generate_openssh_with(path, comment, passphrase.as_deref())?;
+    say!(log, "wrote {} and {}", path.display(), pub_path.display());
+    Ok(secret)
+}
+
+/// `KEY.pub` beside `KEY`.
+fn pub_path_of(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".pub");
+    PathBuf::from(p)
+}
+
+/// `irsync id add`: a new identity, printed as `id list` prints it.
+/// Replaces one only with `force`.
+fn id_add(f: &FilesArgs, log: LogArgs, role: IdRole, force: bool) -> i32 {
+    finish(
+        "id add",
+        (|| {
+            let settings = Config::load(&file_paths(f))?.settings;
+            let (path, ssh) = id_path(f, &settings, role);
+            let key = irsync_engine::identity::client_key_path(&path, ssh.as_deref());
+            if !force && key.symlink_metadata().is_ok() {
+                let r = role.label();
+                if key != path {
+                    anyhow::bail!(
+                        "the {r} identity exists already: your ssh key {}; \
+                         `irsync id add --force {r}` makes an irsync key at {} that takes its place",
+                        key.display(),
+                        path.display()
+                    );
+                }
+                anyhow::bail!(
+                    "the {r} identity exists already: {}; `irsync id add --force {r}` \
+                     replaces it, and every grant made for it stops working",
+                    path.display()
+                );
+            }
+            let secret = write_key(f, log, &settings, &path, role.comment(), force)?;
+            println!("{} {}", role.label(), secret.public());
+            Ok(())
+        })(),
+    )
+}
+
+/// `irsync id set`: copies a key into place as the identity.
+fn id_set(f: &FilesArgs, log: LogArgs, role: IdRole, key: &Path) -> i32 {
+    finish(
+        "id set",
+        (|| {
+            let settings = Config::load(&file_paths(f))?.settings;
+            let pass = PassphraseSource::from_env(
+                f.passphrase_file.clone(),
+                settings.unsafe_config_allowed,
+            );
+            let (path, _) = id_path(f, &settings, role);
+            let secret = irsync_engine::identity::install_key(key, &path, role.comment(), &pass)
+                .with_context(|| format!("key {}", key.display()))?;
+            say!(log, "copied {} to {}", key.display(), path.display());
+            println!("{} {}", role.label(), secret.public());
+            Ok(())
+        })(),
+    )
+}
+
+/// `irsync id remove`: deletes an identity's key and `.pub`, only with
+/// `force`. The user's ssh key is never irsync's to delete.
+fn id_remove(f: &FilesArgs, log: LogArgs, role: IdRole, force: bool) -> i32 {
+    finish(
+        "id remove",
+        (|| {
+            let settings = Config::load(&file_paths(f))?.settings;
+            let (path, ssh) = id_path(f, &settings, role);
+            let r = role.label();
+            if path.symlink_metadata().is_err() {
+                if let Some(ssh) = ssh.filter(|s| s.symlink_metadata().is_ok()) {
+                    anyhow::bail!(
+                        "the {r} identity is your ssh key {}; irsync does not remove it",
+                        ssh.display()
+                    );
+                }
+                anyhow::bail!("no {r} identity at {}", path.display());
+            }
+            if !force {
+                anyhow::bail!(
+                    "this deletes the {r} key {} for good, and every grant made for it \
+                     stops working; `irsync id remove --force {r}` deletes it",
+                    path.display()
+                );
+            }
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            let pub_path = pub_path_of(&path);
+            if pub_path.symlink_metadata().is_ok() {
+                std::fs::remove_file(&pub_path)
+                    .with_context(|| format!("removing {}", pub_path.display()))?;
+            }
+            say!(log, "removed {}", path.display());
+            Ok(())
+        })(),
+    )
 }
 
 /// `irsync id generate`: writes the key pair, prints the public key line
@@ -1462,70 +1629,20 @@ fn id_generate(
             // The config is read first, also when --out names the key: it
             // says whether an open passphrase file may be used.
             let settings = Config::load(&file_paths(f))?.settings;
-            let allow_open = settings.unsafe_config_allowed;
-            let (path, comment) = match out {
-                Some(p) => (
-                    p.to_path_buf(),
-                    if daemon { "irsync-daemon" } else { "irsync" },
-                ),
-                None => {
-                    if daemon {
-                        (settings.daemon.identity, "irsync-daemon")
-                    } else {
-                        // `--identity` names the client's key for every command.
-                        (f.identity.clone().unwrap_or(settings.identity), "irsync")
-                    }
-                }
+            let role = if daemon {
+                IdRole::Daemon
+            } else {
+                IdRole::Client
             };
-            // Read the passphrase before touching any file: a bad file must
-            // leave nothing written and nothing removed.
-            let passphrase = match &f.passphrase_file {
-                None => None,
-                Some(p) => {
-                    // `File` already names the path; say it once.
-                    let pass = irsync_engine::identity::read_passphrase_file(p, allow_open)
-                        .map_err(|e| match e {
-                            irsync_engine::identity::IdentityError::File { path, source } => {
-                                anyhow::anyhow!(
-                                    "reading passphrase file: {}: {source}",
-                                    path.display()
-                                )
-                            }
-                            e => e.into(),
-                        })?;
-                    if pass.is_empty() {
-                        return Err(irsync_engine::identity::IdentityError::EmptyPassphraseFile(
-                            p.clone(),
-                        )
-                        .into());
-                    }
-                    Some(pass)
-                }
+            let path = match out {
+                Some(p) => p.to_path_buf(),
+                None => id_path(f, &settings, role).0,
             };
-            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("creating {}", parent.display()))?;
-            }
-            let mut pub_path = path.as_os_str().to_owned();
-            pub_path.push(".pub");
-            let pub_path = PathBuf::from(pub_path);
-            if force {
-                for p in [&path, &pub_path] {
-                    if p.symlink_metadata().is_ok() {
-                        std::fs::remove_file(p)
-                            .with_context(|| format!("removing {}", p.display()))?;
-                    }
-                }
-            }
-            let secret = irsync_engine::identity::generate_openssh_with(
-                &path,
-                comment,
-                passphrase.as_deref(),
-            )?;
-            let line = std::fs::read_to_string(&pub_path)
-                .with_context(|| format!("reading {}", pub_path.display()))?;
-            say!(log, "wrote {} and {}", path.display(), pub_path.display());
-            println!("{}", line.trim());
+            let secret = write_key(f, log, &settings, &path, role.comment(), force)?;
+            println!(
+                "{}",
+                irsync_engine::identity::public_key_line(&secret, role.comment())
+            );
             println!("{}", secret.public());
             Ok(())
         })(),
@@ -1537,6 +1654,15 @@ fn id_generate(
 enum IdRole {
     Client,
     Daemon,
+}
+
+impl From<IdName> for IdRole {
+    fn from(n: IdName) -> IdRole {
+        match n {
+            IdName::Client => IdRole::Client,
+            IdName::Daemon => IdRole::Daemon,
+        }
+    }
 }
 
 impl IdRole {
@@ -1593,7 +1719,7 @@ fn print_daemon_identity(settings: &Settings, pass: &PassphraseSource) -> anyhow
     let path = &settings.daemon.identity;
     if !has_daemon_identity(settings) {
         anyhow::bail!(
-            "no daemon identity at {}; run the daemon once or `irsync id generate --daemon`",
+            "no daemon identity at {}; run the daemon once or `irsync id add daemon`",
             path.display()
         );
     }
@@ -1631,8 +1757,9 @@ fn id_show(f: &FilesArgs, log: LogArgs, daemon: bool, all: bool) -> i32 {
     )
 }
 
-/// `irsync id list`: every identity this machine has. The client's is
-/// generated when missing; the daemon's is printed only when it exists.
+/// `irsync id list`: one `ROLE ENDPOINTID` line per identity this
+/// machine has, the client's first. Makes none. A key that cannot be
+/// looked at is an error, not an identity left out.
 fn id_list(f: &FilesArgs) -> i32 {
     finish(
         "id list",
@@ -1642,16 +1769,27 @@ fn id_list(f: &FilesArgs) -> i32 {
                 f.passphrase_file.clone(),
                 settings.unsafe_config_allowed,
             );
-            print_client_identity(f.identity.as_deref(), &settings, &pass)?;
-            // Only a missing file means "no daemon here". A key that
-            // cannot be looked at is an error, not a daemon left out.
-            let path = &settings.daemon.identity;
-            match path.symlink_metadata() {
-                Ok(_) => print_daemon_identity(&settings, &pass)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(e).with_context(|| format!("daemon identity {}", path.display()))
+            let mut any = false;
+            for role in [IdRole::Client, IdRole::Daemon] {
+                let (path, ssh) = id_path(f, &settings, role);
+                let key = irsync_engine::identity::client_key_path(&path, ssh.as_deref());
+                let what = || format!("{} identity {}", role.label(), key.display());
+                match key.symlink_metadata() {
+                    Ok(_) => {
+                        let secret = irsync_engine::identity::load_identity_interactive(key, &pass)
+                            .with_context(what)?;
+                        println!("{} {}", role.label(), secret.public());
+                        any = true;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e).with_context(what),
                 }
+            }
+            if !any {
+                eprintln!(
+                    "irsync: no identity yet; `irsync id add` makes the client's, \
+                     `irsync id add daemon` the daemon's"
+                );
             }
             Ok(())
         })(),
