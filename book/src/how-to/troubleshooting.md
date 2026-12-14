@@ -237,8 +237,8 @@ NATs.
 
 **Fix.** Run [your own relay](direct-and-relay.md#use-your-own-relay), or
 accept n0's with `--relay transfer` (the daemon needs `relay = "transfer"` too).
-When the direct path only needs more time, raise `--direct-timeout`. Keep
-`--idle-timeout` above it. See
+When the direct path only needs more time, raise `--direct-timeout`, and the
+daemon's `direct_timeout` to match. See
 [What the default does](direct-and-relay.md#what-the-default-does).
 
 ## The transfer is slow and says `relay`

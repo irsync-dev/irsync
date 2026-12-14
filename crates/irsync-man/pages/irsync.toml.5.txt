@@ -232,8 +232,9 @@ relay
 direct_timeout
 
   Default: 15s. How long a sync waits for a direct path, or for your own
-  relay, before it stops. Written as for reconnect. Keep idle_timeout above
-  it. Flag: --direct-timeout.
+  relay, before it stops. Written as for reconnect. The wait for the daemon's
+  first answer lasts at least this plus 5 seconds, whatever idle_timeout says.
+  Flag: --direct-timeout.
 
 dht
 
@@ -475,8 +476,9 @@ relay
 direct_timeout
 
   Default: 15s. After it reads a push or pull request, how long the daemon
-  waits for a path it allows before it closes the connection. Keep clients'
-  idle_timeout above it.
+  waits for a path it allows before it closes the connection. A client waits
+  for that answer its own direct_timeout plus 5 seconds, so keep the two
+  alike, or keep clients' idle_timeout above it.
 
 dht
 

@@ -63,9 +63,12 @@ n0's relay before the close.
 - On the daemon: `irsync config set daemon.direct_timeout 30s`
 
 The flag wins over the server's key, which wins over `[defaults]`, which wins
-over the built-in 15 seconds. Keep `idle_timeout` above `direct_timeout`. A
-client whose `--idle-timeout` is shorter gives up waiting for the daemon's
-answer before the daemon can explain.
+over the built-in 15 seconds. The client waits for the daemon's first
+answer at least its own `direct_timeout` plus 5 seconds, even when its
+`--idle-timeout` is shorter, so the daemon has time to explain a refusal.
+The client cannot know the daemon's value: when you raise the daemon's
+`direct_timeout`, raise the clients' to match, or keep their `idle_timeout`
+above it.
 
 ## Allow transfers over n0's relays
 

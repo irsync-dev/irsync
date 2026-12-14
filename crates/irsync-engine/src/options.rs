@@ -81,7 +81,8 @@ pub struct SyncOptions {
     /// `--idle-timeout`; after the dial is resolved, the timeout in force
     /// (`None`: none).
     pub idle_timeout: Option<Duration>,
-    /// `--direct-timeout`; unset: the config decides.
+    /// `--direct-timeout`; unset: the config decides. After the dial is
+    /// resolved, the timeout in force.
     pub direct_timeout: Option<Duration>,
     pub parallel: Option<u32>,
     pub reconnect: Option<Duration>,
