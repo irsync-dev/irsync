@@ -285,11 +285,11 @@ rsync spelling, different meaning.
 
 -v, --verbose
 
-  List each file transferred, and end with rsync's sent … received … and
-  total size is … lines. -vv adds a summary of time, CPU, memory and bytes at
-  the end of each session, and info logs; -vvv debug logs, -vvvv trace logs,
-  -vvvvv also every protocol message (see “Trace and capture the protocol” in
-  the book).
+  List each file transferred and each symlink made, as link -> target, and end
+  with rsync's sent … received … and total size is … lines. -vv adds a summary
+  of time, CPU, memory and bytes at the end of each session, and info logs;
+  -vvv debug logs, -vvvv trace logs, -vvvvv also every protocol message (see
+  “Trace and capture the protocol” in the book).
 
 -q, --quiet
 

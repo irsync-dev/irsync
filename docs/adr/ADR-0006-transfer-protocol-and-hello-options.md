@@ -378,10 +378,12 @@ differ, so it sends the per-item `-i` codes back, and the client turns
 `>` into `<`. Recorded as a wire-compatible addition.
 
 Today: `SyncRequest.itemize` is field 16 and `Itemized` is field 12 of
-`Control`. The client also asks for the codes on `-n -v`, since only the
-daemon knows what a push would transfer. In a dry run, `Itemized.link_target`
-(field 3) carries the target of a symlink the daemon would make, so the
-client can print `link -> target` as rsync does (#706). The flip is in
+`Control`. The client also asks for the codes on `-v`, since only the
+daemon knows what a push would transfer and which links it makes.
+`Itemized.link_target` (field 3) carries the target of a symlink the
+daemon would make (in a dry run) or made, so the client can print
+`link -> target` as rsync does (#706, #715). As in rsync, a link a real
+run makes is itemized once it is there, not when it is planned. The flip is in
 `on_itemized` in `crates/irsync-engine/src/session/sender.rs`. What the user sees is in
 [ADR-0004](ADR-0004-cli-output-and-progress.md).
 

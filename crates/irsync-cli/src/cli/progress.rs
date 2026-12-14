@@ -382,6 +382,11 @@ impl Reporter {
                     self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
                 }
             }
+            Event::Linked(p, target) => {
+                if self.verbosity >= 1 && !self.itemize && !self.listing {
+                    self.line(&format!("{} -> {}", shown(&p), escape_path(&target)));
+                }
+            }
             Event::Itemized(p, code) => {
                 if self.listing {
                     // The root is the listed directory itself; a symlink

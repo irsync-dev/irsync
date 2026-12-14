@@ -761,11 +761,14 @@ impl SenderRole {
         self.ctx
             .bus
             .emit(super::Event::Itemized(path.clone(), code));
-        // `-n -v` lists a link the receiver would make with its target.
-        if self.ctx.opts.dry_run && !i.link_target.is_empty() {
-            self.ctx
-                .bus
-                .emit(super::Event::WouldLink(path, i.link_target));
+        // `-v` lists a link the receiver would make, or made, with its
+        // target.
+        if !i.link_target.is_empty() {
+            self.ctx.bus.emit(if self.ctx.opts.dry_run {
+                super::Event::WouldLink(path, i.link_target)
+            } else {
+                super::Event::Linked(path, i.link_target)
+            });
         }
     }
 

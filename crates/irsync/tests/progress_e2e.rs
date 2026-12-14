@@ -195,6 +195,42 @@ async fn dry_run_pull_lists_files_for_verbose() {
     .await;
 }
 
+/// A link made is reported with its target, for `-v`, on a pull and on a
+/// push, where the daemon makes it (#715); the link is there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn verbose_run_reports_links_made() {
+    within30(async {
+        for flow in [Flow::Pull, Flow::Push] {
+            let h = Harness::new().await;
+            tree(h.src(flow));
+            let (out, events) = run(&h, &opts(&["-v"]), flow).await;
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            let links: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Linked(p, t) => Some((p.as_bytes().to_vec(), t.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                links,
+                vec![(b"d/link".to_vec(), b"top.txt".to_vec())],
+                "{flow:?}"
+            );
+            assert!(
+                !events.iter().any(|e| matches!(e, Event::WouldLink(..))),
+                "{flow:?}"
+            );
+            assert_eq!(
+                fs::read_link(h.dst(flow).join("d/link")).unwrap(),
+                std::path::Path::new("top.txt"),
+                "{flow:?}"
+            );
+        }
+    })
+    .await;
+}
+
 /// A push's planner runs on the daemon, which sends each symlink's target
 /// with its itemize code, so `-n -v` lists links on a push too (#706).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
