@@ -23,11 +23,11 @@ fn state_line(dir: &Path) -> String {
 fn auto_export_dir_dir_is_itself() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(
-        auto_export_dir(tmp.path(), false, false).unwrap(),
+        auto_export_dir(tmp.path(), false, false, false).unwrap(),
         tmp.path()
     );
     assert_eq!(
-        auto_export_dir(tmp.path(), true, false).unwrap(),
+        auto_export_dir(tmp.path(), true, false, false).unwrap(),
         tmp.path()
     );
 }
@@ -37,16 +37,36 @@ fn auto_export_dir_file_uses_parent() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("hostname");
     std::fs::write(&file, b"x").unwrap();
-    assert_eq!(auto_export_dir(&file, false, false).unwrap(), tmp.path());
-    assert_eq!(auto_export_dir(&file, true, false).unwrap(), tmp.path());
+    assert_eq!(
+        auto_export_dir(&file, false, false, false).unwrap(),
+        tmp.path()
+    );
+    assert_eq!(
+        auto_export_dir(&file, true, false, false).unwrap(),
+        tmp.path()
+    );
 }
 
 #[test]
 fn auto_export_dir_missing_push_creates_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let new = tmp.path().join("new");
-    assert_eq!(auto_export_dir(&new, true, false).unwrap(), new);
+    assert_eq!(auto_export_dir(&new, true, false, false).unwrap(), new);
     assert!(new.is_dir(), "the push target was not created");
+}
+
+/// A dry run makes nothing: the push target is returned as it would be
+/// made, and its parent is still checked (#456).
+#[test]
+fn auto_export_dir_missing_dry_run_push_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let new = tmp.path().join("new");
+    assert_eq!(auto_export_dir(&new, true, false, true).unwrap(), new);
+    assert!(!new.exists(), "a dry run created the push target");
+    assert_eq!(
+        auto_export_dir(&new.join("deeper"), true, false, true),
+        Err(AutoExportError::NotFound)
+    );
 }
 
 #[test]
@@ -54,7 +74,7 @@ fn missing_file_dest_exports_parent_and_creates_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let new = tmp.path().join("new.iso");
     assert_eq!(
-        auto_export_dir(&new, true, true),
+        auto_export_dir(&new, true, true, false),
         Ok(tmp.path().to_path_buf())
     );
     assert!(!new.exists());
@@ -64,7 +84,7 @@ fn missing_file_dest_exports_parent_and_creates_nothing() {
 fn existing_dir_with_file_dest_is_itself() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(
-        auto_export_dir(tmp.path(), true, true),
+        auto_export_dir(tmp.path(), true, true, false),
         Ok(tmp.path().to_path_buf())
     );
 }
@@ -72,11 +92,11 @@ fn existing_dir_with_file_dest_is_itself() {
 #[test]
 fn auto_export_dir_is_never_the_filesystem_root() {
     assert_eq!(
-        auto_export_dir(Path::new("/"), false, false),
+        auto_export_dir(Path::new("/"), false, false, false),
         Err(AutoExportError::Root)
     );
     assert_eq!(
-        auto_export_dir(Path::new("/"), true, false),
+        auto_export_dir(Path::new("/"), true, false, false),
         Err(AutoExportError::Root)
     );
     assert_eq!(check_root(Path::new("/")), Err(AutoExportError::Root));
@@ -92,7 +112,7 @@ fn auto_export_dir_refuses_non_utf8_before_creating() {
             b"caf\xe9",
         ));
     assert_eq!(
-        auto_export_dir(&bad, true, false),
+        auto_export_dir(&bad, true, false, false),
         Err(AutoExportError::NotUtf8)
     );
     assert!(!bad.exists(), "a refused root was created");
@@ -180,7 +200,7 @@ fn file_authorizer_waits_for_a_config_lock_being_deleted() {
 fn auto_export_dir_missing_pull_is_not_found() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(
-        auto_export_dir(&tmp.path().join("nope"), false, false),
+        auto_export_dir(&tmp.path().join("nope"), false, false, false),
         Err(AutoExportError::NotFound)
     );
 }
@@ -190,18 +210,18 @@ fn auto_export_dir_missing_parent_is_not_found() {
     let tmp = tempfile::tempdir().unwrap();
     let deep = tmp.path().join("no/such");
     assert_eq!(
-        auto_export_dir(&deep, true, false),
+        auto_export_dir(&deep, true, false, false),
         Err(AutoExportError::NotFound)
     );
     assert_eq!(
-        auto_export_dir(&deep, false, false),
+        auto_export_dir(&deep, false, false, false),
         Err(AutoExportError::NotFound)
     );
     // A parent that is a file is no directory to export either.
     let file = tmp.path().join("f");
     std::fs::write(&file, b"x").unwrap();
     assert_eq!(
-        auto_export_dir(&file.join("x"), true, false),
+        auto_export_dir(&file.join("x"), true, false, false),
         Err(AutoExportError::NotFound)
     );
 }

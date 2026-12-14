@@ -32,11 +32,14 @@ pub enum AutoExportError {
 /// export. With `file_dest` (a push whose destination is a single file) a
 /// missing `abs` is the file to be written, so its parent directory is
 /// exported and nothing is created; the parent must be a directory. The
-/// root must pass [`check_root`], before anything is created.
+/// root must pass [`check_root`], before anything is created. With
+/// `dry_run` nothing is: a missing `abs` a push would make is returned
+/// as it would be made (#456).
 pub fn auto_export_dir(
     abs: &Path,
     push: bool,
     file_dest: bool,
+    dry_run: bool,
 ) -> Result<PathBuf, AutoExportError> {
     let parent = || {
         let p = abs
@@ -64,6 +67,9 @@ pub fn auto_export_dir(
                 return Err(AutoExportError::NotFound);
             }
             check_root(abs)?;
+            if dry_run {
+                return Ok(abs.to_path_buf());
+            }
             match std::fs::create_dir(&native) {
                 Ok(()) => Ok(abs.to_path_buf()),
                 // Created meanwhile by another connection.

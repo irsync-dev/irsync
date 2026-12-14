@@ -179,6 +179,33 @@ impl Snapshot {
     pub fn allows(&self, id: &EndpointId, name: &str, write: bool) -> bool {
         self.access(id, name).is_some_and(|a| a.permits(write))
     }
+
+    /// [`Authorizer::add_auto_export`] in this snapshot only: nothing is
+    /// written anywhere. A dry run uses it, which must change nothing on
+    /// the server (#456).
+    pub fn add_auto_export(&mut self, root: &Path, client: EndpointId, access: Access) {
+        if covered(self, root, &client) {
+            return;
+        }
+        let name = crate::manage::exports::unique_auto_name(root, |n| self.exports.contains_key(n));
+        let listed = vec![client.to_string()];
+        let (rw, ro) = match access {
+            Access::ReadWrite => (listed, Vec::new()),
+            Access::ReadOnly => (Vec::new(), listed),
+        };
+        let export = Export {
+            path: root.to_path_buf(),
+            read_only: false,
+            index_at_start: false,
+            fsync: false,
+            auto: true,
+            rw,
+            ro,
+        };
+        self.exports.insert(name.clone(), export);
+        let permissions = self.permissions.entry(client).or_default();
+        permissions.exports.insert(name, access);
+    }
 }
 
 pub trait Authorizer: Send + Sync {
@@ -336,27 +363,7 @@ impl Authorizer for MemoryAuthorizer {
         access: Access,
     ) -> Result<(), AuthzError> {
         let mut snap = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        if covered(&snap, root, &client) {
-            return Ok(());
-        }
-        let name = crate::manage::exports::unique_auto_name(root, |n| snap.exports.contains_key(n));
-        let listed = vec![client.to_string()];
-        let (rw, ro) = match access {
-            Access::ReadWrite => (listed, Vec::new()),
-            Access::ReadOnly => (Vec::new(), listed),
-        };
-        let export = Export {
-            path: root.to_path_buf(),
-            read_only: false,
-            index_at_start: false,
-            fsync: false,
-            auto: true,
-            rw,
-            ro,
-        };
-        snap.exports.insert(name.clone(), export);
-        let permissions = snap.permissions.entry(client).or_default();
-        permissions.exports.insert(name, access);
+        snap.add_auto_export(root, client, access);
         Ok(())
     }
 }
