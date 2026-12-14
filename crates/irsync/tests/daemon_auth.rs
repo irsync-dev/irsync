@@ -933,6 +933,143 @@ async fn a_pull_does_not_recreate_a_deleted_auto_export_root() {
     let _ = within(d.task).await;
 }
 
+/// A dry-run push changes nothing on the server (#456): a push to a new
+/// path is accepted, but the directory is not made and no automatic
+/// export is added.
+#[tokio::test]
+async fn a_dry_run_push_to_a_new_path_creates_nothing() {
+    use irsync_daemon::authz::Authorizer;
+    let tmp = tempfile::tempdir().unwrap();
+    let new = tmp.path().join("new");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let mut h = hello(&bytes(&new), Direction::ClientSends);
+    h.req.dry_run = true;
+    let r = exchange_against(&d, &client, h).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    assert!(!new.exists(), "a dry run made the directory");
+    let snap = authz.snapshot().unwrap();
+    assert!(snap.exports.is_empty(), "{:?}", snap.exports);
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// A dry-run push to an existing directory no export holds adds no
+/// automatic export either.
+#[tokio::test]
+async fn a_dry_run_push_to_an_existing_path_adds_no_export() {
+    use irsync_daemon::authz::Authorizer;
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let mut h = hello(&bytes(&dest), Direction::ClientSends);
+    h.req.dry_run = true;
+    let r = exchange_against(&d, &client, h).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    let snap = authz.snapshot().unwrap();
+    assert!(snap.exports.is_empty(), "{:?}", snap.exports);
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// A dry-run push through an automatic export whose directory was deleted
+/// is accepted, and does not make the directory again (#456).
+#[tokio::test]
+async fn a_dry_run_push_does_not_recreate_a_deleted_auto_export_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let r = exchange_against(&d, &client, hello(&bytes(&dest), Direction::ClientSends)).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    std::fs::remove_dir(&dest).unwrap();
+    let mut h = hello(&bytes(&dest), Direction::ClientSends);
+    h.req.dry_run = true;
+    let r = exchange_against(&d, &client, h).await;
+    assert!(matches!(r.unwrap(), HelloAckOrError::Ack(_)));
+    assert!(!dest.exists(), "a dry run made the directory again");
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// A dry-run push of one file into a new directory (`host:/new/`)
+/// makes nothing either.
+#[tokio::test]
+async fn a_dry_run_single_file_push_to_a_new_dir_creates_nothing() {
+    use irsync_daemon::authz::Authorizer;
+    let tmp = tempfile::tempdir().unwrap();
+    let new = tmp.path().join("new");
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let mut h = hello(&bytes(&new), Direction::ClientSends);
+    h.req.single_file = true;
+    h.req.contents_only = true;
+    h.req.name = b"f.txt".to_vec();
+    h.req.dry_run = true;
+    let r = exchange_against(&d, &client, h).await;
+    match r.unwrap() {
+        HelloAckOrError::Ack(_) => {}
+        HelloAckOrError::Err(e) => panic!("refused: {:?}: {}", e.code, e.message),
+    }
+    assert!(!new.exists(), "a dry run made the directory");
+    assert!(authz.snapshot().unwrap().exports.is_empty());
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
+/// A whole dry-run session into a new path: the client hears what would
+/// be sent, and the server is left as it was (#456).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dry_run_push_session_to_a_new_path_lists_and_creates_nothing() {
+    use irsync_cli::cli::FromArgs;
+    use irsync_daemon::authz::Authorizer;
+    use irsync_engine::session::Event;
+    let tmp = tempfile::tempdir().unwrap();
+    let new = tmp.path().join("new");
+    let (local, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(local.path().join("a.txt"), b"a").unwrap();
+    let client = client_endpoint().await;
+    let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));
+    let d = spawn_memory(&authz).await;
+    let args =
+        irsync_cli::cli::Args::try_parse_from(["irsync", "-a", "-n", "-v", "src/", "host:m/"])
+            .unwrap();
+    let opts = irsync_engine::options::SyncOptions::from_args(&args);
+    let side = common::Harness::side_for(local.path(), state.path());
+    let mut rx = side.bus.subscribe();
+    let mut h = hello(&bytes(&new), Direction::ClientSends);
+    h.req.contents_only = true;
+    h.req.dry_run = true;
+    let conn = within(client.connect(d.addr.clone(), ALPN)).await.unwrap();
+    let out = within(irsync_engine::session::engine::run_client(
+        conn.clone(),
+        h,
+        side,
+        &opts,
+    ))
+    .await;
+    conn.close(0u32.into(), b"done");
+    let out = out.unwrap();
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let mut listed = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let Event::WouldTransfer(p) = e {
+            listed.push(String::from_utf8_lossy(p.as_bytes()).into_owned());
+        }
+    }
+    assert_eq!(listed, ["a.txt"]);
+    assert!(!new.exists(), "a dry run made the directory");
+    assert!(authz.snapshot().unwrap().exports.is_empty());
+    d.shutdown.cancel();
+    let _ = within(d.task).await;
+}
+
 /// An export added by hand whose directory is missing (a disk that is not
 /// mounted, say) still refuses a push, and nothing is created there.
 #[tokio::test]

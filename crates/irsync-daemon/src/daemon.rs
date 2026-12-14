@@ -723,6 +723,7 @@ async fn handle(
                 name: b"",
                 single_file: false,
                 contents_only: false,
+                dry_run: false,
             };
             let mut fresh = None;
             let kind = match admit_target(&shared, &snap, &mut fresh, &grants, id, &target).await {
@@ -762,6 +763,7 @@ async fn handle(
         name: &req.name,
         single_file: req.single_file,
         contents_only: req.contents_only,
+        dry_run: req.dry_run,
     };
     // The snapshot taken after adding an automatic export; the session's
     // `Resolved` borrows from it.
@@ -770,22 +772,39 @@ async fn handle(
         Ok(()) => admit_target(&shared, &snap, &mut fresh, &grants, id, &target).await,
         Err(e) => Err(e),
     };
+    // Where the session runs: the export's directory, or for a dry-run
+    // push into an automatic export not made yet, the one above it.
     let validated = match validated {
-        Ok((resolved, rel)) if req.single_file => {
-            let (root, hello) = (resolved.export.path.clone(), hello.clone());
-            tokio::task::spawn_blocking(move || place_single(&root, &rel, &hello))
+        Ok((resolved, rel)) => {
+            let root = resolved.export.path.clone();
+            let push = hello.direction == Direction::ClientSends;
+            if push && req.dry_run && resolved.export.auto {
+                tokio::task::spawn_blocking(move || dry_run_root(root, rel))
+                    .await
+                    .map_err(|e| (Code::Internal, format!("checking the path failed: {e}")))
+                    .map(|(root, rel)| (resolved, root, rel))
+            } else {
+                Ok((resolved, root, rel))
+            }
+        }
+        Err(e) => Err(e),
+    };
+    let validated = match validated {
+        Ok((resolved, root, rel)) if req.single_file => {
+            let (r, hello) = (root.clone(), hello.clone());
+            tokio::task::spawn_blocking(move || place_single(&r, &rel, &hello))
                 .await
                 .unwrap_or_else(|e| Err((Code::Internal, format!("placing the file failed: {e}"))))
-                .map(|(rel, single)| (resolved, rel, Some(single)))
+                .map(|(rel, single)| (resolved, root, rel, Some(single)))
         }
-        Ok((resolved, rel)) => Ok((resolved, rel, None)),
+        Ok((resolved, root, rel)) => Ok((resolved, root, rel, None)),
         Err(e) => Err(e),
     };
     // Only a sync waits for a path off n0's relays; the requests above are
     // answered over any path.
     let relay_guard = shared.relay_guard();
     match validated {
-        Ok((resolved, rel, single)) => {
+        Ok((resolved, root, rel, single)) => {
             // After the access check, so a client that may not have the
             // path hears so at once; outside `HELLO_TIMEOUT`, as the
             // Hello is in.
@@ -804,7 +823,6 @@ async fn handle(
                     return Ok(());
                 }
             }
-            let root = resolved.export.path.clone();
             let name = resolved.name.to_string();
             let index = match index_for(&shared, &name, resolved.export) {
                 Ok(ix) => ix,
@@ -869,6 +887,10 @@ struct Target<'h> {
     name: &'h [u8],
     single_file: bool,
     contents_only: bool,
+    /// A dry run, which must change nothing on the server (#456): no
+    /// directory is made, and an automatic export is held for this
+    /// session only, never written to the config.
+    dry_run: bool,
 }
 
 /// Resolves `t` for the key with `grants` and admits it, or says why not.
@@ -897,7 +919,7 @@ async fn admit_target<'a>(
         None => return Err(no_access(t.path)),
     };
     let (resolved, rel) = inner_export_check(shared, snap, grants, id, t, resolved, rel).await?;
-    if t.push && resolved.export.auto {
+    if t.push && !t.dry_run && resolved.export.auto {
         recreate_auto_root(id, resolved.name, &resolved.export.path).await?;
     }
     Ok((resolved, rel))
@@ -1236,9 +1258,11 @@ async fn serve_all_paths(
     }
     // A single file pushed to a name, not into a directory.
     let file_dest = t.single_file && push && !t.contents_only;
+    // A dry run adds the export to a copy of this snapshot alone.
+    let scratch = t.dry_run.then(|| snap.clone());
     let (shared, path) = (shared.clone(), t.path.to_vec());
     tokio::task::spawn_blocking(move || {
-        add_auto_export(&shared, abs, push, file_dest, id, level, &path)
+        add_auto_export(&shared, scratch, abs, push, file_dest, id, level, &path)
     })
     .await
     .unwrap_or_else(|e| Err((Code::Internal, format!("adding the export failed: {e}"))))
@@ -1272,9 +1296,13 @@ fn below_long_spelling(
 
 /// The blocking part of [`serve_all_paths`] for `abs`, the resolved form
 /// of `path` (as typed, for messages); the export lists `id` with
-/// `level`. `file_dest`: see [`auto_export_dir`].
+/// `level`. `file_dest`: see [`auto_export_dir`]. With `scratch`, a dry
+/// run: nothing is made, and the export is added to `scratch` alone, not
+/// to the config (#456).
+#[allow(clippy::too_many_arguments)]
 fn add_auto_export(
     shared: &Shared,
+    scratch: Option<Snapshot>,
     abs: PathBuf,
     push: bool,
     file_dest: bool,
@@ -1289,11 +1317,10 @@ fn add_auto_export(
         ),
         e => (Code::BadPath, e.to_string()),
     };
-    let root = auto_export_dir(&abs, push, file_dest).map_err(refuse)?;
+    let root = auto_export_dir(&abs, push, file_dest, scratch.is_some()).map_err(refuse)?;
     // A symlink may lead to `/` or to a name that is not UTF-8.
-    let canonical = irsync_engine::platform::native_path(&root)
-        .and_then(std::fs::canonicalize)
-        .map_err(|_| refuse(AutoExportError::NotFound))?;
+    let canonical =
+        canonical_root(&root, scratch.is_some()).map_err(|_| refuse(AutoExportError::NotFound))?;
     check_root(&canonical).map_err(refuse)?;
     // The rule for the typed path, again for where it leads: a link on a
     // local drive may lead to a network share (on Unix every root may).
@@ -1315,12 +1342,71 @@ fn add_auto_export(
         tracing::warn!(peer = %id.fmt_short(), path = %canonical.display(), "{e:#}");
         (Code::Internal, format!("{e:#}"))
     };
-    shared
-        .authz
-        .add_auto_export(&canonical, id, level)
-        .map_err(internal)?;
-    let fresh = shared.authz.snapshot().map_err(internal)?;
+    let fresh = match scratch {
+        Some(mut snap) => {
+            snap.add_auto_export(&canonical, id, level);
+            snap
+        }
+        None => {
+            shared
+                .authz
+                .add_auto_export(&canonical, id, level)
+                .map_err(internal)?;
+            shared.authz.snapshot().map_err(internal)?
+        }
+    };
     Ok((fresh, abs))
+}
+
+/// `root` made canonical. A dry run leaves the directory a push would
+/// make unmade ([`auto_export_dir`]): with `dry_run`, a missing `root` is
+/// its parent made canonical, with its name.
+fn canonical_root(root: &Path, dry_run: bool) -> io::Result<PathBuf> {
+    let canonical =
+        |p: &Path| irsync_engine::platform::native_path(p).and_then(std::fs::canonicalize);
+    match canonical(root) {
+        Err(e) if dry_run && e.kind() == io::ErrorKind::NotFound => {
+            match (root.parent(), root.file_name()) {
+                (Some(parent), Some(name)) => Ok(canonical(parent)?.join(name)),
+                _ => Err(e),
+            }
+        }
+        r => r,
+    }
+}
+
+/// Where a dry-run push into the automatic export at `root` runs, for
+/// `rel` below it. When the export's directory is missing (not made yet,
+/// or deleted), a real push makes it ([`auto_export_dir`],
+/// [`recreate_auto_root`]); a dry run makes nothing (#456). Its session
+/// runs from the directory above instead, with the export's own name as
+/// the first missing part of the path: the session takes the destination
+/// as empty, as it takes any missing part. When the directory above is
+/// missing too, nothing changes, and the session refuses the missing root
+/// as it refuses a real push.
+fn dry_run_root(root: PathBuf, rel: RelPath) -> (PathBuf, RelPath) {
+    use irsync_engine::platform::native_path;
+    let missing = native_path(&root)
+        .and_then(std::fs::symlink_metadata)
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    let above = root
+        .parent()
+        .filter(|p| native_path(p).is_ok_and(|p| p.is_dir()));
+    let name = root.file_name().and_then(|n| RelPath::from_os(n).ok());
+    match (missing, above, name) {
+        (true, Some(above), Some(name)) => {
+            let below = if rel.as_bytes().is_empty() {
+                Ok(name)
+            } else {
+                name.join(rel.as_bytes())
+            };
+            match below {
+                Ok(below) => (above.to_path_buf(), below),
+                Err(_) => (root, rel),
+            }
+        }
+        _ => (root, rel),
+    }
 }
 
 /// The reply for a request that reaches the granted export `name` in
