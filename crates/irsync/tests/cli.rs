@@ -1837,6 +1837,9 @@ fn a_bare_command_prints_a_short_help_with_examples() {
         // A file flag is no subcommand: still the help.
         (&["client", "--config", "/c"], "Usage: irsync client"),
         (&["-v", "id"], "Usage: irsync id"),
+        // A flag's value is no command: `pair` is.
+        (&["--config", "/c", "pair"], "Usage: irsync pair"),
+        (&["-v", "index"], "Usage: irsync index"),
     ] {
         let (kind, code, text) = stop(args);
         assert_eq!(
@@ -1849,6 +1852,13 @@ fn a_bare_command_prints_a_short_help_with_examples() {
         // Short: the sync flags and the quick start are for --help.
         assert!(!text.contains("--bwlimit"), "{args:?}: {text}");
         assert!(!text.contains("Quick start"), "{args:?}: {text}");
+        // Nor the options, the global ones included: -h has them (#740).
+        assert!(!text.contains("--identity"), "{args:?}: {text}");
+        assert!(!text.contains("--passphrase-file"), "{args:?}: {text}");
+        assert!(!text.contains("Options:"), "{args:?}: {text}");
+        if !args.is_empty() {
+            assert!(text.contains("With -h"), "{args:?}: {text}");
+        }
     }
     // The commands that need nothing still run.
     assert!(matches!(parse(&["daemon"]).cmd, Some(Command::Daemon(_))));
