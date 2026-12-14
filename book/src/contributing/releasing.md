@@ -120,15 +120,28 @@ There are three cases. They differ only in where the version bump goes:
    onto `main`. If the rebase conflicts, it pushes nothing; see
    [If the rebase conflicts](#if-the-rebase-conflicts). Skip this step when
    the bump went to `release-X.Y`.
-6. Start the release gate on `release-X.Y`, with the version:
+6. Start a prerelease run on `release-X.Y` and wait for it to pass. It runs
+   the full tests and builds every release file, and the release is made
+   from exactly these files:
+
+   ```sh
+   gh workflow run prerelease.yml --ref release-1.2
+   gh run watch "$(gh run list --workflow prerelease.yml --branch release-1.2 --limit 1 --json databaseId --jq '.[0].databaseId')"
+   ```
+
+   The nightly run of the branch will do too, if nothing was added to the
+   branch since. Try its files: `gh run download <run-id>` puts them in
+   folders named after the targets.
+7. Start the release gate on `release-X.Y`, with the version:
 
    ```sh
    gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.3
    ```
 
-   In the browser: Actions, Release gate, Run workflow, pick the branch,
-   enter the version.
-7. When the gate is done, it prints `Draft ready. Sign it:` and the
+   It takes the newest green prerelease run of the branch's tip. To release
+   a particular run, add `-f run=<run-id>`. In the browser: Actions, Release
+   gate, Run workflow, pick the branch, enter the version.
+8. When the gate is done, it prints `Draft ready. Sign it:` and the
    commands. Plug in the USB stick with the release key and sign the draft,
    with the version:
 
@@ -139,7 +152,7 @@ There are three cases. They differ only in where the version bump goes:
    It checks the draft, asks you to confirm, asks for the key's password
    once, signs every file and uploads the signatures. The release stays a
    draft. Look at it on GitHub.
-8. Publish it by running the same command with `--publish`:
+9. Publish it by running the same command with `--publish`:
 
    ```sh
    .github/scripts/sign-release.sh --key /media/$USER/irsync-key/irsync-release.key --publish 1.2.3
@@ -148,7 +161,7 @@ There are three cases. They differ only in where the version bump goes:
    It signs again, publishes the release and starts the distribute run. It
    also re-runs the newest staging build of the site, which now reads the
    release from its tag. See [Signing the release](#signing-the-release).
-9. Put the new version on irsync.org. The script ends by printing the
+10. Put the new version on irsync.org. The script ends by printing the
    command. Wait for the staging run it started, check that
    [dev.irsync.org](https://dev.irsync.org/) shows the version and that
    `/book/` there documents it, then run:
@@ -281,26 +294,26 @@ release starts. It does this, in order:
    earlier releases (see
    [Where a release is cut from](#where-a-release-is-cut-from)). This takes
    seconds.
-2. **Test.** It runs [`ci.yml`](../../../.github/workflows/ci.yml) on the branch's commit, with the musl release
-   targets added. If anything fails, it stops. Nothing is published, and no
-   tag exists.
-3. **Pin.** It makes a branch `pinned/vX.Y.Z` at the tested commit, so the
-   release builds exactly that commit even if the branch moves on. Don't
-   merge a change to a workflow file into the branch while the gate runs:
-   GitHub then refuses to let the gate make this branch (see
-   [If a release fails](#if-a-release-fails)). It deletes a `pinned/vX.Y.Z` left over from an earlier failed attempt. It
-   refuses to go on if a [`release.yml`](../../../.github/workflows/release.yml) run from an earlier attempt is still
-   going. It also deletes a draft release left over for the tag.
-4. **Draft.** It launches [`release.yml`](../../../.github/workflows/release.yml) on the pinned branch and waits for
-   it. [`release.yml`](../../../.github/workflows/release.yml) builds `irsync` and `fileset` for Linux x86_64, Linux
-   arm64 and macOS on Apple Silicon. Each tarball also holds the man pages
+2. **Pick the prerelease run.** The gate builds and tests nothing itself
+   ([ADR-0045](../../../docs/adr/ADR-0045-release-from-a-prerelease-run.md)).
+   A prerelease run ([`prerelease.yml`](../../../.github/workflows/prerelease.yml))
+   has already run the full tests, Tier 1 and 2, and built every release
+   file with [`release.yml`](../../../.github/workflows/release.yml): `irsync` and `fileset` for Linux,
+   Windows and macOS on Apple Silicon. Each tarball also holds the man pages
    `irsync(1)`, `fileset(1)` and `irsync.toml(5)`, built from the book with
-   pandoc. It creates a **draft** GitHub Release with the tarballs,
-   checksums, our installer `irsync-installer.sh` and the Homebrew formula,
-   each with an attestation. (The signatures added later have none.) A
-   draft is not public and has no tag. It still takes new files. The gate
-   then deletes the `pinned/` branch and prints the command that signs and
-   publishes the draft. It ends there.
+   pandoc. [`promote-check.sh`](../../../.github/scripts/promote-check.py)
+   takes the run you named, or the newest green one of the branch's tip,
+   and checks it: a green run of `prerelease.yml`, on `release-X.Y`, of the
+   commit the gate runs on, which is still the branch's tip, and with every
+   file still there (GitHub keeps them 90 days). It also deletes a draft
+   release left over for the tag.
+3. **Draft.** It downloads the run's files, has dist write the release
+   notes and title from them and [`CHANGELOG.md`](../../../CHANGELOG.md), attests every file, and
+   creates a **draft** GitHub Release at that commit with the tarballs and
+   zips, checksums, our installers and the Homebrew formula. (The
+   signatures added later have no attestation.) A draft is not public and
+   has no tag. It still takes new files. The gate then prints the command
+   that signs and publishes the draft. It ends there.
 
 You then run [`sign-release.sh`](../../../.github/scripts/sign-release.sh), on your own computer (see
 [Signing the release](#signing-the-release)). It signs the files and
@@ -357,8 +370,8 @@ The install script [`install.sh`](../../../site/install.sh) (served as `irsync.o
 picks the newest release for its channel: stable by default, `--beta` for
 betas and stable, `--alpha` for all. `--require-signature` makes it fail
 when it cannot check the installer's minisign signature. Other arguments
-go to the installer `irsync-installer.sh` that [`release.yml`](../../../.github/workflows/release.yml) attached to
-the release. It puts the programs in `~/.local/bin` and the three man
+go to the installer `irsync-installer.sh` on the release, which
+[`release.yml`](../../../.github/workflows/release.yml) built. It puts the programs in `~/.local/bin` and the three man
 pages in `~/.local/share/man/man1` and `man5`, and has no updater. It writes no
 receipt and never edits the shell's startup files. If `~/.local/bin` is not
 on `PATH`, it prints the line to add. `--uninstall` removes the two
@@ -436,8 +449,11 @@ This needed no change to [`release.yml`](../../../.github/workflows/release.yml)
 reads the runners' packages and the extra artifact from `dist plan` when it
 runs.
 
-[`release.yml`](../../../.github/workflows/release.yml) only starts when the gate launches it. **Never launch it by
-hand from the Actions tab.** That skips the tests.
+[`release.yml`](../../../.github/workflows/release.yml) only builds. It has no trigger of its own:
+[`prerelease.yml`](../../../.github/workflows/prerelease.yml) calls it as a
+dry run, which keeps the files on the prerelease run, and the release gate
+makes the release from them. Its `host` job, which would create a
+release, never runs.
 
 ## If a release fails
 
@@ -459,31 +475,20 @@ order. Fix it and start the gate again.
 A stray tag is different: see
 [Protecting the release tags](#protecting-the-release-tags).
 
-**The test step failed.** Nothing was published, and no tag exists. If it
-was a flaky test, use "Re-run failed jobs" on the gate run. If the failure
-is real, fix it on the branch through a pull request, then start the gate
-again with the same version.
+**The prerelease run failed.** Nothing was published, and no tag exists.
+If it was a flaky test, use "Re-run failed jobs" on the prerelease run. If
+the failure is real, fix it on the branch through a pull request, then
+start a new prerelease run.
 
-**The pin step failed.** Nothing was built or published, and no tag
-exists. The usual cause: a change to a workflow file was merged into the
-branch while the tests ran. GitHub does not let the gate's built-in token
-create a branch then, and answers "Resource not accessible by
-integration". The error names the workflow files that changed and the
-command that starts the gate again; run it, on the branch's new commit.
+**The gate found no run to release.** The error says which check failed:
+no green prerelease run of the branch's tip, a run of another workflow,
+branch or commit, a branch that moved on since the gate started, or files
+that have expired or are missing. Usually the fix is a new prerelease run
+of the branch's tip, then the gate again.
 
-**The release step failed.** Look at the [`release.yml`](../../../.github/workflows/release.yml) run it launched. The
-link is in the gate's log. If the gate could not find the run, look in the
-Actions tab under the release workflow: it may still be running.
-
-- If the draft was not created, or you don't trust it, nothing was published
-  and there is no tag. Fix the cause, then start the gate again with the
-  same version. A leftover `pinned/vX.Y.Z` branch and a leftover draft are
-  deleted by the next run. If a [`release.yml`](../../../.github/workflows/release.yml) run is still going, the gate
-  refuses to start: cancel that run first (`gh run cancel <id>`), or wait
-  for it to end.
-- If the draft was created but the gate lost track of the [`release.yml`](../../../.github/workflows/release.yml)
-  run, the draft is fine. Sign it with [`sign-release.sh`](../../../.github/scripts/sign-release.sh), then publish it
-  with `sign-release.sh --publish`.
+**The draft step failed.** Nothing was published, and there is no tag.
+Fix the cause, then start the gate again with the same version and the
+same run. It deletes the leftover draft.
 
 **Signing failed.** See [Signing the release](#signing-the-release).
 
@@ -512,10 +517,8 @@ distribute run by hand:
 gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 ```
 
-Two traps:
+One trap:
 
-- **Cancelling the gate run does not stop [`release.yml`](../../../.github/workflows/release.yml)** once it has been
-  launched. Cancel that run too, from the Actions tab.
 - **Starting the gate twice for the same version** makes the second run
   delete the first run's draft. Don't.
 
@@ -565,7 +568,8 @@ in. It stops at the first check that fails:
 
 1. The draft holds exactly the files a release should have.
 2. Every checksum matches, and every file has an attestation from
-   [`release.yml`](../../../.github/workflows/release.yml).
+   [`release-gate.yml`](../../../.github/workflows/release-gate.yml), made
+   on `release-X.Y` from the draft's commit.
 3. You confirm the list of files.
 4. minisign signs all files in one go and asks for the password once. The
    trusted comment of every signature is `irsync vX.Y.Z`.
@@ -914,17 +918,17 @@ the first push through the deploy key. If the ruleset blocks it, check
 `tools/github_settings.py check`: the `Release branches` ruleset must let
 deploy keys past, and the key must have write access.
 
-**Watch the first patch release.** The first release from a `release-X.Y`
-branch should be watched. The gate creates `pinned/vX.Y.Z` with the
-workflow's built-in token, and GitHub may refuse that if the workflow files
-on the branch differ from those on `main`. If it does, that is a bug to
-fix. Don't work around it by pushing tags.
+**Watch the first release from a prerelease run.** The first release the
+gate makes from a prerelease run's files
+([ADR-0045](../../../docs/adr/ADR-0045-release-from-a-prerelease-run.md))
+should be watched: check that the draft's files have the same checksums as
+the run's, and that `sign-release.sh` accepts their attestations.
 
 ## The first release
 
 Do the one-time setup first. Then:
 
-1. **Merge to `main`.** (Done.) The gate can only launch [`release.yml`](../../../.github/workflows/release.yml) once it is on
+1. **Merge to `main`.** (Done.) A workflow can only be started by hand once it is on
    the default branch, so the merge comes first. The install steps in the
    README and the book go live with it. They say that Homebrew, apt and dnf
    start with v0.1.0, and that `--alpha` works before that.
@@ -1061,8 +1065,9 @@ Two more rulesets protect the branches a release runs on:
 - `Release branches` covers `release-*`. Like `main`, a branch there takes
   changes only through a pull request that passed `CI result`, and can't be
   deleted or force-pushed.
-- `Pinned release commits` covers `pinned/*`. The gate creates and deletes
-  these branches, but nobody can move one or force-push to it.
+- `Pinned release commits` covers `pinned/*`. Nobody can move such a
+  branch or force-push to it. The gate made them until it released
+  prerelease runs instead (ADR-0045); none are made now.
 
 Check all of it, stray tags included, with:
 

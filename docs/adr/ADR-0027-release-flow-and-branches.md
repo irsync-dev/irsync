@@ -1,6 +1,6 @@
 # ADR-0027: Release from a branch per release line, with the tag pushed last
 
-- **Status:** Accepted
+- **Status:** Accepted; its test step and the pinned branch are superseded by [ADR-0045](ADR-0045-release-from-a-prerelease-run.md)
 - **Date:** 2026-11-11
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `github_actions`

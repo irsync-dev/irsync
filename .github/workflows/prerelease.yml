@@ -1,8 +1,9 @@
-# A prerelease run: everything a release run tests, plus the release files,
-# without publishing anything (docs/adr/ADR-0043-target-tiers.md). It runs
-# ci.yml as the release gate does (Tier 1 and 2, every check blocking),
-# and release.yml as a dry run, which builds every release file and keeps
-# it on this run. #692 will release from such a run.
+# A prerelease run: the full tests and every release file, without
+# publishing anything (docs/adr/ADR-0043-target-tiers.md). It runs ci.yml
+# with plan set (Tier 1 and 2, every check blocking), and release.yml as a
+# dry run, which builds every release file and keeps it on this run. A
+# release is made from such a run: the release gate takes the files of a
+# green run of the branch's tip (docs/adr/ADR-0045-release-from-a-prerelease-run.md).
 #
 # Nightly (nightly.yml starts it for main and each active release-X.Y
 # branch), or by hand on any branch:
@@ -32,8 +33,8 @@ jobs:
     with:
       plan: prerelease
     # GitHub refuses to start the call unless this covers what every job of
-    # ci.yml asks for, even the ones that do not run here (as in
-    # release-gate.yml). All of them read only.
+    # ci.yml asks for, even the ones that do not run here. All of them
+    # read only.
     permissions:
       contents: read
       actions: read

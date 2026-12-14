@@ -4,7 +4,7 @@ on:
   # A change that touches only Markdown, the book or the site skips CI; the
   # site workflow (site.yml) checks those after the push, and on a pull
   # request the `site` job below does. paths-ignore does not apply to
-  # workflow_call, so the release gate always runs everything.
+  # workflow_call, so a prerelease run always runs everything.
   push:
     branches: [main, 'release-*']
     paths-ignore:
@@ -14,8 +14,8 @@ on:
   # No paths-ignore here: "CI result" is a required check on main, so it must
   # report on every pull request. The `changes` job skips the builds instead.
   pull_request:
-  # The release gate (release-gate.yml) calls this as its test gate, on the
-  # commit it is about to release.
+  # A prerelease run (prerelease.yml) calls this, with plan set. The release
+  # gate releases only the files of such a run that passed (ADR-0045).
   workflow_call:
     inputs:
       plan:
@@ -94,7 +94,7 @@ jobs:
             # The site is checked by site.yml's own run after a push.
             .github/scripts/already-tested.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
-            # The release gate's call: always everything.
+            # A prerelease run's call: always everything.
             printf 'code=true\nsite=false\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Check the release notes of this version
@@ -102,8 +102,8 @@ jobs:
         run: .github/scripts/changelog-section.sh --current > /dev/null
 
   # Each target has a tier (#683, docs/adr/ADR-0043-target-tiers.md). Every
-  # change runs Tier 1; a release run (the release gate) and a prerelease
-  # run (prerelease.yml) also run Tier 2, and `plan` is set in both. In a
+  # change runs Tier 1; a prerelease run (prerelease.yml), which is what a
+  # release is made from, also runs Tier 2, with `plan` set. In a
   # called workflow github.event_name is the caller's event, so
   # `inputs.plan` tells them from a normal run. Tier 3 is only built, in
   # prerelease-extra.yml.
@@ -123,7 +123,7 @@ jobs:
       runner: ${{ matrix.runner }}
 
   # The workspace on Windows, without the stress harnesses. Both targets
-  # are Tier 1 (ADR-0043), so a failure blocks a merge. A release run
+  # are Tier 1 (ADR-0043), so a failure blocks a merge. A prerelease run
   # (inputs.plan is set) runs it too: the release ships Windows builds
   # (#369).
   windows:
@@ -287,7 +287,7 @@ jobs:
 
   # Runs the release build itself (dist and packaging/dist/build.py) for the
   # Linux and Windows targets, on the same runners as release.yml, so a broken release
-  # build shows up here and not in a release run. The release gate
+  # build shows up here and not in a prerelease run. A prerelease run
   # skips it: release.yml runs the same build there anyway.
   release-build:
     name: release build ${{ matrix.target }}
@@ -552,7 +552,7 @@ jobs:
   # The licenses of every crate in Cargo.lock, for every platform: the deny
   # job looks only at the platforms irsync is built for. A failure here
   # shows on a pull request without blocking it (continue-on-error), but it
-  # stops a release (`inputs.plan` is set).
+  # fails a prerelease run (`inputs.plan` is set), which then cannot be released.
   deny-license-check:
     needs: changes
     if: needs.changes.outputs.code == 'true'

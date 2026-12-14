@@ -192,9 +192,10 @@ gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.0 -f run=<run-
   run's `artifacts-*` files, runs `dist host` with `--tag=vX.Y.Z` for the
   manifest, attests every file (`actions/attest`), and creates the draft
   with `gh release create --draft --target <commit>`, the same steps as
-  `release.yml`'s `host` job. The dist it runs is the run's own
-  (`cargo-dist-cache`), so the manifest is written by the same dist that
-  built the files.
+  `release.yml`'s `host` job. It installs dist from the archive and pin
+  `release.yml` uses, not the copy the prerelease run cached
+  (`cargo-dist-cache`): nothing checks that copy, and this job can create
+  releases.
 - **No test job, no pinned branch.** The prerelease run was the test.
   `pinned/vX.Y.Z` existed so that `release.yml` built the tested commit;
   with nothing built, the draft's `--target` names the commit, and
@@ -203,7 +204,10 @@ gh workflow run release-gate.yml --ref release-1.2 -f version=1.2.0 -f run=<run-
   `workflow_dispatch` trigger, so the only way to run it is
   `prerelease.yml`'s call with the tag `dry-run`, where its `host` job never
   runs.
-- **Everything after the draft stays as it is:** `sign-release.sh`,
+- **`sign-release.sh` checks the gate's attestations:** signer workflow
+  `release-gate.yml`, made from the draft's commit on `release-X.Y`, where
+  it checked `release.yml` on `pinned/vX.Y.Z` before.
+- **Everything else after the draft stays as it is:** signing,
   publishing, and `release-distribute.yml`.
 
 The usual release becomes: merge the version bump, start a prerelease run
@@ -312,8 +316,12 @@ best-effort build for that system.
 1. This ADR.
 2. Promotion in `release-gate.yml`, the run checks in a script of their own
    (`.github/scripts/promote-check.py`, tested like
-   `release-start-check.py`), and `release.yml` without
-   `workflow_dispatch`.
+   `release-start-check.py`), `release.yml` without `workflow_dispatch`,
+   `sign-release.sh` checking the gate's attestations, and
+   `pin-release.py` removed. The `Pinned release commits` ruleset
+   (`tools/github_settings.py`) and the refusal of `release-prepare.yml`
+   while a `pinned/` branch exists stay for now; nothing makes such a
+   branch any more.
 3. The Intel Mac build in `prerelease-extra.yml`, and
    `release-extra.yml`.
 4. The installer message and the book.

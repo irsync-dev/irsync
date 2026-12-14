@@ -16,9 +16,9 @@ It stops at the first failed check:
     here is the same as in that commit, which irsync is built from.
  3. It holds exactly the files a release should have (signatures aside).
  4. Every checksum in sha256.sum and in the .sha256 files matches.
- 5. Every file has a build attestation from release.yml, built from that
-    commit on pinned/vVERSION (where the release gate runs release.yml),
-    on a GitHub-hosted runner.
+ 5. Every file has an attestation from release-gate.yml, made from that
+    commit on release-X.Y (where the gate runs and makes the draft from a
+    prerelease run's files, ADR-0045), on a GitHub-hosted runner.
  6. You say yes to the list of files.
  7. minisign signs them all in one go, with the trusted comment
     "irsync vVERSION". --key picks the secret key; minisign's default is
@@ -283,8 +283,9 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     print("Checking the build attestations...")
     for f in files:
         r = subprocess.run(["gh", "attestation", "verify", os.path.join(d, f), "--repo", REPO,
-                            "--signer-workflow", f"{REPO}/.github/workflows/release.yml",
-                            "--source-digest", commit, "--source-ref", f"refs/heads/pinned/{tag}",
+                            "--signer-workflow", f"{REPO}/.github/workflows/release-gate.yml",
+                            "--source-digest", commit,
+                            "--source-ref", f"refs/heads/{rl.release_branch(version)}",
                             "--deny-self-hosted-runners"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode:

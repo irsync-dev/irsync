@@ -19,7 +19,7 @@ BUMP = os.path.join(SCRIPTS, "bump-version.sh")
 STRAY = os.path.join(SCRIPTS, "stray-tags.sh")
 START = os.path.join(SCRIPTS, "release-start-check.sh")
 CHANGELOG = os.path.join(SCRIPTS, "changelog-section.sh")
-PIN = os.path.join(SCRIPTS, "pin-release.sh")
+PROMOTE = os.path.join(SCRIPTS, "promote-check.sh")
 BRANCH = os.path.join(SCRIPTS, "release-branch.sh")
 LINE = os.path.join(SCRIPTS, "release-line.sh")
 BUMP_BRANCH = os.path.join(SCRIPTS, "bump-branch.sh")
@@ -2044,7 +2044,8 @@ class ReleaseYmlTests(unittest.TestCase):
     TRIGGER = ("on:\n  workflow_dispatch:\n    inputs:\n      tag:\n"
                "        description: Release Tag\n        required: true\n"
                "        default: dry-run\n        type: string\n")
-    CALL = ("  # prerelease.yml calls it as a dry run (#683).\n  workflow_call:\n"
+    CALL = ("on:\n  # Only prerelease.yml calls it, as a dry run (#683, ADR-0045).\n"
+            "  workflow_call:\n"
             "    inputs:\n      tag:\n        required: true\n        type: string\n")
 
     def run_script(self, mode, create_lines=1, cleanup_lines=1, local=LOCAL, global_=GLOBAL,
@@ -2056,10 +2057,12 @@ class ReleaseYmlTests(unittest.TestCase):
         return subprocess.run([RELEASE_YML, mode], cwd=self.repo, env=env,
                               capture_output=True, text=True)
 
-    def test_write_lets_prerelease_call_it(self):
+    def test_write_lets_only_prerelease_call_it(self):
         r = self.run_script("write")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(self.TRIGGER + self.CALL, self.read_repo(".github/workflows/release.yml"))
+        text = self.read_repo(".github/workflows/release.yml")
+        self.assertIn(self.CALL + "jobs:\n", text)
+        self.assertNotIn("workflow_dispatch", text)
 
     def test_no_dispatch_trigger_fails(self):
         r = self.run_script("write", trigger="on:\n  push:\n")
@@ -2089,7 +2092,7 @@ class ReleaseYmlTests(unittest.TestCase):
                     + installed("$HOME/.cargo/bin", DIST_PINS) + "      - name: Cache dist\n")
     LOCAL_WRITTEN = ("  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
                      + installed("$RUNNER_TEMP/dist-bin", DIST_PINS))
-    WRITTEN = (TOP_READ + TRIGGER + CALL + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
+    WRITTEN = (TOP_READ + CALL + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
                + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + STRIP + DRAFT + "done\n")
 
@@ -2326,7 +2329,7 @@ class SignTests(FakeGh):
         self.tags = []
         with open(TEST_PUB) as f:
             self.extra_state = {"keys_at_commit": f.read(), "attested_commit": COMMIT,
-                                "attested_ref": "refs/heads/pinned/v1.2.3"}
+                                "attested_ref": "refs/heads/release-1.2"}
 
     def sign(self, *opts, answer="y\n", version="1.2.3", keys=None, publish=True):
         self.set_state(releases={f"v{version}": self.release}, tags=self.tags,
@@ -2499,12 +2502,12 @@ class SignTests(FakeGh):
         self.assert_nothing_signed()
         attest = self.calls("attestation", "verify")
         self.assertIn(["--repo", "irsync-dev/irsync", "--signer-workflow",
-                       "irsync-dev/irsync/.github/workflows/release.yml",
-                       "--source-digest", COMMIT, "--source-ref", "refs/heads/pinned/v1.2.3",
+                       "irsync-dev/irsync/.github/workflows/release-gate.yml",
+                       "--source-digest", COMMIT, "--source-ref", "refs/heads/release-1.2",
                        "--deny-self-hosted-runners"],
                       [c[3:] for c in attest])
 
-    def test_attestation_must_name_the_commit_and_pinned_branch(self):
+    def test_attestation_must_name_the_commit_and_release_branch(self):
         for key, value in [("attested_commit", "f" * 40),
                            ("attested_ref", "refs/heads/some-branch")]:
             with self.subTest(key=key):
@@ -2528,7 +2531,7 @@ class SignTests(FakeGh):
             for status in ["identical", "ahead"]:
                 with self.subTest(version=version, status=status):
                     self.extra_state.update(compare=status,
-                                            attested_ref=f"refs/heads/pinned/v{version}")
+                                            attested_ref=f"refs/heads/{branch}")
                     r = self.sign(version=version, publish=False)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                     self.assertEqual(self.calls("api")[0][1],
@@ -2726,77 +2729,123 @@ class RealMinisignSignTests(SignTests):
 
 
 
-class PinTests(FakeGh):
+class PromoteTests(FakeGh):
+    """promote-check.sh: the prerelease run the gate releases (ADR-0045)."""
     SHA = "a" * 40
-    REFUSED = "gh: Resource not accessible by integration (HTTP 403)"
+    OLD = "b" * 40
+    RUN = 4242
+    TARGETS = ["aarch64-apple-darwin", "x86_64-unknown-linux-musl"]
+    WANT = (["artifacts-plan-dist-manifest", "artifacts-build-global", "cargo-dist-cache"]
+            + [f"artifacts-build-local-{t}" for t in TARGETS])
 
-    def pin(self, **state):
-        self.set_state(**{"releases": {}, "tags": [], **state})
-        self.env["GITHUB_SHA"] = self.SHA
-        return self.run_script(PIN, "v1.3.0", "main")
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp(prefix="promote-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        with open(os.path.join(self.dir, "dist-workspace.toml"), "w") as f:
+            f.write("[dist]\ntargets = [" + ", ".join(f'"{t}"' for t in self.TARGETS) + "]\n")
 
-    def test_pins_the_tested_commit(self):
-        r = self.pin(branches=["main"])
+    def good_run(self, **kw):
+        return {"id": self.RUN, "event": "workflow_dispatch",
+                "path": ".github/workflows/prerelease.yml", "status": "completed",
+                "conclusion": "success", "head_sha": self.SHA, "head_branch": "release-1.3", **kw}
+
+    def promote(self, run="", run_info=None, artifacts=None, tip=None, listed=None, **state):
+        info = self.good_run() if run_info is None else run_info
+        if artifacts is None:
+            artifacts = [{"name": n, "run": self.RUN} for n in self.WANT]
+        self.set_state(**{"releases": {}, "tags": [],
+                          "run_ids": {str(self.RUN): info},
+                          "workflow_runs": [info] if listed is None else listed,
+                          "artifacts": artifacts,
+                          "refs": {"release-1.3": tip or self.SHA}, **state})
+        return self.run_script(PROMOTE, "v1.3.0", "release-1.3", self.SHA, run, cwd=self.dir)
+
+    def assert_refused(self, r, *words):
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stdout, "")
+        for w in words:
+            self.assertIn(w, r.stderr)
+
+    def test_takes_the_newest_green_run_of_the_tip(self):
+        r = self.promote()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.state()["refs"], {"pinned/v1.3.0": self.SHA})
+        self.assertEqual(r.stdout, f"run={self.RUN}\n")
+        listed = [c for c in self.state()["calls"] if "workflows/prerelease.yml/runs" in " ".join(c)]
+        self.assertEqual(len(listed), 1)
+        self.assertIn(f"branch=release-1.3&status=success&head_sha={self.SHA}", " ".join(listed[0]))
 
-    def test_tag_exists_now(self):
-        r = self.pin(branches=["main"], tags=["v1.3.0"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("The tag v1.3.0 exists now", r.stderr)
-        self.assertIn("release-distribute.yml", r.stderr)
-        self.assertNotIn("refs", self.state())
-
-    def test_failed_tag_lookup_stops(self):
-        r = self.pin(branches=["main"], api_fails=["git/matching-refs/tags/"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Could not read", r.stderr)
-        self.assertNotIn("refs", self.state())
-
-    def test_failed_branch_lookup_stops(self):
-        r = self.pin(branches=["main"], api_fails=["git/matching-refs/heads/"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Could not read", r.stderr)
-        self.assertNotIn("refs", self.state())
-
-    def test_leftover_pin_is_replaced(self):
-        r = self.pin(branches=["main", "pinned/v1.3.0"])
+    def test_takes_a_run_by_id(self):
+        r = self.promote(run=str(self.RUN), listed=[])
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("left over from an earlier attempt", r.stdout)
-        s = self.state()
-        self.assertEqual(s["branches"], ["main", "pinned/v1.3.0"])
-        self.assertEqual(s["refs"], {"pinned/v1.3.0": self.SHA})
+        self.assertEqual(r.stdout, f"run={self.RUN}\n")
+        self.assertFalse([c for c in self.state()["calls"] if "/runs?" in " ".join(c)])
 
-    def test_branch_changed_a_workflow(self):
-        r = self.pin(branches=["main"], create_ref_fails=self.REFUSED,
-                     compare_files=["src/a.rs", ".github/workflows/ci.yml",
-                                    ".github/workflows/site.yml"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("main has changed workflow files since this gate started on "
-                      f"{self.SHA} (.github/workflows/ci.yml .github/workflows/site.yml)",
-                      r.stderr)
-        self.assertIn("gh workflow run release-gate.yml --ref main -f version=1.3.0", r.stderr)
+    def test_no_green_run_of_the_tip(self):
+        self.assert_refused(self.promote(listed=[]), "No green prerelease run of release-1.3",
+                            "gh workflow run prerelease.yml --ref release-1.3")
 
-    def test_refused_without_a_workflow_change(self):
-        for files in (["src/a.rs"], []):
-            r = self.pin(branches=["main"], create_ref_fails=self.REFUSED, compare_files=files)
-            self.assertEqual(r.returncode, 1)
-            self.assertNotIn("changed workflow files", r.stderr)
-            self.assertIn(f"Could not create pinned/v1.3.0 at {self.SHA}: {self.REFUSED}",
-                          r.stderr)
+    def test_run_id_must_be_a_number(self):
+        for run in ["12a", "-1", "1 2", "$(x)"]:
+            self.assert_refused(self.promote(run=run), "is not a run id")
 
-    def test_refused_and_compare_fails(self):
-        r = self.pin(branches=["main"], create_ref_fails=self.REFUSED, api_fails=["compare/"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Could not create pinned/v1.3.0", r.stderr)
+    def test_unknown_run(self):
+        self.assert_refused(self.promote(run="999"), "Could not read")
 
-    def test_other_error(self):
-        r = self.pin(branches=["main"], create_ref_fails="gh: Bad Gateway (HTTP 502)")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("Could not create pinned/v1.3.0 at", r.stderr)
-        self.assertIn("HTTP 502", r.stderr)
-        self.assertIn("gh workflow run release-gate.yml --ref main -f version=1.3.0", r.stderr)
-        self.assertFalse([c for c in self.state()["calls"] if "compare" in " ".join(c)])
+    def test_run_of_another_workflow(self):
+        r = self.promote(run=str(self.RUN), run_info=self.good_run(path=".github/workflows/ci.yml"))
+        self.assert_refused(r, "is a run of .github/workflows/ci.yml, not of "
+                               ".github/workflows/prerelease.yml")
+
+    def test_run_that_failed(self):
+        for conclusion in ["failure", "cancelled", None]:
+            info = self.good_run(conclusion=conclusion,
+                                 status="in_progress" if conclusion is None else "completed")
+            self.assert_refused(self.promote(run=str(self.RUN), run_info=info), "did not succeed")
+
+    def test_run_of_another_branch(self):
+        r = self.promote(run=str(self.RUN), run_info=self.good_run(head_branch="main"))
+        self.assert_refused(r, "ran on main, not on release-1.3")
+
+    def test_run_of_another_commit(self):
+        r = self.promote(run=str(self.RUN), run_info=self.good_run(head_sha=self.OLD))
+        self.assert_refused(r, f"built {self.OLD}, but the gate runs on {self.SHA}")
+
+    def test_branch_moved_on(self):
+        self.assert_refused(self.promote(tip=self.OLD),
+                            f"release-1.3 moved on to {self.OLD} since the gate started")
+
+    def test_expired_files(self):
+        artifacts = [{"name": n, "run": self.RUN, "expired": n == "artifacts-build-global"}
+                     for n in self.WANT]
+        self.assert_refused(self.promote(artifacts=artifacts), "have expired",
+                            "artifacts-build-global", "90 days")
+
+    def test_missing_files(self):
+        artifacts = [{"name": n, "run": self.RUN} for n in self.WANT
+                     if n != "artifacts-build-local-x86_64-unknown-linux-musl"]
+        self.assert_refused(self.promote(artifacts=artifacts),
+                            "lacks files a release is made from: "
+                            "artifacts-build-local-x86_64-unknown-linux-musl")
+
+    def test_extra_files_are_fine(self):
+        artifacts = ([{"name": n, "run": self.RUN} for n in self.WANT]
+                     + [{"name": "ci-passed-x", "run": self.RUN, "expired": True}])
+        self.assertEqual(self.promote(artifacts=artifacts).returncode, 0)
+
+    def test_failed_lookup_stops(self):
+        for endpoint in ["actions/workflows/", "actions/runs/", "git/ref/"]:
+            self.assert_refused(self.promote(api_fails=[endpoint]), "Could not read")
+
+    def test_odd_arguments(self):
+        self.set_state(releases={}, tags=[])
+        for args in [("v1.3", "release-1.3", self.SHA, ""),
+                     ("v1.3.0", "main", self.SHA, ""),
+                     ("v1.3.0", "release-1.3", "abc", "")]:
+            r = self.run_script(PROMOTE, *args, cwd=self.dir)
+            self.assertEqual(r.returncode, 1, args)
+        r = self.run_script(PROMOTE, "v1.3.0", "release-1.3", self.SHA, cwd=self.dir)
+        self.assertEqual(r.returncode, 2)
 
 
 class NoPipeIntoGrepQTests(unittest.TestCase):

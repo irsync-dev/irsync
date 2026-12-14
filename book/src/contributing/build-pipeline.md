@@ -583,8 +583,9 @@ adds commits on top of the head before it, those commits change no code
 by the rules above, and a CI run of this pull request passed on that head,
 `code-changed.sh` prints `code=false` and the builds are skipped. A
 rebase or force-push, a merge of `main` that brings code, or a head
-whose run failed or was cancelled runs everything. The release gate runs
-every build anyway, so nothing is released untested.
+whose run failed or was cancelled runs everything. A release is made only
+from a prerelease run, which runs every build, so nothing is released
+untested.
 
 Every job installs exactly pinned tools, each download checked against its
 SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
@@ -786,12 +787,14 @@ weekly: "Every Monday" {
 
 ### Releases
 
-A release is its own pipeline, started by hand, on a `release-X.Y` branch.
-Its gate calls the same `ci.yml` as a pull request, which then tests
-Tier 2 too, and where `deny-license-check` then blocks.
-[`prerelease.yml`](../../../.github/workflows/prerelease.yml) runs the same
-tests and builds every release file without publishing anything, nightly for
-`main` and each active `release-X.Y` branch, or by hand.
+A release is made from a prerelease run.
+[`prerelease.yml`](../../../.github/workflows/prerelease.yml) calls the same
+`ci.yml` as a pull request, which then tests Tier 2 too, and where
+`deny-license-check` then blocks, and builds every release file without
+publishing anything, nightly for `main` and each active `release-X.Y`
+branch, or by hand. The release gate, started by hand on a `release-X.Y`
+branch, builds and tests nothing: it makes the draft release from the files
+of a green prerelease run of the branch's tip.
 See [Releasing](releasing.md).
 
 ## Where to start optimizing

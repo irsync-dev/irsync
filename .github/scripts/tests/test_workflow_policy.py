@@ -609,7 +609,7 @@ class CiWorkflowTests(unittest.TestCase):
                             checked.append((name, job_id))
                             self.assertTrue(any(installs_uv(s) for s in steps[:i]),
                                             f"{name} job {job_id} runs {sh} before installing uv")
-        self.assertIn(("release-gate.yml", "release"), checked)
+        self.assertIn(("release-gate.yml", "promote"), checked)
         self.assertIn(("ci.yml", "ci-result"), checked)
 
     def test_nextest_pins_agree(self):
@@ -1203,15 +1203,15 @@ class PrereleaseTests(unittest.TestCase):
         self.assertEqual(set(triggers(wf)), {"workflow_dispatch"})
         j = jobs(wf)
         self.assertEqual(j["test"]["uses"], "./.github/workflows/ci.yml")
-        # plan set: Tier 2 runs and every check blocks, as in the release gate.
+        # plan set: Tier 2 runs and every check blocks; the gate releases this run.
         self.assertTrue(j["test"]["with"]["plan"])
         self.assertEqual(j["build"]["uses"], "./.github/workflows/release.yml")
         # A dry run builds every release file and publishes nothing.
         self.assertEqual(j["build"]["with"], {"tag": "dry-run"})
 
-    def test_release_yml_can_be_called(self):
+    def test_release_yml_can_only_be_called(self):
         on = triggers(load_workflows()["release.yml"])
-        self.assertEqual(set(on), {"workflow_dispatch", "workflow_call"})
+        self.assertEqual(set(on), {"workflow_call"})
         self.assertEqual(set(on["workflow_call"]["inputs"]), {"tag"})
         # The host job, the only one that writes, runs only for a real tag.
         host = jobs(load_workflows()["release.yml"])["host"]
@@ -1392,7 +1392,7 @@ class RunScriptTests(unittest.TestCase):
 
     def test_run_steps_finds_the_steps(self):
         steps = run_steps()
-        self.assertIn("Pin the tested commit",
+        self.assertIn("Check the prerelease run",
                       [s.get("name") for n, _, s, _ in steps if n == "release-gate.yml"])
 
 
@@ -1403,38 +1403,74 @@ class GateTests(unittest.TestCase):
     def test_gate_starts_only_by_hand_with_a_version(self):
         on = triggers(self.gate())
         self.assertEqual(set(on), {"workflow_dispatch"})
-        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"version"})
+        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"version", "run"})
+        self.assertTrue(on["workflow_dispatch"]["inputs"]["version"]["required"])
+        self.assertFalse(on["workflow_dispatch"]["inputs"]["run"]["required"])
 
     def test_no_workflow_runs_on_a_tag_push(self):
         for name, wf in load_workflows().items():
             push = triggers(wf).get("push") or {}
             self.assertNotIn("tags", push, name)
 
-    def test_gate_pins_the_tested_commit(self):
-        # pin-release.sh rechecks the tag and pins $GITHUB_SHA; its tests are
-        # PinTests in test_release_scripts.py.
-        steps = jobs(self.gate())["release"]["steps"]
+    def test_gate_builds_and_tests_nothing(self):
+        # It releases a prerelease run's files (ADR-0045).
+        self.assertEqual(set(jobs(self.gate())), {"check", "promote", "draft"})
+        self.assertNotIn("uses: ./.github/workflows/", read("release-gate.yml"))
+        self.assertNotIn("gh workflow run release.yml", read("release-gate.yml"))
+
+    def test_gate_checks_the_run_before_it_downloads(self):
+        # promote-check.sh's tests are PromoteTests in test_release_scripts.py.
+        steps = jobs(self.gate())["promote"]["steps"]
         names = [s.get("name") for s in steps]
-        pin = steps[names.index("Pin the tested commit")]
-        self.assertEqual(pin["id"], "pin")
-        self.assertEqual(pin["run"], '.github/scripts/pin-release.sh "$TAG" "$BRANCH"')
-        self.assertEqual(pin["env"]["BRANCH"], "${{ needs.check.outputs.branch }}")
-        self.assertLess(names.index("Pin the tested commit"),
-                        names.index("Launch release.yml on the pinned commit"))
-        text = job_text("release-gate.yml", "release")
-        self.assertIn('--ref "refs/heads/pinned/$TAG"', text)
-        self.assertIn('"$run_sha" != "$GITHUB_SHA"', text)
+        check = steps[names.index("Check the prerelease run")]
+        self.assertEqual(check["id"], "run")
+        self.assertEqual(check["run"], '.github/scripts/promote-check.sh "$TAG" "$BRANCH" '
+                                       '"$GITHUB_SHA" "$RUN" >> "$GITHUB_OUTPUT"')
+        self.assertEqual(check["env"]["RUN"], "${{ inputs.run }}")
+        self.assertEqual(check["env"]["BRANCH"], "${{ needs.check.outputs.branch }}")
+        downloads = [i for i, s in enumerate(steps)
+                     if s.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertEqual(len(downloads), 2)
+        for i in downloads:
+            self.assertLess(names.index("Check the prerelease run"), i)
+            self.assertEqual(steps[i]["with"]["run-id"], "${{ steps.run.outputs.run }}")
+            self.assertEqual(steps[i]["with"]["pattern"], "artifacts-*")
 
-    def test_gate_clears_stale_pin(self):
-        steps = jobs(self.gate())["release"]["steps"]
-        last = steps[-1]
-        self.assertEqual(last.get("if"), "always()")
-        self.assertIn("pinned/$TAG", last["run"])
+    def test_gate_installs_the_dist_release_yml_does(self):
+        # The same archive and pin as release.yml's Linux runners.
+        gate = job_text("release-gate.yml", "promote")
+        release = read("release.yml")
+        version = re.search(r"cargo-dist/releases/download/v([0-9.]+)/", release).group(1)
+        pin = re.search(r"Linux-X64\) t=x86_64-unknown-linux-musl ext=tar.xz sum=([0-9a-f]{64})",
+                        release).group(1)
+        self.assertIn(f"/download/v{version}/cargo-dist-x86_64-unknown-linux-musl.tar.xz", gate)
+        self.assertIn(f'echo "{pin}  $RUNNER_TEMP/dist.tar.xz" | sha256sum --check -', gate)
+        self.assertNotIn("cargo-dist-cache", gate)
 
-    def test_gate_refuses_while_old_release_run_active(self):
-        text = job_text("release-gate.yml", "release")
-        self.assertIn("in_progress", text)
-        self.assertIn("queued", text)
+    def test_gate_attests_then_creates_a_draft_at_its_commit(self):
+        steps = jobs(self.gate())["promote"]["steps"]
+        names = [s.get("name") for s in steps]
+        attest = steps[names.index("Attest")]
+        self.assertTrue(attest["uses"].startswith("actions/attest@"))
+        self.assertEqual(attest["with"]["subject-path"].strip(), "artifacts/*")
+        self.assertLess(names.index("Cleanup"), names.index("Attest"))
+        self.assertLess(names.index("Attest"), names.index("Create the draft release"))
+        create = steps[names.index("Create the draft release")]["run"]
+        self.assertIn('gh release create "$TAG" --target "$GITHUB_SHA"', create)
+        self.assertIn("--draft artifacts/*", create)
+        perms = jobs(self.gate())["promote"]["permissions"]
+        self.assertEqual(perms, {"actions": "read", "contents": "write",
+                                 "attestations": "write", "id-token": "write"})
+
+    def test_only_prerelease_runs_release_yml(self):
+        # release.yml only builds; the gate makes the release (ADR-0045).
+        self.assertEqual(set(triggers(load_workflows()["release.yml"])), {"workflow_call"})
+        callers = [name for name, wf in load_workflows().items()
+                   for job in jobs(wf).values()
+                   if job.get("uses") == "./.github/workflows/release.yml"]
+        self.assertEqual(callers, ["prerelease.yml"])
+        for name in load_workflows():
+            self.assertNotIn("workflow run release.yml", read(name), name)
 
     def test_distribute_makes_no_branch(self):
         self.assertNotIn("branch", jobs(load_workflows()["release-distribute.yml"]))
@@ -1453,16 +1489,16 @@ class GateTests(unittest.TestCase):
     def test_gate_points_to_signing(self):
         self.assertIn("sign-release.sh", job_text("release-gate.yml", "draft"))
 
-    def test_gate_draft_job_needs_check_and_release(self):
-        # check gives the tag; release must have made the draft.
-        self.assertEqual(set(jobs(self.gate())["draft"]["needs"]), {"check", "release"})
+    def test_gate_draft_job_needs_check_and_promote(self):
+        # check gives the tag; promote must have made the draft.
+        self.assertEqual(set(jobs(self.gate())["draft"]["needs"]), {"check", "promote"})
 
     def test_gate_draft_job_can_see_drafts(self):
         # GitHub shows a draft release only to callers with push access.
         self.assertEqual(jobs(self.gate())["draft"]["permissions"]["contents"], "write")
 
     def test_gate_leftover_draft_step_fails_on_other_errors(self):
-        text = job_text("release-gate.yml", "release")
+        text = job_text("release-gate.yml", "promote")
         self.assertIn("release not found", text)
         self.assertIn("Could not look up the release", text)
 
@@ -1471,9 +1507,9 @@ class GateTests(unittest.TestCase):
             self.assertNotIn(job_id, jobs(self.gate()))
 
     def test_gate_deletes_only_a_leftover_draft(self):
-        text = job_text("release-gate.yml", "release")
+        text = job_text("release-gate.yml", "promote")
         self.assertIn("isDraft", text)
-        self.assertLess(text.index("isDraft"), text.index("gh workflow run release.yml"))
+        self.assertLess(text.index("isDraft"), text.index("gh release create"))
 
     def test_gate_and_distribute_share_concurrency(self):
         self.assertEqual(self.gate()["concurrency"]["group"], "release-v${{ inputs.version }}")
