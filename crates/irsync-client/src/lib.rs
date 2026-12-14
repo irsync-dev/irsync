@@ -368,18 +368,39 @@ async fn session(
         h
     };
     let target_id = target.id;
-    let on_state = |s: ConnState| match s {
-        ConnState::Connecting => tracing::info!(target = %target_id, "connecting"),
-        ConnState::Direct => tracing::info!("connected directly"),
-        ConnState::Relay => tracing::info!("connected through a relay"),
+    // The path the current connection is on, so a change reads as one.
+    let mut path = None;
+    let on_state = move |s: ConnState| match s {
+        ConnState::Connecting => {
+            path = None;
+            tracing::info!(target = %target_id, "connecting")
+        }
         ConnState::Reconnecting { attempt } => {
+            path = None;
             tracing::info!(attempt, "reconnecting")
+        }
+        ConnState::Direct | ConnState::Relay => {
+            tracing::info!("{}", path_message(path.replace(s), s))
         }
     };
     run_with_reconnect(
         endpoint, target, remote, hello_for, side, opts, ropts, on_state,
     )
     .await
+}
+
+/// What to log when a connection's path becomes `now` (direct or relay),
+/// after `before` (`None` on a new connection). The first path of a
+/// connection is usually a relay, which only made first contact: under the
+/// default `relay = "connect"` no data moves until a direct path follows,
+/// so the words must not say the sync runs there (#742).
+fn path_message(before: Option<ConnState>, now: ConnState) -> &'static str {
+    match (before, now) {
+        (Some(ConnState::Relay), ConnState::Direct) => "found a direct path",
+        (Some(ConnState::Direct), ConnState::Relay) => "the path moved to a relay",
+        (_, ConnState::Relay) => "reached the daemon through a relay",
+        _ => "connected directly",
+    }
 }
 
 /// The exports this client may reach on the server `operand` (`HOST:`)
@@ -461,5 +482,28 @@ async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<E
     match ask_with_retries(&c.endpoint, target, operand, c.reconnect_opts(), ask).await {
         Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(never_reached(e, c.paired())),
         res => res,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_relay_path_does_not_claim_the_sync_runs_there() {
+        let first = path_message(None, ConnState::Relay);
+        assert_eq!(first, "reached the daemon through a relay");
+        assert!(!first.contains("connected"), "{first}");
+    }
+
+    #[test]
+    fn path_changes_read_as_changes() {
+        use ConnState::{Direct, Relay};
+        assert_eq!(path_message(None, Direct), "connected directly");
+        assert_eq!(path_message(Some(Relay), Direct), "found a direct path");
+        assert_eq!(
+            path_message(Some(Direct), Relay),
+            "the path moved to a relay"
+        );
     }
 }
