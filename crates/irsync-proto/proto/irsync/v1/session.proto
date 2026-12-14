@@ -12,6 +12,9 @@ message PlanEntry {
   PlanItem.Action action = 3;
   FileEntry entry = 4; // receiver: the sender's listing entry (applied at finalize)
   uint64 append_from = 5; // APPEND: the trusted prefix length
+  // Receiver: the destination did not have it when it was planned, so
+  // placing it creates it (counted in SessionProgress.created).
+  bool created = 6;
 }
 message SessionPlan {
   repeated PlanEntry entries = 1;
@@ -39,6 +42,11 @@ message SessionProgress {
   // Receiver, `-H`: files placed that had more than one name when listed,
   // with the stat their chunk list was hashed under, for the link check.
   repeated PlacedStat placed = 4;
+  // Receiver: items this session created at the destination so far, over
+  // every connection: directories, links and special files once made,
+  // planned files once placed. A connection that plans again finds them
+  // there, and counts them as created from this.
+  uint64 created = 5;
 }
 message PlacedStat {
   bytes path = 1;

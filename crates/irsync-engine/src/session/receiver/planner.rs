@@ -57,6 +57,8 @@ pub(in crate::session) struct Planned {
     pub action: Action,
     /// `APPEND`: the trusted prefix length.
     pub append_from: u64,
+    /// The destination does not have it: placing it creates it.
+    pub created: bool,
     pub deferred: Deferred,
     /// One of the session's in-flight slots, released when the file leaves
     /// the receiver (placed or failed).
@@ -139,6 +141,8 @@ pub(in crate::session) struct Linked {
     /// The sender's listing entry (kind `HARDLINK`, `link_target` = target).
     pub entry: FileEntry,
     pub target: RelPath,
+    /// The destination does not have it: linking it creates it.
+    pub created: bool,
 }
 
 pub(in crate::session) struct DirEntry {
@@ -918,6 +922,9 @@ impl Planner {
             }
             return;
         }
+        // Made or placed, it is created: counted in the stored session, for
+        // a connection that plans again and finds it there.
+        let creates = dst.is_none();
         let at = self.ctx.place(&path);
         let apply = self.ctx.apply_opts(&src.entry);
         let entry = src.entry.clone();
@@ -959,6 +966,7 @@ impl Planner {
                     path,
                     entry,
                     target,
+                    created: creates,
                 }))));
                 return;
             }
@@ -971,6 +979,9 @@ impl Planner {
                 match res {
                     Ok(()) => {
                         self.made(&new_name);
+                        if creates {
+                            let _ = self.events.send(Ev::Recv(Done::Created));
+                        }
                         self.touch_parent(&path);
                         self.ok_dirs.insert(path.clone());
                         self.report.dirs.push(DirEntry {
@@ -1088,6 +1099,7 @@ impl Planner {
                     entry,
                     action,
                     append_from,
+                    created: creates,
                     deferred: Deferred {
                         prehash,
                         itemize: deferred,
@@ -1098,7 +1110,12 @@ impl Planner {
             }
         };
         match res {
-            Ok(()) => self.made(&new_name),
+            Ok(()) => {
+                self.made(&new_name);
+                if creates {
+                    let _ = self.events.send(Ev::Recv(Done::Created));
+                }
+            }
             Err(e) => {
                 self.regular_ok.remove(&path);
                 self.error(&path, e.to_string());
