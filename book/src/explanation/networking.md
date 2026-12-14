@@ -94,8 +94,10 @@ punching works. A relay has two jobs: helping the sides connect, and carrying
 data when hole punching fails. irsync keeps n0's relays to the first by
 default, because they are shared. A sync waits up to `direct_timeout` for a
 direct path, and stops if none comes. A relay of your own, or
-`--relay transfer`, allows the second job. A sync logs which path it got at
-info level (`connected directly` or `connected through a relay`);
+`--relay transfer`, allows the second job. A sync logs its path at info
+level: `reached the daemon through a relay` for first contact, then
+`found a direct path` once hole punching works, or `connected directly`
+when there was no relay step;
 [Connect directly or through a relay](../how-to/direct-and-relay.md) shows
 how to check and how to change it.
 
