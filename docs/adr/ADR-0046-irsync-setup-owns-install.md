@@ -1,0 +1,345 @@
+# ADR-0046: Let `irsync setup` own installing and upgrading a machine
+
+- **Status:** Proposed
+- **Date:** 2026-12-14
+- **Author:** Michael Wildpaner @lambdanature
+- **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
+- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283)
+- **Pull requests:** none yet
+- **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
+
+## Summary
+
+A new command, `irsync setup`, sets a machine up and keeps it set up: it
+asks whether the machine is a client, a daemon or both, makes the keys for
+the roles chosen, and installs, updates and restarts the daemon's systemd
+or launchd service. The installers stay as small as they are and run it
+once the files are in place. No key is ever made without being asked for,
+and the client no longer borrows `~/.ssh/id_ed25519`. `irsync pair`
+becomes a user of all this: it pairs with any irsync on the server that
+this client can talk to, offers to upgrade an older one, and installs one
+when there is none.
+
+## Context
+
+How a machine gets irsync and how it is set up live in two places today.
+
+- **The installers** (`site/install.sh`, `site/install.ps1`, both built
+  from `packaging/installer/`) download a release, check its signature,
+  put `irsync`, `fileset` and the man pages under `~/.local`, and help
+  with `PATH`. They set up no service and make no key.
+- **`irsync pair HOST`** ([ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md))
+  probes the server over ssh. Unless the server already has the client's
+  exact build at `~/.local/bin/irsync`, it downloads the release for the
+  server's platform on the client, or takes the client's own files, sends
+  them with the built-in installer, and installs them. Then it runs the
+  hidden `irsync ssh-setup` on the server
+  (`crates/irsync-cli/src/ssh/setup.rs`). That one command makes the
+  daemon's key, grants the client, writes and starts the systemd user
+  service or launchd agent (`crates/irsync-cli/src/ssh/service.rs`), or
+  falls back to a background daemon, and reports the daemon's address.
+
+So a server set up with `install.sh` by hand has no service, and the only
+way to get one, or to upgrade it with its service restarted, is to run
+`pair` from a client. Decisions that are about the machine, such as where
+the daemon's log goes and how it is kept small
+([#283](https://github.com/irsync-dev/irsync/issues/283)), have no home
+outside `pair`.
+
+Keys are made silently in four places:
+
+- the client's key on first use (`load_client_identity` in
+  `crates/irsync-engine/src/identity.rs`), after it has looked for
+  `~/.ssh/id_ed25519`;
+- the daemon's key when the daemon starts
+  (`load_or_generate_identity` in `crates/irsync-daemon/src/daemon.rs`);
+- the daemon's key in `ssh-setup`;
+- any command that loads a key through `identity_of` in
+  `crates/irsync-cli/src/program.rs`.
+
+All four go through `load_or_generate`. A key nobody asked for is a
+surprise: it decides what every grant names, and a typo in a path makes a
+second identity instead of an error.
+
+`pair` also asks too much of the server. It accepts only the client's
+exact build (`build_id` in `crates/irsync-cli/src/ssh/client.rs`), so
+every client upgrade upgrades every server it pairs with again. What the
+two sides really need to share is narrower: the daemon accepts a client
+whose protocol number (`PROTOCOL_VERSION` in `crates/irsync-proto`, 12
+today) equals its own (`crates/irsync-daemon/src/daemon.rs`), and `pair`
+needs the server's irsync to understand the commands it runs there.
+
+### Requirements
+
+- One command sets up a machine as a client, a daemon or both, from the
+  installer or by hand, and asks only what flags have not decided.
+- Running it again, for example after an upgrade, keeps the roles the
+  machine has and restarts the daemon on the new binary.
+- A key exists only because `irsync setup` or `irsync id add` made it.
+- `pair` changes a server only as far as it must to pair, and never
+  downgrades one.
+- The installers stay plain `/bin/sh` and PowerShell scripts that only
+  download, check and place files ([ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md)
+  decision 4, AGENTS.md "Scripts").
+
+### Out of scope
+
+- A daemon on Windows. `irsync setup --daemon=yes` says there is none
+  yet ([#369](https://github.com/irsync-dev/irsync/issues/369)).
+- Packages (Homebrew, apt, dnf, winget). They can run `irsync setup` in
+  their own post-install step later.
+- A system-wide daemon run as another user.
+- Importing an ssh key as the irsync key. `irsync id set client KEYFILE`
+  already copies a key into place for anyone who wants that.
+
+## Options considered
+
+### Where the setup logic lives
+
+#### Option A: in the installer scripts
+
+The installers ask the questions, write the systemd unit or launchd plist,
+and make the keys. It means writing the service code twice more, in
+`/bin/sh` and in PowerShell, next to the Rust that `pair` needs anyway,
+and testing it on every platform. Rejected.
+
+#### Option B: in `irsync setup`, run by the installers (chosen)
+
+The installers stay as they are and run the installed `irsync setup` at
+the end. The service code already exists in Rust and moves out of
+`ssh-setup`. A server set up by hand, by a package, or by `pair` ends up
+the same.
+
+### What `pair` accepts on the server
+
+#### Option C: the client's exact build only (today)
+
+Simple and safe, but every client upgrade forces a server upgrade. Rejected.
+
+#### Option D: any irsync that can talk to this client, offer to upgrade an older one (chosen)
+
+The server's owner keeps control of its version; `pair` still helps bring
+an old one up to date. It needs a version check that a machine can read.
+
+#### Option E: any version, never upgrade
+
+Leaves the user with no help when the server is too old to talk to.
+Rejected.
+
+### A server newer than the client
+
+#### Option F: stop, and say to upgrade the client (chosen)
+
+Nothing on the server changes; the client is right in front of the user.
+
+#### Option G: upgrade the client first, then carry on
+
+`pair` would replace the binary it runs from. Rejected.
+
+#### Option H: install the client's older version on the server
+
+A downgrade of a working server that may serve other clients. Rejected.
+
+## Decision
+
+### 1. Keys are made only on purpose
+
+- `load_or_generate` goes. The client, the daemon and every command only
+  load a key. When it is missing they stop with a message that names the
+  path and the command to make it: `irsync setup`, or
+  `irsync id add client` / `irsync id add daemon`.
+- The client's key is `--identity`, else `identity` in the config, else
+  irsync's own key file. `~/.ssh/id_ed25519` is never read. A path the
+  user named is still the whole answer, and it is no longer created when
+  empty.
+- `irsync id list` and `irsync show` report a missing key as missing and
+  make none.
+- No migration. irsync has no stable release yet. The release notes say,
+  under "Upgrading", that a client which used its ssh key runs
+  `irsync setup` and pairs again, or copies the key in with
+  `irsync id set client ~/.ssh/id_ed25519`.
+
+### 2. `irsync setup` sets a machine up
+
+`irsync setup [--client=yes|no] [--daemon=yes|no] [--yes] [--no-service]`
+
+- **Questions.** "Use this machine as a client?" (default yes) and "Run a
+  daemon on this machine, so others can sync with it?" (no default: the
+  user answers). A flag answers its question. `--yes` takes the defaults
+  for what is left, and a daemon question without a flag is then "no".
+  Answers are read from the terminal; with none (`curl … | sh`, ssh
+  without a tty, CI), setup behaves as with `--yes` and says what it
+  chose.
+- **The client role** makes the client key if there is none.
+- **The daemon role:**
+  - makes the daemon key if there is none;
+  - writes or updates the systemd user unit or the launchd agent, turns
+    on linger on Linux, and starts the service, as `ssh-setup` does
+    today ([ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md)
+    decision 5), with the same rules: a service file irsync did not
+    write is never overwritten, and with no service manager, or with
+    `--no-service`, the daemon is started in the background and setup
+    says it will not survive a reboot;
+  - decides where the daemon's log goes and how it is kept small. That is
+    [#283](https://github.com/irsync-dev/irsync/issues/283), reopened as
+    part of this work: `setup` is now the one place that knows how the
+    daemon runs.
+- **Running it again** finds the roles already there (a key, and for the
+  daemon its service file or running daemon) and keeps them without
+  asking. A flag can still add a role or take one away. `--daemon=no` on
+  a machine with a daemon stops and removes the service irsync wrote and
+  leaves the keys alone.
+- **After an upgrade** it restarts the daemon if the running one is
+  another build, so the new binary runs.
+- **On Windows**, for now, `--daemon=yes` stops with a message that there
+  is no daemon on Windows yet; the client role works.
+- It prints one line per thing it did, and a last line on how the daemon
+  runs and where its log is, in the style of `pair`'s summary today.
+
+### 3. The installers run `irsync setup`
+
+- `install.sh`, `install.ps1` and their template keep doing what they do,
+  then run the newly placed `irsync setup`, passing `--client`,
+  `--daemon`, `--yes` and `--no-service` through.
+- `--from DIR`, the mode `pair` uses, runs it the same way, with the flags
+  `pair` gives.
+- `--uninstall` first runs `irsync setup --daemon=no`, so no service is
+  left pointing at a removed binary.
+
+### 4. `pair` uses what is on the server
+
+`pair HOST` keeps its ssh login, its flags and its summary. What changes is
+what it does on the server:
+
+1. **Ask what is there.** The probe asks the server's irsync for its
+   version, its protocol number and the version of the commands `pair`
+   runs there, in a form made for a program to read. An irsync too old to
+   answer counts as older.
+2. **Same protocol and setup interface:** pair with it. If it is older,
+   offer to upgrade it first; declining still pairs.
+3. **Older, and they cannot talk:** offer to upgrade. Declining stops,
+   and nothing on the server changes.
+4. **Newer, and they cannot talk:** stop. Say the server runs a newer
+   irsync and to upgrade this client. Nothing on the server changes.
+5. **Nothing installed, or upgrading:**
+   - first, install on the server directly: run the built-in installer
+     there in its download mode, for this client's release tag, so the
+     server fetches and checks the release itself;
+   - if that fails (no `curl` or `wget` there, no internet, a
+     development build with no release), download the release here, or
+     take this machine's own files on the same OS and CPU, upload them and
+     install with `--from`, as today.
+
+   Either way the installer runs `irsync setup --client=no --daemon=yes
+   --yes`, and `--no-service` when `pair` was given it.
+6. **A server with irsync but no daemon role:** offer to run
+   `irsync setup --daemon=yes` there, without installing.
+7. **Grant and report.** `ssh-setup` shrinks to `pair`'s own part: grant
+   this client, apply `--server-no-dht`, and report the daemon's id and
+   address. It no longer makes keys or services; it stops if the daemon
+   role is missing.
+
+Offers are questions on the client's terminal. Without one, `pair` does
+not upgrade: it pairs when the two can talk and stops otherwise, saying
+which flag would upgrade. `--no-ssh-install` (and `ssh_install = false`)
+still means "never install or upgrade": `pair` pairs with what is there or
+stops.
+
+### Calls left to the builder
+
+- The name and output of the version check of step 4.1, and how its setup
+  interface version is counted.
+- The flag that lets `pair` upgrade without a terminal.
+- How `setup` tells that a role is already there.
+- The exact wording of questions and messages, in the book's style.
+
+## Consequences
+
+### What gets better
+
+- A server set up by hand with `install.sh` gets its service and its
+  upgrades the same way `pair` gives them.
+- A client upgrade no longer drags every server along.
+- Every key on a machine is one someone asked for.
+- The daemon log, the service and the keys have one owner.
+
+### What gets worse, or harder
+
+- The installers now run irsync, so a binary that does not start on the
+  machine fails the install instead of leaving files that do not work. The
+  ssh install already checks this; the plain one did not.
+- Users who relied on their ssh key as the client identity must act once
+  after upgrading.
+- `pair` has more paths to test: four server states times two install
+  routes.
+
+### Risks
+
+- **Two versions disagreeing on what `pair` runs.** The setup interface
+  version guards this; an unknown one counts as not able to talk.
+- **A server installing from the internet** depends on its network and on
+  the same signature check as `install.sh`. The fallback through the
+  client keeps today's behaviour when that fails.
+- **An installer run with no terminal** that silently installs no daemon.
+  `setup` always prints what it chose, and `pair` always passes
+  `--daemon=yes`.
+
+## Impact
+
+- **Users:** new command `irsync setup`. The installers end by running it.
+  Keys are no longer made on first use, and `~/.ssh/id_ed25519` is no
+  longer read. `pair` keeps an older, compatible server as it is unless
+  the user agrees to upgrade it.
+- **Wire protocol:** none.
+- **Stored state:** none new. The service files and key paths stay where
+  they are.
+- **Security:** no implicit keys; no reading of the user's ssh key. The
+  server-side download uses the installer's signature check.
+- **Platforms:** Linux and macOS get the full setup, FreeBSD the background
+  daemon, Windows the client role only.
+- **Documentation:** the tutorial's first sync and "set the server up by
+  hand", `book/src/how-to/pair.md`, `book/src/how-to/run-the-daemon.md`,
+  `book/src/reference/files-and-state.md`, `book/src/reference/command-line.md`
+  and the man pages built from it, the README's install section, and the
+  landing page's install lines.
+
+## Implementation
+
+Four pieces, each its own sub-issue of
+[#751](https://github.com/irsync-dev/irsync/issues/751) and its own pull
+request, in this order:
+
+1. Keys only on purpose (decision 1).
+2. `irsync setup` (decision 2), with the daemon log of
+   [#283](https://github.com/irsync-dev/irsync/issues/283).
+3. The installers run `irsync setup` (decision 3).
+4. `pair` reworked (decision 4).
+
+Piece 1 can ship alone; `pair` keeps working because `ssh-setup` makes the
+daemon key explicitly until piece 4.
+
+### How we will know it works
+
+- Tests that no command makes a key, and that each one's message names
+  the command to make it.
+- `irsync setup` tests for every mix of flags, with and without a
+  terminal, and for a second run that keeps the roles.
+- The installer tests (`tools/tests`) see `irsync setup` run with the
+  flags passed through.
+- `pair` tests with a fake ssh for each server state: same build, older
+  and compatible, older and not, newer, nothing installed; and for each
+  install route.
+
+### When to revisit
+
+- A daemon on Windows: `setup` registers a Windows service.
+- Packages start running `irsync setup` themselves.
+- The protocol starts accepting more than one version.
+
+## References
+
+- [#751](https://github.com/irsync-dev/irsync/issues/751): the issue.
+- [#283](https://github.com/irsync-dev/irsync/issues/283): where the daemon's log goes.
+- [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md): `pair` and the ssh install.
+- [ADR-0002](ADR-0002-peer-identity-and-grants.md): keys and grants.
+- [ADR-0010](ADR-0010-windows-port-and-platform-crate.md): the Windows key path.
