@@ -156,7 +156,7 @@ ACTIONLINT_SHA256 = {
 # cargo tools; there is none for FreeBSD, which gets the package's hint. To
 # move to a new version, change it in ci.yml and take these lines from the
 # release page (each .tar.gz's sha256, and the .zip's for Windows, which
-# has an x86_64 build only); tools/tests/test_dev_setup.py holds the two
+# has an x86_64 build only, used on arm64 Windows too); tools/tests/test_dev_setup.py holds the two
 # together.
 SHELLCHECK_PIN = "0.11.0"
 SHELLCHECK_SHA256 = {
@@ -655,6 +655,10 @@ def install_actionlint():
 
 
 def shellcheck_plat():
+    # ShellCheck's one Windows build is x86_64; Windows on ARM runs it
+    # under emulation, so it is the one for both (#725).
+    if OS == "Windows":
+        return "windows.x86_64"
     cpu = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine())
     return f"{OS.lower()}.{cpu}" if cpu else ""
 
