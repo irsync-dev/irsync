@@ -1667,6 +1667,12 @@ impl World {
         let other = self.server.path().join(OTHER_BIN);
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &other).unwrap();
+        // A daemon never makes its own key: this one was set up by hand.
+        let key = self.server.path().join(".config/irsync/daemon_ed25519");
+        if key.symlink_metadata().is_err() {
+            std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+            irsync_engine::identity::generate_openssh(&key, "irsync-daemon").unwrap();
+        }
         let mut tries = 0;
         let child = loop {
             let spawned = Command::new(&other)
