@@ -704,9 +704,48 @@ settings page. Then delete the token on crates.io.
 
 Once trusted publishing works, no crates.io token is needed for a release.
 Log out of the one you published by hand with (`cargo logout`) and
-delete it under API Tokens. Each crate's settings page can also be set to accept
-trusted publishing only; then publishing by hand means turning that off
-first.
+delete it under API Tokens.
+
+### Trusted publishing only
+
+Every crate accepts trusted publishing only (#698), so a leaked crates.io
+token can't publish a version that skipped the release gate. This went on
+after v0.1.0-beta.10, the first release whose distribute run published all
+the crates that way. Publishing a crate by hand means turning it off for
+that crate first, on its settings page (Trusted Publishing, "Only allow
+trusted publishing"), and on again afterwards.
+
+To turn it on for every crate, as for the publishers above: a token with
+the scope `trusted-publishing` only and a short expiry, made by an owner of
+every crate with a verified email. From a checkout of `main`:
+
+```sh
+read -rs CRATES_TOKEN && export CRATES_TOKEN
+for c in $(cargo metadata --no-deps --format-version 1 |
+           python3 -c 'import json, sys; print(*(p["name"] for p in json.load(sys.stdin)["packages"]))'); do
+  curl -fsS -X PATCH "https://crates.io/api/v1/crates/$c" \
+    -H "Authorization: $CRATES_TOKEN" -H "Content-Type: application/json" \
+    -A "irsync-maintainer-setup" \
+    -d '{"crate":{"trustpub_only":true}}' \
+    >/dev/null && echo "ok      $c" || echo "FAILED  $c"
+done
+unset CRATES_TOKEN
+```
+
+Every line should say `ok`, and crates.io mails each owner about each
+crate. Then delete the token on crates.io. To check, with no token:
+
+```sh
+for c in $(cargo metadata --no-deps --format-version 1 |
+           python3 -c 'import json, sys; print(*(p["name"] for p in json.load(sys.stdin)["packages"]))'); do
+  printf '%-24s ' "$c"
+  curl -fsS -A "irsync-maintainer-setup" "https://crates.io/api/v1/crates/$c" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["crate"]["trustpub_only"])'
+  sleep 1
+done
+```
+
+Each crate should say `True`.
 
 Add the other maintainers as owners too (`cargo owner --add`).
 
@@ -715,8 +754,10 @@ Add the other maintainers as owners too (`cargo owner --add`).
 crates.io accepts trusted publishing only for a crate it already has. So
 the first release with a new workspace crate fails to publish it, and the
 crates that depend on it. Publish the new crate by hand, from the release
-tag, set up its trusted publisher as above, then run the distribute workflow
-again to publish the rest.
+tag, set up its trusted publisher as above, turn on trusted publishing only
+for it (its settings page, or the loop above), then run the distribute
+workflow again to publish the rest. A crate crates.io doesn't have yet has
+no such setting, so the first upload by hand is not stopped by it.
 
 To publish by hand, make a crates.io API token on your own account, with
 the scope `publish-new`, limited to the new crate's name. Then, in a clean
