@@ -63,6 +63,29 @@ def check_release_tag(tag):
     return "-" in tag
 
 
+# The version main holds between releases (ADR-0047): never published, so
+# `cargo package` builds against the workspace's own crates.
+DEV_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+\.dev|-dev)")
+
+
+def dev_version(version):
+    """The dev version main moves to once the release `version` (without
+    the v) is published: X.Y.Z-beta.N.dev after a pre-release, and
+    X.Y.(Z+1)-dev after a stable release."""
+    check_release_tag(f"v{version}")
+    if "-" in version:
+        return f"{version}.dev"
+    x, y, z = version.split(".")
+    return f"{x}.{y}.{int(z) + 1}-dev"
+
+
+def check_main_version(version):
+    """main's version (without the v): a release version, or the dev version
+    it holds between releases. Anything else is an error."""
+    if not DEV_RE.fullmatch(version):
+        check_release_tag(f"v{version}")
+
+
 def release_branch(version):
     """release-X.Y, the branch every release of the line X.Y is cut from.
     version is written without the v."""

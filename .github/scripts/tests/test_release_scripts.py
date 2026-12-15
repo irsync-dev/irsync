@@ -353,6 +353,77 @@ class BumpVersionTests(unittest.TestCase):
         for v in ["1.2", "v1.3.0", "1.3.0-rc.1", "1.3.0;id"]:
             self.assert_refused(self.bump(v), "not a release tag")
 
+    def release_on_main(self, version):
+        """Commits `version` on main, as a merged bump would, and makes it
+        origin/main."""
+        for path, table_start in [("Cargo.toml", "[workspace.package]"),
+                                  ("packaging/dist/dist.toml", "[package]")]:
+            text = self.read(path)
+            at = text.index(table_start)
+            head, tail = text[:at], text[at:]
+            self.write(path, head + re.sub(r'version = "[^"]*"', f'version = "{version}"',
+                                           tail, count=1))
+        self.run_ok("cargo", "update", "--workspace", "--quiet")
+        self.run_ok("cargo", "update", "--workspace", "--quiet",
+                    "--manifest-path", "fuzz/Cargo.toml")
+        self.run_ok("git", "commit", "-q", "-am", f"Release v{version}")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_dev_after_a_stable_release(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        main = self.run_ok("git", "rev-parse", "main").strip()
+        r = self.bump("--dev")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(),
+                         "dev-after-v1.2.3")
+        self.assertEqual(self.run_ok("git", "rev-parse", "main").strip(), main)
+        self.assertIn('[workspace.package]\nedition = "2021"\nversion = "1.2.4-dev"\n',
+                      self.read("Cargo.toml"))
+        self.assertIn('version = "1.2.4-dev"\nlicense = "MIT"\n',
+                      self.read("packaging/dist/dist.toml"))
+        self.assertIn('name = "a"\nversion = "1.2.4-dev"\n', self.read("Cargo.lock"))
+        self.assertIn('name = "a"\nversion = "1.2.4-dev"\n', self.read("fuzz/Cargo.lock"))
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"),
+                         "Move main past v1.2.3\n")
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+        self.assertEqual(self.run_ok("git", "show", "--name-only", "--format=").split(),
+                         ["Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock", "packaging/dist/dist.toml"])
+        self.assertIn("git push -u origin dev-after-v1.2.3", r.stdout)
+        self.assertIn("gh pr create --fill --base main", r.stdout)
+        self.assertNotIn("CHANGELOG", r.stdout)
+
+    def test_dev_after_a_prerelease(self):
+        self.release_on_main("1.3.0-beta.2")
+        self.run_ok("git", "tag", "v1.3.0-beta.2")
+        r = self.bump("--dev")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('version = "1.3.0-beta.2.dev"\n', self.read("Cargo.toml"))
+        self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(),
+                         "dev-after-v1.3.0-beta.2")
+
+    def test_dev_needs_the_release_tag(self):
+        self.assert_refused(self.bump("--dev"), "v1.2.3 is not tagged")
+
+    def test_dev_only_on_main(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        self.assert_refused(self.bump("--dev"), "git switch main")
+
+    def test_dev_twice_is_refused(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        self.release_on_main("1.2.4-dev")
+        r = self.bump("--dev")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already past a release", r.stderr)
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.2.4-dev\n")
+
+    def test_release_bump_from_a_dev_version(self):
+        self.release_on_main("1.3.0-beta.2.dev")
+        r = self.bump("1.3.0-beta.3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('version = "1.3.0-beta.3"\n', self.read("Cargo.toml"))
+        self.assertIn("gh pr create --fill --base main", r.stdout)
+
     def test_same_version(self):
         self.assert_refused(self.bump("1.2.3"), "already 1.2.3")
 
@@ -380,7 +451,7 @@ class BumpVersionTests(unittest.TestCase):
         self.assertIn("git switch main", r.stderr)
 
     def test_prints_prepare_then_gate(self):
-        self.set_main_version("1.3.0-alpha.1")
+        self.release_on_main("1.3.0-alpha.1")
         r = self.bump("1.3.0-beta.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         prepare = "gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1"
@@ -730,13 +801,20 @@ class BumpBranchTests(unittest.TestCase):
                                             ("1.3.0", "1.4.0-alpha.1", "release-1.3"),
                                             ("1.3.0", "2.0.0-alpha.1", "release-1.3"),
                                             ("1.3.1", "1.3.0", "release-1.3"),
-                                            ("1.3.1", "1.3.1", "release-1.3")]:
+                                            ("1.3.1", "1.3.1", "release-1.3"),
+                                            # main on a dev version (ADR-0047)
+                                            ("1.3.0-beta.3", "1.3.0-beta.2.dev", "main"),
+                                            ("1.3.0", "1.3.0-beta.2.dev", "main"),
+                                            ("1.4.0-alpha.1", "1.3.1-dev", "main"),
+                                            ("1.3.1", "1.3.1-dev", "release-1.3")]:
             r = self.bump_branch(version, main_version)
             self.assertEqual((r.returncode, r.stdout), (0, want + "\n"), (version, main_version))
 
     def test_bad_input(self):
         for version, main_version in [("1.3", "1.3.0"), ("v1.3.0", "1.3.0"),
-                                      ("1.3.0", "1.3"), ("1.3.0", "x;y")]:
+                                      ("1.3.0", "1.3"), ("1.3.0", "x;y"),
+                                      ("1.3.0", "1.3.0-rc.1.dev"), ("1.3.0", "1.3.0.dev"),
+                                      ("1.3.0.dev", "1.3.0"), ("1.3.0", "1.3.0-beta.1-dev")]:
             r = self.bump_branch(version, main_version)
             self.assertNotEqual(r.returncode, 0, (version, main_version))
             self.assertEqual(r.stdout, "", (version, main_version))
@@ -2466,6 +2544,11 @@ class SignTests(FakeGh):
         self.assertEqual(calls[-1], calls[rerun])
         self.assertIn("Rebuilding the staging site (run 7001), so it shows v1.2.3 as published.\n",
                       r.stdout)
+        # It says how to move main past the release (ADR-0047), before the
+        # site: that step needs a pull request of its own.
+        dev = r.stdout.index("  .github/scripts/bump-version.sh --dev\n")
+        self.assertIn("main", r.stdout[:dev].splitlines()[-1])
+        self.assertLess(dev, r.stdout.index("Rebuilding the staging site"))
         # It ends by saying how to promote the site; it does not start it.
         self.assertTrue(r.stdout.endswith(
             "To put v1.2.3 on irsync.org: wait for that run, check that https://dev.irsync.org/ shows it, then run:\n"

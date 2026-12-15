@@ -13,7 +13,9 @@ without the "v".
   has left the line, and the bump goes to release-X.Y instead.
 
 The first release of a line is bumped on main too, while main still holds the
-old line's version. This is the one place that rule lives.
+old line's version. This is the one place that rule lives. MAIN_VERSION may
+be the dev version main holds between releases (ADR-0047), such as
+1.3.0-beta.2.dev or 1.3.1-dev: its line is read the same way.
 """
 import re
 
@@ -25,7 +27,7 @@ def run(argv):
         raise rl.Usage
     version, main_version = argv
     branch = rl.release_branch(version)
-    rl.check_release_tag(f"v{main_version}")
+    rl.check_main_version(main_version)
     x, y, z, pre = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(-.*)?", version).groups()
     mx, my = re.match(r"([0-9]+)\.([0-9]+)\.", main_version).groups()
     if not pre and int(z) > 0:

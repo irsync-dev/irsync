@@ -21,7 +21,8 @@ publishes the crates once the GitHub Release is out (see
 
 The tag is the version with a `v` in front: `vX.Y.Z`. Any other version
 stops the gate with an error within seconds, before the tests. Nothing is
-published.
+published. Between releases `main` holds a version that releases nothing,
+such as `1.2.3-beta.4.dev`; see [Main between releases](#main-between-releases).
 
 ## Where a release is cut from
 
@@ -173,9 +174,43 @@ There are three cases. They differ only in where the version bump goes:
    ```
 
    See [Promoting to irsync.org](website.md#promoting-to-irsyncorg).
+11. If `main` still holds the version you released, move it past the
+   release, with a pull request of its own (see
+   [Main between releases](#main-between-releases)). The publish step
+   prints these commands too:
+
+   ```sh
+   git switch main && git pull --ff-only && git fetch --tags
+   .github/scripts/bump-version.sh --dev
+   git push -u origin dev-after-v1.2.3
+   gh pr create --fill --base main
+   ```
+
+   Merge it once `CI result` passes. Skip this step when `main` has left
+   the line, or after a patch.
 
 A bump that lands on `release-X.Y` does not rebuild the site, but
 publishing the release does.
+
+### Main between releases
+
+Once a release is published, `main` moves to a version that is never
+released ([ADR-0047](../../../docs/adr/ADR-0047-dev-version-after-each-release.md)):
+`X.Y.Z-beta.N.dev` after a pre-release such as `X.Y.Z-beta.N`, and
+`X.Y.(Z+1)-dev` after a stable `X.Y.Z`. `bump-version.sh --dev` makes
+the change; the next release's bump replaces it with the real version.
+
+The reason is crates.io. CI packs every crate and builds each one from its
+packed files. When a crate's version is already on crates.io, `cargo
+package` builds the crates that use it against that published copy, not
+the one in the checkout. So while `main` holds a published version, a
+change that one crate makes and another uses fails CI. A dev version is
+never on crates.io, so the packed crates build against each other.
+
+A dev version needs no release notes: the test that asks for them skips
+it. It is not shaped like a release, so the site ignores it, and
+`irsync --version` on a build from `main` shows it, which tells it apart
+from the release.
 
 For a pre-release, use a version such as `1.3.0-beta.1` or `1.3.0-alpha.1`.
 

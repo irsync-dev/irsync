@@ -438,6 +438,10 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
         die("Could not start release-distribute.yml. Start it with: gh workflow run "
             f"release-distribute.yml --ref {tag} -f tag={tag}")
     print(f"Started release-distribute.yml for {tag}: packages, Homebrew and release notes.")
+    # Keep main off a version crates.io has (ADR-0047).
+    print(f"If main holds {version}, move it past the release, with a pull request of its own:")
+    print("  git switch main && git pull --ff-only && git fetch --tags")
+    print("  .github/scripts/bump-version.sh --dev")
 
     # Rebuild the staging site. It has shown this version since its bump was
     # merged, built from the branch, which may have moved on since. Now the tag
