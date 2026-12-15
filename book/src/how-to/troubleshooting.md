@@ -272,7 +272,10 @@ irsync: warning:   then restart the daemon there: systemctl --user restart irsyn
 irsync: warning: see "Tune the kernel for long-distance links" in the manual
 ```
 
-The daemon logs the same at startup, about its own machine.
+The daemon logs the same at startup, about its own machine. On macOS and
+FreeBSD the first line says `gives UDP buffers only` instead of `limits UDP
+buffers to`: there the kernel refuses the larger size outright, and the size
+shown is the socket's default, which can be well below the limit.
 
 **Cause.** irsync sends over UDP. Each of its sockets asks the kernel for a
 7 MiB buffer, but the kernel gives no more than its limit, and Linux's

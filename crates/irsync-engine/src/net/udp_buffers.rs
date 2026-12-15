@@ -110,8 +110,15 @@ fn probe_with(open: impl FnOnce() -> io::Result<socket2::Socket>) -> Option<Buff
     let _ = sock.set_recv_buffer_size(want);
     let _ = sock.set_send_buffer_size(want);
     let os = ProbeOs::CURRENT?;
-    let recv = granted(sock.recv_buffer_size().ok()? as u64, os);
-    let send = granted(sock.send_buffer_size().ok()? as u64, os);
+    let read = |what: &str, got: io::Result<usize>| match got {
+        Ok(n) => Some(granted(n as u64, os)),
+        Err(e) => {
+            tracing::debug!("UDP buffer probe: cannot read the {what} buffer size: {e}");
+            None
+        }
+    };
+    let recv = read("receive", sock.recv_buffer_size())?;
+    let send = read("send", sock.send_buffer_size())?;
     Some(BufferProbe { recv, send, os })
 }
 
@@ -175,12 +182,16 @@ pub fn warning_lines(p: &BufferProbe, m: Machine<'_>) -> Vec<String> {
         Machine::Server(name) => name.to_string(),
         Machine::ThisClient | Machine::ThisDaemon => "this machine".to_string(),
     };
+    // Linux caps a larger request at its limit, so the size read back is
+    // the limit. macOS and FreeBSD refuse it, and what is read back is the
+    // socket's default, often far below the limit: only what irsync got.
+    let got = size(p.recv.min(p.send));
+    let first = match p.os {
+        ProbeOs::Linux => format!("the kernel on {on} limits UDP buffers to {got}"),
+        _ => format!("the kernel on {on} gives UDP buffers only {got}"),
+    };
     let mut lines = vec![
-        format!(
-            "the kernel on {on} limits UDP buffers to {}; irsync asks for {}.",
-            size(p.recv.min(p.send)),
-            size(REQUESTED)
-        ),
+        format!("{first}; irsync asks for {}.", size(REQUESTED)),
         format!(
             "On a link with a long round trip, such as across an ocean, that loses \
              packets and slows the sync down. To fix it on {on}:"
@@ -320,6 +331,11 @@ mod tests {
     fn server_on_macos_and_freebsd() {
         for os in [ProbeOs::MacOs, ProbeOs::FreeBsd] {
             let lines = warning_lines(&capped_on(os), Machine::Server("aragorn"));
+            // What was read back is the socket's default, not the limit.
+            assert_eq!(
+                lines[0],
+                "the kernel on aragorn gives UDP buffers only 208 KiB; irsync asks for 7 MiB."
+            );
             assert_eq!(lines[2], "  sudo sysctl -w kern.ipc.maxsockbuf=16777216");
             assert_eq!(lines[3], "  then restart the daemon there, or send it SIGHUP: kill -HUP $(pgrep -f 'irsync daemon')");
         }

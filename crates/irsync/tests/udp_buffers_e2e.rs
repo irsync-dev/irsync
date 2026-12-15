@@ -38,9 +38,11 @@ fn daemon_logs_its_capped_probe() {
 fn daemon_is_silent_when_uncapped() {
     let tmp = tempfile::tempdir().unwrap();
     let server = tmp.path().join("server");
+    // Returns once the daemon printed `listening on:`, which comes after
+    // everything its startup logs, the probe's warning included.
     let daemon = spawn_daemon_binary_env(&server, &[]);
-    std::thread::sleep(Duration::from_millis(500));
     let log = std::fs::read_to_string(&daemon.log).unwrap();
+    assert!(log.contains("starting irsync"), "{log}");
     assert!(!log.contains("UDP buffers"), "{log}");
 }
 
