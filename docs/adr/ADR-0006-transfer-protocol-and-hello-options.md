@@ -315,6 +315,25 @@ In time order. The code is the source of truth; the messages are in
   pieces kept in memory; a chunk continued from an earlier connection, or
   one with no room in the 32 MiB memory budget, is read back from the
   `.part` ([#411](https://github.com/irsync-dev/irsync/pull/411)).
+- **2026-12-15. One frame per role on the control stream** ([#566](https://github.com/irsync-dev/irsync/issues/566),
+  protocol version 14). The single `Control` frame, one `oneof` of every
+  control message, became two: the sender writes `SenderFrame`s and the
+  receiver `ReceiverFrame`s, whichever of them is the client. Every control
+  message but `Heartbeat` and `Error` goes one way only, so the split is by
+  role and not by session phase: the phases interleave on one stream (a
+  re-checked or re-linked file goes back through planning and its chunk
+  list), so a split by phase would only add a wrapper, or need a stream per
+  phase. The two frames' field numbers do not overlap, so a frame read as
+  the other role's holds no message, which is now a protocol error (an
+  empty frame used to be logged and ignored). The engine's stream plumbing
+  is generic over the frame (`CtrlFrame` in
+  `crates/irsync-engine/src/session/control.rs`), so a role cannot queue a
+  message of the other. With it, some names and fields moved:
+  `Settle`, `Replan` and `Settled` are `Recheck`, `RecheckChanged` and
+  `RecheckDone` (the `--paranoid` re-check); `Unlinked` is `LinkChanged`;
+  the one-off totals of a resumed session left `Heartbeat` for a
+  `ResumeTotals` message of their own; and `session.proto`, which is never
+  sent, moved to its own package, `irsync.index.v1`.
 
 What is unchanged: the chunking, BLAKE3, the `.irsync.<name>.part` name,
 partial files that belong to the path, adoption of a `.part` with or
@@ -532,8 +551,6 @@ session.
 - A dropped connection makes the next session send the last finished
   chunk of a partial file again ([#548](https://github.com/irsync-dev/irsync/issues/548), open).
 - Compression of file data: irsync has none ([#567](https://github.com/irsync-dev/irsync/issues/567), open, research).
-- The message names and what each message carries are up for review
-  ([#566](https://github.com/irsync-dev/irsync/issues/566), open, research).
 - The book should describe the transfer as state machines ([#340](https://github.com/irsync-dev/irsync/issues/340),
   open).
 - rsync's full filter grammar stays out of scope.

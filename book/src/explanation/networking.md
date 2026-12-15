@@ -19,7 +19,7 @@ implemented. Read it from the bottom up: above the line is irsync's own
 protocol, below it is iroh.
 
 ```text
-  irsync messages     Hello, Control, DataChunk, ...       crates/irsync-proto/proto/irsync/v1/
+  irsync messages     Hello, SenderFrame, DataChunk, ...   crates/irsync-proto/proto/irsync/v1/
   frames              varint length + one protobuf         net/frame.rs
   ------------------------------------------------------------------------
   QUIC streams        control, listing, data               session/, data_stream.rs
@@ -305,8 +305,8 @@ instead of the path. No `action` is printed: fields at their default value
 are left out, and the default is `WHOLE`, send the whole file.
 
 ```text
-Control { plan: PlanItem { file_id: 1, path: "a.txt" } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
-Control { plan: PlanItem { file_id: 2, path: "b.txt" } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
+ReceiverFrame { plan: PlanItem { file_id: 1, path: "a.txt" } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
+ReceiverFrame { plan: PlanItem { file_id: 2, path: "b.txt" } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
 ```
 
 **Chunk lists and requests.** The client hashes each file and sends its chunk
@@ -314,10 +314,10 @@ list: here one chunk per file, whose hash equals the whole file's. The daemon
 has none of the chunks and asks for chunk 0 of each.
 
 ```text
-Control { chunk_list_start: ChunkListStart { file_id: 1, whole_hash: Hash { bytes: 8e4c7c1b99dbfd50e7a95185fead5ee1448fa904a2fdd778eaf5f2dbfd629a99 }, total: 1, stat: SourceStat { size: 6, … }, chunks: [ChunkRecord { len: 6, hash: Hash { bytes: 8e4c7c1b… } }], … } } dir="SENT" stream="CONTROL" quic_stream=0 file=1
-Control { chunk_list_start: ChunkListStart { file_id: 2, whole_hash: Hash { bytes: 07c6fb3c62e3e04169dbe5acf2dba4a25213680c5f60e0fc557d94a2085db649 }, total: 1, stat: SourceStat { size: 12, … }, chunks: [ChunkRecord { len: 12, hash: Hash { bytes: 07c6fb3c… } }], … } } dir="SENT" stream="CONTROL" quic_stream=0 file=2
-Control { need: NeedChunks { file_id: 2, chunk_idx: [0] } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
-Control { need: NeedChunks { file_id: 1, chunk_idx: [0] } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
+SenderFrame { chunk_list_start: ChunkListStart { file_id: 1, whole_hash: Hash { bytes: 8e4c7c1b99dbfd50e7a95185fead5ee1448fa904a2fdd778eaf5f2dbfd629a99 }, total: 1, stat: SourceStat { size: 6, … }, chunks: [ChunkRecord { len: 6, hash: Hash { bytes: 8e4c7c1b… } }], … } } dir="SENT" stream="CONTROL" quic_stream=0 file=1
+SenderFrame { chunk_list_start: ChunkListStart { file_id: 2, whole_hash: Hash { bytes: 07c6fb3c62e3e04169dbe5acf2dba4a25213680c5f60e0fc557d94a2085db649 }, total: 1, stat: SourceStat { size: 12, … }, chunks: [ChunkRecord { len: 12, hash: Hash { bytes: 07c6fb3c… } }], … } } dir="SENT" stream="CONTROL" quic_stream=0 file=2
+ReceiverFrame { need: NeedChunks { file_id: 2, chunk_idx: [0] } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
+ReceiverFrame { need: NeedChunks { file_id: 1, chunk_idx: [0] } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
 ```
 
 **The data.** The client opens one unidirectional stream per file, QUIC
@@ -344,21 +344,21 @@ so not printed). The daemon then places the file and acknowledges it, and
 gives back the room the chunk list took.
 
 ```text
-Control { may_place: MayPlace { file_id: 1, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
-Control { may_place: MayPlace { file_id: 2, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
-Control { place_verdict: PlaceVerdict { file_id: 1, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=1
-Control { place_verdict: PlaceVerdict { file_id: 2, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=2
-Control { ack: FileAck { file_id: 1, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
-Control { list_room: ListRoom { records: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
-Control { ack: FileAck { file_id: 2, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
-Control { list_room: ListRoom { records: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
+ReceiverFrame { may_place: MayPlace { file_id: 1, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
+ReceiverFrame { may_place: MayPlace { file_id: 2, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
+SenderFrame { place_verdict: PlaceVerdict { file_id: 1, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=1
+SenderFrame { place_verdict: PlaceVerdict { file_id: 2, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=2
+ReceiverFrame { ack: FileAck { file_id: 1, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
+ReceiverFrame { list_room: ListRoom { records: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
+ReceiverFrame { ack: FileAck { file_id: 2, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
+ReceiverFrame { list_room: ListRoom { records: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
 ```
 
 **The end.** The daemon sends the session's totals, and both halves of the
 control stream finish. The connection then closes with code 0, `done`.
 
 ```text
-Control { done: SessionDone { files_placed: 2, bytes_received: 18, created: 2, placed_size: 18 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
+ReceiverFrame { done: SessionDone { files_placed: 2, bytes_received: 18, created: 2, placed_size: 18 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
 StreamEvent { kind: FINISHED } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
 StreamEvent { kind: FINISHED } dir="SENT" stream="CONTROL" quic_stream=0 file=-
 ```

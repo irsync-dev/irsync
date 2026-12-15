@@ -30,9 +30,12 @@ pub struct SessionSummary {
     pub usage: crate::telemetry::meter::Usage,
     pub files_transferred: u64,
     pub files_hashed: u64,
-    /// The session's QUIC bytes, as in the `sent`/`received` trailer.
+    /// The session's stream bytes, as in the `sent`/`received` trailer.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// The session's UDP bytes: the stream bytes plus QUIC's own.
+    pub wire_sent: u64,
+    pub wire_received: u64,
     /// The session ended with an error (files that failed in a session
     /// that ran to its end do not count).
     pub failed: bool,
@@ -223,9 +226,6 @@ impl Busy {
             deleted_count: self.deleted.load(Relaxed),
             delete_total: self.delete_total.load(Relaxed),
             received_bytes: self.received.load(Relaxed),
-            listed: None,
-            listed_settled: 0,
-            placed_before: None,
         }
     }
 }

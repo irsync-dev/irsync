@@ -11,11 +11,11 @@ use std::time::Duration;
 
 use iroh::endpoint::{RecvStream, SendStream};
 use irsync_proto::chunk::FileDigest;
+use irsync_proto::index::v1::{PlacedStat, PlanEntry, SessionPlan, SessionProgress};
 use irsync_proto::v1::{
-    control::Msg, file_entry::Kind, listing_frame::Frame, Control, FileEntry, Hash, ListingEnd,
-    PathError, PlacedStat, PlanEntry, SessionPlan, SessionProgress, SourceStat,
+    file_entry::Kind, listing_frame::Frame, receiver_frame, sender_frame, FileEntry, Hash,
+    Heartbeat, ListingEnd, PathError, ReceiverFrame, ResumeTotals, SenderFrame, SourceStat,
 };
-use prost::Message as _;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -29,7 +29,7 @@ use crate::filter::{FilterSet, Verdict};
 use crate::fs::paths::RelPath;
 use crate::hasher::Hasher;
 use crate::index::{IndexHandle, Updated};
-use crate::net::frame::{read_msg_tapped, write_msg_tapped};
+use crate::net::frame::{read_msg_tapped, write_msg_tapped, StreamBytes};
 use crate::net::tap::StreamTap;
 use crate::plan::PathView;
 use crate::scan::{walk_below, ScanEvent, ScanItem, ScanSummary, WalkOpts, WALK_THREADS};
@@ -40,11 +40,139 @@ pub(super) const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Session rows are written at most this often (plus a final write).
 const PERSIST_EVERY: Duration = Duration::from_secs(2);
 
-/// What a role's main loop reacts to: inbound control frames, transport
-/// trouble, and completions of the tasks the role spawned.
-pub(super) enum Ev {
+/// One role's half of the control stream: the sender writes
+/// [`SenderFrame`]s and the receiver [`ReceiverFrame`]s, whichever of them
+/// is the client. A side reads its peer's kind, so a frame the other role
+/// sends does not decode as one it may receive.
+pub(crate) trait CtrlFrame: prost::Message + Default + Clone + Send + 'static {
+    /// The frame's message.
+    type Msg: InMsg + Sync + std::fmt::Debug;
+    fn wrap(msg: Self::Msg) -> Self;
+    fn into_msg(self) -> Option<Self::Msg>;
+    fn msg(&self) -> Option<&Self::Msg>;
+    /// A heartbeat to send.
+    fn heartbeat(h: Heartbeat) -> Self::Msg;
+    /// A fatal error to send.
+    fn error(e: irsync_proto::v1::Error) -> Self::Msg;
+    /// What the reader handles itself (a heartbeat, resume totals), or the
+    /// message for the role's main loop.
+    fn side_info(msg: Self::Msg) -> Result<SideInfo, Self::Msg>;
+    /// `SessionDone`, the last frame of the stream.
+    fn is_last(msg: &Self::Msg) -> bool;
+    /// The frames the test hooks send in place of `msg`.
+    fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg>;
+}
+
+/// A message of the peer's role, as the role's events carry it.
+pub(crate) trait InMsg: Send + 'static {
+    /// `SessionDone`, the peer's last frame.
+    fn is_session_done(&self) -> bool;
+}
+
+impl InMsg for sender_frame::Msg {
+    fn is_session_done(&self) -> bool {
+        false
+    }
+}
+
+impl InMsg for receiver_frame::Msg {
+    fn is_session_done(&self) -> bool {
+        matches!(self, receiver_frame::Msg::Done(_))
+    }
+}
+
+impl<M: InMsg> Ev<M> {
+    /// The peer's `SessionDone`.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    fn is_session_done(&self) -> bool {
+        matches!(self, Ev::Ctrl(m) if m.is_session_done())
+    }
+}
+
+/// The sender's handle on its control stream writer.
+pub(super) type SenderOut = Out<SenderFrame, receiver_frame::Msg>;
+/// The receiver's handle on its control stream writer.
+pub(super) type ReceiverOut = Out<ReceiverFrame, sender_frame::Msg>;
+/// What the sender's main loop reacts to.
+pub(super) type SenderEv = Ev<receiver_frame::Msg>;
+/// What the receiver's main loop reacts to.
+pub(super) type ReceiverEv = Ev<sender_frame::Msg>;
+
+/// A frame the control reader handles itself, not the role.
+pub(crate) enum SideInfo {
+    Heartbeat(Heartbeat),
+    ResumeTotals(ResumeTotals),
+}
+
+impl CtrlFrame for SenderFrame {
+    type Msg = sender_frame::Msg;
+    fn wrap(msg: Self::Msg) -> Self {
+        SenderFrame { msg: Some(msg) }
+    }
+    fn into_msg(self) -> Option<Self::Msg> {
+        self.msg
+    }
+    fn msg(&self) -> Option<&Self::Msg> {
+        self.msg.as_ref()
+    }
+    fn heartbeat(h: Heartbeat) -> Self::Msg {
+        sender_frame::Msg::Heartbeat(h)
+    }
+    fn error(e: irsync_proto::v1::Error) -> Self::Msg {
+        sender_frame::Msg::Error(e)
+    }
+    fn side_info(msg: Self::Msg) -> Result<SideInfo, Self::Msg> {
+        match msg {
+            sender_frame::Msg::Heartbeat(h) => Ok(SideInfo::Heartbeat(h)),
+            m => Err(m),
+        }
+    }
+    fn is_last(_: &Self::Msg) -> bool {
+        false
+    }
+    fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg> {
+        t.sender_frames(msg)
+    }
+}
+
+impl CtrlFrame for ReceiverFrame {
+    type Msg = receiver_frame::Msg;
+    fn wrap(msg: Self::Msg) -> Self {
+        ReceiverFrame { msg: Some(msg) }
+    }
+    fn into_msg(self) -> Option<Self::Msg> {
+        self.msg
+    }
+    fn msg(&self) -> Option<&Self::Msg> {
+        self.msg.as_ref()
+    }
+    fn heartbeat(h: Heartbeat) -> Self::Msg {
+        receiver_frame::Msg::Heartbeat(h)
+    }
+    fn error(e: irsync_proto::v1::Error) -> Self::Msg {
+        receiver_frame::Msg::Error(e)
+    }
+    fn side_info(msg: Self::Msg) -> Result<SideInfo, Self::Msg> {
+        match msg {
+            receiver_frame::Msg::Heartbeat(h) => Ok(SideInfo::Heartbeat(h)),
+            receiver_frame::Msg::ResumeTotals(t) => Ok(SideInfo::ResumeTotals(t)),
+            m => Err(m),
+        }
+    }
+    fn is_last(msg: &Self::Msg) -> bool {
+        matches!(msg, receiver_frame::Msg::Done(_))
+    }
+    fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg> {
+        t.receiver_frames(msg)
+    }
+}
+
+/// What a role's main loop reacts to: inbound control frames (`M`, the
+/// peer's role's messages), transport trouble, and completions of the
+/// tasks the role spawned.
+pub(super) enum Ev<M> {
     /// A control frame.
-    Ctrl(Msg),
+    Ctrl(M),
     /// The peer started its listing (sent once, at its first listing frame).
     PeerListing,
     /// The peer's listing ended (its last listing frame), with the paths its
@@ -66,19 +194,30 @@ pub(super) enum Ev {
 
 /// Handle the stream readers post peer events with: a frame waits while the
 /// main loop has [`PEER_EVENTS`] queued, and so does the reader's stream.
-#[derive(Clone)]
-pub(super) struct PeerTx {
-    tx: mpsc::Sender<Ev>,
+pub(super) struct PeerTx<M> {
+    tx: mpsc::Sender<Ev<M>>,
     #[cfg(feature = "test-hooks")]
     peak: Option<Arc<std::sync::atomic::AtomicUsize>>,
     #[cfg(feature = "test-hooks")]
     stop_after_done: bool,
 }
 
-impl PeerTx {
+impl<M> Clone for PeerTx<M> {
+    fn clone(&self) -> Self {
+        PeerTx {
+            tx: self.tx.clone(),
+            #[cfg(feature = "test-hooks")]
+            peak: self.peak.clone(),
+            #[cfg(feature = "test-hooks")]
+            stop_after_done: self.stop_after_done,
+        }
+    }
+}
+
+impl<M: InMsg> PeerTx<M> {
     /// A queue of peer events and its handle (see [`PEER_EVENTS`]).
     #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
-    pub fn channel(hooks: &super::SideHooks) -> (PeerTx, PeerEvents) {
+    pub fn channel(hooks: &super::SideHooks) -> (PeerTx<M>, PeerEvents<M>) {
         let (tx, rx) = mpsc::channel(PEER_EVENTS);
         let tx = PeerTx {
             tx,
@@ -92,9 +231,9 @@ impl PeerTx {
 
     /// Queues `ev`, waiting while the queue is full. Once the main loop is
     /// gone the event is dropped, so a reader reads on until it is aborted.
-    pub async fn send(&self, ev: Ev) {
+    pub async fn send(&self, ev: Ev<M>) {
         #[cfg(feature = "test-hooks")]
-        let done = self.stop_after_done && matches!(ev, Ev::Ctrl(Msg::Done(_)));
+        let done = self.stop_after_done && ev.is_session_done();
         let _ = self.tx.send(ev).await;
         #[cfg(feature = "test-hooks")]
         if done {
@@ -113,21 +252,22 @@ impl PeerTx {
 /// A frame on its way to the writer; `paced` is the bytes it holds of the
 /// writer's [`ByteBudget`] (zero for `Out::send`), given back once written,
 /// and `len` its size in the writer's [`Backlog`].
-struct Queued {
-    frame: Control,
+struct Queued<F> {
+    frame: F,
     paced: usize,
     len: usize,
 }
 
-/// Handle for queueing control frames to the writer task.
-#[derive(Clone)]
-pub(super) struct Out {
-    tx: mpsc::UnboundedSender<Option<Queued>>,
+/// Handle for queueing control frames (`F`, this side's role's) to the
+/// writer task. `M` is the peer's role's messages, as the role's events
+/// carry them.
+pub(super) struct Out<F, M> {
+    tx: mpsc::UnboundedSender<Option<Queued<F>>>,
     budget: Arc<ByteBudget>,
     /// Every byte queued and not yet written, paced or not.
     backlog: Arc<Backlog>,
     /// Where the role learns that the backlog went past its ceiling.
-    events: mpsc::UnboundedSender<Ev>,
+    events: mpsc::UnboundedSender<Ev<M>>,
     /// Set once `SessionDone` is queued: it is the last frame of the
     /// stream, and whatever comes after it is dropped (see [`Out::queue`]).
     done: Arc<Mutex<bool>>,
@@ -135,14 +275,28 @@ pub(super) struct Out {
     peak: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
-/// A frame that holds its bytes of the writer's budget and is not queued
-/// yet (see [`Out::reserve`]); dropped unsent, it gives them back.
-pub(super) struct Paced {
-    out: Out,
-    frame: Option<Queued>,
+impl<F, M> Clone for Out<F, M> {
+    fn clone(&self) -> Self {
+        Out {
+            tx: self.tx.clone(),
+            budget: self.budget.clone(),
+            backlog: self.backlog.clone(),
+            events: self.events.clone(),
+            done: self.done.clone(),
+            #[cfg(feature = "test-hooks")]
+            peak: self.peak.clone(),
+        }
+    }
 }
 
-impl Paced {
+/// A frame that holds its bytes of the writer's budget and is not queued
+/// yet (see [`Out::reserve`]); dropped unsent, it gives them back.
+pub(super) struct Paced<F: CtrlFrame, M> {
+    out: Out<F, M>,
+    frame: Option<Queued<F>>,
+}
+
+impl<F: CtrlFrame, M> Paced<F, M> {
     /// Queues the frame behind everything queued so far.
     pub fn send(mut self) {
         if let Some(q) = self.frame.take() {
@@ -154,7 +308,7 @@ impl Paced {
     }
 }
 
-impl Drop for Paced {
+impl<F: CtrlFrame, M> Drop for Paced<F, M> {
     fn drop(&mut self) {
         if let Some(q) = self.frame.take() {
             self.out.budget.release(q.paced);
@@ -162,11 +316,11 @@ impl Drop for Paced {
     }
 }
 
-impl Out {
+impl<F: CtrlFrame, M> Out<F, M> {
     /// Queues `msg` without waiting: for main loops, which must never wait
     /// on the network (see the invariant in `run_role`).
-    pub fn send(&self, msg: Msg) {
-        let frame = Control { msg: Some(msg) };
+    pub fn send(&self, msg: F::Msg) {
+        let frame = F::wrap(msg);
         let len = frame.encoded_len();
         // A closed writer surfaces as `Ev::WriterFailed`; nothing to do here.
         self.queue(Queued {
@@ -187,12 +341,12 @@ impl Out {
     /// (the heartbeat, the walk) do not know that the role has finished.
     /// The lock keeps a frame from another thread from slipping in behind
     /// `SessionDone`.
-    fn queue(&self, q: Queued) -> bool {
+    fn queue(&self, q: Queued<F>) -> bool {
         let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
         if *done {
             return false;
         }
-        *done = matches!(q.frame.msg, Some(Msg::Done(_)));
+        *done = q.frame.msg().is_some_and(F::is_last);
         let len = q.len;
         if self.backlog.add(len) {
             let _ = self.events.send(Ev::ProtocolError(format!(
@@ -214,15 +368,15 @@ impl Out {
     /// caller instead of growing the queue. Only for spawned tasks that may
     /// wait on the peer, never a main loop. Frames from `send` and
     /// `send_paced` share one queue, so their order is kept.
-    pub(crate) async fn send_paced(&self, msg: Msg) {
+    pub(crate) async fn send_paced(&self, msg: F::Msg) {
         self.reserve(msg).await.send();
     }
 
     /// Waits for room for `msg` as [`Out::send_paced`] does, without
     /// queueing it yet, so a caller can check after the wait that the frame
     /// is still wanted. Once the writer is gone it returns at once.
-    pub(crate) async fn reserve(&self, msg: Msg) -> Paced {
-        let frame = Control { msg: Some(msg) };
+    pub(crate) async fn reserve(&self, msg: F::Msg) -> Paced<F, M> {
+        let frame = F::wrap(msg);
         let n = frame.encoded_len();
         let gone = tokio::select! {
             () = self.budget.acquire(n) => false,
@@ -252,27 +406,34 @@ impl Out {
 /// bytes return to the budget once written; `finish` ends the stream and
 /// waits (bounded) until the peer has the bytes. `ceiling` bounds the
 /// bytes queued and not yet written (see `limits::out_ceiling`).
-pub(super) fn spawn_writer(
+pub(super) fn spawn_writer<F: CtrlFrame + crate::net::tap::WireMsg, M: Send + 'static>(
     mut send: SendStream,
-    events: mpsc::UnboundedSender<Ev>,
+    events: mpsc::UnboundedSender<Ev<M>>,
+    bytes: Arc<StreamBytes>,
     hooks: &super::SideHooks,
     ceiling: usize,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
-) -> (Out, JoinHandle<()>) {
-    let (tx, mut rx) = mpsc::unbounded_channel::<Option<Queued>>();
+) -> (Out<F, M>, JoinHandle<()>) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Option<Queued<F>>>();
     let budget = Arc::new(ByteBudget::new(OUT_BUDGET));
     let backlog = Arc::new(Backlog::new(ceiling));
     let tamper = hooks.tamper();
     let (written, unqueued, writer_events) = (budget.clone(), backlog.clone(), events.clone());
     let task = scope.spawn(async move {
         while let Some(Some(q)) = rx.recv().await {
-            for msg in q.frame.msg.into_iter().flat_map(|m| tamper.frames(m)) {
-                let c = Control { msg: Some(msg) };
+            for msg in q
+                .frame
+                .into_msg()
+                .into_iter()
+                .flat_map(|m| F::tamper(&tamper, m))
+            {
+                let c = F::wrap(msg);
                 if let Err(e) = write_msg_tapped(&mut send, &c, &tap).await {
                     let _ = writer_events.send(Ev::WriterFailed(format!("control stream: {e}")));
                     return;
                 }
+                bytes.sent(&c);
             }
             written.release(q.paced);
             unqueued.sub(q.len);
@@ -324,9 +485,10 @@ pub(super) enum Listed {
 /// its own; `scan` is what its reader has seen. A heartbeat that reports
 /// data received on this connection sets `progress`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_reader(
+pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     recv: RecvStream,
-    events: PeerTx,
+    events: PeerTx<P::Msg>,
+    bytes: Arc<StreamBytes>,
     bus: super::EventBus,
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
@@ -334,8 +496,8 @@ pub(super) fn spawn_reader(
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
 ) -> JoinHandle<()> {
-    scope.spawn(read_control(
-        recv, events, bus, activity, progress, scan, tap,
+    scope.spawn(read_control::<P, _>(
+        recv, events, bytes, bus, activity, progress, scan, tap,
     ))
 }
 
@@ -364,9 +526,11 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<R> {
 }
 
 /// The reader's loop; see [`spawn_reader`].
-async fn read_control<R: tokio::io::AsyncRead + Unpin>(
+#[allow(clippy::too_many_arguments)]
+async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::AsyncRead + Unpin>(
     recv: R,
-    events: PeerTx,
+    events: PeerTx<P::Msg>,
+    bytes: Arc<StreamBytes>,
     bus: super::EventBus,
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
@@ -379,12 +543,15 @@ async fn read_control<R: tokio::io::AsyncRead + Unpin>(
     };
     loop {
         // Activity is counted per read, in `Counted`.
-        let frame = read_msg_tapped::<Control, _>(&mut recv, &tap).await;
-        match frame {
-            Ok(Some(Control { msg: Some(msg) })) => match msg {
+        let frame = read_msg_tapped::<P, _>(&mut recv, &tap).await;
+        if let Ok(Some(f)) = &frame {
+            bytes.received(f);
+        }
+        match frame.map(|f| f.map(P::into_msg)) {
+            Ok(Some(Some(msg))) => match P::side_info(msg) {
                 // Counted as activity by `Counted`; it also carries the peer's
                 // progress this side cannot otherwise see.
-                Msg::Heartbeat(h) => {
+                Ok(SideInfo::Heartbeat(h)) => {
                     use crate::session::{Event, Party};
                     // After the peer's `ListingEnd` its walk position is stale.
                     let walking = h.walking.filter(|_| !scan.ended());
@@ -400,23 +567,11 @@ async fn read_control<R: tokio::io::AsyncRead + Unpin>(
                             });
                         }
                     }
-                    // Only a receiver sends these, so this side is the
-                    // source.
-                    if let Some(listed) = &h.listed {
-                        bus.emit_listed(
-                            Party::Local,
-                            &crate::scan::ListStats::from_wire(listed),
-                            h.listed_settled,
-                        );
-                    }
                     // Only a receiver sends these: data it took in on this
                     // connection is progress for this side, the sender,
                     // which otherwise counts only finished sends and files.
                     if h.received_bytes > 0 {
                         progress.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    if let Some(placed) = h.placed_before {
-                        bus.emit(Event::PlacedBefore(placed));
                     }
                     if h.skipped_bytes > 0 {
                         bus.emit(Event::PeerSkipped(h.skipped_bytes));
@@ -429,12 +584,33 @@ async fn read_control<R: tokio::io::AsyncRead + Unpin>(
                         });
                     }
                 }
-                m => {
+                // Only a receiver sends these, so this side is the source.
+                Ok(SideInfo::ResumeTotals(t)) => {
+                    use crate::session::{Event, Party};
+                    if let Some(listed) = &t.listed {
+                        bus.emit_listed(
+                            Party::Local,
+                            &crate::scan::ListStats::from_wire(listed),
+                            t.listed_settled,
+                        );
+                    }
+                    if let Some(placed) = t.placed_before {
+                        bus.emit(Event::PlacedBefore(placed));
+                    }
+                }
+                Err(m) => {
                     events.send(Ev::Ctrl(m)).await;
                 }
             },
-            Ok(Some(Control { msg: None })) => {
-                tracing::warn!("empty control frame; ignored");
+            // Nothing this side's role can receive: the other role's
+            // frame, or no message at all.
+            Ok(Some(None)) => {
+                events
+                    .send(Ev::ProtocolError(
+                        "control stream: a frame with no message for this role".into(),
+                    ))
+                    .await;
+                std::future::pending::<()>().await;
             }
             Ok(None) => {
                 events.send(Ev::PeerEof).await;
@@ -531,9 +707,9 @@ pub(super) struct ListingSpec {
 /// stream; heartbeats go to `out`. Each entry also goes to `local` (the
 /// receiver's planner) and regular files are recorded in `listed`. A full
 /// `listing` or `local` queue stalls the walk.
-pub(super) fn spawn_listing(
+pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
     spec: ListingSpec,
-    out: Out,
+    out: Out<F, M>,
     listing: ListingOut,
     local: Option<mpsc::Sender<Listed>>,
     listed: Option<ListedFiles>,
@@ -613,7 +789,7 @@ pub(super) fn spawn_listing(
         };
         if let Some(busy) = &spec.busy {
             *busy.walking.lock().unwrap_or_else(|e| e.into_inner()) = Some(walking.clone());
-            out.send(Msg::Heartbeat(busy.heartbeat()));
+            out.send(F::heartbeat(busy.heartbeat()));
         }
         while let Some(ev) = rx.blocking_recv() {
             let item = match ev {
@@ -738,7 +914,7 @@ pub(super) fn spawn_listing(
             if let Some(at) = at {
                 last_emit = std::time::Instant::now();
                 if let Some(busy) = &spec.busy {
-                    out.send(Msg::Heartbeat(busy.heartbeat()));
+                    out.send(F::heartbeat(busy.heartbeat()));
                 }
                 if let Some(b) = &spec.bus {
                     b.emit(super::Event::Scanned {
@@ -1193,30 +1369,40 @@ pub(super) fn wire_entry(mut e: FileEntry) -> FileEntry {
     e
 }
 
-pub(super) fn msg_name(m: &Msg) -> &'static str {
+pub(super) fn sender_msg_name(m: &sender_frame::Msg) -> &'static str {
+    use sender_frame::Msg;
     match m {
-        Msg::Plan(_) => "PlanItem",
         Msg::ChunkListStart(_) => "ChunkListStart",
         Msg::ChunkListMore(_) => "ChunkListMore",
         Msg::WithdrawChunkList(_) => "WithdrawChunkList",
-        Msg::Need(_) => "NeedChunks",
-        Msg::ChunkBasis(_) => "ChunkBasis",
-        Msg::Ack(_) => "FileAck",
-        Msg::SourceError(_) => "SourceError",
-        Msg::Done(_) => "SessionDone",
-        Msg::Error(_) => "Error",
-        Msg::Itemized(_) => "Itemized",
-        Msg::Heartbeat(_) => "Heartbeat",
-        Msg::ListRoom(_) => "ListRoom",
-        Msg::MayPlace(_) => "MayPlace",
         Msg::PlaceVerdict(_) => "PlaceVerdict",
-        Msg::Replan(_) => "Replan",
-        Msg::Settle(_) => "Settle",
-        Msg::Settled(_) => "Settled",
+        Msg::SourceError(_) => "SourceError",
+        Msg::RecheckChanged(_) => "RecheckChanged",
+        Msg::RecheckDone(_) => "RecheckDone",
+        Msg::LinkChanged(_) => "LinkChanged",
+        Msg::LinksChecked(_) => "LinksChecked",
+        Msg::Heartbeat(_) => "Heartbeat",
+        Msg::Error(_) => "Error",
+    }
+}
+
+pub(super) fn receiver_msg_name(m: &receiver_frame::Msg) -> &'static str {
+    use receiver_frame::Msg;
+    match m {
+        Msg::Plan(_) => "PlanItem",
+        Msg::ListRoom(_) => "ListRoom",
+        Msg::ChunkBasis(_) => "ChunkBasis",
+        Msg::Need(_) => "NeedChunks",
+        Msg::MayPlace(_) => "MayPlace",
+        Msg::Ack(_) => "FileAck",
+        Msg::Itemized(_) => "Itemized",
+        Msg::Recheck(_) => "Recheck",
         Msg::CheckLink(_) => "CheckLink",
         Msg::CheckLinksEnd(_) => "CheckLinksEnd",
-        Msg::Unlinked(_) => "Unlinked",
-        Msg::LinksChecked(_) => "LinksChecked",
+        Msg::Done(_) => "SessionDone",
+        Msg::Heartbeat(_) => "Heartbeat",
+        Msg::ResumeTotals(_) => "ResumeTotals",
+        Msg::Error(_) => "Error",
     }
 }
 
@@ -1310,11 +1496,12 @@ mod tests {
     }
 
     /// What the control reader makes of `bytes`: its first peer event.
-    async fn first_event(bytes: &'static [u8]) -> Ev {
+    async fn first_event(bytes: &'static [u8]) -> SenderEv {
         let (tx, mut rx) = PeerTx::channel(&super::super::SideHooks::default());
-        let reader = tokio::spawn(read_control(
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
             bytes,
             tx,
+            Arc::default(),
             super::super::EventBus::default(),
             Arc::default(),
             Arc::default(),
@@ -1333,9 +1520,10 @@ mod tests {
     /// budget.
     #[tokio::test]
     async fn nothing_is_queued_after_session_done() {
-        let (tx, mut rx) = mpsc::unbounded_channel::<Option<Queued>>();
+        use receiver_frame::Msg;
+        let (tx, mut rx) = mpsc::unbounded_channel::<Option<Queued<ReceiverFrame>>>();
         let (events, _events_rx) = mpsc::unbounded_channel();
-        let out = Out {
+        let out: ReceiverOut = Out {
             tx,
             budget: Arc::new(ByteBudget::new(OUT_BUDGET)),
             backlog: Arc::new(Backlog::new(usize::MAX)),
@@ -1354,7 +1542,7 @@ mod tests {
 
         let mut names = Vec::new();
         while let Some(Some(q)) = rx.recv().await {
-            names.push(msg_name(q.frame.msg.as_ref().unwrap()));
+            names.push(receiver_msg_name(q.frame.msg.as_ref().unwrap()));
         }
         assert_eq!(names, ["Heartbeat", "SessionDone"]);
         assert_eq!(
@@ -1391,9 +1579,10 @@ mod tests {
         let (mut w, r) = tokio::io::duplex(1 << 16);
         let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
         let activity: Arc<std::sync::atomic::AtomicU64> = Arc::default();
-        let reader = tokio::spawn(read_control(
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
             r,
             tx,
+            Arc::default(),
             super::super::EventBus::default(),
             activity.clone(),
             Arc::default(),
@@ -1424,17 +1613,18 @@ mod tests {
             let (mut w, r) = tokio::io::duplex(1 << 16);
             let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
             let progress: Arc<std::sync::atomic::AtomicBool> = Arc::default();
-            let reader = tokio::spawn(read_control(
+            let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
                 r,
                 tx,
+                Arc::default(),
                 super::super::EventBus::default(),
                 Arc::default(),
                 progress.clone(),
                 Arc::default(),
                 StreamTap::off(),
             ));
-            let hb = Control {
-                msg: Some(Msg::Heartbeat(Heartbeat {
+            let hb = ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Heartbeat(Heartbeat {
                     received_bytes,
                     ..Heartbeat::default()
                 })),

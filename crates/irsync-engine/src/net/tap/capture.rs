@@ -308,7 +308,7 @@ pub(crate) fn submit(record: Record) {
 mod tests {
     use super::*;
     use irsync_proto::capture::v1::{record::Msg, Direction, PathChange, Side, StreamKind};
-    use irsync_proto::v1::{control, Control, DataChunk, NeedChunks};
+    use irsync_proto::v1::{receiver_frame, DataChunk, NeedChunks, ReceiverFrame};
 
     /// One packet of a capture file: its timestamp, the exported-PDU tags
     /// as `(tag, value)` and the record.
@@ -382,8 +382,8 @@ mod tests {
             quic_stream_id: stream_id,
             connection: conn,
             file_id: Some(file_id),
-            msg: Some(Msg::Control(Control {
-                msg: Some(control::Msg::Need(NeedChunks {
+            msg: Some(Msg::ReceiverFrame(ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Need(NeedChunks {
                     file_id,
                     chunk_idx: vec![1, 2, 3],
                     ..Default::default()
@@ -519,8 +519,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let r = Recorder::open(dir.path().join("f.pcapng")).unwrap();
         let mut rec = need(1, Side::Client, Direction::Sent, 0, 1);
-        let Some(Msg::Control(Control {
-            msg: Some(control::Msg::Need(n)),
+        let Some(Msg::ReceiverFrame(ReceiverFrame {
+            msg: Some(receiver_frame::Msg::Need(n)),
         })) = &mut rec.msg
         else {
             panic!()

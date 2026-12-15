@@ -83,7 +83,7 @@ async fn compressed(flow: Flow) {
         assert_eq!(out.files_transferred, 2);
         assert_trees_equal(h.src(flow), h.dst(flow), &archive_opts().preserve);
         // File data is counted before compression (rsync's "Literal
-        // data"); what crossed the network shows in the connection's bytes.
+        // data"); what crossed the network shows in the stream bytes.
         assert!(out.bytes_transferred >= 2 * size as u64);
         let wire = match flow {
             Flow::Push => out.bytes_sent,
@@ -149,6 +149,39 @@ async fn a_cut_stream_is_re_requested_with_compression() {
         assert_eq!(hook.fired(), 1, "the stream was never cut");
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         assert_trees_equal(h.src(flow), h.dst(flow), &archive_opts().preserve);
+    })
+    .await;
+}
+
+/// Without `-z`, a push into an empty destination sends little more than
+/// the data, as rsync's `sent` figure does (#387): the trailer counts the
+/// session's frames, not QUIC's packets, which the UDP counts hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sent_counts_stream_bytes_not_udp_bytes() {
+    within30(async {
+        let h = Harness::new().await;
+        let size = 2 * MIB;
+        fill(h.src(Flow::Push), size);
+        let out = h
+            .run(&archive_opts(), Flow::Push)
+            .await
+            .unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let data = 2 * size as u64;
+        assert!(out.bytes_sent >= data, "{} for {data}", out.bytes_sent);
+        // Per 64 KiB piece a few bytes of framing; the listing and the
+        // control frames of two files are well under a KiB.
+        assert!(
+            out.bytes_sent < data + data / 200 + 4096,
+            "{} for {data}",
+            out.bytes_sent
+        );
+        assert!(
+            out.wire_sent > out.bytes_sent,
+            "UDP {} below the frames' {}",
+            out.wire_sent,
+            out.bytes_sent
+        );
     })
     .await;
 }

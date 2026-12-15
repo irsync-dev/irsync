@@ -5,7 +5,8 @@
 use crate::fs::paths::RelPath;
 use crate::telemetry::meter::{Activity, Meter};
 use irsync_proto::chunk::{ChunkRecord, FileDigest, CHUNK_PARAMS};
-use irsync_proto::v1::{FileEntry, Hash, PartialRanges, Range, RangeSet};
+use irsync_proto::index::v1::{PartialRanges, Range, RangeSet};
+use irsync_proto::v1::{FileEntry, Hash};
 use prost::Message;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};

@@ -26,6 +26,7 @@ use irsync_proto::v1::{
     error::Code, hello_reply, Error, ExportEntry, FileEntry, Hello, HelloAck, HelloReply,
     SyncRequest,
 };
+use irsync_proto::v1::{ReceiverFrame, SenderFrame};
 use prost::Message;
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -135,8 +136,8 @@ pub(super) struct RoleOpts {
     /// Sender only: `--paranoid`, hash each sent file again before the
     /// receiver may place it.
     pub paranoid: bool,
-    /// Both roles: the run ends with the sender's final re-check (`Settle`,
-    /// `Replan`, `Settled`): `--paranoid`, unless a dry run. Both sides
+    /// Both roles: the run ends with the sender's final re-check (`Recheck`,
+    /// `RecheckChanged`, `RecheckDone`): `--paranoid`, unless a dry run. Both sides
     /// derive it from the client's options, so they always agree.
     pub settle: bool,
     /// Both roles: `-H`, unless a dry run: before it links, the receiver
@@ -385,6 +386,8 @@ pub(super) struct Ctx {
     pub meter: Arc<Meter>,
     /// What this side's heartbeats tell the peer.
     pub busy: Arc<super::Busy>,
+    /// The bytes of the frames this side wrote and read on this connection.
+    pub stream_bytes: Arc<crate::net::frame::StreamBytes>,
     /// Drop the connection after this long without activity.
     pub idle_timeout: Option<Duration>,
     #[cfg(feature = "test-hooks")]
@@ -865,6 +868,7 @@ pub(super) async fn run_client_inner(
         activity,
         meter,
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: opts.idle_timeout.filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
         fault: None,
@@ -1489,7 +1493,7 @@ async fn store_new_session(index: &IndexHandle, id: [u8; 16], key: &[u8], owner:
     let row = SessionRecord {
         id,
         key: key.to_vec(),
-        plan: irsync_proto::v1::SessionPlan {
+        plan: irsync_proto::index::v1::SessionPlan {
             owner: owner.as_bytes().to_vec(),
             ..Default::default()
         },
@@ -1581,6 +1585,7 @@ fn daemon_ctx(
         activity,
         meter,
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: Some(shared.idle_timeout.unwrap_or(DAEMON_IDLE_TIMEOUT))
             .filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
@@ -1656,6 +1661,55 @@ async fn run_role(
     sends: bool,
     side: Side,
 ) -> anyhow::Result<Outcome> {
+    if sends {
+        drive_role::<SenderFrame, ReceiverFrame, _, _>(
+            ctx,
+            control,
+            listing,
+            true,
+            side,
+            |ctx, out, listing_out, ev_tx, ev_rx, peer_ev_rx, _peer_listing| {
+                sender::run(ctx, out, listing_out, ev_tx, ev_rx, peer_ev_rx)
+            },
+        )
+        .await
+    } else {
+        drive_role::<ReceiverFrame, SenderFrame, _, _>(
+            ctx,
+            control,
+            listing,
+            false,
+            side,
+            receiver::run,
+        )
+        .await
+    }
+}
+
+/// [`run_role`] for a role that writes `F` frames and reads the peer's `P`
+/// frames, and runs as `run`.
+async fn drive_role<F, P, R, Fut>(
+    ctx: Arc<Ctx>,
+    control: (SendStream, RecvStream, StreamTap),
+    listing: (SendStream, RecvStream, StreamTap),
+    sends: bool,
+    side: Side,
+    run: R,
+) -> anyhow::Result<Outcome>
+where
+    F: control::CtrlFrame + crate::net::tap::WireMsg,
+    P: control::CtrlFrame + crate::net::tap::WireMsg,
+    R: FnOnce(
+        Arc<Ctx>,
+        control::Out<F, P::Msg>,
+        listing_stream::ListingOut,
+        mpsc::UnboundedSender<Ev<P::Msg>>,
+        Events<P::Msg>,
+        PeerEvents<P::Msg>,
+        mpsc::Receiver<control::Listed>,
+    ) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Outcome>>,
+{
     // Deadlock invariant: a task that drains a bounded queue fed from the
     // network never waits on anything that needs the peer to make progress
     // on the same stream, and no main loop awaits a bounded send toward the
@@ -1704,6 +1758,7 @@ async fn run_role(
     let (out, mut writer) = control::spawn_writer(
         send,
         ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         out_ceiling(&ctx.hooks, sends),
         control_tap.clone(),
@@ -1715,6 +1770,7 @@ async fn run_role(
     let (listing_out, listing_gate, listing_writer) = listing_stream::spawn_listing_writer(
         listing_send,
         ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         listing_tap.clone(),
         &scope,
@@ -1730,6 +1786,7 @@ async fn run_role(
         },
         (!sends && !ctx.opts.numeric_ids).then(crate::fs::ids::IdMap::new),
         peer_ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         ctx.bus.clone(),
         ctx.activity.clone(),
@@ -1737,9 +1794,10 @@ async fn run_role(
         listing_tap,
         &scope,
     );
-    let reader = control::spawn_reader(
+    let reader = control::spawn_reader::<P>(
         recv,
         peer_ev_tx,
+        ctx.stream_bytes.clone(),
         ctx.bus.clone(),
         ctx.activity.clone(),
         ctx.progress.clone(),
@@ -1758,28 +1816,16 @@ async fn run_role(
     );
     let sampler = crate::telemetry::enabled()
         .then(|| crate::telemetry::sampler::spawn(&ctx.meter, ctx.conn.clone()));
-    let res = if sends {
-        sender::run(
-            ctx.clone(),
-            out.clone(),
-            listing_out,
-            ev_tx,
-            ev_rx,
-            peer_ev_rx,
-        )
-        .await
-    } else {
-        receiver::run(
-            ctx.clone(),
-            out.clone(),
-            listing_out,
-            ev_tx,
-            ev_rx,
-            peer_ev_rx,
-            peer_rx,
-        )
-        .await
-    };
+    let res = run(
+        ctx.clone(),
+        out.clone(),
+        listing_out,
+        ev_tx,
+        ev_rx,
+        peer_ev_rx,
+        peer_rx,
+    )
+    .await;
     stop(heartbeat).await;
     if let Some(w) = watchdog {
         stop(w).await;
@@ -1845,7 +1891,7 @@ async fn run_role(
                 record_net(&session, net);
             }
             tracing::warn!(error = %format!("{e:#}"), "session failed");
-            out.send(irsync_proto::v1::control::Msg::Error(Error {
+            out.send(F::error(Error {
                 code: Code::Internal as i32,
                 message: format!("{e:#}"),
             }));
@@ -2007,8 +2053,8 @@ fn record_session(m: &Meter, out: Option<&Outcome>) {
         ("irsync_entries_listed_total", "kind", "directory", l.dir),
         ("irsync_entries_listed_total", "kind", "symlink", l.link),
         ("irsync_entries_listed_total", "kind", "special", l.special),
-        ("irsync_wire_bytes_total", "dir", "tx", o.bytes_sent),
-        ("irsync_wire_bytes_total", "dir", "rx", o.bytes_received),
+        ("irsync_wire_bytes_total", "dir", "tx", o.wire_sent),
+        ("irsync_wire_bytes_total", "dir", "rx", o.wire_received),
     ];
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
@@ -2035,15 +2081,18 @@ pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Sends a `Heartbeat` every [`HEARTBEAT_INTERVAL`] in which `activity`
 /// moved, carrying `busy`.
-async fn heartbeat(activity: Arc<AtomicU64>, busy: Arc<super::Busy>, out: control::Out) {
-    use irsync_proto::v1::control::Msg;
+async fn heartbeat<F: control::CtrlFrame, M>(
+    activity: Arc<AtomicU64>,
+    busy: Arc<super::Busy>,
+    out: control::Out<F, M>,
+) {
     let mut seen = activity.load(Ordering::Relaxed);
     loop {
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;
         let now = activity.load(Ordering::Relaxed);
         if now != seen {
             seen = now;
-            out.send(Msg::Heartbeat(busy.heartbeat()));
+            out.send(F::heartbeat(busy.heartbeat()));
         }
     }
 }
@@ -2084,11 +2133,11 @@ pub(super) async fn blocking<T: Send + 'static>(
 /// The channel both roles receive their own tasks' completions on
 /// (`Ev::Recv`, `Ev::Send`, `Ev::WriterFailed`). Unbounded: each is bounded
 /// by the work in flight, and some are sent from contexts that must not wait.
-pub(super) type Events = mpsc::UnboundedReceiver<Ev>;
+pub(super) type Events<M> = mpsc::UnboundedReceiver<Ev<M>>;
 
 /// The channel both roles receive peer events on, fed only by the control
 /// and listing readers (see [`super::limits::PEER_EVENTS`]).
-pub(super) type PeerEvents = mpsc::Receiver<Ev>;
+pub(super) type PeerEvents<M> = mpsc::Receiver<Ev<M>>;
 
 /// A role's context over a loopback connection, for unit tests of the
 /// roles; what keeps it alive comes with it.
@@ -2130,6 +2179,7 @@ pub(super) async fn test_ctx() -> TestCtx {
         activity: Arc::default(),
         meter: Meter::new(Side::Client, Role::Sender, None, false),
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: None,
         #[cfg(feature = "test-hooks")]
         fault: None,

@@ -191,8 +191,8 @@ mod tests {
     use super::*;
     use irsync_proto::capture::v1::record::Msg;
     use irsync_proto::v1::{
-        control, delta_op, ChunkBasis, ChunkListStart, ChunkRecord, Control, CopyOld, DataChunk,
-        DeltaOp, Hash, Heartbeat,
+        delta_op, receiver_frame, sender_frame, ChunkBasis, ChunkListStart, ChunkRecord, CopyOld,
+        DataChunk, DeltaOp, Hash, Heartbeat, ReceiverFrame, SenderFrame,
     };
 
     fn record_with(msg: Msg) -> Record {
@@ -203,8 +203,12 @@ mod tests {
         }
     }
 
-    fn control(m: control::Msg) -> Msg {
-        Msg::Control(Control { msg: Some(m) })
+    fn sent(m: sender_frame::Msg) -> Msg {
+        Msg::SenderFrame(SenderFrame { msg: Some(m) })
+    }
+
+    fn received(m: receiver_frame::Msg) -> Msg {
+        Msg::ReceiverFrame(ReceiverFrame { msg: Some(m) })
     }
 
     fn data_of(r: &Record) -> &[u8] {
@@ -214,8 +218,8 @@ mod tests {
         }
     }
 
-    fn part_with_records(n: usize) -> control::Msg {
-        control::Msg::ChunkListStart(ChunkListStart {
+    fn part_with_records(n: usize) -> sender_frame::Msg {
+        sender_frame::Msg::ChunkListStart(ChunkListStart {
             file_id: 7,
             total: n as u32,
             chunks: (0..n)
@@ -273,15 +277,15 @@ mod tests {
 
     #[test]
     fn big_chunk_list_fits_and_says_so() {
-        let mut r = record_with(control(part_with_records(32_768)));
+        let mut r = record_with(sent(part_with_records(32_768)));
         let before = r.encoded_len();
         fit(&mut r, 262_144);
         assert!(r.encoded_len() <= 262_144);
         let t = r.trimmed.clone().unwrap();
         assert_eq!(t.original_len as usize, before);
         assert!(t.dropped_entries > 0);
-        let Some(Msg::Control(Control {
-            msg: Some(control::Msg::ChunkListStart(p)),
+        let Some(Msg::SenderFrame(SenderFrame {
+            msg: Some(sender_frame::Msg::ChunkListStart(p)),
         })) = &r.msg
         else {
             panic!()
@@ -296,7 +300,7 @@ mod tests {
     #[test]
     fn chunk_basis_drops_weak_and_strong_together() {
         let n = 40_000;
-        let mut r = record_with(control(control::Msg::ChunkBasis(ChunkBasis {
+        let mut r = record_with(received(receiver_frame::Msg::ChunkBasis(ChunkBasis {
             file_id: 1,
             weak: (0..n).collect(),
             strong: vec![9; 8 * n as usize],
@@ -304,8 +308,8 @@ mod tests {
         })));
         fit(&mut r, 100_000);
         assert!(r.encoded_len() <= 100_000);
-        let Some(Msg::Control(Control {
-            msg: Some(control::Msg::ChunkBasis(b)),
+        let Some(Msg::ReceiverFrame(ReceiverFrame {
+            msg: Some(receiver_frame::Msg::ChunkBasis(b)),
         })) = &r.msg
         else {
             panic!()
@@ -328,7 +332,7 @@ mod tests {
 
     #[test]
     fn small_message_is_untouched() {
-        let mut r = record_with(control(control::Msg::Heartbeat(Heartbeat {
+        let mut r = record_with(sent(sender_frame::Msg::Heartbeat(Heartbeat {
             skipped_bytes: 5,
             ..Default::default()
         })));

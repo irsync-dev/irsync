@@ -319,7 +319,8 @@ async fn push_capture_has_both_sides_of_every_message() {
         .iter()
         .filter(|r| matches!(
             r.msg,
-            Some(Msg::Control(_))
+            Some(Msg::SenderFrame(_))
+                | Some(Msg::ReceiverFrame(_))
                 | Some(Msg::DataStreamHeader(_))
                 | Some(Msg::DataChunk(_))
                 | Some(Msg::ListingStreamHeader(_))

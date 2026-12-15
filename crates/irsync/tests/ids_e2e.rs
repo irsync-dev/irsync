@@ -86,7 +86,7 @@ async fn peer_ids_are_mapped_by_name_unless_numeric_ids() {
 /// `--numeric-ids` the stranger's number, which we may not set.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chunk_list_ids_are_mapped_by_name_unless_numeric_ids() {
-    use irsync_proto::v1::control::Msg;
+    use irsync_proto::v1::sender_frame::Msg as S;
     tokio::time::timeout(Duration::from_secs(30), async {
         let egid = irsync_engine::platform::egid();
         let Some(g2) = irsync_engine::fs::meta::supplementary_groups()
@@ -105,12 +105,12 @@ async fn chunk_list_ids_are_mapped_by_name_unless_numeric_ids() {
             irsync_engine::platform::testutil::chown(&src, None, Some(g2)).unwrap();
             let mut local = h.local_side();
             let name = name.clone();
-            local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {
-                Msg::ChunkListStart(mut s) => {
+            local.hooks.tamper_sender_frames = Some(Arc::new(move |msg| match msg {
+                S::ChunkListStart(mut s) => {
                     let stat = s.stat.as_mut().unwrap();
                     assert_eq!((stat.gid, s.group.as_str()), (g2, name.as_str()));
                     stat.gid = stranger;
-                    vec![Msg::ChunkListStart(s)]
+                    vec![S::ChunkListStart(s)]
                 }
                 m => vec![m],
             }));

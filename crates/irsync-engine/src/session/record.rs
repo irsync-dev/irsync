@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use irsync_proto::v1::{PlanEntry, SessionPlan, SessionProgress};
+use irsync_proto::index::v1::{PlanEntry, SessionPlan, SessionProgress};
 use prost::Message;
 
 use crate::fs::paths::RelPath;
@@ -154,7 +154,8 @@ mod tests {
 
     #[test]
     fn session_record_roundtrips_through_row() {
-        use irsync_proto::v1::{plan_item::Action, PlanEntry};
+        use irsync_proto::index::v1::PlanEntry;
+        use irsync_proto::v1::plan_item::Action;
         let rec = SessionRecord {
             id: [7; 16],
             key: vec![1, 2, 3],
@@ -176,7 +177,7 @@ mod tests {
                 bytes_transferred: 9,
                 deleted_count: 3,
                 created: 2,
-                placed: vec![irsync_proto::v1::PlacedStat {
+                placed: vec![irsync_proto::index::v1::PlacedStat {
                     path: b"a".to_vec(),
                     stat: Some(irsync_proto::v1::SourceStat {
                         size: 5,
@@ -193,7 +194,7 @@ mod tests {
     }
 
     fn three_entries() -> SessionRecord {
-        use irsync_proto::v1::PlanEntry;
+        use irsync_proto::index::v1::PlanEntry;
         SessionRecord {
             id: [7; 16],
             key: vec![1],

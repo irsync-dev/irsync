@@ -402,6 +402,13 @@ impl Reporter {
                 } else if self.itemize {
                     // The code comes from the receiver on a push.
                     self.line(&format!("{} {}", escape_text(&code), shown(&p)));
+                } else if self.verbosity >= 1 && code.as_bytes().get(1) == Some(&b'd') {
+                    // As rsync's `-v`: a directory the receiver creates or
+                    // whose attributes it changes, with a slash (the root
+                    // is `./`).
+                    let path = shown(&p);
+                    let slash = if path.ends_with('/') { "" } else { "/" };
+                    self.line(&format!("{path}{slash}"));
                 }
             }
             Event::Hardlinked(p, target) => {

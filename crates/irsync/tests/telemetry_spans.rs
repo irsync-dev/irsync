@@ -387,15 +387,15 @@ async fn a_session_that_gives_up_still_counts_its_reconnects() {
 /// `PlanItem`, and the daemon refuses it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_session_span_closes_before_it_returns() {
-    use irsync_proto::v1::control::Msg;
+    use irsync_proto::v1::receiver_frame::Msg as R;
     let _serial = capture().await;
     let h = Harness::new().await;
     fs::write(h.export.path().join("a"), b"refused").unwrap();
     let mut local = h.local_side();
-    local.hooks.tamper_frames = Some(std::sync::Arc::new(|msg| match msg {
-        Msg::Plan(mut p) => {
+    local.hooks.tamper_receiver_frames = Some(std::sync::Arc::new(|msg| match msg {
+        R::Plan(mut p) => {
             p.path = b"../outside".to_vec();
-            vec![Msg::Plan(p)]
+            vec![R::Plan(p)]
         }
         m => vec![m],
     }));

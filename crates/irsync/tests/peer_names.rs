@@ -353,21 +353,21 @@ fn paths_out(outside: &Path) -> Vec<(&'static str, Vec<u8>)> {
 /// `PlanItem`, or with `-H` in its `CheckLink`: the daemon's error, and how
 /// long the session took.
 async fn pull_naming(path: Vec<u8>, check_link: bool) -> (String, Duration) {
-    use irsync_proto::v1::control::Msg;
+    use irsync_proto::v1::receiver_frame::Msg as R;
     let h = Harness::new().await;
     fs::write(h.export.path().join("a"), b"linked").unwrap();
     if check_link {
         fs::hard_link(h.export.path().join("a"), h.export.path().join("b")).unwrap();
     }
     let mut local = h.local_side();
-    local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {
-        Msg::Plan(mut p) if !check_link => {
+    local.hooks.tamper_receiver_frames = Some(Arc::new(move |msg| match msg {
+        R::Plan(mut p) if !check_link => {
             p.path = path.clone();
-            vec![Msg::Plan(p)]
+            vec![R::Plan(p)]
         }
-        Msg::CheckLink(mut c) if check_link => {
+        R::CheckLink(mut c) if check_link => {
             c.path = path.clone();
-            vec![Msg::CheckLink(c)]
+            vec![R::CheckLink(c)]
         }
         m => vec![m],
     }));

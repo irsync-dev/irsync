@@ -2,8 +2,9 @@
 
 The protobuf definitions in
 [`crates/irsync-proto/proto/irsync/v1/`](../../../crates/irsync-proto/proto/irsync/v1)
-([`common.proto`](../../../crates/irsync-proto/proto/irsync/v1/common.proto), [`control.proto`](../../../crates/irsync-proto/proto/irsync/v1/control.proto), [`data.proto`](../../../crates/irsync-proto/proto/irsync/v1/data.proto), [`admin.proto`](../../../crates/irsync-proto/proto/irsync/v1/admin.proto), [`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto)) are
-normative. This page summarises the constants, the streams and the messages;
+([`common.proto`](../../../crates/irsync-proto/proto/irsync/v1/common.proto), [`control.proto`](../../../crates/irsync-proto/proto/irsync/v1/control.proto), [`data.proto`](../../../crates/irsync-proto/proto/irsync/v1/data.proto), [`admin.proto`](../../../crates/irsync-proto/proto/irsync/v1/admin.proto)) are
+normative, and so is what each side stores, in
+[`irsync/index/v1/session.proto`](../../../crates/irsync-proto/proto/irsync/index/v1/session.proto). This page summarises the constants, the streams and the messages;
 where it disagrees with the `.proto` files, they win. The Rust types are
 generated from them in the `irsync-proto` crate.
 [Networking](../explanation/networking.md) explains the layers below these
@@ -17,15 +18,16 @@ Any change to the wire format bumps `PROTOCOL_VERSION`
 ([`src/lib.rs`](../../../crates/irsync-proto/src/lib.rs)), in the same change: a message or field
 added, removed or renumbered, a field's type changed, an enum value added or
 renumbered, or a field's meaning changed. Two peers of one version always
-read each other's frames the same way. [`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto) is not on the wire;
-a change to it needs no new version.
+read each other's frames the same way. [`session.proto`](../../../crates/irsync-proto/proto/irsync/index/v1/session.proto) is not on the wire
+(its package is `irsync.index.v1`, not `irsync.v1`); a change to it needs no
+new version.
 
 ## Constants
 
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `13`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `14`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -71,7 +73,9 @@ A session uses two bidirectional streams, both opened by the client, and many
 unidirectional ones.
 
 - **The control stream** is the first bidirectional stream. It carries `Hello`
-  and the `HelloReply`, then `Control` frames.
+  and the `HelloReply`, then the session's control frames: the sender
+  writes `SenderFrame`s and the receiver `ReceiverFrame`s, whichever of
+  them is the client (see [Control messages](#control-messages)).
 - **The listing stream** is the second. The client opens it right after
   `HelloAck` and starts it with a `ListingStreamHeader` naming the session.
   Each half then carries one side's listing as `ListingFrame`s: an `entry`
@@ -170,7 +174,7 @@ A `SyncRequest` holds:
   (an export's `fsync = true` flushes whatever the client sent). `-i`,
   `--ignore-errors` and `--numeric-ids` apply in both directions;
 - `paranoid`: `--paranoid`. Both roles take part in the final
-  re-check, which the receiver asks for with `Settle`, so a daemon honours it
+  re-check, which the receiver asks for with `Recheck`, so a daemon honours it
   in both directions. Only the sending side clones or hashes each file again,
   so on a push the daemon does neither;
 - `bwlimit`: `--bwlimit` in bytes per second. The side that sends
@@ -241,8 +245,8 @@ inside the export: the daemon's log does.
 
 An `Error` is a code and a message. It refuses a `Hello` (in
 `HelloReply`), refuses an admin request (in `AdminReply`), or, as the
-`error` of a `Control` frame, ends a session that failed: either side may
-send that one, with `INTERNAL`.
+`error` of a `SenderFrame` or `ReceiverFrame`, ends a session that failed:
+either side may send that one, with `INTERNAL`.
 
 | Code | Sent when |
 | --- | --- |
@@ -252,7 +256,7 @@ send that one, with `INTERNAL`.
 | `BAD_PATH` | The path has a `..` component or a NUL byte, or the session's root cannot be prepared. |
 | `VERSION_MISMATCH` | Another protocol version or other chunking parameters. |
 | `BAD_SESSION` | A resume of a session the daemon does not know, that is finished, or that another key started. The client starts a fresh session at once. |
-| `INTERNAL` | The daemon failed, for example opening the export's index; or a session failed (in `Control`). |
+| `INTERNAL` | The daemon failed, for example opening the export's index; or a session failed (in a control frame). |
 | `BAD_REQUEST` | A malformed request: a `Hello` without a request or a platform, rules over the limits, an admin request that cannot be read. |
 
 The answer for a path a key may not use is the
@@ -278,18 +282,22 @@ export.
 | `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver drops it without a reply. |
 | `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
-| `Settle` | receiver to sender | With `--paranoid` (not on a dry run), once, in place of the first `SessionDone`: every path is planned and no file is in flight. The sender stats every file it listed again. |
-| `Replan` | sender to receiver | After `Settle`: a listed file that changed since it was listed or last hashed: its entry as it is now, path included. The receiver plans it again, under a new file id. |
-| `Settled` | sender to receiver | The re-check is over: the listed files that vanished, and those it could not stat. The receiver sends `SessionDone` once the re-planned files are done. |
+| `ResumeTotals` | receiver to sender | A resumed session's totals from earlier connections, once, before the first request; see below. |
+| `Recheck` | receiver to sender | With `--paranoid` (not on a dry run), once, in place of the first `SessionDone`: every path is planned and no file is in flight. The sender stats every file it listed again. |
+| `RecheckChanged` | sender to receiver | After `Recheck`: a listed file that changed since it was listed or last hashed: its entry as it is now, path included. The receiver plans it again, under a new file id. |
+| `RecheckDone` | sender to receiver | The re-check is over: the listed files that vanished, and those it could not stat. The receiver sends `SessionDone` once the re-planned files are done. |
 | `CheckLink` | receiver to sender | With `-H` (not on a dry run), once every path is planned, no file is in flight and the re-check (if any) is over: one per hard link about to be made to a file sent in this session, on this connection or an earlier one. It carries the name and the stat its target was hashed under. |
 | `CheckLinksEnd` | receiver to sender | The last `CheckLink` has been sent. With `-H` it is always sent, even with no links to check, before `SessionDone`. |
-| `Unlinked` | sender to receiver | A name that is no longer exactly the file its target was hashed as: its stat differs (inode, size, times, mode, owner or group), or it is gone or no longer a regular file the walk would list. The receiver does not link it. If it is still a regular file, `entry` holds it as it is now, and the receiver plans it as a file of its own, as for `Replan`. Otherwise `failed` holds the name, which fails. |
+| `LinkChanged` | sender to receiver | A name that is no longer exactly the file its target was hashed as: its stat differs (inode, size, times, mode, owner or group), or it is gone or no longer a regular file the walk would list. The receiver does not link it. If it is still a regular file, `entry` holds it as it is now, and the receiver plans it as a file of its own, as for `RecheckChanged`. Otherwise `failed` holds the name, which fails. |
 | `LinksChecked` | sender to receiver | The link check is over. The receiver makes the other links, then sends `SessionDone`. |
 | `SessionDone` | receiver to sender | The session's totals (`files_placed`, `placed_size`, `bytes_received`, `created`), errors and deletions (`deleted_paths`, `would_delete_paths`, capped, with counts of the rest), and what the sender's listing held (`listed`, with the `foreign_links` it left out): a sender that resumed from the receiver's stored plan listed nothing itself and reports these counts. `warnings` holds what the receiver warned about without failing the session (special files it cannot make), once each, for the sender's user to see. |
 | `Error` | either | The session failed on this side, with `INTERNAL` and why; it ends the session. |
 
-Every message on the control stream is a `Control` frame with exactly one of
-these set. A file costs a `PlanItem`, a `ChunkListStart` (and
+Every message on the control stream is one frame with exactly one of these
+set: a `SenderFrame` for those the sender sends, a `ReceiverFrame` for those
+the receiver sends (both carry `Heartbeat` and `Error`). Each side reads only
+the other role's kind, and the two kinds' field numbers do not overlap, so a
+frame of the wrong kind holds no message and is a protocol error. A file costs a `PlanItem`, a `ChunkListStart` (and
 `ChunkListMore`s for a long list), a `NeedChunks`, a `MayPlace`, a
 `PlaceVerdict` and a `FileAck`; the room its list took comes back in a
 `ListRoom`, which may cover several files.
@@ -371,23 +379,26 @@ it against the chunk's hash like any other. How the receiver chooses and uses ba
 A `Heartbeat` means "I am busy". A side sends one every 500 ms in which it made
 progress: hashing, writing, finalizing, deleting, or traffic. It carries what
 the other side cannot otherwise see: the directory this side's walk is in,
-the bytes its planner found up to date, and its deletion count (`deleted_count`). An idle side sends none,
+the bytes its planner found up to date, its deletion count (`deleted_count`),
+and on the receiver the file data it took in on this connection. An idle side sends none,
 so a stuck side still times out. The receiver sends none after `SessionDone`,
-which is the last message on its control stream. A receiver that resumes its stored plan sends
-one extra `Heartbeat` before its first request, with `listed`, the totals of
-the sender's listing on the first connection, and `listed_settled`, how many of
-those bytes need nothing more: files found up to date or already placed.
-Nothing is listed again, and the sender shows its progress from these. A
-receiver that resumes a session but lists and plans again (its stored plan was
-not complete) sends instead one extra `Heartbeat` with `placed_before`, the
-bytes of the files earlier connections placed. Its `skipped_bytes` leave
-those files out, so the sender counts them from this number, also when it is
-a new process that never saw them acknowledged. See
+which is the last message on its control stream.
+
+A receiver that resumes its stored plan sends one `ResumeTotals` before its
+first request, with `listed`, the totals of the sender's listing on the
+first connection, and `listed_settled`, how many of those bytes need nothing
+more: files found up to date or already placed. Nothing is listed again, and
+the sender shows its progress from these. A receiver that resumes a session
+but lists and plans again (its stored plan was not complete) sends instead
+one `ResumeTotals` with `placed_before`, the bytes of the files earlier
+connections placed. Its heartbeats' `skipped_bytes` leave those files out,
+so the sender counts them from this number, also when it is a new process
+that never saw them acknowledged. See
 [Sessions and resume](../explanation/sessions-and-resume.md#timeouts).
 
 ## Persisted state
 
-[`session.proto`](../../../crates/irsync-proto/proto/irsync/v1/session.proto) describes what each side stores in its index for a session
+[`session.proto`](../../../crates/irsync-proto/proto/irsync/index/v1/session.proto) (package `irsync.index.v1`) describes what each side stores in its index for a session
 that may resume: the plan (`SessionPlan`, with `PlanEntry` per file) and the
 progress (`SessionProgress`). These messages never go on the wire. Partial
 files are stored as `PartialRanges` (of `Range`s): the verified bytes, and the

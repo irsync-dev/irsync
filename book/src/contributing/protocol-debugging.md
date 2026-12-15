@@ -46,7 +46,7 @@ The trace goes to stderr with the other logs, at trace level. Each message
 sent or received is one line. A line from a push, as the client logged it:
 
 ```text
-2026-11-14T14:49:35.753947Z TRACE session{direction=ClientSends side="client" role="sender" peer=5d0afa5896 source_index=0 session_id="88f83bf99415409cb371c2144a9d1123" resumed=false}: irsync::wire: Control { need: NeedChunks { file_id: 1, chunk_idx: [0] } } side="SIDE_CLIENT" dir="DIRECTION_RECEIVED" stream="STREAM_KIND_CONTROL" quic_stream=0 conn=1 session=88f83bf99415409cb371c2144a9d1123 file=1
+2026-11-14T14:49:35.753947Z TRACE session{direction=ClientSends side="client" role="sender" peer=5d0afa5896 source_index=0 session_id="88f83bf99415409cb371c2144a9d1123" resumed=false}: irsync::wire: ReceiverFrame { need: NeedChunks { file_id: 1, chunk_idx: [0] } } side="SIDE_CLIENT" dir="DIRECTION_RECEIVED" stream="STREAM_KIND_CONTROL" quic_stream=0 conn=1 session=88f83bf99415409cb371c2144a9d1123 file=1
 ```
 
 Before `irsync::wire:` is the usual log prefix: the time and the session's
@@ -205,10 +205,12 @@ per field, and per kind of overhead. Use it to see where the bytes of a
 session go, or to check what a protocol change saves.
 
 It counts irsync's messages as they are on the wire, with their length
-prefixes. It leaves out what QUIC, TLS and UDP add below that. So its
-totals come out smaller than the `sent … bytes  received … bytes` line
-irsync prints at the end of a run with `-v` or `--stats`, which counts
-the UDP bytes of the connection. File content
+prefixes. It leaves out what QUIC, TLS and UDP add below that. The
+`sent … bytes  received … bytes` line irsync prints at the end of a run
+with `-v` or `--stats` counts the same thing, the session's frames, as
+rsync counts what it writes to its socket; the handshake (`Hello` and its
+reply) is left out of it. The UDP bytes of the connection, QUIC's share
+included, are on the `network` line of `-vv`. File content
 is not in a capture, but its size is still counted: `pbwalk` takes it from
 the record's `encoded_len` and `trimmed` fields, and prints it as cut.
 
@@ -268,8 +270,8 @@ By message
 By field
   path                                                   bytes   share
   DataChunk (cut content)                            900,000 B   99.9%
-  Control.chunk_list_start.chunks.hash.bytes             102 B   <0.1%
-  Control.chunk_list_start.whole_hash.bytes              102 B   <0.1%
+  SenderFrame.chunk_list_start.chunks.hash.bytes         102 B   <0.1%
+  SenderFrame.chunk_list_start.whole_hash.bytes          102 B   <0.1%
   DataChunk (cut, not itemised)                           60 B   <0.1%
   ...
   total                                              901,094 B  100.0%

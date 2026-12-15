@@ -28,9 +28,15 @@ pub struct Outcome {
     /// Sum of the sizes of the regular files transferred
     /// (`SessionDone.placed_size`).
     pub transferred_size: u64,
-    /// Bytes this side's connection sent and received (QUIC level).
+    /// Bytes of the frames this side wrote to and read from its streams,
+    /// length prefixes included: rsync's `sent … received …` figures.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// Bytes this side's connection sent and received as UDP payload:
+    /// the frames plus QUIC's headers, encryption, acknowledgements and
+    /// retransmissions.
+    pub wire_sent: u64,
+    pub wire_received: u64,
     /// Paths the receiver deleted (`--delete*`), deepest first. A pushing
     /// client gets only the first of them from the daemon (at most 1000,
     /// and at most 64 KiB); [`Outcome::deleted_count`] counts them all.
@@ -109,6 +115,8 @@ impl Outcome {
         self.transferred_size += o.transferred_size;
         self.bytes_sent += o.bytes_sent;
         self.bytes_received += o.bytes_received;
+        self.wire_sent += o.wire_sent;
+        self.wire_received += o.wire_received;
         self.errors.extend(o.errors);
         self.deleted.extend(o.deleted);
         self.deleted_omitted += o.deleted_omitted;

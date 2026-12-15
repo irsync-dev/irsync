@@ -218,7 +218,7 @@ different meaning have a section of their own:
 | `--devices` | Preserve character and block device nodes. |
 | `--specials` | Preserve FIFOs. Sockets are never copied. |
 | `-H`, `--hard-links` | Files linked together in the source are linked together in the destination. |
-| `-v`, `--verbose` | List each file transferred and each symlink made, as `link -> target`, and end with rsync's `sent … received …` and `total size is …` lines. `-vv` adds a summary of time, CPU, memory and bytes at the end of each session, and info logs; `-vvv` debug logs, `-vvvv` trace logs, `-vvvvv` also every protocol message (see [Trace and capture the protocol](../contributing/protocol-debugging.md#the-text-trace)). |
+| `-v`, `--verbose` | List each file transferred, each directory created or changed (as `dir/`, the root as `./`) and each symlink made, as `link -> target`, and end with rsync's `sent … received …` and `total size is …` lines. `-vv` adds a summary of time, CPU, memory and bytes at the end of each session, and info logs; `-vvv` debug logs, `-vvvv` trace logs, `-vvvvv` also every protocol message (see [Trace and capture the protocol](../contributing/protocol-debugging.md#the-text-trace)). |
 | `-q`, `--quiet` | Print errors only. Also turns the live progress block off. |
 | `-n`, `--dry-run` | Change nothing on either side. With `-v` or `-i`, list what would be done. |
 | `-c`, `--checksum` | Compare by content, not by size and time: every file on both sides is read, no cached hash is trusted, and the index is refreshed from what was read. |
@@ -274,7 +274,11 @@ directory where the gap was found. `--ignore-errors` deletes anyway. Combine
 As in rsync, a sync prints nothing on stdout by default. Errors and warnings
 go to stderr, each failed file as it fails. `-v` lists each file transferred
 and ends with the `sent … received …` and `total size is …` lines; `-q`
-prints errors only.
+prints errors only. As in rsync, `sent` and `received` count what irsync
+wrote to and read from its streams: the protocol's messages and the file
+data in them. QUIC's headers, encryption, acknowledgements and lost
+packets sent again are left out, so `speedup` compares with rsync's. The
+`network` line of `-vv` shows the UDP bytes, which include them.
 
 With `--progress` (or `-P`) on a terminal, the client draws a live block at the bottom of the screen: the
 listing walk on both sides, a transfer bar with rsync's percent semantics, one

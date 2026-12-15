@@ -1,6 +1,6 @@
 // Part of the normative irsync wire protocol. Any change to these messages
 // bumps PROTOCOL_VERSION (irsync-proto). FileEntry and SourceStat are also
-// stored in each side's index (session.proto).
+// stored in each side's index (irsync/index/v1/session.proto).
 syntax = "proto3";
 package irsync.v1;
 
@@ -120,8 +120,8 @@ message SyncRequest {
   // --fsync: a receiving daemon flushes each file to disk before renaming
   // it into place. Off (rsync's default): nothing is flushed explicitly.
   bool fsync = 24;
-  // --paranoid: both roles take part in the final re-check (Settle,
-  // Replan, Settled), which the receiver asks for with Settle. Only the
+  // --paranoid: both roles take part in the final re-check (Recheck,
+  // RecheckChanged, RecheckDone), which the receiver asks for with Recheck. Only the
   // sending side sends each file from a reflink clone or hashes it again
   // before the receiver places it; a receiving daemon (a push) does neither.
   bool paranoid = 25;
@@ -223,8 +223,9 @@ message BuildInfo {
   string commit_date = 4; // commit date, YYYY-MM-DD; empty = unknown
 }
 // A refusal of a Hello (in HelloReply) or of an admin request (in
-// AdminReply), daemon -> client; or, in Control, a fatal session error,
-// which either side sends with INTERNAL before it gives the session up.
+// AdminReply), daemon -> client; or, in SenderFrame or ReceiverFrame, a
+// fatal session error, which either side sends with INTERNAL before it
+// gives the session up.
 message Error {
   enum Code {
     UNSPECIFIED = 0; // never sent

@@ -10,7 +10,7 @@ use irsync_engine::platform::testutil::symlink;
 #[cfg(unix)]
 use irsync_engine::platform::testutil::{blocks_of, errno, mkfifo, set_mode};
 use irsync_proto::chunk::{digest_bytes, ChunkRecord, FileDigest};
-use irsync_proto::v1::{self, file_entry::Kind, FileEntry};
+use irsync_proto::v1::{file_entry::Kind, FileEntry};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -687,8 +687,8 @@ async fn record_covering_part_of_a_chunk_does_not_adopt_it() {
     let mut on_disk = data.clone();
     on_disk[(c1.offset + u64::from(c1.len) - 1) as usize] ^= 0xFF;
     fs::write(part_path(&e.root), &on_disk).unwrap();
-    let ranges = v1::RangeSet {
-        ranges: vec![v1::Range {
+    let ranges = irsync_proto::index::v1::RangeSet {
+        ranges: vec![irsync_proto::index::v1::Range {
             offset: 0,
             length: c1.offset + u64::from(c1.len) - 1,
         }],

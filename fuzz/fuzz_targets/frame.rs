@@ -11,8 +11,8 @@ use std::task::{Context, Poll, Waker};
 use irsync_engine::delta::{Basis, Op};
 use irsync_engine::net::frame::{read_body, MAX_FRAME};
 use irsync_proto::v1::{
-    control, AdminReply, AdminRequest, Control, DataChunk, DataStreamHeader, Hello, HelloReply,
-    ListingFrame, ListingStreamHeader,
+    receiver_frame, AdminReply, AdminRequest, DataChunk, DataStreamHeader, Hello, HelloReply,
+    ListingFrame, ListingStreamHeader, ReceiverFrame, SenderFrame,
 };
 use libfuzzer_sys::fuzz_target;
 use prost::Message;
@@ -48,9 +48,10 @@ fn body(b: &[u8]) {
             .map(Op::from_wire)
             .collect::<Result<Vec<_>, _>>();
     }
-    if let Some(Control {
-        msg: Some(control::Msg::ChunkBasis(basis)),
-    }) = round_trip::<Control>(b)
+    round_trip::<SenderFrame>(b);
+    if let Some(ReceiverFrame {
+        msg: Some(receiver_frame::Msg::ChunkBasis(basis)),
+    }) = round_trip::<ReceiverFrame>(b)
     {
         // What the sender does next with a basis.
         let _ = Basis::from_wire(basis);

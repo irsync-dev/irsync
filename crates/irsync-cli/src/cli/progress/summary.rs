@@ -200,8 +200,8 @@ pub fn render(s: &SessionSummary, width: usize) -> Vec<String> {
         rows(
             "network",
             &[
-                format!("sent {}", human(s.bytes_sent)),
-                format!("recv {}", human(s.bytes_received)),
+                format!("sent {}", human(s.wire_sent)),
+                format!("recv {}", human(s.wire_received)),
                 format!("rtt {} (max {})", ms(n.rtt_avg), ms(n.rtt_max)),
                 format!("lost {lost:.2}%"),
             ],
@@ -290,6 +290,8 @@ mod tests {
             files_hashed: 2107,
             bytes_sent: 3 * gib + gib * 52 / 100,
             bytes_received: 41 * mib,
+            wire_sent: 3 * gib + gib * 52 / 100,
+            wire_received: 41 * mib,
             failed: false,
         }
     }
@@ -379,6 +381,8 @@ mod tests {
         s.files_hashed = u64::MAX;
         s.bytes_sent = u64::MAX;
         s.bytes_received = u64::MAX;
+        s.wire_sent = u64::MAX;
+        s.wire_received = u64::MAX;
         for width in [60, 80] {
             for l in render(&s, width) {
                 assert!(l.chars().count() <= width, "{width}: {l:?}");

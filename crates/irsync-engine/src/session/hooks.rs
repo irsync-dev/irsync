@@ -303,12 +303,15 @@ pub struct SideHooks {
     /// `ListingEnd` (a lister that stops short).
     #[cfg(feature = "test-hooks")]
     pub cut_listing_after: Option<usize>,
-    /// Both roles: every outgoing frame of the control stream passes
-    /// through this; the frames it returns go out instead (a test drops,
+    /// Sender: every outgoing frame of the control stream passes through
+    /// this; the frames it returns go out instead (a test drops,
     /// duplicates, alters or injects frames).
     #[cfg(feature = "test-hooks")]
-    pub tamper_frames: Option<FrameHook>,
-    /// Both roles: as `tamper_frames`, for the listing stream.
+    pub tamper_sender_frames: Option<SenderFrameHook>,
+    /// Receiver: as `tamper_sender_frames`, for the receiver's frames.
+    #[cfg(feature = "test-hooks")]
+    pub tamper_receiver_frames: Option<ReceiverFrameHook>,
+    /// Both roles: as `tamper_sender_frames`, for the listing stream.
     #[cfg(feature = "test-hooks")]
     pub tamper_listing: Option<ListingFrameHook>,
     /// Receiver: counts the `NeedChunks` re-requests it sends.
@@ -401,11 +404,22 @@ impl PartsFault {
     }
 }
 
-/// Test hook: the frames to send in place of one outgoing control frame
+/// Test hook: the frames to send in place of one outgoing sender frame
 /// (see [`SideHooks`]).
 #[cfg(feature = "test-hooks")]
-pub type FrameHook = Arc<
-    dyn Fn(irsync_proto::v1::control::Msg) -> Vec<irsync_proto::v1::control::Msg> + Send + Sync,
+pub type SenderFrameHook = Arc<
+    dyn Fn(irsync_proto::v1::sender_frame::Msg) -> Vec<irsync_proto::v1::sender_frame::Msg>
+        + Send
+        + Sync,
+>;
+
+/// Test hook: the frames to send in place of one outgoing receiver frame
+/// (see [`SideHooks`]).
+#[cfg(feature = "test-hooks")]
+pub type ReceiverFrameHook = Arc<
+    dyn Fn(irsync_proto::v1::receiver_frame::Msg) -> Vec<irsync_proto::v1::receiver_frame::Msg>
+        + Send
+        + Sync,
 >;
 
 /// Test hook: the frames to send in place of one outgoing listing frame
@@ -417,36 +431,45 @@ pub type ListingFrameHook = Arc<
         + Sync,
 >;
 
-/// [`SideHooks::tamper_frames`] and [`SideHooks::tamper_listing`] as the
-/// stream writers carry them; empty (and a no-op) without test hooks.
+/// [`SideHooks`]'s `tamper_*` hooks as the stream writers carry them;
+/// empty (and a no-op) without test hooks.
 #[derive(Clone, Default)]
 pub(crate) struct Tamper {
     #[cfg(feature = "test-hooks")]
-    control: Option<FrameHook>,
+    sender: Option<SenderFrameHook>,
+    #[cfg(feature = "test-hooks")]
+    receiver: Option<ReceiverFrameHook>,
     #[cfg(feature = "test-hooks")]
     listing: Option<ListingFrameHook>,
 }
 
 impl Tamper {
-    /// The frames to send in place of `msg` on the control stream.
-    #[cfg(feature = "test-hooks")]
-    pub(crate) fn frames(
+    /// The frames to send in place of the sender's `msg` on the control
+    /// stream.
+    #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))]
+    pub(crate) fn sender_frames(
         &self,
-        msg: irsync_proto::v1::control::Msg,
-    ) -> impl Iterator<Item = irsync_proto::v1::control::Msg> {
-        match &self.control {
-            Some(h) => h(msg),
-            None => vec![msg],
+        msg: irsync_proto::v1::sender_frame::Msg,
+    ) -> Vec<irsync_proto::v1::sender_frame::Msg> {
+        #[cfg(feature = "test-hooks")]
+        if let Some(h) = &self.sender {
+            return h(msg);
         }
-        .into_iter()
+        vec![msg]
     }
 
-    #[cfg(not(feature = "test-hooks"))]
-    pub(crate) fn frames(
+    /// The frames to send in place of the receiver's `msg` on the control
+    /// stream.
+    #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))]
+    pub(crate) fn receiver_frames(
         &self,
-        msg: irsync_proto::v1::control::Msg,
-    ) -> impl Iterator<Item = irsync_proto::v1::control::Msg> {
-        std::iter::once(msg)
+        msg: irsync_proto::v1::receiver_frame::Msg,
+    ) -> Vec<irsync_proto::v1::receiver_frame::Msg> {
+        #[cfg(feature = "test-hooks")]
+        if let Some(h) = &self.receiver {
+            return h(msg);
+        }
+        vec![msg]
     }
 
     /// The frames to send in place of `frame` on the listing stream.
@@ -517,11 +540,13 @@ impl SideHooks {
         false
     }
 
-    /// The `tamper_frames` and `tamper_listing` hooks for the stream writers.
+    /// The `tamper_*` hooks for the stream writers.
     pub(crate) fn tamper(&self) -> Tamper {
         Tamper {
             #[cfg(feature = "test-hooks")]
-            control: self.tamper_frames.clone(),
+            sender: self.tamper_sender_frames.clone(),
+            #[cfg(feature = "test-hooks")]
+            receiver: self.tamper_receiver_frames.clone(),
             #[cfg(feature = "test-hooks")]
             listing: self.tamper_listing.clone(),
         }

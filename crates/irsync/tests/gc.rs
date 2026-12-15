@@ -13,7 +13,8 @@ use irsync_engine::index::{Index, Partial, SessionRow};
 #[cfg(unix)]
 use irsync_engine::platform::testutil::set_mode;
 use irsync_engine::platform::testutil::{set_times, symlink};
-use irsync_proto::v1::{plan_item::Action, PlanEntry, RangeSet, SessionPlan};
+use irsync_proto::index::v1::{PlanEntry, RangeSet, SessionPlan};
+use irsync_proto::v1::plan_item::Action;
 use prost::Message;
 
 const DAY: u64 = 86400;
