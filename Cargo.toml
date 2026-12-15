@@ -102,7 +102,6 @@ minisign-verify = "0.3"
 esh-version = "0.2.2"
 # Tests only: signs fake releases with the test key.
 minisign = { version = "0.10", default-features = false }
-ct-codecs = "1"
 getrandom = "0.4"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"

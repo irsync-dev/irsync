@@ -138,8 +138,9 @@ Names are bytes outside the platform module. On Windows they are WTF-8, made
 and read by [`wtf8.rs`](../../../crates/filegen/src/wtf8.rs), which is plain safe code that every build compiles and
 tests. It is written apart from irsync's and fileset's WTF-8 code, so that one bug
 cannot hide in all three. Its tests read the cases in
-[`testdata/wtf8.txt`](../../../testdata/wtf8.txt), which fix the format all three must
-agree on: units in and bytes out, and bytes that must be refused. [`names.rs`](../../../crates/filegen/src/names.rs) draws the edge names (an unpaired surrogate, a reserved
+[`testdata/wtf8.txt`](../../../crates/filegen/testdata/wtf8.txt), which fix the format all three must
+agree on. irsync and fileset keep identical copies, held equal by
+[`packed_copies.rs`](../../../crates/irsync/tests/packed_copies.rs): units in and bytes out, and bytes that must be refused. [`names.rs`](../../../crates/filegen/src/names.rs) draws the edge names (an unpaired surrogate, a reserved
 device name) only where `platform::EDGE_NAMES` is set, and takes no draw from
 the generator elsewhere, so the names a seed gives on Unix are unchanged.
 

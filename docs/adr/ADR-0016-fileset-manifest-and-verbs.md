@@ -879,7 +879,8 @@ manifests before `init` (R21), and a rule that `update` also looks upward
 [#311](https://github.com/irsync-dev/irsync/issues/311) settled how fileset stays independent of irsync without
 copying code: it shares formats, not code, for the WTF-8 name handling.
 fileset, filegen and irsync each convert names their own way and pass the
-shared test cases in `testdata/wtf8.txt`. The shared `irsync-glob` crate
+shared test cases in `testdata/wtf8.txt`, of which each crate keeps an
+identical copy (#762). The shared `irsync-glob` crate
 was out of its scope.
 
 ## Impact

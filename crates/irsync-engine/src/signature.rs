@@ -149,7 +149,6 @@ fn signature_key_id(sig_text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    // The fixtures are shared with irsync's tests/cli.rs.
     fn fx(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/minisign")

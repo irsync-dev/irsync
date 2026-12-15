@@ -17,6 +17,8 @@ use irsync_engine::platform::{is_root, mode_of};
 
 #[path = "common/release.rs"]
 mod release;
+#[path = "common/signing.rs"]
+mod signing;
 
 /// Tests that set process-wide env must not overlap.
 ///
@@ -275,12 +277,13 @@ fn install_refuses_a_platform_without_a_release() {
     assert!(!f.home.join(".local").exists());
 }
 
-/// Point the release download at `url`, signed with the test key.
-fn set_release_url(url: &str) {
+/// Point the release download at the release in `dir`, signed with the
+/// test key.
+fn set_release_dir(dir: &Path) {
     // SAFETY: every caller holds ENV through its `Fake` (see ENV).
     unsafe {
-        std::env::set_var("IRSYNC_TEST_RELEASE_URL", url);
-        std::env::set_var("IRSYNC_TEST_RELEASE_KEYS", release::keys_file());
+        std::env::set_var("IRSYNC_TEST_RELEASE_URL", release::url_of(dir));
+        std::env::set_var("IRSYNC_TEST_RELEASE_KEYS", release::keys_file(dir));
     }
 }
 
@@ -290,7 +293,8 @@ fn install_downloads_for_another_platform() {
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
     let this = Path::new(env!("CARGO_BIN_EXE_irsync"));
-    set_release_url(&release::fake_release(rel.path(), target, this));
+    release::fake_release(rel.path(), target, this);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
@@ -318,7 +322,8 @@ fn release_install_brings_everything() {
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
     let ours = fake_exe(&f, Some(&format!("irsync {}", *LONG_VERSION)));
-    set_release_url(&release::full_release(rel.path(), target, &ours));
+    release::full_release(rel.path(), target, &ours);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
@@ -345,7 +350,8 @@ fn same_platform_release_build_downloads_first() {
     let f = fake(None);
     let rel = tempfile::tempdir().unwrap();
     let ours = fake_exe(&f, Some(&format!("irsync {}", *LONG_VERSION)));
-    set_release_url(&release::full_release(rel.path(), target, &ours));
+    release::full_release(rel.path(), target, &ours);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
@@ -369,7 +375,7 @@ fn same_platform_falls_back_when_the_download_fails() {
     }
     let f = fake(None);
     let rel = tempfile::tempdir().unwrap();
-    set_release_url(&release::url_of(rel.path()));
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
@@ -393,7 +399,8 @@ fn same_platform_falls_back_when_the_release_is_another_build() {
     let f = fake(None);
     let rel = tempfile::tempdir().unwrap();
     let other = fake_exe(&f, Some("irsync 0.0.0 (other)"));
-    set_release_url(&release::full_release(rel.path(), target, &other));
+    release::full_release(rel.path(), target, &other);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
@@ -416,7 +423,8 @@ fn other_platform_has_no_fallback() {
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
     let other = fake_exe(&f, Some("irsync 0.0.0 (other)"));
-    set_release_url(&release::full_release(rel.path(), target, &other));
+    release::full_release(rel.path(), target, &other);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let e = ensure_installed(&f.rsh, "myserver", &p, false)
         .unwrap_err()
@@ -448,7 +456,8 @@ fn release_of_the_same_commit_installs_without_the_same_date() {
         let f = fake(Some(uname));
         let rel = tempfile::tempdir().unwrap();
         let theirs = fake_exe(&f, Some(&text));
-        set_release_url(&release::full_release(rel.path(), target, &theirs));
+        release::full_release(rel.path(), target, &theirs);
+        set_release_dir(rel.path());
         let p = probe(&f.rsh, "myserver").unwrap();
         let r = ensure_installed(&f.rsh, "myserver", &p, false).unwrap();
         assert_eq!(
@@ -546,7 +555,8 @@ fn a_release_that_is_not_this_build_is_not_installed() {
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
     let other = fake_exe(&f, Some("irsync 9.9.9 (other)"));
-    set_release_url(&release::fake_release(rel.path(), target, &other));
+    release::fake_release(rel.path(), target, &other);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let e = ensure_installed(&f.rsh, "myserver", &p, false)
         .unwrap_err()
@@ -562,7 +572,8 @@ fn a_downloaded_binary_that_does_not_run_says_so() {
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
     let broken = fake_exe(&f, None);
-    set_release_url(&release::fake_release(rel.path(), target, &broken));
+    release::fake_release(rel.path(), target, &broken);
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let e = ensure_installed(&f.rsh, "myserver", &p, false)
         .unwrap_err()
@@ -578,7 +589,7 @@ fn a_failed_download_changes_nothing() {
     let (uname, _, _) = release::other_platform();
     let f = fake(Some(uname));
     let rel = tempfile::tempdir().unwrap();
-    set_release_url(&release::url_of(rel.path()));
+    set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
     let e = ensure_installed(&f.rsh, "myserver", &p, false)
         .unwrap_err()

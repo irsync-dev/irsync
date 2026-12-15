@@ -1,5 +1,7 @@
 #[path = "common/bin.rs"]
 mod bin;
+#[path = "common/signing.rs"]
+mod signing;
 
 use irsync_cli::cli::FromArgs;
 use irsync_cli::cli::{validate, Args, Command};
@@ -1545,16 +1547,25 @@ fn a_flag_between_paths_does_not_turn_a_later_path_into_a_command() {
     assert!(err(&["-a", "gc"]).contains("-a is a sync option and cannot be used with 'gc'"));
 }
 
-fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../irsync-engine/tests/fixtures/minisign")
-        .join(name)
+/// A file signed with test key `a`, with the trusted comment
+/// "irsync v1.2.3", in a temporary folder of its own.
+struct Signed {
+    _dir: tempfile::TempDir,
+    data: PathBuf,
+    sig: PathBuf,
 }
 
-/// The base64 line of a fixture public key.
-fn fixture_key(name: &str) -> String {
-    let text = std::fs::read_to_string(fixture(name)).unwrap();
-    text.lines().nth(1).unwrap().to_string()
+fn signed() -> Signed {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data.txt");
+    std::fs::write(&data, "irsync signature test data\n").unwrap();
+    let sig = dir.path().join("data.txt.a.minisig");
+    signing::sign(&data, &sig, "a", "irsync v1.2.3");
+    Signed {
+        _dir: dir,
+        data,
+        sig,
+    }
 }
 
 fn verify_signature(args: &[&str]) -> std::process::Output {
@@ -1568,9 +1579,10 @@ fn verify_signature(args: &[&str]) -> std::process::Output {
 
 #[test]
 fn verify_signature_good() {
-    let data = fixture("data.txt");
-    let sig = fixture("data.txt.a.minisig");
-    let key = fixture_key("a.pub");
+    let s = signed();
+    let data = &s.data;
+    let sig = &s.sig;
+    let key = signing::public_key("a");
     let o = verify_signature(&[
         "--signature",
         sig.to_str().unwrap(),
@@ -1594,9 +1606,10 @@ fn verify_signature_good() {
 #[test]
 fn verify_signature_bad_exit_1() {
     // Signed by key a, checked against key b.
-    let data = fixture("data.txt");
-    let sig = fixture("data.txt.a.minisig");
-    let key = fixture_key("b.pub");
+    let s = signed();
+    let data = &s.data;
+    let sig = &s.sig;
+    let key = signing::public_key("b");
     let o = verify_signature(&[
         "--signature",
         sig.to_str().unwrap(),
@@ -1611,9 +1624,10 @@ fn verify_signature_bad_exit_1() {
 
 #[test]
 fn verify_signature_comment_mismatch_exit_1() {
-    let data = fixture("data.txt");
-    let sig = fixture("data.txt.a.minisig");
-    let key = fixture_key("a.pub");
+    let s = signed();
+    let data = &s.data;
+    let sig = &s.sig;
+    let key = signing::public_key("a");
     let o = verify_signature(&[
         "--signature",
         sig.to_str().unwrap(),
@@ -1629,9 +1643,10 @@ fn verify_signature_comment_mismatch_exit_1() {
 
 #[test]
 fn verify_signature_missing_sig_exit_1() {
-    // No data.txt.minisig next to the fixture.
-    let data = fixture("data.txt");
-    let key = fixture_key("a.pub");
+    // No data.txt.minisig next to the file.
+    let s = signed();
+    let data = &s.data;
+    let key = signing::public_key("a");
     let o = verify_signature(&["--public-key", &key, data.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("irsync: bad signature for "));
@@ -1639,7 +1654,8 @@ fn verify_signature_missing_sig_exit_1() {
 
 #[test]
 fn verify_signature_invalid_key_exit_2() {
-    let data = fixture("data.txt");
+    let s = signed();
+    let data = &s.data;
     let o = verify_signature(&["--public-key", "not a key", data.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("public key"));
@@ -1647,7 +1663,8 @@ fn verify_signature_invalid_key_exit_2() {
 
 #[test]
 fn verify_signature_empty_key_exit_2() {
-    let data = fixture("data.txt");
+    let s = signed();
+    let data = &s.data;
     for key in ["", "  "] {
         let o = verify_signature(&["--public-key", key, data.to_str().unwrap()]);
         assert_eq!(o.status.code(), Some(2));
@@ -1660,8 +1677,9 @@ fn verify_signature_empty_key_exit_2() {
 
 #[test]
 fn verify_signature_unreadable_file_exit_1() {
-    let key = fixture_key("a.pub");
-    let sig = fixture("data.txt.a.minisig");
+    let s = signed();
+    let key = signing::public_key("a");
+    let sig = &s.sig;
     let o = verify_signature(&[
         "--signature",
         sig.to_str().unwrap(),

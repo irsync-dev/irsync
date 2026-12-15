@@ -6,6 +6,10 @@
 # it and fail on any case its code gets wrong. A data file is not shared
 # code: change it only when the format itself changes.
 #
+# Each of the three crates keeps its own copy (testdata/wtf8.txt), so its
+# tests also run from the files it publishes. The copies must stay the same
+# (crates/irsync/tests/packed_copies.rs): change all three together.
+#
 # The format is WTF-8 (https://simonsapin.github.io/wtf-8/), with one rule
 # of our own: a surrogate pair written as two three-byte forms is refused,
 # so every name has exactly one stored form.
