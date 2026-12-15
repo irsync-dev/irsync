@@ -951,8 +951,21 @@ async fn a_dry_run_push_to_a_new_path_creates_nothing() {
     assert!(!new.exists(), "a dry run made the directory");
     let snap = authz.snapshot().unwrap();
     assert!(snap.exports.is_empty(), "{:?}", snap.exports);
+    assert_eq!(index_files(&d), Vec::<String>::new());
     d.shutdown.cancel();
     let _ = within(d.task).await;
+}
+
+/// The files in the daemon's index folder: a dry run through an export
+/// held for that session alone leaves none (#732).
+fn index_files(d: &DaemonHandle) -> Vec<String> {
+    match std::fs::read_dir(d._state.path().join("index")) {
+        Ok(dir) => dir
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("reading the index folder: {e}"),
+    }
 }
 
 /// A dry-run push to an existing directory no export holds adds no
@@ -1066,6 +1079,7 @@ async fn a_dry_run_push_session_to_a_new_path_lists_and_creates_nothing() {
     assert_eq!(listed, ["a.txt"]);
     assert!(!new.exists(), "a dry run made the directory");
     assert!(authz.snapshot().unwrap().exports.is_empty());
+    assert_eq!(index_files(&d), Vec::<String>::new());
     d.shutdown.cancel();
     let _ = within(d.task).await;
 }
