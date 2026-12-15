@@ -79,8 +79,12 @@ if REAL_UV:
     _py = subprocess.run([REAL_UV, "python", "find", "==3.15.*"], capture_output=True, text=True)
     if _py.returncode == 0 and not os.environ.get("UV_PYTHON"):
         UV_ENV["UV_PYTHON"] = _py.stdout.strip()
-FAKE_UV = f"""case "$1" in
+# The script tests (SCRIPT_TESTS in tools/ci.py) take minutes: it logs them
+# to $FAKE_UV_LOG, if set, instead of running them.
+FAKE_UV = f"""case "$*" in
   --version) echo "uv 0.13.8" ;;
+  "run --locked --project .github/scripts/tests "*)
+    [ -z "$FAKE_UV_LOG" ] || printf '%s\\n' "uv $*" >> "$FAKE_UV_LOG" ;;
   *) exec "{REAL_UV}" "$@" ;;
 esac"""
 # The pinned nightly, whatever its date, on a Linux machine.
@@ -413,7 +417,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                     f.write(f"#!/bin/sh\n{fake('$0')}\n")
                 os.chmod(os.path.join(debug, exe), 0o755)
         r = self.run_with(args, fake("cargo"), uname=uname, fakes={**quiet, **logging},
-                          env={"CARGO_TARGET_DIR": self.target, **(env or {})})
+                          env={"CARGO_TARGET_DIR": self.target, "FAKE_UV_LOG": log, **(env or {})})
         calls = []
         if os.path.exists(log):
             with open(log) as f:
@@ -643,6 +647,27 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         r, calls = self.run_check(["check"], "echo Linux", fakes, env={"GITHUB_ACTIONS": "true"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
+
+    def test_check_runs_the_script_tests_on_macos_and_windows(self):
+        # The workflows job runs them on Linux; check runs them on macOS and
+        # Windows, on GitHub too, so every system runs them in CI (#720).
+        # Not on GitHub's Intel Mac, which minisign has no build for.
+        script_tests = " ".join(ci_constant("SCRIPT_TESTS"))
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        github = {"GITHUB_ACTIONS": "true"}
+        intel = platform.machine() == "x86_64"
+        for uname, fake, env, want in [
+            (WINDOWS, WINDOWS_FAKES, None, True),
+            (WINDOWS, WINDOWS_FAKES, github, True),
+            ("echo Darwin", fakes, None, True),
+            ("echo Darwin", fakes, github, not intel),
+            ("echo Linux", fakes, None, False),
+            ("echo Linux", fakes, github, False),
+        ]:
+            with self.subTest(uname=uname, env=env):
+                r, calls = self.run_check(["check"], uname, fake, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(calls.count(script_tests), int(want), calls)
 
     def test_check_on_githubs_windows_and_macos_takes_their_profiles(self):
         # On GitHub's slow Windows and macOS runners nextest leaves out slow

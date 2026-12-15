@@ -52,7 +52,7 @@ def out(*cmd):
 def set_version(version, path, table):
     """Replaces the `version = "..."` line inside the given table of the file,
     leaving everything else (comments, layout, other tables) as it is."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     # The table header, then its lines up to the next header.
     pattern = (r'(^\[' + re.escape(table) + r'\][ \t]*\n(?:(?!\[).*\n)*?)'
@@ -61,7 +61,8 @@ def set_version(version, path, table):
                       text, count=1, flags=re.M)
     if n != 1:
         sys.exit(f"error: no version line in [{table}] of {path}")
-    with open(path, "w") as f:
+    # "\n": the files keep their LF line endings on Windows too.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 
@@ -71,7 +72,7 @@ def set_path_dependency_versions(version, path):
     `version`. Other entries, and the layout, stay as they are. Entries are
     on one line, as in the file; one that spans several lines stops the
     program with an error naming it."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     m = re.search(r'^\[workspace\.dependencies\][ \t]*\n(?:(?!\[).*\n?)*', text, flags=re.M)
     if not m:
@@ -87,7 +88,7 @@ def set_path_dependency_versions(version, path):
             return line
         return re.sub(r'\bversion = "[^"]*"', f'version = "{version}"', line)
     section = "".join(fix(line) for line in m.group(0).splitlines(keepends=True))
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text[:m.start()] + section + text[m.end():])
 
 
@@ -102,7 +103,7 @@ def run(argv):
     # Same rules as the release gate, so a version that passes here passes there.
     rl.check_release_tag(tag)
 
-    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--"]).returncode:
+    if subprocess.run(rl.program("git", "diff", "--quiet", "HEAD", "--")).returncode:
         print("error: there are uncommitted changes. Commit or stash them first.", file=sys.stderr)
         return 1
 
@@ -112,7 +113,7 @@ def run(argv):
         return 1
 
     # The branch the bump goes to; the version is already valid here.
-    r = subprocess.run(["git", "show", "origin/main:Cargo.toml"], stdout=subprocess.PIPE,
+    r = subprocess.run(rl.program("git", "show", "origin/main:Cargo.toml"), stdout=subprocess.PIPE,
                        stderr=subprocess.DEVNULL, text=True)
     if r.returncode:
         print("error: can't read Cargo.toml on origin/main. Run: git fetch origin",
@@ -132,7 +133,7 @@ def run(argv):
         return 1
 
     branch = f"bump-{tag}"
-    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+    if subprocess.run(rl.program("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"),
                       stdout=subprocess.DEVNULL).returncode == 0:
         print(f"error: the branch {branch} already exists.", file=sys.stderr)
         return 1
@@ -149,7 +150,7 @@ def run(argv):
     # Write the new version into Cargo.lock without touching any other package.
     rl.must("cargo", "update", "--workspace", "--quiet")
     meta = ["cargo", "metadata", "--locked", "--format-version", "1"]
-    code = subprocess.run(meta, stdout=subprocess.DEVNULL).returncode
+    code = subprocess.run(rl.program(*meta), stdout=subprocess.DEVNULL).returncode
     if code:
         return code
     # The fuzz targets are a project of their own, outside the workspace, with
@@ -157,8 +158,8 @@ def run(argv):
     # and CI builds it with --locked. --workspace here takes in the crates it
     # uses by path, and nothing from crates.io.
     rl.must("cargo", "update", "--manifest-path", "fuzz/Cargo.toml", "--workspace", "--quiet")
-    code = subprocess.run(["cargo", "metadata", "--manifest-path", "fuzz/Cargo.toml", "--locked",
-                           "--format-version", "1"], stdout=subprocess.DEVNULL).returncode
+    code = subprocess.run(rl.program("cargo", "metadata", "--manifest-path", "fuzz/Cargo.toml", "--locked",
+                           "--format-version", "1"), stdout=subprocess.DEVNULL).returncode
     if code:
         return code
 

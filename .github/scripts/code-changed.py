@@ -74,13 +74,13 @@ def say(msg):
 
 def known(sha):
     return bool(sha) and not re.fullmatch(r"0+", sha) and subprocess.run(
-        ["git", "cat-file", "-e", f"{sha}^{{commit}}"], stderr=subprocess.DEVNULL).returncode == 0
+        rl.program("git", "cat-file", "-e", f"{sha}^{{commit}}"), stderr=subprocess.DEVNULL).returncode == 0
 
 
 def changed(base, head, dots):
     """The paths the diff names, or None when git cannot make it. --no-renames:
     a file moved from crates/ to docs/ is a change to both paths."""
-    diff = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}{dots}{head}"],
+    diff = subprocess.run(rl.program("git", "diff", "--no-renames", "--name-only", f"{base}{dots}{head}"),
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     return None if diff.returncode else diff.stdout.splitlines()
 
@@ -90,7 +90,7 @@ def passed_before(before, head, pr):
     HEAD changes no code, or None; with the reason why."""
     if not known(before):
         return None, f"the head before the push, {before or 'none'}, is not known"
-    if subprocess.run(["git", "merge-base", "--is-ancestor", before, head],
+    if subprocess.run(rl.program("git", "merge-base", "--is-ancestor", before, head),
                       stderr=subprocess.DEVNULL).returncode:
         return None, f"the push does not build on {before} (a rebase or a force-push)"
     paths = changed(before, head, "..")

@@ -5,6 +5,7 @@ a module, not a program: each program imports it from beside itself.
 Errors go to stderr as ::error:: lines, which GitHub shows in a run too.
 """
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -86,10 +87,23 @@ def version_key(v):
     return [(int(p), "") if p.isdigit() else (-1, p) for p in re.findall(r"\d+|\D+", v)]
 
 
+def program(*cmd):
+    """cmd with its program looked up on PATH first, as a shell would. A
+    program started on Windows finds only .exe files by itself; this finds
+    every kind PATHEXT names, such as the fake gh.py the tests put on PATH. A
+    Python program found that way runs under this Python, which Windows
+    cannot do from the file alone."""
+    name, *args = cmd
+    path = shutil.which(name) or name
+    if path.lower().endswith(".py"):
+        return [sys.executable, path, *args]
+    return [path, *args]
+
+
 def run(*cmd, capture=True):
     """Runs cmd; its stderr goes to ours. Returns (exit, stdout without the
     trailing newlines), as $(cmd) gives them."""
-    r = subprocess.run(list(cmd), stdout=subprocess.PIPE if capture else None, text=True)
+    r = subprocess.run(program(*cmd), stdout=subprocess.PIPE if capture else None, text=True)
     return r.returncode, (r.stdout or "").rstrip("\n")
 
 
@@ -102,7 +116,7 @@ def gh(*args):
 def must(*cmd):
     """Runs cmd, its output passing through; stops with its exit if it fails,
     as set -e does."""
-    code = subprocess.run(list(cmd)).returncode
+    code = subprocess.run(program(*cmd)).returncode
     if code:
         sys.exit(code)
 

@@ -52,7 +52,7 @@ state.setdefault("calls", []).append(args)
 
 
 def save():
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(state, f)
 
 
@@ -133,7 +133,8 @@ elif args[:2] == ["release", "edit"]:
 elif args[:2] == ["release", "download"]:
     rel = release(args[2])
     for name, content in rel["assets"].items():
-        with open(os.path.join(opt("--dir"), name), "w") as f:
+        # newline="": the bytes as stored, as GitHub gives them.
+        with open(os.path.join(opt("--dir"), name), "w", encoding="utf-8", newline="") as f:
             f.write(content)
 elif args[:2] == ["release", "upload"]:
     rel = release(args[2])
@@ -143,7 +144,9 @@ elif args[:2] == ["release", "upload"]:
             fail(f"asset {name} already exists")
         if name in state.get("drop_upload", []):
             continue
-        with open(upload) as f:
+        # newline="": stored as they are, as GitHub does (minisign on Windows
+        # writes CR LF).
+        with open(upload, encoding="utf-8", newline="") as f:
             rel["assets"][name] = f.read()
     rel["assets"].update(state.get("swap_on_upload", {}))
     if "new_id_on_upload" in state:

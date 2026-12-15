@@ -70,6 +70,13 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
+      # On macOS, check also runs the workflow and release script tests
+      # (#720), whose tests with the real minisign fail without it when CI
+      # is set. minisign has no Intel Mac build; tools/ci.py leaves the
+      # tests out on GitHub's Intel Mac.
+      - name: Install minisign
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: .github/scripts/install-minisign.sh
       - name: Install rsync (reference implementation for the comparison test)
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -129,6 +136,7 @@ jobs:
           fi
       # Format, the dev-setup tests, clippy twice, the tests with nextest
       # and the doc tests. On macOS it leaves out slow tests that Linux
-      # covers (the ci-macos profile).
+      # covers (the ci-macos profile), and runs the workflow and release
+      # script tests too.
       - name: Format, clippy and tests
         run: tools/ci.sh check

@@ -20,6 +20,7 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 import sys
 
 args = sys.argv[1:]
@@ -28,7 +29,9 @@ with open(os.environ["FAKE_MINISIGN_LOG"], "a") as f:
 
 real = os.environ.get("FAKE_MINISIGN_REAL")
 if real:
-    os.execv(real, [real] + args)
+    # Not os.execv: on Windows it does not quote the arguments, so a trusted
+    # comment with a space in it would arrive as two.
+    sys.exit(subprocess.run([real] + args).returncode)
 
 
 def fail(msg):
@@ -67,7 +70,7 @@ if args[0] == "-S":
     for name in files:
         sig = sign_bytes(pk, file_hash(name))
         glob = sign_bytes(pk, sig + comment.encode())
-        with open(name + ".minisig", "w") as f:
+        with open(name + ".minisig", "w", encoding="utf-8", newline="\n") as f:
             f.write("untrusted comment: signature from fake minisign\n"
                     + base64.b64encode(b"ED" + keyid + sig).decode() + "\n"
                     + f"trusted comment: {comment}\n"

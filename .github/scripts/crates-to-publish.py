@@ -34,7 +34,7 @@ USER_AGENT = "irsync-release (https://github.com/irsync-dev/irsync)"
 
 def workspace_crates():
     """(name, version) of every workspace crate that may be published."""
-    r = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+    r = subprocess.run(rl.program("cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"),
                        stdout=subprocess.PIPE, text=True)
     if r.returncode:
         rl.fail("cargo metadata failed.")

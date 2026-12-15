@@ -200,6 +200,10 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
+      # check runs the workflow and release script tests here too (#720),
+      # whose tests with the real minisign fail without it when CI is set.
+      - name: Install minisign
+        run: .github/scripts/install-minisign.sh
       # The ReFS tests run only when IRSYNC_TEST_REFS names a folder on a
       # ReFS volume. The runner images have none so far (D: is NTFS), so
       # look for one with room, use it if there is, and else let those

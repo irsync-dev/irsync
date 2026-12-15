@@ -106,14 +106,15 @@ def bash_quote(s):
 
 def read_answer():
     """One line from stdin, read a byte at a time as read does, so whatever
-    follows it (a password for minisign) stays on stdin."""
+    follows it (a password for minisign) stays on stdin. A line typed on
+    Windows ends in CR LF; the CR goes too."""
     data = b""
     while True:
         b = os.read(0, 1)
         if not b or b == b"\n":
             break
         data += b
-    return data.decode("utf-8", "surrogateescape").strip(" \t")
+    return data.decode("utf-8", "surrogateescape").strip(" \t\r")
 
 
 def run(argv):
@@ -255,7 +256,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     d = os.path.join(tmp, "files")
     os.mkdir(d)
     print(f"Downloading the files of {tag}...")
-    if subprocess.run(["gh", "release", "download", tag, "--dir", d]).returncode:
+    if subprocess.run(rl.program("gh", "release", "download", tag, "--dir", d)).returncode:
         die(f"Could not download the files of {tag}.")
     for old in glob.glob(os.path.join(glob.escape(d), "*.minisig")):
         os.remove(old)
@@ -297,11 +298,11 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     # 5. Build attestations.
     print("Checking the build attestations...")
     for f in files:
-        r = subprocess.run(["gh", "attestation", "verify", os.path.join(d, f), "--repo", REPO,
+        r = subprocess.run(rl.program("gh", "attestation", "verify", os.path.join(d, f), "--repo", REPO,
                             "--signer-workflow", f"{REPO}/.github/workflows/{signer(f)}",
                             "--source-digest", commit,
                             "--source-ref", f"refs/heads/{rl.release_branch(version)}",
-                            "--deny-self-hosted-runners"],
+                            "--deny-self-hosted-runners"),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode:
             sys.stderr.buffer.write(r.stdout)
@@ -321,8 +322,8 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
 
     # 7. Sign, all files in one go (one password prompt).
     sign_key = ["-s", key] if key else []
-    if subprocess.run(["minisign", "-S", *sign_key, "-t", f"irsync {tag}", "-m",
-                       *paths]).returncode:
+    if subprocess.run(rl.program("minisign", "-S", *sign_key, "-t", f"irsync {tag}", "-m",
+                       *paths)).returncode:
         die("minisign failed; nothing was uploaded.")
 
     # 8. Check every signature against the public keys, one key at a time.
@@ -343,7 +344,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
         comment = None
         for k in keys:
             # -H: accept only a prehashed signature.
-            r = subprocess.run(["minisign", "-V", "-H", "-Q", "-p", k, "-m", os.path.join(d, f)],
+            r = subprocess.run(rl.program("minisign", "-V", "-H", "-Q", "-p", k, "-m", os.path.join(d, f)),
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             if r.returncode == 0:
                 comment = r.stdout.rstrip("\n")
@@ -396,7 +397,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
             die(f"These files on {tag} are missing or are not the ones that were signed. {note}")
 
     sigs = [os.path.join(d, f + ".minisig") for f in files]
-    if subprocess.run(["gh", "release", "upload", tag, "--clobber", *sigs]).returncode:
+    if subprocess.run(rl.program("gh", "release", "upload", tag, "--clobber", *sigs)).returncode:
         die("The upload failed. The release is still a draft; run this script again.")
     check_release("true", "Not publishing; the release is still a draft. Check it, then run this "
                   "script again.")
@@ -424,16 +425,16 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     # Not "gh release edit --draft=false": that marks every release Latest,
     # even a patch on an older line. make_latest=legacy lets GitHub decide by
     # date and version, as "gh release create" does.
-    if subprocess.run(["gh", "api", "-X", "PATCH", f"repos/{REPO}/releases/{rid}",
-                       "-F", "draft=false", "-f", "make_latest=legacy"],
+    if subprocess.run(rl.program("gh", "api", "-X", "PATCH", f"repos/{REPO}/releases/{rid}",
+                       "-F", "draft=false", "-f", "make_latest=legacy"),
                       stdout=subprocess.DEVNULL).returncode:
         die(f"Publishing {tag} failed. It is signed; run this script again.")
     check_release("false", "It was published; check it on GitHub. release-distribute.yml has not "
                   "been started.")
     print(f"Published {tag}.")
 
-    if subprocess.run(["gh", "workflow", "run", "release-distribute.yml", "--ref", tag,
-                       "-f", f"tag={tag}"]).returncode:
+    if subprocess.run(rl.program("gh", "workflow", "run", "release-distribute.yml", "--ref", tag,
+                       "-f", f"tag={tag}")).returncode:
         die("Could not start release-distribute.yml. Start it with: gh workflow run "
             f"release-distribute.yml --ref {tag} -f tag={tag}")
     print(f"Started release-distribute.yml for {tag}: packages, Homebrew and release notes.")
@@ -446,7 +447,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
     site_run = rl.gh("run", "list", "--workflow", "site.yml", "--branch", "main",
                      "--event", "push", "--limit", "1", "--json", "databaseId",
                      "--jq", ".[0].databaseId // empty")
-    if site_run and subprocess.run(["gh", "run", "rerun", site_run]).returncode == 0:
+    if site_run and subprocess.run(rl.program("gh", "run", "rerun", site_run)).returncode == 0:
         print(f"Rebuilding the staging site (run {site_run}), so it shows {tag} as published.")
     else:
         print("Could not rebuild the staging site. Wait until its newest run on main is "
