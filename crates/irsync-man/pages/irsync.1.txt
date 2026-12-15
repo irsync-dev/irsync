@@ -713,11 +713,11 @@ irsync man
 irsync server, client, export, grant, id, config, show
 
   Manage servers, clients, exports, grants, identities and settings. See
-  MANAGEMENT COMMANDS. ls is short for list and rm for remove. They take -v,
-  -q, --config, --passphrase-file and --identity too. show also takes
-  --redacted: it hides private details unless you give --redacted=no.
-  irsync client set NAME all_paths=rw lets a client reach any path,
-  read-write; it is what irsync pair sets.
+  MANAGEMENT COMMANDS. They take -v, -q, --config, --passphrase-file and
+  --identity too. show also takes --redacted: it hides private details unless
+  you give --redacted=no. irsync client set NAME all_paths=rw lets a client
+  reach any path, read-write; it is what irsync pair sets. ls is short for
+  list and rm for remove.
 
 Seed the index: https://irsync.org/book/how-to/seed-the-index
 Clean up state: https://irsync.org/book/how-to/clean-up

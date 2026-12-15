@@ -374,7 +374,7 @@ the value can be changed back later the same way.
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
-| `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). `ls` is short for `list` and `rm` for `remove`. They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `show` also takes `--redacted`: it hides private details unless you give `--redacted=no`. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. |
+| `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `show` also takes `--redacted`: it hides private details unless you give `--redacted=no`. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. `ls` is short for `list` and `rm` for `remove`. |
 
 A command that needs more words prints a short help with examples, and
 exits 2, when it is typed alone: the six nouns above, `irsync remote`,
