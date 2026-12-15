@@ -15,6 +15,13 @@
 # does not stop this script under irm | iex. Nothing here calls exit, which
 # would close the window: a failure is an error thrown.
 #
+# For maintainers only: -UntrustedReleaseTesting VERSION installs the draft
+# release vVERSION before it is signed and published, with gh (logged in as a
+# maintainer, who alone can see a draft). It checks no signature, since a
+# draft has none yet, and says so loudly; the release installer still checks
+# the zip against its checksum. It cannot go with -RequireSignature. See
+# "Trying the draft" in book/src/contributing/releasing.md.
+#
 # For tests only: IRSYNC_INSTALL_RELEASES_FILE reads the releases JSON from a
 # file instead of GitHub, IRSYNC_INSTALL_DRY_RUN=1 prints what would be
 # installed instead of downloading it, IRSYNC_INSTALL_DOWNLOAD_DIR reads
@@ -27,7 +34,8 @@ param(
     [switch]$Alpha,
     [switch]$RequireSignature,
     [switch]$NoModifyPath,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [string]$UntrustedReleaseTesting
 )
 
 # HTTPS only, also after a redirect: a redirect to plain HTTP would let anyone
@@ -60,11 +68,59 @@ function Get-IrsyncHttps([string]$url) {
     throw "too many redirects"
 }
 
+# -UntrustedReleaseTesting: install the draft release with gh. Called from
+# Install-IrsyncRelease, whose variables and functions it sees.
+function Install-IrsyncDraft {
+    if ($RequireSignature) {
+        Die "-UntrustedReleaseTesting installs a draft, which has no signatures yet; it cannot go with -RequireSignature"
+    }
+    $v = $UntrustedReleaseTesting
+    if ($v.StartsWith('v')) { Die "give the version without the v: $($v.Substring(1))" }
+    if ($v -cnotmatch '^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-(alpha|beta)\.[0-9]{1,9})?$') {
+        Die "$v is not a release version (X.Y.Z, X.Y.Z-beta.N or X.Y.Z-alpha.N)"
+    }
+    $tag = "v$v"
+    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $gh) {
+        Die "-UntrustedReleaseTesting needs gh, logged in to GitHub as a maintainer: only they can see a draft release"
+    }
+    $isDraft = & $gh.Source release view $tag --repo $repo --json isDraft --jq .isDraft
+    if ($LASTEXITCODE -ne 0) {
+        Die "could not find the release $tag (see gh's message above). Is gh logged in as a maintainer?"
+    }
+    if ("$isDraft".Trim() -ne 'true') {
+        Die "$tag is published, not a draft: install it without -UntrustedReleaseTesting"
+    }
+    Say "WARNING: installing the DRAFT release $tag for testing."
+    Say "WARNING: it is not signed yet, so NO SIGNATURE IS CHECKED. Only the checksums"
+    Say "WARNING: in the draft's own installer are. Never use this on a machine you"
+    Say "WARNING: care about, or for a release that is not yours to test."
+    $pass = @{}
+    if ($NoModifyPath) { $pass['NoModifyPath'] = $true }
+    if ($Uninstall) { $pass['Uninstall'] = $true }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("irsync-install." + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $old = $env:IRSYNC_INSTALLER_ARCHIVE_DIR
+    try {
+        # The installer and every zip: the installer picks its own.
+        & $gh.Source release download $tag --repo $repo --dir $tmp --pattern irsync-installer.ps1 --pattern 'irsync-*.zip' | Out-Null
+        if ($LASTEXITCODE -ne 0) { Die "could not download the draft's files with gh" }
+        $installer = Join-Path $tmp 'irsync-installer.ps1'
+        if (-not (Test-Path -LiteralPath $installer)) { Die "the draft $tag has no irsync-installer.ps1" }
+        $text = [IO.File]::ReadAllText($installer)
+        $env:IRSYNC_INSTALLER_ARCHIVE_DIR = $tmp
+        & ([scriptblock]::Create($text)) @pass
+    } finally {
+        $env:IRSYNC_INSTALLER_ARCHIVE_DIR = $old
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Everything runs inside the function, called on the last line, so a download
 # cut short runs nothing: a script without its closing brace does not parse.
 function Install-IrsyncRelease {
     param([switch]$Beta, [switch]$Alpha, [switch]$RequireSignature, [switch]$NoModifyPath,
-          [switch]$Uninstall)
+          [switch]$Uninstall, [string]$UntrustedReleaseTesting)
     Set-StrictMode -Version 2.0
     $ErrorActionPreference = 'Stop'
 
@@ -96,6 +152,11 @@ function Install-IrsyncRelease {
     if ($PSVersionTable.PSEdition -eq 'Core') { $onWindows = $IsWindows }
     if (-not $onWindows -and -not $env:IRSYNC_INSTALL_DRY_RUN -and -not $env:IRSYNC_INSTALL_DOWNLOAD_DIR) {
         Die "install.ps1 is for Windows. On Linux and macOS run: curl -LsSf https://irsync.org/install.sh | sh"
+    }
+
+    if ($UntrustedReleaseTesting) {
+        Install-IrsyncDraft
+        return
     }
 
     $unreachable = "could not reach GitHub to list releases. Check your network; GitHub also limits anonymous requests (the rate limit), so try again later. Releases are listed at $page"
@@ -227,4 +288,4 @@ function Install-IrsyncRelease {
 }
 
 # In braces: cut short anywhere in this line, the script does not parse.
-& { Install-IrsyncRelease -Beta:$Beta -Alpha:$Alpha -RequireSignature:$RequireSignature -NoModifyPath:$NoModifyPath -Uninstall:$Uninstall }
+& { Install-IrsyncRelease -Beta:$Beta -Alpha:$Alpha -RequireSignature:$RequireSignature -NoModifyPath:$NoModifyPath -Uninstall:$Uninstall -UntrustedReleaseTesting $UntrustedReleaseTesting }

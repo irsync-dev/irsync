@@ -322,3 +322,93 @@ class SignatureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(WINDOWS, "the gh stand-in is a shell script")
+class DraftTest(unittest.TestCase):
+    """-UntrustedReleaseTesting VERSION: the draft release, through gh (#516)."""
+
+    def setUp(self):
+        need_pwsh(self)
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.tmp = Path(self.tmpdir.name)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.log = self.tmp / "gh.log"
+        self.files = self.tmp / "draft-files"
+        self.files.mkdir()
+        # The draft's installer shows what it was given and where the zips are.
+        (self.files / "irsync-installer.ps1").write_text(
+            "param([switch]$NoModifyPath, [switch]$Uninstall)\n"
+            "Write-Output \"draft installer ran: NoModifyPath=$NoModifyPath Uninstall=$Uninstall\"\n"
+            "Get-ChildItem -Name $env:IRSYNC_INSTALLER_ARCHIVE_DIR\n")
+        (self.files / "irsync-x86_64-pc-windows-msvc.zip").write_text("zip")
+
+    def add_gh(self, draft="true", fail_view=False):
+        view = "exit 1" if fail_view else f"echo {draft}; exit 0"
+        stub = self.bin / "gh"
+        stub.write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >> '{self.log}'
+case "$1 $2" in
+  "release view") {view} ;;
+  "release download")
+    while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done
+    cp '{self.files}'/* "$dir"/; exit 0 ;;
+esac
+exit 3
+""")
+        stub.chmod(0o755)
+
+    def run_install(self, *args):
+        env = base_env(os.pathsep.join([str(self.bin), "/usr/bin", "/bin"]))
+        # Lets install.ps1 run off Windows, as in the other tests.
+        env["IRSYNC_INSTALL_DOWNLOAD_DIR"] = str(self.tmp / "unused")
+        return run_pwsh(args, env)
+
+    def assert_stopped(self, r, message):
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("draft installer ran", r.stdout)
+        self.assertIn(message, r.stderr)
+
+    def test_installs_the_draft_with_its_installer(self):
+        self.add_gh()
+        r = self.run_install("-UntrustedReleaseTesting", "1.2.0-beta.3", "-NoModifyPath")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("draft installer ran: NoModifyPath=True Uninstall=False", r.stdout)
+        self.assertIn("irsync-x86_64-pc-windows-msvc.zip", r.stdout)
+        self.assertIn("WARNING: installing the DRAFT release v1.2.0-beta.3", r.stderr)
+        self.assertIn("NO SIGNATURE IS CHECKED", r.stderr)
+        calls = self.log.read_text()
+        self.assertIn("release view v1.2.0-beta.3 --repo irsync-dev/irsync --json isDraft", calls)
+        self.assertIn("release download v1.2.0-beta.3 --repo irsync-dev/irsync", calls)
+
+    def test_published_release_refused(self):
+        self.add_gh(draft="false")
+        self.assert_stopped(self.run_install("-UntrustedReleaseTesting", "1.2.0"),
+                            "is published, not a draft")
+
+    def test_missing_release_refused(self):
+        self.add_gh(fail_view=True)
+        self.assert_stopped(self.run_install("-UntrustedReleaseTesting", "1.2.0"),
+                            "could not find the release v1.2.0")
+
+    def test_require_signature_refused(self):
+        self.add_gh()
+        self.assert_stopped(self.run_install("-UntrustedReleaseTesting", "1.2.0",
+                                             "-RequireSignature"),
+                            "cannot go with -RequireSignature")
+        self.assertFalse(self.log.exists())
+
+    def test_bad_versions_refused(self):
+        self.add_gh()
+        for version, message in (("v1.2.0", "without the v"), ("1.2", "not a release version"),
+                                 ("1.2.0-rc.1", "not a release version"),
+                                 ("1.2.0;id", "not a release version")):
+            with self.subTest(version=version):
+                self.assert_stopped(self.run_install("-UntrustedReleaseTesting", version),
+                                    message)
+        self.assertFalse(self.log.exists())
+
+    def test_without_gh(self):
+        self.assert_stopped(self.run_install("-UntrustedReleaseTesting", "1.2.0"), "needs gh")

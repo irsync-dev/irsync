@@ -153,7 +153,9 @@ There are three cases. They differ only in where the version bump goes:
    once, signs every file and uploads the signatures. The release stays a
    draft. Look at it on GitHub. To add the Intel Mac and FreeBSD tarballs
    to this release, do that before you sign: see
-   [Tier 3 files on a release](#tier-3-files-on-a-release).
+   [Tier 3 files on a release](#tier-3-files-on-a-release). To install the
+   draft the way users will before you publish it, see
+   [Trying the draft](#trying-the-draft).
 9. Publish it by running the same command with `--publish`:
 
    ```sh
@@ -556,6 +558,33 @@ nothing: no push, no Homebrew, no winget, no crates, no notes. The packages and 
 updated repo are kept as artifacts of the run, for you to look at. Use it
 on a pre-release to check the key and tokens before the first stable
 release.
+
+## Trying the draft
+
+Once published, a release can't change. Before that, install the draft
+through the same install scripts users run, on each system you can reach,
+and look at it: `irsync --version`, `man irsync`, a sync, `--uninstall`.
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --untrusted-release-testing 1.2.3
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -UntrustedReleaseTesting 1.2.3
+```
+
+Give the version without the `v`. The flag needs [gh](https://cli.github.com/),
+logged in as a maintainer, since only maintainers can see a draft. It
+downloads the draft's installer and tarballs (zips on Windows) with gh and
+runs that installer on them; the installer still checks each tarball
+against its checksum. No signature is checked, because the draft has none
+until you sign it, and the script says so in capitals. It refuses
+`--require-signature` and a release that is already published. Pass
+`--uninstall` after the version to remove it again. Until the site is
+promoted with the change that added the flag, run `site/install.sh` (or
+`site/install.ps1`) from a checkout instead.
+
+This is for maintainers only: the user-facing install steps leave it out.
 
 ## Signing the release
 

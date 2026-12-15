@@ -383,6 +383,107 @@ class OpenSSLSignatureTest(SignatureHarness):
         self.assertIn("cannot check the installer's signature", r.stderr)
 
 
+class DraftTest(SignatureHarness):
+    """--untrusted-release-testing VERSION: the draft release, through gh (#516)."""
+
+    def add_gh(self, draft="true", fail_view=False, files=True):
+        log = self.tmp / "gh.log"
+        dl = self.tmp / "draft-files"
+        dl.mkdir(exist_ok=True)
+        if files:
+            # The draft's installer shows what it was given and where the
+            # tarballs are.
+            (dl / "irsync-installer.sh").write_text(
+                '#!/bin/sh\necho "draft installer ran: $* from=${IRSYNC_INSTALLER_ARCHIVE_DIR-}"\n'
+                'ls "$IRSYNC_INSTALLER_ARCHIVE_DIR"\n')
+            (dl / "irsync-x86_64-unknown-linux-musl.tar.xz").write_text("tarball")
+        view = "exit 1" if fail_view else f"echo {draft}"
+        self.add_stub("gh", f"""
+printf '%s\\n' "$*" >> {log}
+case $1 in
+  release)
+    case $2 in
+      view) {view}; exit 0 ;;
+      download)
+        while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done
+        cp {dl}/* "$dir"/ 2>/dev/null; exit 0 ;;
+    esac ;;
+esac
+exit 3
+""")
+        for tool in ("cp", "ls"):
+            if not (self.bin / tool).exists():
+                (self.bin / tool).symlink_to(tool_path(tool))
+        return log
+
+    def test_installs_the_draft_with_its_installer(self):
+        log = self.add_gh()
+        r = self.run_install("--untrusted-release-testing", "1.2.0-beta.3", "--no-modify-path")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("draft installer ran: --no-modify-path from=", r.stdout)
+        self.assertIn("irsync-x86_64-unknown-linux-musl.tar.xz", r.stdout)
+        self.assertIn("WARNING: installing the DRAFT release v1.2.0-beta.3", r.stderr)
+        self.assertIn("NO SIGNATURE IS CHECKED", r.stderr)
+        calls = log.read_text()
+        self.assertIn("release view v1.2.0-beta.3 --repo irsync-dev/irsync --json isDraft", calls)
+        self.assertIn("release download v1.2.0-beta.3 --repo irsync-dev/irsync", calls)
+        # Nothing from the public releases list, and no signature check.
+        self.assertNotIn("good signature", r.stderr)
+
+    def test_with_a_channel_flag_first(self):
+        self.add_gh()
+        r = self.run_install("--beta", "--untrusted-release-testing", "1.2.0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("draft installer ran:", r.stdout)
+
+    def test_uninstall_passes_through(self):
+        self.add_gh()
+        r = self.run_install("--untrusted-release-testing", "1.2.0", "--uninstall")
+        self.assertIn("draft installer ran: --uninstall", r.stdout)
+
+    def test_published_release_refused(self):
+        self.add_gh(draft="false")
+        r = self.run_install("--untrusted-release-testing", "1.2.0")
+        self.assert_stopped(r, "is published, not a draft")
+
+    def test_missing_release_refused(self):
+        self.add_gh(fail_view=True)
+        self.assert_stopped(self.run_install("--untrusted-release-testing", "1.2.0"),
+                            "could not find the release v1.2.0")
+
+    def test_draft_without_installer_refused(self):
+        self.add_gh(files=False)
+        self.assert_stopped(self.run_install("--untrusted-release-testing", "1.2.0"),
+                            "has no irsync-installer.sh")
+
+    def test_require_signature_refused(self):
+        log = self.add_gh()
+        for flags in (["--require-signature", "--untrusted-release-testing", "1.2.0"],
+                      ["--untrusted-release-testing", "1.2.0", "--require-signature"]):
+            with self.subTest(flags=flags):
+                self.assert_stopped(self.run_install(*flags),
+                                    "cannot go with --require-signature")
+        self.assertFalse(log.exists())
+
+    def test_bad_versions_refused(self):
+        log = self.add_gh()
+        for version, message in (("v1.2.0", "without the v"), ("1.2", "not a release version"),
+                                 ("1.2.0-rc.1", "not a release version"),
+                                 ("1.2.0;id", "not a release version")):
+            with self.subTest(version=version):
+                self.assert_stopped(self.run_install("--untrusted-release-testing", version),
+                                    message)
+        self.assertFalse(log.exists())
+
+    def test_missing_version_refused(self):
+        self.add_gh()
+        self.assert_stopped(self.run_install("--untrusted-release-testing"), "needs a version")
+
+    def test_without_gh(self):
+        self.assert_stopped(self.run_install("--untrusted-release-testing", "1.2.0"),
+                            "needs gh")
+
+
 class ShellTest(unittest.TestCase):
     def test_truncated_script_does_nothing(self):
         lines = SCRIPT.read_text().rstrip("\n").split("\n")

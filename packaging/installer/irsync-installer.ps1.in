@@ -16,8 +16,10 @@
 # calls exit, which would close a window that runs it through Invoke-Expression;
 # a failure is an error thrown.
 #
-# For tests only: IRSYNC_INSTALLER_ARCHIVE_DIR=DIR reads
-# DIR\irsync-<target>.zip instead of downloading it, and
+# For tests, and for install.ps1 -UntrustedReleaseTesting, which installs a
+# draft release whose files are not at their public URL yet:
+# IRSYNC_INSTALLER_ARCHIVE_DIR=DIR reads DIR\irsync-<target>.zip instead of
+# downloading it (the checksum is still checked). For tests only:
 # IRSYNC_INSTALLER_ENVIRONMENT_KEY names a registry key (as HKCU:\Software\X)
 # that holds the user PATH instead of HKCU:\Environment; Windows is not told
 # of a change to it.
