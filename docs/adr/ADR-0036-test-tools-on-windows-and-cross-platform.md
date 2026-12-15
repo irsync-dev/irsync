@@ -705,6 +705,8 @@ volume, the space check) belong to filegen's volume limits in
   pointed out was shared code in all but name, against the first
   anti-goal. Since #311 each is written its own way, and a shared file of
   test cases, `testdata/wtf8.txt`, fixes the format all three must pass.
+  Each crate keeps an identical copy, so its tests run from its published
+  files too (#762).
 - The rules of a mixed session are written twice, in `irsync` and in
   `crates/fileset/src/cross.rs`. When `irsync` changes what it carries,
   `fileset` must follow by hand.
@@ -906,7 +908,8 @@ The tests that hold the decisions:
   `crates/filegen/tests/platform_rule.rs`: no platform API outside
   `platform/`.
 - The unit tests of each `src/wtf8.rs`, which read the shared cases in
-  `testdata/wtf8.txt`: round trips, invalid WTF-8, a pair written as two
+  the crate's `testdata/wtf8.txt` (`crates/irsync/tests/packed_copies.rs`
+  holds the copies equal): round trips, invalid WTF-8, a pair written as two
   three-byte forms. On every platform, and under Miri for
   `fileset`.
 - `crates/fileset/tests/windows.rs`: a tree deeper than 260 characters,

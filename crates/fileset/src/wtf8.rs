@@ -13,8 +13,9 @@
 //! the step between units and an `OsString` is in `platform/windows.rs`.
 //! fileset has WTF-8 code of its own, written apart from irsync's and filegen's, so that
 //! one bug cannot hide in all of them. The format they must agree on is
-//! fixed by the test cases in `testdata/wtf8.txt`, at the top of the
-//! repository, which the tests here read.
+//! fixed by the test cases in `testdata/wtf8.txt`, which the tests here
+//! read. irsync and filegen keep the same file, and a test holds the copies
+//! equal.
 
 #![deny(unsafe_code)]
 
@@ -117,7 +118,7 @@ mod tests {
     /// WTF-8 code (see the file for its lines).
     #[test]
     fn shared_test_cases() {
-        let text = include_str!("../../../testdata/wtf8.txt");
+        let text = include_str!("../testdata/wtf8.txt");
         let mut cases = 0;
         for line in text.lines() {
             let line = line.split('#').next().unwrap_or("").trim();
