@@ -31,6 +31,8 @@ PREP_BUSY = os.path.join(SCRIPTS, "prepare-busy.sh")
 FORMULA_MAN = os.path.join(SCRIPTS, "formula-man-pages.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 HEADING = "## What's changed"
+# The version main holds between releases (ADR-0047); releaselib.DEV_RE.
+DEV_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+\.dev|-dev)")
 REL = {"body": "", "isDraft": False, "isPrerelease": False}
 # A pipe into grep -q, also when the pipe ends a line and grep starts the
 # next, but not ||. test_workflow_policy.py has the same for workflow steps.
@@ -196,6 +198,8 @@ class CheckTagTests(unittest.TestCase):
     def test_this_repo(self):
         with open(os.path.join(ROOT, "Cargo.toml")) as f:
             m = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', f.read(), re.M)
+        if DEV_VERSION.fullmatch(m.group(1)):
+            self.skipTest(f"{m.group(1)} is a dev version, not a release (ADR-0047)")
         r = self.check("--versions", "v" + m.group(1), cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -787,6 +791,24 @@ class ReleaseBranchTests(unittest.TestCase):
         r = self.branch("v1.2.1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("without the v", r.stderr)
+
+
+class DevVersionTests(unittest.TestCase):
+    def test_same_rule_as_releaselib(self):
+        import sys
+        sys.path.insert(0, SCRIPTS)
+        import releaselib
+        self.assertEqual(DEV_VERSION.pattern, releaselib.DEV_RE.pattern)
+
+    def test_dev_versions(self):
+        import sys
+        sys.path.insert(0, SCRIPTS)
+        import releaselib
+        for released, dev in [("1.2.3", "1.2.4-dev"), ("1.3.0-beta.2", "1.3.0-beta.2.dev"),
+                              ("0.1.0-alpha.9", "0.1.0-alpha.9.dev")]:
+            self.assertEqual(releaselib.dev_version(released), dev)
+            self.assertTrue(DEV_VERSION.fullmatch(dev), dev)
+            self.assertFalse(DEV_VERSION.fullmatch(released), released)
 
 
 class BumpBranchTests(unittest.TestCase):
@@ -1442,6 +1464,8 @@ class ChangelogTests(unittest.TestCase):
         with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
             import tomllib
             version = tomllib.load(f)["workspace"]["package"]["version"]
+        if DEV_VERSION.fullmatch(version):
+            self.skipTest(f"{version} is a dev version: it has no notes (ADR-0047)")
         r = run_program([CHANGELOG, version], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
