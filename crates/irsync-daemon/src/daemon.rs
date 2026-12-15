@@ -531,6 +531,19 @@ fn index_for(shared: &Arc<Shared>, name: &str, export: &Export) -> Result<IndexH
     Ok(index)
 }
 
+/// An index for `root` in a new temporary folder, which the folder's
+/// guard removes: for a session whose export is held for it alone.
+fn scratch_index(root: &Path) -> Result<(IndexHandle, tempfile::TempDir)> {
+    let dir = tempfile::Builder::new()
+        .prefix("irsync-dry-run-")
+        .tempdir()
+        .context("make a folder for a dry run's index")?;
+    let index = Index::open(dir.path(), root)
+        .context("open a dry run's index")?
+        .into_handle();
+    Ok((index, dir))
+}
+
 /// The cached index for `export.path`, or a newly opened one (`true`).
 fn open_index(shared: &Shared, name: &str, export: &Export) -> Result<(IndexHandle, bool)> {
     let mut indexes = shared
@@ -824,7 +837,17 @@ async fn handle(
                 }
             }
             let name = resolved.name.to_string();
-            let index = match index_for(&shared, &name, resolved.export) {
+            // A dry run through an automatic export held for this session
+            // alone (#456) indexes into a folder of its own, removed when
+            // the session ends: the daemon keeps no index and starts no
+            // task for a path that is no export (#732).
+            let scratch = req.dry_run && !snap.exports.contains_key(resolved.name);
+            let opened = if scratch {
+                scratch_index(&resolved.export.path).map(|(ix, dir)| (ix, Some(dir)))
+            } else {
+                index_for(&shared, &name, resolved.export).map(|ix| (ix, None))
+            };
+            let (index, _scratch_dir) = match opened {
                 Ok(ix) => ix,
                 Err(e) => {
                     tracing::warn!(export = %name, "cannot open index: {e:#}");
