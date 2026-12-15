@@ -196,7 +196,7 @@ message HelloAck {
   BuildInfo build = 3; // the daemon's build, logged by the client
   bytes single_name = 4; // push: the daemon's name for the file (the wire name)
   PlatformFamily platform = 5; // what the daemon runs on; an ack without is a failed start
-  SocketBuffers socket_buffers = 6; // absent: the daemon did not probe (Windows)
+  SocketBuffers socket_buffers = 6; // absent: no probe (Windows, or the probe's socket failed)
 }
 // What the daemon's kernel granted a UDP socket that asked for 7 MiB each
 // way, probed at startup: what its real sockets get. The client warns when
