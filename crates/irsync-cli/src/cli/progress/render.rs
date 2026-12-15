@@ -208,6 +208,16 @@ fn pct_cell(pct: Option<u8>) -> String {
     }
 }
 
+/// `done/total` for the transfer line; `done/…` while the total is pending.
+fn size_text(num: u64, den: u64, pending: bool, g: &Geometry) -> String {
+    if pending {
+        let ellipsis = if g.unicode { "…" } else { "..." };
+        format!("{}/{ellipsis}", human(num))
+    } else {
+        format!("{}/{}", human(num), human(den))
+    }
+}
+
 fn rate_text(bytes_per_sec: f64) -> String {
     format!("{}B/s", human(bytes_per_sec as u64))
 }
@@ -434,8 +444,12 @@ fn transfer_line(live: &Live, g: &Geometry, now: Instant) -> String {
         return cut(line, g);
     }
     let (num, den) = live.transfer_fraction();
+    // Without a total, the bar stays empty and the size reads `done/…`
+    // (#392): see `Live::total_pending`.
+    let pending = live.total_pending();
     if g.width >= PHASE_BAR_MIN {
-        line.push(&bar(num, den, PHASE_BAR, g), Some(&blue()), g);
+        let filled = if pending { 0 } else { num };
+        line.push(&bar(filled, den, PHASE_BAR, g), Some(&blue()), g);
         line.push("  ", None, g);
     }
     line.push(&pct_cell(live.transfer_percent()), None, g);
@@ -448,7 +462,7 @@ fn transfer_line(live: &Live, g: &Geometry, now: Instant) -> String {
     let conn = format!("[{}]", conn_label(live.conn));
     // (keep priority, 0 = keep first; text; style), in display order.
     let mut optional: Vec<(usize, String, Option<Style>)> =
-        vec![(3, format!("{}/{}", human(num), human(den)), None)];
+        vec![(3, size_text(num, den, pending, g), None)];
     if let Some((sent, synced)) = rates {
         optional.push((1, format!("{} sent", rate_text(sent)), None));
         optional.push((5, format!("{} synced", rate_text(synced)), None));
