@@ -25,8 +25,10 @@
 # CARGO_DIST_FORCE_INSTALL_DIR, IRSYNC_UNMANAGED_INSTALL) are refused, since
 # this installer always installs under ~/.local.
 #
-# For tests only: IRSYNC_INSTALLER_ARCHIVE_DIR=DIR reads
-# DIR/irsync-<target>.tar.xz instead of downloading it.
+# For tests, and for install.sh --untrusted-release-testing, which installs a
+# draft release whose files are not at their public URL yet:
+# IRSYNC_INSTALLER_ARCHIVE_DIR=DIR reads DIR/irsync-<target>.tar.xz instead of
+# downloading it. The checksum is still checked.
 set -eu
 
 # Everything runs inside main, called on the last line, so a download cut short

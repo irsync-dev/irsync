@@ -11,6 +11,13 @@
 # other argument and everything after it go to the release's own installer
 # unchanged; --require-signature is never passed on.
 #
+# For maintainers only: --untrusted-release-testing VERSION installs the draft
+# release vVERSION before it is signed and published, with gh (logged in as a
+# maintainer, who alone can see a draft). It checks no signature, since a
+# draft has none yet, and says so loudly; the release installer still checks
+# the tarball against its checksum. It cannot go with --require-signature.
+# See "Trying the draft" in book/src/contributing/releasing.md.
+#
 # For tests only: IRSYNC_INSTALL_RELEASES_FILE reads the releases JSON from a
 # file instead of GitHub, IRSYNC_INSTALL_DRY_RUN=1 prints what would be
 # installed instead of downloading it, IRSYNC_INSTALL_DOWNLOAD_DIR reads
@@ -18,6 +25,40 @@
 # instead of downloading them, and IRSYNC_INSTALL_PUBLIC_KEYS (one key per
 # line) replaces the built-in public keys.
 set -eu
+
+# --untrusted-release-testing: install the draft release v$draft with gh.
+install_draft() {
+  if [ -n "$require_signature" ]; then
+    die "--untrusted-release-testing installs a draft, which has no signatures yet; it cannot go with --require-signature"
+  fi
+  case $draft in
+    v*) die "give the version without the v: ${draft#v}" ;;
+  esac
+  if ! printf '%s\n' "$draft" |
+       grep -Eqx '[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-(alpha|beta)\.[0-9]{1,9})?'; then
+    die "$draft is not a release version (X.Y.Z, X.Y.Z-beta.N or X.Y.Z-alpha.N)"
+  fi
+  tag=v$draft
+  command -v gh >/dev/null 2>&1 ||
+    die "--untrusted-release-testing needs gh, logged in to GitHub as a maintainer: only they can see a draft release"
+  is_draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft) ||
+    die "could not find the release $tag (see gh's message above). Is gh logged in as a maintainer?"
+  if [ "$is_draft" != true ]; then
+    die "$tag is published, not a draft: install it without --untrusted-release-testing"
+  fi
+  say "WARNING: installing the DRAFT release $tag for testing."
+  say "WARNING: it is not signed yet, so NO SIGNATURE IS CHECKED. Only the checksums"
+  say "WARNING: in the draft's own installer are. Never use this on a machine you"
+  say "WARNING: care about, or for a release that is not yours to test."
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/irsync-install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  # The installer and every tarball: the installer picks its own.
+  gh release download "$tag" --repo "$repo" --dir "$tmp" \
+    --pattern irsync-installer.sh --pattern 'irsync-*.tar.xz' >&2 ||
+    die "could not download the draft's files with gh"
+  [ -f "$tmp/irsync-installer.sh" ] || die "the draft $tag has no irsync-installer.sh"
+  IRSYNC_INSTALLER_ARCHIVE_DIR=$tmp sh "$tmp/irsync-installer.sh" "$@"
+}
 
 # Everything runs inside main, called on the last line, so a download cut short
 # under `curl | sh` runs nothing.
@@ -43,15 +84,25 @@ main() {
 
   channel=stable
   require_signature=
+  draft=
   while [ $# -gt 0 ]; do
     case $1 in
       --beta) channel=beta ;;
       --alpha) channel=alpha ;;
       --require-signature) require_signature=1 ;;
+      --untrusted-release-testing)
+        [ $# -ge 2 ] || die "--untrusted-release-testing needs a version, such as 1.2.0-beta.3"
+        draft=$2
+        shift ;;
       *) break ;;
     esac
     shift
   done
+
+  if [ -n "$draft" ]; then
+    install_draft "$@"
+    return
+  fi
 
   # HTTPS only, also after a redirect: a redirect to plain HTTP would let
   # anyone on the network path swap the download.
