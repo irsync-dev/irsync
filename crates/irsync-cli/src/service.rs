@@ -692,16 +692,17 @@ mod tests {
         assert!(t.contains("<key>RunAtLoad</key><true/>"));
         assert!(t.contains("<key>KeepAlive</key><true/>"));
         assert!(t.contains(MARKER));
+        // Beside the log, joined the way this system joins paths.
+        let err = daemon::err_path(Path::new(LOG));
+        let err = err.to_string_lossy();
         assert!(
-            t.contains(
-                "<key>StandardOutPath</key><string>/h/.local/state/irsync/daemon.err</string>"
-            ),
+            t.contains(&format!("<key>StandardOutPath</key><string>{err}</string>")),
             "{t}"
         );
         assert!(
-            t.contains(
-                "<key>StandardErrorPath</key><string>/h/.local/state/irsync/daemon.err</string>"
-            ),
+            t.contains(&format!(
+                "<key>StandardErrorPath</key><string>{err}</string>"
+            )),
             "{t}"
         );
         let t = unit_text(
@@ -715,8 +716,11 @@ mod tests {
             t.contains("<string>--config</string><string>/c/x.toml</string>"),
             "{t}"
         );
+        let err = daemon::err_path(Path::new("/s<1>/daemon.log"));
+        let err = xml_escape(&err.to_string_lossy());
+        assert!(err.contains("/s&lt;1&gt;"), "{err}");
         assert!(
-            t.contains("<key>StandardOutPath</key><string>/s&lt;1&gt;/daemon.err</string>"),
+            t.contains(&format!("<key>StandardOutPath</key><string>{err}</string>")),
             "{t}"
         );
     }

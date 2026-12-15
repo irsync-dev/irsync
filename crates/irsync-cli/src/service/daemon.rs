@@ -392,6 +392,12 @@ fn tail(path: &Path, from: u64, n: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn err_file_sits_beside_the_log() {
+        let dir = Path::new("/s");
+        assert_eq!(err_path(&dir.join("daemon.log")), dir.join("daemon.err"));
+    }
+
     /// A relative `$HOME` is no home: nothing is looked up or removed
     /// relative to the current directory. Unix only: `/home/u` is no
     /// absolute path on Windows.

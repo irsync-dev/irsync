@@ -578,7 +578,7 @@ pub fn howto(o: &Onboarded) -> Vec<String> {
     // (an older irsync names none: its log was there too); the service
     // can't start until that daemon is stopped.
     let lock = match &o.report.state {
-        Some(s) => server_sibling(&s.join("x"), "daemon.lock"),
+        Some(s) => server_child(s, "daemon.lock"),
         None => server_sibling(&o.report.log, "daemon.lock"),
     };
     // The service starts only once the old daemon has let go of the lock.
@@ -642,6 +642,13 @@ fn server_sibling(path: &std::path::Path, name: &str) -> String {
         Some((dir, _)) => format!("{dir}/{name}"),
         None => name.to_string(),
     }
+}
+
+/// `name` in the server's directory `dir`, joined with `/` as the server
+/// does, whatever this machine's own separator.
+fn server_child(dir: &std::path::Path, name: &str) -> String {
+    let dir = dir.to_string_lossy();
+    format!("{}/{name}", dir.trim_end_matches('/'))
 }
 
 /// `path` for a shell command: under `~` when it is the default state dir
