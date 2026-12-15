@@ -206,7 +206,9 @@ pandoc and mandoc.
 
 `tools/ci.sh` with no job runs CI's other jobs too: `deny` (dependencies),
 `deny-license-check` (licenses for every platform; blocks a release only),
-`workflows` (after a change under `.github/`; actionlint and zizmor),
+`workflows` (after a change under `.github/`; the tests in
+`.github/scripts/tests`, actionlint and zizmor; on every system, Windows
+included),
 `shell-scripts` (shellcheck on every shell script), `fuzz-build` (builds
 the fuzz targets in `fuzz/` and runs their seeds; Linux only) and
 `release-build` (after a change to the release build or packaging; Linux,
@@ -227,7 +229,9 @@ crates and ends with a smoke run: `filegen` makes a tree, `fileset` records
 it, and `irsync` pulls it from a daemon on loopback into a copy that
 `fileset` checks against the tree's manifest; then once more after
 `filegen` changes the tree. `tools/ci.sh release-build` runs the same
-smoke run with the release archive's `irsync` and `fileset`. It needs
+smoke run with the release archive's `irsync` and `fileset`. On Windows
+and macOS, `check` also runs the tests in `.github/scripts/tests`, which
+on Linux only the `workflows` job runs (#720). It needs
 cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;

@@ -95,7 +95,7 @@ def generate(tmp):
     write_lines(CONFIG, [l for l in read_lines(os.path.join(tmp, "config"))
                          if not l.startswith("allow-dirty = ")])
     try:
-        code = subprocess.run(["dist", "generate", "--mode=ci"],
+        code = subprocess.run(rl.program("dist", "generate", "--mode=ci"),
                               stdout=subprocess.DEVNULL).returncode
     except FileNotFoundError:
         print(f"{NAME}: dist: command not found", file=sys.stderr)
@@ -356,7 +356,7 @@ def run(argv):
                 # file the one it keeps.
                 shutil.copyfile(generated, os.path.join(tmp, "workflow"))
                 print(f"{NAME}: wrote {WORKFLOW}")
-            elif subprocess.run(["diff", "-u", WORKFLOW, generated]).returncode:
+            elif subprocess.run(rl.program("diff", "-u", WORKFLOW, generated)).returncode:
                 die(f"{WORKFLOW} is not what dist makes; run .github/scripts/{NAME} write")
         finally:
             restore()

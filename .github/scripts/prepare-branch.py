@@ -76,8 +76,8 @@ def run(argv):
         return 0
 
     def lease_push(new):
-        if subprocess.run(["git", "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{old}",
-                           "origin", f"{new}:refs/heads/{branch}"]).returncode:
+        if subprocess.run(rl.program("git", "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{old}",
+                           "origin", f"{new}:refs/heads/{branch}")).returncode:
             rl.fail(f"Could not push {branch}. If someone moved it since this run read it "
                     f"({old}), start the workflow again.")
 
@@ -85,7 +85,7 @@ def run(argv):
         code, new = rl.run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{fixed}")
         if code:
             rl.fail(f"The fixed branch {fixed} does not exist on GitHub.")
-        if subprocess.run(["git", "merge-base", "--is-ancestor", main, new]).returncode:
+        if subprocess.run(rl.program("git", "merge-base", "--is-ancestor", main, new)).returncode:
             rl.fail(f"{fixed} does not start at the current main ({main}). Rebase it onto "
                     "origin/main again and push it.")
         merges = out("git", "rev-list", "--merges", f"{main}..{new}")
@@ -110,8 +110,8 @@ def run(argv):
         rl.must("git", "worktree", "add", "--quiet", "--detach", work, old)
         env = dict(os.environ, GIT_COMMITTER_NAME="irsync release bot",
                    GIT_COMMITTER_EMAIL="release-bot@irsync.org")
-        if subprocess.run(["git", "-C", work, "-c", "core.hooksPath=/dev/null", "rebase",
-                           "--quiet", main], env=env, stdout=subprocess.DEVNULL,
+        if subprocess.run(rl.program("git", "-C", work, "-c", "core.hooksPath=/dev/null", "rebase",
+                           "--quiet", main), env=env, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL).returncode:
             files = out("git", "-C", work, "diff", "--name-only", "--diff-filter=U")
             files = " ".join(files.split("\n")) if files else ""
@@ -129,7 +129,7 @@ def run(argv):
         lease_push(new)
         print(f"rebased {branch} onto {main}: {old} -> {new}")
     finally:
-        subprocess.run(["git", "worktree", "remove", "--force", work],
+        subprocess.run(rl.program("git", "worktree", "remove", "--force", work),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(work, ignore_errors=True)
 

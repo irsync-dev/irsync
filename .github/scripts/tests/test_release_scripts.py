@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -36,20 +37,86 @@ REL = {"body": "", "isDraft": False, "isPrerelease": False}
 PIPE_INTO_GREP_Q = re.compile(r"(?<!\|)\|(?!\|)\s*(\\\n\s*)?grep\s+(-\w*\s+)*-\w*q")
 
 
+WINDOWS = os.name == "nt"
+
+
+def command(cmd):
+    """cmd as this system can start it. A Windows program cannot start a .sh
+    file, so there a script's .sh becomes what the .sh runs: its Python
+    program. This Python is the one the .sh would ask uv for (pyproject.toml
+    pins the same), and starts faster than uv run."""
+    cmd = list(cmd)
+    if WINDOWS and cmd and str(cmd[0]).endswith(".sh"):
+        return [sys.executable, cmd[0][:-3] + ".py", *cmd[1:]]
+    return cmd
+
+
+def remove_tree(path):
+    """shutil.rmtree, which also removes the read-only files git makes, as
+    Windows will not delete a read-only file."""
+    def writable(func, p, _):
+        os.chmod(p, 0o700)
+        func(p)
+    shutil.rmtree(path, onexc=writable) if os.path.exists(path) else None
+
+
+def run_program(cmd, **kw):
+    return subprocess.run(command(cmd), **kw)
+
+
+def fake_env(bindir, **extra):
+    """os.environ with bindir first on PATH, so the fakes there win. On
+    Windows PATHEXT names .PY too, so releaselib.program finds a fake as
+    gh.py (see fake_program)."""
+    env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], **extra)
+    if WINDOWS:
+        env["PATHEXT"] = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD") + ";.PY"
+    return env
+
+
+def fake_program(bindir, name, source):
+    """Puts a fake program on bindir: the Python source, as name. Windows
+    cannot start a file without an extension, so there it is name.py, which
+    releaselib.program runs under Python. No symlink: on Windows one needs
+    Developer Mode."""
+    path = os.path.join(bindir, name + (".py" if WINDOWS else ""))
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("#!/usr/bin/env python3\n" + source)
+    os.chmod(path, 0o755)
+    return path
+
+
+def fake_from_file(bindir, name, script):
+    """The fake program in the file script (fake_gh.py, ...) on bindir as name."""
+    return fake_program(bindir, name,
+                        f"import runpy\nrunpy.run_path({script!r}, run_name='__main__')\n")
+
+
+# The fake dist: insists that allow-dirty is gone, as dist needs it to be.
+FAKE_DIST = """import os, sys
+if sys.argv[1:3] != ["generate", "--mode=ci"]:
+    sys.exit(2)
+with open("dist-workspace.toml", encoding="utf-8") as f:
+    if "allow-dirty" in f.read():
+        sys.exit(3)
+with open(".github/workflows/release.yml", "w", encoding="utf-8", newline="") as f:
+    f.write(os.environ["FAKE_WORKFLOW"])
+"""
+
+
 class FakeGh(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="gh-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.addCleanup(remove_tree, self.tmp)
         bindir = os.path.join(self.tmp, "bin")
         os.mkdir(bindir)
-        os.symlink(os.path.join(HERE, "fake_gh.py"), os.path.join(bindir, "gh"))
+        fake_from_file(bindir, "gh", os.path.join(HERE, "fake_gh.py"))
         self.state_file = os.path.join(self.tmp, "state.json")
-        self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
-                        FAKE_GH_STATE=self.state_file, GH_REPO="irsync-dev/irsync")
+        self.env = fake_env(bindir, FAKE_GH_STATE=self.state_file, GH_REPO="irsync-dev/irsync")
         self.set_state(releases={}, tags=[], generated="* a change by @someone")
 
     def set_state(self, **kw):
-        with open(self.state_file, "w") as f:
+        with open(self.state_file, "w", encoding="utf-8", newline="\n") as f:
             json.dump(kw, f)
 
     def state(self):
@@ -57,7 +124,7 @@ class FakeGh(unittest.TestCase):
             return json.load(f)
 
     def run_script(self, *args, cwd=None):
-        return subprocess.run(list(args), env=self.env, cwd=cwd,
+        return run_program(list(args), env=self.env, cwd=cwd,
                               capture_output=True, text=True)
 
 
@@ -66,23 +133,23 @@ def version_fixture(test, cargo, dist, changelog=None):
     versions, and a CHANGELOG.md: `changelog`, or notes for the Cargo.toml
     version."""
     d = tempfile.mkdtemp(prefix="ver-")
-    test.addCleanup(shutil.rmtree, d, ignore_errors=True)
+    test.addCleanup(remove_tree, d)
     os.makedirs(os.path.join(d, "packaging", "dist"))
-    with open(os.path.join(d, "Cargo.toml"), "w") as f:
+    with open(os.path.join(d, "Cargo.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{cargo}"\n'
                 f'\n[package]\nversion = "9.9.9"\n')
-    with open(os.path.join(d, "packaging", "dist", "dist.toml"), "w") as f:
+    with open(os.path.join(d, "packaging", "dist", "dist.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f'[package]\nname = "irsync"\nversion = "{dist}"\n')
     if changelog is None:
         changelog = f"# Changelog\n\n## v{cargo}\n\nWhat is new.\n"
-    with open(os.path.join(d, "CHANGELOG.md"), "w") as f:
+    with open(os.path.join(d, "CHANGELOG.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(changelog)
     return d
 
 
 class CheckTagTests(unittest.TestCase):
     def check(self, *args, cwd=None):
-        return subprocess.run([CHECK, *args], cwd=cwd, capture_output=True, text=True)
+        return run_program([CHECK, *args], cwd=cwd, capture_output=True, text=True)
 
     def test_release_tags(self):
         for tag, pre in [("v1.2.3", "false"), ("v0.10.0", "false"),
@@ -139,7 +206,7 @@ class BumpVersionTests(unittest.TestCase):
 
     def setUp(self):
         d = self.dir = tempfile.mkdtemp(prefix="bump-")
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(remove_tree, d)
         self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -159,6 +226,9 @@ class BumpVersionTests(unittest.TestCase):
         self.write("packaging/dist/dist.toml",
                    '# Keep `version` equal to the workspace version.\n\n'
                    '[package]\nname = "irsync"\nversion = "1.2.3"\nlicense = "MIT"\n')
+        # The repo's toolchain, as in the real checkout: a runner may have no
+        # default one, and cargo outside the checkout then refuses to start.
+        shutil.copy(os.path.join(ROOT, "rust-toolchain.toml"), d)
         self.run_ok("git", "init", "-q", "-b", "main")
         self.run_ok("cargo", "generate-lockfile", "--quiet")
         self.run_ok("cargo", "generate-lockfile", "--quiet", "--manifest-path", "fuzz/Cargo.toml")
@@ -170,7 +240,7 @@ class BumpVersionTests(unittest.TestCase):
     def write(self, path, text):
         path = os.path.join(self.dir, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def read(self, path):
@@ -178,12 +248,12 @@ class BumpVersionTests(unittest.TestCase):
             return f.read()
 
     def run_ok(self, *args):
-        r = subprocess.run(args, cwd=self.dir, env=self.env, capture_output=True, text=True)
+        r = run_program(args, cwd=self.dir, env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
     def bump(self, version):
-        return subprocess.run([BUMP, version], cwd=os.path.join(self.dir, "a"), env=self.env,
+        return run_program([BUMP, version], cwd=os.path.join(self.dir, "a"), env=self.env,
                               capture_output=True, text=True)
 
     def test_commits_on_a_bump_branch(self):
@@ -507,19 +577,15 @@ class CratesToPublishTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="crates-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.addCleanup(remove_tree, self.tmp)
         bindir = os.path.join(self.tmp, "bin")
         os.mkdir(bindir)
-        cargo = os.path.join(bindir, "cargo")
-        with open(cargo, "w") as f:
-            f.write("#!/usr/bin/env python3\nimport os, sys\n"
-                    "sys.stdout.write(open(os.environ['FAKE_CARGO_METADATA']).read())\n")
-        os.chmod(cargo, 0o755)
+        fake_program(bindir, "cargo", "import os, sys\n"
+                     "sys.stdout.write(open(os.environ['FAKE_CARGO_METADATA']).read())\n")
         self.metadata = os.path.join(self.tmp, "metadata.json")
         self.index = os.path.join(self.tmp, "index")
         os.mkdir(self.index)
-        self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
-                        FAKE_CARGO_METADATA=self.metadata, CRATES_IO_INDEX=self.index)
+        self.env = fake_env(bindir, FAKE_CARGO_METADATA=self.metadata, CRATES_IO_INDEX=self.index)
 
     def crates(self, *crates, outside=()):
         """Workspace crates as (name, version) or (name, version, publish),
@@ -531,7 +597,7 @@ class CratesToPublishTests(unittest.TestCase):
             packages.append({"name": name, "version": version, "id": pid, "publish": publish})
             if c in crates:
                 members.append(pid)
-        with open(self.metadata, "w") as f:
+        with open(self.metadata, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"packages": packages, "workspace_members": members}, f)
 
     def on_index(self, name, *versions):
@@ -540,12 +606,12 @@ class CratesToPublishTests(unittest.TestCase):
                 else f"{n[:2]}/{n[2:4]}/{n}")
         full = os.path.join(self.index, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w") as f:
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
             for v in versions:
                 f.write(json.dumps({"name": name, "vers": v, "deps": []}) + "\n")
 
     def run_it(self, tag):
-        return subprocess.run([CRATES, tag], env=self.env, capture_output=True, text=True)
+        return run_program([CRATES, tag], env=self.env, capture_output=True, text=True)
 
     def out(self, r):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -595,7 +661,7 @@ class CratesToPublishTests(unittest.TestCase):
         self.assertEqual(r.stdout, "")
 
     def test_usage(self):
-        r = subprocess.run([CRATES], env=self.env, capture_output=True, text=True)
+        r = run_program([CRATES], env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
 
 
@@ -631,7 +697,7 @@ class StrayTagTests(FakeGh):
 
 class ReleaseBranchTests(unittest.TestCase):
     def branch(self, version):
-        return subprocess.run([BRANCH, version], capture_output=True, text=True)
+        return run_program([BRANCH, version], capture_output=True, text=True)
 
     def test_branches(self):
         for version, want in [("1.3.0-beta.1", "release-1.3"), ("1.3.0-alpha.2", "release-1.3"),
@@ -654,7 +720,7 @@ class ReleaseBranchTests(unittest.TestCase):
 
 class BumpBranchTests(unittest.TestCase):
     def bump_branch(self, version, main_version):
-        return subprocess.run([BUMP_BRANCH, version, main_version], capture_output=True, text=True)
+        return run_program([BUMP_BRANCH, version, main_version], capture_output=True, text=True)
 
     def test_bump_branches(self):
         for version, main_version, want in [("1.3.0-beta.1", "1.3.0-alpha.2", "main"),
@@ -880,7 +946,7 @@ class PrepareBranchTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="prep-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.addCleanup(remove_tree, self.tmp)
         self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -893,12 +959,12 @@ class PrepareBranchTests(unittest.TestCase):
         self.git(self.dev, "push", "-q", "origin", "main")
 
     def git(self, cwd, *args):
-        r = subprocess.run(["git", *args], cwd=cwd, env=self.env, capture_output=True, text=True)
+        r = run_program(["git", *args], cwd=cwd, env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout.strip()
 
     def commit(self, path, text, subject):
-        with open(os.path.join(self.dev, path), "w") as f:
+        with open(os.path.join(self.dev, path), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         self.git(self.dev, "add", path)
         self.git(self.dev, "commit", "-q", "-m", subject)
@@ -914,24 +980,24 @@ class PrepareBranchTests(unittest.TestCase):
         self.git(self.dev, "push", "-q", "-f", "origin", *refs)
 
     def remote(self, branch):
-        r = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"],
+        r = run_program(["git", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"],
                            cwd=self.origin, env=self.env, capture_output=True, text=True)
         return r.stdout.strip() or None
 
     def prepare(self, *args, hook=None, main=None):
         """Runs the script; main is the commit the checks saw (default: main now)."""
         work = os.path.join(self.tmp, "work")
-        shutil.rmtree(work, ignore_errors=True)
+        remove_tree(work)
         self.git(self.tmp, "clone", "-q", self.origin, work)
         if hook:
             path = os.path.join(work, ".git", "hooks", "pre-push")
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(hook)
             os.chmod(path, 0o755)
         if main is None:
             main = self.remote("main")
         line, *rest = args
-        return subprocess.run([PREP_BRANCH, line, main, *rest], cwd=work, env=self.env,
+        return run_program([PREP_BRANCH, line, main, *rest], cwd=work, env=self.env,
                               capture_output=True, text=True)
 
     def own_commit(self):
@@ -1000,8 +1066,10 @@ class PrepareBranchTests(unittest.TestCase):
         self.push("main")
         # Someone pushes to release-1.3 while the script is about to push.
         other = os.path.join(self.tmp, "other")
+        # Forward slashes: the hook is sh, which reads a backslash as an escape.
+        origin, other = (p.replace(os.sep, "/") for p in (self.origin, other))
         hook = (f"#!/bin/sh\nset -e\nrm -f \"$0\"\n"
-                f"git clone -q {self.origin} {other}\ncd {other}\n"
+                f"git clone -q '{origin}' '{other}'\ncd '{other}'\n"
                 "git switch -q release-1.3\n"
                 "git -c user.name=o -c user.email=o@example.com commit -q --allow-empty -m late\n"
                 "git push -q origin release-1.3\n")
@@ -1251,11 +1319,11 @@ class ChangelogTests(unittest.TestCase):
 
     def section(self, version, text):
         d = tempfile.mkdtemp(prefix="notes-")
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(remove_tree, d)
         if text is not None:
-            with open(os.path.join(d, "CHANGELOG.md"), "w") as f:
+            with open(os.path.join(d, "CHANGELOG.md"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
-        return subprocess.run([CHANGELOG, version], cwd=d, capture_output=True, text=True)
+        return run_program([CHANGELOG, version], cwd=d, capture_output=True, text=True)
 
     def refused(self, version, text, message):
         r = self.section(version, text)
@@ -1296,18 +1364,18 @@ class ChangelogTests(unittest.TestCase):
         with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
             import tomllib
             version = tomllib.load(f)["workspace"]["package"]["version"]
-        r = subprocess.run([CHANGELOG, version], cwd=ROOT, capture_output=True, text=True)
+        r = run_program([CHANGELOG, version], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_current_reads_the_version_from_cargo_toml(self):
         d = version_fixture(self, "1.3.0", "1.3.0")
-        r = subprocess.run([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
+        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "What is new.")
 
     def test_current_without_notes(self):
         d = version_fixture(self, "1.3.0", "1.3.0", changelog="## v1.2.0\n\nOld.\n")
-        r = subprocess.run([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
+        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("has no section '## v1.3.0'", r.stderr)
 
@@ -1321,20 +1389,20 @@ class CodeChangedTests(unittest.TestCase):
 
     def setUp(self):
         self.repo = tempfile.mkdtemp(prefix="repo-")
-        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.addCleanup(remove_tree, self.repo)
         self.git("init", "-q")
         self.write("crates/x.rs", "fn main() {}\n")
         self.base = self.commit()
 
     def git(self, *args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+        return run_program(["git", "-c", "user.name=t", "-c", "user.email=t@t",
                                *args], cwd=self.repo, check=True,
                               capture_output=True, text=True).stdout.strip()
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w") as f:
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def commit(self):
@@ -1344,7 +1412,7 @@ class CodeChangedTests(unittest.TestCase):
 
     def changed(self, base, head):
         """{"code": "true" or "false", "site": the same}."""
-        r = subprocess.run([CODE_CHANGED, base, head], cwd=self.repo,
+        r = run_program([CODE_CHANGED, base, head], cwd=self.repo,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = dict(line.split("=", 1) for line in r.stdout.splitlines())
@@ -1448,14 +1516,14 @@ class CodeChangedPushTests(FakeGh):
                 "head_sha": self.before, "pull_requests": [{"number": 7}], **kw}
 
     def git(self, *args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        return run_program(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
                               cwd=self.repo, check=True, capture_output=True,
                               text=True).stdout.strip()
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w") as f:
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def commit(self):
@@ -1567,14 +1635,14 @@ class GitRepoGh(FakeGh):
         self.git("init", "-q", "-b", "main")
 
     def git(self, *args, cwd=None):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        return run_program(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
                               cwd=cwd or self.repo, check=True, capture_output=True,
                               text=True).stdout.strip()
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w") as f:
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def commit(self):
@@ -1796,7 +1864,7 @@ class CiResultTests(unittest.TestCase):
     """ci-result.sh: one pass/fail for the whole CI run."""
 
     def run_result(self, needs):
-        return subprocess.run([CI_RESULT, json.dumps(needs)],
+        return run_program([CI_RESULT, json.dumps(needs)],
                               capture_output=True, text=True)
 
     def test_all_success_passes(self):
@@ -1830,7 +1898,7 @@ class FormulaManPagesTests(unittest.TestCase):
 
     def setUp(self):
         d = tempfile.mkdtemp(prefix="formula-")
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(remove_tree, d)
         self.path = os.path.join(d, "irsync.rb")
         shutil.copy(FORMULA, self.path)
 
@@ -1839,11 +1907,11 @@ class FormulaManPagesTests(unittest.TestCase):
             return f.read()
 
     def write(self, text):
-        with open(self.path, "w") as f:
+        with open(self.path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def run_script(self):
-        return subprocess.run([FORMULA_MAN, self.path], capture_output=True, text=True)
+        return run_program([FORMULA_MAN, self.path], capture_output=True, text=True)
 
     def test_inserts_before_leftovers(self):
         r = self.run_script()
@@ -1917,7 +1985,7 @@ class FormulaManPagesTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
     def test_result_is_valid_ruby(self):
         self.run_script()
-        r = subprocess.run(["ruby", "-c", self.path], capture_output=True, text=True)
+        r = run_program(["ruby", "-c", self.path], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -1937,8 +2005,8 @@ class ReleaseYmlTests(unittest.TestCase):
 
     def setUp(self):
         self.repo = tempfile.mkdtemp(prefix="relyml-")
-        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
-        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.addCleanup(remove_tree, self.repo)
+        run_program(["git", "init", "-q", self.repo], check=True)
         os.makedirs(os.path.join(self.repo, ".github", "workflows"))
         self.write_repo("dist-workspace.toml", self.CONFIG)
         self.write_repo(".github/workflows/release.yml", self.OLD)
@@ -1947,17 +2015,11 @@ class ReleaseYmlTests(unittest.TestCase):
         self.write_repo("tools/dev-setup.py", self.dev_setup())
         bindir = os.path.join(self.repo, "fakebin")
         os.mkdir(bindir)
-        # The fake dist insists that allow-dirty is gone, as dist needs it to be.
-        with open(os.path.join(bindir, "dist"), "w") as f:
-            f.write('#!/bin/sh\n'
-                    '[ "$1 $2" = "generate --mode=ci" ] || exit 2\n'
-                    '! grep -q allow-dirty dist-workspace.toml || exit 3\n'
-                    'printf "%s" "$FAKE_WORKFLOW" > .github/workflows/release.yml\n')
-        os.chmod(os.path.join(bindir, "dist"), 0o755)
+        fake_program(bindir, "dist", FAKE_DIST)
         self.bindir = bindir
 
     def write_repo(self, name, text):
-        with open(os.path.join(self.repo, name), "w") as f:
+        with open(os.path.join(self.repo, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
     def read_repo(self, name):
@@ -2053,9 +2115,8 @@ class ReleaseYmlTests(unittest.TestCase):
                    top=TOP_WRITE, plan=PLAN, trigger=TRIGGER):
         workflow = (top + trigger + "jobs:\n" + plan + local + global_ + "  host:\n" + self.CLEANUP * cleanup_lines
                     + self.CREATE * create_lines + "done\n")
-        env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ["PATH"],
-                   FAKE_WORKFLOW=workflow)
-        return subprocess.run([RELEASE_YML, mode], cwd=self.repo, env=env,
+        env = fake_env(self.bindir, FAKE_WORKFLOW=workflow)
+        return run_program([RELEASE_YML, mode], cwd=self.repo, env=env,
                               capture_output=True, text=True)
 
     def test_write_lets_only_prerelease_call_it(self):
@@ -2260,10 +2321,9 @@ class ReleaseYmlTests(unittest.TestCase):
         self.assertEqual(self.read_repo("dist-workspace.toml"), self.CONFIG)
 
     def test_dist_failure_restores_files(self):
-        os.remove(os.path.join(self.bindir, "dist"))
-        with open(os.path.join(self.bindir, "dist"), "w") as f:
-            f.write("#!/bin/sh\necho junk > .github/workflows/release.yml\nexit 1\n")
-        os.chmod(os.path.join(self.bindir, "dist"), 0o755)
+        fake_program(self.bindir, "dist",
+                     "import sys\nopen('.github/workflows/release.yml', 'w', newline='').write('junk\\n')\n"
+                     "sys.exit(1)\n")
         r = self.run_script("write")
         self.assertNotEqual(r.returncode, 0)
         self.assert_untouched()
@@ -2304,9 +2364,9 @@ class SignTests(FakeGh):
     def setUp(self):
         super().setUp()
         bindir = os.path.join(self.tmp, "bin")
-        os.symlink(os.path.join(HERE, "fake_minisign.py"), os.path.join(bindir, "minisign"))
+        fake_from_file(bindir, "minisign", os.path.join(HERE, "fake_minisign.py"))
         self.minisign_log = os.path.join(self.tmp, "minisign.log")
-        open(self.minisign_log, "w").close()
+        open(self.minisign_log, "w", encoding="utf-8", newline="\n").close()
         self.env.update(FAKE_MINISIGN_LOG=self.minisign_log, IRSYNC_SIGN_KEYS_FILE=TEST_PUB)
         if self.REAL_MINISIGN:
             self.env["FAKE_MINISIGN_REAL"] = self.REAL_MINISIGN
@@ -2335,16 +2395,16 @@ class SignTests(FakeGh):
     def sign(self, *opts, answer="y\n", version="1.2.3", keys=None, publish=True):
         self.set_state(releases={f"v{version}": self.release}, tags=self.tags,
                        generated="", **self.extra_state)
-        open(self.minisign_log, "w").close()
+        open(self.minisign_log, "w", encoding="utf-8", newline="\n").close()
         if keys is not None:
             path = os.path.join(self.tmp, "keys.pub")
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(keys)
             self.env["IRSYNC_SIGN_KEYS_FILE"] = path
             self.set_state(**dict(self.state(), keys_at_commit=keys))
         if publish:
             opts = ("--publish", *opts)
-        return subprocess.run([SIGN, "--key", TEST_KEY, *opts, version], env=self.env,
+        return run_program([SIGN, "--key", TEST_KEY, *opts, version], env=self.env,
                               input=answer, capture_output=True, text=True)
 
     def calls(self, *prefix):
@@ -2437,7 +2497,9 @@ class SignTests(FakeGh):
         rel = self.state()["releases"]["v1.2.3"]
         self.assertFalse(rel["isDraft"])
         for name in self.files:
-            self.assertIn("trusted comment: irsync v1.2.3\n", rel["assets"][name + ".minisig"])
+            # By line: minisign on Windows ends its lines in CR LF.
+            self.assertIn("trusted comment: irsync v1.2.3",
+                          rel["assets"][name + ".minisig"].splitlines())
 
     def test_publishes_with_make_latest_legacy(self):
         r = self.sign()
@@ -2455,7 +2517,7 @@ class SignTests(FakeGh):
 
     def test_refuses_missing_release(self):
         self.set_state(releases={}, tags=[])
-        r = subprocess.run([SIGN, "1.2.3"], env=self.env, input="y\n",
+        r = run_program([SIGN, "1.2.3"], env=self.env, input="y\n",
                            capture_output=True, text=True)
         self.assert_refused(r, "v1.2.3")
         self.assert_nothing_signed()
@@ -2610,7 +2672,9 @@ class SignTests(FakeGh):
     def test_without_publish_stops_after_upload(self):
         r = self.sign(publish=False)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"--key {TEST_KEY} --publish 1.2.3", r.stdout)
+        # The key's path as bash's printf %q writes it: a backslash (Windows) doubled.
+        key = TEST_KEY.replace("\\", "\\\\")
+        self.assertIn(f"--key {key} --publish 1.2.3", r.stdout)
         self.assertEqual(sorted(self.uploaded()), sorted(n + ".minisig" for n in self.files))
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
@@ -2625,7 +2689,7 @@ class SignTests(FakeGh):
         self.assertIn("--clobber", self.calls("release", "upload")[0])
         self.assertIn("irsync.rb.minisig", self.uploaded())
         new = self.state()["releases"]["v1.2.3"]["assets"]["irsync.rb.minisig"]
-        self.assertIn("trusted comment: irsync v1.2.3\n", new)
+        self.assertIn("trusted comment: irsync v1.2.3", new.splitlines())
 
     def test_reads_is_immutable_before_signing(self):
         # An old gh does not know isImmutable; it must fail in step 2.
@@ -2733,7 +2797,7 @@ class SignTests(FakeGh):
         for args in [[], ["--bogus", "1.2.3"], ["1.2.3", "1.2.4"], ["--key"],
                      ["--no-publish", "1.2.3"]]:
             with self.subTest(args=args):
-                r = subprocess.run([SIGN, *args], env=self.env, capture_output=True, text=True)
+                r = run_program([SIGN, *args], env=self.env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 2)
 
 
@@ -2741,9 +2805,10 @@ def real_minisign():
     path = shutil.which("minisign")
     if not path:
         return None
-    r = subprocess.run([path, "-v"], capture_output=True, text=True)
+    r = run_program([path, "-v"], capture_output=True, text=True)
     m = re.match(r"minisign (\d+)\.(\d+)", r.stdout + r.stderr)
-    return path if m and (int(m[1]), int(m[2])) >= (0, 10) else None
+    # 0.10 to 0.x: minisign 2 signs a new format unless told otherwise.
+    return path if m and (0, 10) <= (int(m[1]), int(m[2])) < (1, 0) else None
 
 
 class RealMinisignSignTests(SignTests):
@@ -2779,7 +2844,7 @@ class PromoteTests(FakeGh):
         super().setUp()
         self.dir = tempfile.mkdtemp(prefix="promote-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
-        with open(os.path.join(self.dir, "dist-workspace.toml"), "w") as f:
+        with open(os.path.join(self.dir, "dist-workspace.toml"), "w", encoding="utf-8", newline="\n") as f:
             f.write("[dist]\ntargets = [" + ", ".join(f'"{t}"' for t in self.TARGETS) + "]\n")
 
     def good_run(self, **kw):
@@ -3044,7 +3109,7 @@ class NoPipeIntoGrepQTests(unittest.TestCase):
     """
 
     def test_no_pipe_into_grep_q(self):
-        files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+        files = run_program(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
                                text=True, check=True).stdout.split("\0")
         found = []
         for name in files:

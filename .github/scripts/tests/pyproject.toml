@@ -11,10 +11,10 @@
 # PyYAML has no wheel for FreeBSD, so there uv builds it from the source
 # archive. The archive is pinned by hash, but the build tools uv fetches
 # for it (setuptools, Cython) are not. This is accepted (#666): CI runs
-# the workflows job on Linux only, where uv takes a hashed wheel, and the
-# FreeBSD run (.github/scripts/freebsd-vm.sh) does not run this job. Only
-# someone running `tools/ci.sh workflows` by hand on FreeBSD gets the
-# unpinned build tools.
+# these tests on Linux (the workflows job), on the arm64 Mac and on Windows
+# (in check, #720), where uv takes a hashed wheel, and the FreeBSD run
+# (.github/scripts/freebsd-vm.sh) does not run them. Only someone running
+# them by hand on FreeBSD gets the unpinned build tools.
 [project]
 name = "irsync-script-tests"
 version = "0"

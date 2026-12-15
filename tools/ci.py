@@ -655,6 +655,15 @@ def job_check():
         if not os.environ.get("CI") and os_name in ("Linux", "Darwin"):
             env.setdefault("MAN_TEXT_REQUIRED", "1")
         run(["python3", "-m", "unittest", "discover", "-s", "tools/tests"], env=env)
+    # The workflow rules and the release script tests, which the workflows
+    # job runs on Linux. Here on macOS and Windows too, so CI runs them on
+    # every system a developer may run them on, in jobs that run anyway
+    # (#720). Not on GitHub's Intel Mac (a Tier 3 run): minisign has no
+    # build for it, and the tests with the real minisign fail without it
+    # when CI is set. The arm64 Mac covers macOS.
+    if os_name == "Windows" or (os_name == "Darwin"
+                                and not (on_github and platform.machine() == "x86_64")):
+        run(SCRIPT_TESTS)
     run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
          "--", "-D", "warnings"])
     show_free_space()
@@ -712,6 +721,13 @@ def job_deny_license_check():
     run(["cargo", "deny", "--locked", "--config", "deny-license-check.toml", "check", "licenses"])
 
 
+# The tests of the workflows and of the release scripts in .github/scripts.
+# PyYAML comes from .github/scripts/tests/uv.lock, pinned by hash. --locked:
+# a lock out of date fails the run; it is never resolved afresh.
+SCRIPT_TESTS = ["uv", "run", "--locked", "--project", ".github/scripts/tests",
+                "python", "-m", "unittest", "discover", "-s", ".github/scripts/tests"]
+
+
 def job_workflows():
     """The workflow rules, including the supply chain policy in
     .github/scripts/tests/test_workflow_policy.py, then actionlint and
@@ -719,11 +735,7 @@ def job_workflows():
     ignore, each with its reason, from .github/zizmor.yml. --offline: no
     GitHub API calls, so no token is needed and a run here and on GitHub
     finds the same."""
-    # PyYAML comes from .github/scripts/tests/uv.lock, pinned by hash.
-    # --locked: a lock out of date fails the run; it is never resolved
-    # afresh.
-    run(["uv", "run", "--locked", "--project", ".github/scripts/tests",
-         "python", "-m", "unittest", "discover", "-s", ".github/scripts/tests"])
+    run(SCRIPT_TESTS)
     # actionlint's own shellcheck run is off: it would also lint the
     # generated release.yml.
     run(["actionlint", "-shellcheck=", "-pyflakes="])

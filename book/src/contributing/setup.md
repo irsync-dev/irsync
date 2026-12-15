@@ -80,12 +80,13 @@ checks other things; see [Windows](#windows).
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.
-- **minisign 0.10 or newer**, optional. Maintainers sign releases with it
+- **minisign 0.10 or a newer 0.x**, optional. Maintainers sign releases with it
   ([The release signing key](release-signing-key.md)), and it makes the
   signature test files. Older versions write a signature format that irsync
-  refuses. The [`sign-release.sh`](../../../.github/scripts/sign-release.sh) tests also run with the real minisign
+  refuses, and minisign 2 signs a new format unless told otherwise. The [`sign-release.sh`](../../../.github/scripts/sign-release.sh) tests also run with the real minisign
   when it is there; with the `CI` environment variable set, they fail
-  instead of skipping without it.
+  instead of skipping without it. CI installs minisign 0.12 with
+  [`install-minisign.sh`](../../../.github/scripts/install-minisign.sh), on Linux, on the arm64 Mac and on Windows.
 
 ## Windows
 
@@ -156,8 +157,11 @@ a copy, and `fileset` checks the copy against the tree's manifest. Then
 pulls again into the same copy, which `fileset` checks once more. The
 daemon and the client keep their config, state and keys in the smoke run's
 temporary directory. Last, it runs each Python program's `.cmd` stand-in
-with `--help`. A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
-on Windows only `check` runs.
+with `--help`. After the format checks, it also runs the workflow rule and
+release script tests in `.github/scripts/tests`, as on macOS
+([Continuous integration](#continuous-integration)). A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
+on Windows only `check` runs. `tools/ci.sh workflows` runs by name, as
+elsewhere; it needs actionlint and zizmor.
 
 ## The scripts
 
@@ -219,7 +223,13 @@ own Python first on `PATH` while a program runs; `ci.py` and
 system's. The tests in `.github/scripts/tests` run under uv instead, as a
 small uv project of their own: `uv run --locked --project
 .github/scripts/tests python -m unittest discover -s .github/scripts/tests`.
-Their `uv.lock` pins PyYAML by hash, and Dependabot updates it.
+Their `uv.lock` pins PyYAML by hash, and Dependabot updates it. They run
+on Linux, macOS and Windows. Windows cannot start a `.sh` file, so there
+the tests start each script's Python program instead, under the same
+Python. The release programs start `gh`, `git`, `cargo` and the rest
+through `program()` in `releaselib.py`, which finds them on `PATH` as a
+shell would. On Windows that is also how the tests' fake programs, written
+as `gh.py` and so on, are found.
 
 The release programs in [`.github/scripts`](../../../.github/scripts) share
 [`releaselib.py`](../../../.github/scripts/releaselib.py): the checks of
@@ -347,10 +357,24 @@ The `deny` job checks the dependencies with `cargo deny`, for the platforms
 irsync is built for and for both Windows targets, so it also checks the crates
 only a Windows build uses. The `deny-license-check` job checks the licenses of
 every platform's dependencies; on GitHub its failure blocks a release, not
-a pull request. The `workflows` job runs the workflow rule tests, actionlint
-and zizmor, which needs uv, actionlint and zizmor
+a pull request. The `workflows` job runs the workflow rule tests, the
+release script tests, actionlint and zizmor, which needs uv, actionlint and zizmor
 ([Supply chain](supply-chain.md),
-[Static analysis](testing.md#static-analysis)). The `shell-scripts` job runs shellcheck on every shell script, on every pull
+[Static analysis](testing.md#static-analysis)). It runs on Linux. On macOS
+and Windows, `check` runs the workflow rule and release script tests too,
+so CI runs them on every system you may run them on, in jobs that run
+anyway. The exception is the Intel Mac of a Tier 3 run, which minisign has
+no build for; the arm64 Mac covers macOS. On your own machine:
+
+| Command | Linux | macOS | Windows (Git Bash) |
+|---|---|---|---|
+| `tools/ci.sh workflows` | workflow rule tests, release script tests, actionlint, zizmor | the same | the same |
+| `tools/ci.sh check` | Rust, Python tools tests | Rust, Python tools tests, workflow rule and release script tests | Rust, smoke run, workflow rule and release script tests |
+
+In CI, the `workflows` job runs the first row on Linux, and the `check`
+jobs of the arm64 Mac and of both Windows targets run the second.
+
+The `shell-scripts` job runs shellcheck on every shell script, on every pull
 request. A warning that is wrong for one line is turned off on that line,
 with the reason in a comment.
 

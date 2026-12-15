@@ -447,7 +447,9 @@ class CiWorkflowTests(unittest.TestCase):
     def test_jobs_running_the_script_tests_install_minisign(self):
         # The sign-release.sh tests with the real minisign fail without it
         # when CI is set, as on GitHub. Every job that runs
-        # .github/scripts/tests must install it first: with
+        # .github/scripts/tests must install it first, and so must the
+        # check jobs, whose tools/ci.sh check runs them on macOS and
+        # Windows (#720): with
         # install-minisign.sh, or through install-packaging-tools.sh (its
         # program is the .py), which runs install-minisign.py. Not with apt:
         # the Ubuntu 26.04 runners can't find the package.
@@ -462,14 +464,20 @@ class CiWorkflowTests(unittest.TestCase):
         found = []
         for name, wf in load_workflows().items():
             for job_id, job in jobs(wf).items():
-                runs = [st.get("run", "") for st in job.get("steps") or []]
+                # Without comment lines: a comment may name tools/ci.sh check.
+                runs = ["\n".join(line for line in st.get("run", "").splitlines()
+                                   if not line.lstrip().startswith("#"))
+                        for st in job.get("steps") or []]
                 for i, run in enumerate(runs):
-                    if ".github/scripts/tests" in run or "tools/ci.sh workflows" in run:
+                    if (".github/scripts/tests" in run or "tools/ci.sh workflows" in run
+                            or "tools/ci.sh check" in run):
                         found.append((name, job_id))
                         self.assertTrue(any(installs(r) for r in runs[:i]),
                                         f"{name} job {job_id} runs the script tests "
                                         "without installing minisign first")
         self.assertIn(("ci.yml", "workflows"), found)
+        self.assertIn(("ci.yml", "windows"), found)
+        self.assertIn(("check.yml", "check"), found)
         self.assertIn(("release-tooling.yml", "scripts"), found)
 
     def test_script_tests_use_the_locked_pyyaml(self):
@@ -776,15 +784,21 @@ def dist_config():
 
 def ci_job_calls(job):
     """The calls of run() and run_quiet() with a list of words in job_JOB
-    of tools/ci.py, the program tools/ci.sh runs."""
+    of tools/ci.py, the program tools/ci.sh runs. A list named by a
+    top-level constant (SCRIPT_TESTS) counts as the list itself."""
     with open(os.path.join(ROOT, "tools", "ci.py")) as f:
         program = ast.parse(f.read())
+    lists = {t.id: node.value for node in program.body if isinstance(node, ast.Assign)
+             and isinstance(node.value, ast.List) for t in node.targets if isinstance(t, ast.Name)}
     fn = "job_" + job.replace("-", "_")
     for node in program.body:
         if isinstance(node, ast.FunctionDef) and node.name == fn:
-            return [c for c in ast.walk(node) if isinstance(c, ast.Call)
-                    and getattr(c.func, "id", None) in ("run", "run_quiet")
-                    and c.args and isinstance(c.args[0], ast.List)]
+            calls = [c for c in ast.walk(node) if isinstance(c, ast.Call)
+                     and getattr(c.func, "id", None) in ("run", "run_quiet") and c.args]
+            for c in calls:
+                if isinstance(c.args[0], ast.Name) and c.args[0].id in lists:
+                    c.args[0] = lists[c.args[0].id]
+            return [c for c in calls if isinstance(c.args[0], ast.List)]
     raise AssertionError(f"no {fn} in tools/ci.py")
 
 

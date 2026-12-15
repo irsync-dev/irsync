@@ -89,7 +89,7 @@ def api(endpoint):
 
 
 def git(*args):
-    r = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    r = subprocess.run(rl.program("git", *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                        text=True)
     return None if r.returncode else r.stdout.strip()
 
