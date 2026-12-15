@@ -14,6 +14,10 @@ and its API at [docs.rs/iroh](https://docs.rs/iroh).
 
 ## The stack
 
+The layers of a connection, each with what it carries and where it is
+implemented. Read it from the bottom up: above the line is irsync's own
+protocol, below it is iroh.
+
 ```text
   irsync messages     Hello, Control, DataChunk, ...       crates/irsync-proto/proto/irsync/v1/
   frames              varint length + one protobuf         net/frame.rs
@@ -26,8 +30,7 @@ and its API at [docs.rs/iroh](https://docs.rs/iroh).
   identity            Ed25519 key pair                     iroh, identity.rs
 ```
 
-Read it from the bottom up. Above the line is irsync's own protocol. Below it
-is iroh, which irsync configures in [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs);
+irsync configures iroh in [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs);
 irsync supplies the key and decides which streams to open.
 
 ## Identity: an endpoint is a key

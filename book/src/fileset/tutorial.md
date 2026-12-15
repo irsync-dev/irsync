@@ -10,6 +10,10 @@ Everything happens in two throwaway directories, `~/fileset-demo` and
 
 ## 1. Make a tree and record a manifest
 
+Make a small tree of three files, give every item an old modification time,
+as a real tree would have, and record a manifest of it. `fileset init`
+hashes every regular file and writes `~/fileset-demo/.fileset.sqlite`:
+
 ```sh
 mkdir -p ~/fileset-demo/2026/01
 printf 'first photo\n'  > ~/fileset-demo/2026/01/IMG_0001.jpg
@@ -19,14 +23,13 @@ find ~/fileset-demo -exec touch -d '2026-01-15T12:00:00Z' {} +
 fileset init ~/fileset-demo
 ```
 
-The `touch` gives every item an old modification time, as a real tree would
-have. (Without it, the directories' times and the copy's would fall in the
-same second, and `rsync` does not copy a directory's time when only the
-fraction of a second differs. The check in step 3 would then show `CHG` lines
-for the directories. See [the same-second note](verify-other-tools.md#directory-times-in-the-same-second).)
-`fileset init` hashes every
-regular file and writes `~/fileset-demo/.fileset.sqlite`. It prints a summary
-on stderr:
+The `touch` sets the old times. Without it, the directories' times and the
+copy's would fall in the same second, and `rsync` does not copy a
+directory's time when only the fraction of a second differs. The check in
+step 3 would then show `CHG` lines for the directories. See
+[the same-second note](verify-other-tools.md#directory-times-in-the-same-second).
+
+`fileset init` prints a summary on stderr:
 
 ```text
 entries=7 hashed=3 reused=0 warnings=0
@@ -37,15 +40,20 @@ manifest. The manifest lives inside the tree. That matters in the next step.
 
 ## 2. Copy the tree
 
+Copy the tree with `rsync`. The manifest is an ordinary file, so `rsync`
+copies it too:
+
 ```sh
 rsync -a ~/fileset-demo/ ~/fileset-demo-copy/
 ```
 
-The manifest is an ordinary file, so `rsync` copies it too. If you leave it
-out with `--exclude .fileset.sqlite`, the copy has no manifest. Then point
-`--manifest` at the original when you check (see step 3).
+If you leave the manifest out with `--exclude .fileset.sqlite`, the copy has
+no manifest. Then point `--manifest` at the original when you check (see
+step 3).
 
 ## 3. Check the copy
+
+Check the copy against the manifest it carries:
 
 ```sh
 fileset check ~/fileset-demo-copy

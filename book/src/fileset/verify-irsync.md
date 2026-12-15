@@ -14,12 +14,27 @@ option is listed in the [fileset reference](reference.md).
 
 ## Install fileset
 
-Install `fileset` on both machines (see
-[Introduction](introduction.md#install)):
+Install `fileset` on both machines. Every way of installing irsync installs
+`fileset` too, so a machine that has irsync already has it. Otherwise, on
+Linux and macOS, use the install script; add `--beta` until v0.1.0 is out:
 
 ```sh
-cargo install fileset@0.1.0-beta.9
+curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta
 ```
+
+On Windows, install the beta package with winget:
+
+```powershell
+winget install irsync.irsync.beta
+```
+
+On any other machine, build it from source with Rust's `cargo`:
+
+```sh
+cargo install fileset@0.1.0-beta.10
+```
+
+[Introduction](introduction.md#install) has the details and the other ways.
 
 ## 1. Record a manifest on the client
 
