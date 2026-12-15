@@ -1,5 +1,6 @@
 # Pushes the Homebrew formula of a published release to
-# irsync-dev/homebrew-tap. release-distribute.yml calls it for stable tags, in the
+# irsync-dev/homebrew-tap. release-distribute.yml calls it for every release tag
+# (each channel has its own formula), in the
 # run sign-release.sh starts after it published the release, or in a run
 # started by hand to finish a release. It replaces dist's built-in
 # Homebrew job so it can run in the `release` environment: HOMEBREW_TAP_TOKEN
@@ -9,10 +10,12 @@
 #
 # The formula is the irsync.rb that dist built and attached to the release,
 # plus three lines that install the man pages and their HTML copies
-# (formula-man-pages.sh, taken from
-# the release's own tag and run before the tap, and its token, is checked
-# out). Safe to run again: if the tap already has that
-# formula, it pushes nothing.
+# (formula-man-pages.sh), renamed for the release's channel with
+# conflicts_with lines for the other two (formula-channel.sh, #523): irsync
+# for a stable release, irsync-beta for a beta, irsync-alpha for an alpha.
+# Both scripts are taken from the release's own tag and run before the tap,
+# and its token, is checked out. Safe to run again: if the tap already has
+# that formula, it pushes nothing.
 
 name: Publish Homebrew formula
 
@@ -55,13 +58,13 @@ jobs:
           tool: uv@0.13.8
           fallback: none
 
-      - name: Download the formula and add the man page lines
+      - name: Download the formula, add the man page lines, name it for the channel
         run: |
           set -euo pipefail
-          gh release download "$TAG" --pattern '*.rb' --dir formula --clobber
-          for f in formula/*.rb; do
-            irsync/.github/scripts/formula-man-pages.sh "$f"
-          done
+          gh release download "$TAG" --pattern 'irsync.rb' --dir formula --clobber
+          irsync/.github/scripts/formula-man-pages.sh formula/irsync.rb
+          irsync/.github/scripts/formula-channel.sh formula/irsync.rb "$TAG"
+          ls formula
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +78,7 @@ jobs:
           mkdir -p tap/Formula
           cp formula/*.rb tap/Formula/
 
-      # The formula name may differ from the app name, so publish each *.rb
-      # under its own file name.
+      # Only this channel's formula: the other two stay as they are.
       - name: Commit and push
         working-directory: tap
         run: |
@@ -85,7 +87,8 @@ jobs:
           brew update
           git config user.name "irsync releases"
           git config user.email "releases@irsync.org"
-          for f in Formula/*.rb; do
+          for f in ../formula/*.rb; do
+            f="Formula/${f##*/}"
             # Leave the description and homepage as written.
             brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "$f" || true
             git add "$f"

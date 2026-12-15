@@ -11,9 +11,13 @@ Only three kinds of version release anything:
 
 | Version | What it is | Where it goes |
 | --- | --- | --- |
-| `X.Y.Z` | A stable release | GitHub Release, Homebrew, apt, dnf, winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
-| `X.Y.Z-beta.N` | A beta | GitHub Release, winget (`irsync.irsync.beta` and `.alpha`), crates.io |
-| `X.Y.Z-alpha.N` | An alpha | GitHub Release, winget (`irsync.irsync.alpha`), crates.io |
+| `X.Y.Z` | A stable release | GitHub Release, Homebrew (`irsync`, `irsync-beta` and `irsync-alpha`), apt and dnf (channels `stable`, `beta` and `alpha`), winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
+| `X.Y.Z-beta.N` | A beta | GitHub Release, Homebrew (`irsync-beta` and `irsync-alpha`), apt and dnf (`beta` and `alpha`), winget (`irsync.irsync.beta` and `.alpha`), crates.io |
+| `X.Y.Z-alpha.N` | An alpha | GitHub Release, Homebrew (`irsync-alpha`), apt and dnf (`alpha`), winget (`irsync.irsync.alpha`), crates.io |
+
+A channel serves its own releases and those above it, the way
+`install.sh --beta` and `--alpha` pick releases: `beta` has betas and
+stable releases, `alpha` all three.
 
 crates.io gets every release from v0.1.0-beta.9 on. The distribute run
 publishes the crates once the GitHub Release is out (see
@@ -326,14 +330,18 @@ be replaced or added. The script then starts
 rest, because the secrets of the `release` environment open only for runs
 on a `v*` tag:
 
-- **Packages and Homebrew** (stable releases only). Both jobs wait for
+- **Packages and Homebrew** (every release, in its channels). Both jobs wait for
   you to approve the `release` environment. Open the distribute run, click
   "Review deployments", tick `release` and approve: one click lets both
   start.
   - [`packages.yml`](../../../.github/workflows/packages.yml) builds the `.deb` and `.rpm` files
     from the released Linux tarballs. It signs the `.rpm` files, adds
     everything to `irsync-dev/packages`, signs the apt and dnf metadata
-    and pushes. It keeps the newest 3 versions. GitHub Pages serves the
+    and pushes. [`update-repo.sh`](../../../packaging/update-repo.sh) puts a
+    stable release into all three channels (apt suites `stable`, `beta` and
+    `alpha`; dnf repos `rpm/ARCH`, `rpm/beta/ARCH` and `rpm/alpha/ARCH`), a
+    beta into `beta` and `alpha`, and an alpha into `alpha`. Each channel
+    keeps its newest 3 versions. GitHub Pages serves the
     result at `dist.irsync.org`. The packages get attestations, but are
     not attached to the release.
   - [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) pushes the formula from the
@@ -343,10 +351,14 @@ on a `v*` tag:
     puts the man pages where `man` looks and their HTML copies in
     `share/doc/irsync`, where `irsync man --html` looks. This happens before the tap is checked out
     with its token. The script fails if dist's formula template changed,
-    so look at the formula then.
+    so look at the formula then. Then
+    [`formula-channel.sh`](../../../.github/scripts/formula-channel.sh) names
+    the formula for the release's channel: `irsync` for a stable release,
+    `irsync-beta` for a beta, `irsync-alpha` for an alpha, each with
+    `conflicts_with` lines for the other two, since all three install the
+    same programs. Only that formula changes in the tap.
 - **winget** (every release). This job waits for the same approval of
-  `release`; for a stable release, the one click starts it with the
-  others.
+  `release`; the one click starts it with the others.
   [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) runs
   [`winget-manifests.py`](../../../packaging/winget/winget-manifests.py),
   which writes the winget manifests for the release's Windows zips, then
@@ -541,9 +553,9 @@ gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 
 It stops with an error if it runs on anything but that tag. It checks that
 the tag is a release tag and that its GitHub Release exists and is
-published. For a stable release it runs the packages, Homebrew, winget and
-crates.io steps (after you approve `release`) and the notes. For a
-pre-release it runs winget, crates.io and the notes. A stable tag whose release is marked as a
+published. For every release it runs the packages, Homebrew, winget and
+crates.io steps (after you approve `release`) and the notes; the first
+three in the release's channels. A stable tag whose release is marked as a
 pre-release gets only the notes. It runs the scripts as they were at the tag. A fix to a release
 script on `main` reaches the next release, not this one. Tags up to
 `v0.1.0-beta.9` hold this workflow under its old name: finish one of
@@ -554,8 +566,8 @@ pre-releases too. It checks that the token may push to the packages repo,
 and packs the crates that crates.io does not have yet, but publishes
 nothing: no push, no Homebrew, no winget, no crates, no notes. The packages and the
 updated repo are kept as artifacts of the run, for you to look at. Use it
-on a pre-release to check the key and tokens before the first stable
-release.
+on a release to look at the packages and the repo tree before they go
+out.
 
 ## Signing the release
 
@@ -879,8 +891,10 @@ organisation. Create both with a README, so they have a `main` branch:
 
 **GitHub Pages.** In the `packages` repository, turn on Pages and serve the
 default branch. Set the custom domain to `dist.irsync.org` and turn on
-"Enforce HTTPS". You don't fill the repository by hand. Each stable release
-copies [`index.html`](../../../packaging/repo/index.html), [`irsync.repo`](../../../packaging/repo/irsync.repo) and
+"Enforce HTTPS". You don't fill the repository by hand. Each release
+copies [`index.html`](../../../packaging/repo/index.html), [`irsync.repo`](../../../packaging/repo/irsync.repo),
+[`irsync-beta.repo`](../../../packaging/repo/irsync-beta.repo),
+[`irsync-alpha.repo`](../../../packaging/repo/irsync-alpha.repo) and
 [`CNAME`](../../../packaging/repo/CNAME) into it, and exports the public key as `irsync.asc` (for dnf) and `irsync.gpg`
 (for apt).
 
@@ -1021,7 +1035,8 @@ Do the one-time setup first. Then:
 1. **Merge to `main`.** (Done.) A workflow can only be started by hand once it is on
    the default branch, so the merge comes first. The install steps in the
    README and the book go live with it. They say that Homebrew, apt and dnf
-   start with v0.1.0, and that `--alpha` works before that.
+   start with v0.1.0, and that `--alpha` works before that. (Since #523
+   the `beta` and `alpha` channels get each pre-release too.)
 2. **Put the install script on irsync.org.** (Done.) The merge deploys the site,
    with [`install.sh`](../../../site/install.sh), to staging. Check that
    `https://dev.irsync.org/install.sh` is there, then promote the site (see
@@ -1046,7 +1061,14 @@ Do the one-time setup first. Then:
      footer, and `man fileset` and `man irsync.toml` work;
    - `--uninstall` (with `--alpha`) removes the programs and the three
      pages;
-   - nothing went to Homebrew, apt or dnf.
+   - from the first pre-release after #523 on: after you approve `release`,
+     it is in the `beta` and `alpha` channels (an alpha only in `alpha`) of
+     apt and dnf at `dist.irsync.org`, and in the tap as `irsync-beta` and
+     `irsync-alpha`; `stable` and the `irsync` formula stay empty. Install
+     it from one channel on a Debian or Ubuntu machine, a Fedora machine and
+     a Mac with the commands on `dist.irsync.org` and `brew install
+     irsync-dev/tap/irsync-beta`, check `irsync --version` and `man irsync`,
+     and remove it again.
 
    If a Mac with Rosetta is at hand, also run the install script once in a
    Rosetta shell (`arch -x86_64 sh`). It should say it runs under Rosetta
@@ -1076,10 +1098,10 @@ Do the one-time setup first. Then:
    the three pages, and `ls` should list their three HTML copies
    (`irsync.1.html`, `fileset.1.html`, `irsync.toml.5.html`). Use a
    release from v0.1.0-beta.9 on: older ones have no HTML copies.
-4. **Dry-run the packages on the pre-release.** A pre-release skips
-   Homebrew, apt and dnf, so the steps only stable releases run have not
-   run yet. Once the rehearsal release from step 3 is published, run them
-   without publishing:
+4. **Dry-run the packages on the pre-release.** Only needed for a
+   pre-release from before #523, which skipped Homebrew, apt and dnf. Once
+   the rehearsal release from step 3 is published, run them without
+   publishing:
 
    ```sh
    gh workflow run release-distribute.yml --ref v0.1.0-beta.4 -f tag=v0.1.0-beta.4 -f dry-run=true
@@ -1090,7 +1112,8 @@ Do the one-time setup first. Then:
    them: the `.deb` files list `/usr/bin/irsync` and `/usr/bin/fileset`
    and the three man pages under `/usr/share/man` (`dpkg-deb -c`), and the `.rpm` files are signed (`rpm -Kv`, after
    `rpm --import` of `irsync.asc` from the repo artifact).
-5. **Check the Homebrew token.** Nothing has used `HOMEBREW_TAP_TOKEN` yet.
+5. **Check the Homebrew token.** Only if no pre-release has been published
+   since #523: until then nothing has used `HOMEBREW_TAP_TOKEN`.
    Push a throwaway branch to the tap with it, then delete the branch. When
    git asks, give any user name and the token as the password. The
    `credential.helper=` setting stops git from using your own login instead:
@@ -1140,7 +1163,7 @@ tag permanent once it exists:
 
 Nobody can bypass it, admins included. Creating tags is allowed, and
 publishing a draft creates one, so the ruleset doesn't get in the way. A
-stable release still publishes nothing beyond the GitHub Release until a
+release still publishes nothing beyond the GitHub Release until a
 maintainer approves the `release` environment.
 
 A tag pushed by hand has no GitHub Release. It is a stray tag. It can't be
@@ -1238,7 +1261,7 @@ head -1 private-key.asc   # -----BEGIN PGP PRIVATE KEY BLOCK-----
 | `private-key.asc` | The private key, still protected by the passphrase | Your backup only. GitHub gets a signing subkey, `private-subkey.asc`, made in [Supply chain security](supply-chain.md#maintainer-steps) step 2 |
 | `passphrase.txt` | The passphrase | `PACKAGES_GPG_PASSPHRASE`, and your backup |
 | `revocation.rev` | Declares the key dead, even without the private key | Your backup only |
-| `public-key.asc` | The public key | Your records; every stable release publishes it as `irsync.asc` and `irsync.gpg` |
+| `public-key.asc` | The public key | Your records; every release publishes it as `irsync.asc` and `irsync.gpg` |
 
 gpg made the revocation certificate together with the key. Anyone who has
 it can kill the key, so it never goes into GitHub.
@@ -1327,7 +1350,7 @@ gpg --export "$FPR" > irsync.gpg
 ```
 
 Commit these two files to the `packages` repository by hand. Anyone who
-fetches the key from then on gets it marked revoked, and the next stable
+fetches the key from then on gets it marked revoked, and the next
 release replaces both files with the new key. Users who already have the
 old key keep trusting it until they import the new one, so tell them
 (rotation step 4). **If the key is lost** with no backup, make a new key
@@ -1342,7 +1365,7 @@ and rotate.
    `release` environment
    ([Supply chain security](supply-chain.md#maintainer-steps), steps 2 and 4).
    If only the subkey leaked, replace the subkey instead and keep the key.
-3. Cut a stable release. It signs the metadata with the new key and
+3. Cut a release. It signs the metadata with the new key and
    publishes the new public key as `irsync.asc` and `irsync.gpg`.
 4. Tell users to import the new key again. For apt, that means downloading
    `irsync.gpg` again to `/etc/apt/keyrings/`. For dnf, the `.repo` file
