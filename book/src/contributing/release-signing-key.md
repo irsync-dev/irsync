@@ -25,13 +25,18 @@ you have:
 ## What you need
 
 **minisign 0.10 or newer.** Older versions make signatures in an old format
-that irsync refuses.
+that irsync refuses. minisign 2 works too, but it makes post-quantum
+(SLH-DSA) keys and signatures by default, which irsync, `install.sh` and
+minisign 0.x can't check. With minisign 2, add `-E` to `minisign -G` below,
+for an Ed25519 key. [`sign-release.sh`](../../../.github/scripts/sign-release.sh)
+asks minisign 2 for the Ed25519 kind itself, and refuses any other
+signature.
 
 ```sh
 sudo apt install minisign     # Debian, Ubuntu
 sudo dnf install minisign     # Fedora
 brew install minisign         # macOS
-minisign -v                   # minisign 0.11 or similar
+minisign -v                   # minisign 0.11, 2.0.1 or similar
 ```
 
 **Two USB sticks**, ideally encrypted (LUKS on Linux, an encrypted APFS

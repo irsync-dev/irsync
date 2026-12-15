@@ -2758,6 +2758,55 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
 
+    def sign_without_key(self, minisign_version):
+        """sign(), but with no --key: minisign's default key, in a home
+        directory of its own, and the fake minisign saying it is
+        minisign_version."""
+        if self.REAL_MINISIGN:
+            self.skipTest("the fake minisign's version only")
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(os.path.join(home, ".minisign"), exist_ok=True)
+        shutil.copy(TEST_KEY, os.path.join(home, ".minisign", "minisign.key"))
+        self.env.update(HOME=home, USERPROFILE=home, FAKE_MINISIGN_VERSION=minisign_version)
+        self.set_state(releases={"v1.2.3": self.release}, tags=self.tags, generated="",
+                       **self.extra_state)
+        return run_program([SIGN, "--publish", "1.2.3"], env=self.env, input="y\n",
+                           capture_output=True, text=True)
+
+    def test_minisign_2_is_told_to_use_the_ed25519_key(self):
+        # #767: minisign 2 signs with a post-quantum key unless told -E.
+        r = self.sign_without_key("minisign 2.0.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.signing_calls()), 1)
+        self.assertIn("-E", self.signing_calls()[0])
+        self.assertNotIn("-s", self.signing_calls()[0])
+
+    def test_minisign_0_gets_no_e_flag(self):
+        # 0.x has no -E and would refuse it.
+        r = self.sign_without_key("minisign 0.12")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("-E", self.signing_calls()[0])
+
+    def test_minisign_2_with_a_key_file_gets_no_e_flag(self):
+        # With -s the key file decides the kind; step 8 refuses a
+        # post-quantum one.
+        if self.REAL_MINISIGN:
+            self.skipTest("the fake minisign's version only")
+        self.env["FAKE_MINISIGN_VERSION"] = "minisign 2.0.1"
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        call = self.signing_calls()[0]
+        self.assertNotIn("-E", call)
+        self.assertEqual(call[call.index("-s") + 1], TEST_KEY)
+
+    def test_old_minisign_refused(self):
+        for version in ("minisign 0.9", "something else"):
+            with self.subTest(version=version):
+                r = self.sign_without_key(version)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("needs minisign 0.10 or newer", r.stderr)
+                self.assertEqual(self.signing_calls(), [])
+
     def test_wrong_key_refused(self):
         r = self.sign(keys=OTHER_PUB)
         self.assert_refused(r, "does not verify")
@@ -2807,8 +2856,9 @@ def real_minisign():
         return None
     r = run_program([path, "-v"], capture_output=True, text=True)
     m = re.match(r"minisign (\d+)\.(\d+)", r.stdout + r.stderr)
-    # 0.10 to 0.x: minisign 2 signs a new format unless told otherwise.
-    return path if m and (0, 10) <= (int(m[1]), int(m[2])) < (1, 0) else None
+    # 0.10 or newer. minisign 2 signs the classic Ed25519 kind with the
+    # tests' Ed25519 key (--key), as sign-release.sh needs (#767).
+    return path if m and (0, 10) <= (int(m[1]), int(m[2])) else None
 
 
 class RealMinisignSignTests(SignTests):

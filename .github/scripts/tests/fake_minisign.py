@@ -12,6 +12,8 @@ a changed file or trusted comment does not verify either. That is enough to
 test what the scripts do with minisign without needing it installed.
 
 Only the calls the scripts make are understood:
+  -v                                  prints FAKE_MINISIGN_VERSION, or
+                                      "minisign 0.12"
   -S [-s KEY] -t COMMENT -m FILE...   writes FILE.minisig for each FILE
   -V [-H] -Q -p PUBKEY -m FILE        prints the trusted comment (a legacy
                                       signature always fails, as with -H)
@@ -60,7 +62,9 @@ def sign_bytes(pk, data):
     return hashlib.sha512(pk + data).digest()
 
 
-if args[0] == "-S":
+if args == ["-v"]:
+    print(os.environ.get("FAKE_MINISIGN_VERSION", "minisign 0.12"))
+elif args[0] == "-S":
     sk = key_line(opt("-s") or os.path.expanduser("~/.minisign/minisign.key"))
     # The unencrypted secret key (minisign -G -W): the key id at 54, then the
     # Ed25519 secret key, whose second half is the public key.

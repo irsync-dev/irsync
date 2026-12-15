@@ -658,11 +658,9 @@ def job_check():
     # The workflow rules and the release script tests, which the workflows
     # job runs on Linux. Here on macOS and Windows too, so CI runs them on
     # every system a developer may run them on, in jobs that run anyway
-    # (#720). Not on GitHub's Intel Mac (a Tier 3 run): minisign has no
-    # build for it, and the tests with the real minisign fail without it
-    # when CI is set. The arm64 Mac covers macOS.
-    if os_name == "Windows" or (os_name == "Darwin"
-                                and not (on_github and platform.machine() == "x86_64")):
+    # (#720), the Intel Mac's Tier 3 run included since minisign 2 has a
+    # build for it (#767).
+    if os_name in ("Windows", "Darwin"):
         run(SCRIPT_TESTS)
     run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
          "--", "-D", "warnings"])
