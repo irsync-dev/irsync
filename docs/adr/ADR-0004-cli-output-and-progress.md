@@ -537,6 +537,18 @@ Feedback and a review of the block led to changes that amend section 4:
   such as `session 2/3  ~/Photos -> myserver:backup`
   ([#112](https://github.com/irsync-dev/irsync/issues/112), [#157](https://github.com/irsync-dev/irsync/pull/157)).
 
+### 11. `-v` keeps rsync's shape and lists directories (2026-12-15, [#440](https://github.com/irsync-dev/irsync/issues/440))
+
+`-v` prints what rsync's `-v` prints: one line for each file transferred,
+`link -> target` for each symlink made, and now one line for each
+directory the receiver creates or whose attributes it changes, as
+`dir/`, with the root as `./`. The `sent … received …` and
+`total size is …` trailer stays. `-i` keeps its itemized lines and is
+not merged into `-v`; `-vv` and up add the summary and logs as before.
+The alternatives, a quieter `-v` or one that itemizes, were turned down
+because they break scripts and habits built on rsync's output, and the
+freeze for 0.1.0 would keep the difference for good.
+
 ## Consequences
 
 ### What gets better
@@ -584,9 +596,8 @@ Feedback and a review of the block led to changes that amend section 4:
   be a design change ([#81](https://github.com/irsync-dev/irsync/pull/81)).
 - **A resumed sync can read too high while it lists again,** even 100%,
   and then fall back ([#392](https://github.com/irsync-dev/irsync/issues/392), open).
-- **What `-v` should print** is to be revisited: when a line prints, what
-  it shows, and how `-v`, `-i` and the higher levels relate
-  ([#440](https://github.com/irsync-dev/irsync/issues/440), open).
+- **What `-v` should print** was settled in decision 11
+  ([#440](https://github.com/irsync-dev/irsync/issues/440), closed 2026-12-15).
 - **UDP buffer fill in the block** is proposed ([#382](https://github.com/irsync-dev/irsync/issues/382), open).
 - **A full-screen TUI** behind `-T` / `--tui` is planned ([#365](https://github.com/irsync-dev/irsync/issues/365),
   open). The crate `crates/irsync-tui` exists and is empty ([#464](https://github.com/irsync-dev/irsync/pull/464));
@@ -683,7 +694,6 @@ All of it is built. The code moved with the crate split
 
 - When the TUI of [#365](https://github.com/irsync-dev/irsync/issues/365) is designed: it is meant to replace the
   block's design, and may take over `-P`.
-- When [#440](https://github.com/irsync-dev/irsync/issues/440) settles what `-v` prints.
 - If users keep asking for progress without a flag: R48 named that as
   its cost.
 
@@ -706,7 +716,8 @@ All of it is built. The code moved with the crate split
   tree only with `-r`.
 - [#375](https://github.com/irsync-dev/irsync/issues/375), [#379](https://github.com/irsync-dev/irsync/pull/379): the UDP buffer warning the reporter prints;
   decided in [ADR-0024](ADR-0024-performance-and-durability-defaults.md).
-- [#365](https://github.com/irsync-dev/irsync/issues/365), [#382](https://github.com/irsync-dev/irsync/issues/382), [#392](https://github.com/irsync-dev/irsync/issues/392), [#440](https://github.com/irsync-dev/irsync/issues/440): open work on the output.
+- [#365](https://github.com/irsync-dev/irsync/issues/365), [#382](https://github.com/irsync-dev/irsync/issues/382), [#392](https://github.com/irsync-dev/irsync/issues/392): open work on the output.
+- [#440](https://github.com/irsync-dev/irsync/issues/440): what `-v` prints; decision 11.
 - [ADR-0001](ADR-0001-sessions-that-outlive-connections.md): why irsync
   looks like rsync at all.
 - [ADR-0021](ADR-0021-command-grammar-and-operands.md): the command

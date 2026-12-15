@@ -134,6 +134,29 @@ async fn verbose_lists_links() {
     }
 }
 
+/// `-v` lists a directory the receiver creates or whose attributes it
+/// changes, as rsync does, with a slash; the root is `./` (#440). `-i`
+/// shows its itemize line instead, and without `-v` nothing.
+#[tokio::test]
+async fn verbose_lists_directories() {
+    let events = || {
+        vec![
+            Event::Itemized(RelPath::root(), ".d..t......".into()),
+            Event::Itemized(rp("a"), "cd+++++++++".into()),
+            Event::FileDone(rp("a/one"), 3),
+        ]
+    };
+    for (v, itemize, want) in [
+        (1, false, "./\na/\na/one\n"),
+        (1, true, ".d..t...... ./\ncd+++++++++ a\n"),
+        (0, false, ""),
+    ] {
+        let buf = Buf::default();
+        feed(reporter(&buf, false, v, false, itemize), events()).await;
+        assert_eq!(buf.text(), want, "-v {v}, -i {itemize}");
+    }
+}
+
 #[tokio::test]
 async fn verbose_lists_each_file() {
     let buf = Buf::default();
