@@ -6,8 +6,12 @@
 """Installs minisign on a Linux, macOS or Windows runner and puts it on the
 PATH of later steps. It is the release at a pinned version from minisign's
 GitHub page, checked against its SHA-256, not a package manager's: the
-Ubuntu 26.04 runners can't find Ubuntu's with apt. The macOS build is for
-arm64 only, so an Intel Mac gets none.
+Ubuntu 26.04 runners can't find Ubuntu's with apt. The macOS build is one
+file for both arm64 and Intel Macs.
+
+minisign 2 makes post-quantum signatures by default, but signs the classic
+Ed25519 kind with an Ed25519 key (-E, or -s with such a key) and checks both;
+sign-release.sh asks for the classic kind (#767).
 """
 import hashlib
 import os
@@ -23,24 +27,24 @@ import releaselib as rl
 # in it ({arch} is the machine's folder). Each file's minisign signature was
 # checked with the author's key
 # (RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3) when it was
-# pinned. The tests need 0.10 to 0.x.
-MINISIGN_VERSION = "0.12"
+# pinned. The tests need 0.10 or newer.
+MINISIGN_VERSION = "2.0.1"
 RELEASES = {
     "linux": ("linux.tar.gz",
-              "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73",
+              "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d",
               "minisign-linux/{arch}/minisign"),
     "darwin": ("macos.zip",
-               "89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63",
+               "ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6",
                "minisign"),
     "win32": ("win64.zip",
-              "37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479",
+              "c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9",
               "minisign-win64/{arch}/minisign.exe"),
 }
 
 # platform.machine() to the folder in the release file, for each system.
 ARCHES = {
     "linux": {"x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"},
-    "darwin": {"arm64": ""},
+    "darwin": {"arm64": "", "x86_64": ""},
     "win32": {"AMD64": "x86_64", "ARM64": "aarch64"},
 }
 

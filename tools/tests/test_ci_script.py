@@ -652,17 +652,16 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
 
     def test_check_runs_the_script_tests_on_macos_and_windows(self):
         # The workflows job runs them on Linux; check runs them on macOS and
-        # Windows, on GitHub too, so every system runs them in CI (#720).
-        # Not on GitHub's Intel Mac, which minisign has no build for.
+        # Windows, on GitHub too, so every system runs them in CI (#720),
+        # GitHub's Intel Mac included since minisign 2 has a build for it (#767).
         script_tests = " ".join(ci_constant("SCRIPT_TESTS"))
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         github = {"GITHUB_ACTIONS": "true"}
-        intel = platform.machine() == "x86_64"
         for uname, fake, env, want in [
             (WINDOWS, WINDOWS_FAKES, None, True),
             (WINDOWS, WINDOWS_FAKES, github, True),
             ("echo Darwin", fakes, None, True),
-            ("echo Darwin", fakes, github, not intel),
+            ("echo Darwin", fakes, github, True),
             ("echo Linux", fakes, None, False),
             ("echo Linux", fakes, github, False),
         ]:
