@@ -1475,6 +1475,18 @@ class ChangelogTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "What is new.")
 
+    def test_current_on_a_dev_version(self):
+        # Between releases main holds a dev version (ADR-0047): no notes.
+        d = version_fixture(self, "1.3.0-beta.2.dev", "1.3.0-beta.2.dev",
+                            changelog="# Changelog\n\n## v1.3.0-beta.2\n\nOld.\n")
+        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("dev version", r.stderr)
+        # Named, as the release gate would, it still needs its notes.
+        r = run_program([CHANGELOG, "1.3.0-beta.2.dev"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+
     def test_current_without_notes(self):
         d = version_fixture(self, "1.3.0", "1.3.0", changelog="## v1.2.0\n\nOld.\n")
         r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
