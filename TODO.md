@@ -1,11 +1,14 @@
 # Critical
 
-- [ ] `site/install.sh` on a machine with neither irsync nor `minisign`
-      cannot check the installer's signature: it warns and relies on HTTPS
-      and checksums, unless `--require-signature` is given. Decide whether
-      a first install should refuse instead. (`irsync pair` and an
-      install with a verifier check the release signature since
-      2026-11-19.)
+- [ ] A first install on a Mac without `minisign` (macOS ships LibreSSL,
+      which has no Ed25519) and `site/install.ps1` on a Windows machine
+      without `minisign` still cannot check the installer's signature: they
+      warn and rely on HTTPS and checksums, unless `--require-signature` is
+      given. Decide whether those should refuse instead. `site/install.sh`
+      checks it with OpenSSL 1.1.1 or newer when there is no irsync or
+      minisign, which covers a first install on most Linux systems.
+      (`irsync pair` and an install with a verifier check the release
+      signature since 2026-11-19.)
     - Every release file also has a GitHub attestation
       (`book/src/how-to/verify-a-download.md`). Neither install path
       checks it.
