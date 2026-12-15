@@ -111,14 +111,14 @@ You can also download a tarball or a Windows zip from the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases).
 
 For anything else, build from source with Rust's `cargo`. From
-v0.1.0-beta.9 on, irsync and fileset are on crates.io. You need Rust 1.96
+v0.1.0-beta.10 on, irsync and fileset are on crates.io. You need Rust 1.96
 or newer. If you have no Rust yet, or an older one, get it from
 [rustup.rs](https://rustup.rs) first. The build takes a few minutes.
 `cargo install` installs no man pages.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install irsync@0.1.0-beta.9 fileset@0.1.0-beta.9
+cargo install irsync@0.1.0-beta.10 fileset@0.1.0-beta.10
 ```
 
 Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,
@@ -149,18 +149,16 @@ either ([Windows](reference/limitations.md#windows)).
 ## Quick start
 
 If `ssh myserver` logs you in to the server, irsync needs to be installed on
-the client only. Set the server up once, then push to any path your account
-there can reach:
+the client only. `irsync pair` sets the server up once, over ssh: it installs
+irsync there, grants this client access to any path (`all_paths = "rw"`),
+starts the daemon as a user service and saves `myserver` as a server. It is
+the only command that uses ssh. Syncs connect over iroh. Then push to any
+path your account there can reach:
 
 ```sh
 irsync pair myserver
 irsync -av ~/Photos/ myserver:/srv/photos/
 ```
-
-`irsync pair` sets the server up over ssh: it installs irsync there, grants
-this client access to any path (`all_paths = "rw"`), starts the daemon as a user
-service and saves `myserver` as a server. It is the only command that uses
-ssh. Syncs connect over iroh.
 
 To share only named directories instead, set the server up by hand: export a
 directory, grant the client access to it and start the daemon.

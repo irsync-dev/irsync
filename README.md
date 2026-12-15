@@ -6,80 +6,136 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)
 
-irsync is a one-way directory synchroniser in the mould of rsync, rebuilt for
-today's networks. It runs on both ends of a transfer and connects through
-[iroh](https://iroh.computer), so two machines find each other and traverse
-NATs and firewalls without port forwarding, dynamic DNS or SSH tunnels. The
-daemon side is reached by its iroh identity, not by an address.
-
-irsync takes rsync's common flags, but it is not a drop-in replacement: it
-has its own protocol, so both ends must run irsync, and some rsync options,
-such as `-X`, `-A` and `-z`, are missing. See
-[Known limitations](https://irsync.org/book/reference/limitations).
-
-Traffic is encrypted end to end, and each side is known by its key. The client
-only connects to the daemon key it was given, and the daemon only lets in
-client keys it has granted; see
-[Identity and trust](https://irsync.org/book/explanation/identity-and-trust).
-When no direct path can be found, traffic goes through a relay, by default one
-of the public relays run by n0, the developers of iroh. A relay cannot read
-the data. You can run your own, or refuse relays with `--relay disabled`; see
-[Connect directly or through a relay](https://irsync.org/book/how-to/direct-and-relay).
+irsync copies a directory tree from one machine to another and keeps the copy
+up to date: each run sends only what changed since the last one. It is a
+one-way directory synchroniser in the mould of rsync, rebuilt for today's
+networks. It runs on both ends of a transfer, and it ships with `fileset`, a
+separate tool that checks that a copy is exact.
 
 > **Beta.** irsync is beta software. The command line and the network
-> protocol may still change before the first stable release, and versions may
-> then not talk to each other. Keep another copy of anything you sync with it.
+> protocol may still change before the first stable release, v0.1.0, and
+> versions may then not talk to each other. Keep another copy of anything you
+> sync with it.
 
-It is designed to fill whatever bandwidth the link has, and to survive a bad
-one. A sync session outlives any single network connection: when hotel wifi
-drops, the laptop sleeps or the process is killed, the next run of the same
-command resumes where it stopped; when the interrupted run had finished
-listing and no deletion is asked for, it does so without re-walking and
-re-comparing the whole tree. Many files are in flight at once, scanning runs
-alongside the transfer, and a persistent index makes repeat runs over a large,
-mostly unchanged tree cheap.
+## What it does
+
+- **No open ports.** The two machines find each other through
+  [iroh](https://iroh.computer), and get through NATs and firewalls without
+  port forwarding, dynamic DNS or SSH tunnels. The server is reached by its
+  key, its iroh identity, not by an address. When no direct path can be
+  found, a relay helps the two sides connect; it cannot read the data. See
+  [Connections](https://irsync.org/book/explanation/connections) and
+  [Connect directly or through a relay](https://irsync.org/book/how-to/direct-and-relay).
+- **Only the keys you allow.** Traffic is encrypted end to end, and each side
+  is known by its key. The client connects only to the server key it was
+  given, and the server lets in only the client keys it has granted. See
+  [Identity and trust](https://irsync.org/book/explanation/identity-and-trust).
+- **Survives a bad network.** A sync outlives any single network connection.
+  When hotel wifi drops, the laptop sleeps or the process is killed, run the
+  same command again and it resumes where it stopped, without starting the
+  transfer over. See
+  [Sessions and resume](https://irsync.org/book/explanation/sessions-and-resume).
+- **Built to fill the link.** Many files are in flight at once, scanning runs
+  alongside the transfer, and an index on disk makes repeat runs over a
+  large, mostly unchanged tree cheap. See
+  [The transfer algorithm](https://irsync.org/book/explanation/transfer-algorithm).
+- **Correctness first.** A completed `irsync -a --delete` of a source that
+  is not changing leaves an exact copy, and you can check it yourself with
+  `fileset`. See
+  [How we verify irsync's correctness](https://irsync.org/book/explanation/correctness).
+
+## If you know rsync
+
+The command line is rsync's: the flags irsync shares with rsync are spelled
+the same, so `irsync -av SRC/ HOST:DEST/` does what you expect, and the
+trailing-slash rule holds on both sides. But irsync is not a drop-in
+replacement:
+
+- It has its own protocol, so both ends must run irsync. It never talks to
+  an rsync daemon or runs over ssh: `-e` is not there.
+- Some rsync options are missing, such as `-X`, `-A`, `-x`, `--files-from`
+  and `--link-dest`; irsync refuses them. See
+  [rsync options irsync does not have](https://irsync.org/book/reference/limitations#rsync-options-irsync-does-not-have).
+- A few flags keep rsync's spelling with a different meaning. `--delete`
+  deletes after the transfer, like `--delete-after`, and partial files are
+  always kept, so `-P` is only `--progress`. See
+  [rsync spelling, different meaning](https://irsync.org/book/reference/command-line#rsync-spelling-different-meaning).
 
 ## Install
 
+Every way of installing gives you both `irsync` and `fileset`. Release
+binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon, and Windows
+on x64 and ARM64. The full list of ways, and how to remove irsync again, is
+in [Install](https://irsync.org/book/introduction#install), in the book.
+
+### Linux and macOS
+
 The install script puts `irsync` and `fileset` in `~/.local/bin` and the
-man pages in `~/.local/share/man`. Until the first stable release, v0.1.0,
-is out, add `--beta`:
+man pages in `~/.local/share/man`. It checks the installer's signature when
+irsync or minisign is there to check it, and never edits your shell startup
+files. Until v0.1.0 is out, add `--beta`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta
 ```
 
-On Windows, in PowerShell:
+Homebrew, apt and dnf packages come from v0.1.0 on.
+
+### Windows
+
+On Windows 10 (version 1809 or later) and Windows 11, winget installs both
+programs and puts them on your `PATH`. Until v0.1.0 is out, install the beta
+package:
+
+```powershell
+winget install irsync.irsync.beta
+```
+
+Without winget, the PowerShell install script puts them in
+`%LOCALAPPDATA%\Programs\irsync` and adds that folder to your user `PATH`:
 
 ```powershell
 & ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta
 ```
 
-Release binaries cover Linux on x86_64 and arm64, macOS on Apple Silicon,
-and Windows on x64 and ARM64. Homebrew, apt and dnf packages come from
-v0.1.0 on. winget, building from
-source, removing irsync again, and which servers `irsync pair` can set up are in
-[Install](https://irsync.org/book/introduction#install), in the book.
+### From source
 
-## Example
+On any other machine, such as an Intel Mac, build from source with Rust's
+`cargo`. You need Rust 1.96 or newer, from [rustup.rs](https://rustup.rs).
+Cargo does not pick a beta on its own, so name the version; from v0.1.0 on,
+`cargo install irsync fileset` is enough. `cargo install` installs no man
+pages.
 
-Push a photo library from a client to a server you can already reach with
-`ssh myserver`. Set the server up once, then push:
+```sh
+cargo install irsync@0.1.0-beta.10 fileset@0.1.0-beta.10
+```
+
+## A first sync
+
+The machine you type on is the *client*. The machine that holds the copy is
+the *server*, and it runs `irsync daemon`, the *daemon*. If `ssh myserver`
+already logs you in to the server, irsync needs to be installed on the client
+only.
+
+`irsync pair` sets the server up once, over ssh: it installs irsync there,
+gives this client's key access, starts the daemon as a user service and saves
+`myserver` as a server. It prints what it did. Then push your photos with the
+same flags you would give rsync:
 
 ```sh
 irsync pair myserver
 irsync -av ~/Photos/ myserver:/srv/photos/
 ```
 
-The flags are rsync's, with `irsync` in place of `rsync`. `irsync list myserver` lists the exports the server shares with this client.
+Only `pair` uses ssh; the sync itself connects over iroh. Run the same push
+again later and it sends only what changed. If the daemon stops answering, a
+sync waits 15 seconds, then stops and says what to check; `irsync pair
+myserver` starts it again. `irsync list myserver` lists what the server
+shares with this client.
 
-`irsync pair` sets the server up over SSH: it installs irsync there
-(with fileset and the manual pages), gives this client's key access, starts the daemon as a user service and saves `myserver` as a server. It prints what it did.
-Only `pair` uses SSH. Syncs connect over iroh directly. If the daemon stops
-answering, a sync waits 15 seconds, then stops and says what to check.
-`irsync pair myserver` starts it again.
-
-Without SSH, set the server up by hand:
+Without ssh, or to share only named directories, set the server up by hand.
+Each machine makes a key and prints its `EndpointId`; the server exports a
+directory under a name, grants the client's key access to it, and serves:
 
 ```sh
 irsync id add                              # client: prints its EndpointId
@@ -88,6 +144,19 @@ irsync grant add photos <client-id>        # server: let the client's key in
 irsync daemon                              # server: serve until interrupted
 irsync -av ~/Photos/ <server-id>:photos/   # client: push
 ```
+
+[Your first sync](https://irsync.org/book/tutorial/first-sync) walks
+through both ways, and interrupts a transfer and resumes it. If something
+goes wrong, see
+[Troubleshoot a first sync](https://irsync.org/book/how-to/troubleshooting).
+
+## Check a copy with fileset
+
+`fileset` records a manifest of a tree, the hash of every file, and later
+checks a copy, or the same tree, against it. It checks with code of its own,
+not irsync's, so it works for copies made by any tool, rsync and rclone
+included, and it finds bitrot. See the
+[introduction to fileset](https://irsync.org/book/fileset/introduction).
 
 ## Verify a download
 
@@ -106,28 +175,31 @@ Releases from before signing started have no signatures.
 
 ## Documentation
 
-The project's website is [irsync.org](https://irsync.org), and the book is at
-https://irsync.org/book/. Start with
-[Your first sync](https://irsync.org/book/tutorial/first-sync), look up
-flags in the [command-line reference](https://irsync.org/book/reference/command-line),
-and see [CONTRIBUTING.md](CONTRIBUTING.md) to work on irsync itself. If a
-first sync goes wrong, see
-[Troubleshoot a first sync](https://irsync.org/book/how-to/troubleshooting).
-Before relying on it, read the
-[Known limitations](https://irsync.org/book/reference/limitations):
-extended attributes and ACLs are not copied, Windows has limits of its own,
-and relayed connections are much slower than direct ones.
+The project's website is [irsync.org](https://irsync.org), and
+[the book](https://irsync.org/book/) has the rest:
 
-`fileset` is a separate tool. It records and checks with code of its own, not
-irsync's; only the wildcard matcher of `fileset list` is shared. Use it to verify
-copies made by any tool and to find bitrot; see the
-[introduction to fileset](https://irsync.org/book/fileset/introduction).
+- [Your first sync](https://irsync.org/book/tutorial/first-sync), a guided
+  tour from nothing to a first transfer.
+- How-to guides, such as
+  [Pair with a server over ssh](https://irsync.org/book/how-to/pair),
+  [Run the daemon](https://irsync.org/book/how-to/run-the-daemon) and
+  [Change exports and settings](https://irsync.org/book/how-to/change-exports).
+- The [command-line reference](https://irsync.org/book/reference/command-line)
+  and the [configuration reference](https://irsync.org/book/reference/configuration).
+- [Known limitations](https://irsync.org/book/reference/limitations), to
+  read before you rely on irsync: extended attributes and ACLs are not
+  copied, Windows has limits of its own, and relayed connections are much
+  slower than direct ones.
+
+To work on irsync itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Getting help
 
 Ask questions and report bugs in
-[GitHub Issues](https://github.com/irsync-dev/irsync/issues). Report security
-problems privately to security@irsync.org instead; see [SECURITY.md](SECURITY.md).
+[GitHub Issues](https://github.com/irsync-dev/irsync/issues). For a bug, say
+which version runs on each machine (`irsync --version`), which OS, the
+command you ran and what it printed. Report security problems privately to
+security@irsync.org instead; see [SECURITY.md](SECURITY.md).
 
 ## License
 
