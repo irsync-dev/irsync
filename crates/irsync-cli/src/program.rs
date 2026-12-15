@@ -1070,7 +1070,7 @@ fn run_config(c: &ConfigArgs, log: LogArgs, files: &FilesArgs) -> i32 {
         ConfigCmd::Set { key, values } => {
             saying("config set", log, cfg::set_in_file(&paths, key, values))
         }
-        ConfigCmd::Unset { key } => saying("config unset", log, cfg::unset_in_file(&paths, key)),
+        ConfigCmd::Remove { key } => saying("config remove", log, cfg::unset_in_file(&paths, key)),
     }
 }
 

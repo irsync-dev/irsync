@@ -1244,7 +1244,7 @@ fn set_with_a_bad_value_leaves_the_file_untouched() {
         (&["config", "set", "servers.home", "1"], "servers.home"),
         (&["config", "set", "defaults.parallel"], "defaults.parallel"),
         (
-            &["config", "unset", "defaults.reconnect"],
+            &["config", "remove", "defaults.reconnect"],
             "defaults.reconnect",
         ),
     ] {
@@ -1261,7 +1261,7 @@ fn set_with_a_bad_value_leaves_the_file_untouched() {
 }
 
 #[test]
-fn set_unset_and_the_nouns_share_one_file() {
+fn set_remove_and_the_nouns_share_one_file() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     let cfg = home.join(".config").join("irsync");
@@ -1297,7 +1297,7 @@ fn set_unset_and_the_nouns_share_one_file() {
     );
     ok(&home, &["config", "set", "defaults.reconnect", "2h"]);
     assert_eq!(ok(&home, &["config", "get", "defaults.reconnect"]), "2h\n");
-    ok(&home, &["config", "unset", "exports.p"]);
+    ok(&home, &["config", "remove", "exports.p"]);
     assert_eq!(ok(&home, &["export", "list"]), "");
 }
 
@@ -1348,13 +1348,13 @@ fn a_lock_file_blocks_edits_and_names_itself() {
 }
 
 #[test]
-fn unset_of_the_last_key_leaves_no_empty_table() {
+fn config_remove_of_the_last_key_leaves_no_empty_table() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public().to_string();
     ok(&home, &["config", "set", "servers.laptop.endpoint_id", &id]);
-    ok(&home, &["config", "unset", "servers.laptop.endpoint_id"]);
+    ok(&home, &["config", "remove", "servers.laptop.endpoint_id"]);
     let text =
         std::fs::read_to_string(home.join(".config").join("irsync").join("irsync.toml")).unwrap();
     assert!(!text.contains("servers"), "{text:?}");
@@ -1859,7 +1859,7 @@ fn client_remove_counts_a_hand_written_id_as_a_grant() {
 }
 
 #[test]
-fn config_unset_does_not_remove_a_client_that_grants_name() {
+fn config_remove_does_not_remove_a_client_that_grants_name() {
     let d = tempfile::tempdir().unwrap();
     let id = peer_id(5);
     let before = common::fixture::toml(&format!(
@@ -1870,7 +1870,7 @@ fn config_unset_does_not_remove_a_client_that_grants_name() {
     ));
     let (home, file) = home_with(&d, &before);
     for key in ["clients.box.client_id", "clients.box", "clients"] {
-        let o = irsync(&home, &["config", "unset", key]);
+        let o = irsync(&home, &["config", "remove", key]);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(1), "{key}: {err}");
         assert!(
@@ -1882,9 +1882,9 @@ fn config_unset_does_not_remove_a_client_that_grants_name() {
     }
     // A client no grant names goes as before, and a server always does:
     // grants name clients only.
-    ok(&home, &["config", "unset", "clients.free"]);
+    ok(&home, &["config", "remove", "clients.free"]);
     assert!(!std::fs::read_to_string(&file).unwrap().contains("free"));
-    ok(&home, &["config", "unset", "servers.box"]);
+    ok(&home, &["config", "remove", "servers.box"]);
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
         !text.contains("[servers.box]") && text.contains("[clients.box]"),
@@ -1902,7 +1902,10 @@ fn server_and_client_remove_on_a_file_that_does_not_load_give_the_plain_error() 
     for (args, cmd) in [
         (&["server", "remove", "box"][..], "server remove"),
         (&["client", "remove", "box"], "client remove"),
-        (&["config", "unset", "clients.box"], "config unset"),
+        (&["config", "remove", "clients.box"], "config remove"),
+        // The message names the full word, whichever was typed.
+        (&["config", "unset", "clients.box"], "config remove"),
+        (&["server", "rm", "box"], "server remove"),
     ] {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(1));
@@ -1949,7 +1952,7 @@ fn client_remove_leaves_an_id_grant_to_another_name_of_the_same_id() {
     .unwrap();
     let o = irsync(&home, &["server", "remove", "amy"]);
     assert_eq!(o.status.code(), Some(1));
-    // The same through config unset.
+    // The same through config remove.
     std::fs::write(
         &file,
         common::fixture::toml(&format!(
@@ -1958,7 +1961,7 @@ fn client_remove_leaves_an_id_grant_to_another_name_of_the_same_id() {
         )),
     )
     .unwrap();
-    ok(&home, &["config", "unset", "clients.amy"]);
+    ok(&home, &["config", "remove", "clients.amy"]);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         common::fixture::toml(&format!(
@@ -2689,7 +2692,7 @@ fn host_add_leaves_the_grants_with_the_client() {
     assert_eq!(String::from_utf8_lossy(&o.stderr), "");
 }
 
-/// `config set` and `config unset` on a client's id can change which id
+/// `config set` and `config remove` on a client's id can change which id
 /// its grants are for. That is never silent; a server's id is no grant's.
 #[test]
 fn config_says_when_a_clients_grants_move_to_another_id() {
@@ -2721,7 +2724,7 @@ fn config_says_when_a_clients_grants_move_to_another_id() {
     );
     // Without its id the client is gone: not while grants name it.
     let before = std::fs::read_to_string(&file).unwrap();
-    let o = irsync(&home, &["config", "unset", "clients.box.client_id"]);
+    let o = irsync(&home, &["config", "remove", "clients.box.client_id"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&o.stderr)
@@ -2730,7 +2733,7 @@ fn config_says_when_a_clients_grants_move_to_another_id() {
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     // A client no grant names changes without a note.
-    let o = irsync(&home, &["config", "unset", "clients.free.client_id"]);
+    let o = irsync(&home, &["config", "remove", "clients.free.client_id"]);
     assert!(o.status.success());
     assert_eq!(String::from_utf8_lossy(&o.stderr), "");
 }

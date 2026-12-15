@@ -1,4 +1,4 @@
-//! `irsync config get/set/unset/list`: any key of the config file by its
+//! `irsync config get/set/remove/list`: any key of the config file by its
 //! dotted path, on the config message. Pure on a message; loading and
 //! saving belong to the caller.
 
@@ -794,7 +794,7 @@ pub fn set_in_file(paths: &Paths, key: &str, values: &[String]) -> anyhow::Resul
     ))
 }
 
-/// `config unset KEY`; notes as for [`set_in_file`].
+/// `config remove KEY`; notes as for [`set_in_file`].
 pub fn unset_in_file(paths: &Paths, key: &str) -> anyhow::Result<Vec<String>> {
     let path = parse_key(key)?;
     if kind_of(&path).is_none() {
@@ -833,7 +833,7 @@ pub fn unset_in_file(paths: &Paths, key: &str) -> anyhow::Result<Vec<String>> {
     }
     lock.save(&mut msg).with_context(|| key.to_string())?;
     Ok(super::clients::moved_grant_notes(
-        "config unset",
+        "config remove",
         &before,
         &msg,
         &paths.config,

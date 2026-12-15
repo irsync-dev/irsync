@@ -173,7 +173,7 @@ Examples:
   irsync config list
   irsync config get daemon.listen
   irsync config set exports.photos.read_only true
-  irsync config unset servers.old";
+  irsync config remove servers.old";
 
     pub const INDEX: &str = "\
 Examples:
@@ -680,6 +680,7 @@ pub enum Command {
     /// Copy files to or from a server (the rsync-style form, named).
     Sync(SyncArgs),
     /// List a server's exports, or the files a pull of HOST:PATH would fetch.
+    #[command(visible_alias = "ls")]
     List(ListArgs),
     /// Run the daemon.
     ///
@@ -828,9 +829,11 @@ pub enum ConfigCmd {
         #[arg(value_name = "VALUE")]
         values: Vec<String>,
     },
-    /// Remove a key, or a whole table (`config unset servers.home`).
-    Unset { key: String },
+    /// Remove a key, or a whole table (`config remove servers.home`).
+    #[command(visible_aliases = ["rm", "unset"])]
+    Remove { key: String },
     /// Every key the file sets, as `dotted.key = value`, file order.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -898,11 +901,13 @@ pub enum RemoteExportCmd {
         new: String,
     },
     /// Stop exporting a directory, with its grants.
+    #[command(visible_alias = "rm")]
     Remove {
         /// The export's name.
         name: String,
     },
     /// List the exports with their paths, flags and grants.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -920,6 +925,7 @@ pub enum RemoteConfigCmd {
         key: String,
     },
     /// Every key the server's file sets, as `dotted.key = value`.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -933,6 +939,7 @@ pub struct IdArgs {
 pub enum IdCmd {
     /// List the identities this machine has, one line each: `client` or
     /// `daemon`, then its EndpointId. Makes none.
+    #[command(visible_alias = "ls")]
     List,
     /// Make an identity: a new Ed25519 key, and its public key as `.pub`
     /// beside it. Prints its line as `list` does. Refuses to replace an
@@ -960,6 +967,7 @@ pub enum IdCmd {
     },
     /// Delete identity NAME: its private key and `.pub` file. Needs
     /// --force, as the key is gone for good.
+    #[command(visible_alias = "rm")]
     Remove {
         /// `client` or `daemon`.
         #[arg(value_enum)]
@@ -1020,6 +1028,7 @@ pub enum ServerCmd {
     /// Add a server, or update the keys given for an existing one.
     Add(ServerAddArgs),
     /// Remove a server.
+    #[command(visible_alias = "rm")]
     Remove {
         /// The server's name.
         name: String,
@@ -1032,6 +1041,7 @@ pub enum ServerCmd {
         new: String,
     },
     /// List servers.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -1052,6 +1062,7 @@ pub enum ClientCmd {
         id: String,
     },
     /// Remove a client. Refused while grants name it.
+    #[command(visible_alias = "rm")]
     Remove {
         /// The client's name.
         name: String,
@@ -1076,6 +1087,7 @@ pub enum ClientCmd {
         settings: Vec<String>,
     },
     /// List clients, with their server-wide rights.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -1109,11 +1121,13 @@ pub enum ExportCmd {
         new: String,
     },
     /// Stop exporting a directory, with its grants.
+    #[command(visible_alias = "rm")]
     Remove {
         /// The export's name.
         name: String,
     },
     /// List the exports with their paths, flags and grants.
+    #[command(visible_alias = "ls")]
     List,
 }
 
@@ -1139,6 +1153,7 @@ pub enum GrantCmd {
     /// Remove grants: of one client or of every client, on one export or on
     /// every export's own list. Server-wide rights go with
     /// `irsync client set`.
+    #[command(visible_alias = "rm")]
     Remove {
         /// The export's name, or `all` for every export's own list.
         export: String,
@@ -1147,6 +1162,7 @@ pub enum GrantCmd {
         who: String,
     },
     /// List grants: all of them, one export's, or what one client may reach.
+    #[command(visible_alias = "ls")]
     List {
         /// An export's name (`all_exports`, `all_paths`, `admin`: the
         /// clients with that server-wide right), or a client (its name or
@@ -1908,5 +1924,37 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         debug_no_wait: a.debug_port_no_wait,
         verbose: args.log.verbose,
         quiet: args.log.quiet,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `list` is also `ls` and every `remove` also `rm`, shown in the
+    /// help, at every level (#786).
+    #[test]
+    fn every_list_has_ls_and_every_remove_has_rm() {
+        fn walk(c: &clap::Command, path: &str, seen: &mut usize) {
+            for s in c.get_subcommands() {
+                let path = format!("{path} {}", s.get_name());
+                for (verb, alias) in [("list", "ls"), ("remove", "rm")] {
+                    if s.get_name() == verb {
+                        *seen += 1;
+                        assert!(
+                            s.get_visible_aliases().any(|a| a == alias),
+                            "{path} lacks {alias}"
+                        );
+                    }
+                }
+                walk(s, &path, seen);
+            }
+        }
+        let mut seen = 0;
+        walk(&Args::command_tree(), "irsync", &mut seen);
+        assert_eq!(
+            seen, 20,
+            "11 list and 9 remove; update when a noun is added"
+        );
     }
 }
