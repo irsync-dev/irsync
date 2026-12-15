@@ -1257,3 +1257,59 @@ fn the_session_line_takes_a_row_not_extra_height() {
     let lines = render(&l, &Geometry::fixed(100, 24), t);
     assert!(lines.len() <= 12, "{}", lines.len());
 }
+
+/// A new process that resumes an earlier run's work counts that work from
+/// the start, but lists the tree again. Until the listing's total is in,
+/// the percent would be that credit over what the listing has counted so
+/// far: 100% early on, falling back once the total arrives. It is not shown
+/// until then, the bar stays empty, and the size reads `done/…` (#392).
+#[test]
+fn a_resumed_run_shows_no_percent_until_the_total_is_in() {
+    use irsync_cli::cli::progress::render::{render, Geometry};
+    for credit in [Event::PlacedBefore(600), Event::Settled(600)] {
+        let (mut l, t) = (live(), Instant::now());
+        l.apply(&credit, t);
+        l.apply(
+            &Event::Scanned {
+                party: Party::Local,
+                entries: 3,
+                bytes: 300,
+                at: Some(rp("c")),
+            },
+            t,
+        );
+        assert_eq!(l.transfer_fraction(), (300, 300), "{credit:?}");
+        assert!(l.total_pending(), "{credit:?}");
+        assert_eq!(l.transfer_percent(), None, "{credit:?}");
+        let text = render(&l, &Geometry::fixed(120, 40), t).join("\n");
+        assert!(!text.contains("100%"), "{credit:?}:\n{text}");
+        assert!(text.contains("/…"), "{credit:?}:\n{text}");
+        l.apply(
+            &Event::Total {
+                party: Party::Local,
+                files: 10,
+                bytes: 1000,
+            },
+            t,
+        );
+        assert!(!l.total_pending(), "{credit:?}");
+        assert_eq!(l.transfer_percent(), Some(60), "{credit:?}");
+    }
+}
+
+/// A fresh run lists without a total as before: nothing earlier is counted,
+/// so the running count cannot push the percent too high.
+#[test]
+fn a_fresh_run_is_never_waiting_for_its_total() {
+    let (mut l, t) = (live(), Instant::now());
+    l.apply(
+        &Event::Scanned {
+            party: Party::Local,
+            entries: 3,
+            bytes: 300,
+            at: Some(rp("c")),
+        },
+        t,
+    );
+    assert!(!l.total_pending());
+}

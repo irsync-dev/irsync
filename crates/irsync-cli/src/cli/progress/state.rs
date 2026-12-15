@@ -34,6 +34,9 @@ pub struct Walk {
     /// means the new connection walks again (a resumed one with a complete
     /// stored plan does not).
     pub stale: bool,
+    /// A `Total` came for this walk in this session: `bytes` is a whole
+    /// total, not only what the walk has counted so far.
+    pub totalled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -437,6 +440,7 @@ impl Live {
                 let w = self.walk_mut(*party);
                 w.done = true;
                 w.stale = false;
+                w.totalled = true;
                 w.entries = w.entries.max(*files);
                 w.bytes = *bytes;
             }
@@ -568,10 +572,27 @@ impl Live {
         self.rows.clear();
     }
 
-    /// 0..=100, `None` when the denominator is 0.
+    /// 0..=100, `None` when the denominator is 0, or while it is not yet a
+    /// whole total but earlier runs' credit is counted ([`Live::total_pending`]).
     pub fn transfer_percent(&self) -> Option<u8> {
+        if self.total_pending() {
+            return None;
+        }
         let (num, den) = self.transfer_fraction();
         (den > 0).then(|| (num as u128 * 100 / den as u128) as u8)
+    }
+
+    /// A run that resumes the work of an earlier one (`Settled` or
+    /// `PlacedBefore`) and has no total yet: the credit counts from the
+    /// start, but the denominator is only what the listing has counted so
+    /// far. The percent would read far too high, even 100%, and fall back
+    /// once the listing ends (#392), so it is not shown until the total is in.
+    pub fn total_pending(&self) -> bool {
+        let source = match self.source {
+            Party::Local => &self.local,
+            Party::Peer => &self.peer,
+        };
+        (self.settled > 0 || self.placed_before > 0) && !source.totalled
     }
 
     /// Rows shown: hashing or with a stream open, not yet sent in full.
