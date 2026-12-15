@@ -23,6 +23,14 @@ publishes it, which creates the tag. The program prints those commands at the
 end.
 
 Run it anywhere in the repo, with no uncommitted changes to tracked files.
+
+With --dev instead of a VERSION, it moves main past the release main holds,
+once that release is published (ADR-0047): to X.Y.Z-beta.N.dev after a
+pre-release, X.Y.(Z+1)-dev after a stable release. Such a version is never
+published, so packing the crates builds them against each other and not
+against the copies on crates.io. Run it on main, up to date, with the
+release's tag fetched. It commits the same four files as "Move main past
+vVERSION" on a new branch, dev-after-vVERSION, for a pull request to main.
 """
 import os
 import re
@@ -92,7 +100,90 @@ def set_path_dependency_versions(version, path):
         f.write(text[:m.start()] + section + text[m.end():])
 
 
+def write_version(version):
+    """Sets `version` in Cargo.toml, dist.toml and both lock files; a
+    non-zero exit code when cargo refuses."""
+    set_path_dependency_versions(version, "Cargo.toml")
+    set_version(version, "Cargo.toml", "workspace.package")
+    set_version(version, "packaging/dist/dist.toml", "package")
+    # Write the new version into Cargo.lock without touching any other package.
+    rl.must("cargo", "update", "--workspace", "--quiet")
+    meta = ["cargo", "metadata", "--locked", "--format-version", "1"]
+    code = subprocess.run(rl.program(*meta), stdout=subprocess.DEVNULL).returncode
+    if code:
+        return code
+    # The fuzz targets are a project of their own, outside the workspace, with
+    # a lock file of their own. It records the workspace crates' versions too,
+    # and CI builds it with --locked. --workspace here takes in the crates it
+    # uses by path, and nothing from crates.io.
+    rl.must("cargo", "update", "--manifest-path", "fuzz/Cargo.toml", "--workspace", "--quiet")
+    return subprocess.run(rl.program("cargo", "metadata", "--manifest-path", "fuzz/Cargo.toml",
+                                     "--locked", "--format-version", "1"),
+                          stdout=subprocess.DEVNULL).returncode
+
+
+FILES = ["Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "packaging/dist/dist.toml"]
+
+
+def uncommitted():
+    """True, after saying so, when tracked files have uncommitted changes."""
+    if subprocess.run(rl.program("git", "diff", "--quiet", "HEAD", "--")).returncode:
+        print("error: there are uncommitted changes. Commit or stash them first.", file=sys.stderr)
+        return True
+    return False
+
+
+def run_dev():
+    """bump-version.sh --dev: main moves past the release it holds."""
+    os.chdir(out("git", "rev-parse", "--show-toplevel"))
+    if uncommitted():
+        return 1
+    released = rl.read_toml("Cargo.toml", "workspace", "package", "version")
+    if rl.DEV_RE.fullmatch(released):
+        print(f"error: main is already past a release: it holds {released}.", file=sys.stderr)
+        return 1
+    rl.check_release_tag(f"v{released}")
+    tag = f"v{released}"
+    if subprocess.run(rl.program("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"),
+                      stdout=subprocess.DEVNULL).returncode:
+        print(f"error: {tag} is not tagged. Publish it first (sign-release.sh --publish), "
+              "then fetch the tag: git fetch --tags", file=sys.stderr)
+        return 1
+    current = out("git", "branch", "--show-current")
+    if current != "main":
+        print(f"error: only main moves past a release, but you are on "
+              f"{current or 'a detached HEAD'}.", file=sys.stderr)
+        print("Run: git switch main && git pull --ff-only", file=sys.stderr)
+        return 1
+    version = rl.dev_version(released)
+    branch = f"dev-after-{tag}"
+    if subprocess.run(rl.program("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"),
+                      stdout=subprocess.DEVNULL).returncode == 0:
+        print(f"error: the branch {branch} already exists.", file=sys.stderr)
+        return 1
+    code = write_version(version)
+    if code:
+        return code
+    for path, keys in [("Cargo.toml", ("workspace", "package", "version")),
+                       ("packaging/dist/dist.toml", ("package", "version"))]:
+        if rl.read_toml(path, *keys) != version:
+            print(f"error: {path} does not hold {version} after the change.", file=sys.stderr)
+            return 1
+    rl.must("git", "switch", "--quiet", "-c", branch)
+    rl.must("git", "commit", "--quiet", "-m", f"Move main past {tag}", "--", *FILES)
+    rl.must("git", "log", "--oneline", "-1")
+    print(f"""
+main moves to {version}, which is never published (ADR-0047). Next:
+  git push -u origin {branch}
+  gh pr create --fill --base main
+  # once "CI result" passes:
+  gh pr merge --merge""")
+    return 0
+
+
 def run(argv):
+    if argv == ["--dev"]:
+        return run_dev()
     if len(argv) != 1:
         raise rl.Usage
     version = argv[0]
@@ -103,8 +194,7 @@ def run(argv):
     # Same rules as the release gate, so a version that passes here passes there.
     rl.check_release_tag(tag)
 
-    if subprocess.run(rl.program("git", "diff", "--quiet", "HEAD", "--")).returncode:
-        print("error: there are uncommitted changes. Commit or stash them first.", file=sys.stderr)
+    if uncommitted():
         return 1
 
     if sibling("check-release-tag.py", "--versions", tag, stdout=subprocess.DEVNULL,
@@ -138,34 +228,16 @@ def run(argv):
         print(f"error: the branch {branch} already exists.", file=sys.stderr)
         return 1
 
-    set_path_dependency_versions(version, "Cargo.toml")
-    set_version(version, "Cargo.toml", "workspace.package")
-    set_version(version, "packaging/dist/dist.toml", "package")
-
+    code = write_version(version)
+    if code:
+        return code
     # Make sure the right keys changed: this is the gate's own check.
     code = sibling("check-release-tag.py", "--versions", tag, stdout=subprocess.DEVNULL).returncode
     if code:
         return code
 
-    # Write the new version into Cargo.lock without touching any other package.
-    rl.must("cargo", "update", "--workspace", "--quiet")
-    meta = ["cargo", "metadata", "--locked", "--format-version", "1"]
-    code = subprocess.run(rl.program(*meta), stdout=subprocess.DEVNULL).returncode
-    if code:
-        return code
-    # The fuzz targets are a project of their own, outside the workspace, with
-    # a lock file of their own. It records the workspace crates' versions too,
-    # and CI builds it with --locked. --workspace here takes in the crates it
-    # uses by path, and nothing from crates.io.
-    rl.must("cargo", "update", "--manifest-path", "fuzz/Cargo.toml", "--workspace", "--quiet")
-    code = subprocess.run(rl.program("cargo", "metadata", "--manifest-path", "fuzz/Cargo.toml", "--locked",
-                           "--format-version", "1"), stdout=subprocess.DEVNULL).returncode
-    if code:
-        return code
-
     rl.must("git", "switch", "--quiet", "-c", branch)
-    rl.must("git", "commit", "--quiet", "-m", f"Release {tag}", "--", "Cargo.toml", "Cargo.lock",
-            "fuzz/Cargo.lock", "packaging/dist/dist.toml")
+    rl.must("git", "commit", "--quiet", "-m", f"Release {tag}", "--", *FILES)
     rl.must("git", "log", "--oneline", "-1")
 
     # The gate refuses a release without its notes, and so does a test in CI.
@@ -193,4 +265,5 @@ Next:
 
 
 if __name__ == "__main__":
-    rl.main(run, "bump-version.sh VERSION   (for example 1.2.3 or 1.2.3-beta.1)", __doc__)
+    rl.main(run, "bump-version.sh VERSION | --dev   (VERSION: for example 1.2.3 or 1.2.3-beta.1)",
+            __doc__)

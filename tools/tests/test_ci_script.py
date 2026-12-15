@@ -23,6 +23,10 @@ def workspace_crates():
 CI = os.path.join(ROOT, "tools", "ci.sh")
 # The program tools/ci.sh runs under uv (#389).
 CI_PY = os.path.join(ROOT, "tools", "ci.py")
+# The netstress tests' fault binaries, built before the tests start, with the
+# same arguments crates/irsync-netstress/tests/e2e.rs builds them with, so
+# that build finds them done and the test's time limit covers only the test.
+NETSIM_BUILD = "cargo build --locked --workspace --features netsim --target-dir target/netsim"
 
 
 def ci_program():
@@ -430,7 +434,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
         scope = "--workspace"
-        self.assertEqual(calls[1:7], [
+        self.assertEqual(calls[1:8], [
             "cargo fmt --all --check",
             # tools/sync-fuzz-lock.sh --check: its one cargo call; the fake
             # exits 0 with no output, which the script takes as a good lock.
@@ -438,20 +442,21 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             # The release-script tests, which run in Windows' check (#720).
             " ".join(ci_constant("SCRIPT_TESTS")),
             f"cargo clippy --locked {scope} --all-targets --all-features -- -D warnings",
+            NETSIM_BUILD,
             f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all",
             f"cargo test --locked {scope} --all-features --doc",
         ])
         # Before the smoke run, no crate by name.
-        self.assertFalse([c for c in calls[:7] if " -p " in c], calls)
+        self.assertFalse([c for c in calls[:8] if " -p " in c], calls)
         # One clippy only: the build without OpenTelemetry is checked elsewhere.
         self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), 1)
 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[7:23]
+        smoke = calls[8:24]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[23:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(calls[24:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 16, smoke)
         # Each program is the one the tests built, run as it is: a cargo
         # run -p would build it again for that package alone (#599).
@@ -502,7 +507,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(smoke[10], check_copy)
         self.assertEqual(smoke[14:], [pull, check_copy])
         # No cargo after the tests: nothing is built again.
-        self.assertFalse([c for c in calls[7:] if c.startswith("cargo ")], calls)
+        self.assertFalse([c for c in calls[8:] if c.startswith("cargo ")], calls)
         # The temporary directory is gone.
         self.assertFalse(os.path.exists(top))
 
@@ -569,6 +574,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             "python3 -m unittest discover -s tools/tests",
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
+            # the netstress tests' fault binaries, before the tests start
+            NETSIM_BUILD,
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
             "cargo test --locked --workspace --all-features --doc",
             # the flags the book shows, against the irsync the tests built:
@@ -586,7 +593,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"ci.sh: {self.target}/debug/irsync is missing: the tests should have built it",
                       r.stderr)
-        self.assertFalse([c for c in calls if "check.py" in c or c.startswith("cargo build")], calls)
+        # (The netstress tests' fault binaries are built before the tests,
+        # into a target directory of their own: not that.)
+        self.assertFalse([c for c in calls if "check.py" in c
+                          or (c.startswith("cargo build") and c != NETSIM_BUILD)], calls)
 
     def test_check_packs_the_whole_workspace(self):
         # Each crate is packed and built from its packed files, so a file
@@ -690,6 +700,13 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                 r, calls = self.run_check(["check"], uname, fake, env=env)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(profiles(calls), [want], calls)
+                # The fault binaries are built first wherever the netstress
+                # tests run: everywhere but GitHub's macOS runners.
+                self.assertEqual(calls.count(NETSIM_BUILD), int(want != "ci-macos"), calls)
+                if want != "ci-macos":
+                    nextest = next(i for i, c in enumerate(calls)
+                                   if c.startswith("cargo nextest run"))
+                    self.assertLess(calls.index(NETSIM_BUILD), nextest)
 
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="fileset.exe update ")

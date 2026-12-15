@@ -14,6 +14,49 @@ fn release_package_version_matches_the_workspace() {
     );
 }
 
+/// The version main holds between releases (ADR-0047): `X.Y.Z-beta.N.dev`,
+/// `X.Y.Z-alpha.N.dev` or `X.Y.Z-dev`. It is never released, so it has no
+/// notes. `.github/scripts/releaselib.py` (`DEV_RE`) reads it the same way.
+fn is_dev(version: &str) -> bool {
+    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+    let numbers = |s: &str, n: usize| {
+        let parts: Vec<&str> = s.split('.').collect();
+        parts.len() == n
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    numbers(core, 3)
+        && (pre == "dev"
+            || ["alpha.", "beta."].iter().any(|ch| {
+                pre.strip_prefix(ch)
+                    .and_then(|rest| rest.strip_suffix(".dev"))
+                    .is_some_and(|n| numbers(n, 1))
+            }))
+}
+
+#[test]
+fn dev_versions_are_told_from_releases() {
+    for v in [
+        "0.1.0-beta.10.dev",
+        "0.1.0-alpha.3.dev",
+        "0.1.1-dev",
+        "1.0.0-dev",
+    ] {
+        assert!(is_dev(v), "{v}");
+    }
+    for v in [
+        "0.1.0-beta.10",
+        "0.1.0",
+        "0.1.0-rc.1.dev",
+        "0.1.0.dev",
+        "0.1.0-beta.dev",
+        "0.1.0-dev.1",
+    ] {
+        assert!(!is_dev(v), "{v}");
+    }
+}
+
 /// The release notes of this version are written: `CHANGELOG.md` has the
 /// heading `## v<version>` once, with text under it. dist puts that section
 /// at the top of the GitHub Release, and the release gate makes the same
@@ -21,6 +64,9 @@ fn release_package_version_matches_the_workspace() {
 /// request that bumps the version without the notes.
 #[test]
 fn the_changelog_has_notes_for_this_version() {
+    if is_dev(env!("CARGO_PKG_VERSION")) {
+        return;
+    }
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md"))
         .expect("CHANGELOG.md at the root of the repository");
     let heading = concat!("## v", env!("CARGO_PKG_VERSION"));

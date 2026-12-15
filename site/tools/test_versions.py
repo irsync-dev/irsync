@@ -152,6 +152,9 @@ class FromGitTests(RepoCase):
         self.git("tag", "v0.1.0-beta.5")
         self.commit("0.2.0-dev", "2026-11-25T12:00:00+00:00")
         self.assertEqual(versions.from_git(self.repo), {"0.1.0-beta.5": "2026-11-19"})
+        # The dev versions main moves to after a release (ADR-0047).
+        self.commit("0.1.0-beta.5.dev", "2026-11-26T12:00:00+00:00")
+        self.assertEqual(versions.from_git(self.repo), {"0.1.0-beta.5": "2026-11-19"})
 
     def test_release_branches(self):
         self.commit("1.2.0", "2027-03-03T12:00:00+00:00")
