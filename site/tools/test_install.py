@@ -101,8 +101,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.picked(["v0.2.1", "nightly", "v0.3.0-rc.1"], "--alpha"), "v0.2.1")
 
 
-class SignatureTest(unittest.TestCase):
-    """install.sh checks the installer's minisign signature before running it."""
+class SignatureHarness(unittest.TestCase):
+    """Runs install.sh with only the tools a test puts on PATH."""
 
     # What install.sh needs besides a verifier.
     TOOLS = ["sh", "grep", "sed", "awk", "mktemp", "rm", "cat", "printf"]
@@ -163,6 +163,11 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(r.stdout, "", "the installer must not run")
         self.assertIn(message, r.stderr)
         self.assertNotIn("good signature", r.stderr)
+
+
+
+class SignatureTest(SignatureHarness):
+    """install.sh checks the installer's minisign signature before running it."""
 
     def test_keys_match_release_keys_file(self):
         pub = (ROOT / "packaging" / "signing" / "release-keys.pub").read_text()
@@ -247,7 +252,7 @@ exit 99
     def test_no_verifier_warns(self):
         r = self.run_install()
         self.assert_ran(r)
-        self.assertIn("cannot check the installer's signature (install minisign to check it); "
+        self.assertIn("cannot check the installer's signature (install minisign or OpenSSL to check it); "
                       "relying on HTTPS and checksums", r.stderr)
 
     def test_no_verifier_require_signature_fails(self):
@@ -300,6 +305,82 @@ exit 99
     def test_first_signed_is_checked(self):
         r = self.run_install("--beta", "--require-signature", tag="v0.1.0-beta.5")
         self.assert_stopped(r, "cannot check the installer's signature")
+
+
+class OpenSSLSignatureTest(SignatureHarness):
+    """With neither irsync nor minisign, OpenSSL checks the signature."""
+
+    def add_openssl(self):
+        real = shutil.which("openssl")
+        # macOS's LibreSSL has no Ed25519, so install.sh does not use it.
+        if real is None or subprocess.run([real, "genpkey", "-algorithm", "ED25519"],
+                                          capture_output=True).returncode:
+            if os.environ.get("CI"):
+                self.fail("needs OpenSSL 1.1.1 or newer, and CI is set")
+            self.skipTest("needs OpenSSL 1.1.1 or newer")
+        (self.bin / "openssl").symlink_to(real)
+        (self.bin / "tail").symlink_to(tool_path("tail"))
+
+    def test_good_signature_with_openssl(self):
+        self.add_openssl()
+        r = self.run_install("--require-signature")
+        self.assert_ran(r)
+        self.assertIn("good signature on irsync-installer.sh (checked with openssl), "
+                      "trusted comment: irsync v9.9.9", r.stderr)
+
+    def test_openssl_tries_every_key(self):
+        self.add_openssl()
+        other = "RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ"
+        self.assert_ran(self.run_install(keys=f"{other}\n{self.test_key}"))
+
+    def test_openssl_wrong_key_fails(self):
+        self.add_openssl()
+        other = "RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ"
+        self.assert_stopped(self.run_install(keys=other), "does not match")
+
+    def test_openssl_tampered_installer_fails(self):
+        self.add_openssl()
+        r = self.run_install(installer="#!/bin/sh\necho fake installer ran: evil\n")
+        self.assert_stopped(r, "does not match")
+
+    def test_openssl_wrong_tag_comment_fails(self):
+        self.add_openssl()
+        r = self.run_install(sig="irsync-installer.sh.v9.9.8.minisig")
+        self.assert_stopped(r, "does not match")
+
+    def test_openssl_changed_trusted_comment_fails(self):
+        # The v9.9.8 signature with its comment line edited to say v9.9.9:
+        # the file signature still holds, the comment signature does not.
+        self.add_openssl()
+        lines = (FIXTURES / "irsync-installer.sh.v9.9.8.minisig").read_text().splitlines()
+        lines[2] = "trusted comment: irsync v9.9.9"
+        edited = self.tmp / "edited.minisig"
+        edited.write_text("\n".join(lines) + "\n")
+        # An absolute path: download_dir's FIXTURES / sig is then this file.
+        self.assert_stopped(self.run_install(sig=str(edited)), "does not match")
+
+    def test_openssl_legacy_signature_fails(self):
+        self.add_openssl()
+        r = self.run_install(sig="irsync-installer.sh.legacy.minisig")
+        self.assert_stopped(r, "does not match")
+
+    def test_openssl_missing_signature_fails(self):
+        self.add_openssl()
+        self.assert_stopped(self.run_install(sig=None), "missing signature")
+
+    def test_minisign_comes_before_openssl(self):
+        self.add_openssl()
+        self.add_minisign()
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("(checked with minisign)", r.stderr)
+
+    def test_openssl_without_ed25519_is_no_verifier(self):
+        # macOS's LibreSSL: no Ed25519 key generation, so it is not used.
+        self.add_stub("openssl", "exit 1\n")
+        r = self.run_install()
+        self.assert_ran(r)
+        self.assertIn("cannot check the installer's signature", r.stderr)
 
 
 class ShellTest(unittest.TestCase):

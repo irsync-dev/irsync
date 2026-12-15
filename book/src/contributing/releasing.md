@@ -371,7 +371,8 @@ The release tag is a lightweight tag made by GitHub, not an annotated one.
 The install script [`install.sh`](../../../site/install.sh) (served as `irsync.org/install.sh`)
 picks the newest release for its channel: stable by default, `--beta` for
 betas and stable, `--alpha` for all. `--require-signature` makes it fail
-when it cannot check the installer's minisign signature. Other arguments
+when it cannot check the installer's minisign signature (with irsync,
+minisign or OpenSSL). Other arguments
 go to the installer `irsync-installer.sh` on the release, which
 [`release.yml`](../../../.github/workflows/release.yml) built. It puts the programs in `~/.local/bin` and the three man
 pages in `~/.local/share/man/man1` and `man5`, and has no updater. It writes no

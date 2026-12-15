@@ -6,8 +6,8 @@
 #
 # Channels: stable by default; --beta also allows beta releases; --alpha allows
 # alpha and beta. --require-signature fails if the installer's signature
-# cannot be checked (no irsync with verify-signature, and no minisign) instead
-# of only warning. These three flags must come first, in any order. The first
+# cannot be checked (no irsync with verify-signature, no minisign and no
+# OpenSSL 1.1.1 or newer) instead of only warning. These three flags must come first, in any order. The first
 # other argument and everything after it go to the release's own installer
 # unchanged; --require-signature is never passed on.
 #
@@ -144,17 +144,24 @@ main() {
   esac
 
   # Which tool checks the signature: irsync if it has verify-signature (older
-  # ones do not), else minisign, else none.
+  # ones do not), else minisign, else OpenSSL if it can (1.1.1 or newer:
+  # Ed25519, BLAKE2b and pkeyutl -rawin; macOS's LibreSSL can't), else none.
+  # OpenSSL is on most Linux systems, so a first install there is checked too.
   verifier=none
   if command -v irsync >/dev/null 2>&1 &&
        irsync verify-signature --help 2>&1 | grep -q minisign; then
     verifier=irsync
   elif command -v minisign >/dev/null 2>&1; then
     verifier=minisign
+  elif command -v openssl >/dev/null 2>&1 &&
+       openssl genpkey -algorithm ED25519 >/dev/null 2>&1 &&
+       printf '' | openssl dgst -blake2b512 -binary >/dev/null 2>&1 &&
+       openssl pkeyutl -help 2>&1 | grep -q -- -rawin; then
+    verifier=openssl
   elif [ -n "$require_signature" ]; then
     die "cannot check the installer's signature: install minisign, or drop --require-signature"
   else
-    say "cannot check the installer's signature (install minisign to check it); relying on HTTPS and checksums"
+    say "cannot check the installer's signature (install minisign or OpenSSL to check it); relying on HTTPS and checksums"
   fi
 
   say "installing $tag"
@@ -192,8 +199,38 @@ main() {
     done
     return 1
   }
+  # minisign's format, checked by hand: a key is base64 of "Ed", an 8-byte
+  # key id and the 32-byte Ed25519 key. Line 2 of the signature is base64 of
+  # "ED" (prehashed: the signature is over the file's BLAKE2b-512), the key id
+  # and the 64-byte signature; line 4 signs that signature followed by the
+  # trusted comment. A wrong key fails the check, so the key id is not
+  # compared.
+  verify_openssl() {
+    sig=$tmp/installer.sh.minisig
+    # "RU" is base64 for "ED": the legacy, not prehashed, kind is refused.
+    case $(sed -n 2p "$sig") in RU*) ;; *) return 1 ;; esac
+    [ "$(sed -n 3p "$sig")" = "trusted comment: irsync $tag" ] || return 1
+    sed -n 2p "$sig" | openssl base64 -d -A >"$tmp/sig.bin" 2>/dev/null || return 1
+    tail -c 64 "$tmp/sig.bin" >"$tmp/sig1"
+    sed -n 4p "$sig" | openssl base64 -d -A >"$tmp/sig2" 2>/dev/null || return 1
+    openssl dgst -blake2b512 -binary "$tmp/installer.sh" >"$tmp/hash" || return 1
+    { cat "$tmp/sig1"; printf '%s' "irsync $tag"; } >"$tmp/global"
+    for k in $keys; do
+      printf '%s' "$k" | openssl base64 -d -A >"$tmp/key.bin" 2>/dev/null || continue
+      # The DER header of an Ed25519 public key, then the key itself.
+      { printf '\060\052\060\005\006\003\053\145\160\003\041\000'
+        tail -c 32 "$tmp/key.bin"; } >"$tmp/key.der"
+      if openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/key.der" -rawin \
+           -in "$tmp/hash" -sigfile "$tmp/sig1" >/dev/null 2>&1 &&
+         openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/key.der" -rawin \
+           -in "$tmp/global" -sigfile "$tmp/sig2" >/dev/null 2>&1; then
+        return 0
+      fi
+    done
+    return 1
+  }
   case $verifier in
-    irsync|minisign)
+    irsync|minisign|openssl)
       get "$url.minisig" "$tmp/installer.sh.minisig" ||
         die "missing signature: could not download $url.minisig"
       "verify_$verifier" && status=0 || status=$?
