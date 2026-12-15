@@ -2340,7 +2340,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "console",
- "ct-codecs",
  "dirs",
  "futures-util",
  "iroh",

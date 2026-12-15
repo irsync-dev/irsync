@@ -46,7 +46,7 @@ const ALLOWED: [(&str, &str, &str); 10] = [
     ),
     (
         "onboard_e2e.rs",
-        r#"Path::new(env!("CARGO_BIN_EXE_irsync")),"#,
+        r#"release::fake_release(rel.path(), target, Path::new(env!("CARGO_BIN_EXE_irsync")));"#,
         "packs a copy of the binary into a fake release",
     ),
     (

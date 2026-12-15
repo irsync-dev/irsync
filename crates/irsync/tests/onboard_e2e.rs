@@ -5,6 +5,8 @@
 mod common;
 #[path = "common/release.rs"]
 mod release;
+#[path = "common/signing.rs"]
+mod signing;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -72,8 +74,8 @@ struct World {
     /// [`World::client_daemon_config`] wrote its config.
     client_port: u16,
     uname: Option<String>,
-    /// Where the client downloads a release from, instead of GitHub.
-    release_url: Option<String>,
+    /// The folder the client downloads a release from, instead of GitHub.
+    release: Option<PathBuf>,
     /// This client's host name, as its irsync sees it.
     client_name: String,
     /// What the server's `uname -n` prints; `None`: an empty line.
@@ -100,7 +102,7 @@ impl World {
             port: free_port(),
             client_port: free_port(),
             uname: None,
-            release_url: None,
+            release: None,
             client_name: "myclient".into(),
             hostname: None,
             probe_root: false,
@@ -261,12 +263,15 @@ impl World {
             Some(u) => cmd.env("FAKE_SSH_UNAME", u),
             None => cmd.env_remove("FAKE_SSH_UNAME"),
         };
-        match &self.release_url {
-            Some(u) => cmd.env("IRSYNC_TEST_RELEASE_URL", u),
-            None => cmd.env_remove("IRSYNC_TEST_RELEASE_URL"),
+        // The fake releases are signed with the test key in this file.
+        match &self.release {
+            Some(dir) => cmd
+                .env("IRSYNC_TEST_RELEASE_URL", release::url_of(dir))
+                .env("IRSYNC_TEST_RELEASE_KEYS", release::keys_file(dir)),
+            None => cmd
+                .env_remove("IRSYNC_TEST_RELEASE_URL")
+                .env_remove("IRSYNC_TEST_RELEASE_KEYS"),
         };
-        // The fake releases are signed with this test key.
-        cmd.env("IRSYNC_TEST_RELEASE_KEYS", release::keys_file());
         cmd.env("IRSYNC_TEST_HOSTNAME", name);
         // A dial to a daemon that is not there gives up after this long,
         // not after the real 15 s or 60 s; plenty for one on this machine.
@@ -860,11 +865,8 @@ fn other_platform_gets_the_release_binary() {
     let mut w = World::new();
     let rel = tempfile::tempdir().unwrap();
     w.uname = Some(uname.into());
-    w.release_url = Some(release::fake_release(
-        rel.path(),
-        target,
-        Path::new(env!("CARGO_BIN_EXE_irsync")),
-    ));
+    release::fake_release(rel.path(), target, Path::new(env!("CARGO_BIN_EXE_irsync")));
+    w.release = Some(rel.path().to_path_buf());
     let dest = w.server.path().join("dest");
     let err = w.pair("myserver");
     assert!(err.contains("irsync: downloading irsync v"), "{err}");

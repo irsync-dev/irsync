@@ -3,9 +3,10 @@
 //! out like a GitHub release, served through a `file://` URL. Needs the
 //! system `tar` with xz support.
 //!
-//! The signatures are made here, with the test keys in
-//! `crates/irsync-engine/tests/fixtures/minisign`. The download trusts the keys in the file
-//! `IRSYNC_TEST_RELEASE_KEYS` names: set it to [`keys_file`].
+//! The signatures are made here, with the test keys of `signing.rs`, which
+//! every test file that includes this one must include too. The download
+//! trusts the keys in the file `IRSYNC_TEST_RELEASE_KEYS` names: set it to
+//! [`keys_file`].
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -33,30 +34,21 @@ pub fn tag() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../irsync-engine/tests/fixtures/minisign")
-        .join(name)
-}
-
-/// The public key file the download should trust: test key `a`.
-pub fn keys_file() -> PathBuf {
-    fixture("a.pub")
-}
-
 /// Sign `dir/sha256.sum` into `dir/sha256.sum.minisig` with test key
 /// `key` (`"a"` or `"b"`), with the trusted comment `comment`.
 pub fn sign_sums(dir: &Path, key: &str, comment: &str) {
-    use ct_codecs::{Base64, Decoder};
-    let text = std::fs::read_to_string(fixture(&format!("{key}.key"))).unwrap();
-    // The minisign tool writes a password-less key with an all-zero
-    // checksum, which the minisign crate's key loader rejects. Read the
-    // key's bytes directly instead: that skips only the checksum.
-    let line = text.lines().nth(1).unwrap();
-    let sk = minisign::SecretKey::from_bytes(&Base64::decode_to_vec(line, None).unwrap()).unwrap();
-    let sums = std::fs::read(dir.join("sha256.sum")).unwrap();
-    let sig = minisign::sign(None, &sk, &sums[..], Some(comment), None).unwrap();
-    std::fs::write(dir.join("sha256.sum.minisig"), sig.into_string()).unwrap();
+    crate::signing::sign(
+        &dir.join("sha256.sum"),
+        &dir.join("sha256.sum.minisig"),
+        key,
+        comment,
+    );
+}
+
+/// The public key file the download should trust, test key `a`, written
+/// into `dir`; see [`crate::signing::keys_file`].
+pub fn keys_file(dir: &Path) -> PathBuf {
+    crate::signing::keys_file(dir)
 }
 
 /// The `file://` URL of `dir`.

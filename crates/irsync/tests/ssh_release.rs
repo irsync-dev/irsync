@@ -9,6 +9,8 @@ use irsync_cli::ssh::release::fetch;
 
 #[path = "common/release.rs"]
 mod release;
+#[path = "common/signing.rs"]
+mod signing;
 
 /// Tests that set process-wide env must not overlap.
 ///
@@ -43,7 +45,7 @@ fn world() -> World {
     unsafe {
         std::env::set_var("TMPDIR", &tmpdir);
         std::env::set_var("IRSYNC_TEST_RELEASE_URL", release::url_of(rel.path()));
-        std::env::set_var("IRSYNC_TEST_RELEASE_KEYS", release::keys_file());
+        std::env::set_var("IRSYNC_TEST_RELEASE_KEYS", release::keys_file(rel.path()));
     }
     World {
         _outer: outer,

@@ -57,10 +57,9 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 opentelemetry = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 rustls = { workspace = true, features = ["aws-lc-rs"] }
-# Sign the fake releases the download tests fetch. ct-codecs reads the
-# test key, whose checksum minisign 0.10 rejects (see tests/common/release.rs).
+# Make test keys and sign the fake releases the download tests fetch
+# (tests/common/release.rs).
 minisign = { workspace = true }
-ct-codecs = { workspace = true }
 # Checks its totals against a real capture (tests/capture.rs).
 pbwalk = { workspace = true }
 # What the tests and examples name themselves; the code that uses them is
