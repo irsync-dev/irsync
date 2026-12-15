@@ -10,7 +10,8 @@ ends at the draft and says when to run sign-release.sh. Run it on your own
 computer: the signing key never goes to GitHub.
 
 It stops at the first failed check:
- 1. gh and minisign are there; the version is valid.
+ 1. gh and minisign are there, minisign is 0.10 or newer; the version is
+    valid.
  2. The release vVERSION exists and is a draft. Its commit is on the
     branch the release is cut from (release-branch.sh), and the keys file
     here is the same as in that commit, which irsync is built from.
@@ -24,7 +25,11 @@ It stops at the first failed check:
  6. You say yes to the list of files.
  7. minisign signs them all in one go, with the trusted comment
     "irsync vVERSION". --key picks the secret key; minisign's default is
-    ~/.minisign/minisign.key.
+    ~/.minisign/minisign.key. The signatures are always the classic
+    Ed25519 kind that irsync, install.sh and minisign 0.x check: minisign
+    2 makes post-quantum (SLH-DSA) ones by default, so without --key it is
+    told -E (use the Ed25519 key), and step 8 refuses anything else
+    (#767).
  8. Every new signature verifies with a key in
     packaging/signing/release-keys.pub, so a wrong key is caught here.
  9. The signatures are uploaded (replacing old ones). The release is still
@@ -155,6 +160,14 @@ def run(argv):
     for tool in ("gh", "minisign"):
         if not shutil.which(tool):
             die(f"needs {tool}, which is not on PATH.")
+    r = subprocess.run(rl.program("minisign", "-v"), stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True)
+    m = re.search(r"minisign (\d+)\.(\d+)", r.stdout)
+    if m is None or (int(m[1]), int(m[2])) < (0, 10):
+        die(f"needs minisign 0.10 or newer; 'minisign -v' says: {r.stdout.strip()!r}")
+    # minisign 2 signs with its post-quantum key unless told -E; with -s the
+    # key file decides, and step 8 catches a post-quantum one.
+    classic = ["-E"] if int(m[1]) >= 2 and not key else []
     if not os.path.isfile(keys_file):
         die(f"{keys_file} does not exist.")
 
@@ -242,7 +255,8 @@ def run(argv):
         die(f"Not signing: the files on {tag} are not what release.yml makes.")
 
     with tempfile.TemporaryDirectory() as tmp:
-        return sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_set)
+        return sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files,
+                    want_set)
 
 
 def signer(name):
@@ -252,7 +266,7 @@ def signer(name):
     return "release-extra.yml" if name in extra else "release-gate.yml"
 
 
-def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_set):
+def sign(tmp, tag, version, commit, rid, key, classic, publish, keys_file, files, want_set):
     d = os.path.join(tmp, "files")
     os.mkdir(d)
     print(f"Downloading the files of {tag}...")
@@ -321,7 +335,7 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
         die("Nothing signed.")
 
     # 7. Sign, all files in one go (one password prompt).
-    sign_key = ["-s", key] if key else []
+    sign_key = ["-s", key] if key else classic
     if subprocess.run(rl.program("minisign", "-S", *sign_key, "-t", f"irsync {tag}", "-m",
                        *paths)).returncode:
         die("minisign failed; nothing was uploaded.")
@@ -350,8 +364,11 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
                 comment = r.stdout.rstrip("\n")
                 break
         if comment is None:
+            hint = (" minisign 2 wrote a post-quantum signature (.minisig2): give --key the "
+                    "Ed25519 secret key." if os.path.exists(os.path.join(d, f + ".minisig2"))
+                    else "")
             die(f"The signature of {f} does not verify with any key in {keys_file}. Did you sign "
-                "with the right key? Nothing was uploaded.")
+                f"with the right key?{hint} Nothing was uploaded.")
         if comment != f"irsync {tag}":
             die(f"The signature of {f} has the trusted comment '{comment}', not 'irsync {tag}'. "
                 "Nothing was uploaded.")
@@ -438,6 +455,10 @@ def sign(tmp, tag, version, commit, rid, key, publish, keys_file, files, want_se
         die("Could not start release-distribute.yml. Start it with: gh workflow run "
             f"release-distribute.yml --ref {tag} -f tag={tag}")
     print(f"Started release-distribute.yml for {tag}: packages, Homebrew and release notes.")
+    # Keep main off a version crates.io has (ADR-0047).
+    print(f"If main holds {version}, move it past the release, with a pull request of its own:")
+    print("  git switch main && git pull --ff-only && git fetch --tags")
+    print("  .github/scripts/bump-version.sh --dev")
 
     # Rebuild the staging site. It has shown this version since its bump was
     # merged, built from the branch, which may have moved on since. Now the tag

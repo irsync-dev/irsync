@@ -44,8 +44,9 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 The first stable release will be v0.1.0. Until it is out, add `--beta`.
 
 The script checks the installer's signature before it runs it, with irsync
-or [minisign](https://jedisct1.github.io/minisign/) if either is installed.
-If neither is, it warns and goes on. Add `--require-signature` (next to
+or [minisign](https://jedisct1.github.io/minisign/) if either is installed,
+or else with OpenSSL, which most Linux systems have.
+If none of them can, it warns and goes on. Add `--require-signature` (next to
 `--beta`, before any other argument) to make it stop instead. Releases before
 v0.1.0-beta.5 have no signatures, so the script never installs them.
 
@@ -64,14 +65,21 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 The Homebrew, apt and dnf packages install the man pages too. `cargo
 install` installs none.
 
-Homebrew (Linux and macOS), from v0.1.0 on:
+Homebrew (Linux and macOS):
 
 ```sh
 brew install irsync-dev/tap/irsync
 ```
 
-Debian, Ubuntu, Fedora and RHEL, from v0.1.0 on: the apt and dnf setup
-commands are on [dist.irsync.org](https://dist.irsync.org).
+Debian, Ubuntu, Fedora and RHEL: the apt and dnf setup commands are on
+[dist.irsync.org](https://dist.irsync.org).
+
+Both have three channels, like the install script: stable, beta (betas
+and stable releases) and alpha (all releases). Until v0.1.0 is out, use
+beta: `brew install irsync-dev/tap/irsync-beta`, or the `beta` channel on
+dist.irsync.org. Install only one of the three: each installs `irsync` and
+`fileset`. Pre-releases reach Homebrew, apt and dnf from the first one
+after v0.1.0-beta.10.
 
 On Windows 10 (version 1809 or later) and Windows 11, on x64 or ARM64,
 winget installs both programs and puts them on your `PATH`:
@@ -111,14 +119,14 @@ You can also download a tarball or a Windows zip from the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases).
 
 For anything else, build from source with Rust's `cargo`. From
-v0.1.0-beta.9 on, irsync and fileset are on crates.io. You need Rust 1.96
+v0.1.0-beta.10 on, irsync and fileset are on crates.io. You need Rust 1.96
 or newer. If you have no Rust yet, or an older one, get it from
 [rustup.rs](https://rustup.rs) first. The build takes a few minutes.
 `cargo install` installs no man pages.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install irsync@0.1.0-beta.9 fileset@0.1.0-beta.9
+cargo install irsync@0.1.0-beta.10 fileset@0.1.0-beta.10
 ```
 
 Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,
@@ -149,18 +157,16 @@ either ([Windows](reference/limitations.md#windows)).
 ## Quick start
 
 If `ssh myserver` logs you in to the server, irsync needs to be installed on
-the client only. Set the server up once, then push to any path your account
-there can reach:
+the client only. `irsync pair` sets the server up once, over ssh: it installs
+irsync there, grants this client access to any path (`all_paths = "rw"`),
+starts the daemon as a user service and saves `myserver` as a server. It is
+the only command that uses ssh. Syncs connect over iroh. Then push to any
+path your account there can reach:
 
 ```sh
 irsync pair myserver
 irsync -av ~/Photos/ myserver:/srv/photos/
 ```
-
-`irsync pair` sets the server up over ssh: it installs irsync there, grants
-this client access to any path (`all_paths = "rw"`), starts the daemon as a user
-service and saves `myserver` as a server. It is the only command that uses
-ssh. Syncs connect over iroh.
 
 To share only named directories instead, set the server up by hand: export a
 directory, grant the client access to it and start the daemon.

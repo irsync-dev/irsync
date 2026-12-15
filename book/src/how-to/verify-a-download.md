@@ -54,7 +54,8 @@ hidden from `irsync --help`.
 ## The install script
 
 `install.sh` checks the signature of the installer it downloads, using irsync
-(if the installed one has `verify-signature`) or minisign. It stops without
+(if the installed one has `verify-signature`), minisign, or OpenSSL 1.1.1 or
+newer, which most Linux systems have. It stops without
 running anything if the check fails. After a good check it says so, with
 the signature's trusted comment:
 
@@ -62,8 +63,9 @@ the signature's trusted comment:
 irsync: good signature on irsync-installer.sh (checked with minisign), trusted comment: irsync v0.1.0-beta.5
 ```
 
-With neither tool it warns; add `--require-signature` to make it fail
-instead. If you run `irsync-installer.sh` straight from the release page,
+With none of them it warns; add `--require-signature` to make it fail
+instead. A Mac has no such OpenSSL (it ships LibreSSL), so on a first
+install there, without minisign, the script warns. If you run `irsync-installer.sh` straight from the release page,
 nothing checks its signature. Check it yourself as above.
 
 ## An archive or the installer

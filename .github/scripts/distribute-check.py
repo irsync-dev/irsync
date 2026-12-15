@@ -9,10 +9,10 @@ ready for $GITHUB_OUTPUT. It creates no branch: release-prepare.yml makes releas
 
 - The tag must be a release tag, the run must be on that tag (GITHUB_REF),
   and its GitHub Release must exist and be published (not a draft).
-- Normal run: packages and the Homebrew formula only for a stable tag whose
-  release is not marked as a pre-release; winget and crates.io for those and
-  for every pre-release tag (winget-manifests.py picks the packages by
-  channel); the notes always.
+- Normal run: packages, the Homebrew formula, winget and crates.io for a
+  stable tag whose release is not marked as a pre-release and for every
+  pre-release tag, each in its channel (update-repo.sh, formula-channel.sh
+  and winget-manifests.py pick it from the tag, #523); the notes always.
 - Dry run: packages for any release tag (that is what the rehearsal on an
   alpha is for), and the crates, which publish-crates.yml only packs; no
   Homebrew, winget or notes, because a dry run changes nothing.
@@ -54,9 +54,9 @@ def run(argv):
               "published.", file=sys.stderr)
         out = ("true", "false", "false", "true", "false")
     elif prerelease:
-        print(f"{tag} is a pre-release: no packages or Homebrew, only winget, crates.io and "
-              "the notes.", file=sys.stderr)
-        out = ("false", "false", "true", "true", "true")
+        print(f"{tag} is a pre-release: packages, Homebrew and winget in its channel, "
+              "crates.io and the notes.", file=sys.stderr)
+        out = ("true", "true", "true", "true", "true")
     elif marked_pre != "false":
         print(f"{tag} is marked as a pre-release: no packages, Homebrew, winget or crates.io, "
               "only the notes.", file=sys.stderr)

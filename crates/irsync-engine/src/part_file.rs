@@ -36,6 +36,16 @@ const PERSIST_EVERY_CHUNKS: u32 = 64;
 /// spent more than this long in flight (a slow disk), slowing them further.
 const PERSIST_EVERY: Duration = Duration::from_secs(2);
 
+/// How many chunks past what a record covers a writer checks on disk when
+/// it adopts the record. A writer stopped without a chance to save (Ctrl-C,
+/// SIGTERM, `kill -9`, power loss) wrote fewer than
+/// [`PERSIST_EVERY_CHUNKS`] chunks since its last save, nearly in order: a
+/// file has at most one chunk in flight per data stream. Twice that leaves
+/// room for the streams. It costs one read of about 32 MiB (128 chunks of
+/// 256 KiB on average) per adopted record, much of it the `.part`'s holes,
+/// against sending up to 64 chunks again (#734).
+const UNRECORDED_LOOKAHEAD: usize = 2 * PERSIST_EVERY_CHUNKS as usize;
+
 /// The most partly received chunks a file's record keeps (those with the
 /// most bytes): each comes back in a request, and a file has at most one
 /// chunk in flight per data stream anyway.
@@ -1022,6 +1032,32 @@ impl FileWriter {
                     }
                 }
             }
+        }
+        // Chunks written after the last save, which a writer stopped without
+        // a chance to save left on disk but not in the record: the first
+        // chunks the record lacks are checked, and kept when they match.
+        // Safe in place too: only verified bytes are ever written there.
+        let mut found = false;
+        let past: Vec<usize> = (0..self.chunks.len())
+            .filter(|&i| !self.verified[i])
+            .take(UNRECORDED_LOOKAHEAD)
+            .collect();
+        for i in past {
+            let c = self.chunks[i];
+            if c.offset + u64::from(c.len) > file_len {
+                continue;
+            }
+            let bytes = read_chunk(&file, &c)?;
+            if *blake3::hash(&bytes).as_bytes() == c.hash {
+                self.verified[i] = true;
+                self.held.remove(&(i as u32));
+                self.tree.add(c.offset, &bytes);
+                self.activity.fetch_add(1, Ordering::Relaxed);
+                found = true;
+            }
+        }
+        if found {
+            self.persist_sync()?;
         }
         Ok(true)
     }

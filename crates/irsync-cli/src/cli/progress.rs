@@ -448,7 +448,9 @@ impl Reporter {
     }
 
     /// The warning for a kernel that caps the UDP buffers, once per
-    /// machine: on stderr, or above the block on a terminal; none under `-q`.
+    /// machine, on stderr like every other warning; above the block on a
+    /// terminal, so that someone who sends stderr elsewhere (`2>log`) finds
+    /// it there too (#380). None under `-q`.
     fn warn_buffers(&mut self, server: bool, probe: &irsync_engine::net::udp_buffers::BufferProbe) {
         use irsync_engine::net::udp_buffers::{warning_lines, Machine};
         if self.quiet || std::mem::replace(&mut self.warned_buffers[usize::from(server)], true) {
@@ -459,15 +461,14 @@ impl Reporter {
         } else {
             Machine::ThisClient
         };
-        for l in warning_lines(probe, machine) {
-            let line = format!("irsync: warning: {}", escape_text(&l));
-            if self.screen.is_tty() {
-                self.screen.println(&line);
-            } else {
-                let _ = writeln!(self.errors, "{line}");
+        let lines = warning_lines(probe, machine);
+        let errors = &mut self.errors;
+        self.screen.suspend(|| {
+            for l in &lines {
+                let _ = writeln!(errors, "irsync: warning: {}", escape_text(l));
             }
-        }
-        let _ = self.errors.flush();
+            let _ = errors.flush();
+        });
     }
 
     /// The finished session's `list`/`transfer`/`delete` lines, into the

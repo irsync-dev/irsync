@@ -29,8 +29,11 @@ PREP_CHECK = os.path.join(SCRIPTS, "prepare-check.sh")
 PREP_BRANCH = os.path.join(SCRIPTS, "prepare-branch.sh")
 PREP_BUSY = os.path.join(SCRIPTS, "prepare-busy.sh")
 FORMULA_MAN = os.path.join(SCRIPTS, "formula-man-pages.sh")
+FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 HEADING = "## What's changed"
+# The version main holds between releases (ADR-0047); releaselib.DEV_RE.
+DEV_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+\.dev|-dev)")
 REL = {"body": "", "isDraft": False, "isPrerelease": False}
 # A pipe into grep -q, also when the pipe ends a line and grep starts the
 # next, but not ||. test_workflow_policy.py has the same for workflow steps.
@@ -196,6 +199,8 @@ class CheckTagTests(unittest.TestCase):
     def test_this_repo(self):
         with open(os.path.join(ROOT, "Cargo.toml")) as f:
             m = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', f.read(), re.M)
+        if DEV_VERSION.fullmatch(m.group(1)):
+            self.skipTest(f"{m.group(1)} is a dev version, not a release (ADR-0047)")
         r = self.check("--versions", "v" + m.group(1), cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -353,6 +358,77 @@ class BumpVersionTests(unittest.TestCase):
         for v in ["1.2", "v1.3.0", "1.3.0-rc.1", "1.3.0;id"]:
             self.assert_refused(self.bump(v), "not a release tag")
 
+    def release_on_main(self, version):
+        """Commits `version` on main, as a merged bump would, and makes it
+        origin/main."""
+        for path, table_start in [("Cargo.toml", "[workspace.package]"),
+                                  ("packaging/dist/dist.toml", "[package]")]:
+            text = self.read(path)
+            at = text.index(table_start)
+            head, tail = text[:at], text[at:]
+            self.write(path, head + re.sub(r'version = "[^"]*"', f'version = "{version}"',
+                                           tail, count=1))
+        self.run_ok("cargo", "update", "--workspace", "--quiet")
+        self.run_ok("cargo", "update", "--workspace", "--quiet",
+                    "--manifest-path", "fuzz/Cargo.toml")
+        self.run_ok("git", "commit", "-q", "-am", f"Release v{version}")
+        self.run_ok("git", "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_dev_after_a_stable_release(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        main = self.run_ok("git", "rev-parse", "main").strip()
+        r = self.bump("--dev")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(),
+                         "dev-after-v1.2.3")
+        self.assertEqual(self.run_ok("git", "rev-parse", "main").strip(), main)
+        self.assertIn('[workspace.package]\nedition = "2021"\nversion = "1.2.4-dev"\n',
+                      self.read("Cargo.toml"))
+        self.assertIn('version = "1.2.4-dev"\nlicense = "MIT"\n',
+                      self.read("packaging/dist/dist.toml"))
+        self.assertIn('name = "a"\nversion = "1.2.4-dev"\n', self.read("Cargo.lock"))
+        self.assertIn('name = "a"\nversion = "1.2.4-dev"\n', self.read("fuzz/Cargo.lock"))
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"),
+                         "Move main past v1.2.3\n")
+        self.assertEqual(self.run_ok("git", "status", "--porcelain"), "")
+        self.assertEqual(self.run_ok("git", "show", "--name-only", "--format=").split(),
+                         ["Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock", "packaging/dist/dist.toml"])
+        self.assertIn("git push -u origin dev-after-v1.2.3", r.stdout)
+        self.assertIn("gh pr create --fill --base main", r.stdout)
+        self.assertNotIn("CHANGELOG", r.stdout)
+
+    def test_dev_after_a_prerelease(self):
+        self.release_on_main("1.3.0-beta.2")
+        self.run_ok("git", "tag", "v1.3.0-beta.2")
+        r = self.bump("--dev")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('version = "1.3.0-beta.2.dev"\n', self.read("Cargo.toml"))
+        self.assertEqual(self.run_ok("git", "branch", "--show-current").strip(),
+                         "dev-after-v1.3.0-beta.2")
+
+    def test_dev_needs_the_release_tag(self):
+        self.assert_refused(self.bump("--dev"), "v1.2.3 is not tagged")
+
+    def test_dev_only_on_main(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        self.run_ok("git", "switch", "-q", "-c", "release-1.2")
+        self.assert_refused(self.bump("--dev"), "git switch main")
+
+    def test_dev_twice_is_refused(self):
+        self.run_ok("git", "tag", "v1.2.3")
+        self.release_on_main("1.2.4-dev")
+        r = self.bump("--dev")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already past a release", r.stderr)
+        self.assertEqual(self.run_ok("git", "log", "-1", "--format=%s"), "Release v1.2.4-dev\n")
+
+    def test_release_bump_from_a_dev_version(self):
+        self.release_on_main("1.3.0-beta.2.dev")
+        r = self.bump("1.3.0-beta.3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('version = "1.3.0-beta.3"\n', self.read("Cargo.toml"))
+        self.assertIn("gh pr create --fill --base main", r.stdout)
+
     def test_same_version(self):
         self.assert_refused(self.bump("1.2.3"), "already 1.2.3")
 
@@ -380,7 +456,7 @@ class BumpVersionTests(unittest.TestCase):
         self.assertIn("git switch main", r.stderr)
 
     def test_prints_prepare_then_gate(self):
-        self.set_main_version("1.3.0-alpha.1")
+        self.release_on_main("1.3.0-alpha.1")
         r = self.bump("1.3.0-beta.1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         prepare = "gh workflow run release-prepare.yml --ref main -f version=1.3.0-beta.1"
@@ -510,10 +586,14 @@ class DistributeCheckTests(FakeGh):
                          {"packages": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
-    def test_prerelease_tag_gets_winget_crates_and_notes(self):
-        self.assertEqual(self.out(self.distribute("v1.2.3-beta.1", False, self.PRE)),
-                         {"packages": "false", "homebrew": "false", "winget": "true",
-                          "crates": "true", "notes": "true"})
+    def test_prerelease_tag_gets_everything_in_its_channel(self):
+        # #523: alphas and betas go to apt, dnf and Homebrew too, each in its
+        # own channel.
+        for tag in ("v1.2.3-beta.1", "v1.2.3-alpha.1"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.out(self.distribute(tag, False, self.PRE)),
+                                 {"packages": "true", "homebrew": "true", "winget": "true",
+                                  "crates": "true", "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PRE)),
@@ -570,6 +650,87 @@ class DistributeCheckTests(FakeGh):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
+
+
+class FormulaChannelTests(unittest.TestCase):
+    """formula-channel.sh: names dist's formula for the release's channel."""
+
+    CONFLICT = '  conflicts_with "irsync-dev/tap/{}", because: "both install irsync and fileset"'
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="formula-")
+        self.addCleanup(remove_tree, self.dir)
+        self.path = os.path.join(self.dir, "irsync.rb")
+        shutil.copy(FORMULA, self.path)
+
+    def run_script(self, tag, path=None):
+        return run_program([FORMULA_CHANNEL, path or self.path, tag], capture_output=True,
+                           text=True)
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def check(self, tag, name, cls, others):
+        r = self.run_script(tag)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), os.path.join(self.dir, name))
+        self.assertEqual(os.listdir(self.dir), [name])
+        text = self.read(name)
+        self.assertTrue(text.startswith(f"class {cls} < Formula\n"), text[:40])
+        lines = text.splitlines()
+        lic = next(i for i, l in enumerate(lines) if l.startswith("  license "))
+        self.assertEqual(lines[lic + 1:lic + 1 + len(others)],
+                         [self.CONFLICT.format(o) for o in others])
+        with open(FORMULA) as f:
+            old = f.read().splitlines()
+        self.assertEqual(len(lines), len(old) + len(others))
+        return text
+
+    def test_stable(self):
+        self.check("v1.2.3", "irsync.rb", "Irsync", ["irsync-beta", "irsync-alpha"])
+
+    def test_beta(self):
+        self.check("v1.2.3-beta.4", "irsync-beta.rb", "IrsyncBeta", ["irsync", "irsync-alpha"])
+
+    def test_alpha(self):
+        self.check("v1.2.3-alpha.1", "irsync-alpha.rb", "IrsyncAlpha", ["irsync", "irsync-beta"])
+
+    def test_idempotent(self):
+        once = self.check("v1.2.3-beta.4", "irsync-beta.rb", "IrsyncBeta",
+                          ["irsync", "irsync-alpha"])
+        r = self.run_script("v1.2.3-beta.4", os.path.join(self.dir, "irsync-beta.rb"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("irsync-beta.rb"), once)
+
+    def test_bad_tag_fails(self):
+        with open(self.path) as f:
+            before = f.read()
+        r = self.run_script("v1.2.3-rc.1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.read("irsync.rb"), before)
+
+    def test_changed_template_fails(self):
+        for old, new in (("class Irsync < Formula", "class Other < Formula"),
+                         ('  license "MIT"\n', "")):
+            with self.subTest(old=old):
+                shutil.copy(FORMULA, self.path)
+                with open(self.path) as f:
+                    text = f.read().replace(old, new)
+                with open(self.path, "w") as f:
+                    f.write(text)
+                r = self.run_script("v1.2.3-beta.1")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("dist change its formula template", r.stderr)
+                self.assertEqual(os.listdir(self.dir), ["irsync.rb"])
+                self.assertEqual(self.read("irsync.rb"), text)
+
+    @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
+    def test_result_is_valid_ruby(self):
+        self.run_script("v1.2.3-alpha.1")
+        r = run_program(["ruby", "-c", os.path.join(self.dir, "irsync-alpha.rb")],
+                        capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class CratesToPublishTests(unittest.TestCase):
@@ -718,6 +879,24 @@ class ReleaseBranchTests(unittest.TestCase):
         self.assertIn("without the v", r.stderr)
 
 
+class DevVersionTests(unittest.TestCase):
+    def test_same_rule_as_releaselib(self):
+        import sys
+        sys.path.insert(0, SCRIPTS)
+        import releaselib
+        self.assertEqual(DEV_VERSION.pattern, releaselib.DEV_RE.pattern)
+
+    def test_dev_versions(self):
+        import sys
+        sys.path.insert(0, SCRIPTS)
+        import releaselib
+        for released, dev in [("1.2.3", "1.2.4-dev"), ("1.3.0-beta.2", "1.3.0-beta.2.dev"),
+                              ("0.1.0-alpha.9", "0.1.0-alpha.9.dev")]:
+            self.assertEqual(releaselib.dev_version(released), dev)
+            self.assertTrue(DEV_VERSION.fullmatch(dev), dev)
+            self.assertFalse(DEV_VERSION.fullmatch(released), released)
+
+
 class BumpBranchTests(unittest.TestCase):
     def bump_branch(self, version, main_version):
         return run_program([BUMP_BRANCH, version, main_version], capture_output=True, text=True)
@@ -730,13 +909,20 @@ class BumpBranchTests(unittest.TestCase):
                                             ("1.3.0", "1.4.0-alpha.1", "release-1.3"),
                                             ("1.3.0", "2.0.0-alpha.1", "release-1.3"),
                                             ("1.3.1", "1.3.0", "release-1.3"),
-                                            ("1.3.1", "1.3.1", "release-1.3")]:
+                                            ("1.3.1", "1.3.1", "release-1.3"),
+                                            # main on a dev version (ADR-0047)
+                                            ("1.3.0-beta.3", "1.3.0-beta.2.dev", "main"),
+                                            ("1.3.0", "1.3.0-beta.2.dev", "main"),
+                                            ("1.4.0-alpha.1", "1.3.1-dev", "main"),
+                                            ("1.3.1", "1.3.1-dev", "release-1.3")]:
             r = self.bump_branch(version, main_version)
             self.assertEqual((r.returncode, r.stdout), (0, want + "\n"), (version, main_version))
 
     def test_bad_input(self):
         for version, main_version in [("1.3", "1.3.0"), ("v1.3.0", "1.3.0"),
-                                      ("1.3.0", "1.3"), ("1.3.0", "x;y")]:
+                                      ("1.3.0", "1.3"), ("1.3.0", "x;y"),
+                                      ("1.3.0", "1.3.0-rc.1.dev"), ("1.3.0", "1.3.0.dev"),
+                                      ("1.3.0.dev", "1.3.0"), ("1.3.0", "1.3.0-beta.1-dev")]:
             r = self.bump_branch(version, main_version)
             self.assertNotEqual(r.returncode, 0, (version, main_version))
             self.assertEqual(r.stdout, "", (version, main_version))
@@ -1364,6 +1550,8 @@ class ChangelogTests(unittest.TestCase):
         with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
             import tomllib
             version = tomllib.load(f)["workspace"]["package"]["version"]
+        if DEV_VERSION.fullmatch(version):
+            self.skipTest(f"{version} is a dev version: it has no notes (ADR-0047)")
         r = run_program([CHANGELOG, version], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -1372,6 +1560,18 @@ class ChangelogTests(unittest.TestCase):
         r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "What is new.")
+
+    def test_current_on_a_dev_version(self):
+        # Between releases main holds a dev version (ADR-0047): no notes.
+        d = version_fixture(self, "1.3.0-beta.2.dev", "1.3.0-beta.2.dev",
+                            changelog="# Changelog\n\n## v1.3.0-beta.2\n\nOld.\n")
+        r = run_program([CHANGELOG, "--current"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("dev version", r.stderr)
+        # Named, as the release gate would, it still needs its notes.
+        r = run_program([CHANGELOG, "1.3.0-beta.2.dev"], cwd=d, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
 
     def test_current_without_notes(self):
         d = version_fixture(self, "1.3.0", "1.3.0", changelog="## v1.2.0\n\nOld.\n")
@@ -2466,6 +2666,11 @@ class SignTests(FakeGh):
         self.assertEqual(calls[-1], calls[rerun])
         self.assertIn("Rebuilding the staging site (run 7001), so it shows v1.2.3 as published.\n",
                       r.stdout)
+        # It says how to move main past the release (ADR-0047), before the
+        # site: that step needs a pull request of its own.
+        dev = r.stdout.index("  .github/scripts/bump-version.sh --dev\n")
+        self.assertIn("main", r.stdout[:dev].splitlines()[-1])
+        self.assertLess(dev, r.stdout.index("Rebuilding the staging site"))
         # It ends by saying how to promote the site; it does not start it.
         self.assertTrue(r.stdout.endswith(
             "To put v1.2.3 on irsync.org: wait for that run, check that https://dev.irsync.org/ shows it, then run:\n"
@@ -2758,6 +2963,55 @@ class SignTests(FakeGh):
         self.assertEqual(self.calls("api", "-X", "PATCH"), [])
         self.assertEqual(self.calls("workflow"), [])
 
+    def sign_without_key(self, minisign_version):
+        """sign(), but with no --key: minisign's default key, in a home
+        directory of its own, and the fake minisign saying it is
+        minisign_version."""
+        if self.REAL_MINISIGN:
+            self.skipTest("the fake minisign's version only")
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(os.path.join(home, ".minisign"), exist_ok=True)
+        shutil.copy(TEST_KEY, os.path.join(home, ".minisign", "minisign.key"))
+        self.env.update(HOME=home, USERPROFILE=home, FAKE_MINISIGN_VERSION=minisign_version)
+        self.set_state(releases={"v1.2.3": self.release}, tags=self.tags, generated="",
+                       **self.extra_state)
+        return run_program([SIGN, "--publish", "1.2.3"], env=self.env, input="y\n",
+                           capture_output=True, text=True)
+
+    def test_minisign_2_is_told_to_use_the_ed25519_key(self):
+        # #767: minisign 2 signs with a post-quantum key unless told -E.
+        r = self.sign_without_key("minisign 2.0.1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.signing_calls()), 1)
+        self.assertIn("-E", self.signing_calls()[0])
+        self.assertNotIn("-s", self.signing_calls()[0])
+
+    def test_minisign_0_gets_no_e_flag(self):
+        # 0.x has no -E and would refuse it.
+        r = self.sign_without_key("minisign 0.12")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("-E", self.signing_calls()[0])
+
+    def test_minisign_2_with_a_key_file_gets_no_e_flag(self):
+        # With -s the key file decides the kind; step 8 refuses a
+        # post-quantum one.
+        if self.REAL_MINISIGN:
+            self.skipTest("the fake minisign's version only")
+        self.env["FAKE_MINISIGN_VERSION"] = "minisign 2.0.1"
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        call = self.signing_calls()[0]
+        self.assertNotIn("-E", call)
+        self.assertEqual(call[call.index("-s") + 1], TEST_KEY)
+
+    def test_old_minisign_refused(self):
+        for version in ("minisign 0.9", "something else"):
+            with self.subTest(version=version):
+                r = self.sign_without_key(version)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("needs minisign 0.10 or newer", r.stderr)
+                self.assertEqual(self.signing_calls(), [])
+
     def test_wrong_key_refused(self):
         r = self.sign(keys=OTHER_PUB)
         self.assert_refused(r, "does not verify")
@@ -2807,8 +3061,9 @@ def real_minisign():
         return None
     r = run_program([path, "-v"], capture_output=True, text=True)
     m = re.match(r"minisign (\d+)\.(\d+)", r.stdout + r.stderr)
-    # 0.10 to 0.x: minisign 2 signs a new format unless told otherwise.
-    return path if m and (0, 10) <= (int(m[1]), int(m[2])) < (1, 0) else None
+    # 0.10 or newer. minisign 2 signs the classic Ed25519 kind with the
+    # tests' Ed25519 key (--key), as sign-release.sh needs (#767).
+    return path if m and (0, 10) <= (int(m[1]), int(m[2])) else None
 
 
 class RealMinisignSignTests(SignTests):

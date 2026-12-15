@@ -1045,3 +1045,27 @@ async fn reporter_quiet_prints_nothing() {
     assert!(errs.text().is_empty(), "{}", errs.text());
     assert!(out.text().is_empty(), "{}", out.text());
 }
+
+/// With the live block on a terminal, the warning still goes to stderr,
+/// with the block hidden while it is written, and never into the block's
+/// stream: someone who sends stderr elsewhere finds it there (#380).
+#[tokio::test]
+async fn with_a_block_the_warning_goes_to_stderr_not_into_the_block() {
+    let (out, errs) = (Buf::default(), Buf::default());
+    let r = reporter(&out, true, 0, false, false)
+        .with_errors(Box::new(errs.clone()))
+        .with_server_name("aragorn".into());
+    let events = vec![
+        Event::FileStart(rp("a"), 10),
+        Event::FileBytes(rp("a"), 5),
+        capped(true),
+        Event::FileBytes(rp("a"), 5),
+        Event::FileDone(rp("a"), 10),
+    ];
+    let mut r = feed(r, events).await;
+    r.finish(&Outcome::default(), Duration::from_secs(1));
+    let text = errs.text();
+    let first = "irsync: warning: the kernel on aragorn limits UDP buffers to 208 KiB; irsync asks for 7 MiB.\n";
+    assert_eq!(text.matches(first).count(), 1, "{text}");
+    assert!(!out.text().contains("UDP buffers"), "{}", out.text());
+}

@@ -531,6 +531,19 @@ fn index_for(shared: &Arc<Shared>, name: &str, export: &Export) -> Result<IndexH
     Ok(index)
 }
 
+/// An index for `root` in a new temporary folder, which the folder's
+/// guard removes: for a session whose export is held for it alone.
+fn scratch_index(root: &Path) -> Result<(IndexHandle, tempfile::TempDir)> {
+    let dir = tempfile::Builder::new()
+        .prefix("irsync-dry-run-")
+        .tempdir()
+        .context("make a folder for a dry run's index")?;
+    let index = Index::open(dir.path(), root)
+        .context("open a dry run's index")?
+        .into_handle();
+    Ok((index, dir))
+}
+
 /// The cached index for `export.path`, or a newly opened one (`true`).
 fn open_index(shared: &Shared, name: &str, export: &Export) -> Result<(IndexHandle, bool)> {
     let mut indexes = shared
@@ -648,7 +661,18 @@ async fn handle(
     local: EndpointId,
     local_id: Arc<str>,
 ) -> Result<()> {
-    let conn = incoming.await.context("handshake")?;
+    let remote = incoming.remote_addr();
+    let conn = match incoming.await {
+        Ok(conn) => conn,
+        Err(e) => {
+            // No key is proved yet, so this is anyone who can reach the
+            // port: scanners, or a client that gave up. A daemon open to
+            // the internet sees these all day, and at WARN they would bury
+            // the warnings that matter (#386).
+            tracing::debug!(from = %RemoteAddr(&remote), "handshake failed: {e}");
+            return Ok(());
+        }
+    };
     let conn_tap = ConnTap::of(&conn);
     conn_tap.set_local_id(local);
     // Authorise on the verified key, against a fresh read of the grants,
@@ -824,7 +848,17 @@ async fn handle(
                 }
             }
             let name = resolved.name.to_string();
-            let index = match index_for(&shared, &name, resolved.export) {
+            // A dry run through an automatic export held for this session
+            // alone (#456) indexes into a folder of its own, removed when
+            // the session ends: the daemon keeps no index and starts no
+            // task for a path that is no export (#732).
+            let scratch = req.dry_run && !snap.exports.contains_key(resolved.name);
+            let opened = if scratch {
+                scratch_index(&resolved.export.path).map(|(ix, dir)| (ix, Some(dir)))
+            } else {
+                index_for(&shared, &name, resolved.export).map(|ix| (ix, None))
+            };
+            let (index, _scratch_dir) = match opened {
                 Ok(ix) => ix,
                 Err(e) => {
                     tracing::warn!(export = %name, "cannot open index: {e:#}");
@@ -1484,6 +1518,23 @@ async fn reject(
     };
     write_msg_tapped(send, &refusal, tap).await?;
     finish_answer(conn, send, tap, 2, b"rejected").await
+}
+
+/// Where an incoming connection came from, for the log: the socket address
+/// of a direct connection, or the relay and the id it named.
+struct RemoteAddr<'a>(&'a iroh::endpoint::IncomingAddr);
+
+impl std::fmt::Display for RemoteAddr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use iroh::endpoint::IncomingAddr;
+        match self.0 {
+            IncomingAddr::Ip(addr) => write!(f, "{addr}"),
+            IncomingAddr::Relay { url, endpoint_id } => {
+                write!(f, "{} via {url}", endpoint_id.fmt_short())
+            }
+            other => write!(f, "{other:?}"),
+        }
+    }
 }
 
 /// Probes what the kernel grants a UDP socket, as the endpoint's sockets

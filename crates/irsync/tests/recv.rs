@@ -231,6 +231,48 @@ async fn adopts_partial_from_previous_writer() {
     assert_eq!(w.missing_chunks(), (1..n).collect::<Vec<_>>());
 }
 
+/// A writer stopped without a chance to save (Ctrl-C, SIGTERM, `kill -9`)
+/// leaves chunks in the `.part` that its record does not list. The next
+/// writer finds them on disk, keeps them and saves them (#734).
+#[tokio::test]
+async fn chunks_written_after_the_last_save_are_kept() {
+    use std::io::{Seek, SeekFrom, Write};
+    let e = env();
+    let data = content(31);
+    let cl = chunk_list(&data);
+    let n = cl.chunks.len() as u32;
+    assert!(n >= 4);
+    {
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        write_all(&mut w, &data, &cl, &[0]).await;
+        w.close().await.unwrap();
+    }
+    // Chunks 1 and 2 reach the disk; the process dies before saving them.
+    {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .open(part_path(&e.root))
+            .unwrap();
+        for i in [1, 2] {
+            f.seek(SeekFrom::Start(cl.chunks[i].offset)).unwrap();
+            f.write_all(piece(&data, &cl, i)).unwrap();
+        }
+    }
+    let p = e.index.lock().unwrap().partial(&rel()).unwrap().unwrap();
+    assert_eq!(p.ranges.ranges.len(), 1);
+    assert_eq!(p.ranges.ranges[0].length, u64::from(cl.chunks[0].len));
+
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    assert_eq!(w.missing_chunks(), (3..n).collect::<Vec<_>>());
+    // Saved at once, so a second stop loses them no more.
+    let p = e.index.lock().unwrap().partial(&rel()).unwrap().unwrap();
+    assert_eq!(p.ranges.ranges[0].length, cl.chunks[3].offset);
+    let missing = w.missing_chunks();
+    write_all(&mut w, &data, &cl, &missing).await;
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+    assert_eq!(fs::read(final_path(&e.root)).unwrap(), data);
+}
+
 /// The pieces of a chunk that did not finish stay in the `.part` and in
 /// the record: the next writer holds them, asks only for the rest, and
 /// verifies the whole chunk once the rest is written.
@@ -640,8 +682,11 @@ async fn record_covering_part_of_a_chunk_does_not_adopt_it() {
     let e = env();
     let data = content(47);
     let cl = chunk_list(&data);
-    fs::write(part_path(&e.root), &data).unwrap();
     let c1 = &cl.chunks[1];
+    // The one byte of chunk 1 the record does not cover is wrong on disk.
+    let mut on_disk = data.clone();
+    on_disk[(c1.offset + u64::from(c1.len) - 1) as usize] ^= 0xFF;
+    fs::write(part_path(&e.root), &on_disk).unwrap();
     let ranges = irsync_proto::index::v1::RangeSet {
         ranges: vec![irsync_proto::index::v1::Range {
             offset: 0,
@@ -662,11 +707,10 @@ async fn record_covering_part_of_a_chunk_does_not_adopt_it() {
             },
         )
         .unwrap();
+    // Chunk 1 is asked for again. The chunks past it are whole on disk, and
+    // the check past the record keeps them (#734).
     let w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-    assert_eq!(
-        w.missing_chunks(),
-        (1..cl.chunks.len() as u32).collect::<Vec<_>>()
-    );
+    assert_eq!(w.missing_chunks(), [1]);
 }
 
 #[tokio::test]

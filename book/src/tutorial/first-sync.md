@@ -102,11 +102,11 @@ sync named exports with `--export`.
 
 ### Run it again
 
+Run the same push a second time. Nothing has changed, so nothing is sent:
+
 ```sh
 irsync -av ~/Photos/ myserver:/srv/photos/
 ```
-
-Nothing has changed, so nothing is sent.
 
 ### Interrupt a transfer and resume it
 

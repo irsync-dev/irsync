@@ -87,6 +87,10 @@ starts a fresh CI run that includes the fixes from `main`.
 
 ## Release notes
 
+Once a release is published, move `main` past it with
+`.github/scripts/bump-version.sh --dev`, in a pull request of its own
+(ADR-0047, "Main between releases" in `releasing.md`).
+
 When you prepare a release (`.github/scripts/bump-version.sh`, see
 `book/src/contributing/releasing.md`), write its notes too, on the bump
 branch, before you open the pull request:

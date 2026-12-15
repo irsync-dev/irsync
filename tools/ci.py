@@ -658,11 +658,9 @@ def job_check():
     # The workflow rules and the release script tests, which the workflows
     # job runs on Linux. Here on macOS and Windows too, so CI runs them on
     # every system a developer may run them on, in jobs that run anyway
-    # (#720). Not on GitHub's Intel Mac (a Tier 3 run): minisign has no
-    # build for it, and the tests with the real minisign fail without it
-    # when CI is set. The arm64 Mac covers macOS.
-    if os_name == "Windows" or (os_name == "Darwin"
-                                and not (on_github and platform.machine() == "x86_64")):
+    # (#720), the Intel Mac's Tier 3 run included since minisign 2 has a
+    # build for it (#767).
+    if os_name in ("Windows", "Darwin"):
         run(SCRIPT_TESTS)
     run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
          "--", "-D", "warnings"])
@@ -673,6 +671,16 @@ def job_check():
     if os_name != "Windows":
         run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--no-default-features",
              *target_args, "--", "-D", "warnings"])
+    # The netstress tests' fault binaries, with the arguments
+    # crates/irsync-netstress/tests/e2e.rs builds them with, so its build
+    # finds them done. Left to the test, that build counts against its
+    # 5-minute limit; where the cache holds nothing for this version (after
+    # each version change, ADR-0047) and the other tests build beside it,
+    # the build alone took most of that (#769). CARGO_BUILD_TARGET reaches
+    # both builds the same way. GitHub's macOS runners skip these tests.
+    if profile != "ci-macos":
+        run(["cargo", "build", "--locked", "--workspace", "--features", "netsim",
+             "--target-dir", "target/netsim"])
     # nextest runs each test in its own process, tests from all files side
     # by side, and kills a hung test (see .config/nextest.toml).
     # --run-ignored all adds the slow netstress tests.

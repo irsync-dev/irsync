@@ -16,9 +16,11 @@ release must not be cut without it. The release gate runs this check
 (release-start-check.sh), and a test does for the workspace's version
 (crates/irsync/tests/release_version.rs). A pull request that only touches
 Markdown skips that test, so ci.yml runs this program with --current on every
-pull request.
+pull request. --current passes, printing nothing, while Cargo.toml holds the
+dev version main has between releases (ADR-0047).
 """
 import os
+import sys
 
 import releaselib as rl
 
@@ -31,6 +33,13 @@ def run(argv):
     version = argv[0]
     if version == "--current":
         version = rl.read_toml("Cargo.toml", "workspace", "package", "version")
+        # Between releases main holds a dev version (ADR-0047), which is
+        # never released and has no notes. A version named on the command
+        # line, as the release gate does, always needs them.
+        if rl.DEV_RE.fullmatch(version):
+            print(f"{version} is a dev version, not a release: it needs no release notes.",
+                  file=sys.stderr)
+            return 0
     heading = f"## v{version}"
     if not os.path.isfile(FILE):
         rl.fail(f"There is no {FILE}. The release notes of {version} go there, "

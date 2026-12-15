@@ -75,6 +75,16 @@ impl Screen {
         }
     }
 
+    /// Runs `f` with the block hidden, so that what it writes to another
+    /// stream of the same terminal (stderr) lands above the block, not on
+    /// it; the block is drawn again after. Without a block, just runs `f`.
+    pub fn suspend<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        match self {
+            Screen::Plain(_) => f(),
+            Screen::Tty { mp, .. } => mp.suspend(f),
+        }
+    }
+
     /// Replaces the block with `lines` (empty clears it).
     pub fn set_block(&mut self, lines: &[String]) {
         let Screen::Tty { mp, bar, .. } = self else {
