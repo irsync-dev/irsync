@@ -4,7 +4,7 @@
 - **Date:** 2026-10-28
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `irsync`, `area:client`
-- **Issues:** [#31](https://github.com/irsync-dev/irsync/issues/31), [#32](https://github.com/irsync-dev/irsync/issues/32), [#37](https://github.com/irsync-dev/irsync/issues/37), [#62](https://github.com/irsync-dev/irsync/issues/62), [#126](https://github.com/irsync-dev/irsync/issues/126), [#202](https://github.com/irsync-dev/irsync/issues/202), [#253](https://github.com/irsync-dev/irsync/issues/253), [#256](https://github.com/irsync-dev/irsync/issues/256), [#284](https://github.com/irsync-dev/irsync/issues/284), [#293](https://github.com/irsync-dev/irsync/issues/293), [#295](https://github.com/irsync-dev/irsync/issues/295), [#353](https://github.com/irsync-dev/irsync/issues/353), [#395](https://github.com/irsync-dev/irsync/issues/395), [#456](https://github.com/irsync-dev/irsync/issues/456), [#485](https://github.com/irsync-dev/irsync/issues/485), [#519](https://github.com/irsync-dev/irsync/issues/519), [#520](https://github.com/irsync-dev/irsync/issues/520), [#528](https://github.com/irsync-dev/irsync/issues/528)
+- **Issues:** [#31](https://github.com/irsync-dev/irsync/issues/31), [#32](https://github.com/irsync-dev/irsync/issues/32), [#37](https://github.com/irsync-dev/irsync/issues/37), [#62](https://github.com/irsync-dev/irsync/issues/62), [#126](https://github.com/irsync-dev/irsync/issues/126), [#202](https://github.com/irsync-dev/irsync/issues/202), [#253](https://github.com/irsync-dev/irsync/issues/253), [#256](https://github.com/irsync-dev/irsync/issues/256), [#284](https://github.com/irsync-dev/irsync/issues/284), [#293](https://github.com/irsync-dev/irsync/issues/293), [#295](https://github.com/irsync-dev/irsync/issues/295), [#353](https://github.com/irsync-dev/irsync/issues/353), [#395](https://github.com/irsync-dev/irsync/issues/395), [#456](https://github.com/irsync-dev/irsync/issues/456), [#485](https://github.com/irsync-dev/irsync/issues/485), [#519](https://github.com/irsync-dev/irsync/issues/519), [#520](https://github.com/irsync-dev/irsync/issues/520), [#528](https://github.com/irsync-dev/irsync/issues/528), [#786](https://github.com/irsync-dev/irsync/issues/786)
 - **Pull requests:** [#39](https://github.com/irsync-dev/irsync/pull/39), [#56](https://github.com/irsync-dev/irsync/pull/56), [#61](https://github.com/irsync-dev/irsync/pull/61), [#67](https://github.com/irsync-dev/irsync/pull/67), [#83](https://github.com/irsync-dev/irsync/pull/83), [#161](https://github.com/irsync-dev/irsync/pull/161), [#194](https://github.com/irsync-dev/irsync/pull/194), [#197](https://github.com/irsync-dev/irsync/pull/197), [#199](https://github.com/irsync-dev/irsync/pull/199), [#272](https://github.com/irsync-dev/irsync/pull/272), [#280](https://github.com/irsync-dev/irsync/pull/280), [#290](https://github.com/irsync-dev/irsync/pull/290), [#303](https://github.com/irsync-dev/irsync/pull/303), [#333](https://github.com/irsync-dev/irsync/pull/333), [#366](https://github.com/irsync-dev/irsync/pull/366), [#477](https://github.com/irsync-dev/irsync/pull/477), [#486](https://github.com/irsync-dev/irsync/pull/486), [#527](https://github.com/irsync-dev/irsync/pull/527). The first three decisions (the noun-verb grammar, the remote path and single-file sources) predate the project's pull requests.
 - **Supersedes:** none
 
@@ -230,6 +230,16 @@ predictable, and the other command names do not do it either.
    Rejected: a bare `remote HOST` or `pair` has no harmless default, so
    the rule would still have exceptions; and a failing default (a config
    the mode check refuses) hides that a command ran at all.
+
+### Short names for the verbs (2026-12-15)
+
+1. **Aliases that clap knows and shows.** Chosen. `--help` prints
+   `[alias: ls]` by itself, the parser and its errors handle both
+   words, and `fileset ls` already works this way.
+2. **Hidden aliases.** Rejected: the maintainer wants them documented.
+3. **Rewrite the words before parsing** (`ls` becomes `list`).
+   Rejected: hand-written argument handling that the parser can do
+   itself, and errors would name a word the user did not type.
 
 ### Remote paths and single files
 
@@ -660,9 +670,39 @@ subcommand with `arg_required_else_help`, which gives clap's own help
 error. The messages that name `id show --daemon` after a failed dial
 still do; that command still works.
 
+### 8. `ls` and `rm` everywhere; `config unset` becomes `config remove` (2026-12-15, [#786](https://github.com/irsync-dev/irsync/issues/786))
+
+The maintainer wants the verbs to be consistent: what
+works after one command works after every command. Until now only
+`fileset` took `ls`, nothing took `rm`, and `config` alone said `unset`
+where every other noun says `remove`.
+
+- Every `list` has the alias `ls`: after `server`, `client`, `export`,
+  `grant`, `id` and `config`, after the same nouns under `irsync remote
+  SERVER` (which has no `server` or `id`), and at the top level
+  (`irsync ls HOST:PATH`). `fileset ls` stays.
+- Every `remove` has the alias `rm`, after the same nouns. The remote
+  `config` has no `remove`, so it has no `rm`.
+- `config unset` is renamed `config remove`, with the aliases `rm` and
+  `unset`, the word `git config` uses. This departs from
+  decision 1, "old spellings are removed, not aliased", for this one word.
+- An alias is the same command: the same options, output, exit codes and
+  checks. `id rm` still needs `-f`. Messages name the full word, so
+  `config unset` reports as `config remove`.
+- Aliases are documented. `--help` shows them, and the book states the
+  rule once in `management.md` and `command-line.md`, which the man
+  pages are built from. Examples use the full words.
+- A local path named `ls` is written `./ls` when it comes first, the
+  rule of decision 6. Before, `irsync ls HOST:PATH` pushed that file.
+- No other verb gets an alias.
+
+A test walks the command tree and fails when a `list` lacks `ls` or a
+`remove` lacks `rm`, so a new noun cannot forget them. Others check that
+each alias parses to the same command as its full word.
+
 ### What is true now
 
-Decisions 1 to 3, 5 and 6 stand; decision 7 replaced decision 4. Later work changed these details; the code and
+Decisions 1 to 3, 5, 6 and 8 stand; decision 7 replaced decision 4. Later work changed these details; the code and
 the book are the reference.
 
 - **The nouns.** `host` was split into `server` (a daemon this machine
@@ -868,7 +908,7 @@ the book are the reference.
 
 ## Implementation
 
-All six decisions are built. Where to look today:
+All the decisions are built. Where to look today:
 
 - Parsing, the global flags, the rewrite of short forms into `sync` and
   `list`, and the sync-flag check: `crates/irsync-cli/src/cli.rs`
@@ -895,7 +935,8 @@ All six decisions are built. Where to look today:
 ### How we know it works
 
 - `crates/irsync/tests/cli.rs`, which holds the parser tests
-  (`crates/irsync-cli/src/cli.rs` has none of its own): every noun and
+  (`crates/irsync-cli/src/cli.rs` has one of its own, that every `list`
+  has `ls` and every `remove` has `rm`): every noun and
   verb, the flags in each
   position, each short form parsing to the same command as its long
   form, filter order included, and `./sync` as a path.

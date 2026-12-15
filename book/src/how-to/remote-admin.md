@@ -60,7 +60,7 @@ The commands that work remotely:
 
 They take the same arguments as on the server; see
 [Management commands](../reference/management.md). Not remote: `config set`,
-`config unset`, `id` and `server`. Do those on the server.
+`config remove`, `id` and `server`. Do those on the server.
 
 The server answers each command. The lines it prints may name the server's
 own config path.
