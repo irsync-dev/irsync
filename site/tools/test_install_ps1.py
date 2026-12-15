@@ -361,7 +361,12 @@ exit 3
         stub.chmod(0o755)
 
     def run_install(self, *args):
-        env = base_env(os.pathsep.join([str(self.bin), "/usr/bin", "/bin"]))
+        # Only what the gh stand-in needs, so a real gh on the machine (as on
+        # GitHub's runners) is never found.
+        for tool in ("sh", "cp"):
+            if not (self.bin / tool).exists():
+                (self.bin / tool).symlink_to(shutil.which(tool))
+        env = base_env(str(self.bin))
         # Lets install.ps1 run off Windows, as in the other tests.
         env["IRSYNC_INSTALL_DOWNLOAD_DIR"] = str(self.tmp / "unused")
         return run_pwsh(args, env)
