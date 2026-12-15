@@ -8,10 +8,11 @@
 #   gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 #
 # It never builds or publishes a release, and creates no branch
-# (release-prepare.yml makes release-X.Y). It runs packages.yml and
-# publish-homebrew.yml (stable releases), publish-winget.yml and
-# publish-crates.yml (every release but a stable tag marked as a
-# pre-release) and the notes step for a GitHub Release that already exists.
+# (release-prepare.yml makes release-X.Y). It runs packages.yml,
+# publish-homebrew.yml, publish-winget.yml and publish-crates.yml (every
+# release but a stable tag marked as a pre-release; the first three in the
+# release's channel) and the notes step for a GitHub Release that already
+# exists.
 # All are safe to run again.
 #
 # crates.io trusts this workflow, by its file name, in the environment

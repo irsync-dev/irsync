@@ -163,8 +163,8 @@ class Base(unittest.TestCase):
         run("rpm", "--dbpath", db, "--import", f"{repo}/irsync.asc")
         return db
 
-    def packages_versions(self, repo, deb_arch):
-        p = f"{repo}/apt/dists/stable/main/binary-{deb_arch}/Packages"
+    def packages_versions(self, repo, deb_arch, channel="stable"):
+        p = f"{repo}/apt/dists/{channel}/main/binary-{deb_arch}/Packages"
         with open(p) as f:
             text = f.read()
         return re.findall(r"^Version: (\S+)$", text, re.M)
@@ -383,6 +383,108 @@ class Tests(Base):
         r = run(REPO_VERSION, "copy", repo, "0.9.9", repo + "-none", check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("missing", r.stderr)
+
+
+class ChannelTests(Base):
+    """stable, beta and alpha: each channel serves its own releases and those
+    above it, in its own apt suite and dnf repo (#523)."""
+
+    def rpm_dir(self, repo, channel, arch):
+        return f"{repo}/rpm/{arch}" if channel == "stable" else f"{repo}/rpm/{channel}/{arch}"
+
+    def rpm_versions(self, repo, channel, arch):
+        return sorted(re.search(r"irsync-(.*)-1\.", os.path.basename(p)).group(1)
+                      for p in glob.glob(f"{self.rpm_dir(repo, channel, arch)}/*.rpm"))
+
+    def assert_channels(self, repo, want):
+        for channel, versions in want.items():
+            for deb_arch, rpm_arch in ARCHES.values():
+                with self.subTest(channel=channel, arch=deb_arch):
+                    # apt writes a pre-release as 0.2.0~beta.1 (nfpm does that).
+                    self.assertEqual(sorted(self.packages_versions(repo, deb_arch, channel)),
+                                     sorted(v.replace("-", "~") for v in versions))
+                    self.assertEqual(self.rpm_versions(repo, channel, rpm_arch), sorted(versions))
+
+    def test_stable_goes_into_every_channel(self):
+        repo = self.new_repo()
+        self.update(repo, ["0.2.0"])
+        self.assert_channels(repo, {"stable": ["0.2.0"], "beta": ["0.2.0"], "alpha": ["0.2.0"]})
+
+    def test_pre_releases_stay_out_of_the_channels_above(self):
+        repo = self.new_repo()
+        self.update(repo, ["0.2.0-alpha.1", "0.2.0-beta.1"])
+        self.assert_channels(repo, {"stable": [], "beta": ["0.2.0-beta.1"],
+                                    "alpha": ["0.2.0-alpha.1", "0.2.0-beta.1"]})
+
+    def test_every_channel_is_signed_even_when_empty(self):
+        repo = self.new_repo()
+        self.update(repo, ["0.2.0-alpha.1"])
+        for channel in ("stable", "beta", "alpha"):
+            d = f"{repo}/apt/dists/{channel}"
+            run("gpg", "--verify", f"{d}/InRelease", env=self.env)
+            with open(f"{d}/Release") as f:
+                self.assertIn(f"Suite: {channel}\n", f.read())
+            for _, rpm_arch in ARCHES.values():
+                md = f"{self.rpm_dir(repo, channel, rpm_arch)}/repodata/repomd.xml"
+                run("gpg", "--verify", md + ".asc", md, env=self.env)
+        db = self.import_key(repo)
+        for _, rpm_arch in ARCHES.values():
+            for pkg in glob.glob(f"{self.rpm_dir(repo, 'alpha', rpm_arch)}/*.rpm"):
+                self.check_rpm_sig(pkg, db)
+
+    def test_prunes_each_channel_by_release_order(self):
+        # Stable sorts above its pre-releases, beta above alpha, and beta.10
+        # above beta.9.
+        repo = self.new_repo()
+        self.update(repo, ["0.1.0-alpha.1", "0.1.0-beta.9", "0.1.0-beta.10", "0.1.0",
+                           "0.1.1-alpha.1"], keep=3)
+        self.assert_channels(repo, {
+            "stable": ["0.1.0"],
+            "beta": ["0.1.0", "0.1.0-beta.10", "0.1.0-beta.9"],
+            "alpha": ["0.1.0", "0.1.0-beta.10", "0.1.1-alpha.1"],
+        })
+
+    def test_apt_and_rpm_order_a_pre_release_below_its_stable(self):
+        out = self.build("0.2.0-beta.1")
+        deb = f"{out}/irsync_0.2.0-beta.1_amd64.deb"
+        version = run("dpkg-deb", "-f", deb, "Version").stdout.strip()
+        self.assertEqual(version, "0.2.0~beta.1")
+        run("dpkg", "--compare-versions", version, "lt", "0.2.0")
+        rpm_version = run("rpm", "-qp", "--qf", "%{VERSION}",
+                          f"{out}/irsync-0.2.0-beta.1-1.x86_64.rpm").stdout.strip()
+        self.assertEqual(rpm_version, "0.2.0~beta.1")
+        r = run("rpm", "--eval", f"%{{lua: print(rpm.vercmp('{rpm_version}', '0.2.0'))}}")
+        self.assertEqual(r.stdout.strip(), "-1")
+
+    def test_has_and_copy_for_a_pre_release(self):
+        repo = self.new_repo()
+        out = repo + "-out"
+        self.assertTrue(self.publish(repo, "0.2.0-beta.1", out))
+        self.assertEqual(sorted(os.listdir(out)), [
+            "irsync-0.2.0-beta.1-1.aarch64.rpm", "irsync-0.2.0-beta.1-1.x86_64.rpm",
+            "irsync_0.2.0-beta.1_amd64.deb", "irsync_0.2.0-beta.1_arm64.deb"])
+        self.assertFalse(self.publish(repo, "0.2.0-beta.1", repo + "-out2"))
+        # Missing from the alpha channel only: built again.
+        os.remove(f"{repo}/rpm/alpha/x86_64/irsync-0.2.0-beta.1-1.x86_64.rpm")
+        self.assertTrue(self.publish(repo, "0.2.0-beta.1", repo + "-out3"))
+
+    def test_static_files_for_every_channel(self):
+        repo = self.new_repo()
+        self.update(repo, ["0.2.0"])
+        for name, channel in (("irsync.repo", None), ("irsync-beta.repo", "beta"),
+                              ("irsync-alpha.repo", "alpha")):
+            with open(f"{repo}/{name}") as f:
+                text = f.read()
+            self.assertIn("repo_gpgcheck=1", text)
+            path = f"rpm/{channel}/$basearch" if channel else "rpm/$basearch"
+            self.assertIn(f"baseurl=https://dist.irsync.org/{path}\n", text)
+
+    def test_not_a_release_version_fails(self):
+        repo = self.new_repo()
+        out = self.build("0.2.0-rc.1")
+        r = run(UPDATE, repo, out, "3", env=self.env, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a release version", r.stderr)
 
 
 class PassphraseTests(Base):

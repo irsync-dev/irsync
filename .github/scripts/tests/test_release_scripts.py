@@ -29,6 +29,7 @@ PREP_CHECK = os.path.join(SCRIPTS, "prepare-check.sh")
 PREP_BRANCH = os.path.join(SCRIPTS, "prepare-branch.sh")
 PREP_BUSY = os.path.join(SCRIPTS, "prepare-busy.sh")
 FORMULA_MAN = os.path.join(SCRIPTS, "formula-man-pages.sh")
+FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 HEADING = "## What's changed"
 REL = {"body": "", "isDraft": False, "isPrerelease": False}
@@ -510,10 +511,14 @@ class DistributeCheckTests(FakeGh):
                          {"packages": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
-    def test_prerelease_tag_gets_winget_crates_and_notes(self):
-        self.assertEqual(self.out(self.distribute("v1.2.3-beta.1", False, self.PRE)),
-                         {"packages": "false", "homebrew": "false", "winget": "true",
-                          "crates": "true", "notes": "true"})
+    def test_prerelease_tag_gets_everything_in_its_channel(self):
+        # #523: alphas and betas go to apt, dnf and Homebrew too, each in its
+        # own channel.
+        for tag in ("v1.2.3-beta.1", "v1.2.3-alpha.1"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.out(self.distribute(tag, False, self.PRE)),
+                                 {"packages": "true", "homebrew": "true", "winget": "true",
+                                  "crates": "true", "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PRE)),
@@ -570,6 +575,87 @@ class DistributeCheckTests(FakeGh):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
+
+
+class FormulaChannelTests(unittest.TestCase):
+    """formula-channel.sh: names dist's formula for the release's channel."""
+
+    CONFLICT = '  conflicts_with "irsync-dev/tap/{}", because: "both install irsync and fileset"'
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="formula-")
+        self.addCleanup(remove_tree, self.dir)
+        self.path = os.path.join(self.dir, "irsync.rb")
+        shutil.copy(FORMULA, self.path)
+
+    def run_script(self, tag, path=None):
+        return run_program([FORMULA_CHANNEL, path or self.path, tag], capture_output=True,
+                           text=True)
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def check(self, tag, name, cls, others):
+        r = self.run_script(tag)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), os.path.join(self.dir, name))
+        self.assertEqual(os.listdir(self.dir), [name])
+        text = self.read(name)
+        self.assertTrue(text.startswith(f"class {cls} < Formula\n"), text[:40])
+        lines = text.splitlines()
+        lic = next(i for i, l in enumerate(lines) if l.startswith("  license "))
+        self.assertEqual(lines[lic + 1:lic + 1 + len(others)],
+                         [self.CONFLICT.format(o) for o in others])
+        with open(FORMULA) as f:
+            old = f.read().splitlines()
+        self.assertEqual(len(lines), len(old) + len(others))
+        return text
+
+    def test_stable(self):
+        self.check("v1.2.3", "irsync.rb", "Irsync", ["irsync-beta", "irsync-alpha"])
+
+    def test_beta(self):
+        self.check("v1.2.3-beta.4", "irsync-beta.rb", "IrsyncBeta", ["irsync", "irsync-alpha"])
+
+    def test_alpha(self):
+        self.check("v1.2.3-alpha.1", "irsync-alpha.rb", "IrsyncAlpha", ["irsync", "irsync-beta"])
+
+    def test_idempotent(self):
+        once = self.check("v1.2.3-beta.4", "irsync-beta.rb", "IrsyncBeta",
+                          ["irsync", "irsync-alpha"])
+        r = self.run_script("v1.2.3-beta.4", os.path.join(self.dir, "irsync-beta.rb"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read("irsync-beta.rb"), once)
+
+    def test_bad_tag_fails(self):
+        with open(self.path) as f:
+            before = f.read()
+        r = self.run_script("v1.2.3-rc.1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.read("irsync.rb"), before)
+
+    def test_changed_template_fails(self):
+        for old, new in (("class Irsync < Formula", "class Other < Formula"),
+                         ('  license "MIT"\n', "")):
+            with self.subTest(old=old):
+                shutil.copy(FORMULA, self.path)
+                with open(self.path) as f:
+                    text = f.read().replace(old, new)
+                with open(self.path, "w") as f:
+                    f.write(text)
+                r = self.run_script("v1.2.3-beta.1")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("dist change its formula template", r.stderr)
+                self.assertEqual(os.listdir(self.dir), ["irsync.rb"])
+                self.assertEqual(self.read("irsync.rb"), text)
+
+    @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
+    def test_result_is_valid_ruby(self):
+        self.run_script("v1.2.3-alpha.1")
+        r = run_program(["ruby", "-c", os.path.join(self.dir, "irsync-alpha.rb")],
+                        capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class CratesToPublishTests(unittest.TestCase):

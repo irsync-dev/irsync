@@ -48,9 +48,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 ```
 
 To remove it all, run it again with `--uninstall` after `--beta`. Homebrew
-(`brew install irsync-dev/tap/irsync`) and apt and dnf
-([dist.irsync.org](https://dist.irsync.org)) work the same way from v0.1.0
-on. The tarballs on the
+(`brew install irsync-dev/tap/irsync`, or `irsync-beta` until v0.1.0) and
+apt and dnf ([dist.irsync.org](https://dist.irsync.org)) work the same way. The tarballs on the
 [GitHub Releases page](https://github.com/irsync-dev/irsync/releases) work
 too. All of them cover Linux on x86_64 and arm64 and macOS on Apple Silicon.
 

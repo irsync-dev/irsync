@@ -79,7 +79,8 @@ files. Until v0.1.0 is out, add `--beta`:
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta
 ```
 
-Homebrew, apt and dnf packages come from v0.1.0 on.
+Homebrew, apt and dnf have stable, beta and alpha channels; until v0.1.0,
+use beta (`brew install irsync-dev/tap/irsync-beta`).
 
 ### Windows
 

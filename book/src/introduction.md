@@ -65,14 +65,21 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 The Homebrew, apt and dnf packages install the man pages too. `cargo
 install` installs none.
 
-Homebrew (Linux and macOS), from v0.1.0 on:
+Homebrew (Linux and macOS):
 
 ```sh
 brew install irsync-dev/tap/irsync
 ```
 
-Debian, Ubuntu, Fedora and RHEL, from v0.1.0 on: the apt and dnf setup
-commands are on [dist.irsync.org](https://dist.irsync.org).
+Debian, Ubuntu, Fedora and RHEL: the apt and dnf setup commands are on
+[dist.irsync.org](https://dist.irsync.org).
+
+Both have three channels, like the install script: stable, beta (betas
+and stable releases) and alpha (all releases). Until v0.1.0 is out, use
+beta: `brew install irsync-dev/tap/irsync-beta`, or the `beta` channel on
+dist.irsync.org. Install only one of the three: each installs `irsync` and
+`fileset`. Pre-releases reach Homebrew, apt and dnf from the first one
+after v0.1.0-beta.10.
 
 On Windows 10 (version 1809 or later) and Windows 11, on x64 or ARM64,
 winget installs both programs and puts them on your `PATH`:

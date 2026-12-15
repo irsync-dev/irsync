@@ -1,4 +1,5 @@
-# Builds the .deb and .rpm packages for a stable release, adds them to the
+# Builds the .deb and .rpm packages for a release, adds them to the channels
+# that serve it (stable, beta, alpha; update-repo.sh, #523) of the
 # signed apt/dnf repo (irsync-dev/packages, served at https://dist.irsync.org)
 # and attests them. They are not attached to the GitHub Release: releases are
 # immutable once published. release-distribute.yml calls this, in the run
@@ -9,7 +10,7 @@
 # A re-run for a version the repo already has builds nothing and changes
 # nothing in the repo; it only attests the packages again.
 #
-# A dry run (pre-release tags allowed) builds, signs and checks everything,
+# A dry run builds, signs and checks everything,
 # and checks that the token may push to the packages repo, but attests and
 # pushes nothing. The result is a workflow artifact.
 
@@ -63,15 +64,12 @@ jobs:
           tool: uv@0.13.8
           fallback: none
 
+      # Every release tag gets packages, in its channel (#523). The check
+      # fails for anything that is not a release tag.
       - name: Work out the version
         run: |
           set -euo pipefail
-          prerelease=$(.github/scripts/check-release-tag.sh "$TAG")
-          # Only stable tags get packages. A dry run may use a pre-release.
-          if [ "$prerelease" != prerelease=false ] && [ "$DRY_RUN" != true ]; then
-            echo "::error::Tag '$TAG' is not a stable release tag (vX.Y.Z). No packages."
-            exit 1
-          fi
+          .github/scripts/check-release-tag.sh "$TAG"
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       - name: Install the packaging tools
