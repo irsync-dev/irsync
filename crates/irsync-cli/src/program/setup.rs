@@ -1,0 +1,436 @@
+//! `irsync setup`: sets this machine up as a client, a daemon or both, and
+//! keeps it set up (ADR-0046). It makes the keys for the roles chosen, and
+//! for the daemon writes, starts or restarts its user service, or starts it
+//! in the background.
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::Path;
+
+use anyhow::Context;
+use irsync_engine::config::file::Config;
+use irsync_engine::platform::Platform;
+
+use super::{file_paths, finish, id_path, write_key, IdRole};
+use crate::cli::{FilesArgs, LogArgs, SetupArgs};
+use crate::service::daemon::{self, DaemonOutcome};
+use crate::service::ServiceOutcome;
+
+/// A question `irsync setup` asks on the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+    /// "Use this machine as a client?" (default yes).
+    Client,
+    /// "Run a daemon on this machine?" (no default).
+    Daemon,
+}
+
+/// What the flags said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub client: Option<bool>,
+    pub daemon: Option<bool>,
+    /// `--yes`: the defaults for what is left (no daemon).
+    pub yes: bool,
+}
+
+/// The roles this machine has already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Present {
+    pub client: bool,
+    pub daemon: bool,
+}
+
+/// The roles to set up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub client: bool,
+    pub daemon: bool,
+    /// Nothing could be asked (no terminal) where a question was left: the
+    /// defaults were taken, and setup says so.
+    pub defaulted: bool,
+}
+
+/// Decides the roles. A flag decides its role. A machine that has a role
+/// already (a second run, after an upgrade say) keeps what it has and is
+/// asked nothing. Otherwise `ask` asks, when there is a terminal; with
+/// none, or with `--yes`, the client is on and the daemon off. Where no
+/// daemon can be set up (`daemon_here` false: Windows), the daemon is not
+/// asked about and `--daemon=yes` is refused.
+pub fn choose(
+    w: Wanted,
+    p: Present,
+    daemon_here: bool,
+    mut ask: Option<&mut dyn FnMut(Question) -> bool>,
+) -> Result<Choice, String> {
+    if w.daemon == Some(true) && !daemon_here {
+        return Err(
+            "there is no daemon on Windows yet; `irsync setup --daemon=no` sets up the client"
+                .into(),
+        );
+    }
+    let again = p.client || p.daemon;
+    let mut defaulted = false;
+    let mut decide = |flag: Option<bool>, had: bool, q: Question, default: bool| match flag {
+        Some(v) => v,
+        None if again => had,
+        None if w.yes => default,
+        None => match ask.as_mut() {
+            Some(ask) => ask(q),
+            None => {
+                defaulted = true;
+                default
+            }
+        },
+    };
+    let client = decide(w.client, p.client, Question::Client, true);
+    let daemon = if daemon_here {
+        decide(w.daemon, p.daemon, Question::Daemon, false)
+    } else {
+        false
+    };
+    Ok(Choice {
+        client,
+        daemon,
+        defaulted,
+    })
+}
+
+/// `irsync setup`: the lines it did on stderr, then one `ROLE ID` line
+/// per role this machine has on stdout, as `irsync id list` prints them.
+pub fn run(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> i32 {
+    finish("setup", setup(a, log, f))
+}
+
+fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
+    let paths = file_paths(f);
+    let settings = Config::load(&paths)?.settings;
+    let client_key = id_path(f, &settings, IdRole::Client);
+    let daemon_key = id_path(f, &settings, IdRole::Daemon);
+    let daemon_here = Platform::CURRENT.sets_up_a_daemon();
+    let present = Present {
+        client: exists(&client_key),
+        daemon: daemon_here && exists(&daemon_key) && daemon::installed(&settings.state_dir),
+    };
+    let wanted = Wanted {
+        client: a.client,
+        daemon: a.daemon,
+        yes: a.yes,
+    };
+    let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let mut on_terminal = ask_on_terminal;
+    let ask: Option<&mut dyn FnMut(Question) -> bool> = if terminal {
+        Some(&mut on_terminal)
+    } else {
+        None
+    };
+    let choice = choose(wanted, present, daemon_here, ask).map_err(anyhow::Error::msg)?;
+    if choice.defaulted {
+        // Said even with -q: what was chosen for the user.
+        eprintln!(
+            "irsync: no terminal to ask, so this machine is set up as {}; \
+             --client=yes|no and --daemon=yes|no choose",
+            match (choice.client, choice.daemon) {
+                (true, true) => "a client and a daemon",
+                (true, false) => "a client, without a daemon",
+                (false, true) => "a daemon, without a client",
+                (false, false) => "neither a client nor a daemon",
+            }
+        );
+    }
+    // Quiet: setup says what it made in its own words.
+    let quiet = LogArgs { quiet: true, ..log };
+    let mut ids = Vec::new();
+    if choice.client {
+        if !exists(&client_key) {
+            write_key(
+                f,
+                quiet,
+                &settings,
+                &client_key,
+                IdRole::Client.comment(),
+                false,
+            )?;
+            say!(
+                log,
+                "irsync: made the client identity {}",
+                client_key.display()
+            );
+        }
+        ids.push(("client", public_id(&client_key)?));
+    }
+    if choice.daemon {
+        if !exists(&daemon_key) {
+            // Never encrypted: a service starts it with no one to type a
+            // passphrase.
+            let plain = FilesArgs {
+                config: f.config.clone(),
+                passphrase_file: None,
+                identity: f.identity.clone(),
+            };
+            write_key(
+                &plain,
+                quiet,
+                &settings,
+                &daemon_key,
+                IdRole::Daemon.comment(),
+                false,
+            )?;
+            say!(
+                log,
+                "irsync: made the daemon identity {}",
+                daemon_key.display()
+            );
+        }
+        let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
+        let (outcome, service) = daemon::run(&paths, state, a.no_service, false)?;
+        for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
+            say!(log, "irsync: {line}");
+        }
+        ids.push(("daemon", public_id(&daemon_key)?));
+    } else if a.daemon == Some(false) && daemon_here {
+        let r = daemon::remove(&settings.state_dir)?;
+        if r.stopped {
+            say!(log, "irsync: stopped the daemon");
+        }
+        if let Some(file) = &r.service_file {
+            say!(log, "irsync: removed its service {}", file.display());
+        }
+        for line in &r.left {
+            say!(log, "irsync: {line}");
+        }
+        if !r.stopped && r.service_file.is_none() && r.left.is_empty() {
+            say!(log, "irsync: no daemon was set up here");
+        }
+        if exists(&daemon_key) {
+            say!(
+                log,
+                "irsync: kept the daemon identity {}",
+                daemon_key.display()
+            );
+        }
+    }
+    for (role, id) in ids {
+        println!("{role} {id}");
+    }
+    Ok(())
+}
+
+/// Whether anything is at `path`, a dangling link included.
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// The EndpointId of the key at `path`, from its public half: no
+/// passphrase needed.
+fn public_id(path: &Path) -> anyhow::Result<iroh::EndpointId> {
+    Ok(irsync_engine::identity::read_public(path, "")
+        .with_context(|| format!("reading {}", path.display()))?
+        .id)
+}
+
+/// What became of the daemon, and how it runs; `log` is where it keeps
+/// its own log outside systemd.
+fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String> {
+    const UNTIL: &str = "the daemon runs in the background until this machine reboots";
+    let log = log.display();
+    let mut out = Vec::new();
+    match d {
+        DaemonOutcome::Running => {}
+        DaemonOutcome::Reloaded => out.push("told the daemon to reload its settings".into()),
+        DaemonOutcome::Started => out.push("started the daemon".into()),
+        DaemonOutcome::Restarted { old_version } => out.push(format!(
+            "restarted the daemon on this build (was {old_version})"
+        )),
+        DaemonOutcome::Foreign { exe, version } => out.push(format!(
+            "another irsync daemon is running here ({}, {version}); left it alone",
+            exe.display()
+        )),
+    }
+    out.extend(match s {
+        ServiceOutcome::Systemd => Some(
+            "the daemon runs as a systemd user service (irsync.service), also after a \
+             reboot; its log: journalctl --user -u irsync"
+                .to_string(),
+        ),
+        ServiceOutcome::Launchd => Some(format!(
+            "the daemon runs as a launchd agent (org.irsync.daemon); after a reboot it \
+             starts when you log in. Its log: {log}"
+        )),
+        ServiceOutcome::Skipped => Some(format!("{UNTIL} (--no-service). Its log: {log}")),
+        ServiceOutcome::Unavailable => Some(format!(
+            "no systemd or launchd user session here: {UNTIL}. Its log: {log}"
+        )),
+        ServiceOutcome::Failed(e) => Some(format!(
+            "warning: could not make the daemon a user service: {}; {UNTIL}. Its log: {log}",
+            e.replace(['\r', '\n'], " ")
+        )),
+        ServiceOutcome::Foreign(p) => Some(format!(
+            "{} was not written by irsync; left it alone, and {UNTIL}. Its log: {log}",
+            p.display()
+        )),
+        ServiceOutcome::NotTouched => None,
+    });
+    out
+}
+
+/// Asks `q` on the terminal until it gets an answer. An empty answer takes
+/// the default where there is one; the end of input takes it too, or no.
+fn ask_on_terminal(q: Question) -> bool {
+    let (prompt, default) = match q {
+        Question::Client => (
+            "Use this machine as a client, to sync with servers? [Y/n] ",
+            Some(true),
+        ),
+        Question::Daemon => (
+            "Run a daemon on this machine, so others can sync with it? [y/n] ",
+            None,
+        ),
+    };
+    let stdin = std::io::stdin();
+    loop {
+        eprint!("irsync: {prompt}");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) | Err(_) => return default.unwrap_or(false),
+            Ok(_) => {}
+        }
+        match line.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => return true,
+            "n" | "no" => return false,
+            "" if default.is_some() => return default.unwrap_or(false),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRESH: Present = Present {
+        client: false,
+        daemon: false,
+    };
+
+    /// `choose` with a terminal that answers `answers` in turn; returns the
+    /// choice and the questions asked.
+    fn asked(
+        w: Wanted,
+        p: Present,
+        daemon_here: bool,
+        answers: &[bool],
+    ) -> (Result<Choice, String>, Vec<Question>) {
+        let mut asked = Vec::new();
+        let mut it = answers.iter();
+        let mut ask = |q: Question| {
+            asked.push(q);
+            *it.next().expect("asked more than expected")
+        };
+        let c = choose(w, p, daemon_here, Some(&mut ask));
+        (c, asked)
+    }
+
+    fn c(client: bool, daemon: bool, defaulted: bool) -> Choice {
+        Choice {
+            client,
+            daemon,
+            defaulted,
+        }
+    }
+
+    #[test]
+    fn a_terminal_is_asked_both_questions() {
+        let (r, q) = asked(Wanted::default(), FRESH, true, &[false, true]);
+        assert_eq!(r, Ok(c(false, true, false)));
+        assert_eq!(q, [Question::Client, Question::Daemon]);
+    }
+
+    #[test]
+    fn flags_answer_their_questions() {
+        let w = Wanted {
+            client: Some(false),
+            daemon: None,
+            yes: false,
+        };
+        let (r, q) = asked(w, FRESH, true, &[true]);
+        assert_eq!(r, Ok(c(false, true, false)));
+        assert_eq!(q, [Question::Daemon]);
+        let w = Wanted {
+            client: Some(true),
+            daemon: Some(true),
+            yes: false,
+        };
+        let (r, q) = asked(w, FRESH, true, &[]);
+        assert_eq!(r, Ok(c(true, true, false)));
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn yes_takes_the_defaults_and_asks_nothing() {
+        let w = Wanted {
+            yes: true,
+            ..Wanted::default()
+        };
+        let (r, q) = asked(w, FRESH, true, &[]);
+        assert_eq!(r, Ok(c(true, false, false)));
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn no_terminal_takes_the_defaults_and_says_so() {
+        assert_eq!(
+            choose(Wanted::default(), FRESH, true, None),
+            Ok(c(true, false, true))
+        );
+        // Nothing was left to ask: nothing to say.
+        let w = Wanted {
+            client: Some(true),
+            daemon: Some(false),
+            yes: false,
+        };
+        assert_eq!(choose(w, FRESH, true, None), Ok(c(true, false, false)));
+    }
+
+    #[test]
+    fn a_machine_with_a_role_keeps_what_it_has_and_is_asked_nothing() {
+        let daemon_only = Present {
+            client: false,
+            daemon: true,
+        };
+        let (r, q) = asked(Wanted::default(), daemon_only, true, &[]);
+        assert_eq!(r, Ok(c(false, true, false)));
+        assert!(q.is_empty());
+        assert_eq!(
+            choose(Wanted::default(), daemon_only, true, None),
+            Ok(c(false, true, false))
+        );
+        // A flag still adds a role or takes one away.
+        let w = Wanted {
+            client: Some(true),
+            daemon: Some(false),
+            yes: false,
+        };
+        assert_eq!(
+            choose(w, daemon_only, true, None),
+            Ok(c(true, false, false))
+        );
+    }
+
+    #[test]
+    fn without_a_daemon_here_the_daemon_is_not_asked_about_and_refused() {
+        let (r, q) = asked(Wanted::default(), FRESH, false, &[true]);
+        assert_eq!(r, Ok(c(true, false, false)));
+        assert_eq!(q, [Question::Client]);
+        assert_eq!(
+            choose(Wanted::default(), FRESH, false, None),
+            Ok(c(true, false, true))
+        );
+        let w = Wanted {
+            daemon: Some(true),
+            ..Wanted::default()
+        };
+        let e = choose(w, FRESH, false, None).unwrap_err();
+        assert!(e.contains("no daemon on Windows yet"), "{e}");
+    }
+}

@@ -369,6 +369,7 @@ the value can be changed back later the same way.
 | `irsync sync` | Copy files; the same as the rsync-style form. See [Operands](#operands). |
 | `irsync list` | List a host's exports, or the files under `HOST:PATH`. See [Operands](#operands). |
 | `irsync pair` | Set a server up over ssh and save it as a server. See [irsync pair](#irsync-pair). |
+| `irsync setup` | Set this machine up as a client, a daemon or both. See [irsync setup](#irsync-setup). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
@@ -456,11 +457,55 @@ Any other sync option given before a command is an error, for example
 `-a is a sync option and cannot be used with 'gc'`. That holds for `sync`
 and `list` too: write `irsync sync -av …`, not `irsync -av sync …`.
 
+### irsync setup
+
+```text
+irsync setup [--client=yes|no] [--daemon=yes|no]
+             [--yes] [--no-service] [--config PATH]
+             [--identity FILE] [--passphrase-file PATH] [-q]
+```
+
+Sets this machine up as a client, a daemon or both, and keeps it set up.
+
+- **As a client** it makes the client's key, when there is none.
+- **As a daemon** it makes the daemon's key, when there is none, and starts
+  the daemon as a user service: a systemd service on Linux, a launchd agent
+  on macOS, as `irsync pair` does on a server (see
+  [Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
+  With no service manager, or with `--no-service`, it starts the daemon in
+  the background, until the machine reboots.
+
+It asks what the flags leave open: "Use this machine as a client?" (Enter
+means yes) and "Run a daemon on this machine?" (no default; answer y or n).
+`--yes` asks nothing and takes a client without a daemon. With no terminal to
+ask on, as in a script, it does the same and says so.
+
+Run it again, after an upgrade say: a machine that has a role already keeps
+what it has and is asked nothing. A daemon that runs another build is
+restarted on this one. A flag still adds a role or takes one away:
+`--daemon=no` stops the daemon and removes the service file irsync wrote.
+`--client=no` and `--daemon=no` never remove a key. On Windows there is no
+daemon role yet: `--daemon=yes` is refused.
+
+It says on stderr what it did, ending with how the daemon runs and where its
+log is. On stdout it prints one line per role, as `irsync id list` does:
+`client` or `daemon`, a space, then the `EndpointId`. A new client key is
+encrypted with `--passphrase-file` when that is given; the daemon's key never
+is, since a service starts it with no one to type a passphrase.
+
+| Flag | Meaning |
+| --- | --- |
+| `--client=yes\|no` | Set this machine up as a client, or not. Asked when not given. |
+| `--daemon=yes\|no` | Run a daemon here, or stop the one irsync set up. Asked when not given. |
+| `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
+| `--no-service` | Start the daemon in the background, not as a user service. |
+
 ### irsync daemon
 
 ```text
 irsync daemon [--config PATH] [--passphrase-file PATH]
               [--listen ADDR]... [-v] [-q]
+              [--log-file FILE] [--log-size SIZE]
               [--run-as-root-i-know-what-i-am-doing]
 ```
 
@@ -483,6 +528,8 @@ change to the `[daemon]` settings.
 | `--config PATH` | The config file. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted daemon key from the first line of this file. |
 | `--listen ADDR` | Bind this socket (`ip:port`, `[ipv6]:port` or `host:port`; port 0 lets the system pick) instead of the config's `listen` list. Repeatable, at most one IPv4 and one IPv6. |
+| `--log-file FILE` | Write the log to `FILE` instead of stderr, and keep it small: at 10 MiB (`--log-size`) `FILE` moves to `FILE.1`, replacing the one there, and a new `FILE` begins. `irsync setup` runs the daemon with it wherever systemd does not keep the log. |
+| `--log-size SIZE` | The size at which `--log-file` moves to `FILE.1`, such as `50MiB`; at least `64KiB`. Overrides [`log_size`](configuration.md#daemon) under `[daemon]`, whose default is `10MiB`. |
 | `--run-as-root-i-know-what-i-am-doing` | Start even as root. Without it, or [`allow_root = true`](configuration.md#daemon) under `[daemon]`, the daemon refuses to run as root: it has not had a security audit, and as root any client with write access can create setuid files and device nodes. On Windows it is not checked: an elevated daemon starts like any other. |
 | `-v`, `--verbose` | Nothing extra; `-vv` and up log more. See [Flags every command takes](#flags-every-command-takes). |
 | `-q`, `--quiet` | Log errors only. |

@@ -231,7 +231,10 @@ listening on: 192.168.1.10:41235
 ```
 
 The daemon publishes its addresses so that a client holding its `EndpointId`
-can find it. Leave it running for the rest of the tutorial.
+can find it. Leave it running for the rest of the tutorial. To keep it running
+after you close the terminal and after a reboot, stop it with Ctrl-C and run
+`irsync setup --daemon=yes` instead; see
+[Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service).
 
 ### 5. Name the server on the client
 

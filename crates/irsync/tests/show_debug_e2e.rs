@@ -486,7 +486,7 @@ fn passphrase_value_never_printed() {
 #[cfg(target_os = "linux")]
 #[test]
 fn service_group_with_fake_systemctl() {
-    use irsync_cli::ssh::service::{unit_path, unit_text, Manager};
+    use irsync_cli::service::{unit_path, unit_text, Manager};
     let fx = fixture();
     fake_systemctl(&fx.fake_bin, "active");
     let exe = fx.exe.as_path();

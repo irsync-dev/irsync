@@ -7,8 +7,8 @@ use iroh::EndpointId;
 
 use super::client::{client_host_name, ensure_installed, probe, run_setup, Install, Rsh};
 use super::payload::Contents;
-use super::service::ServiceOutcome;
 use super::setup::{Created, DaemonOutcome, Dht, GrantOutcome, Limited, SetupReport};
+use crate::service::ServiceOutcome;
 use irsync_daemon::manage::{self, servers::ServerFlags};
 use irsync_engine::build_info::LONG_VERSION;
 use irsync_engine::config::names::valid_name;
@@ -574,9 +574,13 @@ pub fn howto(o: &Onboarded) -> Vec<String> {
     {
         return Vec::new();
     }
-    // The daemon irsync started holds this lock (beside its log); the
-    // service can't start until that daemon is stopped.
-    let lock = server_sibling(&o.report.log, "daemon.lock");
+    // The daemon irsync started holds this lock, in its state directory
+    // (an older irsync names none: its log was there too); the service
+    // can't start until that daemon is stopped.
+    let lock = match &o.report.state {
+        Some(s) => server_sibling(&s.join("x"), "daemon.lock"),
+        None => server_sibling(&o.report.log, "daemon.lock"),
+    };
     // The service starts only once the old daemon has let go of the lock.
     let stop = [
         format!("  pid=\"$(sed -n 's/^pid=//p' {})\"", shell_path(&lock)),
@@ -779,6 +783,7 @@ mod tests {
                 dht: Dht::On,
                 daemon,
                 log: PathBuf::from("/s/daemon.log"),
+                state: None,
                 relay: None,
                 addrs: Vec::new(),
                 // Says nothing, so each test adds only the lines it checks.
@@ -1028,6 +1033,14 @@ mod tests {
         at(
             &howto(&o),
             "  pid=\"$(sed -n 's/^pid=//p' '/srv/my state/daemon.lock')\"",
+        );
+        // A newer server names its state directory: the lock is there,
+        // wherever its log is.
+        o.report.log = PathBuf::from("/home/u/Library/Logs/irsync/daemon.log");
+        o.report.state = Some(PathBuf::from("/home/u/.local/state/irsync"));
+        at(
+            &howto(&o),
+            "  pid=\"$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)\"",
         );
     }
 

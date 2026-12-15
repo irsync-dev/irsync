@@ -242,6 +242,52 @@ pub fn parse_debug_addr(s: &str) -> Result<SocketAddr, String> {
         .map_err(|_| format!("bad debug address {s:?}: expected PORT or IP:PORT"))
 }
 
+/// The size at which the daemon's `--log-file` moves to `FILE.1` when the
+/// config names none: 10 MiB.
+pub const DEFAULT_LOG_SIZE: u64 = 10 << 20;
+
+/// The smallest log size: a few hundred lines, so a log is never all but
+/// empty right after it moved.
+pub const MIN_LOG_SIZE: u64 = 64 << 10;
+
+/// A log size: a whole number, then a unit or none. No unit is bytes;
+/// `K`, `M`, `G` and `KiB`, `MiB`, `GiB` are powers of 1024, `KB`, `MB`,
+/// `GB` powers of 1000, in any case. At least [`MIN_LOG_SIZE`].
+pub fn parse_log_size(s: &str) -> Result<u64, String> {
+    let bad = || format!("bad log size {s:?}: expected a size such as 10MiB, at least 64KiB");
+    let lower = s.trim().to_ascii_lowercase();
+    let split = lower
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(lower.len());
+    let (num, unit) = lower.split_at(split);
+    let n: u64 = num.parse().map_err(|_| bad())?;
+    let mult: u64 = match unit {
+        "" | "b" => 1,
+        "k" | "kib" => 1 << 10,
+        "m" | "mib" => 1 << 20,
+        "g" | "gib" => 1 << 30,
+        "kb" => 1_000,
+        "mb" => 1_000_000,
+        "gb" => 1_000_000_000,
+        _ => return Err(bad()),
+    };
+    match n.checked_mul(mult) {
+        Some(size) if size >= MIN_LOG_SIZE => Ok(size),
+        _ => Err(bad()),
+    }
+}
+
+/// `size` as [`parse_log_size`] reads it: in the largest of `GiB`, `MiB`
+/// and `KiB` that it is a whole number of, else in bytes.
+pub fn format_log_size(size: u64) -> String {
+    for (unit, shift) in [("GiB", 30), ("MiB", 20), ("KiB", 10)] {
+        if size >= 1 << shift && size.is_multiple_of(1 << shift) {
+            return format!("{}{unit}", size >> shift);
+        }
+    }
+    size.to_string()
+}
+
 /// `[defaults]` as the file says it, but for `identity` (see
 /// [`Settings::identity`]): a key left out is `None`. A dial decides
 /// each from here, the command line and the server's table in
@@ -302,6 +348,8 @@ pub struct DaemonSettings {
     pub allow_all_paths: bool,
     /// Let the daemon run as root (see `irsync daemon`'s refusal).
     pub allow_root: bool,
+    /// The size at which `--log-file` moves to `FILE.1`; read at start.
+    pub log_size: u64,
 }
 
 /// How OTLP export talks to the collector.
@@ -343,6 +391,7 @@ impl Default for DaemonSettings {
             debug_addr: None,
             allow_all_paths: true,
             allow_root: false,
+            log_size: DEFAULT_LOG_SIZE,
         }
     }
 }
@@ -449,6 +498,12 @@ impl DaemonSettings {
             debug_addr: d.debug_addr.as_deref().map(parse_debug_addr).transpose()?,
             allow_all_paths: d.allow_all_paths.unwrap_or(defaults.allow_all_paths),
             allow_root: d.allow_root.unwrap_or(defaults.allow_root),
+            log_size: d
+                .log_size
+                .as_deref()
+                .map(parse_log_size)
+                .transpose()?
+                .unwrap_or(defaults.log_size),
         })
     }
 }
@@ -522,6 +577,24 @@ impl Settings {
     /// The settings of a merged document (see [`super::file::Config`]).
     pub fn parse(text: &str, path: &Path) -> Result<Settings, ConfigError> {
         super::file::Config::parse(text, path).map(|c| c.settings)
+    }
+}
+
+#[cfg(test)]
+mod log_size_tests {
+    use super::{format_log_size, parse_log_size};
+
+    #[test]
+    fn a_log_size_reads_back_as_written() {
+        for (size, text) in [
+            (10 << 20, "10MiB"),
+            (64 << 10, "64KiB"),
+            (1 << 30, "1GiB"),
+            (100_000, "100000"),
+        ] {
+            assert_eq!(format_log_size(size), text);
+            assert_eq!(parse_log_size(text), Ok(size));
+        }
     }
 }
 

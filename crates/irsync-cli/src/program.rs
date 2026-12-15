@@ -59,6 +59,9 @@ macro_rules! say_out {
     };
 }
 
+// After the macros above, which it uses.
+mod setup;
+
 pub fn main() {
     let mut args = Args::parse();
     args.local_paths();
@@ -100,6 +103,7 @@ pub fn main() {
             std::process::exit(run_pair(a, &opts, log, files))
         }
         Some(Command::Show(s)) => std::process::exit(show::run(s, log, files)),
+        Some(Command::Setup(a)) => std::process::exit(setup::run(a, log, files)),
         Some(Command::Man(m)) => {
             std::process::exit(irsync_man::run(m, irsync_man::Page::Irsync, "irsync"))
         }
@@ -920,6 +924,18 @@ fn running_as_root() -> bool {
     irsync_engine::platform::is_root()
 }
 
+/// The daemon's `--log-file`, its folder made for the owner only when
+/// missing; it moves to `FILE.1` at `limit` bytes (see
+/// [`telemetry::rotating`]).
+fn open_daemon_log(path: &Path, limit: u64) -> anyhow::Result<telemetry::rotating::RotatingFile> {
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        irsync_engine::fs::private::create_dir_all(dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    telemetry::rotating::RotatingFile::with_limit(path, limit)
+        .with_context(|| format!("opening {}", path.display()))
+}
+
 fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
@@ -953,21 +969,37 @@ fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {
         }
     };
     let debug_addr = settings.daemon.debug_addr;
+    // `--log-file`: opened before anything is logged, so no line is lost.
+    // `--log-size` wins over the config's `log_size`.
+    let log_size = d.log_size.unwrap_or(settings.daemon.log_size);
+    let log_file = match d
+        .log_file
+        .as_deref()
+        .map(|p| open_daemon_log(p, log_size))
+        .transpose()
+    {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("irsync daemon: {e:#}");
+            return 1;
+        }
+    };
     let mut telemetry = {
         let _rt = rt.enter();
-        init_telemetry(
-            TelemetryConfig {
-                side: Side::Daemon,
-                log_default: log_default(log.verbose.saturating_sub(1), log.quiet).to_string(),
-                // A daemon's log is read later: each line keeps its time.
-                log_style: LogStyle::Full,
-                summary: false,
-                debug_addr,
-                otlp: OtlpConfig::resolve(&settings.telemetry),
-                trace_files: trace_files_from_env(),
-            },
-            std::io::stderr,
-        )
+        let cfg = TelemetryConfig {
+            side: Side::Daemon,
+            log_default: log_default(log.verbose.saturating_sub(1), log.quiet).to_string(),
+            // A daemon's log is read later: each line keeps its time.
+            log_style: LogStyle::Full,
+            summary: false,
+            debug_addr,
+            otlp: OtlpConfig::resolve(&settings.telemetry),
+            trace_files: trace_files_from_env(),
+        };
+        match log_file {
+            Some(f) => init_telemetry(cfg, f),
+            None => init_telemetry(cfg, std::io::stderr),
+        }
     };
 
     // Printed, not logged: -q and RUST_LOG must not hide it.

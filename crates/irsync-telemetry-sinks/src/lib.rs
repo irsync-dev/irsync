@@ -14,6 +14,7 @@ pub mod otel;
 #[cfg(feature = "otel")]
 pub mod otel_bridge;
 pub mod plain;
+pub mod rotating;
 
 pub use init::{init, OtlpConfig, Telemetry, TelemetryConfig};
 pub use plain::LogStyle;

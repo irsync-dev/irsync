@@ -27,7 +27,7 @@ use toml_edit::DocumentMut;
 
 use super::node::Node;
 use crate::cli::FilesArgs;
-use crate::ssh::service::{self, Manager};
+use crate::service::{self, Manager};
 
 /// How long an index file may stay locked by another process before it
 /// is that file's error.
@@ -501,7 +501,7 @@ impl<'a> Facts<'a> {
     pub fn service(&self) -> &Node {
         self.service.get_or_init(|| {
             let log_file = || {
-                let path = service::daemon_log(&self.settings().state_dir);
+                let path = service::daemon::log_path(&self.settings().state_dir);
                 let n = Node::map()
                     .with("kind", "file")
                     .with("path", Node::path(&path));

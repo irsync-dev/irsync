@@ -136,6 +136,7 @@ fn daemon(d: &pb::Daemon) -> Keys<'_> {
     k.string("debug_addr", d.debug_addr.as_deref());
     k.bool("allow_all_paths", d.allow_all_paths);
     k.bool("allow_root", d.allow_root);
+    k.string("log_size", d.log_size.as_deref());
     k
 }
 

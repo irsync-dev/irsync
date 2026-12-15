@@ -185,6 +185,7 @@ pub struct Daemon {
 struct StartOnly {
     state_dir: PathBuf,
     debug_addr: Option<SocketAddr>,
+    log_size: u64,
     telemetry: TelemetrySettings,
 }
 
@@ -193,6 +194,7 @@ impl StartOnly {
         StartOnly {
             state_dir: settings.state_dir.clone(),
             debug_addr: settings.daemon.debug_addr,
+            log_size: settings.daemon.log_size,
             telemetry: settings.telemetry.clone(),
         }
     }
@@ -209,6 +211,12 @@ impl StartOnly {
                 Some(a) => format!("debug_addr changed to {a}"),
                 None => "debug_addr was removed".to_string(),
             });
+        }
+        if now.log_size != self.log_size {
+            changed.push(format!(
+                "log_size changed to {}",
+                irsync_engine::config::settings::format_log_size(now.log_size)
+            ));
         }
         if now.telemetry != self.telemetry {
             changed.push("[telemetry] changed".to_string());
@@ -1716,6 +1724,7 @@ mod banner_tests {
         after.state_dir = PathBuf::from("/elsewhere");
         after.daemon.debug_addr = Some(SocketAddr::from(([127, 0, 0, 1], 9464)));
         after.telemetry.otlp_endpoint = Some("http://c:4318".parse().unwrap());
+        after.daemon.log_size = 5 << 20;
         // A setting a reload applies is not named.
         after.daemon.portmap = !before.daemon.portmap;
         assert_eq!(
@@ -1723,6 +1732,7 @@ mod banner_tests {
             [
                 "state_dir changed to /elsewhere; it takes effect at the next start",
                 "debug_addr changed to 127.0.0.1:9464; it takes effect at the next start",
+                "log_size changed to 5MiB; it takes effect at the next start",
                 "[telemetry] changed; it takes effect at the next start",
             ]
         );

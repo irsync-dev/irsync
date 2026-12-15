@@ -2,7 +2,9 @@
 
 `irsync daemon` runs in the foreground and never puts itself in the
 background. Let a service manager start it, restart it and collect its logs:
-systemd on Linux, launchd on macOS. On Windows irsync has no service of its
+systemd on Linux, launchd on macOS. `irsync setup --daemon=yes` sets that up
+for your own account; see
+[Run the daemon as a user service](#run-the-daemon-as-a-user-service). On Windows irsync has no service of its
 own yet; see [Known limitations](../reference/limitations.md#windows). Its
 flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
@@ -104,33 +106,49 @@ account, or set the daemon up by hand as described above.
 
 ## Run the daemon as a user service
 
-`irsync pair` makes the daemon a user service, so it keeps running and starts
-again after a reboot. It writes one of these files, each marked
-`Written by irsync pair`:
+On the server, run:
 
-- On Linux, `~/.config/systemd/user/irsync.service`. `pair` also turns on
+```sh
+irsync setup --daemon=yes
+```
+
+It makes the daemon's key when there is none and makes the daemon a user
+service, so it keeps running and starts again after a reboot. `irsync pair`
+does the same on a server it sets up. Either writes one of these files, each
+marked `Written by irsync pair`:
+
+- On Linux, `~/.config/systemd/user/irsync.service`. It also turns on
   `loginctl enable-linger`, so the service runs when you are not logged in.
 - On macOS, `~/Library/LaunchAgents/org.irsync.daemon.plist`, a launchd
   agent. After a reboot it starts only once someone logs in on the Mac.
 
 The file runs `irsync daemon -vv --config` with the full paths of the
 binary and of the server's config file, so the service finds the same
-config as `pair` did.
+config as `setup` or `pair` did.
+
+After an upgrade, run `irsync setup` again: it keeps the daemon and restarts
+it on the new build. `irsync setup --daemon=no` stops the daemon and removes
+the file; the keys stay.
 
 irsync never changes a service file it did not write. If such a file starts
-`daemon` with the same `irsync` binary that `pair` installed (as the one in
-the steps below does), `pair` uses it as it is. If it starts anything else,
-`pair` leaves it alone, starts the daemon in the background instead, and
-prints the steps below. It does the same on a server with no systemd or
-launchd user session. `irsync pair --no-service`, which you pass for a
-daemon you run your own way, also starts it in the background. A background
-daemon runs under your account until the server reboots. Nothing starts it
-again: run `irsync pair myserver` from the client when it has stopped.
+`daemon` with the same `irsync` binary (as the one in the steps below does),
+`setup` and `pair` use it as it is. If it starts anything else, they leave it
+alone and start the daemon in the background instead; `pair` also prints the
+steps below. They do the same on a server with no systemd or launchd user
+session. `--no-service`, which you pass for a daemon you run your own way,
+also starts it in the background. A background daemon runs under your account
+until the server reboots. Nothing starts it again: run `irsync setup` there,
+or `irsync pair myserver` from the client, when it has stopped.
 
 Where the daemon writes its log depends on how it runs. As a systemd service,
-its output goes to the service manager: `journalctl --user -u irsync`. The
-launchd agent on macOS, and a daemon that `pair` started in the background,
-write `~/.local/state/irsync/daemon.log`.
+its output goes to the service manager: `journalctl --user -u irsync`.
+Otherwise the daemon writes its own log and keeps it small: at 10 MiB it moves
+to `daemon.log.1` and a new one begins. To keep more or less, set it in the
+config and restart the daemon: `irsync config set daemon.log_size 50MiB`. On macOS, for the launchd agent and a
+daemon in the background alike, that is `~/Library/Logs/irsync/daemon.log`,
+which the Console app shows; elsewhere a background daemon writes
+`~/.local/state/irsync/daemon.log`. What the daemon prints before its log is
+open, such as an error it stops with at start, goes to `daemon.err` beside it.
 
 To make the service yourself, the steps are these.
 
@@ -291,8 +309,9 @@ disks. Like `read_only`, the setting is read on every connection.
 
 ## Logs
 
-The daemon logs to stderr; journald and launchd's `StandardErrorPath` capture
-it. The default level is `warn`: the daemon logs warnings and errors only.
+The daemon logs to stderr, where journald captures it, or to the file
+`--log-file` names, which it keeps small itself (see
+[Run the daemon as a user service](#run-the-daemon-as-a-user-service)). The default level is `warn`: the daemon logs warnings and errors only.
 `-vv` gives info logs, which is what a service wants in its journal; `-vvv`
 gives debug, `-vvvv` trace, and `-vvvvv` trace plus every protocol message,
 as on the client. `-q` lowers it to errors only. `RUST_LOG` overrides all of

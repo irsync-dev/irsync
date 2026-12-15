@@ -3,7 +3,7 @@ pub mod progress;
 use clap::{ArgAction, Args as _, CommandFactory, FromArgMatches, Parser, Subcommand};
 use irsync_client::Operands;
 use irsync_engine::config::duration;
-use irsync_engine::config::settings::{parse_debug_addr, PqKeyExchange};
+use irsync_engine::config::settings::{parse_debug_addr, parse_log_size, PqKeyExchange};
 use irsync_engine::location::Location;
 pub use irsync_engine::location::UsageError;
 use irsync_engine::net::addr::HostPort;
@@ -732,6 +732,12 @@ pub enum Command {
     /// used only here.
     #[command(after_help = examples::PAIR, arg_required_else_help = true)]
     Pair(PairArgs),
+    /// Set this machine up as a client, a daemon or both: make their keys,
+    /// and run the daemon as a user service (systemd or launchd), or in
+    /// the background. Asks what the flags leave open. Run it again after
+    /// an upgrade: it keeps the roles and restarts the daemon on the new
+    /// build.
+    Setup(SetupArgs),
     /// Show the config files, identities, servers, clients and exports.
     Show(ShowArgs),
     /// Show the manual: irsync(1), or the page named, irsync.toml(5) or
@@ -1409,6 +1415,37 @@ pub struct DaemonArgs {
     /// device nodes. The config key `daemon.allow_root` does the same.
     #[arg(long = "run-as-root-i-know-what-i-am-doing")]
     pub run_as_root: bool,
+    /// Write the log to FILE instead of stderr, and keep it small: at 10 MiB
+    /// (--log-size) FILE moves to FILE.1, replacing the one there, and a
+    /// new FILE begins. `irsync setup` runs the daemon with it, except
+    /// under systemd, whose journal keeps the log.
+    #[arg(long, value_name = "FILE")]
+    pub log_file: Option<PathBuf>,
+    /// The size at which --log-file moves to FILE.1, such as 50MiB; at
+    /// least 64KiB. Overrides `log_size` in the config's [daemon].
+    #[arg(long, value_name = "SIZE", value_parser = parse_log_size)]
+    pub log_size: Option<u64>,
+}
+
+/// `irsync setup`.
+#[derive(Debug, clap::Args)]
+pub struct SetupArgs {
+    /// Set this machine up as a client: make its key. Asked when not given
+    /// (default yes).
+    #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
+    pub client: Option<bool>,
+    /// Run a daemon here, so others can sync with this machine: make its
+    /// key and run it as a user service. `no` stops it and removes the
+    /// service irsync wrote; the keys stay. Asked when not given.
+    #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
+    pub daemon: Option<bool>,
+    /// Ask nothing: the defaults for what the flags leave (a client, no
+    /// daemon).
+    #[arg(long)]
+    pub yes: bool,
+    /// Start the daemon in the background, not as a user service.
+    #[arg(long)]
+    pub no_service: bool,
 }
 
 /// rsync's rate syntax: a number, decimals allowed (`1.5M`), then an optional

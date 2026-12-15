@@ -280,6 +280,10 @@ fn defaults_for_settings_keys() {
         default_of(&p("daemon.max_dormant_sessions_per_key")),
         Some(vec!["25".into()])
     );
+    assert_eq!(
+        default_of(&p("daemon.log_size")),
+        Some(vec!["10MiB".into()])
+    );
     assert_eq!(default_of(&p("daemon.portmap")), Some(vec!["true".into()]));
     assert_eq!(default_of(&p("daemon.listen")), Some(vec![]));
     assert_eq!(default_of(&p("daemon.relay")), Some(vec!["connect".into()]));
@@ -626,6 +630,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("daemon.debug_addr", &["127.0.0.1:9000"]),
     ("daemon.allow_all_paths", &["false"]),
     ("daemon.allow_root", &["true"]),
+    ("daemon.log_size", &["20MiB"]),
     ("daemon.dht", &["false"]),
     ("daemon.dns", &["false"]),
     ("daemon.mdns", &["false"]),

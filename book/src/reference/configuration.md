@@ -63,6 +63,7 @@ pq_key_exchange = "prefer"   # or "require"
 debug_addr = "127.0.0.1:9464"            # no default: off
 allow_all_paths = true       # false: ignore all_paths
 allow_root = false           # true: let the daemon run as root
+log_size = "10MiB"           # when it writes its own log
 
 [telemetry]
 otlp_endpoint = "http://localhost:4318"  # no default: off
@@ -278,8 +279,8 @@ file without it is read as version 2. Any other version is an error.
 ## Daemon
 
 `[daemon]` configures `irsync daemon`. On SIGHUP the daemon re-reads this
-table and rebinds. Changes to `debug_addr`, to `[telemetry]` and to the
-top-level `state_dir` take effect at the next start; the reload logs each at
+table and rebinds. Changes to `debug_addr`, `log_size`, to `[telemetry]` and to
+the top-level `state_dir` take effect at the next start; the reload logs each at
 `warn`. Windows has no SIGHUP: there a change to this table takes effect when
 the daemon is restarted.
 
@@ -301,6 +302,7 @@ the daemon is restarted.
 | `debug_addr` | off | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. |
 | `allow_all_paths` | `true` | Honour every client's `all_paths`. `false`: the daemon ignores `all_paths` and makes no automatic exports, so clients reach only the exports granted to them. |
 | `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). Not checked on Windows, where an elevated daemon starts like any other. |
+| `log_size` | `10MiB` | When the daemon writes its own log (`--log-file`, as under `irsync setup` outside systemd), the size at which the log moves to `FILE.1` and a new one begins. A number of bytes, or with `KiB`, `MiB`, `GiB` (also `K`, `M`, `G`) or `KB`, `MB`, `GB`; at least `64KiB`. Flag: `--log-size`. |
 
 ## Telemetry
 

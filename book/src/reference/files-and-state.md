@@ -65,7 +65,8 @@ path counts as unset. irsync then never falls back to the current directory:
 | `index/<hash>.sqlite` | The database of an older irsync, if one ran here. It is left as it was; `irsync gc` removes it once no process has it open. |
 | `daemon.lock` | Held by the running daemon, so a second daemon with the same state directory refuses to start. It holds the daemon's `pid`, the path of its program (`exe`) and its `version`, one `key=value` line each. `irsync pair` reads it to tell whether a daemon runs and which build it is. |
 | `daemon.addr` | Where the running daemon can be reached right now: its `pid`, its home `relay` and each direct `addr`, one `key=value` line each, rewritten whenever they change. The daemon removes it when it stops cleanly; a daemon that is killed leaves it behind, with the `pid` of a process that has gone. `irsync pair` passes them to the client, so the first sync to a daemon it just started does not wait for the daemon to appear in the DHT or DNS. |
-| `daemon.log` | The log of a daemon that `irsync pair` started in the background or made a launchd agent on macOS, at info level (`-vv`). A daemon that runs as a systemd service logs to the service manager (`journalctl --user -u irsync`). A daemon you start yourself logs to stderr instead. |
+| `daemon.log`, `daemon.log.1` | The log of a daemon that `irsync setup` or `irsync pair` started in the background, at info level (`-vv`); on macOS it is in `~/Library/Logs/irsync/` instead, for the launchd agent too. The daemon keeps it small itself: at 10 MiB the log moves to `daemon.log.1` and a new one begins, so at most about 20 MiB stay. [`log_size`](configuration.md#daemon) under `[daemon]` changes the 10 MiB. A daemon that runs as a systemd service logs to the service manager (`journalctl --user -u irsync`). A daemon you start yourself logs to stderr, or to the file its `--log-file` names. |
+| `daemon.err` | Beside `daemon.log`: what such a daemon printed before its log was open, such as the error it stopped with at start. Begun afresh each time it starts. |
 
 Each database holds:
 
@@ -80,7 +81,7 @@ Exports with the same path share one database.
 
 The databases hold the name and hashes of every file in the root. The `index`
 directory is therefore kept at mode 0700, and irsync creates a missing state
-directory with mode 0700 too. `daemon.log` is created with mode 0600.
+directory with mode 0700 too. `daemon.log` and `daemon.err` are created with mode 0600.
 
 The whole directory is safe to delete. The next sync rebuilds what it needs,
 at the cost of hashing files again and of losing the sessions that could have
@@ -118,9 +119,8 @@ come only if they sit beside the client's `irsync`. It replaces an `irsync` ther
 different build. It does not touch an `irsync` installed elsewhere.
 Over ssh it then runs `irsync
 ssh-setup`, a hidden command that grants the client, makes the daemon's key
-when it is missing and starts the daemon, as a user service when it can: `~/.config/systemd/user/irsync.service` on Linux or `~/Library/LaunchAgents/org.irsync.daemon.plist` on macOS, each marked "Written by irsync pair". The server's config, keys and state
-are the usual ones above; a daemon it starts in the background writes `daemon.log` in the
-state directory. `pair` cannot set up a Windows server yet.
+when it is missing and starts the daemon as `irsync setup` does, as a user service when it can: `~/.config/systemd/user/irsync.service` on Linux or `~/Library/LaunchAgents/org.irsync.daemon.plist` on macOS, each marked "Written by irsync pair". The server's config, keys, state and
+`daemon.log` are the usual ones above. `pair` cannot set up a Windows server yet.
 
 ## In the synced trees
 
