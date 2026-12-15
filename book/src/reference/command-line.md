@@ -274,7 +274,11 @@ directory where the gap was found. `--ignore-errors` deletes anyway. Combine
 As in rsync, a sync prints nothing on stdout by default. Errors and warnings
 go to stderr, each failed file as it fails. `-v` lists each file transferred
 and ends with the `sent … received …` and `total size is …` lines; `-q`
-prints errors only.
+prints errors only. As in rsync, `sent` and `received` count what irsync
+wrote to and read from its streams: the protocol's messages and the file
+data in them. QUIC's headers, encryption, acknowledgements and lost
+packets sent again are left out, so `speedup` compares with rsync's. The
+`network` line of `-vv` shows the UDP bytes, which include them.
 
 With `--progress` (or `-P`) on a terminal, the client draws a live block at the bottom of the screen: the
 listing walk on both sides, a transfer bar with rsync's percent semantics, one

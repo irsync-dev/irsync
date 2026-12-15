@@ -386,6 +386,8 @@ pub(super) struct Ctx {
     pub meter: Arc<Meter>,
     /// What this side's heartbeats tell the peer.
     pub busy: Arc<super::Busy>,
+    /// The bytes of the frames this side wrote and read on this connection.
+    pub stream_bytes: Arc<crate::net::frame::StreamBytes>,
     /// Drop the connection after this long without activity.
     pub idle_timeout: Option<Duration>,
     #[cfg(feature = "test-hooks")]
@@ -866,6 +868,7 @@ pub(super) async fn run_client_inner(
         activity,
         meter,
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: opts.idle_timeout.filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
         fault: None,
@@ -1582,6 +1585,7 @@ fn daemon_ctx(
         activity,
         meter,
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: Some(shared.idle_timeout.unwrap_or(DAEMON_IDLE_TIMEOUT))
             .filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
@@ -1754,6 +1758,7 @@ where
     let (out, mut writer) = control::spawn_writer(
         send,
         ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         out_ceiling(&ctx.hooks, sends),
         control_tap.clone(),
@@ -1765,6 +1770,7 @@ where
     let (listing_out, listing_gate, listing_writer) = listing_stream::spawn_listing_writer(
         listing_send,
         ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         listing_tap.clone(),
         &scope,
@@ -1780,6 +1786,7 @@ where
         },
         (!sends && !ctx.opts.numeric_ids).then(crate::fs::ids::IdMap::new),
         peer_ev_tx.clone(),
+        ctx.stream_bytes.clone(),
         &ctx.hooks,
         ctx.bus.clone(),
         ctx.activity.clone(),
@@ -1790,6 +1797,7 @@ where
     let reader = control::spawn_reader::<P>(
         recv,
         peer_ev_tx,
+        ctx.stream_bytes.clone(),
         ctx.bus.clone(),
         ctx.activity.clone(),
         ctx.progress.clone(),
@@ -2045,8 +2053,8 @@ fn record_session(m: &Meter, out: Option<&Outcome>) {
         ("irsync_entries_listed_total", "kind", "directory", l.dir),
         ("irsync_entries_listed_total", "kind", "symlink", l.link),
         ("irsync_entries_listed_total", "kind", "special", l.special),
-        ("irsync_wire_bytes_total", "dir", "tx", o.bytes_sent),
-        ("irsync_wire_bytes_total", "dir", "rx", o.bytes_received),
+        ("irsync_wire_bytes_total", "dir", "tx", o.wire_sent),
+        ("irsync_wire_bytes_total", "dir", "rx", o.wire_received),
     ];
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
@@ -2171,6 +2179,7 @@ pub(super) async fn test_ctx() -> TestCtx {
         activity: Arc::default(),
         meter: Meter::new(Side::Client, Role::Sender, None, false),
         busy: Arc::default(),
+        stream_bytes: Arc::default(),
         idle_timeout: None,
         #[cfg(feature = "test-hooks")]
         fault: None,

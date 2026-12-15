@@ -42,6 +42,11 @@ that also holds against a quantum computer; `X25519` means the other side
 does not offer it. See
 [Networking](../explanation/networking.md#tls-13-inside-quic).
 
+`network` counts UDP bytes: the session's messages and file data plus
+what QUIC adds (headers, encryption, acknowledgements, lost packets sent
+again). The `sent … received …` line of `-v` counts the messages and file
+data alone, as rsync does, so it is a few percent lower.
+
 `busy` and `waiting` show the wall time during which each activity ran,
 followed by `×N` when on average N tasks, 1.5 or more, ran it at once. `waiting peer` is time this side
 had nothing to do. What each activity covers is in

@@ -29,7 +29,7 @@ use crate::filter::{FilterSet, Verdict};
 use crate::fs::paths::RelPath;
 use crate::hasher::Hasher;
 use crate::index::{IndexHandle, Updated};
-use crate::net::frame::{read_msg_tapped, write_msg_tapped};
+use crate::net::frame::{read_msg_tapped, write_msg_tapped, StreamBytes};
 use crate::net::tap::StreamTap;
 use crate::plan::PathView;
 use crate::scan::{walk_below, ScanEvent, ScanItem, ScanSummary, WalkOpts, WALK_THREADS};
@@ -409,6 +409,7 @@ impl<F: CtrlFrame, M> Out<F, M> {
 pub(super) fn spawn_writer<F: CtrlFrame + crate::net::tap::WireMsg, M: Send + 'static>(
     mut send: SendStream,
     events: mpsc::UnboundedSender<Ev<M>>,
+    bytes: Arc<StreamBytes>,
     hooks: &super::SideHooks,
     ceiling: usize,
     tap: StreamTap,
@@ -432,6 +433,7 @@ pub(super) fn spawn_writer<F: CtrlFrame + crate::net::tap::WireMsg, M: Send + 's
                     let _ = writer_events.send(Ev::WriterFailed(format!("control stream: {e}")));
                     return;
                 }
+                bytes.sent(&c);
             }
             written.release(q.paced);
             unqueued.sub(q.len);
@@ -486,6 +488,7 @@ pub(super) enum Listed {
 pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     recv: RecvStream,
     events: PeerTx<P::Msg>,
+    bytes: Arc<StreamBytes>,
     bus: super::EventBus,
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
@@ -494,7 +497,7 @@ pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     scope: &super::span_scope::SpanScope,
 ) -> JoinHandle<()> {
     scope.spawn(read_control::<P, _>(
-        recv, events, bus, activity, progress, scan, tap,
+        recv, events, bytes, bus, activity, progress, scan, tap,
     ))
 }
 
@@ -523,9 +526,11 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<R> {
 }
 
 /// The reader's loop; see [`spawn_reader`].
+#[allow(clippy::too_many_arguments)]
 async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::AsyncRead + Unpin>(
     recv: R,
     events: PeerTx<P::Msg>,
+    bytes: Arc<StreamBytes>,
     bus: super::EventBus,
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
@@ -539,6 +544,9 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
     loop {
         // Activity is counted per read, in `Counted`.
         let frame = read_msg_tapped::<P, _>(&mut recv, &tap).await;
+        if let Ok(Some(f)) = &frame {
+            bytes.received(f);
+        }
         match frame.map(|f| f.map(P::into_msg)) {
             Ok(Some(Some(msg))) => match P::side_info(msg) {
                 // Counted as activity by `Counted`; it also carries the peer's
@@ -1493,6 +1501,7 @@ mod tests {
         let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
             bytes,
             tx,
+            Arc::default(),
             super::super::EventBus::default(),
             Arc::default(),
             Arc::default(),
@@ -1573,6 +1582,7 @@ mod tests {
         let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
             r,
             tx,
+            Arc::default(),
             super::super::EventBus::default(),
             activity.clone(),
             Arc::default(),
@@ -1606,6 +1616,7 @@ mod tests {
             let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
                 r,
                 tx,
+                Arc::default(),
                 super::super::EventBus::default(),
                 Arc::default(),
                 progress.clone(),

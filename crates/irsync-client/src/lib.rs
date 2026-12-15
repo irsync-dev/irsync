@@ -253,6 +253,8 @@ pub async fn sync(
             files_hashed: 0,
             bytes_sent: 0,
             bytes_received: 0,
+            wire_sent: 0,
+            wire_received: 0,
             failed: false,
         };
         let out = match result {
@@ -265,6 +267,8 @@ pub async fn sync(
                 summary.files_hashed = out.files_hashed;
                 summary.bytes_sent = out.bytes_sent;
                 summary.bytes_received = out.bytes_received;
+                summary.wire_sent = out.wire_sent;
+                summary.wire_received = out.wire_received;
                 bus.emit(Event::SessionEnd(Arc::new(summary)));
                 out
             }

@@ -1290,7 +1290,10 @@ async fn read_stream(
         read_msg_tapped(&mut s, &tap).await
     };
     let header: DataStreamHeader = match header {
-        Ok(Some(h)) => h,
+        Ok(Some(h)) => {
+            ctx.stream_bytes.received(&h);
+            h
+        }
         Ok(None) => return,
         Err(e) => {
             tracing::debug!(error = %e, "data stream without header");
@@ -1377,7 +1380,10 @@ async fn read_range(
                 read_msg_tapped::<DataChunk, _>(s, tap).await
             };
             let frame = match frame {
-                Ok(Some(c)) => c,
+                Ok(Some(c)) => {
+                    ctx.stream_bytes.received(&c);
+                    c
+                }
                 Ok(None) => break 'chunks,
                 Err(e) => {
                     tracing::debug!(file_id, error = %e, "data stream failed");
@@ -1655,6 +1661,7 @@ mod tests {
         let (out, writer) = crate::session::control::spawn_writer(
             send,
             events,
+            Default::default(),
             &ctx.hooks,
             usize::MAX,
             crate::net::tap::StreamTap::off(),

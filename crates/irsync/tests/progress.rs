@@ -767,6 +767,8 @@ fn session_end(index: usize, of: usize, failed: bool) -> Event {
         files_hashed: 0,
         bytes_sent: 0,
         bytes_received: 0,
+        wire_sent: 0,
+        wire_received: 0,
     }))
 }
 

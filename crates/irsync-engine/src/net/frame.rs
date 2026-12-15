@@ -138,6 +138,48 @@ pub fn encode_prefix(len: usize, out: &mut Vec<u8>) {
     prost::encoding::encode_varint(len as u64, out);
 }
 
+/// The bytes `m` takes on its stream as one frame: its length prefix and
+/// its body.
+pub fn frame_len<M: prost::Message>(m: &M) -> u64 {
+    let len = m.encoded_len();
+    (prost::encoding::encoded_len_varint(len as u64) + len) as u64
+}
+
+/// The frames one side of a session wrote to and read from its streams,
+/// in bytes, length prefixes included: what the `sent … received …` line
+/// and `--stats` report, as rsync reports what it wrote to and read from
+/// its socket. QUIC's own headers, encryption and retransmissions are not
+/// in it; the connection's UDP counts are.
+#[derive(Debug, Default)]
+pub struct StreamBytes {
+    sent: std::sync::atomic::AtomicU64,
+    received: std::sync::atomic::AtomicU64,
+}
+
+impl StreamBytes {
+    /// Counts `m` as written.
+    pub fn sent<M: prost::Message>(&self, m: &M) {
+        self.sent
+            .fetch_add(frame_len(m), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Counts `m` as read.
+    pub fn received<M: prost::Message>(&self, m: &M) {
+        self.received
+            .fetch_add(frame_len(m), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Bytes written so far.
+    pub fn sent_total(&self) -> u64 {
+        self.sent.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Bytes read so far.
+    pub fn received_total(&self) -> u64 {
+        self.received.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Writes `m` as one frame: a varint length, then the encoded body.
 pub async fn write_msg<M, W>(w: &mut W, m: &M) -> io::Result<()>
 where
@@ -395,6 +437,22 @@ mod tests {
     }
 
     /// A data piece is decoded as a view of the frame it came in.
+    /// `frame_len` is what `write_msg` writes, prefix included, for a
+    /// short and a long body (a one- and a three-byte prefix).
+    #[tokio::test]
+    async fn frame_len_is_the_bytes_written() {
+        for n in [10, 70_000] {
+            let m = irsync_proto::v1::DataChunk {
+                data: vec![7u8; n].into(),
+                compression: None,
+                ops: vec![],
+            };
+            let mut buf = Vec::new();
+            write_msg(&mut buf, &m).await.unwrap();
+            assert_eq!(frame_len(&m), buf.len() as u64, "{n}");
+        }
+    }
+
     #[test]
     fn a_data_piece_is_decoded_without_a_copy() {
         let m = irsync_proto::v1::DataChunk {

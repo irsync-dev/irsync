@@ -2127,6 +2127,7 @@ pub(super) async fn run(
         ctx.opts.bwlimit,
     ));
     sender.set_meter(ctx.meter.clone());
+    sender.set_stream_bytes(ctx.stream_bytes.clone());
     if let Some(c) = ctx.opts.compress {
         sender.set_compress(c);
     }
@@ -2414,8 +2415,10 @@ pub(super) async fn run(
         listed,
         created: s.created,
         transferred_size: s.placed_size,
-        bytes_sent: ctx.conn.stats().udp_tx.bytes,
-        bytes_received: ctx.conn.stats().udp_rx.bytes,
+        bytes_sent: ctx.stream_bytes.sent_total(),
+        bytes_received: ctx.stream_bytes.received_total(),
+        wire_sent: ctx.conn.stats().udp_tx.bytes,
+        wire_received: ctx.conn.stats().udp_rx.bytes,
         files_hashed: ctx.files_hashed() - hashed_before,
         errors,
         deleted: s.deleted,
@@ -2520,6 +2523,7 @@ mod tests {
         let (out, _) = crate::session::control::spawn_writer(
             send,
             events.clone(),
+            Default::default(),
             &ctx.hooks,
             usize::MAX,
             crate::net::tap::StreamTap::off(),

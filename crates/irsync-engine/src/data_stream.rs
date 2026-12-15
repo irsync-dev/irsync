@@ -118,6 +118,8 @@ struct Inner {
     meter: std::sync::OnceLock<Arc<Meter>>,
     /// `-z`: the algorithm pieces are compressed with.
     compress: std::sync::OnceLock<Compression>,
+    /// Where the session counts the bytes of the frames it writes.
+    stream_bytes: std::sync::OnceLock<Arc<crate::net::frame::StreamBytes>>,
     #[cfg(feature = "test-hooks")]
     truncate: std::sync::OnceLock<Arc<TruncateHook>>,
     /// Runs before a stream is reset (see `SideHooks::before_stream_reset`).
@@ -215,6 +217,7 @@ impl Sender {
                 progress: std::sync::OnceLock::new(),
                 meter: std::sync::OnceLock::new(),
                 compress: std::sync::OnceLock::new(),
+                stream_bytes: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
                 truncate: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
@@ -249,6 +252,11 @@ impl Sender {
     /// Installs (once) the meter that times reads and stream writes.
     pub(crate) fn set_meter(&self, m: Arc<Meter>) {
         let _ = self.inner.meter.set(m);
+    }
+
+    /// Installs (once) where the frames' bytes are counted.
+    pub(crate) fn set_stream_bytes(&self, b: Arc<crate::net::frame::StreamBytes>) {
+        let _ = self.inner.stream_bytes.set(b);
     }
 
     /// Installs (once) `-z`: each piece of a chunk's bytes goes out
@@ -627,6 +635,9 @@ impl Inner {
             let _send = timed();
             write_msg_tapped(send, &header, tap).await?;
         }
+        if let Some(b) = self.stream_bytes.get() {
+            b.sent(&header);
+        }
         #[cfg(feature = "test-hooks")]
         let cut = self.truncate.get().and_then(|t| t.cut(chunks.len()));
         let mut next = Some(first);
@@ -665,6 +676,9 @@ impl Inner {
                     let _send = timed();
                     self.throttle(wire_len(&frame, n)).await;
                     write_msg_tapped(send, &frame, tap).await?;
+                }
+                if let Some(b) = self.stream_bytes.get() {
+                    b.sent(&frame);
                 }
                 if let Some(m) = meter {
                     m.add(Counter::BytesLiteral, n);

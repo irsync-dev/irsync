@@ -21,7 +21,7 @@ use super::limits::LISTING_QUEUE;
 use super::SideHooks;
 use crate::fs::ids::IdMap;
 use crate::fs::paths::RelPath;
-use crate::net::frame::{read_msg_tapped, write_msg_tapped};
+use crate::net::frame::{read_msg_tapped, write_msg_tapped, StreamBytes};
 use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use crate::scan::ListStats;
 
@@ -110,6 +110,7 @@ impl ListingOut {
 pub(super) fn spawn_listing_writer<M: InMsg>(
     mut send: SendStream,
     events: mpsc::UnboundedSender<Ev<M>>,
+    bytes: Arc<StreamBytes>,
     hooks: &SideHooks,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
@@ -130,6 +131,7 @@ pub(super) fn spawn_listing_writer<M: InMsg>(
                     let _ = events.send(Ev::WriterFailed(format!("listing stream: {e}")));
                     return;
                 }
+                bytes.sent(&c);
             }
         }
         if !ended {
@@ -198,6 +200,7 @@ pub(super) fn spawn_listing_reader<M: InMsg>(
     sink: ListingSink,
     ids: Option<IdMap>,
     events: PeerTx<M>,
+    bytes: Arc<StreamBytes>,
     hooks: &SideHooks,
     bus: crate::session::EventBus,
     activity: Arc<AtomicU64>,
@@ -207,7 +210,7 @@ pub(super) fn spawn_listing_reader<M: InMsg>(
 ) -> JoinHandle<()> {
     let hooks = hooks.clone();
     scope.spawn(read_listing(
-        recv, sink, ids, events, hooks, bus, activity, scan, tap,
+        recv, sink, ids, events, bytes, hooks, bus, activity, scan, tap,
     ))
 }
 
@@ -243,6 +246,7 @@ async fn read_listing<M: InMsg, R: tokio::io::AsyncRead + Unpin>(
     sink: ListingSink,
     mut ids: Option<IdMap>,
     events: PeerTx<M>,
+    bytes: Arc<StreamBytes>,
     hooks: SideHooks,
     bus: crate::session::EventBus,
     activity: Arc<AtomicU64>,
@@ -265,6 +269,9 @@ async fn read_listing<M: InMsg, R: tokio::io::AsyncRead + Unpin>(
     // Why the listing stopped short, if it did.
     let failure = loop {
         let frame = read_msg_tapped::<ListingFrame, _>(&mut recv, &tap).await;
+        if let Ok(Some(f)) = &frame {
+            bytes.received(f);
+        }
         activity.fetch_add(1, Ordering::Relaxed);
         let msg = match frame {
             Ok(Some(ListingFrame { frame: Some(f) })) => f,
@@ -421,6 +428,7 @@ mod tests {
                 ListingSink::Drain,
                 None,
                 tx,
+                Arc::default(),
                 SideHooks::default(),
                 crate::session::EventBus::default(),
                 Arc::default(),
