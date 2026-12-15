@@ -648,7 +648,18 @@ async fn handle(
     local: EndpointId,
     local_id: Arc<str>,
 ) -> Result<()> {
-    let conn = incoming.await.context("handshake")?;
+    let remote = incoming.remote_addr();
+    let conn = match incoming.await {
+        Ok(conn) => conn,
+        Err(e) => {
+            // No key is proved yet, so this is anyone who can reach the
+            // port: scanners, or a client that gave up. A daemon open to
+            // the internet sees these all day, and at WARN they would bury
+            // the warnings that matter (#386).
+            tracing::debug!(from = %RemoteAddr(&remote), "handshake failed: {e}");
+            return Ok(());
+        }
+    };
     let conn_tap = ConnTap::of(&conn);
     conn_tap.set_local_id(local);
     // Authorise on the verified key, against a fresh read of the grants,
@@ -1484,6 +1495,23 @@ async fn reject(
     };
     write_msg_tapped(send, &refusal, tap).await?;
     finish_answer(conn, send, tap, 2, b"rejected").await
+}
+
+/// Where an incoming connection came from, for the log: the socket address
+/// of a direct connection, or the relay and the id it named.
+struct RemoteAddr<'a>(&'a iroh::endpoint::IncomingAddr);
+
+impl std::fmt::Display for RemoteAddr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use iroh::endpoint::IncomingAddr;
+        match self.0 {
+            IncomingAddr::Ip(addr) => write!(f, "{addr}"),
+            IncomingAddr::Relay { url, endpoint_id } => {
+                write!(f, "{} via {url}", endpoint_id.fmt_short())
+            }
+            other => write!(f, "{other:?}"),
+        }
+    }
 }
 
 /// Probes what the kernel grants a UDP socket, as the endpoint's sockets
