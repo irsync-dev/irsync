@@ -430,26 +430,28 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(calls[0], "cargo nextest --version")
         scope = "--workspace"
-        self.assertEqual(calls[1:6], [
+        self.assertEqual(calls[1:7], [
             "cargo fmt --all --check",
             # tools/sync-fuzz-lock.sh --check: its one cargo call; the fake
             # exits 0 with no output, which the script takes as a good lock.
             "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml",
+            # The release-script tests, which run in Windows' check (#720).
+            " ".join(ci_constant("SCRIPT_TESTS")),
             f"cargo clippy --locked {scope} --all-targets --all-features -- -D warnings",
             f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all",
             f"cargo test --locked {scope} --all-features --doc",
         ])
         # Before the smoke run, no crate by name.
-        self.assertFalse([c for c in calls[:6] if " -p " in c], calls)
+        self.assertFalse([c for c in calls[:7] if " -p " in c], calls)
         # One clippy only: the build without OpenTelemetry is checked elsewhere.
         self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), 1)
 
     def test_windows_check_ends_with_the_smoke_run(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES)
         self.assertEqual(r.returncode, 0, r.stderr)
-        smoke = calls[6:22]
+        smoke = calls[7:23]
         # Last, each Python program's .cmd stand-in, through cmd.exe (#389).
-        self.assertEqual(calls[22:], ["cmd //c tools\\bench-link.cmd --help"])
+        self.assertEqual(calls[23:], ["cmd //c tools\\bench-link.cmd --help"])
         self.assertEqual(len(smoke), 16, smoke)
         # Each program is the one the tests built, run as it is: a cargo
         # run -p would build it again for that package alone (#599).

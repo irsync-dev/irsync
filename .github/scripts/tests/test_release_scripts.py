@@ -226,6 +226,9 @@ class BumpVersionTests(unittest.TestCase):
         self.write("packaging/dist/dist.toml",
                    '# Keep `version` equal to the workspace version.\n\n'
                    '[package]\nname = "irsync"\nversion = "1.2.3"\nlicense = "MIT"\n')
+        # The repo's toolchain, as in the real checkout: a runner may have no
+        # default one, and cargo outside the checkout then refuses to start.
+        shutil.copy(os.path.join(ROOT, "rust-toolchain.toml"), d)
         self.run_ok("git", "init", "-q", "-b", "main")
         self.run_ok("cargo", "generate-lockfile", "--quiet")
         self.run_ok("cargo", "generate-lockfile", "--quiet", "--manifest-path", "fuzz/Cargo.toml")
