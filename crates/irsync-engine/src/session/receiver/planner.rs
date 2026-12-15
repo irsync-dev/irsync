@@ -25,8 +25,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
+use irsync_proto::index::v1::SessionPlan;
 use irsync_proto::v1::{
-    control::Msg, file_entry::Kind, plan_item::Action, FileEntry, Itemized, SessionPlan,
+    file_entry::Kind, plan_item::Action, receiver_frame::Msg, FileEntry, Itemized,
 };
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
@@ -42,7 +43,7 @@ use crate::fs::safe::Beneath;
 use crate::options::DeleteMode;
 use crate::plan::{decide, itemize, merge_join, meta_differs, Decision, PathView, PlanOpts};
 use crate::platform::{cause, Cause, Dir, Kind as FileKind, LinkKind};
-use crate::session::control::{is_own_temp, Ev, Listed, Out};
+use crate::session::control::{is_own_temp, Listed, ReceiverEv as Ev, ReceiverOut as Out};
 use crate::session::engine::{blocking, Ctx};
 use crate::side::Side;
 use crate::telemetry::meter::Activity;
@@ -170,7 +171,7 @@ pub(in crate::session) struct PlannerReport {
     /// The highest file id the plan used (an earlier connection's included).
     pub max_id: u64,
     /// Source regular files planned under a verified parent: the only
-    /// paths the sender's final re-check may plan again (`Replan`).
+    /// paths the sender's final re-check may plan again (`RecheckChanged`).
     pub regular: HashSet<RelPath>,
     /// `-H` with the final re-check (`--paranoid`): per target, the other
     /// names of its link group the destination already shared with it and
@@ -1362,7 +1363,7 @@ impl Planner {
 }
 
 /// What the receiver does with a file the sender's final re-check found
-/// changed (`Replan`), decided by [`replan`].
+/// changed (`RecheckChanged`), decided by [`replan`].
 pub(super) struct Replanned {
     /// Request it again: none if nothing (or only metadata) needs sending.
     pub request: Option<(Action, u64)>,

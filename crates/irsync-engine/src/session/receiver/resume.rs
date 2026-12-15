@@ -4,7 +4,8 @@
 
 use std::collections::HashSet;
 
-use irsync_proto::v1::{control::Msg, plan_item::Action, PlanItem, SessionPlan};
+use irsync_proto::index::v1::SessionPlan;
+use irsync_proto::v1::{plan_item::Action, receiver_frame::Msg, PlanItem};
 
 use super::super::engine::blocking;
 use super::planner::{mkdir_replacing, Deferred, DirEntry, PlannerReport};
@@ -79,11 +80,12 @@ impl Receiver {
                 &crate::scan::ListStats::from_wire(listed),
                 settled,
             );
-            self.out.send(Msg::Heartbeat(irsync_proto::v1::Heartbeat {
-                listed: Some(*listed),
-                listed_settled: settled,
-                ..self.ctx.busy.heartbeat()
-            }));
+            self.out
+                .send(Msg::ResumeTotals(irsync_proto::v1::ResumeTotals {
+                    listed: Some(*listed),
+                    listed_settled: settled,
+                    placed_before: None,
+                }));
         }
         self.pump();
         self.report = Some(PlannerReport {

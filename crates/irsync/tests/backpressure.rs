@@ -14,10 +14,11 @@ use common::{archive_opts, assert_trees_equal, with_stream_window, Flow, Harness
 use irsync_engine::options::DeleteMode;
 use irsync_engine::session::reconnect::ReconnectOpts;
 use irsync_engine::session::PartsFault;
-use irsync_proto::v1::control::Msg;
 use irsync_proto::v1::file_entry::Kind;
 use irsync_proto::v1::listing_frame::Frame;
-use irsync_proto::v1::{ChunkBasis, FileEntry, PlanItem, Replan};
+use irsync_proto::v1::receiver_frame::Msg as R;
+use irsync_proto::v1::sender_frame::Msg as S;
+use irsync_proto::v1::{ChunkBasis, FileEntry, PlanItem, Recheck};
 
 const MIB: usize = 1024 * 1024;
 
@@ -316,8 +317,8 @@ async fn a_peer_flooding_heartbeats_is_throttled_not_fatal() {
         let peak = Arc::new(AtomicUsize::new(0));
         h.daemon.hooks.lock().unwrap().peer_events_peak = Some(peak.clone());
         let mut local = h.local_side();
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            m @ Msg::Heartbeat(_) => vec![m; 2000],
+        local.hooks.tamper_sender_frames = Some(Arc::new(|msg| match msg {
+            m @ S::Heartbeat(_) => vec![m; 2000],
             m => vec![m],
         }));
         let opts = archive_opts();
@@ -356,8 +357,8 @@ async fn a_peer_flooding_acks_fills_the_queue_and_is_throttled() {
         let flooded = Arc::new(AtomicUsize::new(0));
         let mut local = h.local_side();
         let f = flooded.clone();
-        local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {
-            m @ Msg::Ack(_) if f.fetch_add(1, SeqCst) < 2 => vec![m; 1500],
+        local.hooks.tamper_receiver_frames = Some(Arc::new(move |msg| match msg {
+            m @ R::Ack(_) if f.fetch_add(1, SeqCst) < 2 => vec![m; 1500],
             m => vec![m],
         }));
         let opts = archive_opts();
@@ -648,10 +649,10 @@ async fn bases_above_the_budget_fail_the_session() {
         h.daemon.hooks.lock().unwrap().basis_budget = Some(64 * 1024);
         let mut local = h.local_side();
         local.hooks.basis_budget = Some(64 * 1024);
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::ChunkBasis(b) => (0..10_000u32)
+        local.hooks.tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+            R::ChunkBasis(b) => (0..10_000u32)
                 .map(|k| {
-                    Msg::ChunkBasis(ChunkBasis {
+                    R::ChunkBasis(ChunkBasis {
                         chunk_idx: b.chunk_idx.wrapping_add(k),
                         ..b.clone()
                     })
@@ -777,10 +778,10 @@ async fn a_chunk_list_beyond_the_room_fails_the_session() {
         let mut local = h.local_side();
         local.hooks.list_budget = Some(LIST_ROOM);
         local.hooks.chunk_list_part_records = Some(3);
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::ChunkListStart(mut s) => {
+        local.hooks.tamper_sender_frames = Some(Arc::new(|msg| match msg {
+            S::ChunkListStart(mut s) => {
                 s.total = LIST_ROOM as u32 + 1;
-                vec![Msg::ChunkListStart(s)]
+                vec![S::ChunkListStart(s)]
             }
             m => vec![m],
         }));
@@ -803,14 +804,14 @@ async fn a_chunk_list_for_an_unplanned_file_fails_the_session() {
         let h = Harness::new().await;
         fs::write(h.src(flow).join("f.bin"), data(MIB, 8)).unwrap();
         let mut local = h.local_side();
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::ChunkListStart(mut s) => {
+        local.hooks.tamper_sender_frames = Some(Arc::new(|msg| match msg {
+            S::ChunkListStart(mut s) => {
                 s.file_id += 1000;
-                vec![Msg::ChunkListStart(s)]
+                vec![S::ChunkListStart(s)]
             }
-            Msg::ChunkListMore(mut m) => {
+            S::ChunkListMore(mut m) => {
                 m.file_id += 1000;
-                vec![Msg::ChunkListMore(m)]
+                vec![S::ChunkListMore(m)]
             }
             m => vec![m],
         }));
@@ -917,21 +918,22 @@ async fn more_plans_than_the_window_fail_the_session() {
         fs::write(h.src(flow).join("z"), data(4096, 1)).unwrap();
         let first = AtomicBool::new(true);
         let local = h.local_side();
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(Arc::new(move |msg| match msg {
-            Msg::Plan(p) if first.swap(false, SeqCst) => {
-                assert_eq!(p.path, b"z", "only z is planned");
-                std::iter::once(Msg::Plan(p.clone()))
-                    .chain((0..5000u64).map(|k| {
-                        Msg::Plan(PlanItem {
-                            file_id: p.file_id + 1_000_000 * (k + 1),
-                            path: format!("s{k:04}").into_bytes(),
-                            ..p.clone()
-                        })
-                    }))
-                    .collect()
-            }
-            m => vec![m],
-        }));
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames =
+            Some(Arc::new(move |msg| match msg {
+                R::Plan(p) if first.swap(false, SeqCst) => {
+                    assert_eq!(p.path, b"z", "only z is planned");
+                    std::iter::once(R::Plan(p.clone()))
+                        .chain((0..5000u64).map(|k| {
+                            R::Plan(PlanItem {
+                                file_id: p.file_id + 1_000_000 * (k + 1),
+                                path: format!("s{k:04}").into_bytes(),
+                                ..p.clone()
+                            })
+                        }))
+                        .collect()
+                }
+                m => vec![m],
+            }));
         let err = h
             .run_side(&archive_opts(), flow, local)
             .await
@@ -945,10 +947,10 @@ async fn more_plans_than_the_window_fail_the_session() {
 
 /// The receiver's plans in a push as the daemon (the receiver) sends them:
 /// the first one goes out as `first` makes it (a test adds plans around it).
-fn tamper_first_plan(h: &Harness, first: impl Fn(PlanItem) -> Vec<Msg> + Send + Sync + 'static) {
+fn tamper_first_plan(h: &Harness, first: impl Fn(PlanItem) -> Vec<R> + Send + Sync + 'static) {
     let once = AtomicBool::new(true);
-    h.daemon.hooks.lock().unwrap().tamper_frames = Some(Arc::new(move |msg| match msg {
-        Msg::Plan(p) if once.swap(false, SeqCst) => first(p),
+    h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(Arc::new(move |msg| match msg {
+        R::Plan(p) if once.swap(false, SeqCst) => first(p),
         m => vec![m],
     }));
 }
@@ -964,12 +966,12 @@ async fn a_plan_for_an_unlisted_path_fails_the_session() {
         fs::write(h.src(flow).join("a"), data(4096, 1)).unwrap();
         tamper_first_plan(&h, |p| {
             vec![
-                Msg::Plan(PlanItem {
+                R::Plan(PlanItem {
                     file_id: p.file_id + 1_000_000,
                     path: b"never-listed".to_vec(),
                     ..p.clone()
                 }),
-                Msg::Plan(p),
+                R::Plan(p),
             ]
         });
         let err = h
@@ -992,8 +994,8 @@ async fn a_path_planned_twice_fails_the_session() {
         fs::write(h.src(flow).join("a"), data(4096, 1)).unwrap();
         tamper_first_plan(&h, |p| {
             vec![
-                Msg::Plan(p.clone()),
-                Msg::Plan(PlanItem {
+                R::Plan(p.clone()),
+                R::Plan(PlanItem {
                     file_id: p.file_id + 1_000_000,
                     ..p
                 }),
@@ -1020,10 +1022,10 @@ async fn list_room_beyond_the_budget_fails_the_session() {
         for i in 0..3 {
             fs::write(h.src(flow).join(format!("f{i}")), data(MIB, 30 + i)).unwrap();
         }
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::ListRoom(mut r) => {
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+            R::ListRoom(mut r) => {
                 r.records += 1;
-                vec![Msg::ListRoom(r)]
+                vec![R::ListRoom(r)]
             }
             m => vec![m],
         }));
@@ -1049,11 +1051,11 @@ async fn a_chunk_list_started_too_often_fails_the_session() {
         let h = Harness::new().await;
         fs::write(h.src(flow).join("f.bin"), data(MIB, 40)).unwrap();
         let mut local = h.local_side();
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::ChunkListStart(s) if s.total > 0 => {
+        local.hooks.tamper_sender_frames = Some(Arc::new(|msg| match msg {
+            S::ChunkListStart(s) if s.total > 0 => {
                 let withdraw = irsync_proto::v1::WithdrawChunkList { file_id: s.file_id };
-                let mut v = vec![Msg::WithdrawChunkList(withdraw); 4];
-                v.push(Msg::ChunkListStart(s));
+                let mut v = vec![S::WithdrawChunkList(withdraw); 4];
+                v.push(S::ChunkListStart(s));
                 v
             }
             m => vec![m],
@@ -1129,9 +1131,9 @@ async fn repeated_needs_do_not_multiply_sends() {
         h.daemon.hooks.lock().unwrap().send_tasks_peak = Some(peak.clone());
         let mut local = h.local_side();
         local.hooks.max_inflight = Some(8);
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::Need(n) if !n.chunk_idx.is_empty() => {
-                vec![Msg::Need(n); 500]
+        local.hooks.tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+            R::Need(n) if !n.chunk_idx.is_empty() => {
+                vec![R::Need(n); 500]
             }
             m => vec![m],
         }));
@@ -1171,9 +1173,9 @@ async fn duplicate_streams_stopped_mid_write_are_not_failures() {
             .unwrap();
         }
         let mut local = h.local_side();
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            Msg::Need(n) if !n.chunk_idx.is_empty() => {
-                vec![Msg::Need(n); 20]
+        local.hooks.tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+            R::Need(n) if !n.chunk_idx.is_empty() => {
+                vec![R::Need(n); 20]
             }
             m => vec![m],
         }));
@@ -1385,9 +1387,9 @@ async fn the_daemon_stops_waiting_for_a_writer_the_client_does_not_read() {
             d.close_quiet = Some(Duration::from_secs(2));
             // As above: not the fixed 10 s for the client to close.
             d.close_timeout = Some(Duration::from_secs(1));
-            d.tamper_frames = Some(Arc::new(|msg| match msg {
-                m @ Msg::Done(_) => {
-                    let tail = Msg::Itemized(irsync_proto::v1::Itemized {
+            d.tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+                m @ R::Done(_) => {
+                    let tail = R::Itemized(irsync_proto::v1::Itemized {
                         path: vec![b'x'; 3600],
                         code: ".d..p......".into(),
                         link_target: Vec::new(),
@@ -1443,9 +1445,9 @@ async fn the_client_stops_waiting_for_a_writer_the_daemon_does_not_read() {
         }
         let mut local = h.local_side();
         local.hooks.close_quiet = Some(Duration::from_secs(2));
-        local.hooks.tamper_frames = Some(Arc::new(|msg| match msg {
-            m @ Msg::Done(_) => {
-                let tail = Msg::Itemized(irsync_proto::v1::Itemized {
+        local.hooks.tamper_receiver_frames = Some(Arc::new(|msg| match msg {
+            m @ R::Done(_) => {
+                let tail = R::Itemized(irsync_proto::v1::Itemized {
                     path: vec![b'x'; 3600],
                     code: ".d..p......".into(),
                     link_target: Vec::new(),
@@ -1474,7 +1476,7 @@ async fn the_client_stops_waiting_for_a_writer_the_daemon_does_not_read() {
 
 /// A sender whose lister stops short (five frames, no `ListingEnd`), as
 /// one that fails mid-listing, and which then fails for good (the client's
-/// first `PlanItem` comes behind a `Replan`, which only a sender sends):
+/// first `PlanItem` comes behind a `Recheck` without `--paranoid`):
 /// the client must report the daemon's error, never the transport error of
 /// a listing cut short, which would be retried.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1486,22 +1488,15 @@ async fn a_sender_whose_listing_ends_short_reports_its_own_error() {
         h.daemon.hooks.lock().unwrap().cut_listing_after = Some(5);
         let mut local = h.local_side();
         let first = AtomicBool::new(true);
-        local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {
-            m @ Msg::Plan(_) if first.swap(false, SeqCst) => {
-                let entry = FileEntry {
-                    path: b"zz".to_vec(),
-                    kind: Kind::Regular as i32,
-                    ..FileEntry::default()
-                };
-                vec![Msg::Replan(Replan { entry: Some(entry) }), m]
-            }
+        local.hooks.tamper_receiver_frames = Some(Arc::new(move |msg| match msg {
+            m @ R::Plan(_) if first.swap(false, SeqCst) => vec![R::Recheck(Recheck {}), m],
             m => vec![m],
         }));
         let (out, _) = h
             .run_reconnect(&archive_opts(), flow, no_reconnect(), local)
             .await;
         let err = format!("{:#}", out.expect_err("a broken protocol was accepted"));
-        assert!(err.contains("unexpected Replan from the receiver"), "{err}");
+        assert!(err.contains("Recheck without --paranoid"), "{err}");
     })
     .await;
 }
@@ -1529,23 +1524,13 @@ async fn a_sender_failing_before_its_listing_reports_its_own_error() {
         for i in 0..50 {
             let mut local = h.local_side();
             let first = AtomicBool::new(true);
-            local.hooks.tamper_frames = Some(Arc::new(move |msg| match msg {
-                m if first.swap(false, SeqCst) => {
-                    let entry = FileEntry {
-                        path: b"zz".to_vec(),
-                        kind: Kind::Regular as i32,
-                        ..FileEntry::default()
-                    };
-                    vec![Msg::Replan(Replan { entry: Some(entry) }), m]
-                }
+            local.hooks.tamper_receiver_frames = Some(Arc::new(move |msg| match msg {
+                m if first.swap(false, SeqCst) => vec![R::Recheck(Recheck {}), m],
                 m => vec![m],
             }));
             let (out, _) = h.run_reconnect(&opts, flow, no_reconnect(), local).await;
             let err = format!("{:#}", out.expect_err("a broken protocol was accepted"));
-            assert!(
-                err.contains("unexpected Replan from the receiver"),
-                "run {i}: {err}"
-            );
+            assert!(err.contains("Recheck without --paranoid"), "run {i}: {err}");
         }
     })
     .await;

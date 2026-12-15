@@ -223,9 +223,6 @@ impl Busy {
             deleted_count: self.deleted.load(Relaxed),
             delete_total: self.delete_total.load(Relaxed),
             received_bytes: self.received.load(Relaxed),
-            listed: None,
-            listed_settled: 0,
-            placed_before: None,
         }
     }
 }

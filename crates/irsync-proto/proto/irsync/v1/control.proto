@@ -7,7 +7,8 @@ import "irsync/v1/common.proto";
 
 // A session uses two bidirectional streams, both opened by the client right
 // after HelloAck. The control stream (the one that carried Hello) carries
-// Control frames. The listing stream carries each side's listing, both
+// the session's control frames: the sender writes SenderFrame frames and
+// the receiver ReceiverFrame frames, whichever of them is the client. The listing stream carries each side's listing, both
 // directions: ListingFrame frames, entries and errors in path order, then
 // one `end`, then the end of that half. A side that does not list (a
 // receiver resuming a complete plan) ends its half without a frame.
@@ -123,21 +124,21 @@ message PlaceVerdict {
 // planned every path and has no file in flight: the sender stats every
 // listed regular file again (a resumed session that reuses the stored plan
 // lists nothing: only the files sent on this connection).
-message Settle {}
-// sender -> receiver, after Settle: a listed regular file that differs from
+message Recheck {}
+// sender -> receiver, after Recheck: a listed regular file that differs from
 // the stat it was listed (or last hashed) under: its entry as it is now,
 // with its path. The receiver plans it again as it plans a listed file,
 // under a new file id above every id the session used; a file already
-// placed stays placed. One per path at most; only before Settled.
-message Replan {
+// placed stays placed. One per path at most; only before RecheckDone.
+message RecheckChanged {
   FileEntry entry = 1;
 }
-// sender -> receiver, after its Replans: the re-check is over. `vanished`:
+// sender -> receiver, after its RecheckChanged frames: the re-check is over. `vanished`:
 // listed files gone, or no longer regular files (capped as
 // SessionDone.deleted_paths is; `vanished_omitted` counts the rest).
 // `errors`: files the re-check could not stat. The receiver sends SessionDone once
 // the re-planned files are done.
-message Settled {
+message RecheckDone {
   repeated bytes vanished = 1;
   repeated PathError errors = 2;
   uint64 vanished_omitted = 3;
@@ -161,11 +162,11 @@ message CheckLinksEnd {}
 // sender -> receiver, after CheckLinksEnd: a CheckLink `path` that is no
 // longer the file it names in `want`. The receiver does not link it. Then
 // LinksChecked ends the check.
-message Unlinked {
+message LinkChanged {
   oneof name {
     // Still a regular file the walk would list: the name as it is now (its
     // path in the entry). The receiver plans it as a file of its own, as
-    // for a Replan, and the sender admits its PlanItem with its retry used.
+    // for a RecheckChanged, and the sender admits its PlanItem with its retry used.
     FileEntry entry = 1;
     // Gone, or not such a file: the name, which fails.
     bytes failed = 2;
@@ -229,7 +230,7 @@ message SourceError {
   string message = 2;
 }
 // A problem with one path (a walk, mkdir, symlink, metadata, ...): a gap in
-// a listing, and the errors of SessionDone and Settled.
+// a listing, and the errors of SessionDone and RecheckDone.
 message PathError {
   bytes path = 1;
   string message = 2;
@@ -285,47 +286,64 @@ message Heartbeat {
   uint64 skipped_bytes = 2; // bytes of source files this side's planner found up to date (cumulative)
   uint64 deleted_count = 3; // paths this side's deletion pass removed so far
   uint64 delete_total = 4;  // its candidate count once known, else 0
-  // A receiver that resumes its stored plan, once, before its first
-  // request: what the sender's listing held on the first connection. Nothing
-  // is listed again, and the sender's progress display needs the total.
-  ListTotals listed = 5;
-  // With `listed`: how many of its bytes need nothing more on this
-  // connection (files found up to date, or placed by an earlier one).
-  uint64 listed_settled = 6;
   // File data this side's receiver has taken in on this connection. The
   // sender counts it as progress: a big file sent over several connections,
   // none of which finishes it, still moves the session on.
-  uint64 received_bytes = 7;
-  // A receiver that resumes a session and lists and plans again, once,
-  // before its first request: bytes of the files earlier connections
-  // placed. Its `skipped_bytes` leave them out, and a new client process
-  // has not seen them acknowledged.
-  optional uint64 placed_before = 8;
+  uint64 received_bytes = 5;
 }
-// Every frame on the control stream after the handshake.
-message Control {
+// receiver -> sender, at most once per field and connection, before the
+// receiver's first NeedChunks: what earlier connections of a resumed
+// session did, which the sender's progress display needs and this
+// connection does not repeat.
+message ResumeTotals {
+  // A receiver that resumes its stored plan: what the sender's listing
+  // held on the first connection. Nothing is listed again, and the
+  // sender's progress display needs the total.
+  ListTotals listed = 1;
+  // With `listed`: how many of its bytes need nothing more on this
+  // connection (files found up to date, or placed by an earlier one).
+  uint64 listed_settled = 2;
+  // A receiver that resumes a session and lists and plans again: bytes of
+  // the files earlier connections placed. Its heartbeats' `skipped_bytes`
+  // leave them out, and a new client process has not seen them
+  // acknowledged.
+  optional uint64 placed_before = 3;
+}
+// Every frame the sender writes on the control stream after the handshake.
+message SenderFrame {
   oneof msg {
-    PlanItem plan = 1;
-    ChunkListStart chunk_list_start = 2;
-    ChunkListMore chunk_list_more = 3;
-    WithdrawChunkList withdraw_chunk_list = 4;
-    ListRoom list_room = 5;
-    ChunkBasis chunk_basis = 6;
-    NeedChunks need = 7;
-    MayPlace may_place = 8;
-    PlaceVerdict place_verdict = 9;
-    FileAck ack = 10;
-    SourceError source_error = 11;
-    Itemized itemized = 12;
-    Heartbeat heartbeat = 13;
-    Settle settle = 14;
-    Replan replan = 15;
-    Settled settled = 16;
-    CheckLink check_link = 17;
-    CheckLinksEnd check_links_end = 18;
-    Unlinked unlinked = 19;
-    LinksChecked links_checked = 20;
-    SessionDone done = 21;
-    Error error = 22; // a fatal error; the session ends
+    ChunkListStart chunk_list_start = 1;
+    ChunkListMore chunk_list_more = 2;
+    WithdrawChunkList withdraw_chunk_list = 3;
+    PlaceVerdict place_verdict = 4;
+    SourceError source_error = 5;
+    RecheckChanged recheck_changed = 6;
+    RecheckDone recheck_done = 7;
+    LinkChanged link_changed = 8;
+    LinksChecked links_checked = 9;
+    Heartbeat heartbeat = 10;
+    Error error = 11; // a fatal error; the session ends
+  }
+}
+// Every frame the receiver writes on the control stream after the
+// handshake. SessionDone is its last. Its field numbers do not overlap
+// SenderFrame's, so a frame of one role read as the other's holds no
+// message (a protocol error) rather than another message.
+message ReceiverFrame {
+  oneof msg {
+    PlanItem plan = 16;
+    ListRoom list_room = 17;
+    ChunkBasis chunk_basis = 18;
+    NeedChunks need = 19;
+    MayPlace may_place = 20;
+    FileAck ack = 21;
+    Itemized itemized = 22;
+    Recheck recheck = 23;
+    CheckLink check_link = 24;
+    CheckLinksEnd check_links_end = 25;
+    SessionDone done = 26;
+    Heartbeat heartbeat = 27;
+    ResumeTotals resume_totals = 28;
+    Error error = 29; // a fatal error; the session ends
   }
 }

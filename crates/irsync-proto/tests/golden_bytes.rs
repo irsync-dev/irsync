@@ -2,57 +2,80 @@
 //! (a roundtrip test passes whatever the numbers are).
 
 use irsync_proto::v1::{
-    control::Msg, ChunkListStart, ChunkRecord, Control, DataStreamHeader, Hash, Heartbeat,
-    ListRoom, MayPlace, NeedChunks, PlaceVerdict, SourceStat,
+    receiver_frame, sender_frame, ChunkListStart, ChunkRecord, DataStreamHeader, Hash, Heartbeat,
+    ListRoom, MayPlace, NeedChunks, PlaceVerdict, ReceiverFrame, ResumeTotals, SenderFrame,
+    SourceStat,
 };
 use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 13);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 14);
 }
 
-fn enc(m: Msg) -> Vec<u8> {
-    Control { msg: Some(m) }.encode_to_vec()
+fn sent(m: sender_frame::Msg) -> Vec<u8> {
+    SenderFrame { msg: Some(m) }.encode_to_vec()
+}
+
+fn received(m: receiver_frame::Msg) -> Vec<u8> {
+    ReceiverFrame { msg: Some(m) }.encode_to_vec()
 }
 
 #[test]
-fn control_heartbeat_golden_bytes() {
-    // heartbeat = 13, walking = 1, skipped_bytes = 2
-    let hb = enc(Msg::Heartbeat(Heartbeat {
+fn sender_heartbeat_golden_bytes() {
+    // heartbeat = 10, walking = 1, skipped_bytes = 2
+    let hb = sent(sender_frame::Msg::Heartbeat(Heartbeat {
         walking: Some(b"a".to_vec()),
         skipped_bytes: 5,
         deleted_count: 0,
         delete_total: 0,
-        listed: None,
-        listed_settled: 0,
         received_bytes: 0,
-        placed_before: None,
     }));
-    assert_eq!(hb, [0x6A, 0x05, 0x0A, 0x01, 0x61, 0x10, 0x05]);
+    assert_eq!(hb, [0x52, 0x05, 0x0A, 0x01, 0x61, 0x10, 0x05]);
 }
 
 #[test]
-fn control_list_room_golden_bytes() {
-    // list_room = 5, records = 1 (varint 300)
-    let room = enc(Msg::ListRoom(ListRoom { records: 300 }));
-    assert_eq!(room, [0x2A, 0x03, 0x08, 0xAC, 0x02]);
+fn receiver_heartbeat_golden_bytes() {
+    // heartbeat = 27 (two-byte tag), received_bytes = 5
+    let hb = received(receiver_frame::Msg::Heartbeat(Heartbeat {
+        received_bytes: 300,
+        ..Heartbeat::default()
+    }));
+    assert_eq!(hb, [0xDA, 0x01, 0x03, 0x28, 0xAC, 0x02]);
 }
 
 #[test]
-fn control_may_place_golden_bytes() {
-    // may_place = 8, file_id = 1 (varint 300), gen = 2
-    let m = enc(Msg::MayPlace(MayPlace {
+fn resume_totals_golden_bytes() {
+    // resume_totals = 28, listed_settled = 2, placed_before = 3
+    let t = received(receiver_frame::Msg::ResumeTotals(ResumeTotals {
+        listed: None,
+        listed_settled: 4,
+        placed_before: Some(6),
+    }));
+    assert_eq!(t, [0xE2, 0x01, 0x04, 0x10, 0x04, 0x18, 0x06]);
+}
+
+#[test]
+fn list_room_golden_bytes() {
+    // list_room = 17, records = 1 (varint 300)
+    let room = received(receiver_frame::Msg::ListRoom(ListRoom { records: 300 }));
+    assert_eq!(room, [0x8A, 0x01, 0x03, 0x08, 0xAC, 0x02]);
+}
+
+#[test]
+fn may_place_golden_bytes() {
+    // may_place = 20, file_id = 1 (varint 300), gen = 2
+    let m = received(receiver_frame::Msg::MayPlace(MayPlace {
         file_id: 300,
         gen: 2,
     }));
-    assert_eq!(m, [0x42, 0x05, 0x08, 0xAC, 0x02, 0x10, 0x02]);
+    assert_eq!(m, [0xA2, 0x01, 0x05, 0x08, 0xAC, 0x02, 0x10, 0x02]);
 }
 
 #[test]
-fn control_need_chunks_golden_bytes() {
-    // need = 7, file_id = 1 (varint 300), chunk_idx = 2 (packed), list = 4
-    let n = enc(Msg::Need(NeedChunks {
+fn need_chunks_golden_bytes() {
+    // need = 19, file_id = 1 (varint 300), chunk_idx = 2 (packed), list = 4
+    let n = received(receiver_frame::Msg::Need(NeedChunks {
         file_id: 300,
         chunk_idx: vec![1, 2],
         list: 2,
@@ -60,26 +83,45 @@ fn control_need_chunks_golden_bytes() {
     }));
     assert_eq!(
         n,
-        [0x3A, 0x09, 0x08, 0xAC, 0x02, 0x12, 0x02, 0x01, 0x02, 0x20, 0x02]
+        [0x9A, 0x01, 0x09, 0x08, 0xAC, 0x02, 0x12, 0x02, 0x01, 0x02, 0x20, 0x02]
     );
 }
 
 #[test]
-fn control_place_verdict_golden_bytes() {
-    // place_verdict = 9, file_id = 1, changed = 2, gen = 3
-    let v = enc(Msg::PlaceVerdict(PlaceVerdict {
+fn place_verdict_golden_bytes() {
+    // place_verdict = 4, file_id = 1, changed = 2, gen = 3
+    let v = sent(sender_frame::Msg::PlaceVerdict(PlaceVerdict {
         file_id: 7,
         changed: true,
         gen: 4,
     }));
-    assert_eq!(v, [0x4A, 0x06, 0x08, 0x07, 0x10, 0x01, 0x18, 0x04]);
+    assert_eq!(v, [0x22, 0x06, 0x08, 0x07, 0x10, 0x01, 0x18, 0x04]);
 }
 
 #[test]
-fn control_links_checked_golden_bytes() {
-    // links_checked = 20 (two-byte tag), empty
-    let l = enc(Msg::LinksChecked(irsync_proto::v1::LinksChecked {}));
-    assert_eq!(l, [0xA2, 0x01, 0x00]);
+fn links_checked_golden_bytes() {
+    // links_checked = 9, empty
+    let l = sent(sender_frame::Msg::LinksChecked(
+        irsync_proto::v1::LinksChecked {},
+    ));
+    assert_eq!(l, [0x4A, 0x00]);
+}
+
+/// The two frames' field numbers do not overlap: one role's frame read as
+/// the other's holds no message.
+#[test]
+fn a_frame_of_the_other_role_holds_no_message() {
+    let need = received(receiver_frame::Msg::Need(NeedChunks {
+        file_id: 1,
+        ..Default::default()
+    }));
+    assert_eq!(SenderFrame::decode(need.as_slice()).unwrap().msg, None);
+    let verdict = sent(sender_frame::Msg::PlaceVerdict(PlaceVerdict {
+        file_id: 1,
+        changed: false,
+        gen: 1,
+    }));
+    assert_eq!(ReceiverFrame::decode(verdict.as_slice()).unwrap().msg, None);
 }
 
 #[test]
@@ -125,9 +167,9 @@ fn session_done_warnings_and_foreign_links_golden_bytes() {
 }
 
 #[test]
-fn control_chunk_list_start_golden_bytes() {
-    // chunk_list_start = 2, with a nested Hash, SourceStat and ChunkRecord
-    let start = enc(Msg::ChunkListStart(ChunkListStart {
+fn chunk_list_start_golden_bytes() {
+    // chunk_list_start = 1, with a nested Hash, SourceStat and ChunkRecord
+    let start = sent(sender_frame::Msg::ChunkListStart(ChunkListStart {
         file_id: 1,
         whole_hash: Some(Hash {
             bytes: vec![0xAB; 2],
@@ -154,7 +196,7 @@ fn control_chunk_list_start_golden_bytes() {
     assert_eq!(
         start,
         [
-            0x12, 0x2D, 0x08, 0x01, 0x12, 0x04, 0x0A, 0x02, 0xAB, 0xAB, 0x18, 0x03, 0x22, 0x12,
+            0x0A, 0x2D, 0x08, 0x01, 0x12, 0x04, 0x0A, 0x02, 0xAB, 0xAB, 0x18, 0x03, 0x22, 0x12,
             0x08, 0x02, 0x10, 0x06, 0x18, 0x07, 0x20, 0x0B, 0x28, 0x0C, 0x30, 0x0D, 0x38, 0x08,
             0x40, 0x09, 0x48, 0x0A, 0x2A, 0x01, 0x75, 0x32, 0x01, 0x67, 0x3A, 0x07, 0x08, 0x05,
             0x12, 0x03, 0x0A, 0x01, 0xCD
@@ -199,7 +241,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_13() {
+fn hello_golden_bytes_carry_protocol_version_14() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -208,7 +250,7 @@ fn hello_golden_bytes_carry_protocol_version_13() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0D, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0E, 0x4A, 0x00, 0x50, 0x02]);
 }
 
 #[test]

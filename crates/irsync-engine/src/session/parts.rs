@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use irsync_proto::chunk::{ChunkRecord, FileDigest, CHUNK_PARAMS};
-use irsync_proto::v1::{control::Msg, ChunkListMore, ChunkListStart, Hash, SourceStat};
+use irsync_proto::v1::{sender_frame::Msg, ChunkListMore, ChunkListStart, Hash, SourceStat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Records per part: about 1.4 MiB on the wire, a tenth of a control frame.

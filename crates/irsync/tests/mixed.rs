@@ -17,7 +17,7 @@ use irsync_cli::cli::Args;
 use irsync_engine::options::SyncOptions;
 use irsync_engine::platform::Platform;
 use irsync_engine::session::{Event, EventLog, LocalSide};
-use irsync_proto::v1::{control::Msg, file_entry::Kind, listing_frame::Frame, FileEntry};
+use irsync_proto::v1::{file_entry::Kind, listing_frame::Frame, sender_frame::Msg as S, FileEntry};
 
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(60), f)
@@ -55,9 +55,9 @@ fn tamper_entry(h: &Harness, path: &'static [u8], f: fn(&mut FileEntry)) {
 
 /// Every chunk list the daemon sends goes out with its stat changed by `f`.
 fn tamper_stats(h: &Harness, f: fn(&mut irsync_proto::v1::SourceStat)) {
-    h.daemon.hooks.lock().unwrap().tamper_frames = Some(Arc::new(move |msg| {
+    h.daemon.hooks.lock().unwrap().tamper_sender_frames = Some(Arc::new(move |msg| {
         let mut msg = msg;
-        if let Msg::ChunkListStart(s) = &mut msg {
+        if let S::ChunkListStart(s) = &mut msg {
             if let Some(st) = s.stat.as_mut() {
                 f(st);
             }

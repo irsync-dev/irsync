@@ -16,8 +16,8 @@ use iroh::endpoint::{Connection, WeakConnectionHandle};
 use iroh::EndpointId;
 use irsync_proto::capture::v1::{record, stream_event, Direction, PathChange, Record, StreamEvent};
 use irsync_proto::v1::{
-    control, AdminReply, AdminRequest, Control, DataChunk, DataStreamHeader, Hello, HelloReply,
-    ListingFrame, ListingStreamHeader,
+    receiver_frame, sender_frame, AdminReply, AdminRequest, DataChunk, DataStreamHeader, Hello,
+    HelloReply, ListingFrame, ListingStreamHeader, ReceiverFrame, SenderFrame,
 };
 
 mod capture;
@@ -57,22 +57,35 @@ wire_msg! {
     AdminReply => AdminReply,
 }
 
-impl WireMsg for Control {
+impl WireMsg for SenderFrame {
     fn to_record(&self) -> record::Msg {
-        record::Msg::Control(self.clone())
+        record::Msg::SenderFrame(self.clone())
     }
     fn file_id(&self) -> Option<u64> {
-        use control::Msg;
+        use sender_frame::Msg;
+        match self.msg.as_ref()? {
+            Msg::ChunkListStart(m) => Some(m.file_id),
+            Msg::ChunkListMore(m) => Some(m.file_id),
+            Msg::WithdrawChunkList(m) => Some(m.file_id),
+            Msg::PlaceVerdict(m) => Some(m.file_id),
+            Msg::SourceError(m) => Some(m.file_id),
+            _ => None,
+        }
+    }
+}
+
+impl WireMsg for ReceiverFrame {
+    fn to_record(&self) -> record::Msg {
+        record::Msg::ReceiverFrame(self.clone())
+    }
+    fn file_id(&self) -> Option<u64> {
+        use receiver_frame::Msg;
         match self.msg.as_ref()? {
             Msg::Plan(m) => Some(m.file_id),
             Msg::Need(m) => Some(m.file_id),
             Msg::Ack(m) => Some(m.file_id),
-            Msg::ChunkListStart(m) => Some(m.file_id),
-            Msg::ChunkListMore(m) => Some(m.file_id),
-            Msg::WithdrawChunkList(m) => Some(m.file_id),
             Msg::ChunkBasis(m) => Some(m.file_id),
             Msg::MayPlace(m) => Some(m.file_id),
-            Msg::PlaceVerdict(m) => Some(m.file_id),
             _ => None,
         }
     }
@@ -401,7 +414,7 @@ mod tests {
     use super::*;
     use crate::net::frame::read_msg_tapped;
     use irsync_proto::capture::v1::stream_event;
-    use irsync_proto::v1::{Control, DataChunk, DataStreamHeader};
+    use irsync_proto::v1::{receiver_frame, DataChunk, DataStreamHeader, ReceiverFrame};
     use std::cell::Cell;
 
     thread_local! {
@@ -547,7 +560,7 @@ mod tests {
     async fn tapped_read_records_finish() {
         let (tap, records) = collecting_stream_tap(StreamKind::Control, 0);
         let mut empty: &[u8] = &[];
-        assert!(read_msg_tapped::<Control, _>(&mut empty, &tap)
+        assert!(read_msg_tapped::<ReceiverFrame, _>(&mut empty, &tap)
             .await
             .unwrap()
             .is_none());
@@ -609,8 +622,8 @@ mod tests {
         use crate::net::frame::write_msg_tapped;
         let (w_tap, sent) = collecting_stream_tap(StreamKind::Control, 4);
         let (r_tap, got) = collecting_stream_tap(StreamKind::Control, 4);
-        let msg = Control {
-            msg: Some(control::Msg::Need(irsync_proto::v1::NeedChunks {
+        let msg = ReceiverFrame {
+            msg: Some(receiver_frame::Msg::Need(irsync_proto::v1::NeedChunks {
                 file_id: 9,
                 chunk_idx: vec![1, 2],
                 ..Default::default()
@@ -619,7 +632,7 @@ mod tests {
         let mut buf = Vec::new();
         write_msg_tapped(&mut buf, &msg, &w_tap).await.unwrap();
         let mut rd = buf.as_slice();
-        let back = read_msg_tapped::<Control, _>(&mut rd, &r_tap)
+        let back = read_msg_tapped::<ReceiverFrame, _>(&mut rd, &r_tap)
             .await
             .unwrap();
         assert_eq!(back.as_ref(), Some(&msg));
@@ -627,7 +640,7 @@ mod tests {
         for r in [&s[1], &g[1]] {
             assert_eq!(r.file_id, Some(9));
             assert_eq!(r.encoded_len as usize, prost::Message::encoded_len(&msg));
-            assert_eq!(r.msg, Some(record::Msg::Control(msg.clone())));
+            assert_eq!(r.msg, Some(record::Msg::ReceiverFrame(msg.clone())));
         }
         assert_eq!(s[1].direction(), Direction::Sent);
         assert_eq!(g[1].direction(), Direction::Received);
@@ -696,7 +709,9 @@ mod tests {
     async fn tapped_read_error_records_reset() {
         let (tap, records) = collecting_stream_tap(StreamKind::Control, 0);
         let mut cut: &[u8] = &[5, 1];
-        assert!(read_msg_tapped::<Control, _>(&mut cut, &tap).await.is_err());
+        assert!(read_msg_tapped::<ReceiverFrame, _>(&mut cut, &tap)
+            .await
+            .is_err());
         assert_eq!(last_event(&records), Some(stream_event::Kind::Reset));
     }
 

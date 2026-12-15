@@ -1024,8 +1024,8 @@ mod tests {
             detail: String::new(),
         };
         let unknown: Vec<u8> = (100..120).collect();
-        let need = v1::Control {
-            msg: Some(v1::control::Msg::Need(v1::NeedChunks {
+        let need = v1::ReceiverFrame {
+            msg: Some(v1::receiver_frame::Msg::Need(v1::NeedChunks {
                 file_id: 1,
                 chunk_idx: (0..20).collect(),
                 ..Default::default()
@@ -1043,7 +1043,7 @@ mod tests {
             (cut_chunk_record().encode_to_vec(), Vec::new()),
             (by_hand(31, &unknown), unknown),
             (
-                message(1, 1, Msg::Control(need.clone()), need.encoded_len()).encode_to_vec(),
+                message(1, 1, Msg::ReceiverFrame(need.clone()), need.encoded_len()).encode_to_vec(),
                 need.encode_to_vec(),
             ),
             (by_hand(20, &junk_tail), junk_tail),

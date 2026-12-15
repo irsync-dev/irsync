@@ -109,8 +109,8 @@ const FILE_WIRE: usize = 16 * 1024;
 ///
 /// - Sender: chunk lists, sent only into the room the receiver granted
 ///   (`list_budget` records, `RECORD_WIRE` each); paced frames
-///   ([`OUT_BUDGET`]: the final re-check's `Replan`s, one per listed file
-///   that changed, and its `Settled`; the link check's `Unlinked`s and
+///   ([`OUT_BUDGET`]: the final re-check's `RecheckChanged` frames, one per listed file
+///   that changed, and its `RecheckDone`; the link check's `LinkChanged` frames and
 ///   `LinksChecked`); per file in flight
 ///   ([`MAX_INFLIGHT`]) a `FileAck` (`SOURCE_ERROR`), the
 ///   `WithdrawChunkList` of a retried file's list and a `PlaceVerdict` per
@@ -435,11 +435,12 @@ mod tests {
     #[test]
     fn the_wire_sizes_behind_the_ceiling_hold() {
         use irsync_proto::v1::{
-            control::Msg, file_ack::Status, ChunkListStart, Control, FileAck, Hash, Itemized,
-            ListRoom, NeedChunks, PlanItem, SourceStat,
+            file_ack::Status, receiver_frame::Msg, sender_frame, ChunkListStart, FileAck, Hash,
+            Itemized, ListRoom, NeedChunks, PlanItem, ReceiverFrame, SenderFrame, SourceStat,
         };
         use prost::Message as _;
-        let len = |m: Msg| Control { msg: Some(m) }.encoded_len();
+        let len = |m: Msg| ReceiverFrame { msg: Some(m) }.encoded_len();
+        let sent_len = |m: sender_frame::Msg| SenderFrame { msg: Some(m) }.encoded_len();
         let record = irsync_proto::v1::ChunkRecord {
             len: u32::MAX,
             hash: Some(Hash {
@@ -467,8 +468,10 @@ mod tests {
             group: "g".repeat(256),
             chunks: vec![record.clone(); n],
         };
-        let header = len(Msg::ChunkListStart(part(0)));
-        let full = len(Msg::ChunkListStart(part(super::super::parts::PART_RECORDS)));
+        let header = sent_len(sender_frame::Msg::ChunkListStart(part(0)));
+        let full = sent_len(sender_frame::Msg::ChunkListStart(part(
+            super::super::parts::PART_RECORDS,
+        )));
         // A few bytes more for the longer lengths of the part and the frame.
         assert!(
             full - header <= super::super::parts::PART_RECORDS * RECORD_WIRE + 8,
@@ -510,10 +513,10 @@ mod tests {
     #[test]
     fn the_largest_request_goes_out_in_pieces_that_fit_a_frame() {
         use crate::net::frame::MAX_FRAME;
-        use irsync_proto::v1::{control::Msg, Control, NeedChunks};
+        use irsync_proto::v1::{receiver_frame::Msg, NeedChunks, ReceiverFrame};
         use prost::Message as _;
         let len = |n: &NeedChunks| {
-            Control {
+            ReceiverFrame {
                 msg: Some(Msg::Need(n.clone())),
             }
             .encoded_len()

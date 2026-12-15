@@ -25,8 +25,8 @@ use std::sync::Arc;
 use iroh::endpoint::{RecvStream, VarInt};
 use irsync_proto::chunk::{ChunkRecord, FileDigest, CHUNK_PARAMS};
 use irsync_proto::v1::{
-    control::Msg, file_entry::Kind, plan_item::Action, ChunkBasis, DataChunk, DataStreamHeader,
-    FileEntry, Hash, NeedChunks,
+    file_entry::Kind, plan_item::Action, receiver_frame::Msg, ChunkBasis, DataChunk,
+    DataStreamHeader, FileEntry, Hash, NeedChunks,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -40,7 +40,7 @@ use crate::net::frame::read_msg_tapped;
 use crate::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use crate::part_file::{discard_part, CloneSource, FileWriter, FinalizeError, Verified};
 use crate::scan::ScanItem;
-use crate::session::control::{Ev, Out};
+use crate::session::control::{ReceiverEv as Ev, ReceiverOut as Out};
 use crate::session::engine::{blocking, Ctx};
 use crate::session::limits::{basis_wire_len, need_piece, ByteBudget, Held, BASIS_BATCH};
 use crate::telemetry::meter::{Activity, Counter, Meter};
@@ -1642,7 +1642,7 @@ mod tests {
     /// request either (nothing is held, so nothing needs dropping).
     #[tokio::test]
     async fn a_retired_writer_offers_no_bases() {
-        use irsync_proto::v1::Control;
+        use irsync_proto::v1::ReceiverFrame;
         let t = crate::session::engine::test_ctx().await;
         let ctx = t.ctx.clone();
         const LEN: u32 = 64 * 1024;
@@ -1681,7 +1681,7 @@ mod tests {
         let read = async {
             let (_, mut recv) = t._peer.accept_bi().await.unwrap();
             let mut frames = Vec::new();
-            while let Some(c) = crate::net::frame::read_msg::<Control, _>(&mut recv)
+            while let Some(c) = crate::net::frame::read_msg::<ReceiverFrame, _>(&mut recv)
                 .await
                 .unwrap()
             {

@@ -1,6 +1,6 @@
 // Local persistence only: session rows in each side's index. Never sent on the wire.
 syntax = "proto3";
-package irsync.v1;
+package irsync.index.v1;
 
 import "irsync/v1/common.proto";
 import "irsync/v1/control.proto";
@@ -9,8 +9,8 @@ import "irsync/v1/control.proto";
 message PlanEntry {
   uint64 file_id = 1;
   bytes path = 2; // relative to the session root, raw bytes
-  PlanItem.Action action = 3;
-  FileEntry entry = 4; // receiver: the sender's listing entry (applied at finalize)
+  irsync.v1.PlanItem.Action action = 3;
+  irsync.v1.FileEntry entry = 4; // receiver: the sender's listing entry (applied at finalize)
   uint64 append_from = 5; // APPEND: the trusted prefix length
   // Receiver: the destination did not have it when it was planned, so
   // placing it creates it (counted in SessionProgress.created).
@@ -22,15 +22,15 @@ message SessionPlan {
   // planner finished), so a resumed session can skip the listing exchange.
   bool plan_complete = 2;
   // Receiver, once complete: directories whose metadata is applied at the end (path order).
-  repeated FileEntry dirs = 3;
+  repeated irsync.v1.FileEntry dirs = 3;
   // Receiver, once complete: problems recorded while walking and planning.
-  repeated PathError errors = 4;
+  repeated irsync.v1.PathError errors = 4;
   uint64 skipped = 5; // receiver: regular files found up to date
   bool peer_listing_incomplete = 6; // receiver: the sender's listing was incomplete
   bytes owner = 7; // daemon: the EndpointId of the client that owns the session
   // Receiver, once complete: what the sender's listing held. A resumed
   // session lists nothing, and reports these.
-  ListTotals listed = 8;
+  irsync.v1.ListTotals listed = 8;
   // Receiver, once complete: items planned that the destination did not
   // have. A resumed session plans nothing, and reports this count.
   uint64 created = 9;
@@ -50,7 +50,7 @@ message SessionProgress {
 }
 message PlacedStat {
   bytes path = 1;
-  SourceStat stat = 2;
+  irsync.v1.SourceStat stat = 2;
 }
 
 // The `ranges` column of a partial record. `ranges`: the verified bytes of the

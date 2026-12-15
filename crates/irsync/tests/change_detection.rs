@@ -18,8 +18,9 @@ use irsync_engine::fs::paths::RelPath;
 use irsync_engine::hasher::HashHook;
 use irsync_engine::platform::write_all_at;
 use irsync_engine::session::reconnect::ReconnectOpts;
-use irsync_engine::session::{FirstChunkHook, FrameHook, PartsFault, SideHooks};
-use irsync_proto::v1::control::Msg;
+use irsync_engine::session::{FirstChunkHook, PartsFault, ReceiverFrameHook, SideHooks};
+use irsync_proto::v1::receiver_frame::Msg as R;
+use irsync_proto::v1::sender_frame::Msg as S;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * 1024;
@@ -250,9 +251,9 @@ fn head_after_first_chunk(src: PathBuf, fired: Arc<AtomicU32>) -> FirstChunkHook
 /// A receiver's frame hook: before every `MayPlace` goes out, rewrites the
 /// first 256 KiB of the source's `x.bin` (the only file), as a writer would
 /// right after the sender hashed it.
-fn head_before_may_place(src: PathBuf, asked: Arc<AtomicU32>) -> FrameHook {
+fn head_before_may_place(src: PathBuf, asked: Arc<AtomicU32>) -> ReceiverFrameHook {
     Arc::new(move |m| {
-        if matches!(m, Msg::MayPlace(_)) {
+        if matches!(m, R::MayPlace(_)) {
             let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
             rewrite_head(&src.join("x.bin"), 300 + n, 10 + n);
         }
@@ -269,8 +270,8 @@ fn changing_before_may_place(
     let hook = head_before_may_place(h.src(flow).to_path_buf(), asked);
     let mut local = h.local_side();
     match flow {
-        Flow::Push => h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook),
-        Flow::Pull => local.hooks.tamper_frames = Some(hook),
+        Flow::Push => h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook),
+        Flow::Pull => local.hooks.tamper_receiver_frames = Some(hook),
     }
     local
 }
@@ -568,10 +569,10 @@ async fn paranoid_append_catches_a_same_size_tail_rewrite() {
         let src = h.src(flow).join("x.bin");
         fs::write(&src, &new).unwrap();
         let asked = Arc::new(AtomicU32::new(0));
-        let hook: FrameHook = {
+        let hook: ReceiverFrameHook = {
             let (src, asked) = (src.clone(), asked.clone());
             Arc::new(move |m| {
-                if matches!(m, Msg::MayPlace(_)) {
+                if matches!(m, R::MayPlace(_)) {
                     let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
                     let f = fs::File::options().write(true).open(&src).unwrap();
                     write_all_at(&f, &data(64 * KIB, 400 + n), (4 * MIB + 128 * KIB) as u64)
@@ -580,7 +581,7 @@ async fn paranoid_append_catches_a_same_size_tail_rewrite() {
                 vec![m]
             })
         };
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook);
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook);
         let mut local = h.local_side();
         local.hooks.skip_place_stat = true;
         let args = irsync_cli::cli::Args::try_parse_from([
@@ -880,17 +881,17 @@ async fn vanished_and_failed_exits_23() {
         // Before every `MayPlace` of `x.bin`, its head changes: given up.
         let asked = Arc::new(AtomicU32::new(0));
         let src = h.src(flow).join("x.bin");
-        let hook: FrameHook = {
+        let hook: ReceiverFrameHook = {
             let asked = asked.clone();
             Arc::new(move |m| {
-                if matches!(m, Msg::MayPlace(_)) {
+                if matches!(m, R::MayPlace(_)) {
                     let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
                     rewrite_head(&src, 500 + n, 20 + n);
                 }
                 vec![m]
             })
         };
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook);
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook);
         let out = h
             .run_side(&opts_with(&["--paranoid"]), flow, local)
             .await
@@ -920,10 +921,10 @@ async fn paranoid_recheck_second_change_exits_23() {
         let (local, _) = seed_late(&h, flow, Late::Rewrite);
         let asked = Arc::new(AtomicU32::new(0));
         let y = h.src(flow).join("y.txt");
-        let hook: FrameHook = {
+        let hook: ReceiverFrameHook = {
             let asked = asked.clone();
             Arc::new(move |m| {
-                if matches!(m, Msg::MayPlace(_)) {
+                if matches!(m, R::MayPlace(_)) {
                     let n = asked.fetch_add(1, Ordering::SeqCst) + 1;
                     fs::write(&y, format!("y, rewrite {n} before a MayPlace\n")).unwrap();
                     fs::File::options()
@@ -939,7 +940,7 @@ async fn paranoid_recheck_second_change_exits_23() {
                 vec![m]
             })
         };
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook);
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook);
         // Only the frame hook changes `y.txt`.
         let mut local = local;
         local.hooks.on_first_chunk_sent = None;
@@ -993,7 +994,7 @@ async fn paranoid_resumed_session_settles() {
 }
 
 /// Counts the control frames of the kinds `count` names that a side sends.
-fn frame_counter(count: fn(&Msg) -> bool, n: Arc<AtomicU32>) -> FrameHook {
+fn frame_counter(count: fn(&R) -> bool, n: Arc<AtomicU32>) -> ReceiverFrameHook {
     Arc::new(move |m| {
         if count(&m) {
             n.fetch_add(1, Ordering::SeqCst);
@@ -1095,10 +1096,10 @@ async fn paranoid_unchanged_tree_sends_no_replan() {
         let (replans, settled) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
         let mut local = h.local_side();
         let (r, s) = (replans.clone(), settled.clone());
-        local.hooks.tamper_frames = Some(Arc::new(move |m| {
+        local.hooks.tamper_sender_frames = Some(Arc::new(move |m| {
             match m {
-                Msg::Replan(_) => r.fetch_add(1, Ordering::SeqCst),
-                Msg::Settled(_) => s.fetch_add(1, Ordering::SeqCst),
+                S::RecheckChanged(_) => r.fetch_add(1, Ordering::SeqCst),
+                S::RecheckDone(_) => s.fetch_add(1, Ordering::SeqCst),
                 _ => 0,
             };
             vec![m]
@@ -1122,8 +1123,8 @@ async fn paranoid_dry_run_sends_no_settle() {
         let h = Harness::new().await;
         fs::write(h.src(flow).join("a"), data(1000, 1)).unwrap();
         let settles = Arc::new(AtomicU32::new(0));
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(frame_counter(
-            |m| matches!(m, Msg::Settle(_)),
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(frame_counter(
+            |m| matches!(m, R::Recheck(_)),
             settles.clone(),
         ));
         let out = h
@@ -1153,16 +1154,16 @@ async fn paranoid_delete_runs_after_the_replanned_files() {
         let z = h.dst(flow).join("z.old");
         fs::write(&z, b"extraneous").unwrap();
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let hook: FrameHook = {
+        let hook: ReceiverFrameHook = {
             let (z, seen) = (z.clone(), seen.clone());
             Arc::new(move |m| {
-                if matches!(m, Msg::MayPlace(_)) {
+                if matches!(m, R::MayPlace(_)) {
                     seen.lock().unwrap().push(z.exists());
                 }
                 vec![m]
             })
         };
-        h.daemon.hooks.lock().unwrap().tamper_frames = Some(hook);
+        h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook);
         let out = h
             .run_side(&opts_with(&["--paranoid", "--delete"]), flow, local)
             .await
@@ -1462,8 +1463,8 @@ async fn unchanged_links_are_checked_and_made() {
         }
         let checks = Arc::new(AtomicU32::new(0));
         let mut local = h.local_side();
-        local.hooks.tamper_frames = Some(frame_counter(
-            |m| matches!(m, Msg::CheckLink(_)),
+        local.hooks.tamper_receiver_frames = Some(frame_counter(
+            |m| matches!(m, R::CheckLink(_)),
             checks.clone(),
         ));
         let out = h.run_side(&opts_with(&["-H"]), flow, local).await.unwrap();
@@ -1522,8 +1523,8 @@ fn cross_rerequest_with_new_list(
         })
     }));
     let (starts, sent) = (Arc::new(AtomicU32::new(0)), list2_sent.clone());
-    sender.tamper_frames = Some(Arc::new(move |m| {
-        if matches!(m, Msg::ChunkListStart(_)) && starts.fetch_add(1, Ordering::SeqCst) == 1 {
+    sender.tamper_sender_frames = Some(Arc::new(move |m| {
+        if matches!(m, S::ChunkListStart(_)) && starts.fetch_add(1, Ordering::SeqCst) == 1 {
             sent.notify_one();
         }
         vec![m]

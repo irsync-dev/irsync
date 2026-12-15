@@ -25,11 +25,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use irsync_proto::chunk::FileDigest;
+use irsync_proto::index::v1::PlanEntry;
 use irsync_proto::v1::{
-    control::Msg, file_ack::Status, file_entry::Kind, listing_frame::Frame, plan_item::Action,
-    ChunkListMore, ChunkListStart, FileAck, FileEntry, Itemized, ListRoom, ListingEnd, MayPlace,
-    NeedChunks, PathError, PlaceVerdict, PlanEntry, PlanItem, Replan, SessionDone, Settle, Settled,
-    SourceStat, WithdrawChunkList,
+    file_ack::Status, file_entry::Kind, listing_frame::Frame, plan_item::Action,
+    receiver_frame::Msg, sender_frame::Msg as In, ChunkListMore, ChunkListStart, FileAck,
+    FileEntry, Itemized, ListRoom, ListingEnd, MayPlace, NeedChunks, PathError, PlaceVerdict,
+    PlanItem, Recheck, RecheckChanged, RecheckDone, SessionDone, SourceStat, WithdrawChunkList,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -37,9 +38,15 @@ use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 
 use super::control::{
-    capped_errors, msg_name, spawn_listing, walk_errors, Ev, Listed, ListingSpec, Out, Persister,
+    capped_errors, sender_msg_name, spawn_listing, walk_errors, Listed, ListingSpec, Persister,
+    ReceiverEv as Ev, ReceiverOut as Out,
 };
-use super::engine::{blocking, Ctx, Events, PeerError, PeerEvents, TransferPhase, TransportError};
+use super::engine::{blocking, Ctx, PeerError, TransferPhase, TransportError};
+
+/// What the receiver's main loop takes its own completions from.
+type Events = super::engine::Events<In>;
+/// What the receiver's main loop takes the sender's frames from.
+type PeerEvents = super::engine::PeerEvents<In>;
 use super::limits::{
     basis_budget, list_budget, need_piece, need_pieces, ByteBudget, LISTING_QUEUE,
 };
@@ -159,16 +166,16 @@ enum St {
 }
 
 /// Where the receiver stands with the sender's final re-check
-/// (`--paranoid`, see `Settle`).
+/// (`--paranoid`, see `Recheck`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Settling {
     /// No re-check this session.
     Off,
     /// Asked for once every path is planned and nothing is in flight.
     Due,
-    /// `Settle` sent; the sender's `Replan`s and `Settled` are to come.
+    /// `Recheck` sent; the sender's `RecheckChanged` frames and `RecheckDone` are to come.
     Asked,
-    /// `Settled` received: the session ends once the re-planned files are done.
+    /// `RecheckDone` received: the session ends once the re-planned files are done.
     Settled,
 }
 
@@ -179,7 +186,7 @@ enum LinkCheck {
     Off,
     /// Asked for once the session is complete and settled.
     Due,
-    /// `CheckLink`s on their way; the sender's `Unlinked`s and
+    /// `CheckLink`s on their way; the sender's `LinkChanged` frames and
     /// `LinksChecked` are to come.
     Asked,
     /// `LinksChecked` received.
@@ -334,13 +341,13 @@ struct Receiver {
     max_id: u64,
     /// Source regular files planned under a verified parent (see
     /// `PlannerReport::regular`), known once the plan is: the paths a
-    /// `Replan` may name.
+    /// `RecheckChanged` may name.
     regular: HashSet<RelPath>,
     /// Paths the sender re-planned (each at most once).
     replanned: HashSet<RelPath>,
     /// Listed source files the sender's final re-check found gone.
     vanished: Vec<RelPath>,
-    /// ... and how many more it found than it listed (see `Settled`).
+    /// ... and how many more it found than it listed (see `RecheckDone`).
     vanished_omitted: u64,
     /// `-H`: the destination's names kept linked to each target at
     /// planning (see `PlannerReport::kept_links`), to link again to a
@@ -353,14 +360,14 @@ struct Receiver {
     /// more than one name when listed, with the stat each was hashed under.
     placed_from: HashMap<RelPath, SourceStat>,
     /// `-H`: names the sender found are no longer their target's file
-    /// (`Unlinked`): not linked.
+    /// (`LinkChanged`): not linked.
     unlinked: HashSet<RelPath>,
     /// The task sending the `CheckLink`s.
     link_asker: Option<JoinHandle<()>>,
     /// Owner and group names for the destination entries `replan` reads.
     names: crate::fs::ids::IdNames,
     /// This side's ids for the owner and group names the sender sends with
-    /// a chunk list or a `Replan` (none with `--numeric-ids`), as for the
+    /// a chunk list or a `RecheckChanged` (none with `--numeric-ids`), as for the
     /// listing's entries.
     ids: Option<crate::fs::ids::IdMap>,
 }
@@ -384,7 +391,7 @@ impl Receiver {
             Settling::Off | Settling::Settled => {}
             Settling::Due => {
                 tracing::debug!("asking the sender for its final re-check");
-                self.out.send(Msg::Settle(Settle {}));
+                self.out.send(Msg::Recheck(Recheck {}));
                 self.settling = Settling::Asked;
                 return false;
             }
@@ -406,33 +413,33 @@ impl Receiver {
     /// it again, under a new file id. A path this side did not plan as a
     /// regular file (refused, failed, or of another kind here) is left
     /// alone; the file placed earlier, if any, stays placed.
-    async fn on_replan(&mut self, r: Replan) -> anyhow::Result<()> {
+    async fn on_replan(&mut self, r: RecheckChanged) -> anyhow::Result<()> {
         if self.settling != Settling::Asked {
-            anyhow::bail!("protocol error: Replan outside the final re-check");
+            anyhow::bail!("protocol error: RecheckChanged outside the final re-check");
         }
         let Some(entry) = r.entry.filter(|e| e.kind() == Kind::Regular) else {
-            anyhow::bail!("protocol error: Replan without a regular file's entry");
+            anyhow::bail!("protocol error: RecheckChanged without a regular file's entry");
         };
         let Ok(path) = RelPath::new(&entry.path) else {
-            anyhow::bail!("protocol error: Replan with an invalid path");
+            anyhow::bail!("protocol error: RecheckChanged with an invalid path");
         };
         if !self.regular.contains(&path) || self.failed.contains(&path) {
             tracing::debug!(
                 ?path,
-                "Replan for a path not planned as a regular file; ignored"
+                "RecheckChanged for a path not planned as a regular file; ignored"
             );
             return Ok(());
         }
         // Bounded by `regular`: only paths checked above get in.
         if !self.replanned.insert(path.clone()) {
-            anyhow::bail!("protocol error: a second Replan for one path");
+            anyhow::bail!("protocol error: a second RecheckChanged for one path");
         }
         self.plan_again(path, entry).await;
         Ok(())
     }
 
-    /// Plans a file the sender found changed (`Replan`, or a hard-link name
-    /// sent as a file of its own, `Unlinked`) under a new file id.
+    /// Plans a file the sender found changed (`RecheckChanged`, or a hard-link name
+    /// sent as a file of its own, `LinkChanged`) under a new file id.
     pub(super) async fn plan_again(&mut self, path: RelPath, mut entry: FileEntry) {
         entry.path = path.as_bytes().to_vec();
         // The sender's owner and group names become this side's ids.
@@ -463,7 +470,7 @@ impl Receiver {
         }
         let Some((action, append_from)) = again.request else {
             // A metadata change only (rare: `--append` with a destination
-            // not shorter). On the local bus only: a `Replan` costs the
+            // not shorter). On the local bus only: a `RecheckChanged` costs the
             // sender a paced frame, and this side must not answer each with
             // a frame it cannot pace.
             if let Some(code) = again.itemize {
@@ -517,9 +524,9 @@ impl Receiver {
     }
 
     /// The sender's final re-check is over.
-    fn on_settled(&mut self, s: Settled) -> anyhow::Result<()> {
+    fn on_settled(&mut self, s: RecheckDone) -> anyhow::Result<()> {
         if self.settling != Settling::Asked {
-            anyhow::bail!("protocol error: Settled outside the final re-check");
+            anyhow::bail!("protocol error: RecheckDone outside the final re-check");
         }
         self.settling = Settling::Settled;
         self.vanished = s
@@ -1510,15 +1517,15 @@ impl Receiver {
     async fn handle(&mut self, ev: Ev) -> anyhow::Result<()> {
         match ev {
             Ev::Recv(d) => self.on_done(d).await,
-            Ev::Ctrl(Msg::ChunkListStart(s)) => self.on_chunk_list_start(s).await?,
-            Ev::Ctrl(Msg::ChunkListMore(m)) => self.on_chunk_list_more(m).await?,
-            Ev::Ctrl(Msg::WithdrawChunkList(w)) => self.on_withdraw_chunk_list(w)?,
-            Ev::Ctrl(Msg::PlaceVerdict(v)) => self.on_verdict(v).await,
-            Ev::Ctrl(Msg::Replan(r)) => self.on_replan(r).await?,
-            Ev::Ctrl(Msg::Settled(s)) => self.on_settled(s)?,
-            Ev::Ctrl(Msg::Unlinked(u)) => self.on_unlinked(u).await?,
-            Ev::Ctrl(Msg::LinksChecked(_)) => self.on_links_checked()?,
-            Ev::Ctrl(Msg::SourceError(e)) => self.on_source_error(e.file_id, e.message).await,
+            Ev::Ctrl(In::ChunkListStart(s)) => self.on_chunk_list_start(s).await?,
+            Ev::Ctrl(In::ChunkListMore(m)) => self.on_chunk_list_more(m).await?,
+            Ev::Ctrl(In::WithdrawChunkList(w)) => self.on_withdraw_chunk_list(w)?,
+            Ev::Ctrl(In::PlaceVerdict(v)) => self.on_verdict(v).await,
+            Ev::Ctrl(In::RecheckChanged(r)) => self.on_replan(r).await?,
+            Ev::Ctrl(In::RecheckDone(s)) => self.on_settled(s)?,
+            Ev::Ctrl(In::LinkChanged(u)) => self.on_unlinked(u).await?,
+            Ev::Ctrl(In::LinksChecked(_)) => self.on_links_checked()?,
+            Ev::Ctrl(In::SourceError(e)) => self.on_source_error(e.file_id, e.message).await,
             Ev::PeerListingEnd(e, gaps) => {
                 // The session's errors report it, as an `irsync:` line.
                 if e.incomplete {
@@ -1531,10 +1538,10 @@ impl Receiver {
                 self.maybe_delete_before().await;
                 self.maybe_mark_complete().await;
             }
-            Ev::Ctrl(Msg::Error(e)) => return Err(PeerError(e.message).into()),
+            Ev::Ctrl(In::Error(e)) => return Err(PeerError(e.message).into()),
             Ev::Ctrl(m) => anyhow::bail!(
                 "protocol error: unexpected {} from the sender",
-                msg_name(&m)
+                sender_msg_name(&m)
             ),
             Ev::PeerEof => {
                 return Err(TransportError(
@@ -1698,8 +1705,8 @@ fn partial_dir_rel(pd: Option<&Path>) -> Option<RelPath> {
 /// Runs the receiver role to completion: `SessionDone` is sent once the
 /// sender's listing has ended, every path is planned and every requested
 /// file is acknowledged (DONE only for verified, placed files). With
-/// `--paranoid` the sender's final re-check comes first: `Settle` at that
-/// point, then the files it re-plans, until `Settled` and those are done.
+/// `--paranoid` the sender's final re-check comes first: `Recheck` at that
+/// point, then the files it re-plans, until `RecheckDone` and those are done.
 ///
 /// A resumed session whose stored plan is complete skips both listings and
 /// requests the files not yet placed; one with an incomplete plan lists and
@@ -1809,10 +1816,11 @@ pub(super) async fn run(
             // `FileDone` of them.
             let placed = prior.placed_bytes();
             ctx.bus.emit(super::Event::PlacedBefore(placed));
-            r.out.send(Msg::Heartbeat(irsync_proto::v1::Heartbeat {
-                placed_before: Some(placed),
-                ..ctx.busy.heartbeat()
-            }));
+            r.out
+                .send(Msg::ResumeTotals(irsync_proto::v1::ResumeTotals {
+                    placed_before: Some(placed),
+                    ..Default::default()
+                }));
         }
         let (local_tx, local_rx) = mpsc::channel(LISTING_QUEUE);
         let root = ctx.root.clone();

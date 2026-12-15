@@ -46,7 +46,7 @@ The trace goes to stderr with the other logs, at trace level. Each message
 sent or received is one line. A line from a push, as the client logged it:
 
 ```text
-2026-11-14T14:49:35.753947Z TRACE session{direction=ClientSends side="client" role="sender" peer=5d0afa5896 source_index=0 session_id="88f83bf99415409cb371c2144a9d1123" resumed=false}: irsync::wire: Control { need: NeedChunks { file_id: 1, chunk_idx: [0] } } side="SIDE_CLIENT" dir="DIRECTION_RECEIVED" stream="STREAM_KIND_CONTROL" quic_stream=0 conn=1 session=88f83bf99415409cb371c2144a9d1123 file=1
+2026-11-14T14:49:35.753947Z TRACE session{direction=ClientSends side="client" role="sender" peer=5d0afa5896 source_index=0 session_id="88f83bf99415409cb371c2144a9d1123" resumed=false}: irsync::wire: ReceiverFrame { need: NeedChunks { file_id: 1, chunk_idx: [0] } } side="SIDE_CLIENT" dir="DIRECTION_RECEIVED" stream="STREAM_KIND_CONTROL" quic_stream=0 conn=1 session=88f83bf99415409cb371c2144a9d1123 file=1
 ```
 
 Before `irsync::wire:` is the usual log prefix: the time and the session's
@@ -268,8 +268,8 @@ By message
 By field
   path                                                   bytes   share
   DataChunk (cut content)                            900,000 B   99.9%
-  Control.chunk_list_start.chunks.hash.bytes             102 B   <0.1%
-  Control.chunk_list_start.whole_hash.bytes              102 B   <0.1%
+  SenderFrame.chunk_list_start.chunks.hash.bytes         102 B   <0.1%
+  SenderFrame.chunk_list_start.whole_hash.bytes          102 B   <0.1%
   DataChunk (cut, not itemised)                           60 B   <0.1%
   ...
   total                                              901,094 B  100.0%

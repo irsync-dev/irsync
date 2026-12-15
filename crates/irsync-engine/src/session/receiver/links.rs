@@ -3,9 +3,10 @@
 //! placed in one pass once every regular file is placed or has failed — a
 //! link's target may itself have been in flight until then.
 
+use irsync_proto::index::v1::PlanEntry;
 use irsync_proto::v1::{
-    control::Msg, file_entry::Kind, plan_item::Action, unlinked, CheckLink, CheckLinksEnd,
-    FileEntry, PlanEntry, SourceStat, Unlinked,
+    file_entry::Kind, link_changed, plan_item::Action, receiver_frame::Msg, CheckLink,
+    CheckLinksEnd, FileEntry, LinkChanged, SourceStat,
 };
 
 use super::super::engine::blocking;
@@ -90,27 +91,27 @@ impl Receiver {
     /// The sender found `u.path` is no longer the file it was to be linked
     /// to: it is not linked. If it is a regular file now (`u.entry`), it is
     /// planned as a file of its own; otherwise it fails in the link pass.
-    pub(super) async fn on_unlinked(&mut self, u: Unlinked) -> anyhow::Result<()> {
+    pub(super) async fn on_unlinked(&mut self, u: LinkChanged) -> anyhow::Result<()> {
         if self.link_check != LinkCheck::Asked {
-            anyhow::bail!("protocol error: Unlinked outside the link check");
+            anyhow::bail!("protocol error: LinkChanged outside the link check");
         }
         let (name, entry) = match u.name {
-            Some(unlinked::Name::Entry(e)) => (e.path.clone(), Some(e)),
-            Some(unlinked::Name::Failed(p)) => (p, None),
-            None => anyhow::bail!("protocol error: Unlinked without a name"),
+            Some(link_changed::Name::Entry(e)) => (e.path.clone(), Some(e)),
+            Some(link_changed::Name::Failed(p)) => (p, None),
+            None => anyhow::bail!("protocol error: LinkChanged without a name"),
         };
         let Ok(path) = RelPath::new(&name) else {
-            anyhow::bail!("protocol error: Unlinked with an invalid path");
+            anyhow::bail!("protocol error: LinkChanged with an invalid path");
         };
         // Only names this side asked about, each once.
         let Some(at) = self.links.iter().position(|l| l.path == path) else {
-            anyhow::bail!("protocol error: Unlinked for a name not being linked");
+            anyhow::bail!("protocol error: LinkChanged for a name not being linked");
         };
         match entry {
             Some(entry) if entry.kind() == Kind::Regular => {
                 let l = self.links.swap_remove(at);
                 if !self.replanned.insert(path.clone()) {
-                    anyhow::bail!("protocol error: Unlinked for a path already sent again");
+                    anyhow::bail!("protocol error: LinkChanged for a path already sent again");
                 }
                 tracing::info!(?path, target = ?l.target, "no longer a hard link; sending it as a file");
                 // Its stored plan entry is a link: done with, so a resumed
@@ -118,10 +119,10 @@ impl Receiver {
                 self.persist.withdrawn(l.file_id);
                 self.plan_again(path, entry).await;
             }
-            Some(_) => anyhow::bail!("protocol error: Unlinked with an entry of another kind"),
+            Some(_) => anyhow::bail!("protocol error: LinkChanged with an entry of another kind"),
             None => {
                 if !self.unlinked.insert(path) {
-                    anyhow::bail!("protocol error: a second Unlinked for one name");
+                    anyhow::bail!("protocol error: a second LinkChanged for one name");
                 }
             }
         }
@@ -142,7 +143,7 @@ impl Receiver {
     /// linked to (its old content would be). The planner only records links
     /// whose target it handled as a regular file, and the placement resolves
     /// both names without following symlinks. With `-H`, a name the sender
-    /// found changed since its target was hashed (`Unlinked`) is not
+    /// found changed since its target was hashed (`LinkChanged`) is not
     /// linked: it fails, and the destination keeps what it had.
     pub(super) async fn link_pass(&mut self) {
         let links = std::mem::take(&mut self.links);

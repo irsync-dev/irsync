@@ -110,28 +110,17 @@ fn hello_reply_arms_stay_apart() {
 }
 
 #[test]
-fn control_oneof_roundtrips() {
+fn control_frames_roundtrip() {
     use irsync_proto::v1::{
-        control::Msg, file_ack::Status, plan_item::Action, ChunkBasis, ChunkListMore,
-        ChunkListStart, ChunkRecord, Control, Error, FileAck, Hash, MayPlace, NeedChunks,
-        PlaceVerdict, PlanItem, SessionDone, SourceStat, WithdrawChunkList,
+        file_ack::Status, plan_item::Action, receiver_frame, sender_frame, ChunkBasis,
+        ChunkListMore, ChunkListStart, ChunkRecord, Error, FileAck, Hash, MayPlace, NeedChunks,
+        PlaceVerdict, PlanItem, ReceiverFrame, SenderFrame, SessionDone, SourceStat,
+        WithdrawChunkList,
     };
     use prost::Message;
     let h = |b: u8| Hash { bytes: vec![b; 32] };
-    let msgs = vec![
-        Msg::Plan(PlanItem {
-            file_id: 3,
-            path: b"a/\xff".to_vec(),
-            action: Action::Delta as i32,
-            append_from: 0,
-        }),
-        Msg::Plan(PlanItem {
-            file_id: 4,
-            path: b"log".to_vec(),
-            action: Action::Append as i32,
-            append_from: 1 << 35,
-        }),
-        Msg::ChunkListStart(ChunkListStart {
+    let sent = vec![
+        sender_frame::Msg::ChunkListStart(ChunkListStart {
             file_id: 3,
             whole_hash: Some(h(9)),
             total: 3,
@@ -159,7 +148,7 @@ fn control_oneof_roundtrips() {
                 },
             ],
         }),
-        Msg::ChunkListMore(ChunkListMore {
+        sender_frame::Msg::ChunkListMore(ChunkListMore {
             file_id: 3,
             first: 2,
             chunks: vec![ChunkRecord {
@@ -167,14 +156,37 @@ fn control_oneof_roundtrips() {
                 hash: Some(h(3)),
             }],
         }),
-        Msg::WithdrawChunkList(WithdrawChunkList { file_id: 3 }),
-        Msg::Need(NeedChunks {
+        sender_frame::Msg::WithdrawChunkList(WithdrawChunkList { file_id: 3 }),
+        sender_frame::Msg::Error(Error {
+            code: 6,
+            message: "boom".into(),
+        }),
+        sender_frame::Msg::PlaceVerdict(PlaceVerdict {
+            file_id: 9,
+            changed: true,
+            gen: 3,
+        }),
+    ];
+    let received = vec![
+        receiver_frame::Msg::Plan(PlanItem {
+            file_id: 3,
+            path: b"a/\xff".to_vec(),
+            action: Action::Delta as i32,
+            append_from: 0,
+        }),
+        receiver_frame::Msg::Plan(PlanItem {
+            file_id: 4,
+            path: b"log".to_vec(),
+            action: Action::Append as i32,
+            append_from: 1 << 35,
+        }),
+        receiver_frame::Msg::Need(NeedChunks {
             file_id: 3,
             chunk_idx: vec![0, 5, 7],
             held: [(5, 70_000)].into(),
             list: 2,
         }),
-        Msg::ChunkBasis(ChunkBasis {
+        receiver_frame::Msg::ChunkBasis(ChunkBasis {
             file_id: 3,
             chunk_idx: 5,
             offset: 1 << 33,
@@ -182,13 +194,13 @@ fn control_oneof_roundtrips() {
             weak: vec![1, 2, 0xffff_ffff],
             strong: vec![9; 24],
         }),
-        Msg::Ack(FileAck {
+        receiver_frame::Msg::Ack(FileAck {
             file_id: 3,
             status: Status::HashMismatch as i32,
             message: "bad".into(),
             matched: 7,
         }),
-        Msg::Done(SessionDone {
+        receiver_frame::Msg::Done(SessionDone {
             files_placed: 1,
             bytes_received: 2,
             errors: vec![irsync_proto::v1::PathError {
@@ -212,23 +224,23 @@ fn control_oneof_roundtrips() {
             }),
             warnings: vec!["skipped 2 special files: this system has none".into()],
         }),
-        Msg::Error(Error {
+        receiver_frame::Msg::Error(Error {
             code: 6,
             message: "boom".into(),
         }),
-        Msg::MayPlace(MayPlace {
+        receiver_frame::Msg::MayPlace(MayPlace {
             file_id: 1 << 40,
             gen: 3,
         }),
-        Msg::PlaceVerdict(PlaceVerdict {
-            file_id: 9,
-            changed: true,
-            gen: 3,
-        }),
     ];
-    for m in msgs {
-        let c = Control { msg: Some(m) };
-        let back = Control::decode(c.encode_to_vec().as_slice()).unwrap();
+    for m in sent {
+        let c = SenderFrame { msg: Some(m) };
+        let back = SenderFrame::decode(c.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(back, c);
+    }
+    for m in received {
+        let c = ReceiverFrame { msg: Some(m) };
+        let back = ReceiverFrame::decode(c.encode_to_vec().as_slice()).unwrap();
         assert_eq!(back, c);
     }
 }

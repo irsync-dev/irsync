@@ -453,10 +453,10 @@ async fn links_to_files_placed_before_a_drop_are_checked() {
             ..Default::default()
         };
         let checks = Arc::new(AtomicU32::new(0));
-        let counter: irsync_engine::session::FrameHook = {
+        let counter: irsync_engine::session::ReceiverFrameHook = {
             let checks = checks.clone();
             Arc::new(move |m| {
-                if matches!(m, irsync_proto::v1::control::Msg::CheckLink(_)) {
+                if matches!(m, irsync_proto::v1::receiver_frame::Msg::CheckLink(_)) {
                     checks.fetch_add(1, Ordering::SeqCst);
                 }
                 vec![m]
@@ -464,8 +464,8 @@ async fn links_to_files_placed_before_a_drop_are_checked() {
         };
         let mut local = h.local_side();
         match flow {
-            Flow::Push => h.daemon.hooks.lock().unwrap().tamper_frames = Some(counter),
-            Flow::Pull => local.hooks.tamper_frames = Some(counter),
+            Flow::Push => h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(counter),
+            Flow::Pull => local.hooks.tamper_receiver_frames = Some(counter),
         }
         let (out, reconnects) = within60(h.run_reconnect(&opts, flow, ropts, local)).await;
         let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
@@ -509,10 +509,10 @@ async fn links_to_files_placed_during_a_drop_are_checked() {
             ..Default::default()
         };
         let checks = Arc::new(AtomicU32::new(0));
-        let counter: irsync_engine::session::FrameHook = {
+        let counter: irsync_engine::session::ReceiverFrameHook = {
             let checks = checks.clone();
             Arc::new(move |m| {
-                if matches!(m, irsync_proto::v1::control::Msg::CheckLink(_)) {
+                if matches!(m, irsync_proto::v1::receiver_frame::Msg::CheckLink(_)) {
                     checks.fetch_add(1, Ordering::SeqCst);
                 }
                 vec![m]
@@ -525,11 +525,11 @@ async fn links_to_files_placed_during_a_drop_are_checked() {
         match flow {
             Flow::Push => {
                 let mut hooks = h.daemon.hooks.lock().unwrap();
-                hooks.tamper_frames = Some(counter);
+                hooks.tamper_receiver_frames = Some(counter);
                 hooks.slow_place = slow;
             }
             Flow::Pull => {
-                local.hooks.tamper_frames = Some(counter);
+                local.hooks.tamper_receiver_frames = Some(counter);
                 local.hooks.slow_place = slow;
             }
         }

@@ -19,21 +19,22 @@ use std::time::Duration;
 
 use anyhow::bail;
 use irsync_proto::chunk::FileDigest;
+use irsync_proto::index::v1::PlanEntry;
 use irsync_proto::v1::{
-    control::Msg, file_ack::Status, file_entry::Kind, unlinked, CheckLink, ChunkBasis, FileAck,
-    LinksChecked, MayPlace, NeedChunks, PlaceVerdict, PlanEntry, PlanItem, Replan, SessionDone,
-    Settled, SourceError, SourceStat, Unlinked, WithdrawChunkList,
+    file_ack::Status, file_entry::Kind, link_changed, receiver_frame::Msg as In, sender_frame::Msg,
+    CheckLink, ChunkBasis, FileAck, LinkChanged, LinksChecked, MayPlace, NeedChunks, PlaceVerdict,
+    PlanItem, RecheckChanged, RecheckDone, SessionDone, SourceError, SourceStat, WithdrawChunkList,
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use super::control::msg_name;
+use super::control::receiver_msg_name;
 use super::control::{
-    capped_errors, is_own_temp, spawn_listing, walk_errors, wire_entry, Ev, ListedFiles,
-    ListingSpec, Out, Persister,
+    capped_errors, is_own_temp, spawn_listing, walk_errors, wire_entry, ListedFiles, ListingSpec,
+    Persister, SenderEv as Ev, SenderOut as Out,
 };
-use super::engine::{blocking, Ctx, Events, PeerError, PeerEvents, TransferPhase, TransportError};
+use super::engine::{blocking, Ctx, PeerError, TransferPhase, TransportError};
 use super::limits::{
     basis_budget, basis_wire_len, link_backlog, link_wire_len, list_budget, NEED_PIECE,
 };
@@ -41,6 +42,11 @@ use super::listing_stream::ListingOut;
 use super::parts::{records_at_most, split, ListCredit, ListStat, PART_RECORDS};
 use super::receiver::planner::MAX_INFLIGHT;
 use super::Outcome;
+
+/// What the sender's main loop takes its own completions from.
+type Events = super::engine::Events<In>;
+/// What the sender's main loop takes the receiver's frames from.
+type PeerEvents = super::engine::PeerEvents<In>;
 use crate::data_stream::{SendProgress, Sender, DEFAULT_SPLIT_THRESHOLD};
 use crate::delta::Basis;
 use crate::filter::{FilterSet, Verdict as FilterVerdict};
@@ -81,7 +87,7 @@ pub(super) enum Done {
         /// Bytes sent on success.
         result: io::Result<u64>,
     },
-    /// The final re-check (see [`recheck`]) is over; its `Settled` goes
+    /// The final re-check (see [`recheck`]) is over; its `RecheckDone` goes
     /// out right after.
     Rechecked {
         vanished: Vec<RelPath>,
@@ -302,7 +308,7 @@ struct SenderRole {
     final_stats: HashMap<RelPath, Freshness>,
     /// The names of the owners and groups chunk lists are sent with.
     names: crate::fs::ids::IdNames,
-    /// Paths the final re-check sent a `Replan` for: each may be planned
+    /// Paths the final re-check sent a `RecheckChanged` for: each may be planned
     /// once more, though no longer in `listed`.
     replanned: Arc<std::sync::Mutex<HashSet<RelPath>>>,
     /// The final re-check, while it runs.
@@ -657,7 +663,7 @@ impl SenderRole {
         // path is checked as the walk would have admitted it, and one gone
         // since is an honest source error.
         // The root is never sent as a file, even when it is one and was listed.
-        // Planned again after the final re-check (`Replan`): no longer in
+        // Planned again after the final re-check (`RecheckChanged`): no longer in
         // `listed`, so re-stat'ed and checked as the walk would have
         // admitted it. The re-check found it changed: that was its retry.
         let again = self
@@ -1419,10 +1425,10 @@ impl SenderRole {
     /// `--paranoid`'s final re-check (see [`recheck`]) starts.
     fn on_settle(&mut self) -> anyhow::Result<()> {
         if !self.ctx.opts.settle {
-            bail!("protocol error: Settle without --paranoid");
+            bail!("protocol error: Recheck without --paranoid");
         }
         if std::mem::replace(&mut self.settled, true) {
-            bail!("protocol error: a second Settle");
+            bail!("protocol error: a second Recheck");
         }
         let mut stats = std::mem::take(&mut self.final_stats);
         // The walk is over (the receiver had our ListingEnd): what is left
@@ -1817,8 +1823,8 @@ const RECHECK_BATCH: usize = 256;
 
 /// `--paranoid`'s final re-check: stats every path in `stats` again and
 /// compares it with the stat it was listed or last hashed under. A changed
-/// regular file goes to the receiver as a `Replan` (and into `replanned`,
-/// so its new `PlanItem` is admitted), then the receiver gets `Settled`
+/// regular file goes to the receiver as a `RecheckChanged` (and into `replanned`,
+/// so its new `PlanItem` is admitted), then the receiver gets `RecheckDone`
 /// with the files gone and those that could not be stat'ed. The frames are
 /// paced: their number is that of the files listed, not bounded by the
 /// files in flight.
@@ -1879,7 +1885,7 @@ async fn recheck(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(path.clone());
-                    out.send_paced(Msg::Replan(Replan {
+                    out.send_paced(Msg::RecheckChanged(RecheckChanged {
                         entry: Some(wire_entry(*entry)),
                     }))
                     .await;
@@ -1899,14 +1905,14 @@ async fn recheck(
         }
     }
     let (capped, vanished_omitted) = super::receiver::capped_paths(&vanished);
-    let settled = Settled {
+    let settled = RecheckDone {
         vanished: capped,
         errors: capped_errors(&errors),
         vanished_omitted,
     };
     // Known to the main loop before the receiver can end the session.
     let _ = events.send(Ev::Send(Done::Rechecked { vanished, errors }));
-    out.send_paced(Msg::Settled(settled)).await;
+    out.send_paced(Msg::RecheckDone(settled)).await;
 }
 
 /// `-H`'s link check (see `CheckLink`): each name the receiver is about to
@@ -1914,7 +1920,7 @@ async fn recheck(
 /// a regular file the walk would list, with an equal stat. The change time
 /// moves whenever a name is added to or removed from a file, and on every
 /// write, so an equal stat means the name has held that content since the
-/// target was hashed. Any other name goes back as `Unlinked`: with its
+/// target was hashed. Any other name goes back as `LinkChanged`: with its
 /// entry as it is now when the walk would list it as a regular file (it is
 /// then admitted to be planned once more, its retry used, as a re-planned
 /// file is), without one when it is gone or of another kind. Ends, with
@@ -1986,10 +1992,10 @@ async fn check_links(
                 );
             }
             let name = match entry {
-                Some(e) => unlinked::Name::Entry(wire_entry(e)),
-                None => unlinked::Name::Failed(path.as_bytes().to_vec()),
+                Some(e) => link_changed::Name::Entry(wire_entry(e)),
+                None => link_changed::Name::Failed(path.as_bytes().to_vec()),
             };
-            out.send_paced(Msg::Unlinked(Unlinked { name: Some(name) }))
+            out.send_paced(Msg::LinkChanged(LinkChanged { name: Some(name) }))
                 .await;
         }
     }
@@ -2227,7 +2233,7 @@ pub(super) async fn run(
                     tokio::time::sleep(d).await;
                 }
                 #[cfg(feature = "test-hooks")]
-                if let (Some(gate), Ev::Ctrl(Msg::Itemized(_))) = (&ctx.hooks.hold_itemized, &ev) {
+                if let (Some(gate), Ev::Ctrl(In::Itemized(_))) = (&ctx.hooks.hold_itemized, &ev) {
                     let _ = gate.clone().wait_for(|open| *open).await;
                 }
                 ev
@@ -2240,7 +2246,7 @@ pub(super) async fn run(
                 // A resumed plan with nothing left to request asks for the
                 // final re-check first.
                 Ev::Ctrl(
-                    Msg::Plan(_) | Msg::Settle(_) | Msg::CheckLink(_) | Msg::CheckLinksEnd(_),
+                    In::Plan(_) | In::Recheck(_) | In::CheckLink(_) | In::CheckLinksEnd(_),
                 ) => s.decide(false),
                 _ => {}
             }
@@ -2272,10 +2278,10 @@ pub(super) async fn run(
                 s.on_verdict(file_id, gen, list, verdict);
                 Ok(())
             }
-            Ev::Ctrl(Msg::Plan(p)) => s.on_plan(p),
-            Ev::Ctrl(Msg::Settle(_)) => s.on_settle(),
-            Ev::Ctrl(Msg::CheckLink(c)) => s.on_check_link(c),
-            Ev::Ctrl(Msg::CheckLinksEnd(_)) => s.on_check_links_end(),
+            Ev::Ctrl(In::Plan(p)) => s.on_plan(p),
+            Ev::Ctrl(In::Recheck(_)) => s.on_settle(),
+            Ev::Ctrl(In::CheckLink(c)) => s.on_check_link(c),
+            Ev::Ctrl(In::CheckLinksEnd(_)) => s.on_check_links_end(),
             Ev::Send(Done::Rechecked { vanished, errors }) => {
                 s.on_rechecked(vanished, errors);
                 Ok(())
@@ -2284,15 +2290,15 @@ pub(super) async fn run(
                 s.link_backlog = s.link_backlog.saturating_sub(n);
                 Ok(())
             }
-            Ev::Ctrl(Msg::Itemized(i)) => {
+            Ev::Ctrl(In::Itemized(i)) => {
                 s.on_itemized(i);
                 Ok(())
             }
-            Ev::Ctrl(Msg::ChunkBasis(b)) => s.on_basis(b),
-            Ev::Ctrl(Msg::MayPlace(m)) => s.on_may_place(m),
-            Ev::Ctrl(Msg::Need(n)) => s.on_need(n),
-            Ev::Ctrl(Msg::Ack(a)) => s.on_ack(a),
-            Ev::Ctrl(Msg::ListRoom(r)) => s
+            Ev::Ctrl(In::ChunkBasis(b)) => s.on_basis(b),
+            Ev::Ctrl(In::MayPlace(m)) => s.on_may_place(m),
+            Ev::Ctrl(In::Need(n)) => s.on_need(n),
+            Ev::Ctrl(In::Ack(a)) => s.on_ack(a),
+            Ev::Ctrl(In::ListRoom(r)) => s
                 .lists
                 .grant(r.records)
                 .map_err(|e| anyhow::anyhow!("protocol error: list room beyond the budget: {e}")),
@@ -2305,20 +2311,20 @@ pub(super) async fn run(
                 }
                 Ok(())
             }
-            Ev::Ctrl(Msg::Done(_)) if s.ctx.opts.settle && !s.settled => Err(anyhow::anyhow!(
+            Ev::Ctrl(In::Done(_)) if s.ctx.opts.settle && !s.settled => Err(anyhow::anyhow!(
                 "protocol error: SessionDone without the final re-check (--paranoid)"
             )),
-            Ev::Ctrl(Msg::Done(_)) if s.ctx.opts.check_links && !s.links_ended => Err(
+            Ev::Ctrl(In::Done(_)) if s.ctx.opts.check_links && !s.links_ended => Err(
                 anyhow::anyhow!("protocol error: SessionDone without the link check (-H)"),
             ),
-            Ev::Ctrl(Msg::Done(d)) => {
+            Ev::Ctrl(In::Done(d)) => {
                 s.on_session_done(d);
                 break Ok(());
             }
-            Ev::Ctrl(Msg::Error(e)) => Err(PeerError(e.message).into()),
+            Ev::Ctrl(In::Error(e)) => Err(PeerError(e.message).into()),
             Ev::Ctrl(m) => Err(anyhow::anyhow!(
                 "protocol error: unexpected {} from the receiver",
-                msg_name(&m)
+                receiver_msg_name(&m)
             )),
             Ev::PeerEof => Err(TransportError(
                 "the receiver closed the control stream before the session ended".into(),

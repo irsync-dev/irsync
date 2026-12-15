@@ -16,7 +16,7 @@ use irsync_proto::v1::{listing_frame::Frame, ListingFrame, ListingStreamHeader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use super::control::{view_of, Ev, Listed, PeerTx, DRAIN_TIMEOUT, MAX_DONE_ERRORS};
+use super::control::{view_of, Ev, InMsg, Listed, PeerTx, DRAIN_TIMEOUT, MAX_DONE_ERRORS};
 use super::limits::LISTING_QUEUE;
 use super::SideHooks;
 use crate::fs::ids::IdMap;
@@ -107,9 +107,9 @@ impl ListingOut {
 /// (retried), either of which would hide the real error. An honest half
 /// without `end` (no listing, as a resumed session decides) is never
 /// waited for, so nothing waits on the gate.
-pub(super) fn spawn_listing_writer(
+pub(super) fn spawn_listing_writer<M: InMsg>(
     mut send: SendStream,
-    events: mpsc::UnboundedSender<Ev>,
+    events: mpsc::UnboundedSender<Ev<M>>,
     hooks: &SideHooks,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
@@ -193,11 +193,11 @@ impl PeerScan {
 /// either kind stops the reading). A listing that ends any other way keeps
 /// `sink` open until the task is aborted.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_listing_reader(
+pub(super) fn spawn_listing_reader<M: InMsg>(
     recv: RecvStream,
     sink: ListingSink,
     ids: Option<IdMap>,
-    events: PeerTx,
+    events: PeerTx<M>,
     hooks: &SideHooks,
     bus: crate::session::EventBus,
     activity: Arc<AtomicU64>,
@@ -227,7 +227,7 @@ pub(super) fn spawn_listing_reader(
 /// So an entry must come after the last path listed or named by a gap, and
 /// a gap at or after it, or at the root. A gap at the root says entries may
 /// be missing anywhere, which only ever withholds deletions.
-fn out_of_order(path: &RelPath, last: &RelPath) -> Ev {
+fn out_of_order<M>(path: &RelPath, last: &RelPath) -> Ev<M> {
     Ev::ProtocolError(format!(
         "listing out of order: {:?} after {:?}",
         String::from_utf8_lossy(path.as_bytes()),
@@ -238,11 +238,11 @@ fn out_of_order(path: &RelPath, last: &RelPath) -> Ev {
 /// The reader's loop; see [`spawn_listing_reader`].
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
-async fn read_listing<R: tokio::io::AsyncRead + Unpin>(
+async fn read_listing<M: InMsg, R: tokio::io::AsyncRead + Unpin>(
     mut recv: R,
     sink: ListingSink,
     mut ids: Option<IdMap>,
-    events: PeerTx,
+    events: PeerTx<M>,
     hooks: SideHooks,
     bus: crate::session::EventBus,
     activity: Arc<AtomicU64>,
@@ -414,7 +414,8 @@ mod tests {
         // Field 1 with wire type 7, which does not exist; then a length
         // longer than any frame.
         for bytes in [&[0u8, 0, 0, 1, 0x0f][..], &[0xff, 0xff, 0xff, 0xff][..]] {
-            let (tx, mut rx) = PeerTx::channel(&SideHooks::default());
+            let (tx, mut rx) =
+                PeerTx::<irsync_proto::v1::sender_frame::Msg>::channel(&SideHooks::default());
             let reader = tokio::spawn(read_listing(
                 bytes,
                 ListingSink::Drain,

@@ -143,7 +143,8 @@ fn inner(msg: &record::Msg) -> DynamicMessage {
     let (name, bytes) = match msg {
         M::Hello(m) => ("irsync.v1.Hello", m.encode_to_vec()),
         M::HelloReply(m) => ("irsync.v1.HelloReply", m.encode_to_vec()),
-        M::Control(m) => ("irsync.v1.Control", m.encode_to_vec()),
+        M::SenderFrame(m) => ("irsync.v1.SenderFrame", m.encode_to_vec()),
+        M::ReceiverFrame(m) => ("irsync.v1.ReceiverFrame", m.encode_to_vec()),
         M::ListingStreamHeader(m) => ("irsync.v1.ListingStreamHeader", m.encode_to_vec()),
         M::ListingFrame(m) => ("irsync.v1.ListingFrame", m.encode_to_vec()),
         M::DataStreamHeader(m) => ("irsync.v1.DataStreamHeader", m.encode_to_vec()),
@@ -190,8 +191,8 @@ pub(crate) fn emit(record: &Record) {
 mod tests {
     use super::*;
     use irsync_proto::v1::{
-        control::Msg, listing_frame::Frame, Control, DataChunk, DeltaOp, FileEntry, ListingFrame,
-        NeedChunks,
+        listing_frame::Frame, receiver_frame::Msg, DataChunk, DeltaOp, FileEntry, ListingFrame,
+        NeedChunks, ReceiverFrame,
     };
 
     fn dyn_of<M: prost::Message>(m: &M) -> DynamicMessage {
@@ -208,7 +209,7 @@ mod tests {
 
     #[test]
     fn renders_need_chunks() {
-        let c = Control {
+        let c = ReceiverFrame {
             msg: Some(Msg::Need(NeedChunks {
                 file_id: 12,
                 chunk_idx: vec![0, 1, 5],
@@ -217,7 +218,7 @@ mod tests {
         };
         assert_eq!(
             render(&dyn_of(&c)),
-            "Control { need: NeedChunks { file_id: 12, chunk_idx: [0, 1, 5] } }"
+            "ReceiverFrame { need: NeedChunks { file_id: 12, chunk_idx: [0, 1, 5] } }"
         );
     }
 
@@ -275,7 +276,8 @@ mod tests {
         let all = [
             M::Hello(Default::default()),
             M::HelloReply(Default::default()),
-            M::Control(Default::default()),
+            M::SenderFrame(Default::default()),
+            M::ReceiverFrame(Default::default()),
             M::ListingStreamHeader(Default::default()),
             M::ListingFrame(Default::default()),
             M::DataStreamHeader(Default::default()),
@@ -289,7 +291,8 @@ mod tests {
             let name = match &msg {
                 M::Hello(_) => "Hello",
                 M::HelloReply(_) => "HelloReply",
-                M::Control(_) => "Control",
+                M::SenderFrame(_) => "SenderFrame",
+                M::ReceiverFrame(_) => "ReceiverFrame",
                 M::ListingStreamHeader(_) => "ListingStreamHeader",
                 M::ListingFrame(_) => "ListingFrame",
                 M::DataStreamHeader(_) => "DataStreamHeader",

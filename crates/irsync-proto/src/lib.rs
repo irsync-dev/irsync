@@ -1,4 +1,5 @@
-//! irsync's protocol crate: the wire messages (`v1`), the capture messages
+//! irsync's protocol crate: the wire messages (`v1`), the index records
+//! (`index::v1`), the capture messages
 //! and the config file's message (`config`), all generated from the `proto/` directory beside `src/`,
 //! and the content-defined chunking both sides must agree on (`chunk`).
 
@@ -8,6 +9,13 @@ pub mod chunk;
 
 pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/irsync.v1.rs"));
+}
+
+/// What each side stores in its index for a session. Never sent on the wire.
+pub mod index {
+    pub mod v1 {
+        include!(concat!(env!("OUT_DIR"), "/irsync.index.v1.rs"));
+    }
 }
 
 /// Capture-only messages. Never sent on the wire.
@@ -22,13 +30,14 @@ pub mod config {
     include!(concat!(env!("OUT_DIR"), "/irsync.config.rs"));
 }
 
-/// Encoded `FileDescriptorSet` for the `irsync.v1`, `irsync.capture.v1` and `irsync.config` packages.
+/// Encoded `FileDescriptorSet` for the `irsync.v1`, `irsync.index.v1`, `irsync.capture.v1` and
+/// `irsync.config` packages.
 pub static FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/descriptor.bin"));
 
 /// ALPN identifier for the irsync protocol.
 pub const ALPN: &[u8] = b"irsync/1";
 /// Current protocol version.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// The most bytes of a chunk one `DataChunk` frame carries: a chunk's bytes
 /// travel in pieces of this size, so a connection that drops mid-chunk
 /// still leaves the receiver the pieces that arrived.
@@ -59,10 +68,11 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_set_has_all_three_packages() {
+    fn descriptor_set_has_all_four_packages() {
         let fds = prost_types::FileDescriptorSet::decode(FILE_DESCRIPTOR_SET).unwrap();
         let pkgs: Vec<_> = fds.file.iter().filter_map(|f| f.package.clone()).collect();
         assert!(pkgs.iter().any(|p| p == "irsync.v1"));
+        assert!(pkgs.iter().any(|p| p == "irsync.index.v1"));
         assert!(pkgs.iter().any(|p| p == "irsync.capture.v1"));
         assert!(pkgs.iter().any(|p| p == "irsync.config"));
     }

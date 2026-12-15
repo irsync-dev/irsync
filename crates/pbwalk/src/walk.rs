@@ -296,7 +296,7 @@ fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irsync_proto::v1::{self, control::Msg, delta_op, hello, sync_request};
+    use irsync_proto::v1::{self, delta_op, hello, receiver_frame, sender_frame, sync_request};
     use prost::Message;
     use prost_reflect::DescriptorPool;
 
@@ -385,63 +385,24 @@ mod tests {
         })
     }
 
-    fn control_variants() -> Vec<Msg> {
+    fn sender_variants() -> Vec<sender_frame::Msg> {
         vec![
-            Msg::Plan(v1::PlanItem {
-                file_id: 1,
-                path: b"p".to_vec(),
-                action: 2,
-                append_from: 77,
-            }),
-            Msg::Need(v1::NeedChunks {
-                file_id: 2,
-                chunk_idx: vec![0, 1, 300, u32::MAX],
-                ..Default::default()
-            }),
-            Msg::Ack(v1::FileAck {
-                file_id: 3,
-                status: 2,
-                message: "bad".into(),
-                matched: 10,
-            }),
-            Msg::SourceError(v1::SourceError {
+            sender_frame::Msg::SourceError(v1::SourceError {
                 file_id: 3,
                 message: "unreadable".into(),
             }),
-            Msg::Done(v1::SessionDone {
-                files_placed: 1,
-                bytes_received: 2,
-                errors: vec![path_error(), path_error()],
-                deleted_paths: vec![b"a".to_vec(), b"b".to_vec()],
-                would_delete_paths: vec![b"c".to_vec()],
-                max_delete_reached: true,
-                deleted_omitted: 3,
-                would_delete_omitted: 4,
-                created: 5,
-                placed_size: 6,
-                listed: totals(),
-                warnings: vec!["w".into()],
-            }),
-            Msg::Error(v1::Error {
+            sender_frame::Msg::Error(v1::Error {
                 code: 4,
                 message: "bad path".into(),
             }),
-            Msg::Itemized(v1::Itemized {
-                path: b"f".to_vec(),
-                code: ">f+++++++++".into(),
-                link_target: Vec::new(),
-            }),
-            Msg::Heartbeat(v1::Heartbeat {
+            sender_frame::Msg::Heartbeat(v1::Heartbeat {
                 walking: Some(Vec::new()),
                 skipped_bytes: 1,
                 deleted_count: 2,
                 delete_total: 3,
-                listed: totals(),
-                listed_settled: 4,
                 received_bytes: 5,
-                placed_before: Some(6),
             }),
-            Msg::ChunkListStart(v1::ChunkListStart {
+            sender_frame::Msg::ChunkListStart(v1::ChunkListStart {
                 file_id: 4,
                 whole_hash: hash(1),
                 total: 3,
@@ -459,7 +420,7 @@ mod tests {
                     },
                 ],
             }),
-            Msg::ChunkListMore(v1::ChunkListMore {
+            sender_frame::Msg::ChunkListMore(v1::ChunkListMore {
                 file_id: 4,
                 first: 2,
                 chunks: vec![v1::ChunkRecord {
@@ -467,8 +428,80 @@ mod tests {
                     hash: hash(5),
                 }],
             }),
-            Msg::WithdrawChunkList(v1::WithdrawChunkList { file_id: 4 }),
-            Msg::ChunkBasis(v1::ChunkBasis {
+            sender_frame::Msg::WithdrawChunkList(v1::WithdrawChunkList { file_id: 4 }),
+            sender_frame::Msg::PlaceVerdict(v1::PlaceVerdict {
+                file_id: 6,
+                changed: true,
+                gen: 1,
+            }),
+            sender_frame::Msg::RecheckChanged(v1::RecheckChanged {
+                entry: Some(entry()),
+            }),
+            sender_frame::Msg::RecheckDone(v1::RecheckDone {
+                vanished: vec![b"v".to_vec()],
+                errors: vec![path_error()],
+                vanished_omitted: 1,
+            }),
+            sender_frame::Msg::LinkChanged(v1::LinkChanged {
+                name: Some(v1::link_changed::Name::Entry(entry())),
+            }),
+            sender_frame::Msg::LinkChanged(v1::LinkChanged {
+                name: Some(v1::link_changed::Name::Failed(b"u".to_vec())),
+            }),
+            sender_frame::Msg::LinksChecked(v1::LinksChecked {}),
+        ]
+    }
+
+    fn receiver_variants() -> Vec<receiver_frame::Msg> {
+        vec![
+            receiver_frame::Msg::Plan(v1::PlanItem {
+                file_id: 1,
+                path: b"p".to_vec(),
+                action: 2,
+                append_from: 77,
+            }),
+            receiver_frame::Msg::Need(v1::NeedChunks {
+                file_id: 2,
+                chunk_idx: vec![0, 1, 300, u32::MAX],
+                ..Default::default()
+            }),
+            receiver_frame::Msg::Ack(v1::FileAck {
+                file_id: 3,
+                status: 2,
+                message: "bad".into(),
+                matched: 10,
+            }),
+            receiver_frame::Msg::Done(v1::SessionDone {
+                files_placed: 1,
+                bytes_received: 2,
+                errors: vec![path_error(), path_error()],
+                deleted_paths: vec![b"a".to_vec(), b"b".to_vec()],
+                would_delete_paths: vec![b"c".to_vec()],
+                max_delete_reached: true,
+                deleted_omitted: 3,
+                would_delete_omitted: 4,
+                created: 5,
+                placed_size: 6,
+                listed: totals(),
+                warnings: vec!["w".into()],
+            }),
+            receiver_frame::Msg::Error(v1::Error {
+                code: 4,
+                message: "bad path".into(),
+            }),
+            receiver_frame::Msg::Itemized(v1::Itemized {
+                path: b"f".to_vec(),
+                code: ">f+++++++++".into(),
+                link_target: Vec::new(),
+            }),
+            receiver_frame::Msg::Heartbeat(v1::Heartbeat {
+                walking: Some(Vec::new()),
+                skipped_bytes: 1,
+                deleted_count: 2,
+                delete_total: 3,
+                received_bytes: 5,
+            }),
+            receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
                 file_id: 5,
                 chunk_idx: 6,
                 offset: 7,
@@ -476,34 +509,19 @@ mod tests {
                 weak: vec![1, 0xdead_beef],
                 strong: vec![9; 16],
             }),
-            Msg::ListRoom(v1::ListRoom { records: 64 }),
-            Msg::MayPlace(v1::MayPlace { file_id: 6, gen: 1 }),
-            Msg::PlaceVerdict(v1::PlaceVerdict {
-                file_id: 6,
-                changed: true,
-                gen: 1,
-            }),
-            Msg::Replan(v1::Replan {
-                entry: Some(entry()),
-            }),
-            Msg::Settle(v1::Settle {}),
-            Msg::Settled(v1::Settled {
-                vanished: vec![b"v".to_vec()],
-                errors: vec![path_error()],
-                vanished_omitted: 1,
-            }),
-            Msg::CheckLink(v1::CheckLink {
+            receiver_frame::Msg::ListRoom(v1::ListRoom { records: 64 }),
+            receiver_frame::Msg::MayPlace(v1::MayPlace { file_id: 6, gen: 1 }),
+            receiver_frame::Msg::Recheck(v1::Recheck {}),
+            receiver_frame::Msg::CheckLink(v1::CheckLink {
                 path: b"l".to_vec(),
                 want: Some(stat()),
             }),
-            Msg::CheckLinksEnd(v1::CheckLinksEnd {}),
-            Msg::Unlinked(v1::Unlinked {
-                name: Some(v1::unlinked::Name::Entry(entry())),
+            receiver_frame::Msg::CheckLinksEnd(v1::CheckLinksEnd {}),
+            receiver_frame::Msg::ResumeTotals(v1::ResumeTotals {
+                listed: totals(),
+                listed_settled: 4,
+                placed_before: Some(6),
             }),
-            Msg::Unlinked(v1::Unlinked {
-                name: Some(v1::unlinked::Name::Failed(b"u".to_vec())),
-            }),
-            Msg::LinksChecked(v1::LinksChecked {}),
         ]
     }
 
@@ -711,10 +729,16 @@ mod tests {
                 v1::ListingFrame { frame: Some(frame) }.encode_to_vec(),
             ));
         }
-        for msg in control_variants() {
+        for msg in sender_variants() {
             cases.push((
-                "irsync.v1.Control",
-                v1::Control { msg: Some(msg) }.encode_to_vec(),
+                "irsync.v1.SenderFrame",
+                v1::SenderFrame { msg: Some(msg) }.encode_to_vec(),
+            ));
+        }
+        for msg in receiver_variants() {
+            cases.push((
+                "irsync.v1.ReceiverFrame",
+                v1::ReceiverFrame { msg: Some(msg) }.encode_to_vec(),
             ));
         }
         for (name, bytes) in &cases {
@@ -931,13 +955,13 @@ mod tests {
 
     #[test]
     fn every_truncation_still_adds_up() {
-        let bytes = v1::Control {
-            msg: control_variants()
+        let bytes = v1::SenderFrame {
+            msg: sender_variants()
                 .into_iter()
-                .find(|m| matches!(m, Msg::ChunkListStart(_))),
+                .find(|m| matches!(m, sender_frame::Msg::ChunkListStart(_))),
         }
         .encode_to_vec();
-        let d = desc("irsync.v1.Control");
+        let d = desc("irsync.v1.SenderFrame");
         for end in 0..bytes.len() {
             assert_eq!(total(&walk(&d, &bytes[..end])), end as u64);
         }
@@ -1039,15 +1063,15 @@ mod tests {
     #[test]
     fn empty_message_has_no_fields() {
         assert!(walk(&desc("irsync.v1.Hello"), &[]).is_empty());
-        let bytes = v1::Control {
-            msg: Some(Msg::Settle(v1::Settle {})),
+        let bytes = v1::ReceiverFrame {
+            msg: Some(receiver_frame::Msg::Recheck(v1::Recheck {})),
         }
         .encode_to_vec();
-        let fields = walk(&desc("irsync.v1.Control"), &bytes);
+        let fields = walk(&desc("irsync.v1.ReceiverFrame"), &bytes);
         let Value::Message { type_name, fields } = &fields[0].value else {
             panic!("not a message: {:?}", fields[0].value);
         };
-        assert_eq!(type_name, "irsync.v1.Settle");
+        assert_eq!(type_name, "irsync.v1.Recheck");
         assert!(fields.is_empty());
     }
 

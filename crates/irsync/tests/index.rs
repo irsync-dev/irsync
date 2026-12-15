@@ -1,7 +1,8 @@
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::index::{Index, IndexError, Partial, SessionRow, Updated};
 use irsync_proto::chunk::{digest_bytes, CHUNK_PARAMS};
-use irsync_proto::v1::{FileEntry, Hash, Range, RangeSet};
+use irsync_proto::index::v1::{Range, RangeSet};
+use irsync_proto::v1::{FileEntry, Hash};
 use std::time::Duration;
 
 fn rp(s: &str) -> RelPath {
