@@ -31,11 +31,16 @@ no longer has the entries and bytes it had.
 Every run empties DEST first (it does not delete it: a deleted export
 directory breaks irsync's automatic export, #374), and afterwards checks that
 DEST has as many entries and bytes as SOURCE. For each run it records the wall
-time, the CPU time used on each machine (all of it, from /proc/stat: ssh, the
-kernel and the daemon count too), the bytes the client's network card sent
-and received, and the UDP buffer drops on each machine (RcvbufErrors and
-SndbufErrors, IPv4 and IPv6). CPU, bytes and drops need Linux; elsewhere they
-are "-". Keep both machines quiet while it runs. The client needs sh, ssh,
+time; the client's CPU time, that of the programs it starts for the push
+(rsync and its ssh, tar and nc, irsync); the server's CPU time, that of all
+processes of the user there (systemd's user-UID.slice: the ssh session, rsync,
+tar, nc and the irsync daemon, a systemd user service, and processes that
+ended during the run too; "-" without that group); the bytes the client's
+network card sent and received; and the UDP buffer drops on each machine. The
+bytes and drops come from /proc on Linux (RcvbufErrors and SndbufErrors, IPv4
+and IPv6) and from netstat on macOS (drops for full socket buffers); elsewhere
+they are "-". Keep both machines quiet while it runs, and run nothing else as
+that user on the server. The client needs sh, ssh,
 tar and, for tar_nc, nc; the server needs sh and the same tools, and no
 Python.
 
@@ -82,35 +87,63 @@ FIELDS = ["n", "when", "method", "label", "version", "flags", "wall_s", "client_
 # Python, so these stay shell, and the client runs the same ones, so both
 # sides are measured the same way.
 
+# The CPU this user's processes have used, from systemd's group for the user
+# (user-UID.slice): every process of the user, the ssh session and a systemd
+# user service such as the irsync daemon included, and those that have ended
+# too. Sets cg to the group's path ("" when there is none) and cpu to its
+# seconds so far ("-").
+USER_CPU_SH = r'''
+p=${BENCH_LINK_PROC:-/proc}
+cg=$(sed -n 's,^0::\(/user\.slice/user-[0-9]*\.slice\).*,\1,p' "$p/self/cgroup" 2>/dev/null)
+stat=${BENCH_LINK_CGROUP:-/sys/fs/cgroup}$cg/cpu.stat
+cpu=
+if [ -n "$cg" ] && [ -r "$stat" ]; then
+    cpu=$(awk '$1 == "usage_usec" { printf "%.2f", $2 / 1e6 }' "$stat")
+fi
+[ -n "$cpu" ] || { cg=; cpu=-; }
+'''
+
 # The environment snapshot: "SIDE key value" lines. $1: client or server,
 # $2: the other machine's address.
-SNAPSHOT_SH = r'''
-p=${BENCH_LINK_PROC:-/proc}
+SNAPSHOT_SH = USER_CPU_SH + r'''
 echo "$1 kernel $(uname -sr)"
-for k in rmem_max wmem_max rmem_default wmem_default; do
-    f=$p/sys/net/core/$k
-    if [ -r "$f" ]; then echo "$1 net.core.$k $(cat "$f")"; fi
-done
-if [ -r "$p/sys/net/ipv4/udp_mem" ]; then
-    echo "$1 net.ipv4.udp_mem $(tr -s '\t ' '  ' <"$p/sys/net/ipv4/udp_mem")"
+if [ "$(uname -s)" = Darwin ]; then
+    for k in kern.ipc.maxsockbuf net.inet.udp.recvspace net.inet.udp.sendspace \
+             net.inet.udp.maxdgram; do
+        v=$(sysctl -n "$k" 2>/dev/null) && echo "$1 $k $v"
+    done
+    case $2 in *:*) family=-inet6 ;; *) family=-inet ;; esac
+    dev=$(route -n get "$family" "$2" 2>/dev/null | sed -n 's/^ *interface: *//p' | sed -n 1p)
+    if [ -n "$dev" ]; then
+        mtu=$(ifconfig "$dev" 2>/dev/null | sed -n 's/.* mtu \([0-9]*\).*/\1/p' | sed -n 1p)
+        echo "$1 nic $dev mtu ${mtu:-?}"
+    fi
+else
+    for k in rmem_max wmem_max rmem_default wmem_default; do
+        f=$p/sys/net/core/$k
+        if [ -r "$f" ]; then echo "$1 net.core.$k $(cat "$f")"; fi
+    done
+    if [ -r "$p/sys/net/ipv4/udp_mem" ]; then
+        echo "$1 net.ipv4.udp_mem $(tr -s '\t ' '  ' <"$p/sys/net/ipv4/udp_mem")"
+    fi
+    dev=$(ip route get "$2" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sed -n 1p)
+    if [ -n "$dev" ]; then
+        echo "$1 nic $dev mtu $(cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo "?")"
+    fi
 fi
-dev=$(ip route get "$2" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sed -n 1p)
-if [ -n "$dev" ]; then
-    echo "$1 nic $dev mtu $(cat "/sys/class/net/$dev/mtu" 2>/dev/null || echo "?")"
+if [ "$1" = server ]; then
+    echo "server cpu ${cg:-none}"
 fi
 '''
 
-# The counters, one line: CPU seconds used so far (all CPUs), UDP buffer
-# drops, and the received and sent bytes of network card $1 (none: "- -").
-COUNTERS_SH = r'''
-p=${BENCH_LINK_PROC:-/proc}
-if [ -r "$p/stat" ]; then
-    tck=$(getconf CLK_TCK 2>/dev/null || echo 100)
-    cpu=$(awk -v t="$tck" '/^cpu /{ printf "%.2f", ($2+$3+$4+$7+$8+$9)/t; exit }' "$p/stat")
-else
-    cpu=-
-fi
-if [ -r "$p/net/snmp" ]; then
+# The counters, one line: the CPU seconds this user's processes have used so
+# far (USER_CPU_SH), UDP buffer drops, and the received and sent bytes of
+# network card $1 (none: "- -").
+COUNTERS_SH = USER_CPU_SH + r'''
+if [ "$(uname -s)" = Darwin ]; then
+    drops=$(netstat -s -p udp 2>/dev/null | awk '
+        /dropped due to full socket buffers/ { s += $1 } END { print s + 0 }')
+elif [ -r "$p/net/snmp" ]; then
     drops=$(cat "$p/net/snmp" "$p/net/snmp6" 2>/dev/null | awk '
         $1 == "Udp:" && !h { for (i = 2; i <= NF; i++) c[$i] = i; h = 1; next }
         $1 == "Udp:" { s += $c["RcvbufErrors"] + $c["SndbufErrors"] }
@@ -119,11 +152,16 @@ if [ -r "$p/net/snmp" ]; then
 else
     drops=-
 fi
-nic="- -"
-if [ -n "${1:-}" ] && [ -r "$p/net/dev" ]; then
+nic=
+if [ -z "${1:-}" ]; then
+    :
+elif [ "$(uname -s)" = Darwin ]; then
+    # Ibytes and Obytes, counted from the end: Address may be empty.
+    nic=$(netstat -ibn -I "$1" 2>/dev/null | awk '$3 ~ /^<Link/ { print $(NF-4), $(NF-1); exit }')
+elif [ -r "$p/net/dev" ]; then
     nic=$(awk -F '[: ]+' -v d="$1" '$2 == d { print $3, $11 }' "$p/net/dev")
-    [ -n "$nic" ] || nic="- -"
 fi
+[ -n "$nic" ] || nic="- -"
 echo "$cpu $drops $nic"
 '''
 
@@ -242,11 +280,24 @@ def check_unchanged(session):
 
 
 def route_dev(ip):
-    if not shutil.which("ip"):
+    """The network card towards ip, "" when not known."""
+    if shutil.which("ip"):
+        r = subprocess.run(["ip", "route", "get", ip], capture_output=True, text=True)
+        m = re.search(r" dev (\S+)", r.stdout)
+    elif shutil.which("route"):
+        family = "-inet6" if ":" in ip else "-inet"
+        r = subprocess.run(["route", "-n", "get", family, ip], capture_output=True, text=True)
+        m = re.search(r"^\s*interface:\s*(\S+)", r.stdout, re.M)
+    else:
         return ""
-    r = subprocess.run(["ip", "route", "get", ip], capture_output=True, text=True)
-    m = re.search(r" dev (\S+)", r.stdout)
     return m.group(1) if m else ""
+
+
+def children_cpu():
+    """CPU seconds used by this process's children that have ended and been
+    waited for, and by their own children that they waited for."""
+    t = os.times()
+    return t.children_user + t.children_system
 
 
 def cmd_init(a):
@@ -413,7 +464,9 @@ def run_once(s, method, label, version, flags):
         c0 = counters(here(COUNTERS_SH, s["client_nic"]))
         s0 = counters(there(s, COUNTERS_SH, ""))
         t0 = time.monotonic()
+        cpu0 = children_cpu()
         rc = method.push(log)
+        cpu1 = children_cpu()
         t1 = time.monotonic()
     c1 = counters(here(COUNTERS_SH, s["client_nic"]))
     s1 = counters(there(s, COUNTERS_SH, ""))
@@ -427,7 +480,7 @@ def run_once(s, method, label, version, flags):
     wall = "%.1f" % (t1 - t0)
     row = [str(n), datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
            method.name, label, version, flags, wall,
-           delta(c0[0], c1[0], "%.1f"), delta(s0[0], s1[0], "%.1f"),
+           "%.1f" % (cpu1 - cpu0), delta(s0[0], s1[0], "%.1f"),
            delta(c0[2], c1[2], "%d"), delta(c0[3], c1[3], "%d"),
            delta(c0[1], c1[1], "%d"), delta(s0[1], s1[1], "%d"), complete]
     with open(results, "a") as f:

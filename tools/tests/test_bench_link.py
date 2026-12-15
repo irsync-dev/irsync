@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 shift
-SSH_CONNECTION="127.0.0.1 50000 127.0.0.1 22"; export SSH_CONNECTION
+SSH_CONNECTION=${FAKE_SSH_CONNECTION:-"127.0.0.1 50000 127.0.0.1 22"}; export SSH_CONNECTION
 exec sh -c "$*"
 """
 
@@ -40,7 +40,49 @@ for a; do src=$prev; prev=$a; done
 dest=${prev#*:}
 cp -R "$src". "$dest"
 if [ -n "${FAKE_IRSYNC_PARTIAL:-}" ]; then rm "$dest/a/f1"; fi
+if [ -n "${FAKE_CPU_STAT:-}" ]; then echo "usage_usec 3500000" >"$FAKE_CPU_STAT"; fi
 """
+
+# macOS's tools, for the macOS paths on any system. netstat counts its calls
+# per mode in $FAKE_NETSTAT_N-s and -ibn: each call adds 1 drop, or 1000
+# bytes received and 3000 sent.
+MAC_TOOLS = {
+    "uname": """#!/bin/sh
+case ${1:-} in
+    -s) echo Darwin ;;
+    *) echo "Darwin 25.6.0" ;;
+esac
+""",
+    "sysctl": """#!/bin/sh
+[ "$1" = -n ] && shift
+case $1 in
+    kern.ipc.maxsockbuf) echo 8388608 ;;
+    net.inet.udp.recvspace) echo 786896 ;;
+    *) exit 1 ;;
+esac
+""",
+    "route": """#!/bin/sh
+# route -n get -inet|-inet6 ADDRESS; like macOS's, it wants -inet6 for IPv6.
+case $4 in *:*) [ "$3" = -inet6 ] || { echo "route: bad address: $4" >&2; exit 68; } ;; esac
+printf '   route to: %s\n  interface: en7\n' "$4"
+""",
+    "ifconfig": """#!/bin/sh
+printf '%s: flags=8863<UP,BROADCAST> mtu 9000\n\toptions=567<RXCSUM>\n' "$1"
+""",
+    "netstat": """#!/bin/sh
+count=$FAKE_NETSTAT_N$1
+n=$(cat "$count" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo $n >"$count"
+case $1 in
+    -s) printf 'udp:\n\t5 datagrams received\n\t\t%d dropped due to full socket buffers\n' $n ;;
+    -ibn)
+        echo "Name  Mtu   Network     Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll"
+        echo "en7   9000  <Link#20>   1c:1d:d3:ec:ea:9e      9     0 $((n * 1000))       9     0 $((n * 3000))     0"
+        echo "en7   9000  10.0.0/24   10.0.0.2               9     - $((n * 1000))       9     - $((n * 3000))     -" ;;
+esac
+""",
+}
 
 
 def uv_dirs():
@@ -115,6 +157,28 @@ class BenchLinkTests(unittest.TestCase):
             lines = [line.rstrip("\n").split("\t") for line in f]
         return [dict(zip(lines[0], line)) for line in lines[1:]]
 
+    def fake_user_group(self, usage_usec="1000000"):
+        """A /proc and a cgroup tree that put the user in user-1000.slice; the
+        environment for them, and the group's cpu.stat."""
+        proc = os.path.join(self.tmp, "proc")
+        os.makedirs(os.path.join(proc, "self"))
+        with open(os.path.join(proc, "self", "cgroup"), "w") as f:
+            f.write("0::/user.slice/user-1000.slice/session-3.scope\n")
+        cgroup = os.path.join(self.tmp, "cgroup")
+        group = os.path.join(cgroup, "user.slice", "user-1000.slice")
+        os.makedirs(group)
+        stat = os.path.join(group, "cpu.stat")
+        with open(stat, "w") as f:
+            f.write(f"usage_usec {usage_usec}\nuser_usec 1\nsystem_usec 1\n")
+        return {"BENCH_LINK_PROC": proc, "BENCH_LINK_CGROUP": cgroup}, stat
+
+    def snapshot(self):
+        state = os.path.join(self.tmp, "state")
+        with open(os.path.join(state, "current")) as f:
+            session = f.read().strip()
+        with open(os.path.join(state, session, "snapshot")) as f:
+            return f.read().splitlines()
+
     def install_on_server(self):
         os.makedirs(os.path.join(self.home, ".local", "bin"))
         shutil.copy(self.irsync, os.path.join(self.home, ".local", "bin", "irsync"))
@@ -179,6 +243,9 @@ class BenchLinkTests(unittest.TestCase):
         with open(rmem, "w") as f:
             f.write("212992\n")
         env = {"BENCH_LINK_PROC": proc}
+        # Linux's settings, on any system.
+        self.write_exe(os.path.join(self.bin, "uname"),
+                       '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo "Linux 6.1.0"\n')
         self.init(env=env)
         self.install_on_server()
         with open(rmem, "w") as f:
@@ -190,6 +257,47 @@ class BenchLinkTests(unittest.TestCase):
             self.assertIn("now: client net.core.rmem_max 16777216", p.stderr)
             self.assertIn("start a new session", p.stderr)
         self.assertEqual(self.rows(), [])
+
+    def test_server_cpu_is_that_of_the_users_systemd_group(self):
+        env, stat = self.fake_user_group()
+        self.init(env=env)
+        self.assertIn("server cpu /user.slice/user-1000.slice", self.snapshot())
+        self.install_on_server()
+        self.run_script("irsync", "--irsync", self.irsync, env=dict(env, FAKE_CPU_STAT=stat))
+        row = self.rows()[0]
+        self.assertEqual(row["server_cpu_s"], "2.5", row)
+        # The client's is that of the programs it started, whatever the system.
+        float(row["client_cpu_s"])
+
+    def test_without_a_user_group_the_server_cpu_is_unknown(self):
+        proc = os.path.join(self.tmp, "proc")
+        os.makedirs(proc)
+        env = {"BENCH_LINK_PROC": proc}
+        self.init(env=env)
+        self.assertIn("server cpu none", self.snapshot())
+        self.install_on_server()
+        self.run_script("irsync", "--irsync", self.irsync, env=env)
+        row = self.rows()[0]
+        self.assertEqual(row["server_cpu_s"], "-", row)
+        float(row["client_cpu_s"])
+
+    def test_a_mac_reports_its_bytes_and_drops(self):
+        for name, text in MAC_TOOLS.items():
+            self.write_exe(os.path.join(self.bin, name), text)
+        env = {"FAKE_NETSTAT_N": os.path.join(self.tmp, "netstat-n"),
+               "FAKE_SSH_CONNECTION": "::1 50000 ::1 22"}
+        self.init(env=env)
+        snapshot = self.snapshot()
+        for line in ("client kernel Darwin 25.6.0", "client kern.ipc.maxsockbuf 8388608",
+                     "client net.inet.udp.recvspace 786896", "client nic en7 mtu 9000",
+                     "server nic en7 mtu 9000"):
+            self.assertIn(line, snapshot)
+        self.install_on_server()
+        self.run_script("irsync", "--irsync", self.irsync, env=env)
+        row = self.rows()[0]
+        # Each machine's drops are read twice around the other's: two calls.
+        self.assertEqual((row["rx_bytes"], row["tx_bytes"], row["client_drops"],
+                          row["server_drops"]), ("1000", "3000", "2", "2"), row)
 
     def test_a_changed_source_stops(self):
         self.init()

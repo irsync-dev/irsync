@@ -195,7 +195,9 @@ The destination is on the server; a relative path like `bench-dest` is
 under your home directory there. `init` saves the source, the server and
 the destination, and takes a
 snapshot of both machines: the kernel, the network buffer limits
-(`net.core.rmem_max` and the like) and the network card with its MTU.
+(`net.core.rmem_max` and the like, or `kern.ipc.maxsockbuf` on macOS),
+the network card with its MTU, and the group the server's CPU time is read
+from.
 Then record the baselines you want, as many runs of each as you like:
 
 ```sh
@@ -230,16 +232,26 @@ source. A run that did not copy everything is kept in the results, but
 left out of the medians. For each run it records:
 
 - the wall time;
-- the CPU time used on each machine, from `/proc/stat`. That is all of the
-  machine's CPU time, so the kernel's network work, ssh's encryption and
-  the irsync daemon all count. Keep both machines quiet while it runs;
+- the client's CPU time: that of the programs the script starts for the
+  push (rsync and its ssh, `tar` and `nc`, or irsync), on any system;
+- the server's CPU time: that of all your processes there, from the group
+  systemd keeps for each user (`user-UID.slice`). The ssh session, rsync,
+  `tar`, `nc` and the irsync daemon, which runs as a systemd user
+  service, all count, and so do processes that ended during the run. Other
+  users' work does not, so a shared server is fine, but run nothing else
+  as that user while it runs. Kernel work that runs outside these
+  processes, such as taking in packets from the network card, mostly does
+  not count. A server without that group shows `-`, and the snapshot
+  says `server cpu none`;
 - the bytes the client's network card sent and received;
-- the UDP packets each machine dropped for lack of buffer space
-  (`RcvbufErrors` and `SndbufErrors` in `/proc/net/snmp` and
-  `/proc/net/snmp6`).
+- the UDP packets each machine dropped for lack of buffer space: on Linux,
+  `RcvbufErrors` and `SndbufErrors` in `/proc/net/snmp` and
+  `/proc/net/snmp6`; on macOS, the "dropped due to full socket buffers"
+  of `netstat -s -p udp`. These count the whole machine.
 
-CPU time, bytes and drops need Linux. On other systems those columns show
-`-`.
+Bytes and drops need Linux or macOS. On other systems those columns show
+`-`. Sessions started before the server CPU was counted this way stop
+with a changed snapshot; start a new one.
 
 `tools/bench-link.sh show` prints the session as Markdown, ready to paste
 into an issue: the snapshot, then the median of each method and label, and
