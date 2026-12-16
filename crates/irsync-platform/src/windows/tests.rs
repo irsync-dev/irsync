@@ -735,8 +735,8 @@ fn a_new_file_in_place_of_the_deleted_one_is_already_there() {
     assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
 }
 
-/// A file the user may not write to stays "access denied", after a few
-/// tries at most.
+/// A file the user may not write to stays "access denied", after
+/// [`OPEN_TRIES`] tries.
 #[test]
 fn a_real_access_denied_is_still_reported() {
     let dir = tempfile::tempdir().unwrap();
@@ -756,5 +756,24 @@ fn a_real_access_denied_is_still_reported() {
     set_readonly(false);
     let e = r.unwrap_err();
     assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
-    assert!((1..=3).contains(&refused), "{refused} tries");
+    assert_eq!(refused, OPEN_TRIES);
+}
+
+/// So does a new file in a folder the user may not create files in, where
+/// the second look finds nothing, as after a finished delete.
+#[test]
+fn a_folder_that_takes_no_new_files_is_still_access_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    // Everyone (S-1-1-0) is denied creating files (WD) in the folder.
+    let out = std::process::Command::new("icacls")
+        .arg(dir.path())
+        .args(["/deny", "*S-1-1-0:(WD)"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let path = dir.path().join("f.lock");
+    let mut refused = 0;
+    let e = open_nofollow_with(create_new(), &path, || refused += 1).unwrap_err();
+    assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
+    assert_eq!(refused, OPEN_TRIES);
 }
