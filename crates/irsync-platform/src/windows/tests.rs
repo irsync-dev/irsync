@@ -691,3 +691,70 @@ fn creating_over_a_file_being_deleted_is_in_use() {
     drop(held);
     open_private(&path, how).unwrap();
 }
+
+/// Options that create a file to write, and refuse one that is there: how
+/// a config lock is taken.
+fn create_new() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    options
+}
+
+/// The delete can finish after the open was refused and before
+/// `open_nofollow` looks why (#795). The name is free then, so the file is
+/// created, not refused with the "access denied" of a moment ago.
+#[test]
+fn a_delete_that_finishes_before_the_second_look_frees_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.lock");
+    std::fs::write(&path, b"").unwrap();
+    let mut held = Some(testutil::start_deleting(&path).unwrap());
+    let r = open_nofollow_with(create_new(), &path, || drop(held.take()));
+    assert!(held.is_none(), "the first open was not refused");
+    r.unwrap();
+    assert!(path.exists());
+}
+
+/// As above, but someone else creates a file of that name first: it is
+/// "already there", as if the old one had never been.
+#[test]
+fn a_new_file_in_place_of_the_deleted_one_is_already_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.lock");
+    std::fs::write(&path, b"").unwrap();
+    let mut held = Some(testutil::start_deleting(&path).unwrap());
+    let r = open_nofollow_with(create_new(), &path, || {
+        if let Some(held) = held.take() {
+            drop(held);
+            std::fs::write(&path, b"theirs").unwrap();
+        }
+    });
+    assert!(held.is_none(), "the first open was not refused");
+    let e = r.unwrap_err();
+    assert_eq!(cause(&e), Cause::AlreadyThere, "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+}
+
+/// A file the user may not write to stays "access denied", after a few
+/// tries at most.
+#[test]
+fn a_real_access_denied_is_still_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f");
+    std::fs::write(&path, b"").unwrap();
+    let set_readonly = |on| {
+        let mut p = std::fs::metadata(&path).unwrap().permissions();
+        p.set_readonly(on);
+        std::fs::set_permissions(&path, p).unwrap();
+    };
+    set_readonly(true);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    let mut refused = 0;
+    let r = open_nofollow_with(options, &path, || refused += 1);
+    // Windows does not delete a read-only file: the folder could not go.
+    set_readonly(false);
+    let e = r.unwrap_err();
+    assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
+    assert!((1..=3).contains(&refused), "{refused} tries");
+}

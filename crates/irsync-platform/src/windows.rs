@@ -987,7 +987,18 @@ fn delete_pending(path: &Path) -> Option<io::Error> {
 /// delete), as [`open_read_nofollow`] does: a final link is opened itself
 /// and refused, a directory refused, links before it followed. `options`
 /// must not truncate: a truncating open of a link would change the link.
-fn open_nofollow(mut options: std::fs::OpenOptions, path: &Path) -> io::Result<File> {
+fn open_nofollow(options: std::fs::OpenOptions, path: &Path) -> io::Result<File> {
+    open_nofollow_with(options, path, || {})
+}
+
+/// [`open_nofollow`], which calls `denied` each time Windows answers
+/// "access denied", before it looks at `path` to find out why: where a
+/// test changes what is there.
+fn open_nofollow_with(
+    mut options: std::fs::OpenOptions,
+    path: &Path,
+    mut denied: impl FnMut(),
+) -> io::Result<File> {
     let file = match options
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(native_path(path)?)
@@ -995,12 +1006,13 @@ fn open_nofollow(mut options: std::fs::OpenOptions, path: &Path) -> io::Result<F
         Ok(file) => file,
         // Only says which error it was: what is there is not used.
         Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            denied();
             return Err(match lstat(path) {
                 Ok(st) if matches!(st.kind, Kind::Symlink | Kind::Other) => link_refused(),
                 Ok(st) if st.kind == Kind::Dir => is_a_directory(),
                 Ok(_) => e,
                 Err(_) => delete_pending(path).unwrap_or(e),
-            })
+            });
         }
         Err(e) => return Err(e),
     };
