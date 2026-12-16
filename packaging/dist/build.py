@@ -11,6 +11,8 @@ CARGO_DIST_TARGET set to the target triple. It builds the `irsync` and
 picks up a generic package's binaries), builds the man pages, and refuses to
 hand over a broken binary. Every target also gets the man pages as HTML,
 in doc/; Windows, which has no man, gets them with its own text (#546).
+On a release-* branch the Mac binaries are signed and notarized
+(macos_signing.py, ADR-0048).
 """
 import argparse
 import os
@@ -18,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tomllib
+
+import macos_signing
 
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(PKG_DIR))
@@ -52,6 +56,15 @@ def build(target):
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
     if not version:
         raise Fail(f"no version found in {os.path.join(PKG_DIR, 'dist.toml')}")
+
+    # Before the build, so a missing secret fails in seconds, not after it.
+    try:
+        if macos_signing.required(os.environ):
+            if not target.endswith("-apple-darwin"):
+                raise Fail(f"IRSYNC_MACOS_SIGNING=required, but {target} is not a Mac target")
+            macos_signing.settings(os.environ)
+    except macos_signing.SigningError as e:
+        raise Fail(str(e)) from None
 
     run(["rustup", "target", "add", target])
 
@@ -116,7 +129,17 @@ def build(target):
                 if dll in data:
                     raise Fail(f"{b}{exe} needs {dll.decode()}: the C runtime is not built in")
 
+    # The Mac builds of a release-* branch are signed and notarized
+    # (ADR-0048, macos_signing.py); elsewhere this only says it skipped.
+    if target.endswith("-apple-darwin"):
+        try:
+            macos_signing.sign_and_notarize(
+                [os.path.join(PKG_DIR, b) for b in ("irsync", "fileset")], os.environ)
+        except macos_signing.SigningError as e:
+            raise Fail(str(e)) from None
+
     # Every release runner builds for its own platform, so the binary runs here.
+    # On a Mac this also runs the signed binary once.
     reported = subprocess.run([os.path.join(PKG_DIR, "irsync" + exe), "--version"],
                               capture_output=True, text=True, check=True).stdout.strip()
     if "unknown" in reported:
@@ -136,7 +159,8 @@ def main(argv):
         return 1
     try:
         build(target)
-    except (Fail, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError) as e:
+    except (Fail, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError,
+            macos_signing.SigningError) as e:
         print(f"build.sh: {e}", file=sys.stderr)
         return 1
     return 0

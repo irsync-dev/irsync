@@ -65,6 +65,12 @@ def desired(maintainer_id):
                 "release-branch": {"policies": [{"name": "main", "type": "branch"}],
                                    "reviewers": [maintainer_id],
                                    "prevent_self_review": False},
+                # Holds the Apple signing and notarization secrets (ADR-0048,
+                # docs/APPLE_DEVELOPER_SETUP.md); only the Mac builds of a
+                # prerelease run on a release-* branch. No reviewer: the
+                # nightly runs must not wait.
+                "macos-signing": {"policies": [{"name": "release-*", "type": "branch"}],
+                                  "reviewers": [], "prevent_self_review": False},
             },
             # Added by hand (book/src/contributing/releasing.md, one-time
             # setup): apply never creates a key, so the private half never

@@ -188,6 +188,12 @@ jobs:
           run-id: ${{ steps.run.outputs.run }}
           github-token: ${{ github.token }}
 
+      # The Mac binaries must be Developer ID signed and ready for
+      # Gatekeeper (ADR-0048): an unsigned build, from a run that had no
+      # signing secrets, is never released by accident.
+      - name: Check the Mac signature
+        run: .github/scripts/macos-signature.sh artifacts/irsync-*-apple-darwin.tar.xz
+
       - name: Cleanup
         run: |
           set -euo pipefail

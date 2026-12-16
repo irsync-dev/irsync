@@ -1,11 +1,11 @@
 # ADR-0048: Sign and notarize the macOS release builds where they are built
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Author:** Michael Wildpaner @lambdanature (drafted with Claude)
 - **Areas:** `area:packaging`, `area:ci`, `area:security`, `os:macos`
 - **Issues:** [#370](https://github.com/irsync-dev/irsync/issues/370)
-- **Pull requests:** none yet
+- **Pull requests:** [#778](https://github.com/irsync-dev/irsync/pull/778), [#789](https://github.com/irsync-dev/irsync/pull/789), [#794](https://github.com/irsync-dev/irsync/pull/794)
 - **Supersedes:** nothing
 
 ## Summary
@@ -191,6 +191,33 @@ tarball.
 - The Developer ID name is what users see in Gatekeeper and System
   Settings. Whose account it is (a person or an organization) is decided
   before the certificate is made.
+
+## As built
+
+What the checks above found, and where the build differs from the plan:
+
+- dist 0.34's signing step does not pass `--timestamp`, and
+  `CODESIGN_OPTIONS` becomes the one value of `--options`, so it can't add
+  it. dist's signing is not used. `packaging/dist/build.py`, which dist
+  runs to build the binaries, signs and notarizes them itself before dist
+  packs them, with `packaging/dist/macos_signing.py`: a keychain of its own,
+  `--options runtime --timestamp`, the identifier `org.irsync.NAME`, then
+  `codesign --verify --strict` and a check of the team, and `xcrun
+  notarytool submit --wait`. The Intel job in `prerelease-extra.yml` runs
+  the same script, so both builds sign the same way.
+- `release-yml.sh` gives dist's `build-local-artifacts` job the
+  `macos-signing` environment, and its build step the secrets and
+  `IRSYNC_MACOS_SIGNING=required`, only for the Mac build of a `release-*`
+  branch. A required build without all six secrets fails before it
+  compiles anything.
+- The gate's check is `.github/scripts/macos-signature.sh`, not
+  `notarize-macos.py`. It reads the signature from the Mach-O files on
+  Linux, without `codesign`, and wants the team in
+  `packaging/signing/apple-team-id`. It can't see the notarization; the
+  build that signs fails unless Apple accepted it.
+- `NOTARY_KEY` may hold the `.p8` file as it is or as base64.
+- Setting up the account, the certificate and the secrets:
+  `docs/APPLE_DEVELOPER_SETUP.md`.
 
 ## To check before building it
 

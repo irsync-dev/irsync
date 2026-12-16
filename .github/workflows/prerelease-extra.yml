@@ -31,6 +31,8 @@ jobs:
     runs-on: macos-26-intel
     continue-on-error: true
     timeout-minutes: 45
+    # The signing secrets, on a release-* branch only (ADR-0048).
+    environment: ${{ startsWith(github.ref, 'refs/heads/release-') && 'macos-signing' || '' }}
     permissions:
       contents: read
     steps:
@@ -67,9 +69,18 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
+      # On a release-* branch it signs and notarizes the binaries
+      # (packaging/dist/macos_signing.py), as release.yml's Mac build does.
       - name: Build
         env:
           CARGO_DIST_TARGET: x86_64-apple-darwin
+          IRSYNC_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release-') && 'required' || '' }}
+          CODESIGN_CERTIFICATE: ${{ secrets.CODESIGN_CERTIFICATE }}
+          CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: packaging/dist/build.sh
       # As dist packs a release tarball: the binaries, man/ and doc/, with
       # its .sha256. dist builds only its own targets, and this one is not

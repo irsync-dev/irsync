@@ -98,6 +98,27 @@ The same works for every other file on the release: the other archives,
 `irsync-installer.sh`, `irsync.rb` and the checksum files. Releases up to
 v0.1.0-beta.2 have attestations for the archives only.
 
+## The Apple signature on a Mac
+
+The Mac binaries are signed with irsync's Developer ID and notarized by
+Apple, so Gatekeeper lets them run, even from a tarball downloaded in a
+browser. Releases made before the Mac signing started carry only an ad-hoc
+signature. To look at the signature of an installed `irsync`:
+
+```sh
+codesign --verify --strict --verbose=2 "$(command -v irsync)"
+codesign --display --verbose=2 "$(command -v irsync)"
+```
+
+The first prints `valid on disk` and `satisfies its Designated
+Requirement`. The second shows `Identifier=org.irsync.irsync`, an
+`Authority=Developer ID Application:` line with irsync's team, and
+`flags=0x10000(runtime)`. `fileset` is the same, with
+`Identifier=org.irsync.fileset`. The team is the one in
+[`packaging/signing/apple-team-id`](../../../packaging/signing/apple-team-id).
+This checks Apple's signature, which says who built the binary. The
+minisign signature and the attestation above check the whole download.
+
 ## A `.deb` or `.rpm` package
 
 The packages live in the apt and dnf repository at

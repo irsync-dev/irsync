@@ -1043,6 +1043,33 @@ git ls-remote --heads origin 'release-*'
 
 and delete each one with `git push origin --delete <name>`.
 
+**Mac signing.** The Mac builds of a prerelease run on a `release-X.Y`
+branch sign `irsync` and `fileset` with a Developer ID certificate and
+have Apple notarize them
+([ADR-0048](../../../docs/adr/ADR-0048-sign-and-notarize-macos-builds.md)).
+The certificate, the App Store Connect API key and the six secrets they
+need go in the `macos-signing` environment, which only `release-*`
+branches can open. Step by step in
+[`docs/APPLE_DEVELOPER_SETUP.md`](../../../docs/APPLE_DEVELOPER_SETUP.md):
+
+| Secret (environment `macos-signing`) | What it holds |
+| --- | --- |
+| `CODESIGN_CERTIFICATE` | The Developer ID Application certificate and its key, as base64 of the `.p12` |
+| `CODESIGN_CERTIFICATE_PASSWORD` | The `.p12` password |
+| `CODESIGN_IDENTITY` | `Developer ID Application: NAME (TEAMID)` |
+| `NOTARY_KEY` | The App Store Connect API key (`.p8`), as it is or as base64 |
+| `NOTARY_KEY_ID` | The API key's Key ID |
+| `NOTARY_ISSUER` | The API key's Issuer ID |
+
+The team ID also goes in
+[`packaging/signing/apple-team-id`](../../../packaging/signing/apple-team-id).
+The release gate and `release-extra.yml` refuse a Mac tarball unless both
+binaries are signed for that team, with the hardened runtime and a secure
+timestamp (`.github/scripts/macos-signature.sh`). A prerelease run of a
+release branch without the secrets fails at the Mac build, saying which
+are missing. Runs on `main` and pull requests don't sign. The certificate
+lasts five years; renew it as the setup guide says, before it runs out.
+
 **Release branch key.** [`release-prepare.yml`](../../../.github/workflows/release-prepare.yml) pushes `release-X.Y` with a
 deploy key. The `Release branches` ruleset lets every deploy key of the
 repository past, so this must be the only one; `tools/github_settings.py

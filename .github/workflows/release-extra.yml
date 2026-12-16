@@ -97,6 +97,12 @@ jobs:
           done
           ls -l upload
 
+      # The Intel Mac tarball must be Developer ID signed, as the release
+      # gate wants of the Apple Silicon one (ADR-0048).
+      - name: Check the Mac signature
+        if: contains(steps.run.outputs.targets, '-apple-darwin')
+        run: .github/scripts/macos-signature.sh upload/irsync-*-apple-darwin.tar.xz
+
       - name: Attest
         if: steps.run.outputs.targets != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
