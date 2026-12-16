@@ -20,8 +20,8 @@ minutes to a few weeks.
 
 ## 1. Enroll in the Apple Developer Program
 
-The program costs USD 99 a year (or the local price). Without it you
-can't make a Developer ID certificate.
+The program is a paid yearly membership. Without it you can't make a
+Developer ID certificate.
 
 First decide **whose name users will see**. The certificate's name is
 shown by Gatekeeper and in System Settings, and it can't be changed
