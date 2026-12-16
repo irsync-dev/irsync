@@ -246,7 +246,7 @@ gh secret set NOTARY_ISSUER --repo $repo --env $env \
 | `CODESIGN_CERTIFICATE` | The `.p12` file from step 4, base64-encoded |
 | `CODESIGN_CERTIFICATE_PASSWORD` | The `.p12` password |
 | `CODESIGN_IDENTITY` | The signing identity, `Developer ID Application: NAME (TEAMID)` |
-| `NOTARY_KEY` | The contents of the `.p8` file, as it is (not base64) |
+| `NOTARY_KEY` | The contents of the `.p8` file, as it is or base64-encoded (both work) |
 | `NOTARY_KEY_ID` | The API key's Key ID |
 | `NOTARY_ISSUER` | The Issuer ID |
 
