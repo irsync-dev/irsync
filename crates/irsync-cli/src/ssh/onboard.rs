@@ -198,7 +198,7 @@ pub fn onboard(
     if name.is_none() {
         check_first(dest, p.hostname.as_deref())?;
     }
-    let install = ensure_installed(rsh, dest, &p, flags.no_install)?;
+    let install = ensure_installed(rsh, dest, &p, flags.no_install, flags.no_service)?;
     // The setup is run by the irsync that was just put there, so a setup
     // that fails cannot leave the server without that install: say so.
     let report = run_setup(rsh, dest, client, &client_name, &flags).map_err(|e| {

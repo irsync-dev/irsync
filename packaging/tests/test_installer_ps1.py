@@ -37,6 +37,43 @@ def generate(distrib, out):
                           capture_output=True, text=True)
 
 
+# The release's irsync.exe: logs its arguments, one run a line, to
+# FAKE_IRSYNC_LOG, prints a line on stdout, and fails `setup` when
+# FAKE_IRSYNC_SETUP_FAIL is set. Built once with Windows PowerShell's C#
+# compiler; a marker appended to the program tells the copies apart.
+FAKE_IRSYNC_CS = r"""
+using System;
+using System.IO;
+public static class FakeIrsync {
+    public static int Main(string[] args) {
+        string log = Environment.GetEnvironmentVariable("FAKE_IRSYNC_LOG");
+        if (!String.IsNullOrEmpty(log)) {
+            File.AppendAllText(log, String.Join(" ", args) + "\n");
+        }
+        Console.WriteLine("client FAKEID");
+        if (args.Length > 0 && args[0] == "setup"
+                && !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FAKE_IRSYNC_SETUP_FAIL"))) {
+            Console.Error.WriteLine("irsync: setup: it broke");
+            return 1;
+        }
+        return 0;
+    }
+}
+"""
+
+
+def build_fake_irsync(out):
+    """Compile FAKE_IRSYNC_CS to the program `out`, with Windows PowerShell."""
+    src = Path(out).with_suffix(".cs")
+    src.write_text(FAKE_IRSYNC_CS)
+    cmd = (f"Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath '{src}') "
+           f"-OutputAssembly '{out}' -OutputType ConsoleApplication")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                       capture_output=True, text=True)
+    if r.returncode or not Path(out).is_file():
+        raise AssertionError(f"could not build the fake irsync.exe:\n{r.stdout}{r.stderr}")
+
+
 def write_sums(distrib, sums):
     for target, sha in sums.items():
         (Path(distrib) / f"irsync-{target}.zip.sha256").write_text(f"{sha} *irsync-{target}.zip\n")
@@ -103,11 +140,14 @@ class InstallTest(unittest.TestCase):
         self.tmp = Path(self.tmpdir.name)
         self.archives = self.tmp / "archives"
         self.archives.mkdir()
+        self.fake = self.tmp / "fake-irsync.exe"
+        build_fake_irsync(self.fake)
+        self.irsync_log = self.tmp / "irsync.log"
         sums = {}
         for t in TARGETS:
             zpath = self.archives / f"irsync-{t}.zip"
             with zipfile.ZipFile(zpath, "w") as z:
-                z.writestr("irsync.exe", f"irsync for {t}")
+                z.writestr("irsync.exe", self.irsync_for(f"irsync for {t}"))
                 z.writestr("fileset.exe", f"fileset for {t}")
                 for p in PAGES:
                     z.writestr(f"doc/{p}", f"<title>{p} for {t}</title>")
@@ -126,6 +166,20 @@ class InstallTest(unittest.TestCase):
         self.set_user_path("%USERPROFILE%\\bin;C:\\other", winreg.REG_EXPAND_SZ)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.subkey)
 
+    def irsync_for(self, marker):
+        """The fake irsync.exe with `marker` at its end."""
+        return self.fake.read_bytes() + marker.encode()
+
+    def marker(self):
+        """What the installed irsync.exe ends with."""
+        data = (self.dir / "irsync.exe").read_bytes()
+        return data[len(self.fake.read_bytes()):].decode()
+
+    def irsync_calls(self):
+        if not self.irsync_log.exists():
+            return []
+        return self.irsync_log.read_text().splitlines()
+
     def set_user_path(self, value, kind):
         with self.winreg.CreateKey(self.winreg.HKEY_CURRENT_USER, self.subkey) as k:
             self.winreg.SetValueEx(k, "Path", 0, kind, value)
@@ -135,8 +189,11 @@ class InstallTest(unittest.TestCase):
             # Raw, as stored: winreg does not expand REG_EXPAND_SZ.
             return self.winreg.QueryValueEx(k, "Path")
 
-    def run_installer(self, shell, *args, archives=None):
+    def run_installer(self, shell, *args, archives=None, env=None):
+        extra = env or {}
         env = {k: v for k, v in os.environ.items() if not k.startswith("IRSYNC_")}
+        env.update(extra)
+        env.update(FAKE_IRSYNC_LOG=str(self.irsync_log))
         env.update(LOCALAPPDATA=str(self.local),
                    IRSYNC_INSTALLER_ARCHIVE_DIR=str(archives or self.archives),
                    IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{self.subkey}")
@@ -151,6 +208,7 @@ class InstallTest(unittest.TestCase):
         for shell in self.SHELLS:
             with self.subTest(shell=shell):
                 shutil.rmtree(self.dir, ignore_errors=True)
+                self.irsync_log.unlink(missing_ok=True)
                 self.set_user_path("%USERPROFILE%\\bin;C:\\other", self.winreg.REG_EXPAND_SZ)
                 yield shell
 
@@ -158,7 +216,7 @@ class InstallTest(unittest.TestCase):
         for shell in self.each_shell():
             r = self.run_installer(shell)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertTrue((self.dir / "irsync.exe").read_text().startswith("irsync for "))
+            self.assertTrue(self.marker().startswith("irsync for "))
             self.assertTrue((self.dir / "fileset.exe").is_file())
             for p in PAGES:
                 self.assertTrue((self.dir / "doc" / p).read_text().startswith(f"<title>{p}"))
@@ -241,11 +299,12 @@ class InstallTest(unittest.TestCase):
     def test_from_installs_an_unpacked_zip(self):
         src = self.tmp / "unpacked"
         src.mkdir()
-        (src / "irsync.exe").write_text("from dir")
+        (src / "irsync.exe").write_bytes(self.irsync_for("from dir"))
         for shell in self.each_shell():
             r = self.run_installer(shell, "-From", str(src), archives=self.tmp / "nowhere")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual((self.dir / "irsync.exe").read_text(), "from dir")
+            self.assertEqual(self.marker(), "from dir")
+            self.assertEqual(self.irsync_calls(), ["setup"])
             self.assertIn("installed without fileset", r.stderr)
             self.assertIn("installed without the manual", r.stderr)
             self.assertFalse((self.dir / "doc").exists())
@@ -269,6 +328,49 @@ class InstallTest(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertFalse(self.dir.exists())
 
+    def test_runs_setup_after_placing_the_files(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.irsync_calls(), ["setup"])
+            # What setup prints goes to stderr, like all the installer says.
+            self.assertEqual(r.stdout, "")
+            self.assertIn("client FAKEID", r.stderr)
+            self.assertLess(r.stderr.index("client FAKEID"),
+                            r.stderr.index(f"installed irsync {version()}"))
+
+    def test_passes_client_and_yes_to_setup(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, "-Client", "no", "-Yes")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.irsync_calls(), ["setup --client=no --yes"])
+
+    def test_a_bad_client_value_changes_nothing(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, "-Client", "maybe")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(self.dir.exists())
+            self.assertEqual(self.irsync_calls(), [])
+
+    def test_a_failed_setup_fails_the_install_and_keeps_the_files(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, env={"FAKE_IRSYNC_SETUP_FAIL": "1"})
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("setup: it broke", r.stderr)
+            self.assertIn("run it again: irsync setup", r.stderr)
+            self.assertTrue((self.dir / "irsync.exe").is_file())
+
+    def test_uninstall_runs_no_setup_and_takes_no_setup_flags(self):
+        for shell in self.each_shell():
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            self.irsync_log.unlink()
+            r = self.run_installer(shell, "-Uninstall")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.irsync_calls(), [])
+            r = self.run_installer(shell, "-Uninstall", "-Yes")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not with -Uninstall", r.stderr)
+
     def test_help(self):
         for shell in self.each_shell():
             r = self.run_installer(shell, "-Help")
@@ -288,7 +390,7 @@ class InstallTest(unittest.TestCase):
             time.sleep(1)
             r = self.run_installer(shell)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertTrue((self.dir / "irsync.exe").read_text().startswith("irsync for "))
+            self.assertTrue(self.marker().startswith("irsync for "))
         finally:
             proc.kill()
             proc.wait()

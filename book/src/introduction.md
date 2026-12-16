@@ -54,9 +54,28 @@ Then `man irsync`, `man fileset` and `man irsync.toml` work, and so does
 `irsync man`; `irsync man --html` opens the HTML copy. The script
 never edits your shell startup files. If `~/.local/bin` is not on your
 `PATH`, it says how to add it; on Linux, logging out and in again is
-usually enough. To remove what it installed (your config
-and state stay), run it with `--uninstall`. Drop `--beta` here too once
-v0.1.0 is out:
+usually enough.
+
+Last, the script runs `irsync setup`. It asks whether this machine is a
+client, a daemon or both, makes the keys for what you choose and, for a
+daemon, makes it a user service (see
+[Run the daemon](how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
+It asks on the terminal, also under `curl … | sh`. Flags answer it ahead,
+after `sh -s --` and the channel flag: `--client=yes|no`,
+`--daemon=yes|no`, `--yes` (the defaults for the rest: a client, no
+daemon) and `--no-service`. To set up a server in one go:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta --daemon=yes
+```
+
+With no terminal, over ssh without one say, it asks nothing: it sets up a
+client without a daemon and says so. Run the script again to upgrade: the
+machine keeps its roles, and a daemon restarts on the new build.
+
+To remove what it installed (your config, keys and state stay), run it with
+`--uninstall`. It first stops a daemon that `irsync setup` set up and
+removes its service. Drop `--beta` here too once v0.1.0 is out:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta --uninstall
@@ -112,7 +131,9 @@ To give it options, such as `-Beta`, run it as a script block:
 
 It checks the installer's signature as `install.sh` does, and
 `-RequireSignature` makes it stop when it cannot. `-NoModifyPath` leaves
-`PATH` alone, and `-Uninstall` removes what it installed. Releases before
+`PATH` alone, and `-Uninstall` removes what it installed. Last, it runs
+`irsync setup`, which makes the client's key; Windows has no daemon yet.
+`-Client yes|no` and `-Yes` answer its question ahead. Releases before
 v0.1.0-beta.8 have no Windows files.
 
 You can also download a tarball or a Windows zip from the

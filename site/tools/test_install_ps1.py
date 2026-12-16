@@ -111,6 +111,16 @@ class PickTest(unittest.TestCase):
         r = self.run_install(["v0.2.1"], "-Uninstall", "-Beta")
         self.assertTrue(r.stdout.rstrip().endswith(" -Uninstall"), r.stdout)
 
+    def test_setup_flags_pass_through(self):
+        r = self.run_install(["v0.2.1"], "-Client", "no", "-Yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.rstrip().endswith(" -Client no -Yes"), r.stdout)
+
+    def test_a_bad_client_value_is_refused(self):
+        r = self.run_install(["v0.2.1"], "-Client", "maybe")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("would install", r.stdout)
+
     def test_unknown_flag_is_refused(self):
         r = self.run_install(["v0.2.1"], "-Bogus")
         self.assertNotEqual(r.returncode, 0)

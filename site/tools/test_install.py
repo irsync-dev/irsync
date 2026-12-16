@@ -80,6 +80,12 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.strip().endswith("--no-modify-path"), r.stdout)
 
+    def test_setup_flags_pass_through(self):
+        r = self.run_install(["v0.2.1"], "--client=no", "--daemon=yes", "--yes", "--no-service")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(
+            r.stdout.strip().endswith("--client=no --daemon=yes --yes --no-service"), r.stdout)
+
     def test_args_pass_through_after_channel(self):
         r = self.run_install(["v0.2.1", "v0.3.0-beta.1"], "--beta", "--no-modify-path")
         self.assertEqual(r.returncode, 0, r.stderr)

@@ -1083,19 +1083,27 @@ def job_release_build_windows(target):
             f.write(f"{0:064d}  irsync-{other}.zip\n")
         shutil.copy(f"target/distrib/irsync-{target}.zip.sha256", tmp)
         run([sys.executable, "packaging/installer/build-installer.py", tmp, f"{tmp}/irsync-installer.ps1"])
-        # Its own user PATH key, so the test never touches yours.
+        # Its own user PATH key, so the test never touches yours, and a
+        # profile of its own: the installer ends with irsync setup, which
+        # must make its key there, not in your profile.
         key = f"Software\\irsync-ci-{os.getpid()}"
         env = dict(os.environ, LOCALAPPDATA=f"{tmp}\\local",
+                   APPDATA=f"{tmp}\\roaming", USERPROFILE=f"{tmp}\\profile",
                    IRSYNC_INSTALLER_ARCHIVE_DIR=os.path.abspath("target/distrib"),
                    IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{key}")
-        os.mkdir(f"{tmp}/local")
+        for d in ("local", "roaming", "profile"):
+            os.mkdir(f"{tmp}/{d}")
         try:
-            run(["pwsh", "-NoProfile", "-NonInteractive", "-File", f"{tmp}/irsync-installer.ps1"], env=env)
+            run(["pwsh", "-NoProfile", "-NonInteractive", "-File", f"{tmp}/irsync-installer.ps1", "-Yes"],
+                env=env)
             reported = output([f"{tmp}/local/Programs/irsync/irsync.exe", "--version"])
             if version_of_dist() not in reported:
                 err(f"ci.sh: the installed irsync reports '{reported}'")
                 raise Failed(1)
             print(reported, flush=True)
+            if not os.path.isfile(f"{tmp}/profile/.irsync/id_ed25519"):
+                err("ci.sh: the installer's irsync setup made no client key in the test profile")
+                raise Failed(1)
         finally:
             subprocess.run(["reg", "delete", f"HKCU\\{key}", "/f"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
@@ -1210,9 +1218,12 @@ def job_release_build():
         raise Failed(1)
     remove([*standins, *global_])
     os.mkdir(f"{tmp}/home")
-    env = dict(os.environ, HOME=f"{tmp}/home",
-               IRSYNC_INSTALLER_ARCHIVE_DIR=f"{os.getcwd()}/target/distrib")
-    if call(["sh", f"{tmp}/irsync-installer.sh"], env=env):
+    # The installer ends with irsync setup: with HOME here and no XDG
+    # directories of yours, its key and state go under the temporary home.
+    env = {k: v for k, v in os.environ.items() if k not in ("XDG_CONFIG_HOME", "XDG_STATE_HOME")}
+    env.update(HOME=f"{tmp}/home", IRSYNC_INSTALLER_ARCHIVE_DIR=f"{os.getcwd()}/target/distrib")
+    # --yes: setup asks nothing, also when this runs in a terminal.
+    if call(["sh", f"{tmp}/irsync-installer.sh", "--yes"], env=env, stdin=subprocess.DEVNULL):
         shutil.rmtree(tmp, ignore_errors=True)
         raise Failed(1)
     version = ""
@@ -1229,6 +1240,10 @@ def job_release_build():
         reports = False
     if not version or not reports:
         err(f"ci.sh: the installed irsync does not report version '{version}'")
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Failed(1)
+    if not os.path.isfile(f"{tmp}/home/.config/irsync/id_ed25519"):
+        err("ci.sh: the installer's irsync setup made no client key in the temporary home")
         shutil.rmtree(tmp, ignore_errors=True)
         raise Failed(1)
     # man finds the pages through the bin directory on PATH (the sibling

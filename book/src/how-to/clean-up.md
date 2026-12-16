@@ -71,7 +71,10 @@ Until v0.1.0 is out, the channel flag `--beta` has to come first:
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta --uninstall
 ```
 
-It removes these files, and says so for each one it finds:
+First it runs `irsync setup --client=no --daemon=no`, which stops a daemon
+that `irsync setup` or `irsync pair` set up and removes its service file,
+so nothing is left running a removed `irsync`. Then it removes these files,
+and says so for each one it finds:
 
 - `~/.local/bin/irsync` and `~/.local/bin/fileset`
 - `~/.local/share/man/man1/irsync.1` and `~/.local/share/man/man1/fileset.1`

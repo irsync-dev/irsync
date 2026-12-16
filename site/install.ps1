@@ -7,8 +7,8 @@
 # Channels: stable by default; -Beta also allows beta releases; -Alpha allows
 # alpha and beta. -RequireSignature fails if the installer's signature cannot
 # be checked (no irsync with verify-signature, and no minisign) instead of
-# only warning. -NoModifyPath and -Uninstall go to the release's own
-# installer. On Linux and macOS, use install.sh.
+# only warning. -NoModifyPath, -Uninstall, -Client yes|no and -Yes go to the
+# release's own installer, which passes the last two to irsync setup. On Linux and macOS, use install.sh.
 #
 # The release's installer is checked, then run as a script block rather than
 # as a file, so Windows' script execution policy does not stop it, as it
@@ -35,7 +35,10 @@ param(
     [switch]$RequireSignature,
     [switch]$NoModifyPath,
     [switch]$Uninstall,
-    [string]$UntrustedReleaseTesting
+    [string]$UntrustedReleaseTesting,
+    [ValidateSet('yes', 'no')]
+    [string]$Client,
+    [switch]$Yes
 )
 
 # HTTPS only, also after a redirect: a redirect to plain HTTP would let anyone
@@ -98,6 +101,8 @@ function Install-IrsyncDraft {
     $pass = @{}
     if ($NoModifyPath) { $pass['NoModifyPath'] = $true }
     if ($Uninstall) { $pass['Uninstall'] = $true }
+    if ($Client) { $pass['Client'] = $Client }
+    if ($Yes) { $pass['Yes'] = $true }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("irsync-install." + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     $old = $env:IRSYNC_INSTALLER_ARCHIVE_DIR
@@ -120,7 +125,7 @@ function Install-IrsyncDraft {
 # cut short runs nothing: a script without its closing brace does not parse.
 function Install-IrsyncRelease {
     param([switch]$Beta, [switch]$Alpha, [switch]$RequireSignature, [switch]$NoModifyPath,
-          [switch]$Uninstall, [string]$UntrustedReleaseTesting)
+          [switch]$Uninstall, [string]$UntrustedReleaseTesting, [string]$Client, [switch]$Yes)
     Set-StrictMode -Version 2.0
     $ErrorActionPreference = 'Stop'
 
@@ -207,10 +212,15 @@ function Install-IrsyncRelease {
     $pass = @{}
     if ($NoModifyPath) { $pass['NoModifyPath'] = $true }
     if ($Uninstall) { $pass['Uninstall'] = $true }
+    if ($Client) { $pass['Client'] = $Client }
+    if ($Yes) { $pass['Yes'] = $true }
 
     if ($env:IRSYNC_INSTALL_DRY_RUN) {
         $line = "would install $tag $url"
-        foreach ($k in ($pass.Keys | Sort-Object)) { $line += " -$k" }
+        foreach ($k in ($pass.Keys | Sort-Object)) {
+            $line += " -$k"
+            if ($pass[$k] -is [string]) { $line += " $($pass[$k])" }
+        }
         Write-Output $line
         return
     }
@@ -288,4 +298,4 @@ function Install-IrsyncRelease {
 }
 
 # In braces: cut short anywhere in this line, the script does not parse.
-& { Install-IrsyncRelease -Beta:$Beta -Alpha:$Alpha -RequireSignature:$RequireSignature -NoModifyPath:$NoModifyPath -Uninstall:$Uninstall -UntrustedReleaseTesting $UntrustedReleaseTesting }
+& { Install-IrsyncRelease -Beta:$Beta -Alpha:$Alpha -RequireSignature:$RequireSignature -NoModifyPath:$NoModifyPath -Uninstall:$Uninstall -UntrustedReleaseTesting $UntrustedReleaseTesting -Client $Client -Yes:$Yes }

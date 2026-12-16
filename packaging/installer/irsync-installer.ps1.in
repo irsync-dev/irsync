@@ -9,6 +9,11 @@
 #   & .\irsync-installer.ps1 -From DIR        install from an unpacked release zip
 #   & .\irsync-installer.ps1 -Help
 #
+# Once the files are in place it runs the new `irsync setup`, which sets this
+# machine up as a client (Windows has no daemon yet), and passes it
+# -Client yes|no as --client and -Yes as --yes. setup asks what these leave
+# open when there is a console to ask on.
+#
 # https://irsync.org/install.ps1 checks this file's signature and runs it.
 # It downloads the release zip for this machine over HTTPS, checks its SHA-256
 # against the value written in below, and changes nothing until that check has
@@ -28,7 +33,10 @@ param(
     [switch]$Uninstall,
     [switch]$NoModifyPath,
     [string]$From,
-    [switch]$Help
+    [switch]$Help,
+    [ValidateSet('yes', 'no')]
+    [string]$Client,
+    [switch]$Yes
 )
 
 # HTTPS only, also after a redirect: a redirect to plain HTTP would let anyone
@@ -64,7 +72,7 @@ function Save-IrsyncHttps([string]$url, [string]$file) {
 # cut short runs nothing: a script without its closing brace does not parse.
 function Install-Irsync {
     param([switch]$Uninstall, [switch]$NoModifyPath, [string]$From, [switch]$Help,
-          [bool]$FromGiven)
+          [bool]$FromGiven, [string]$Client, [switch]$Yes)
     Set-StrictMode -Version 2.0
     $ErrorActionPreference = 'Stop'
 
@@ -83,16 +91,20 @@ function Install-Irsync {
 
     if ($Help) {
         Write-Output "usage: irsync-installer.ps1 [-Uninstall | -Help] [-NoModifyPath] [-From DIR]"
+        Write-Output "                            [-Client yes|no] [-Yes]"
         Write-Output ""
         Write-Output "Installs irsync $version into %LOCALAPPDATA%\Programs\irsync, with its manual"
         Write-Output "as HTML in the doc folder there, and adds that folder to your user PATH."
         Write-Output "-NoModifyPath leaves PATH alone. -Uninstall removes the programs, the manual"
         Write-Output "and the PATH entry again; your config and state stay in place."
         Write-Output "-From DIR installs from an unpacked release zip instead of downloading."
+        Write-Output "Then it runs irsync setup, which sets this machine up as a client;"
+        Write-Output "-Client yes|no and -Yes go to it, and it asks about what they leave open."
         return
     }
     if ($Uninstall -and $FromGiven) { Die "-From installs, so it cannot go with -Uninstall" }
     if ($FromGiven -and -not $From) { Die "-From needs a directory" }
+    if ($Uninstall -and ($Client -or $Yes)) { Die "-Client and -Yes go with an install, not with -Uninstall" }
 
     # Windows PowerShell 5.1 has no $IsWindows; it only runs on Windows.
     $onWindows = $true
@@ -316,6 +328,17 @@ function Install-Irsync {
         if (-not (Test-OnPath $env:Path)) { $env:Path = $env:Path.TrimEnd(';') + ';' + $dir }
     }
 
+    # Set the machine up with the irsync just placed. Its questions and
+    # messages go to the console on stderr; what it prints on stdout (its
+    # keys) joins them there, as everything else this installer says.
+    $setupArgs = @('setup')
+    if ($Client) { $setupArgs += "--client=$Client" }
+    if ($Yes) { $setupArgs += '--yes' }
+    & (Join-Path $dir 'irsync.exe') @setupArgs | ForEach-Object { [Console]::Error.WriteLine($_) }
+    if ($LASTEXITCODE -ne 0) {
+        Die "irsync $version is in place in $dir, but irsync setup failed (see above). Once that is fixed, run it again: irsync setup"
+    }
+
     Say "installed irsync $version"
     if ($noFileset) { Say "installed without fileset: $From has none" }
     if ($noDocs) {
@@ -327,4 +350,4 @@ function Install-Irsync {
 
 # In braces: cut short anywhere in this line, the script does not parse.
 $fromGiven = $PSBoundParameters.ContainsKey('From')
-& { Install-Irsync -Uninstall:$Uninstall -NoModifyPath:$NoModifyPath -From $From -Help:$Help -FromGiven:$fromGiven }
+& { Install-Irsync -Uninstall:$Uninstall -NoModifyPath:$NoModifyPath -From $From -Help:$Help -FromGiven:$fromGiven -Client $Client -Yes:$Yes }

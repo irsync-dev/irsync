@@ -198,7 +198,14 @@ pub enum Install {
 ///
 /// `no_install` copies nothing: the irsync already in `~/.local/bin` must be
 /// this exact build, or this fails and the server is left as it was.
-pub fn ensure_installed(rsh: &Rsh, dest: &str, probe: &Probe, no_install: bool) -> Result<Install> {
+/// `no_service` goes to the installer's `irsync setup` ([`installer_flags`]).
+pub fn ensure_installed(
+    rsh: &Rsh,
+    dest: &str,
+    probe: &Probe,
+    no_install: bool,
+    no_service: bool,
+) -> Result<Install> {
     // `--version` prints the program name, then LONG_VERSION. The commit
     // date may be missing on either side (a build from crates.io has none).
     let ours = build_id(&format!("irsync {}", *LONG_VERSION));
@@ -221,7 +228,7 @@ pub fn ensure_installed(rsh: &Rsh, dest: &str, probe: &Probe, no_install: bool) 
     let same = probe.os == Some(my_os) && probe.arch == Some(my_arch);
     let target = release::target_for(probe.os, probe.arch);
     if let (Some(target), Some(tag)) = (target, release_tag()) {
-        match install_release(rsh, dest, probe, target, &tag, same)? {
+        match install_release(rsh, dest, probe, target, &tag, same, no_service)? {
             Ok(install) => return Ok(install),
             Err(reason) => eprintln!(
                 "irsync: no release files for this build ({reason}); \
@@ -230,7 +237,7 @@ pub fn ensure_installed(rsh: &Rsh, dest: &str, probe: &Probe, no_install: bool) 
         }
     }
     if same {
-        return install_local(rsh, dest, probe);
+        return install_local(rsh, dest, probe, no_service);
     }
     let os = probe.os.unwrap_or("an unknown OS");
     let arch = probe.arch.unwrap_or("an unknown CPU");
@@ -250,10 +257,10 @@ pub fn ensure_installed(rsh: &Rsh, dest: &str, probe: &Probe, no_install: bool) 
 }
 
 /// This machine's own files, for a server of the same OS and CPU.
-fn install_local(rsh: &Rsh, dest: &str, probe: &Probe) -> Result<Install> {
+fn install_local(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result<Install> {
     let staged = Staged::from_local(&exe_path()?)?;
     let contents = staged.contents();
-    match install_remote(rsh, dest, &staged.pack()?)? {
+    match install_remote(rsh, dest, &staged.pack()?, no_service)? {
         Upload::Done => {}
         Upload::NotThisVersion | Upload::DoesNotRun => bail!(
             "the copied irsync does not run on {dest}. Nothing was changed there. \
@@ -278,6 +285,7 @@ fn install_release(
     target: &str,
     tag: &str,
     same: bool,
+    no_service: bool,
 ) -> Result<std::result::Result<Install, String>> {
     let os = probe.os.unwrap_or("an unknown OS");
     let arch = probe.arch.unwrap_or("an unknown CPU");
@@ -296,7 +304,7 @@ fn install_release(
     };
     let staged = Staged::from_release(fetched)?;
     let contents = staged.contents();
-    match install_remote(rsh, dest, &staged.pack()?)? {
+    match install_remote(rsh, dest, &staged.pack()?, no_service)? {
         Upload::Done => {}
         Upload::NotThisVersion if same => {
             return Ok(Err(format!("release {tag} is another build")))
@@ -371,11 +379,24 @@ impl Upload {
     }
 }
 
+/// What the installer passes to `irsync setup` under `pair`: no client
+/// key on the server, and the daemon role as the server has it, so an
+/// upgrade restarts a daemon set up before. A first install sets up no
+/// daemon there: `ssh-setup` does that, after the grant, until `pair` is
+/// reworked (#756).
+pub fn installer_flags(no_service: bool) -> &'static str {
+    if no_service {
+        "--client=no --yes --no-service"
+    } else {
+        "--client=no --yes"
+    }
+}
+
 /// Send `packed` to the server and run its installer there. Nothing is
 /// installed unless every byte arrived and the unpacked irsync's
 /// `--version` is ours. The work directory in the home is removed on
 /// every exit, a signal included.
-fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed) -> Result<Upload> {
+fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed, no_service: bool) -> Result<Upload> {
     let file = std::fs::File::open(packed.path()).context("cannot read the packed files")?;
     let len = packed.len();
     // `--version` prints the program name, then LONG_VERSION. Both sides
@@ -387,6 +408,7 @@ fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed) -> Result<Upload> {
     // version, 5 one that prints no version at all (it does not run), 6 a
     // failed installer, 7 files that could not be stored or unpacked.
     // `sh_quote` takes no `'`, so the EXIT trap calls a function.
+    let setup = installer_flags(no_service);
     let cmd = format!(
         "w=; clean() {{ [ -z \"$w\" ] || rm -rf \"$w\"; }}; \
          trap clean EXIT; trap \"exit 129\" HUP; trap \"exit 130\" INT; trap \"exit 143\" TERM; \
@@ -397,7 +419,7 @@ fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed) -> Result<Upload> {
          v=$(\"$w/files/irsync\" --version 2>/dev/null | head -n 1 | sed \"{BUILD_ID_SED}\"); \
          [ -n \"$v\" ] || exit 5; \
          [ \"$v\" = \"{want}\" ] || exit 4; \
-         sh \"$w/installer.sh\" --from \"$w/files\" || exit 6"
+         sh \"$w/installer.sh\" --from \"$w/files\" {setup} || exit 6"
     );
     let status = rsh
         .command(dest, &cmd)
