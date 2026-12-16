@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::irsync_bin;
 use iroh::{EndpointId, SecretKey};
 use irsync_cli::ssh::setup::{
-    check_client_name, grant_client, Created, DaemonOutcome, Dht, GrantOutcome, SetupReport,
+    check_client_name, grant_client, DaemonOutcome, Dht, GrantOutcome, SetupReport,
 };
 use irsync_daemon::authz::Access;
 use irsync_daemon::daemon_lock::probe;
@@ -33,7 +33,31 @@ struct Home {
 }
 
 impl Home {
+    /// A home with the daemon role, as `irsync setup` gives it: the daemon
+    /// key, and the daemon running in the background.
     fn new(extra_daemon: &str) -> Home {
+        let home = Home::bare(extra_daemon);
+        home.irsync_ok(&["setup", "--client=no", "--daemon=yes", "--no-service"]);
+        assert!(probe(&home.state()).is_some(), "setup started no daemon");
+        home
+    }
+
+    /// `irsync args`, which must succeed.
+    fn irsync_ok(&self, args: &[&str]) {
+        let out = irsync_bin(self.path(), args);
+        assert!(
+            out.status.success(),
+            "irsync {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn daemon_key(&self) -> PathBuf {
+        self.path().join(".config/irsync/daemon_ed25519")
+    }
+
+    /// A home with only a config: no key, no daemon.
+    fn bare(extra_daemon: &str) -> Home {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join(".config/irsync");
         std::fs::create_dir_all(&cfg).unwrap();
@@ -127,15 +151,13 @@ fn report_roundtrips() {
         GrantOutcome::AllPathsOff,
         GrantOutcome::Missing,
     ];
-    let ids = [Created::Existing, Created::Generated];
     let dhts = [Dht::On, Dht::Off, Dht::TurnedOff];
     for d in &daemons {
         for (g, dht) in grants.iter().zip(dhts.iter().cycle()) {
-            for i in &ids {
+            for direct in [false, true] {
                 let r = SetupReport {
                     version: "irsync 1.2.3 (abc 2026-11-10)".into(),
                     endpoint_id: client_id(),
-                    identity: i.clone(),
                     grant: g.clone(),
                     dht: dht.clone(),
                     daemon: d.clone(),
@@ -144,7 +166,7 @@ fn report_roundtrips() {
                     relay: g
                         .eq(&GrantOutcome::Added)
                         .then(|| "https://relay.example.net./".parse().unwrap()),
-                    addrs: if *i == Created::Generated {
+                    addrs: if direct {
                         vec![
                             "192.0.2.1:7000".parse().unwrap(),
                             "[::1]:7000".parse().unwrap(),
@@ -152,11 +174,10 @@ fn report_roundtrips() {
                     } else {
                         Vec::new()
                     },
-                    service: irsync_cli::service::ServiceOutcome::Skipped,
                 };
                 let text = r.to_lines();
                 assert_eq!(SetupReport::parse(&text).unwrap(), r, "{text}");
-                let noisy = format!("Welcome to myserver\nidentity=existing\n{text}");
+                let noisy = format!("Welcome to myserver\ngrant=added\n{text}");
                 assert_eq!(SetupReport::parse(&noisy).unwrap(), r);
             }
         }
@@ -164,14 +185,44 @@ fn report_roundtrips() {
     assert!(SetupReport::parse("version=x\n").is_err());
 }
 
+/// Without the daemon role, `ssh-setup` changes nothing: it makes no key
+/// and starts no daemon, and says to run `irsync setup --daemon=yes`.
 #[test]
-fn fresh_home_generates_grants_starts() {
+fn without_the_daemon_role_nothing_changes() {
+    let home = Home::bare("");
+    let before = std::fs::read(home.config()).unwrap();
+    let out = home.try_setup(&client_id(), "myclient", &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("irsync setup --daemon=yes"), "{err}");
+    assert!(!home.daemon_key().exists(), "{err}");
+    assert!(probe(&home.state()).is_none(), "{err}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+}
+
+/// A daemon key with no daemon running: `ssh-setup` starts none, and says
+/// that `irsync setup` does.
+#[test]
+fn a_daemon_that_is_not_running_is_not_started() {
+    let home = Home::bare("");
+    home.irsync_ok(&["id", "add", "daemon"]);
+    let out = home.try_setup(&client_id(), "myclient", &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not running"), "{err}");
+    assert!(err.contains("irsync setup"), "{err}");
+    assert!(probe(&home.state()).is_none(), "{err}");
+}
+
+#[test]
+fn grants_and_reports_the_running_daemon() {
     let home = Home::new("");
     let client = client_id();
+    let pid = probe(&home.state()).unwrap().pid;
     let r = home.setup(&client);
-    assert_eq!(r.identity, Created::Generated);
     assert_eq!(r.grant, GrantOutcome::Added);
-    assert_eq!(r.daemon, DaemonOutcome::Started);
+    assert_eq!(r.daemon, DaemonOutcome::Running);
+    assert_eq!(probe(&home.state()).unwrap().pid, pid);
     assert_eq!(r.version, *irsync_engine::build_info::LONG_VERSION);
     // The daemon's own log: in ~/Library/Logs on a Mac, else in its state.
     let log_dir = if cfg!(target_os = "macos") {
@@ -208,7 +259,6 @@ fn second_run_changes_nothing() {
     let bytes = std::fs::read(home.config()).unwrap();
     let pid = probe(&home.state()).unwrap().pid;
     let r = home.setup(&client);
-    assert_eq!(r.identity, Created::Existing);
     assert_eq!(r.grant, GrantOutcome::Already);
     assert_eq!(r.daemon, DaemonOutcome::Running);
     assert_eq!(r.endpoint_id, first.endpoint_id);
@@ -233,24 +283,15 @@ fn dht_off_is_reported() {
     assert_eq!(r.dht, Dht::Off);
 }
 
-/// `--no-dht` writes `dht = false` before the daemon starts; a second run
-/// finds it off. A running daemon whose setting was turned on by hand is
-/// told to reload, not restarted.
+/// `--no-dht` writes `dht = false` and tells the running daemon to
+/// reload, not restart; a second run finds it off.
 #[test]
 fn no_dht_turns_publishing_off_and_reloads() {
+    // The daemon starts with DHT off; it is turned on by hand while the
+    // daemon runs, so nothing ever publishes.
     let home = Home::new("");
-    dht_on(&home);
     let client = client_id();
-    let r = home.setup_with(&client, &["--no-dht"]);
-    assert_eq!(r.dht, Dht::TurnedOff);
-    assert_eq!(r.daemon, DaemonOutcome::Started);
-    let doc = read_config(&home);
-    assert_eq!(doc["daemon"]["dht"].as_bool(), Some(false));
     let pid = probe(&home.state()).unwrap().pid;
-    let r = home.setup_with(&client, &["--no-dht"]);
-    assert_eq!(r.dht, Dht::Off);
-    assert_eq!(r.daemon, DaemonOutcome::Running);
-    // Turned on by hand while the daemon (still with DHT off) runs.
     dht_on(&home);
     let r = home.setup_with(&client, &["--no-dht"]);
     assert_eq!(r.dht, Dht::TurnedOff);
@@ -258,6 +299,9 @@ fn no_dht_turns_publishing_off_and_reloads() {
     assert_eq!(probe(&home.state()).unwrap().pid, pid);
     let doc = read_config(&home);
     assert_eq!(doc["daemon"]["dht"].as_bool(), Some(false));
+    let r = home.setup_with(&client, &["--no-dht"]);
+    assert_eq!(r.dht, Dht::Off);
+    assert_eq!(r.daemon, DaemonOutcome::Running);
 }
 
 #[test]
@@ -285,8 +329,8 @@ fn a_recheck_after_lowering_to_ro_reports_missing() {
 }
 
 /// `--recheck` (the client's fallback for a saved host) never puts back an
-/// all_paths right the owner removed; it adds one only when the daemon
-/// identity was just generated (a rebuilt server).
+/// all_paths right the owner removed. (Whether to recheck is the
+/// client's call: it does not for a rebuilt server.)
 #[test]
 fn recheck_does_not_regrant() {
     let home = Home::new("");
@@ -296,7 +340,6 @@ fn recheck_does_not_regrant() {
     let bytes = std::fs::read(home.config()).unwrap();
     let r = home.setup_with(&client, &["--recheck"]);
     assert_eq!(r.grant, GrantOutcome::Missing);
-    assert_eq!(r.identity, Created::Existing);
     assert_eq!(std::fs::read(home.config()).unwrap(), bytes);
     // Still granted: nothing to say.
     let other = client_id();
@@ -313,11 +356,6 @@ fn recheck_does_not_regrant() {
         other.to_string()
     );
     assert!(!doc["clients"].as_table().unwrap().contains_key("other"));
-    // A rebuilt server (fresh identity) gets the grant again.
-    let fresh = Home::new("");
-    let r = fresh.setup_with(&client, &["--recheck"]);
-    assert_eq!(r.identity, Created::Generated);
-    assert_eq!(r.grant, GrantOutcome::Added);
 }
 
 /// A home whose config has the exports `photos` and `docs`.
@@ -425,6 +463,7 @@ fn limited_setup_lowers_full_power() {
 #[test]
 fn limited_setup_refuses_a_missing_export() {
     let home = home_with_exports("");
+    let pid = probe(&home.state()).unwrap().pid;
     let bytes = std::fs::read(home.config()).unwrap();
     let m = hex_export("music", "rw");
     let out = home.try_setup(&client_id(), "myclient", &["--export-hex", &m]);
@@ -435,7 +474,11 @@ fn limited_setup_refuses_a_missing_export() {
         "{err}"
     );
     assert_eq!(std::fs::read(home.config()).unwrap(), bytes);
-    assert!(probe(&home.state()).is_none(), "no daemon was started");
+    assert_eq!(
+        probe(&home.state()).unwrap().pid,
+        pid,
+        "the daemon was not touched"
+    );
 }
 
 /// A child holding `daemon.lock` with a made-up record, as a daemon would.
@@ -485,20 +528,15 @@ fn hold_lock(state: &Path, exe: &str, version: &str) -> Holder {
 }
 
 #[test]
-fn setup_restarts_own_stale_daemon() {
+fn an_upgrade_restarts_its_own_stale_daemon() {
     if !have_flock() {
         eprintln!("skipping: flock(1) not installed");
         return;
     }
-    let home = Home::new("");
+    let home = Home::bare("");
     let mut helper = hold_lock(&home.state(), env!("CARGO_BIN_EXE_irsync"), "old");
-    let r = home.setup(&client_id());
-    assert_eq!(
-        r.daemon,
-        DaemonOutcome::Restarted {
-            old_version: "old".into()
-        }
-    );
+    // `irsync setup`, which an upgrade runs, restarts it; `ssh-setup` never does.
+    home.irsync_ok(&["setup", "--client=no", "--daemon=yes", "--no-service"]);
     assert!(
         helper.0.try_wait().unwrap().is_some(),
         "helper still running"
@@ -513,7 +551,8 @@ fn setup_leaves_foreign_daemon() {
         eprintln!("skipping: flock(1) not installed");
         return;
     }
-    let home = Home::new("");
+    let home = Home::bare("");
+    home.irsync_ok(&["id", "add", "daemon"]);
     // Another irsync, not this one.
     let mut helper = hold_lock(&home.state(), "/usr/bin/other", "9.9.9 (abc)");
     let r = home.setup(&client_id());
@@ -546,7 +585,7 @@ fn a_client_with_an_name_gets_all_paths_under_it() {
 fn the_report_still_parses_with_logging_on() {
     let home = Home::new("");
     let client = client_id();
-    // The first run creates the identity and the grant and starts the daemon.
+    // The first run makes the grant.
     home.setup(&client);
     let logged = home.setup_with(&client, &["-vv"]);
     let plain = home.setup(&client);
@@ -716,10 +755,11 @@ fn an_existing_all_paths_and_admin_rw_count() {
 }
 
 /// A name that belongs to another client is refused before anything on
-/// the server changes: no identity, no grant, no daemon.
+/// the server changes: no grant, and the daemon is not touched.
 #[test]
 fn a_taken_client_name_changes_nothing() {
     let home = Home::new("");
+    let pid = probe(&home.state()).unwrap().pid;
     let mut text = std::fs::read_to_string(home.config()).unwrap();
     text.push_str(&format!("[clients.myclient]\nclient_id = \"{}\"\n", id(1)));
     irsync_engine::fs::private::write(home.config(), &text).unwrap();
@@ -728,8 +768,7 @@ fn a_taken_client_name_changes_nothing() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("[clients.myclient]"), "{err}");
     assert_eq!(std::fs::read_to_string(home.config()).unwrap(), text);
-    assert!(probe(&home.state()).is_none());
-    assert!(!home.path().join(".config/irsync/daemon_ed25519").exists());
+    assert_eq!(probe(&home.state()).unwrap().pid, pid);
     // Its own name: as before.
     assert_eq!(
         home.setup_named(&id(1), "myclient", &[]).grant,
@@ -769,6 +808,7 @@ fn a_name_taken_in_the_config_is_not_overwritten() {
 #[test]
 fn recheck_does_not_revive_a_leftover_grant() {
     let home = Home::new("");
+    let pid = probe(&home.state()).unwrap().pid;
     let mut text = std::fs::read_to_string(home.config()).unwrap();
     text.push_str("[exports.photos]\npath = \"/p\"\nrw = [\"myclient\"]\n");
     irsync_engine::fs::private::write(home.config(), &text).unwrap();
@@ -778,7 +818,7 @@ fn recheck_does_not_revive_a_leftover_grant() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains("[exports.photos]"), "{err}");
         assert_eq!(std::fs::read_to_string(home.config()).unwrap(), text);
-        assert!(probe(&home.state()).is_none());
+        assert_eq!(probe(&home.state()).unwrap().pid, pid);
     }
 }
 

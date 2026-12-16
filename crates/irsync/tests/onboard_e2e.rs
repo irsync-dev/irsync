@@ -224,6 +224,22 @@ impl World {
     /// The other direction: irsync run on the server machine (host name
     /// `myserver`), whose ssh reaches the client machine. Dials the
     /// client's daemon at `client_port`.
+    /// irsync run on the server, as its owner would there, with the
+    /// server's fake service tools.
+    /// It runs the irsync that `pair` installed there, so a daemon it
+    /// started is its own.
+    #[cfg(target_os = "linux")]
+    fn on_server(&self, args: &[&str]) -> Output {
+        let bin = self.server.path().join(".local/bin/irsync");
+        self.run_program(
+            Some(&bin),
+            self.server.path(),
+            self.client.path(),
+            "myserver",
+            args,
+        )
+    }
+
     fn irsync_back(&self, args: &[&str]) -> Output {
         let addr = format!("127.0.0.1:{}", self.client_port);
         let mut all = args.to_vec();
@@ -248,7 +264,29 @@ impl World {
     /// irsync run in `home` as the machine `name`, with a fake ssh that
     /// lands in `remote`.
     fn run(&self, home: &Path, remote: &Path, name: &str, args: &[&str]) -> Output {
+        self.run_program(None, home, remote, name, args)
+    }
+
+    /// [`World::run`] with `program` in place of this build's irsync.
+    fn run_program(
+        &self,
+        program: Option<&Path>,
+        home: &Path,
+        remote: &Path,
+        name: &str,
+        args: &[&str],
+    ) -> Output {
         let mut cmd = common::irsync_command(home);
+        if let Some(p) = program {
+            let mut other = Command::new(p);
+            for (k, v) in cmd.get_envs() {
+                match v {
+                    Some(v) => other.env(k, v),
+                    None => other.env_remove(k),
+                };
+            }
+            cmd = other;
+        }
         cmd.args(args)
             .env("XDG_STATE_HOME", home.join("xdg"))
             .env("IRSYNC_RSH", fake_ssh())
@@ -354,7 +392,8 @@ fn pair_reports_the_setup_and_the_service_howto() {
         "irsync: pairing with myserver over ssh",
         "irsync: set up myserver over ssh:",
         "irsync:   installed irsync",
-        "irsync:   started the daemon",
+        // Said by `irsync setup` there, which the installer runs.
+        "irsync: started the daemon",
         "irsync:   saved server myserver",
     ] {
         assert!(err.contains(want), "missing {want:?} in stderr:\n{err}");
@@ -556,7 +595,8 @@ fn pair_again_does_not_regrant() {
     let id = client_id(w.client.path());
     common::set_all_paths(w.server.path(), &id, None);
     w.kill_daemon();
-    let o = w.irsync_pair(&["myserver"]);
+    // The daemon is set up again (--yes); its key is the one saved.
+    let o = w.irsync_pair(&["--yes", "myserver"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(
@@ -569,6 +609,34 @@ fn pair_again_does_not_regrant() {
     );
     assert!(!err.contains("paired with"), "{err}");
     assert!(!all_paths_granted(&w, &id), "{}", w.server_toml());
+}
+
+/// A server whose daemon is gone (stopped, or a reboot without a user
+/// service) has no daemon role. Without a terminal and without --yes,
+/// `pair` does not set one up: it stops, says how to go on, and changes
+/// nothing.
+#[test]
+fn a_server_without_a_daemon_is_not_set_up_without_yes() {
+    let w = World::new();
+    w.pair("myserver");
+    w.kill_daemon();
+    let before = w.server_toml();
+    let calls = w.ssh_calls();
+    let o = w.irsync_pair(&["myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    for want in [
+        "no daemon set up",
+        "irsync setup --daemon=yes",
+        "irsync pair --yes",
+        "Nothing was changed.",
+    ] {
+        assert!(err.contains(want), "missing {want:?} in:\n{err}");
+    }
+    // Only the probe ran.
+    assert_eq!(w.ssh_calls(), calls + 1);
+    assert_eq!(w.server_toml(), before);
+    assert!(probe(&w.server.path().join("xdg/irsync")).is_none());
 }
 
 #[test]
@@ -964,7 +1032,7 @@ fn dead_daemon_stops_the_sync_with_the_pair_hint() {
     }
     assert!(!err.contains("added this server's ID by hand"), "{err}");
     assert_eq!(w.ssh_calls(), calls);
-    let err = w.pair("myserver");
+    let err = ok(&w.irsync_pair(&["--yes", "myserver"]));
     assert!(err.contains("started the daemon"), "{err}");
     ok(&w.irsync(&["-a", &w.src_arg(), &target]));
     assert_eq!(
@@ -1008,7 +1076,7 @@ fn rebuilt_server_updates_every_name_of_that_ssh_destination() {
             std::fs::remove_file(p).unwrap();
         }
     }
-    let err = w.pair("mike@myserver");
+    let err = ok(&w.irsync_pair(&["--yes", "mike@myserver"]));
     assert!(err.contains("updated server mike@myserver:"), "{err}");
     assert!(err.contains("updated server myserver:"), "{err}");
     let now = w.saved_id("mike@myserver");
@@ -1034,7 +1102,8 @@ fn rebuilt_server_updates_name() {
             std::fs::remove_file(p).unwrap();
         }
     }
-    let err = w.pair("myserver");
+    let err = ok(&w.irsync_pair(&["--yes", "myserver"]));
+    assert!(err.contains("set up the daemon there"), "{err}");
     assert!(err.contains("updated server myserver:"), "{err}");
     assert_ne!(w.saved_id("myserver"), before);
     ok(&w.irsync(&["-a", &w.src_arg(), &target]));
@@ -1348,13 +1417,9 @@ fn a_taken_client_name_is_refused_and_changes_no_configuration() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("[clients.myclient]"), "{err}");
     assert_eq!(w.server_toml(), before);
-    assert!(
-        probe(&w.server.path().join("xdg/irsync")).is_none(),
-        "no daemon started"
-    );
     assert_eq!(w.client_config(), "", "no name saved");
-    // The name is checked by the irsync just installed there: that one
-    // stays, and the message says so.
+    // The name is checked by the irsync just installed there, after its
+    // daemon was set up: that stays, and the message says so.
     let note = "irsync was installed on myserver before this; that stays";
     assert!(err.contains(note), "{err}");
     assert!(w.server.path().join(".local/bin/irsync").exists());
@@ -1442,7 +1507,7 @@ fn pair_updates_the_server_not_its_ssh_name() {
             std::fs::remove_file(p).unwrap();
         }
     }
-    let err = w.pair("nas");
+    let err = ok(&w.irsync_pair(&["--yes", "nas"]));
     assert!(err.contains("pairing with nas over ssh"), "{err}");
     assert!(err.contains("updated server nas:"), "{err}");
     assert_ne!(w.saved_id("nas"), before);
@@ -1543,6 +1608,214 @@ fn assert_stopped_by_no_install(w: &World, o: &Output) {
     );
     assert!(!w.server.path().join(".local").exists());
     assert!(!w.server.path().join("xdg").exists());
+}
+
+/// A stand-in irsync on the server at `~/.local/bin/irsync`: `--version`
+/// prints `version`; `ssh-info` prints `info`, or fails as an irsync from
+/// before `ssh-info` does when it is `None`. Returns its text.
+fn server_irsync(w: &World, version: &str, info: Option<&str>) -> String {
+    let bin = w.server.path().join(".local/bin/irsync");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let info = match info {
+        Some(i) => format!("printf '%s' '{i}'"),
+        None => "exit 2".to_string(),
+    };
+    let text = format!(
+        "#!/bin/sh\ncase \"$1\" in --version) echo '{version}' ;; ssh-info) {info} ;; *) exit 2 ;; esac\n"
+    );
+    std::fs::write(&bin, &text).unwrap();
+    irsync_engine::platform::testutil::set_mode(&bin, 0o755).unwrap();
+    text
+}
+
+/// An irsync too old to say what it speaks is upgraded only when the user
+/// agrees: without a terminal, with --yes.
+#[test]
+fn an_older_server_is_upgraded_only_with_yes() {
+    let w = World::new();
+    let old = server_irsync(&w, "irsync 0.0.1 (old)", None);
+    let bin = w.server.path().join(".local/bin/irsync");
+    let o = w.irsync_pair(&["myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    for want in [
+        "myserver runs irsync 0.0.1 (old), which this irsync",
+        "irsync pair --yes",
+        "Nothing was changed.",
+    ] {
+        assert!(err.contains(want), "missing {want:?} in:\n{err}");
+    }
+    assert_eq!(std::fs::read_to_string(&bin).unwrap(), old);
+    assert!(!w.client_config().contains("[servers"));
+    let err = ok(&w.irsync_pair(&["--yes", "myserver"]));
+    assert!(
+        err.contains("irsync:   replaced irsync 0.0.1 (old) with"),
+        "{err}"
+    );
+    assert!(err.contains("paired with myserver"), "{err}");
+}
+
+/// --no-ssh-install never upgrades, even with --yes.
+#[test]
+fn no_install_never_upgrades_an_older_server() {
+    let w = World::new();
+    let old = server_irsync(&w, "irsync 0.0.1 (old)", None);
+    let o = w.irsync_pair(&["--no-ssh-install", "--yes", "myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("--no-ssh-install: myserver runs irsync 0.0.1 (old)"),
+        "{err}"
+    );
+    assert!(err.contains("Nothing was changed."), "{err}");
+    let bin = w.server.path().join(".local/bin/irsync");
+    assert_eq!(std::fs::read_to_string(bin).unwrap(), old);
+}
+
+/// A newer irsync that shares no protocol with this one is left alone:
+/// this machine is the one to upgrade.
+#[test]
+fn a_newer_server_is_left_alone() {
+    let w = World::new();
+    let new = server_irsync(
+        &w,
+        "irsync 99.0.0 (new)",
+        Some(
+            "version=99.0.0 (new)\nprotocols=999\nsetup=999\nclient=no\ndaemon=yes\nrunning=yes\n",
+        ),
+    );
+    let o = w.irsync_pair(&["myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    for want in [
+        "myserver runs irsync 99.0.0 (new), newer than this irsync",
+        "upgrade this machine",
+        "Nothing was changed.",
+    ] {
+        assert!(err.contains(want), "missing {want:?} in:\n{err}");
+    }
+    let bin = w.server.path().join(".local/bin/irsync");
+    assert_eq!(std::fs::read_to_string(bin).unwrap(), new);
+    assert!(!w.client_config().contains("[servers"));
+}
+
+/// This machine's release target, where there is a release for it.
+fn this_target() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        _ => None,
+    }
+}
+
+/// With --yes, a newer server that shares no protocol gets this machine
+/// upgraded to its version, with that release's own installer; then pair
+/// stops, so the new irsync pairs when it is run again. The server is left
+/// alone.
+#[test]
+fn a_newer_server_gets_this_machine_upgraded_with_yes() {
+    let Some(target) = this_target() else {
+        return;
+    };
+    let mut w = World::new();
+    // The server runs the version of the fake release, with a protocol
+    // newer than any this irsync speaks.
+    let version = env!("CARGO_PKG_VERSION");
+    let theirs = server_irsync(
+        &w,
+        &format!("irsync {version} (new)"),
+        Some(&format!(
+            "version={version} (new)\nprotocols=999\nsetup=999\nclient=no\ndaemon=yes\nrunning=yes\n"
+        )),
+    );
+    let rel = tempfile::tempdir().unwrap();
+    let new = rel.path().join("new-irsync");
+    std::fs::write(&new, "#!/bin/sh\necho 'irsync new (stand-in)'\n").unwrap();
+    irsync_engine::platform::testutil::set_mode(&new, 0o755).unwrap();
+    release::full_release(rel.path(), target, &new);
+    release::signed_installer(rel.path(), "a");
+    let dir = rel.path().display().to_string();
+    w.env.extend([
+        (
+            "IRSYNC_TEST_RELEASE_URL".into(),
+            release::url_of(rel.path()),
+        ),
+        (
+            "IRSYNC_TEST_RELEASE_KEYS".into(),
+            release::keys_file(rel.path()).display().to_string(),
+        ),
+        ("IRSYNC_INSTALLER_ARCHIVE_DIR".into(), dir),
+    ]);
+    let o = w.irsync_pair(&["--yes", "myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!("upgraded this machine to irsync {version}")),
+        "{err}"
+    );
+    assert!(err.contains("irsync pair myserver"), "{err}");
+    assert!(!err.contains("over ssh failed"), "{err}");
+    assert_eq!(
+        std::fs::read(w.client.path().join(".local/bin/irsync")).unwrap(),
+        std::fs::read(&new).unwrap()
+    );
+    let bin = w.server.path().join(".local/bin/irsync");
+    assert_eq!(std::fs::read_to_string(bin).unwrap(), theirs);
+    assert!(!w.client_config().contains("[servers"));
+}
+
+/// A daemon that is set up but has stopped, as a service can, is started
+/// again with `irsync setup` there, without a question.
+#[test]
+fn a_stopped_daemon_is_started_again_without_a_question() {
+    let w = World::new();
+    let log = w.server.path().join("calls.log");
+    let bin = w.server.path().join(".local/bin/irsync");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let info = "version=9.9.9\nprotocols={p}\nsetup=1\nclient=no\ndaemon=yes\nrunning=no\n"
+        .replace("{p}", &irsync_proto::PROTOCOL_VERSION.to_string());
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\n\
+             case \"$1\" in --version) echo 'irsync 9.9.9' ;; ssh-info) printf '%s' '{info}' ;; \
+             setup) exit 0 ;; *) echo 'stand-in' >&2; exit 2 ;; esac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    irsync_engine::platform::testutil::set_mode(&bin, 0o755).unwrap();
+    // No --yes and no terminal: starting it is not asked.
+    let o = w.irsync_pair(&["myserver"]);
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.lines().any(|l| l == "setup --client=no --daemon=yes"),
+        "{calls}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+/// Lists that share nothing and interleave: no upgrade is offered.
+#[test]
+fn a_server_with_nothing_in_common_stops_without_a_question() {
+    let w = World::new();
+    let mine = irsync_proto::PROTOCOL_VERSION;
+    // An older and a newer protocol, not this one.
+    let info = format!(
+        "version=5.0.0\nprotocols={},{}\nsetup=1\nclient=no\ndaemon=yes\nrunning=yes\n",
+        mine - 1,
+        mine + 1
+    );
+    server_irsync(&w, "irsync 5.0.0", Some(&info));
+    let o = w.irsync_pair(&["--yes", "myserver"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("they have nothing in common"), "{err}");
+    assert!(
+        err.contains(&format!("protocols {}, {}", mine - 1, mine + 1)),
+        "{err}"
+    );
 }
 
 #[test]
@@ -1740,7 +2013,7 @@ fn alive(pid: u32) -> bool {
 // Only the Linux-only service tests use it.
 #[cfg(target_os = "linux")]
 const SYSTEMD_LINE: &str =
-    "irsync:   the daemon runs as a systemd user service (irsync.service), also after a reboot";
+    "irsync: the daemon runs as a systemd user service (irsync.service), also after a reboot";
 const HOWTO: &str = "To keep the daemon running after a reboot, make it a user service.";
 
 #[cfg(target_os = "linux")]
@@ -1756,7 +2029,7 @@ fn pair_makes_a_systemd_user_service() {
         log.contains("systemctl --user enable --now irsync"),
         "{log}"
     );
-    assert!(err.lines().any(|l| l == SYSTEMD_LINE), "{err}");
+    assert!(err.lines().any(|l| l.starts_with(SYSTEMD_LINE)), "{err}");
     assert!(!err.contains(HOWTO), "{err}");
     assert_eq!(Some(w.lock_pid()), w.service_pid());
     let dest = w.server.path().join("dest");
@@ -1771,23 +2044,31 @@ fn pair_twice_keeps_one_daemon() {
     w.service = true;
     w.pair("myserver");
     let pid = w.lock_pid();
+    // A server it can talk to, with the daemon role: `setup` is not run.
     let err = w.pair("myserver");
-    assert!(err.lines().any(|l| l == SYSTEMD_LINE), "{err}");
+    assert!(!err.contains("user service"), "{err}");
+    assert!(!err.contains("started the daemon"), "{err}");
     let log = w.service_log();
     assert!(!log.contains("restart"), "{log}");
     assert_eq!(log.matches("enable --now").count(), 1, "{log}");
     assert_eq!(w.lock_pid(), pid);
 }
 
+/// Pairing again leaves a daemon in the background as it is; `irsync
+/// setup` on the server moves it into the service.
 #[cfg(target_os = "linux")]
 #[test]
-fn pair_moves_a_background_daemon_into_the_service() {
+fn setup_on_the_server_moves_a_background_daemon_into_the_service() {
     let mut w = World::new();
     w.service = true;
     ok(&w.irsync_pair(&["--no-service", "myserver"]));
     let old = w.lock_pid();
     let err = w.pair("myserver");
-    assert!(err.lines().any(|l| l == SYSTEMD_LINE), "{err}");
+    assert!(!err.contains("user service"), "{err}");
+    assert!(!w.unit().exists());
+    assert_eq!(w.lock_pid(), old);
+    let err = ok(&w.on_server(&["setup", "--client=no", "--daemon=yes"]));
+    assert!(err.lines().any(|l| l.starts_with(SYSTEMD_LINE)), "{err}");
     assert!(!alive(old), "the background daemon {old} still runs");
     assert_eq!(Some(w.lock_pid()), w.service_pid());
 }
@@ -1798,10 +2079,9 @@ fn pair_with_no_service_writes_no_unit() {
     w.service = true;
     let err = ok(&w.irsync_pair(&["--no-service", "myserver"]));
     assert!(
-        err.lines().any(|l| {
-            l
-            == "irsync:   the daemon runs in the background until the server reboots (--no-service)"
-        }),
+        err.lines().any(|l| l.starts_with(
+            "irsync: the daemon runs in the background until this machine reboots (--no-service)."
+        )),
         "{err}"
     );
     assert!(!w.unit().exists());
@@ -1816,8 +2096,9 @@ fn pair_without_a_user_session_falls_back() {
     w.env.push(("FAKE_SYSTEMD_DOWN".into(), "1".into()));
     let err = w.pair("myserver");
     assert!(
-        err.lines().any(|l| l
-            == "irsync:   no systemd or launchd user session there: the daemon runs in the background until the server reboots"),
+        err.lines().any(|l| l.starts_with(
+            "irsync: no systemd or launchd user session here: the daemon runs in the background until this machine reboots."
+        )),
         "{err}"
     );
     assert!(err.lines().any(|l| l == HOWTO), "{err}");
@@ -1834,7 +2115,7 @@ fn pair_falls_back_when_linger_is_refused() {
     w.env.push(("FAKE_LINGER_REFUSED".into(), "1".into()));
     let err = w.pair("myserver");
     assert!(
-        err.contains("irsync:   warning: could not make the daemon a user service"),
+        err.contains("irsync: warning: could not make the daemon a user service"),
         "{err}"
     );
     assert!(err.lines().any(|l| l == HOWTO), "{err}");
@@ -1854,8 +2135,10 @@ fn pair_leaves_a_foreign_unit_alone() {
     let err = w.pair("myserver");
     assert_eq!(std::fs::read_to_string(w.unit()).unwrap(), text);
     assert!(
-        err.lines().any(|l| l
-            == "irsync:   ~/.config/systemd/user/irsync.service was not written by irsync; left it alone. The daemon runs in the background until the server reboots"),
+        err.contains(
+            "/.config/systemd/user/irsync.service was not written by irsync; left it alone, \
+             and the daemon runs in the background until this machine reboots"
+        ),
         "{err}"
     );
     assert!(!w.service_log().contains("enable"), "{}", w.service_log());
@@ -1866,16 +2149,16 @@ fn pair_leaves_a_foreign_unit_alone() {
 /// nothing is stopped before the service is ready.
 #[cfg(target_os = "linux")]
 #[test]
-fn pair_keeps_a_background_daemon_when_linger_is_refused() {
+fn setup_keeps_a_background_daemon_when_linger_is_refused() {
     let mut w = World::new();
     w.service = true;
     ok(&w.irsync_pair(&["--no-service", "myserver"]));
     let pid = w.lock_pid();
     w.env.push(("FAKE_LINGER".into(), "no".into()));
     w.env.push(("FAKE_LINGER_REFUSED".into(), "1".into()));
-    let err = w.pair("myserver");
+    let err = ok(&w.on_server(&["setup", "--client=no", "--daemon=yes"]));
     assert!(
-        err.contains("irsync:   warning: could not make the daemon a user service"),
+        err.contains("irsync: warning: could not make the daemon a user service"),
         "{err}"
     );
     assert!(!err.contains("started the daemon"), "{err}");
@@ -1893,7 +2176,7 @@ fn pair_turns_off_a_service_that_starts_nothing() {
     let err = w.pair("myserver");
     assert!(
         err.contains(
-            "irsync:   warning: could not make the daemon a user service: \
+            "irsync: warning: could not make the daemon a user service: \
              the service did not start the daemon"
         ),
         "{err}"
@@ -1923,7 +2206,7 @@ fn pair_uses_a_hand_written_unit_of_this_binary() {
     std::fs::write(w.unit(), text).unwrap();
     let err = w.pair("myserver");
     assert!(!err.contains("not written by irsync"), "{err}");
-    assert!(err.lines().any(|l| l == SYSTEMD_LINE), "{err}");
+    assert!(err.lines().any(|l| l.starts_with(SYSTEMD_LINE)), "{err}");
     assert_eq!(std::fs::read_to_string(w.unit()).unwrap(), text);
     assert_eq!(Some(w.lock_pid()), w.service_pid());
 }
@@ -1938,7 +2221,7 @@ fn pair_turns_off_a_service_whose_start_fails() {
     w.env.push(("FAKE_SERVICE_START_FAILS".into(), "1".into()));
     let err = w.pair("myserver");
     assert!(
-        err.contains("irsync:   warning: could not make the daemon a user service: "),
+        err.contains("irsync: warning: could not make the daemon a user service: "),
         "{err}"
     );
     let log = w.service_log();

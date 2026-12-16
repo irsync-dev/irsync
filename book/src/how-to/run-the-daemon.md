@@ -101,8 +101,9 @@ a warning at every start, which `-q` does not hide.
 
 `irsync pair` (see [Your first sync](../tutorial/first-sync.md#the-quick-way-over-ssh)) never
 starts a daemon as root. When the ssh account is root it stops before it
-installs or changes anything, whatever the server's config says. Use another
-account, or set the daemon up by hand as described above.
+installs or changes anything, whatever the server's config says. `irsync
+setup` refuses the daemon role as root too, before it makes a key. Use
+another account, or set the daemon up by hand as described above.
 
 ## Run the daemon as a user service
 
@@ -116,7 +117,7 @@ It makes the daemon's key when there is none and makes the daemon a user
 service, so it keeps running and starts again after a reboot. The install
 script runs `irsync setup` too, and asks; `--daemon=yes` after
 `sh -s --` answers it ahead (see [Install](../introduction.md#install)). `irsync pair`
-does the same on a server it sets up. Either writes one of these files, each
+runs it, through the installer, on a server it sets up. It writes one of these files, each
 marked `Written by irsync pair`:
 
 - On Linux, `~/.config/systemd/user/irsync.service`. It also turns on
@@ -126,7 +127,7 @@ marked `Written by irsync pair`:
 
 The file runs `irsync daemon -vv --config` with the full paths of the
 binary and of the server's config file, so the service finds the same
-config as `setup` or `pair` did.
+config as `setup` did.
 
 After an upgrade, run `irsync setup` again: it keeps the daemon and restarts
 it on the new build. `irsync setup --daemon=no` stops the daemon and removes
@@ -134,13 +135,14 @@ the file; the keys stay.
 
 irsync never changes a service file it did not write. If such a file starts
 `daemon` with the same `irsync` binary (as the one in the steps below does),
-`setup` and `pair` use it as it is. If it starts anything else, they leave it
-alone and start the daemon in the background instead; `pair` also prints the
-steps below. They do the same on a server with no systemd or launchd user
+`setup` uses it as it is. If it starts anything else, `setup` leaves it
+alone, starts the daemon in the background instead and prints the steps
+below. It does the same on a machine with no systemd or launchd user
 session. `--no-service`, which you pass for a daemon you run your own way,
 also starts it in the background. A background daemon runs under your account
 until the server reboots. Nothing starts it again: run `irsync setup` there,
-or `irsync pair myserver` from the client, when it has stopped.
+or `irsync pair myserver` from the client, which asks before it sets it up
+again, when it has stopped.
 
 Where the daemon writes its log depends on how it runs. As a systemd service,
 its output goes to the service manager: `journalctl --user -u irsync`.

@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use irsync_cli::ssh::client::{
-    client_host_name, decode_name, ensure_installed, installer_flags, parse_uname, probe,
-    set_exe_override, setup_command, Install, Rsh, REMOTE_BIN,
+    client_host_name, decode_name, install, installer_flags, parse_uname, probe, set_exe_override,
+    setup_command, Install, Rsh, REMOTE_BIN,
 };
+use irsync_cli::ssh::compat::Speaks;
 use irsync_cli::ssh::onboard::SetupFlags;
 use irsync_cli::ssh::payload::Contents;
 use irsync_engine::build_info::LONG_VERSION;
@@ -61,6 +62,26 @@ struct Fake {
     _guard: std::sync::MutexGuard<'static, ()>,
 }
 
+impl Fake {
+    /// The state directory of the irsync on the fake server.
+    fn state(&self) -> PathBuf {
+        self.home.join("xdg/irsync")
+    }
+}
+
+/// The daemon an install started on the fake server is stopped.
+impl Drop for Fake {
+    fn drop(&mut self) {
+        if let Some(i) = irsync_daemon::daemon_lock::probe(&self.state()) {
+            if i.pid != 0 {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &i.pid.to_string()])
+                    .status();
+            }
+        }
+    }
+}
+
 fn fake(uname: Option<&str>) -> Fake {
     fake_at(uname, "home")
 }
@@ -87,6 +108,7 @@ fn fake_at(uname: Option<&str>, home_name: &str) -> Fake {
         std::env::remove_var("FAKE_SSH_HIDE");
         std::env::remove_var("IRSYNC_TEST_RELEASE_URL");
         std::env::remove_var("IRSYNC_TEST_RELEASE_KEYS");
+        std::env::remove_var("IRSYNC_INSTALLER_ARCHIVE_DIR");
         std::env::set_var("FAKE_SSH_HOSTNAME", "-");
     }
     // A directory of its own, so no `fileset` or man pages from the build
@@ -96,6 +118,16 @@ fn fake_at(uname: Option<&str>, home_name: &str) -> Fake {
     let exe = exe_dir.join("irsync");
     symlink(Path::new(env!("CARGO_BIN_EXE_irsync")), &exe).unwrap();
     set_exe_override(exe);
+    // The daemon an install sets up stays on this machine.
+    let cfg = home.join(".config/irsync");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(
+        cfg.join("irsync.toml"),
+        "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
+         listen = [\"127.0.0.1:0\"]\ndht = false\ndns = false\nmdns = false\n",
+    )
+    .unwrap();
+    set_mode(&cfg.join("irsync.toml"), 0o600).unwrap();
     let rsh = Rsh::from_opts(Some(fake_ssh().to_str().unwrap()));
     Fake {
         home,
@@ -153,7 +185,7 @@ fn install_copies_then_is_current() {
     let f = fake(None);
     let p = probe(&f.rsh, "myserver").unwrap();
     assert_eq!(p.installed, None);
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -164,90 +196,46 @@ fn install_copies_then_is_current() {
     let dst = f.home.join(REMOTE_BIN);
     assert_ne!(mode_of(&dst.metadata().unwrap()) & 0o111, 0);
     assert_eq!(std::fs::read(&dst).unwrap(), this_binary());
-    let p = probe(&f.rsh, "myserver").unwrap();
-    assert_eq!(
-        ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap(),
-        Install::Current
-    );
+    // The server now reports this build.
+    let want = format!("irsync {}", *LONG_VERSION);
+    assert_eq!(probe(&f.rsh, "myserver").unwrap().installed, Some(want));
     assert!(std::fs::read_to_string(&f.log)
         .unwrap()
         .contains("myserver"));
 }
 
 #[test]
-fn installer_flags_keep_the_client_off_the_server() {
-    assert_eq!(installer_flags(false), "--client=no --yes");
-    assert_eq!(installer_flags(true), "--client=no --yes --no-service");
+fn installer_flags_set_up_the_daemon_and_no_client() {
+    assert_eq!(installer_flags(false), "--client=no --daemon=yes --yes");
+    assert_eq!(
+        installer_flags(true),
+        "--client=no --daemon=yes --yes --no-service"
+    );
 }
 
-/// The installer ends with `irsync setup`. Under `pair` that makes no
-/// client key on the server and, on a first install, no daemon: until
-/// `pair` is reworked (#756), `ssh-setup` sets the daemon up.
+/// The installer ends with `irsync setup`. Under `pair` that sets up the
+/// daemon role on the server, and makes no client key there.
 #[test]
-fn install_makes_no_key_and_starts_no_daemon() {
+fn install_sets_up_the_daemon_and_makes_no_client_key() {
     let f = fake(None);
     let p = probe(&f.rsh, "myserver").unwrap();
-    ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    install(&f.rsh, "myserver", &p, true).unwrap();
     let keys = f.home.join(".config/irsync");
     assert!(!keys.join("id_ed25519").exists(), "a client key was made");
+    assert!(keys.join("daemon_ed25519").exists(), "no daemon key");
     assert!(
-        !keys.join("daemon_ed25519").exists(),
-        "a daemon key was made"
+        irsync_daemon::daemon_lock::probe(&f.state()).is_some(),
+        "no daemon running"
     );
-    let state = f.home.join("xdg/irsync");
-    assert!(!state.join("daemon.lock").exists(), "a daemon was started");
-}
-
-#[test]
-fn no_install_with_the_same_build_is_current() {
-    let f = fake(None);
-    let p = probe(&f.rsh, "myserver").unwrap();
-    ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
-    let p = probe(&f.rsh, "myserver").unwrap();
-    assert_eq!(
-        ensure_installed(&f.rsh, "myserver", &p, true, false).unwrap(),
-        Install::Current
-    );
-}
-
-#[test]
-fn no_install_with_nothing_there_fails() {
-    let f = fake(None);
-    let p = probe(&f.rsh, "myserver").unwrap();
-    let msg = ensure_installed(&f.rsh, "myserver", &p, true, false)
-        .unwrap_err()
-        .to_string();
-    assert!(msg.contains("--no-ssh-install"), "{msg}");
-    assert!(msg.contains("~/.local/bin/irsync"), "{msg}");
-    assert!(msg.contains("found none"), "{msg}");
-    assert!(msg.contains("ssh_install = true"), "{msg}");
-    assert!(msg.contains("Nothing was changed."), "{msg}");
-    assert_nothing_installed(&f);
-}
-
-#[test]
-fn no_install_with_another_version_fails() {
-    let f = fake(None);
-    let bin = f.home.join(REMOTE_BIN);
-    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    let old = "#!/bin/sh\necho 'irsync 0.0.1 (old)'\n";
-    std::fs::write(&bin, old).unwrap();
-    set_mode(&bin, 0o755).unwrap();
-    let p = probe(&f.rsh, "myserver").unwrap();
-    let msg = ensure_installed(&f.rsh, "myserver", &p, true, false)
-        .unwrap_err()
-        .to_string();
-    assert!(msg.contains("found irsync 0.0.1 (old)"), "{msg}");
-    assert!(msg.contains("Nothing was changed."), "{msg}");
-    assert_eq!(std::fs::read_to_string(&bin).unwrap(), old);
-    assert_no_work_dir(&f);
+    let info = probe(&f.rsh, "myserver").unwrap().info.unwrap();
+    assert!(info.daemon && !info.client, "{info:?}");
 }
 
 #[test]
 fn install_lands_in_local_bin_with_no_leftovers() {
     let f = fake(None);
     let p = probe(&f.rsh, "myserver").unwrap();
-    ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    install(&f.rsh, "myserver", &p, false).unwrap();
     let dst = f.home.join(".local/bin/irsync");
     assert_ne!(mode_of(&dst.metadata().unwrap()) & 0o111, 0);
     assert_eq!(std::fs::read(&dst).unwrap(), this_binary());
@@ -266,7 +254,7 @@ fn install_brings_fileset_and_pages_when_beside_the_exe() {
     release::put_extras(&dir);
     set_exe_override(dir.join("irsync"));
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -281,7 +269,7 @@ fn install_brings_fileset_and_pages_when_beside_the_exe() {
 fn install_refuses_a_platform_without_a_release() {
     let f = fake(Some("Linux riscv64"));
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap_err();
+    let e = install(&f.rsh, "myserver", &p, false).unwrap_err();
     let msg = e.to_string();
     assert!(
         msg.starts_with("myserver runs linux an unknown CPU, this irsync is "),
@@ -320,7 +308,7 @@ fn install_downloads_for_another_platform() {
     release::fake_release(rel.path(), target, this);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Downloaded {
@@ -333,11 +321,9 @@ fn install_downloads_for_another_platform() {
         std::fs::read(f.home.join(REMOTE_BIN)).unwrap(),
         this_binary()
     );
-    let p = probe(&f.rsh, "myserver").unwrap();
-    assert_eq!(
-        ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap(),
-        Install::Current
-    );
+    // The server now reports this build.
+    let want = format!("irsync {}", *LONG_VERSION);
+    assert_eq!(probe(&f.rsh, "myserver").unwrap().installed, Some(want));
 }
 
 #[test]
@@ -349,7 +335,7 @@ fn release_install_brings_everything() {
     release::full_release(rel.path(), target, &ours);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Downloaded {
@@ -366,6 +352,123 @@ fn release_install_brings_everything() {
     assert_no_work_dir(&f);
 }
 
+/// The server reads the release tarballs from `dir` instead of
+/// downloading them (the installer's `IRSYNC_INSTALLER_ARCHIVE_DIR`; the
+/// fake ssh passes it on).
+fn server_downloads_from(dir: &Path) {
+    // SAFETY: every caller holds ENV through its `Fake` (see ENV).
+    unsafe { std::env::set_var("IRSYNC_INSTALLER_ARCHIVE_DIR", dir) };
+}
+
+/// A release build first lets the server download its release itself:
+/// the client sends only the release's own installer, whose signature it
+/// checked, and the installer checks the download against its checksums.
+#[test]
+fn a_release_build_lets_the_server_download_it() {
+    let Some((target, _)) = this_platform() else {
+        return;
+    };
+    let f = fake(None);
+    let rel = tempfile::tempdir().unwrap();
+    let ours = fake_exe(&f, Some(&format!("irsync {}", *LONG_VERSION)));
+    release::full_release(rel.path(), target, &ours);
+    release::signed_installer(rel.path(), "a");
+    set_release_dir(rel.path());
+    server_downloads_from(rel.path());
+    let p = probe(&f.rsh, "myserver").unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
+    assert_eq!(r, Install::Fetched { replaced: None });
+    assert_eq!(
+        std::fs::read(f.home.join(REMOTE_BIN)).unwrap(),
+        std::fs::read(&ours).unwrap()
+    );
+    assert_extras_installed(&f);
+    assert_no_work_dir(&f);
+}
+
+/// A server that cannot download the release gets the files from here.
+#[test]
+fn a_server_that_cannot_download_gets_the_files_sent() {
+    let Some((target, platform)) = this_platform() else {
+        return;
+    };
+    let f = fake(None);
+    let rel = tempfile::tempdir().unwrap();
+    let ours = fake_exe(&f, Some(&format!("irsync {}", *LONG_VERSION)));
+    release::full_release(rel.path(), target, &ours);
+    release::signed_installer(rel.path(), "a");
+    set_release_dir(rel.path());
+    // No archive directory: the installer's download leads nowhere.
+    let p = probe(&f.rsh, "myserver").unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
+    assert_eq!(
+        r,
+        Install::Downloaded {
+            replaced: None,
+            platform,
+            contents: ALL
+        }
+    );
+    assert_no_work_dir(&f);
+}
+
+/// An installer whose signature does not check out is never sent.
+#[test]
+fn an_installer_with_a_bad_signature_is_not_sent() {
+    let Some((target, platform)) = this_platform() else {
+        return;
+    };
+    let f = fake(None);
+    let rel = tempfile::tempdir().unwrap();
+    let ours = fake_exe(&f, Some(&format!("irsync {}", *LONG_VERSION)));
+    release::full_release(rel.path(), target, &ours);
+    release::signed_installer(rel.path(), "b");
+    set_release_dir(rel.path());
+    server_downloads_from(rel.path());
+    let p = probe(&f.rsh, "myserver").unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
+    assert!(
+        matches!(r, Install::Downloaded { .. }),
+        "{r:?} on {platform}"
+    );
+}
+
+/// When the server downloaded and placed the files but `irsync setup`
+/// failed, the files are not sent again: the error says what failed.
+#[test]
+fn a_failed_setup_after_the_download_is_not_retried() {
+    let Some((target, _)) = this_platform() else {
+        return;
+    };
+    let f = fake(None);
+    let rel = tempfile::tempdir().unwrap();
+    let dir = f.aux.join("failing-setup");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("irsync");
+    std::fs::write(
+        &exe,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in setup) echo 'setup broke' >&2; exit 3 ;; \
+             *) echo 'irsync {}' ;; esac\n",
+            *LONG_VERSION
+        ),
+    )
+    .unwrap();
+    set_mode(&exe, 0o755).unwrap();
+    release::full_release(rel.path(), target, &exe);
+    release::signed_installer(rel.path(), "a");
+    set_release_dir(rel.path());
+    server_downloads_from(rel.path());
+    let p = probe(&f.rsh, "myserver").unwrap();
+    let e = install(&f.rsh, "myserver", &p, false)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("the installer failed on myserver"), "{e}");
+    let calls = std::fs::read_to_string(&f.log).unwrap().lines().count();
+    // The probe and the one install: nothing was sent after it.
+    assert_eq!(calls, 2, "{e}");
+}
+
 #[test]
 fn same_platform_release_build_downloads_first() {
     let Some((target, platform)) = this_platform() else {
@@ -377,7 +480,7 @@ fn same_platform_release_build_downloads_first() {
     release::full_release(rel.path(), target, &ours);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Downloaded {
@@ -401,7 +504,7 @@ fn same_platform_falls_back_when_the_download_fails() {
     let rel = tempfile::tempdir().unwrap();
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -426,7 +529,7 @@ fn same_platform_falls_back_when_the_release_is_another_build() {
     release::full_release(rel.path(), target, &other);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -450,7 +553,7 @@ fn other_platform_has_no_fallback() {
     release::full_release(rel.path(), target, &other);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("is not this build"), "{e}");
@@ -483,7 +586,7 @@ fn release_of_the_same_commit_installs_without_the_same_date() {
         release::full_release(rel.path(), target, &theirs);
         set_release_dir(rel.path());
         let p = probe(&f.rsh, "myserver").unwrap();
-        let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+        let r = install(&f.rsh, "myserver", &p, false).unwrap();
         assert_eq!(
             r,
             Install::Downloaded {
@@ -493,14 +596,8 @@ fn release_of_the_same_commit_installs_without_the_same_date() {
             },
             "{text}"
         );
-        // Next time it is the build already there.
         let p = probe(&f.rsh, "myserver").unwrap();
         assert_eq!(p.installed.as_deref(), Some(text.as_str()));
-        assert_eq!(
-            ensure_installed(&f.rsh, "myserver", &p, true, false).unwrap(),
-            Install::Current,
-            "{text}"
-        );
     }
 }
 
@@ -508,7 +605,7 @@ fn release_of_the_same_commit_installs_without_the_same_date() {
 fn home_with_a_space() {
     let f = fake_at(None, "my home");
     let p = probe(&f.rsh, "myserver").unwrap();
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -521,11 +618,9 @@ fn home_with_a_space() {
         this_binary()
     );
     assert_no_work_dir(&f);
-    let p = probe(&f.rsh, "myserver").unwrap();
-    assert_eq!(
-        ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap(),
-        Install::Current
-    );
+    // The server now reports this build.
+    let want = format!("irsync {}", *LONG_VERSION);
+    assert_eq!(probe(&f.rsh, "myserver").unwrap().installed, Some(want));
 }
 
 #[test]
@@ -534,12 +629,17 @@ fn server_without_tar_changes_nothing() {
     // SAFETY: `f` holds ENV (see there).
     unsafe { std::env::set_var("FAKE_SSH_HIDE", "tar") };
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("could not unpack"), "{e}");
     assert!(e.contains("Nothing was changed"), "{e}");
-    let left: Vec<_> = std::fs::read_dir(&f.home).unwrap().collect();
+    // Only the test's own config is there.
+    let left: Vec<_> = std::fs::read_dir(&f.home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != ".config")
+        .collect();
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -564,12 +664,17 @@ fn unwritable_home_changes_nothing() {
     let mode = mode_of(&f.home.metadata().unwrap()) & 0o7777;
     set_mode(&f.home, 0o555).unwrap();
     let _restore = Restore(f.home.clone(), mode);
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("could not unpack"), "{e}");
     assert!(e.contains("Nothing was changed"), "{e}");
-    let left: Vec<_> = std::fs::read_dir(&f.home).unwrap().collect();
+    // Only the test's own config is there.
+    let left: Vec<_> = std::fs::read_dir(&f.home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != ".config")
+        .collect();
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -582,7 +687,7 @@ fn a_release_that_is_not_this_build_is_not_installed() {
     release::fake_release(rel.path(), target, &other);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("development build"), "{e}");
@@ -599,7 +704,7 @@ fn a_downloaded_binary_that_does_not_run_says_so() {
     release::fake_release(rel.path(), target, &broken);
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("does not run on myserver"), "{e}");
@@ -615,7 +720,7 @@ fn a_failed_download_changes_nothing() {
     let rel = tempfile::tempdir().unwrap();
     set_release_dir(rel.path());
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("could not download"), "{e}");
@@ -631,7 +736,7 @@ fn install_replaces_other_version() {
     set_mode(&dst, 0o755).unwrap();
     let p = probe(&f.rsh, "myserver").unwrap();
     assert_eq!(p.installed.as_deref(), Some("irsync 0.0.1 (old)"));
-    let r = ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap();
+    let r = install(&f.rsh, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -700,7 +805,7 @@ fn remote_commands_run_under_sh() {
     // SAFETY: `f` holds ENV (see there).
     unsafe { std::env::remove_var("FAKE_SSH_UNAME") };
     let p = probe(&wrapper, "myserver").unwrap();
-    let r = ensure_installed(&wrapper, "myserver", &p, false, false).unwrap();
+    let r = install(&wrapper, "myserver", &p, false).unwrap();
     assert_eq!(
         r,
         Install::Copied {
@@ -708,11 +813,9 @@ fn remote_commands_run_under_sh() {
             contents: ALONE
         }
     );
-    let p = probe(&wrapper, "myserver").unwrap();
-    assert_eq!(
-        ensure_installed(&wrapper, "myserver", &p, false, false).unwrap(),
-        Install::Current
-    );
+    // The server now reports this build.
+    let want = format!("irsync {}", *LONG_VERSION);
+    assert_eq!(probe(&wrapper, "myserver").unwrap().installed, Some(want));
 }
 
 /// The probe asks for the server's host name and keeps its short form,
@@ -726,7 +829,7 @@ fn probe_reports_the_host_name() {
     let p = probe(&f.rsh, "192.168.1.5").unwrap();
     assert_eq!(p.hostname.as_deref(), Some("myserver"));
     assert_eq!(p.installed, None);
-    ensure_installed(&f.rsh, "192.168.1.5", &p, false, false).unwrap();
+    install(&f.rsh, "192.168.1.5", &p, false).unwrap();
     let p = probe(&f.rsh, "192.168.1.5").unwrap();
     assert_eq!(p.hostname.as_deref(), Some("myserver"));
     assert!(p.installed.is_some());
@@ -753,7 +856,8 @@ fn client_name_travels_as_hex() {
     let fixed = format!("\"$HOME/{REMOTE_BIN}\" ssh-setup --client {id} --client-name-hex ");
     let rest = cmd.strip_prefix(&fixed).unwrap_or_else(|| panic!("{cmd}"));
     let (hex, flags) = rest.split_once(' ').unwrap();
-    assert_eq!(flags, "--recheck --no-dht --no-service");
+    // --no-service goes to the installer's setup, not to ssh-setup.
+    assert_eq!(flags, "--recheck --no-dht");
     assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()), "{hex}");
     assert_eq!(decode_name(hex).unwrap(), nasty);
     assert!(setup_command(id, "myclient", &SetupFlags::default()).ends_with(" 6d79636c69656e74"));
@@ -869,7 +973,7 @@ fn install_removes_a_short_upload() {
         &format!("head -c 10 | {} \"$@\"", fake_ssh().display()),
     );
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&wrapper, "myserver", &p, false, false).unwrap_err();
+    let e = install(&wrapper, "myserver", &p, false).unwrap_err();
     assert!(e.to_string().contains("cut short"), "{e}");
     assert_nothing_installed(&f);
 }
@@ -925,7 +1029,7 @@ fn install_rejects_a_copy_that_reports_another_version() {
     let f = fake(None);
     set_exe_override(fake_exe(&f, Some("irsync 9.9.9 (other)")));
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("does not run on myserver"), "{e}");
@@ -938,7 +1042,7 @@ fn install_rejects_a_copy_that_does_not_run() {
     let f = fake(None);
     set_exe_override(fake_exe(&f, None));
     let p = probe(&f.rsh, "myserver").unwrap();
-    let e = ensure_installed(&f.rsh, "myserver", &p, false, false)
+    let e = install(&f.rsh, "myserver", &p, false)
         .unwrap_err()
         .to_string();
     assert!(e.contains("does not run on myserver"), "{e}");
@@ -954,7 +1058,7 @@ fn a_rejected_copy_keeps_the_old_binary() {
     set_mode(&dst, 0o755).unwrap();
     set_exe_override(fake_exe(&f, Some("irsync 9.9.9 (other)")));
     let p = probe(&f.rsh, "myserver").unwrap();
-    ensure_installed(&f.rsh, "myserver", &p, false, false).unwrap_err();
+    install(&f.rsh, "myserver", &p, false).unwrap_err();
     assert!(std::fs::read_to_string(&dst)
         .unwrap()
         .contains("0.0.1 (old)"));
@@ -1002,4 +1106,79 @@ fn probe_keeps_its_lines_apart_when_one_is_empty() {
     let p = probe(&wrapper, "192.168.1.5").unwrap();
     assert_eq!(p.hostname.as_deref(), Some("myserver"));
     assert_eq!(p.installed.as_deref(), Some("irsync 9.9.9"));
+}
+
+/// A stand-in irsync at `~/.local/bin/irsync` on the fake server:
+/// `--version` prints `version`, `ssh-info` prints `info` (or fails, as
+/// an irsync from before `ssh-info` does, when it is `None`).
+fn server_irsync(f: &Fake, version: &str, info: Option<&str>) {
+    let exe = f.home.join(REMOTE_BIN);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    let info = match info {
+        Some(i) => format!("printf '%s' '{i}'"),
+        None => "echo \"error: unrecognized subcommand 'ssh-info'\" >&2; exit 2".to_string(),
+    };
+    std::fs::write(
+        &exe,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in --version) echo '{version}' ;; ssh-info) {info} ;; *) exit 2 ;; esac\n"
+        ),
+    )
+    .unwrap();
+    set_mode(&exe, 0o755).unwrap();
+}
+
+#[test]
+fn probe_reads_what_the_server_speaks() {
+    let f = fake(Some("Linux x86_64"));
+    server_irsync(
+        &f,
+        "irsync 9.9.9",
+        Some("version=9.9.9\nprotocols=14,15\nsetup=1\nclient=no\ndaemon=yes\nrunning=yes\n"),
+    );
+    let p = probe(&f.rsh, "myserver").unwrap();
+    assert_eq!(p.installed.as_deref(), Some("irsync 9.9.9"));
+    let info = p.info.expect("ssh-info was read");
+    assert_eq!(info.version, "9.9.9");
+    assert_eq!(
+        info.speaks,
+        Speaks {
+            protocols: vec![14, 15],
+            setup: vec![1]
+        }
+    );
+    assert!(!info.client);
+    assert!(info.daemon);
+}
+
+#[test]
+fn probe_of_an_irsync_without_ssh_info_has_no_info() {
+    let f = fake(Some("Linux x86_64"));
+    server_irsync(&f, "irsync 0.1.0-beta.9", None);
+    let p = probe(&f.rsh, "myserver").unwrap();
+    assert_eq!(p.installed.as_deref(), Some("irsync 0.1.0-beta.9"));
+    assert_eq!(p.info, None);
+}
+
+#[test]
+fn probe_of_an_unreadable_ssh_info_has_no_info() {
+    let f = fake(Some("Linux x86_64"));
+    server_irsync(&f, "irsync 9.9.9", Some("something else entirely\n"));
+    assert_eq!(probe(&f.rsh, "myserver").unwrap().info, None);
+}
+
+#[test]
+fn probe_reads_this_build_on_the_server() {
+    let f = fake(None);
+    let exe = f.home.join(REMOTE_BIN);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    symlink(Path::new(env!("CARGO_BIN_EXE_irsync")), &exe).unwrap();
+    let p = probe(&f.rsh, "myserver").unwrap();
+    let info = p.info.expect("ssh-info was read");
+    assert_eq!(info.speaks, Speaks::this_build());
+    assert_eq!(
+        format!("irsync {}", info.version),
+        format!("irsync {}", *LONG_VERSION)
+    );
+    assert!(!info.daemon);
 }

@@ -757,9 +757,14 @@ pub enum Command {
     /// same command does on the server itself.
     #[command(after_help = examples::REMOTE, arg_required_else_help = true)]
     Remote(RemoteArgs),
+    /// What `pair` reads first on a server: this irsync's version, the
+    /// protocols and pair command versions it speaks, and whether this
+    /// machine has the daemon role, one `key=value` line each. Reads only.
+    #[command(hide = true)]
+    SshInfo,
     /// The server side of SSH onboarding, run by the client over ssh:
-    /// makes sure the daemon identity exists, gives the client
-    /// `all_paths = "rw"`, gets this copy's daemon running and prints a report.
+    /// gives the client `all_paths = "rw"` and reports the daemon that
+    /// `irsync setup --daemon=yes` set up. Makes no key and starts nothing.
     #[command(hide = true)]
     SshSetup {
         /// The client's EndpointId.
@@ -777,9 +782,6 @@ pub enum Command {
         /// Turn the daemon's DHT publishing off (`[daemon] dht`).
         #[arg(long)]
         no_dht: bool,
-        /// Start the daemon in the background, not as a user service.
-        #[arg(long)]
-        no_service: bool,
         /// Grant only what these flags say, never `all_paths`: the export
         /// (its name as hex digits of its UTF-8 bytes) with `=rw` or `=ro`.
         #[arg(long, value_name = "HEX=rw|ro")]
@@ -1333,19 +1335,25 @@ pub struct PairArgs {
     /// split on whitespace like rsync's `-e`.
     #[arg(long, value_name = "CMD")]
     pub rsh: Option<String>,
-    /// Copy nothing to the server: use the irsync already at
-    /// `~/.local/bin/irsync` there, and stop if it is missing or another
-    /// version. Default: `[defaults] ssh_install` in the config file,
-    /// else install.
+    /// Never install or upgrade irsync on the server: pair with the irsync
+    /// already at `~/.local/bin/irsync` there, and stop if it is missing or
+    /// cannot pair with this one. Default: `[defaults] ssh_install` in the
+    /// config file, else install.
     #[arg(long)]
     pub no_ssh_install: bool,
+    /// Agree to what pair would ask first: upgrading the irsync on the
+    /// server or on this machine when the two cannot pair, and setting up
+    /// a daemon on a server that has none. Without a terminal, and without
+    /// --yes, pair does none of these and stops.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
     /// Turn the server's DHT publishing off (`[daemon] dht =
     /// false`). Without it the server's setting is left alone.
     #[arg(long)]
     pub server_no_dht: bool,
-    /// Do not make the daemon a systemd or launchd user service: start it
-    /// in the background, until the server reboots. For a daemon you run
-    /// your own way.
+    /// When pair sets up the daemon on the server, do not make it a systemd
+    /// or launchd user service: start it in the background, until the
+    /// server reboots. For a daemon you run your own way.
     #[arg(long)]
     pub no_service: bool,
     /// Give this client only the export NAME on the server, read-write or

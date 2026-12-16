@@ -163,10 +163,12 @@ also carry best-effort tarballs for them, listed under "Best-effort builds"
 in its notes; the installers do not use them.
 
 With ssh, the client is enough: `irsync pair` installs irsync, fileset and
-the manual pages on the server. A released irsync downloads the release files
-for the server's platform on this machine, whatever that platform is. If the
-download fails and the server has the same OS and CPU, it sends this machine's
-own files instead. The server needs no internet access. A build from
+the manual pages on the server when it has none. A released irsync first lets
+the server download its release. When the server cannot, it downloads the
+release files for the server's platform on this machine, whatever that
+platform is, and sends them; if that fails too and the server has the same
+OS and CPU, it sends this machine's own files instead. Then the server needs
+no internet access. A build from
 crates.io counts as a released irsync here. A build from a git checkout
 sends only its own files, so it can set up only a server with the same OS and
 CPU. For another server, and for a platform with no release files (an Intel

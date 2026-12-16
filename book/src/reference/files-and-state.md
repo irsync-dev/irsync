@@ -111,16 +111,23 @@ The modes on this page are Unix ones. On Windows a file irsync makes, a
 ## On a server paired over ssh
 
 `irsync pair` (see [Your first sync](../tutorial/first-sync.md#the-quick-way-over-ssh))
-installs on the server the same files as `install.sh`: `irsync` and
-`fileset` in `~/.local/bin`, and `irsync.1`, `fileset.1` and `irsync.toml.5`
-under `~/.local/share/man`. All five come along when `pair` sends release
-files; when it sends the client's own files, `fileset` and the manual pages
-come only if they sit beside the client's `irsync`. It replaces an `irsync` there when the client runs a
-different build. It does not touch an `irsync` installed elsewhere.
-Over ssh it then runs `irsync
-ssh-setup`, a hidden command that grants the client, makes the daemon's key
-when it is missing and starts the daemon as `irsync setup` does, as a user service when it can: `~/.config/systemd/user/irsync.service` on Linux or `~/Library/LaunchAgents/org.irsync.daemon.plist` on macOS, each marked "Written by irsync pair". The server's config, keys, state and
-`daemon.log` are the usual ones above. `pair` cannot set up a Windows server yet.
+first reads what the `irsync` in `~/.local/bin` on the server speaks, with
+the hidden command `irsync ssh-info`. When the server has none, or you
+agree to upgrade it, `pair` installs the same files as `install.sh`:
+`irsync` and `fileset` in `~/.local/bin`, and `irsync.1`, `fileset.1` and
+`irsync.toml.5` under `~/.local/share/man`. All five come along when the
+server downloads its release or `pair` sends release files; when it sends
+the client's own files, `fileset` and the manual pages come only if they
+sit beside the client's `irsync`. It does not touch an `irsync` installed
+elsewhere. The installer runs `irsync setup --client=no --daemon=yes`,
+which makes the daemon's key and its user service as on any machine:
+`~/.config/systemd/user/irsync.service` on Linux or
+`~/Library/LaunchAgents/org.irsync.daemon.plist` on macOS, each marked
+"Written by irsync pair". Over ssh `pair` then runs `irsync ssh-setup`,
+a hidden command that only grants the client and reports the daemon: it
+makes no key and starts nothing. The server's config, keys, state and
+`daemon.log` are the usual ones above. `pair` cannot set up a Windows
+server yet.
 
 ## In the synced trees
 

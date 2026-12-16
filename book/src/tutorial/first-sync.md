@@ -35,52 +35,61 @@ log in to must not be root: irsync refuses to set up a daemon as root.
 
 ```text
 irsync: pairing with myserver over ssh
+irsync: downloading https://github.com/irsync-dev/irsync/releases/download/v0.1.0/irsync-x86_64-unknown-linux-musl.tar.xz
+irsync: made the daemon identity /home/mike/.config/irsync/daemon_ed25519
+irsync: started the daemon
+irsync: the daemon runs as a systemd user service (irsync.service), also after a reboot; its log: journalctl --user -u irsync
+daemon 4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff
+irsync: installed irsync 0.1.0
 irsync: set up myserver over ssh:
-irsync:   installed irsync 0.1.0 (1a2b3c4d5 2026-11-05) in ~/.local/bin, with fileset, the manual pages and the HTML manual
-irsync:   generated the daemon identity
+irsync:   installed irsync 0.1.0 (1a2b3c4d5 2026-11-05) in ~/.local/bin (the server downloaded the release)
 irsync:   granted this client (myclient, a3e4753e5e) access to any path
-irsync:   started the daemon
-irsync:   the daemon runs as a systemd user service (irsync.service), also after a reboot
 irsync:   saved server myserver -> 4a29f16a4f
+irsync: checking that myserver answers over iroh
+irsync: myserver answers over iroh
 irsync: paired with myserver; syncs go over iroh, not ssh
 ```
 
+The lines before `set up myserver over ssh:` come from the server: the
+installer, and `irsync setup`, which it runs there.
+
 In steps, it:
 
-- installs irsync on the server, the same way `install.sh` does: `irsync`,
-  `fileset` and the manual pages go to `~/.local/bin` and
-  `~/.local/share/man`. The client sends the files; the installer script
-  places them. A released irsync downloads the release files of its own
-  version on the client, for any server platform, and checks them. If that
-  download fails and the server has the same OS and CPU, it installs this
-  machine's own files instead. The download needs `curl` or `wget`, and
-  `tar`, on the client; the server needs no internet access. A build from
-  source has no release to download, so it works only when the server has
-  the same OS and CPU. Not every platform has a release (an Intel Mac has
-  none). Otherwise irsync stops and says so; install irsync on both machines
-  and [set the server up by hand](#set-the-server-up-by-hand). Add
-  `--no-ssh-install` to copy nothing and use the irsync already at
-  `~/.local/bin/irsync` there. The installer never edits your shell startup
-  files. When the server's login shell does not find `irsync`, the installer
-  prints the line to add to a startup file there, and you see it while
-  `pair` runs;
+- installs irsync on the server when it has none, the same way
+  `install.sh` does: `irsync`, `fileset` and the manual pages go to
+  `~/.local/bin` and `~/.local/share/man`. A released irsync has the
+  server download its own release and check it. When the server cannot,
+  the client downloads the release files, for any server platform, checks
+  them and sends them; on the same OS and CPU it can send its own files
+  instead. A build from source has no release to download, so it works
+  only when the server has the same OS and CPU. Not every platform has a
+  release (an Intel Mac has none). Otherwise irsync stops and says so;
+  install irsync on the server yourself and run `pair` again. An irsync
+  that is already on the server is used as it is when the two can talk;
+  [Pair with a server over ssh](../how-to/pair.md#a-server-that-already-has-irsync)
+  says what happens when they cannot. The installer never edits your shell
+  startup files. When the server's login shell does not find `irsync`, the
+  installer prints the line to add to a startup file there, and you see it
+  while `pair` runs;
+- runs `irsync setup --daemon=yes` there, through the installer: it makes
+  the daemon's key, starts the daemon and makes it a user service, a
+  systemd service on Linux, a launchd agent on macOS. It keeps running and
+  starts again after a reboot. On a Mac that happens once someone logs in
+  there. Pass `--no-service` to start it in the background only, until
+  the next reboot;
 - lets this client reach any path your account on the server can, read-write
   (`all_paths = "rw"`, see [Rights on a client](../reference/configuration.md#rights-on-a-client)). The
   server saves the client under its host name, here `myclient`, as a
   `[clients.myclient]` entry, so its grants show that name instead of a long id. The first push to
   `/srv/photos` makes it an export, granted to this client only;
-- starts the daemon and makes it a user service: a systemd service on Linux,
-  a launchd agent on macOS. It keeps running and starts again after a reboot.
-  On a Mac that happens once someone logs in there. Pass `--no-service` to
-  start it in the background only, until the next reboot;
 - saves `myserver` as a server on the client, with the daemon's
   `EndpointId` and `ssh = "myserver"`. For `mike@myserver` or an IP
   address, see
   [which names pair saves](../how-to/pair.md#the-names-pair-saves).
 
 If the server has no systemd or launchd user session, or the service file
-there is not one irsync wrote, `pair` starts the daemon in the background
-and prints the steps to make it a service yourself (see
+there is not one irsync wrote, `irsync setup` starts the daemon in the
+background and prints the steps to make it a service yourself (see
 [Run the daemon](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
 
 The push runs over iroh. `-a` recurses into directories and keeps
@@ -95,8 +104,9 @@ waits 15 seconds for an answer, then stops and says
 daemon again, run `irsync pair myserver`. A sync to a name irsync does not
 know stops too, and tells you to run `irsync pair`.
 
-[Pair with a server over ssh](../how-to/pair.md) covers the options: pairing
-again after you update irsync, keeping the daemon out of the public DHT with
+[Pair with a server over ssh](../how-to/pair.md) covers the options: what
+happens when the server already has irsync, pairing again, `--yes` for
+scripts, keeping the daemon out of the public DHT with
 `--server-no-dht`, another ssh command with `--rsh`, and setting up a client that may only
 sync named exports with `--export`.
 

@@ -118,8 +118,9 @@ the *server*, and it runs `irsync daemon`, the *daemon*. If `ssh myserver`
 already logs you in to the server, irsync needs to be installed on the client
 only.
 
-`irsync pair` sets the server up once, over ssh: it installs irsync there,
-gives this client's key access, starts the daemon as a user service and saves
+`irsync pair` sets the server up once, over ssh: it installs irsync there
+when it has none, gives this client's key access, starts the daemon as a
+user service and saves
 `myserver` as a server. It prints what it did. Then push your photos with the
 same flags you would give rsync:
 
