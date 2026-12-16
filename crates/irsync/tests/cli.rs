@@ -1284,6 +1284,96 @@ fn one_remote_operand_is_a_listing() {
     assert!(Args::try_parse_from(["irsync"]).is_err());
 }
 
+/// An alias is the same command as its full word (#786).
+#[test]
+fn ls_and_rm_are_list_and_remove() {
+    for (alias, full) in [
+        (&["ls", "nas:photos"][..], &["list", "nas:photos"][..]),
+        (&["-v", "ls", "nas"], &["-v", "list", "nas"]),
+        (
+            &["ls", "--include", "a", "--exclude", "b", "nas:p"],
+            &["list", "--include", "a", "--exclude", "b", "nas:p"],
+        ),
+        (&["server", "ls"], &["server", "list"]),
+        (&["server", "rm", "nas"], &["server", "remove", "nas"]),
+        (&["client", "ls"], &["client", "list"]),
+        (
+            &["client", "rm", "-f", "box"],
+            &["client", "remove", "-f", "box"],
+        ),
+        (&["export", "ls"], &["export", "list"]),
+        (&["export", "rm", "p"], &["export", "remove", "p"]),
+        (&["grant", "ls", "p"], &["grant", "list", "p"]),
+        (
+            &["grant", "rm", "p", "box"],
+            &["grant", "remove", "p", "box"],
+        ),
+        (&["id", "ls"], &["id", "list"]),
+        (&["id", "rm", "client"], &["id", "remove", "client"]),
+        (
+            &["id", "rm", "-f", "daemon"],
+            &["id", "remove", "-f", "daemon"],
+        ),
+        (&["config", "ls"], &["config", "list"]),
+        (&["config", "rm", "x"], &["config", "remove", "x"]),
+        (&["config", "unset", "x"], &["config", "remove", "x"]),
+        (
+            &["remote", "nas", "export", "ls"],
+            &["remote", "nas", "export", "list"],
+        ),
+        (
+            &["remote", "nas", "export", "rm", "p"],
+            &["remote", "nas", "export", "remove", "p"],
+        ),
+        (
+            &["remote", "nas", "grant", "ls"],
+            &["remote", "nas", "grant", "list"],
+        ),
+        (
+            &["remote", "nas", "grant", "rm", "p", "b"],
+            &["remote", "nas", "grant", "remove", "p", "b"],
+        ),
+        (
+            &["remote", "nas", "client", "ls"],
+            &["remote", "nas", "client", "list"],
+        ),
+        (
+            &["remote", "nas", "client", "rm", "b"],
+            &["remote", "nas", "client", "remove", "b"],
+        ),
+        (
+            &["remote", "nas", "config", "ls"],
+            &["remote", "nas", "config", "list"],
+        ),
+    ] {
+        assert_eq!(
+            format!("{:?}", parse(alias)),
+            format!("{:?}", parse(full)),
+            "{alias:?}"
+        );
+    }
+    assert_eq!(parse_err(&["ls"]), parse_err(&["list"]));
+    // Nothing to remove there, so no rm.
+    assert!(Args::try_parse_from(["irsync", "remote", "nas", "config", "rm", "x"]).is_err());
+}
+
+#[test]
+fn a_path_named_ls_is_still_a_path_when_it_is_not_first() {
+    assert_eq!(
+        sync_paths(&parse(&["-a", "nas:photos/", "ls"])),
+        ["nas:photos/", "ls"]
+    );
+    assert_eq!(
+        sync_paths(&parse(&["-a", "./ls", "nas:photos/"])),
+        ["./ls", "nas:photos/"]
+    );
+    let e = parse_err(&["-a", "ls", "nas:photos/"]);
+    assert!(
+        e.contains("-a is a sync option and cannot be used with 'list'"),
+        "{e}"
+    );
+}
+
 #[test]
 fn config_noun_parses() {
     use irsync_cli::cli::ConfigCmd;
@@ -1300,8 +1390,8 @@ fn config_noun_parses() {
         Some(Command::Config(ref c)) if matches!(c.cmd, Some(ConfigCmd::Set { ref values, .. }) if values.is_empty())
     ));
     assert!(matches!(
-        parse(&["config", "unset", "x"]).cmd,
-        Some(Command::Config(ref c)) if matches!(c.cmd, Some(ConfigCmd::Unset { ref key }) if key == "x")
+        parse(&["config", "remove", "x"]).cmd,
+        Some(Command::Config(ref c)) if matches!(c.cmd, Some(ConfigCmd::Remove { ref key }) if key == "x")
     ));
     assert!(matches!(
         parse(&["config", "--config", "/c", "list"]).cmd,

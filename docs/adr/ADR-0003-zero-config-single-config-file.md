@@ -411,7 +411,8 @@ configuration needs a hand edit. `KEY` is a dotted TOML path, such as
   document with the full parser before anything touches the disk; a bad
   value leaves the file unchanged.
 - **`unset`** removes a key, or a whole table. Removing what is not there
-  is an error.
+  is an error. Since 2026-12-15 it is called `remove`, with `unset` as an
+  alias ([ADR-0021](ADR-0021-command-grammar-and-operands.md), decision 8).
 - **`list`** prints every key the file sets, as `KEY = VALUE` in TOML
   spelling.
 - **`config` writes what you say; the nouns know what you mean.** `config

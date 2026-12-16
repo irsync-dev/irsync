@@ -679,7 +679,8 @@ irsync sync
 
 irsync list
 
-  List a host's exports, or the files under HOST:PATH. See OPERANDS.
+  List a host's exports, or the files under HOST:PATH. irsync ls is the same
+  command. See OPERANDS.
 
 irsync pair
 
@@ -719,7 +720,8 @@ irsync server, client, export, grant, id, config, show
   MANAGEMENT COMMANDS. They take -v, -q, --config, --passphrase-file and
   --identity too. show also takes --redacted: it hides private details unless
   you give --redacted=no. irsync client set NAME all_paths=rw lets a client
-  reach any path, read-write; it is what irsync pair sets.
+  reach any path, read-write; it is what irsync pair sets. ls is short for
+  list and rm for remove.
 
 Seed the index: https://irsync.org/book/how-to/seed-the-index
 Clean up state: https://irsync.org/book/how-to/clean-up
@@ -763,8 +765,8 @@ Flags every command takes
 -v, -q, --config PATH, --passphrase-file PATH and --identity FILE are accepted
 before or after any command: irsync -v gc and irsync id list -vv both work. A
 command name right after these flags is the command. So a directory called gc
-is written ./gc: irsync -v ./gc host:path. The same goes for sync and list:
-irsync -av ./sync myserver: pushes the directory sync.
+is written ./gc: irsync -v ./gc host:path. The same goes for sync, list and
+ls: irsync -av ./sync myserver: pushes the directory sync.
 
 - -v asks for the command's own extra output. Where a command has none, -v
   shows nothing more. -vv gives info logs, -vvv debug, -vvvv trace, and -vvvvv
@@ -994,6 +996,10 @@ irsync grant, irsync id and irsync config print a short help with examples and
 exit 2. So do irsync remote SERVER and irsync remote SERVER export (or grant,
 client, config). Type the verb to run it: irsync server list.
 
+ls is short for list and rm for remove, in every command that has them,
+irsync remote SERVER included: irsync server ls, irsync export rm photos.
+irsync config unset is another name for irsync config remove.
+
 Every command here accepts -v and -q, before or after it; see the
 Flags every command takes.
 
@@ -1027,10 +1033,10 @@ irsync remote SERVER in front: irsync remote myserver export list. See
 irsync remote and the how-to "Manage a server from your client". It needs
 admin on the server.
 
-  -------------------------------------------------------------------
+  --------------------------------------------------------------------
   Remote                                   Not remote
-  ---------------------------------------- --------------------------
-  export list, add, set, rename, remove    config set, config unset
+  ---------------------------------------- ---------------------------
+  export list, add, set, rename, remove    config set, config remove
 
   grant list, add, remove                  id
 
@@ -1039,7 +1045,7 @@ admin on the server.
   show, config get, config list            
 
   index EXPORT, index                      
-  -------------------------------------------------------------------
+  --------------------------------------------------------------------
 
 A remote export add takes an absolute path or one that starts with ~, quoted
 so that your shell leaves it alone. It has no --fsync. A client cannot remove
@@ -1299,9 +1305,9 @@ irsync config set KEY VALUE...
   path, a URL, an EndpointId. An array key takes one VALUE per element, and
   none for an empty array. Tables are created as needed.
 
-irsync config unset KEY
+irsync config remove KEY
 
-  Remove a key, or a whole table (irsync config unset servers.myserver). A
+  Remove a key, or a whole table (irsync config remove servers.myserver). A
   table left empty goes with it. Removing a client this way is refused while a
   grant names it, as with client remove.
 

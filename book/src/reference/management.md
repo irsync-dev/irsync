@@ -12,6 +12,11 @@ short help with examples and exit 2. So do `irsync remote SERVER` and
 `irsync remote SERVER export` (or `grant`, `client`, `config`). Type the
 verb to run it: `irsync server list`.
 
+`ls` is short for `list` and `rm` for `remove`, in every command that has
+them, `irsync remote SERVER` included: `irsync server ls`,
+`irsync export rm photos`. `irsync config unset` is another name for
+`irsync config remove`.
+
 Every command here accepts `-v` and `-q`, before or after it; see the
 [command-line reference](command-line.md#flags-every-command-takes).
 
@@ -48,7 +53,7 @@ the how-to "Manage a server from your client". It needs
 
 | Remote | Not remote |
 | --- | --- |
-| `export list`, `add`, `set`, `rename`, `remove` | `config set`, `config unset` |
+| `export list`, `add`, `set`, `rename`, `remove` | `config set`, `config remove` |
 | `grant list`, `add`, `remove` | `id` |
 | `client list`, `add`, `remove`, `rename`, `set` | `server` |
 | `show`, `config get`, `config list` | |
@@ -198,7 +203,7 @@ stops working.
 | --- | --- |
 | `irsync config get KEY` | Print a key: a bare scalar, one array element per line, or a table's keys as `key = value` lines, all as the file holds them (a path's `~` is not expanded). An unset key prints its default; a key with no value and no default prints nothing and exits 1. |
 | `irsync config set KEY VALUE...` | Set a key in its type: `true` or `false`, an integer, a duration such as `30m`, a path, a URL, an `EndpointId`. An array key takes one `VALUE` per element, and none for an empty array. Tables are created as needed. |
-| `irsync config unset KEY` | Remove a key, or a whole table (`irsync config unset servers.myserver`). A table left empty goes with it. Removing a client this way is refused while a grant names it, as with `client remove`. |
+| `irsync config remove KEY` | Remove a key, or a whole table (`irsync config remove servers.myserver`). A table left empty goes with it. Removing a client this way is refused while a grant names it, as with `client remove`. |
 | `irsync config list` | Every key the file sets, as `dotted.key = value`, in the order the file is written in: the tables in a fixed order, and each table's keys in a fixed order. |
 
 These keys have no default: the tables themselves, `defaults.relay` and

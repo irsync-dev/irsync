@@ -367,7 +367,7 @@ the value can be changed back later the same way.
 | Command | What it does |
 | --- | --- |
 | `irsync sync` | Copy files; the same as the rsync-style form. See [Operands](#operands). |
-| `irsync list` | List a host's exports, or the files under `HOST:PATH`. See [Operands](#operands). |
+| `irsync list` | List a host's exports, or the files under `HOST:PATH`. `irsync ls` is the same command. See [Operands](#operands). |
 | `irsync pair` | Set a server up over ssh and save it as a server. See [irsync pair](#irsync-pair). |
 | `irsync setup` | Set this machine up as a client, a daemon or both. See [irsync setup](#irsync-setup). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
@@ -375,7 +375,7 @@ the value can be changed back later the same way.
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
-| `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `show` also takes `--redacted`: it hides private details unless you give `--redacted=no`. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. |
+| `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `show` also takes `--redacted`: it hides private details unless you give `--redacted=no`. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. `ls` is short for `list` and `rm` for `remove`. |
 
 A command that needs more words prints a short help with examples, and
 exits 2, when it is typed alone: the six nouns above, `irsync remote`,
@@ -418,8 +418,8 @@ The book has a how-to, "Manage a server from your client".
 `-v`, `-q`, `--config PATH`, `--passphrase-file PATH` and `--identity FILE`
 are accepted before or after any command: `irsync -v gc` and `irsync id list -vv` both work. A
 command name right after these flags is the command. So a directory called
-`gc` is written `./gc`: `irsync -v ./gc host:path`. The same goes for `sync`
-and `list`: `irsync -av ./sync myserver:` pushes the directory `sync`.
+`gc` is written `./gc`: `irsync -v ./gc host:path`. The same goes for `sync`,
+`list` and `ls`: `irsync -av ./sync myserver:` pushes the directory `sync`.
 
 - `-v` asks for the command's own extra output. Where a command has none,
   `-v` shows nothing more. `-vv` gives info logs, `-vvv` debug, `-vvvv`
