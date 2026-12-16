@@ -113,7 +113,9 @@ irsync setup --daemon=yes
 ```
 
 It makes the daemon's key when there is none and makes the daemon a user
-service, so it keeps running and starts again after a reboot. `irsync pair`
+service, so it keeps running and starts again after a reboot. The install
+script runs `irsync setup` too, and asks; `--daemon=yes` after
+`sh -s --` answers it ahead (see [Install](../introduction.md#install)). `irsync pair`
 does the same on a server it sets up. Either writes one of these files, each
 marked `Written by irsync pair`:
 

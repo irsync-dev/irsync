@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
 - **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283)
-- **Pull requests:** none yet
+- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787)
 - **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
 
 ## Summary
@@ -167,9 +167,10 @@ A downgrade of a working server that may serve other clients. Rejected.
   daemon on this machine, so others can sync with it?" (no default: the
   user answers). A flag answers its question. `--yes` takes the defaults
   for what is left, and a daemon question without a flag is then "no".
-  Answers are read from the terminal; with none (`curl … | sh`, ssh
-  without a tty, CI), setup behaves as with `--yes` and says what it
-  chose.
+  Answers are read from the terminal; with none (ssh without a tty, CI),
+  setup behaves as with `--yes` and says what it chose. Under
+  `curl … | sh` stdin is the script, so the installer hands setup the
+  terminal (`/dev/tty`) when there is one, and it asks there (decision 3).
 - **The client role** makes the client key if there is none.
 - **The daemon role:**
   - makes the daemon key if there is none;
@@ -200,11 +201,23 @@ A downgrade of a working server that may serve other clients. Rejected.
 
 - `install.sh`, `install.ps1` and their template keep doing what they do,
   then run the newly placed `irsync setup`, passing `--client`,
-  `--daemon`, `--yes` and `--no-service` through.
+  `--daemon`, `--yes` and `--no-service` through. The shell installer
+  gives setup `/dev/tty` as its stdin when it can open it, so
+  `curl … | sh` asks on the terminal, and `/dev/null` otherwise. What
+  setup prints goes to stderr, with the rest of the installer's output. A
+  failed setup fails the install and leaves the files in place.
+- The PowerShell installer takes `-Client yes|no` and `-Yes`: on Windows
+  there is only the client role so far.
 - `--from DIR`, the mode `pair` uses, runs it the same way, with the flags
-  `pair` gives.
-- `--uninstall` first runs `irsync setup --daemon=no`, so no service is
-  left pointing at a removed binary.
+  `pair` gives. Until `pair` is reworked (decision 4), `ssh-setup` still
+  sets the daemon up after its grant, so `pair` gives
+  `--client=no --yes` (and `--no-service` when it has it): no client key
+  on the server, no daemon on a first install, and a daemon there already
+  kept and restarted on the new build.
+- `--uninstall` first runs `irsync setup --client=no --daemon=no`, so no
+  service is left pointing at a removed binary and no key is made on a
+  machine that has none. A failure there only warns. On Windows, with no
+  daemon, `-Uninstall` runs no setup.
 
 ### 4. `pair` uses what is on the server
 

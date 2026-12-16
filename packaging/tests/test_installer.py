@@ -92,6 +92,21 @@ FAKE_SYSCTL = """#!/bin/sh
 echo "$FAKE_SYSCTL"
 """
 
+# The release's irsync. With FAKE_IRSYNC_LOG set it logs where it runs from,
+# whether its stdin is a terminal and its arguments; FAKE_IRSYNC_SETUP_FAIL
+# makes `irsync setup` fail.
+FAKE_IRSYNC = """#!/bin/sh
+if [ -n "${{FAKE_IRSYNC_LOG-}}" ]; then
+  if [ -t 0 ]; then t=tty; else t=no-tty; fi
+  printf '%s %s %s\\n' "$0" "$t" "$*" >> "$FAKE_IRSYNC_LOG"
+fi
+if [ "${{1-}}" = setup ] && [ -n "${{FAKE_IRSYNC_SETUP_FAIL-}}" ]; then
+  echo "irsync: setup: it broke" >&2
+  exit 1
+fi
+echo irsync {target}
+"""
+
 # Sends TERM to the shell that ran it, as a Ctrl-C or a kill would.
 KILL_PARENT = """#!/bin/sh
 kill -TERM $PPID
@@ -108,7 +123,7 @@ def make_tarball(path, target):
     """A release tarball whose irsync and fileset print their target."""
     top = f"irsync-{target}"
     members = {
-        "irsync": f"#!/bin/sh\necho irsync {target}\n",
+        "irsync": FAKE_IRSYNC.format(target=target),
         "fileset": f"#!/bin/sh\necho fileset {target}\n",
         "man/man1/irsync.1": f".TH IRSYNC 1\n.SH NAME\nirsync \\- {target}\n",
         "man/man1/fileset.1": ".TH FILESET 1\n.SH NAME\nfileset \\- test\n",
@@ -183,6 +198,7 @@ class Base(unittest.TestCase):
         self.archives = os.path.join(self.tmp, "release")
         shutil.copytree(self.release, self.archives)
         self.log = os.path.join(self.tmp, "calls.log")
+        self.irsync_log = os.path.join(self.tmp, "irsync.log")
         self.bindir = self.make_bindir("bin")
 
     def make_bindir(self, name, sums=("sha256sum", "shasum"), shell=SHELL, without=()):
@@ -216,6 +232,7 @@ class Base(unittest.TestCase):
             "FAKE_UNAME_M": uname[1],
             "FAKE_LOG": self.log,
             "FAKE_RELEASE": self.archives,
+            "FAKE_IRSYNC_LOG": self.irsync_log,
         }
         if archives:
             full_env["IRSYNC_INSTALLER_ARCHIVE_DIR"] = self.archives
@@ -253,6 +270,13 @@ class Base(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(f"#!/bin/sh\necho {n}\n")
         return d
+
+    def irsync_calls(self):
+        """The runs of the installed irsync: "PATH TTY ARGS" each."""
+        if not os.path.exists(self.irsync_log):
+            return []
+        with open(self.irsync_log) as f:
+            return f.read().splitlines()
 
     def put(self, rel, body="old\n", home=None):
         path = os.path.join(home or self.home, rel)
@@ -987,6 +1011,131 @@ class TerminalTests(Base):
         r = self.install(env={"SHELL": sh}, popen=popen)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(termios.tcgetattr(tty)[3] & termios.ECHO, "echo is still off")
+
+# No controlling terminal, stdin from /dev/null: CI, or ssh without a tty.
+DETACHED = {"start_new_session": True, "stdin": subprocess.DEVNULL}
+
+
+class SetupTests(Base):
+    """The installer ends by running the newly placed `irsync setup`."""
+
+    def home_irsync(self):
+        return os.path.join(self.home, ".local/bin/irsync")
+
+    def test_runs_setup_from_its_new_place(self):
+        r = self.install(popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # What setup prints goes to stderr, like all the installer says.
+        self.assertEqual(r.stdout, "")
+        self.assertIn("irsync x86_64-unknown-linux-musl", r.stderr)
+        self.assertEqual(self.irsync_calls(), [f"{self.home_irsync()} no-tty setup"])
+        self.assertEqual(self.under_home(), set(FILES))
+
+    def test_passes_the_setup_flags_through(self):
+        r = self.install("--client=no", "--daemon=yes", "--yes", "--no-service",
+                         popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(), [
+            f"{self.home_irsync()} no-tty setup --client=no --daemon=yes --yes --no-service"])
+
+    def test_takes_a_value_as_the_next_argument_too(self):
+        r = self.install("--client", "yes", "--daemon", "no", popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(),
+                         [f"{self.home_irsync()} no-tty setup --client=yes --daemon=no"])
+
+    def test_a_bad_value_changes_nothing(self):
+        for args in [("--client=maybe",), ("--daemon=",), ("--daemon",), ("--client", "1")]:
+            with self.subTest(args=args):
+                r = self.install(*args, popen=DETACHED)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("usage:", r.stderr)
+                self.assertEqual(self.under_home(), set())
+                self.assertEqual(self.irsync_calls(), [])
+
+    def test_setup_flags_only_go_with_an_install(self):
+        for args in [("--uninstall", "--yes"), ("--daemon=no", "--uninstall"),
+                     ("--help", "--no-service")]:
+            with self.subTest(args=args):
+                r = self.install(*args, popen=DETACHED)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertEqual(self.irsync_calls(), [])
+
+    def test_help_lists_the_setup_flags(self):
+        r = self.install("--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for flag in ["--client=yes|no", "--daemon=yes|no", "--yes", "--no-service"]:
+            self.assertIn(flag, r.stdout)
+        self.assertIn("irsync setup", r.stdout)
+
+    def test_a_failed_setup_fails_the_install_and_keeps_the_files(self):
+        r = self.install(popen=DETACHED, env={"FAKE_IRSYNC_SETUP_FAIL": "1"})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES))
+        self.assertIn("setup: it broke", r.stderr)
+        self.assertIn("~/.local/bin/irsync setup", r.stderr)
+        self.assertNotIn("installed irsync", r.stderr)
+
+    def test_from_runs_setup_with_its_flags(self):
+        d = self.make_dir(FromDirTests.ALL)
+        write_exe(os.path.join(d, "irsync"), FAKE_IRSYNC.format(target="from"))
+        r = self.install("--from", d, "--client=no", "--daemon=yes", "--yes",
+                         archives=False, popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(), [
+            f"{self.home_irsync()} no-tty setup --client=no --daemon=yes --yes"])
+
+    def test_curl_pipe_sh_asks_on_the_terminal(self):
+        # stdin is the script, as under curl | sh, but there is a terminal:
+        # setup gets it, so it can ask.
+        import fcntl
+        import pty
+        import termios
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+
+        def take_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        r = self.install(popen={"stdin": subprocess.DEVNULL, "preexec_fn": take_terminal})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(), [f"{self.home_irsync()} tty setup"])
+
+    def test_uninstall_stops_the_daemon_first(self):
+        self.assertEqual(self.install(popen=DETACHED).returncode, 0)
+        os.remove(self.irsync_log)
+        r = self.install("--uninstall", popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # --client=no too, so a machine without a key gets none made.
+        self.assertEqual(self.irsync_calls(),
+                         [f"{self.home_irsync()} no-tty setup --client=no --daemon=no"])
+        self.assertEqual(self.under_home(), set())
+
+    def test_uninstall_asks_nothing_on_a_terminal(self):
+        self.assertEqual(self.install(popen=DETACHED).returncode, 0)
+        os.remove(self.irsync_log)
+        popen, _ = TerminalTests.in_terminal(self)
+        r = self.install("--uninstall", popen=popen)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(),
+                         [f"{self.home_irsync()} no-tty setup --client=no --daemon=no"])
+
+    def test_uninstall_goes_on_when_setup_fails(self):
+        self.assertEqual(self.install(popen=DETACHED).returncode, 0)
+        r = self.install("--uninstall", popen=DETACHED, env={"FAKE_IRSYNC_SETUP_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("setup: it broke", r.stderr)
+        self.assertIn("warning:", r.stderr)
+        self.assertEqual(self.under_home(), set())
+
+    def test_uninstall_without_irsync_runs_nothing(self):
+        self.put(".local/share/man/man1/irsync.1")
+        r = self.install("--uninstall", popen=DETACHED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.irsync_calls(), [])
+        self.assertEqual(self.under_home(), set())
 
 
 class UninstallTests(Base):

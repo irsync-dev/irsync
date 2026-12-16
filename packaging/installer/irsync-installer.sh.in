@@ -8,6 +8,14 @@
 #   sh irsync-installer.sh --from DIR    install from an unpacked release directory
 #   sh irsync-installer.sh --help        (or -h)
 #
+# Once the files are in place it runs the new `irsync setup`, which sets this
+# machine up as a client, a daemon or both, and passes it --client=yes|no,
+# --daemon=yes|no, --yes and --no-service. setup asks what these leave open
+# on the terminal, also under `curl | sh`, whose stdin is the script; with no
+# terminal it asks nothing. --uninstall first runs
+# `irsync setup --client=no --daemon=no`, so no service is left running a
+# removed irsync.
+#
 # It downloads the release tarball for this platform over HTTPS, checks its
 # SHA-256 against the value written in below, and changes nothing under your
 # home directory until that check has passed. It never edits shell startup
@@ -44,20 +52,35 @@ main() {
   usage() {
     printf 'usage: sh irsync-installer.sh [--uninstall | --help | -h] [--no-modify-path]\n'
     printf '                                 [--from DIR]\n'
+    printf '                                 [--client=yes|no] [--daemon=yes|no] [--yes] [--no-service]\n'
     printf '                                 [--quiet | -q] [--verbose | -v]\n'
   }
   set_mode() { # MODE: at most one of --uninstall and --help
     if [ "$mode" != install ]; then usage >&2; exit 2; fi
     mode=$1
   }
+  yes_no() { # VALUE of --client or --daemon
+    case $1 in yes | no) ;; *) usage >&2; exit 2 ;; esac
+  }
 
   # --no-modify-path, --quiet and --verbose do nothing. Short flags may be
   # grouped, as dist's installer allowed: -qv.
   mode=install
   from=
+  # For irsync setup. Only fixed words go in, so it splits safely.
+  setup_args=
   while [ $# -gt 0 ]; do
     case $1 in
       --no-modify-path | --quiet | --verbose) ;;
+      --client=* | --daemon=*)
+        yes_no "${1#*=}"
+        setup_args="$setup_args $1" ;;
+      --client | --daemon)
+        [ $# -ge 2 ] || { usage >&2; exit 2; }
+        yes_no "$2"
+        setup_args="$setup_args $1=$2"
+        shift ;;
+      --yes | --no-service) setup_args="$setup_args $1" ;;
       --uninstall) set_mode uninstall ;;
       --help) set_mode help ;;
       --from)
@@ -74,6 +97,8 @@ main() {
   done
   # --from installs, so it cannot go with --uninstall or --help.
   if [ -n "$from" ] && [ "$mode" != install ]; then usage >&2; exit 2; fi
+  # So do the flags for irsync setup.
+  if [ -n "$setup_args" ] && [ "$mode" != install ]; then usage >&2; exit 2; fi
   if [ "$mode" = help ]; then
     usage
     printf '\n%s\n' "Installs irsync $version into ~/.local/bin, its manual pages into
@@ -82,7 +107,11 @@ main() {
 stay in place. --no-modify-path, --quiet and --verbose are accepted for
 compatibility with earlier installers and do nothing: this installer never
 edits shell startup files. --from DIR installs from an unpacked release
-directory instead of downloading."
+directory instead of downloading.
+
+Then it runs irsync setup, which sets this machine up as a client, a
+daemon or both. --client=yes|no, --daemon=yes|no, --yes and --no-service
+go to it; it asks on the terminal about what they leave open."
     exit 0
   fi
 
@@ -104,6 +133,15 @@ directory instead of downloading."
   doc=$home/.local/share/doc/irsync
 
   if [ "$mode" = uninstall ]; then
+    # First stop and remove a daemon service irsync set up, while its
+    # irsync is still here. --client=no makes no key on a machine that has
+    # none. It asks nothing, and a failure does not stop the uninstall.
+    if [ -x "$bin/irsync" ]; then
+      if "$bin/irsync" setup --client=no --daemon=no </dev/null >&2; then :; else
+        say "warning: irsync setup --daemon=no failed (see above), so a daemon
+  irsync set up may still be running"
+      fi
+    fi
     # Missing files are fine. Directories stay: they may hold other things.
     for f in "$bin/irsync" "$bin/fileset" "$man1/irsync.1" "$man1/fileset.1" \
              "$man5/irsync.toml.5" "$doc/irsync.1.html" "$doc/fileset.1.html" \
@@ -304,6 +342,20 @@ directory instead of downloading."
     place "$src/doc/irsync.1.html" "$doc" irsync.1.html 0644
     place "$src/doc/fileset.1.html" "$doc" fileset.1.html 0644
     place "$src/doc/irsync.toml.5.html" "$doc" irsync.toml.5.html 0644
+  fi
+
+  # Set the machine up with the irsync just placed. Its questions go to the
+  # terminal: under `curl | sh` stdin is the script, not the user. What it
+  # prints goes to stderr, with everything else the installer says.
+  # shellcheck disable=SC2086 # setup_args holds separate words
+  if (true </dev/tty) 2>/dev/null; then
+    "$bin/irsync" setup $setup_args </dev/tty >&2 || setup_failed=yes
+  else
+    "$bin/irsync" setup $setup_args </dev/null >&2 || setup_failed=yes
+  fi
+  if [ "${setup_failed-}" = yes ]; then
+    die "irsync $version is in place in $bin, but irsync setup failed (see
+  above). Once that is fixed, run it again: ~/.local/bin/irsync setup"
   fi
 
   # Ask the user's login shell whether it finds irsync. A terminal starts
