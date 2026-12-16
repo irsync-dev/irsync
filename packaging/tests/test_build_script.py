@@ -31,6 +31,10 @@ class BuildScriptTests(unittest.TestCase):
         self.log = os.path.join(self.tmp, "cargo.log")
         self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
                         FAKE_LOG=self.log)
+        for name in ("IRSYNC_MACOS_SIGNING", "CODESIGN_CERTIFICATE",
+                     "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY", "NOTARY_KEY",
+                     "NOTARY_KEY_ID", "NOTARY_ISSUER"):
+            self.env.pop(name, None)
 
     def cargo_run(self, **env):
         r = subprocess.run([BUILD], env=dict(self.env, **env), capture_output=True, text=True)
@@ -75,6 +79,7 @@ class BuildScriptTests(unittest.TestCase):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(BUILD, pkg)
         shutil.copy(BUILD[:-3] + ".py", pkg)
+        shutil.copy(os.path.join(os.path.dirname(BUILD), "macos_signing.py"), pkg)
         shutil.copy(os.path.join(os.path.dirname(BUILD), "dist.toml"), pkg)
         # The fake irsync reports the version in dist.toml, whatever it is:
         # build.sh compares the two.
@@ -114,6 +119,15 @@ esac
             self.assertFalse(os.path.exists(os.path.join(pkg, d, "stale")))
         self.assertTrue(os.path.exists(os.path.join(pkg, "man", "man1", "irsync.1")))
         self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "irsync.1.html")))
+
+    def test_signing_is_only_for_mac_targets(self):
+        # A workflow that asks a Linux build to sign has a mistake in it;
+        # build.sh says so before it builds anything.
+        r = subprocess.run([BUILD], capture_output=True, text=True, env=dict(
+            self.env, CARGO_DIST_TARGET="x86_64-unknown-linux-musl",
+            IRSYNC_MACOS_SIGNING="required"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a Mac target", r.stderr)
 
     def test_brewfile_lists_dists_homebrew_dependencies(self):
         # dist runs "brew bundle exec" in packaging/dist, so the Brewfile

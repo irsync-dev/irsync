@@ -31,6 +31,7 @@ PREP_BUSY = os.path.join(SCRIPTS, "prepare-busy.sh")
 FORMULA_MAN = os.path.join(SCRIPTS, "formula-man-pages.sh")
 FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
+MACOS_SIGNATURE = os.path.join(SCRIPTS, "macos-signature.sh")
 HEADING = "## What's changed"
 # The version main holds between releases (ADR-0047); releaselib.DEV_RE.
 DEV_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+\.dev|-dev)")
@@ -2300,7 +2301,28 @@ class ReleaseYmlTests(unittest.TestCase):
 
     # What dist writes for .github/build-setup.yml, in build-local-artifacts.
     SETUP = '      - name: "Install uv"\n        uses: "o/r@x"\n'
-    LOCAL = "  build-local-artifacts:\n    steps:\n" + RUSTUP + SETUP + MATRIX
+    LOCAL_HEAD = "  build-local-artifacts:\n    runs-on: ${{ matrix.runner }}\n    steps:\n"
+    BUILD = "      - name: Build artifacts\n        run: |\n          dist build\n"
+    LOCAL = LOCAL_HEAD + RUSTUP + SETUP + MATRIX + BUILD
+    # What release-yml.sh adds for the Mac signing (ADR-0048).
+    MAC = ("startsWith(github.ref, 'refs/heads/release-') && "
+           "contains(join(matrix.targets, ','), '-apple-darwin')")
+    LOCAL_HEAD_WRITTEN = (
+        "  build-local-artifacts:\n    runs-on: ${{ matrix.runner }}\n    timeout-minutes: 60\n"
+        "    # The signing secrets, for a Mac build of a release-* branch only\n"
+        "    # (ADR-0048, release-yml.sh).\n"
+        f"    environment: ${{{{ {MAC} && 'macos-signing' || '' }}}}\n    steps:\n")
+    BUILD_WRITTEN = (
+        "      - name: Build artifacts\n"
+        "        # ADR-0048: required on a Mac build of a release-* branch, empty\n"
+        "        # elsewhere (packaging/dist/macos_signing.py). The secrets are\n"
+        "        # empty without the macos-signing environment.\n"
+        "        env:\n"
+        f"          IRSYNC_MACOS_SIGNING: ${{{{ {MAC} && 'required' || '' }}}}\n"
+        + "".join(f"          {n}: ${{{{ secrets.{n} }}}}\n" for n in (
+            "CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY",
+            "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"))
+        + "        run: |\n          dist build\n")
     GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
 
     # dist's trigger: by hand, with the tag.
@@ -2352,8 +2374,8 @@ class ReleaseYmlTests(unittest.TestCase):
 
     PLAN_WRITTEN = ("  plan:\n    steps:\n      - name: Install dist\n"
                     + installed("$HOME/.cargo/bin", DIST_PINS) + "      - name: Cache dist\n")
-    LOCAL_WRITTEN = ("  build-local-artifacts:\n    steps:\n" + SETUP + "      - name: Install dist\n"
-                     + installed("$RUNNER_TEMP/dist-bin", DIST_PINS))
+    LOCAL_WRITTEN = (LOCAL_HEAD_WRITTEN + SETUP + "      - name: Install dist\n"
+                     + installed("$RUNNER_TEMP/dist-bin", DIST_PINS) + BUILD_WRITTEN)
     WRITTEN = (TOP_READ + CALL + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
                + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + STRIP + DRAFT + "done\n")
@@ -2380,7 +2402,7 @@ class ReleaseYmlTests(unittest.TestCase):
         self.write_repo(".github/build-setup.yml",
                         "- name: Put an unzip on PATH\n  run: x\n- name: Install uv\n  uses: o/r@x\n")
         setup = '      - name: "Put an unzip on PATH"\n        run: "x"\n' + self.SETUP
-        local = "  build-local-artifacts:\n    steps:\n" + self.RUSTUP + setup + self.MATRIX
+        local = self.LOCAL_HEAD + self.RUSTUP + setup + self.MATRIX + self.BUILD
         r = self.run_script("write", local=local)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("  build-global-artifacts:\n    steps:\n" + setup + "      - id: cargo-dist\n",
@@ -2394,6 +2416,13 @@ class ReleaseYmlTests(unittest.TestCase):
         r = self.run_script("write", local=local)
         self.assertEqual(r.returncode, 1)
         self.assertIn("not all in a row", r.stderr)
+        self.assert_untouched()
+
+    def test_no_build_step_fails(self):
+        # The Mac signing secrets go on dist's "Build artifacts" step (ADR-0048).
+        r = self.run_script("write", local=self.LOCAL.replace(self.BUILD, ""))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("'Build artifacts' step", r.stderr)
         self.assert_untouched()
 
     def test_no_global_build_step_fails(self):
@@ -3351,6 +3380,183 @@ class ReleaseExtraTests(FakeGh):
         self.set_state(releases={}, tags=[])
         for args in [(), ("check", "1.3.0"), ("notes",), ("other", "1.3.0")]:
             self.assertEqual(self.run_script(EXTRA, *args).returncode, 2, args)
+
+
+
+def macho(identifier="org.irsync.irsync", team="A1B2C3D4E5", flags=0x10000, cms=None,
+          signed=True, version=0x20500):
+    """A thin arm64 Mach-O file with a code signature built as codesign
+    builds one, for macos-signature.sh: a SuperBlob with a code directory
+    and, unless cms is b"", a CMS blob. The CMS bytes only need what the
+    script looks for: the certificate names and the timestamp's OID."""
+    import struct
+    if cms is None:
+        cms = (b"0\x82..Developer ID Application: Jane Doe (" + team.encode() + b")"
+               b"..Developer ID Certification Authority..Apple Root CA.."
+               + bytes.fromhex("060b2a864886f70d010910020e") + b"..")
+    ident = identifier.encode() + b"\0"
+    team_b = team.encode() + b"\0" if team else b""
+    head = 88  # a v0x20500 code directory's fixed part
+    cd_body = ident + team_b
+    ident_off = head
+    team_off = head + len(ident) if team else 0
+    cd = struct.pack(">IIIIIIIIIBBBBIIIQQQQ", 0xFADE0C02, head + len(cd_body), version, flags,
+                     0, ident_off, 0, 0, 0, 32, 2, 0, 12, 0, 0, team_off, 0, 0, 0, 0)
+    cd = cd[:head].ljust(head, b"\0") + cd_body
+    wrapper = struct.pack(">II", 0xFADE0B01, 8 + len(cms)) + cms
+    entries = [(0, cd), (0x10000, wrapper)]
+    off = 12 + 8 * len(entries)
+    index, body = b"", b""
+    for slot, blob in entries:
+        index += struct.pack(">II", slot, off + len(body))
+        body += blob
+    sig = struct.pack(">III", 0xFADE0CC0, off + len(body), len(entries)) + index + body
+    cmds = []
+    if signed:
+        sigoff = 4096
+        cmds.append(struct.pack("<IIII", 0x1D, 16, sigoff, len(sig)))
+    # A harmless load command before it, as real files have many.
+    cmds.insert(0, struct.pack("<II", 0x2A, 16) + b"\0" * 8)
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, len(cmds),
+                         sum(map(len, cmds)), 0, 0)
+    data = (header + b"".join(cmds)).ljust(4096, b"\0")
+    return data + sig if signed else data
+
+
+def fat(*images):
+    """A universal binary of images."""
+    import struct
+    out = struct.pack(">II", 0xCAFEBABE, len(images))
+    off = 4096
+    table, body = b"", b""
+    for img in images:
+        table += struct.pack(">iiIII", 0x0100000C, 0, off + len(body), len(img), 12)
+        body += img.ljust((len(img) + 4095) // 4096 * 4096, b"\0")
+    return (out + table).ljust(4096, b"\0") + body
+
+
+class MacosSignatureTests(unittest.TestCase):
+    """macos-signature.sh: the release gate's check of the Mac tarballs."""
+
+    TEAM = "A1B2C3D4E5"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="macos-signature-")
+        self.addCleanup(remove_tree, self.dir)
+        # A copy of the script in a repo of its own, with its own team file.
+        scripts = os.path.join(self.dir, "repo", ".github", "scripts")
+        os.makedirs(scripts)
+        for name in ("macos-signature.sh", "macos-signature.py", "releaselib.py"):
+            shutil.copy2(os.path.join(SCRIPTS, name), scripts)
+        self.script = os.path.join(scripts, "macos-signature.sh")
+        os.makedirs(os.path.join(self.dir, "repo", "packaging", "signing"))
+        self.set_team(self.TEAM + "\n")
+
+    def set_team(self, text):
+        with open(os.path.join(self.dir, "repo", "packaging", "signing", "apple-team-id"),
+                  "w") as f:
+            f.write(text)
+
+    def tarball(self, irsync=None, fileset=None, name="irsync-aarch64-apple-darwin"):
+        import io
+        import tarfile
+        path = os.path.join(self.dir, name + ".tar.xz")
+        with tarfile.open(path, "w:xz") as tar:
+            for b, data in (("irsync", irsync), ("fileset", fileset)):
+                if data is False:
+                    continue
+                if data is None:
+                    data = macho(identifier="org.irsync." + b)
+                info = tarfile.TarInfo(f"{name}/{b}")
+                info.size = len(data)
+                info.mode = 0o755
+                tar.addfile(info, io.BytesIO(data))
+        return path
+
+    def run_check(self, *paths):
+        return run_program([self.script, *paths], capture_output=True, text=True)
+
+    def test_accepts_developer_id_signed_binaries(self):
+        path = self.tarball()
+        r = self.run_check(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"Developer ID signed for team {self.TEAM}", r.stdout)
+
+    def test_accepts_a_universal_binary(self):
+        both = fat(macho(identifier="org.irsync.irsync"), macho(identifier="org.irsync.irsync"))
+        r = self.run_check(self.tarball(irsync=both))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_refuses_what_is_not_signed_for_release(self):
+        cases = {
+            "not signed at all": macho(signed=False),
+            "signed ad hoc": macho(flags=0x2 | 0x20000, team="", cms=b""),
+            "identifier 'irsync'": macho(identifier="irsync"),
+            "team Z9Z9Z9Z9Z9, not A1B2C3D4E5": macho(team="Z9Z9Z9Z9Z9"),
+            "team (none)": macho(team=""),
+            "no hardened runtime": macho(flags=0),
+            "no CMS signature": macho(cms=b""),
+            "no Developer ID Application certificate":
+                macho(cms=b"Apple Development: Jane Doe (A1B2C3D4E5)"),
+            "Developer ID Certification Authority":
+                macho(cms=b"Developer ID Application: Jane Doe (A1B2C3D4E5)"
+                          + bytes.fromhex("060b2a864886f70d010910020e")),
+            "no secure timestamp":
+                macho(cms=b"Developer ID Application: Jane Doe (A1B2C3D4E5) "
+                          b"Developer ID Certification Authority"),
+        }
+        for want, data in cases.items():
+            with self.subTest(want=want):
+                r = self.run_check(self.tarball(irsync=data))
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(want, r.stderr)
+                self.assertIn("irsync-aarch64-apple-darwin/irsync:", r.stderr)
+                self.assertNotIn("/fileset:", r.stderr)
+
+    def test_refuses_one_bad_slice(self):
+        both = fat(macho(identifier="org.irsync.irsync"), macho(flags=0))
+        r = self.run_check(self.tarball(irsync=both))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no hardened runtime", r.stderr)
+
+    def test_needs_both_programs(self):
+        r = self.run_check(self.tarball(fileset=False))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no fileset", r.stderr)
+
+    def test_checks_every_tarball(self):
+        good = self.tarball()
+        bad = self.tarball(fileset=macho(identifier="org.irsync.fileset", flags=0),
+                           name="irsync-x86_64-apple-darwin")
+        r = self.run_check(good, bad)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("irsync-x86_64-apple-darwin/fileset: no hardened runtime", r.stderr)
+
+    def test_refuses_garbage(self):
+        r = self.run_check(self.tarball(irsync=b"#!/bin/sh\necho hi\n"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not a 64-bit Mach-O file", r.stderr)
+        path = os.path.join(self.dir, "broken.tar.xz")
+        with open(path, "wb") as f:
+            f.write(b"not xz")
+        r = self.run_check(path)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot read it", r.stderr)
+
+    def test_needs_a_team_file(self):
+        self.set_team("Jane Doe\n")
+        r = self.run_check(self.tarball())
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("10-character Apple team ID", r.stderr)
+        os.remove(os.path.join(self.dir, "repo", "packaging", "signing", "apple-team-id"))
+        r = self.run_check(self.tarball())
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("apple-team-id", r.stderr)
+
+    def test_the_team_file_matches_the_repo(self):
+        # The real file holds a team ID the script accepts.
+        with open(os.path.join(ROOT, "packaging", "signing", "apple-team-id")) as f:
+            self.assertRegex(f.read(), r"\A[A-Z0-9]{10}\n\Z")
 
 
 class NoPipeIntoGrepQTests(unittest.TestCase):

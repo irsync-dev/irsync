@@ -260,6 +260,13 @@ class DesiredTests(unittest.TestCase):
         self.assertEqual(env["policies"], [{"name": "main", "type": "branch"}])
         self.assertEqual(env["reviewers"], [])
 
+    def test_desired_macos_signing_env_release_branches_only(self):
+        # The Mac builds of a release-* branch sign with its secrets
+        # (ADR-0048); nightly runs must not wait for a reviewer.
+        env = gs.desired(42)[REPO]["environments"]["macos-signing"]
+        self.assertEqual(env["policies"], [{"name": "release-*", "type": "branch"}])
+        self.assertEqual(env["reviewers"], [])
+
     def test_desired_other_repos(self):
         want = gs.desired(1)
         iroh = want["irsync-dev/iroh"]["rulesets"]["Pinned branches"]

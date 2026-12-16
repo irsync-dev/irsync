@@ -1231,6 +1231,47 @@ class PrereleaseTests(unittest.TestCase):
         host = jobs(load_workflows()["release.yml"])["host"]
         self.assertIn("needs.plan.outputs.publishing == 'true'", host["if"])
 
+    SIGNING_SECRETS = ["CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD",
+                       "CODESIGN_IDENTITY", "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"]
+
+    def assertMacSigning(self, job, step, cond):
+        """ADR-0048: the job takes the macos-signing environment, and the
+        build step requires signing and gets the secrets, only when cond."""
+        self.assertEqual(job["environment"], f"${{{{ {cond} && 'macos-signing' || '' }}}}")
+        self.assertEqual(step["env"]["IRSYNC_MACOS_SIGNING"],
+                         f"${{{{ {cond} && 'required' || '' }}}}")
+        for name in self.SIGNING_SECRETS:
+            self.assertEqual(step["env"][name], f"${{{{ secrets.{name} }}}}")
+
+    def test_only_the_mac_builds_use_the_signing_secrets(self):
+        local = jobs(load_workflows()["release.yml"])["build-local-artifacts"]
+        build = next(s for s in local["steps"] if s.get("name") == "Build artifacts")
+        self.assertMacSigning(local, build, "startsWith(github.ref, 'refs/heads/release-') && "
+                              "contains(join(matrix.targets, ','), '-apple-darwin')")
+        # Nowhere else: not in any other job, nor in any other workflow.
+        for name in workflow_files():
+            text = read(name)
+            for secret in self.SIGNING_SECRETS:
+                want = {"release.yml": 1, "prerelease-extra.yml": 1}.get(name, 0)
+                self.assertEqual(text.count(f"secrets.{secret} "), want, (name, secret))
+            want = {"release.yml": 1, "prerelease-extra.yml": 1}.get(name, 0)
+            self.assertEqual(text.count("'macos-signing'"), want, name)
+
+    def test_the_gate_and_release_extra_check_the_mac_signature(self):
+        gate = jobs(load_workflows()["release-gate.yml"])["promote"]
+        names = [s.get("name") for s in gate["steps"]]
+        check = names.index("Check the Mac signature")
+        # After the files are fetched, before they are attested and released.
+        self.assertLess(names.index("Fetch the prerelease run's files for the release"), check)
+        self.assertLess(check, names.index("Attest"))
+        self.assertEqual(gate["steps"][check]["run"],
+                         ".github/scripts/macos-signature.sh artifacts/irsync-*-apple-darwin.tar.xz")
+        extra = jobs(load_workflows()["release-extra.yml"])["add"]
+        names = [s.get("name") for s in extra["steps"]]
+        check = names.index("Check the Mac signature")
+        self.assertLess(names.index("Pick the tarballs to add"), check)
+        self.assertLess(check, names.index("Attest"))
+
     def test_prerelease_extra_runs_tier_3_by_hand_only(self):
         wf = load_workflows()["prerelease-extra.yml"]
         self.assertEqual(set(triggers(wf)), {"workflow_dispatch"})
@@ -1241,7 +1282,8 @@ class PrereleaseTests(unittest.TestCase):
         self.assertIs(mac["continue-on-error"], True)
         build = next(s for s in mac["steps"] if s.get("name") == "Build")
         self.assertEqual(build["run"], "packaging/dist/build.sh")
-        self.assertEqual(build["env"], {"CARGO_DIST_TARGET": "x86_64-apple-darwin"})
+        self.assertEqual(build["env"]["CARGO_DIST_TARGET"], "x86_64-apple-darwin")
+        self.assertMacSigning(mac, build, "startsWith(github.ref, 'refs/heads/release-')")
         self.assertNotIn("ci.sh", read("prerelease-extra.yml"))
         # Nothing starts or calls it; only a person does.
         for name in workflow_files():
