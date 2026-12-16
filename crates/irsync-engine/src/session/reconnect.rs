@@ -302,7 +302,8 @@ pub(crate) fn not_answering(name: &str) -> String {
         "{name} did not answer. On {name}, check that the daemon is running: \
          systemctl --user status irsync (Linux) or launchctl list \
          org.irsync.daemon (macOS). Its log: journalctl --user -u irsync for a \
-         systemd service, else ~/.local/state/irsync/daemon.log. To start it again \
+         systemd service, ~/Library/Logs/irsync/daemon.log on macOS, else \
+         ~/.local/state/irsync/daemon.log. To start it again \
          from here: irsync pair {name}"
     )
 }

@@ -180,6 +180,11 @@ pub static KEYS: &[Key] = &[
     with("daemon.allow_root", Bool, || {
         one(Settings::default().daemon.allow_root)
     }),
+    with("daemon.log_size", Str, || {
+        one(super::settings::format_log_size(
+            Settings::default().daemon.log_size,
+        ))
+    }),
     key("telemetry", Table),
     // No export unless set.
     key("telemetry.otlp_endpoint", Url),

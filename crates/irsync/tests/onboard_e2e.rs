@@ -1750,7 +1750,7 @@ fn pair_makes_a_systemd_user_service() {
     w.service = true;
     let err = w.pair("myserver");
     let unit = std::fs::read_to_string(w.unit()).unwrap();
-    assert!(unit.contains(irsync_cli::ssh::service::MARKER), "{unit}");
+    assert!(unit.contains(irsync_cli::service::MARKER), "{unit}");
     let log = w.service_log();
     assert!(
         log.contains("systemctl --user enable --now irsync"),

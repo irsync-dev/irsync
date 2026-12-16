@@ -687,6 +687,33 @@ fn daemon_dormant_session_limit_defaults_to_25() {
 }
 
 #[test]
+fn daemon_log_size_defaults_to_10_mib() {
+    let c = Config::parse("", Path::new("c")).unwrap();
+    assert_eq!(c.settings.daemon.log_size, 10 << 20);
+    let set = |v: &str| {
+        let text = format!("[daemon]\nlog_size = {v}\n");
+        Config::parse(&text, Path::new("c")).map(|c| c.settings.daemon.log_size)
+    };
+    assert_eq!(set("\"64KiB\"").unwrap(), 64 << 10);
+    assert_eq!(set("\"5M\"").unwrap(), 5 << 20);
+    assert_eq!(set("\"2mib\"").unwrap(), 2 << 20);
+    assert_eq!(set("\"1GB\"").unwrap(), 1_000_000_000);
+    assert_eq!(set("\"1048576\"").unwrap(), 1 << 20);
+    // Too small to hold a few lines, no number, an unknown unit, no string.
+    for bad in [
+        "\"1KiB\"",
+        "\"0\"",
+        "\"MiB\"",
+        "\"5 parsecs\"",
+        "\"-1M\"",
+        "5",
+    ] {
+        let e = set(bad).unwrap_err().to_string();
+        assert!(e.contains("c:2"), "{bad}: {e}");
+    }
+}
+
+#[test]
 fn daemon_allow_root_defaults_off() {
     let c = Config::parse("", Path::new("c")).unwrap();
     assert!(!c.settings.daemon.allow_root);

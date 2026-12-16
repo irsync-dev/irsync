@@ -685,6 +685,10 @@ irsync pair
 
   Set a server up over ssh and save it as a server. See irsync pair.
 
+irsync setup
+
+  Set this machine up as a client, a daemon or both. See irsync setup.
+
 irsync remote
 
   Manage a server's exports, clients and grants from this client. See
@@ -797,10 +801,60 @@ Any other sync option given before a command is an error, for example
 -a is a sync option and cannot be used with 'gc'. That holds for sync and list
 too: write irsync sync -av …, not irsync -av sync ….
 
+irsync setup
+
+    irsync setup [--client=yes|no] [--daemon=yes|no]
+                 [--yes] [--no-service] [--config PATH]
+                 [--identity FILE] [--passphrase-file PATH] [-q]
+
+Sets this machine up as a client, a daemon or both, and keeps it set up.
+
+- As a client it makes the client's key, when there is none.
+- As a daemon it makes the daemon's key, when there is none, and starts the
+  daemon as a user service: a systemd service on Linux, a launchd agent on
+  macOS, as irsync pair does on a server (see “Run the daemon as a user
+  service” in the book). With no service manager, or with --no-service, it
+  starts the daemon in the background, until the machine reboots.
+
+It asks what the flags leave open: "Use this machine as a client?" (Enter
+means yes) and "Run a daemon on this machine?" (no default; answer y or n).
+--yes asks nothing and takes a client without a daemon. With no terminal to
+ask on, as in a script, it does the same and says so.
+
+Run it again, after an upgrade say: a machine that has a role already keeps
+what it has and is asked nothing. A daemon that runs another build is
+restarted on this one. A flag still adds a role or takes one away: --daemon=no
+stops the daemon and removes the service file irsync wrote. --client=no and
+--daemon=no never remove a key. On Windows there is no daemon role yet:
+--daemon=yes is refused.
+
+It says on stderr what it did, ending with how the daemon runs and where its
+log is. On stdout it prints one line per role, as irsync id list does: client
+or daemon, a space, then the EndpointId. A new client key is encrypted with
+--passphrase-file when that is given; the daemon's key never is, since a
+service starts it with no one to type a passphrase.
+
+--client=yes|no
+
+  Set this machine up as a client, or not. Asked when not given.
+
+--daemon=yes|no
+
+  Run a daemon here, or stop the one irsync set up. Asked when not given.
+
+--yes
+
+  Ask nothing: a client and no daemon, for what the flags leave open.
+
+--no-service
+
+  Start the daemon in the background, not as a user service.
+
 irsync daemon
 
     irsync daemon [--config PATH] [--passphrase-file PATH]
                   [--listen ADDR]... [-v] [-q]
+                  [--log-file FILE] [--log-size SIZE]
                   [--run-as-root-i-know-what-i-am-doing]
 
 Serves the exports in the config file to the peers they are granted to, until
@@ -831,6 +885,18 @@ the [daemon] settings.
   Bind this socket (ip:port, [ipv6]:port or host:port; port 0 lets the system
   pick) instead of the config's listen list. Repeatable, at most one IPv4 and
   one IPv6.
+
+--log-file FILE
+
+  Write the log to FILE instead of stderr, and keep it small: at 10 MiB
+  (--log-size) FILE moves to FILE.1, replacing the one there, and a new FILE
+  begins. irsync setup runs the daemon with it wherever systemd does not keep
+  the log.
+
+--log-size SIZE
+
+  The size at which --log-file moves to FILE.1, such as 50MiB; at least 64KiB.
+  Overrides log_size (irsync.toml(5)) under [daemon], whose default is 10MiB.
 
 --run-as-root-i-know-what-i-am-doing
 
@@ -1657,12 +1723,21 @@ daemon.addr
   passes them to the client, so the first sync to a daemon it just started
   does not wait for the daemon to appear in the DHT or DNS.
 
-daemon.log
+daemon.log, daemon.log.1
 
-  The log of a daemon that irsync pair started in the background or made a
-  launchd agent on macOS, at info level (-vv). A daemon that runs as a systemd
-  service logs to the service manager (journalctl --user -u irsync). A daemon
-  you start yourself logs to stderr instead.
+  The log of a daemon that irsync setup or irsync pair started in the
+  background, at info level (-vv); on macOS it is in ~/Library/Logs/irsync/
+  instead, for the launchd agent too. The daemon keeps it small itself: at 10
+  MiB the log moves to daemon.log.1 and a new one begins, so at most about 20
+  MiB stay. log_size (irsync.toml(5)) under [daemon] changes the 10 MiB. A
+  daemon that runs as a systemd service logs to the service manager
+  (journalctl --user -u irsync). A daemon you start yourself logs to stderr,
+  or to the file its --log-file names.
+
+daemon.err
+
+  Beside daemon.log: what such a daemon printed before its log was open, such
+  as the error it stopped with at start. Begun afresh each time it starts.
 
 Each database holds:
 
@@ -1677,7 +1752,8 @@ Exports with the same path share one database.
 
 The databases hold the name and hashes of every file in the root. The index
 directory is therefore kept at mode 0700, and irsync creates a missing state
-directory with mode 0700 too. daemon.log is created with mode 0600.
+directory with mode 0700 too. daemon.log and daemon.err are created with mode
+0600.
 
 The whole directory is safe to delete. The next sync rebuilds what it needs,
 at the cost of hashing files again and of losing the sessions that could have
@@ -1718,12 +1794,11 @@ the manual pages come only if they sit beside the client's irsync. It replaces
 an irsync there when the client runs a different build. It does not touch an
 irsync installed elsewhere. Over ssh it then runs irsync ssh-setup, a hidden
 command that grants the client, makes the daemon's key when it is missing and
-starts the daemon, as a user service when it can:
+starts the daemon as irsync setup does, as a user service when it can:
 ~/.config/systemd/user/irsync.service on Linux or
 ~/Library/LaunchAgents/org.irsync.daemon.plist on macOS, each marked "Written
-by irsync pair". The server's config, keys and state are the usual ones above;
-a daemon it starts in the background writes daemon.log in the state directory.
-pair cannot set up a Windows server yet.
+by irsync pair". The server's config, keys, state and daemon.log are the usual
+ones above. pair cannot set up a Windows server yet.
 
 In the synced trees
 

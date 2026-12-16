@@ -428,6 +428,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 "debug_addr" => Text(&mut d.debug_addr),
                 "allow_all_paths" => Bool(&mut d.allow_all_paths),
                 "allow_root" => Bool(&mut d.allow_root),
+                "log_size" => Text(&mut d.log_size),
                 _ => return None,
             };
             (f, &mut d.key_comments)

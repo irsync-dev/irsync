@@ -12,8 +12,8 @@ use super::exports::{name_problem, not_absolute};
 use super::names::{invalid_name, valid_name};
 use super::servers::beside_address;
 use super::settings::{
-    listen_problem, parallel_problem, parse_debug_addr, Congestion, OtlpProtocol, PqKeyExchange,
-    Relay, Spelled,
+    listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Congestion, OtlpProtocol,
+    PqKeyExchange, Relay, Spelled,
 };
 use super::{duration, expand_tilde, keys, line_of, ConfigError};
 use crate::identity::parse_endpoint_id;
@@ -93,6 +93,8 @@ struct RawDaemon {
     allow_root: Option<bool>,
     #[serde(default, deserialize_with = "de_opt_duration")]
     direct_timeout: Option<Duration>,
+    #[serde(default, deserialize_with = "de_opt_log_size")]
+    log_size: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +242,13 @@ fn de_opt_listen<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<HostPort>
 fn de_opt_debug_addr<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let s = String::deserialize(d)?;
     parse_debug_addr(&s).map_err(serde::de::Error::custom)?;
+    Ok(Some(s))
+}
+
+/// The log size as written, once [`parse_log_size`] accepts it.
+fn de_opt_log_size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let s = String::deserialize(d)?;
+    parse_log_size(&s).map_err(serde::de::Error::custom)?;
     Ok(Some(s))
 }
 
@@ -406,6 +415,7 @@ fn daemon(r: RawDaemon) -> pb::Daemon {
         allow_all_paths: r.allow_all_paths,
         allow_root: r.allow_root,
         direct_timeout: r.direct_timeout.map(duration::to_proto),
+        log_size: r.log_size,
         ..Default::default()
     }
 }

@@ -1,6 +1,9 @@
-//! The user service `irsync pair` makes of the daemon on the server, so it
-//! starts again after a reboot: the files it writes, and the systemd or
-//! launchd commands that load and start them.
+//! The user service irsync makes of the daemon (`irsync setup`, and
+//! `irsync pair` on the server), so it starts again after a reboot: the
+//! files it writes, and the systemd or launchd commands that load and start
+//! them. [`daemon`] starts, keeps and stops the daemon itself.
+
+pub mod daemon;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -43,14 +46,20 @@ pub fn unit_path(home: &Path, m: Manager) -> PathBuf {
 
 /// The arguments the service runs `exe` with. The config is always
 /// named: the service manager's environment (`XDG_CONFIG_HOME`, say) may
-/// differ from the ssh session's that found it.
-fn args(config: &Path) -> Vec<String> {
-    vec![
+/// differ from the ssh session's that found it. With `log`, the daemon
+/// writes its log there and keeps it small itself.
+fn args(config: &Path, log: Option<&Path>) -> Vec<String> {
+    let mut v = vec![
         "daemon".to_string(),
         "-vv".to_string(),
         "--config".to_string(),
         config.to_string_lossy().into_owned(),
-    ]
+    ];
+    if let Some(log) = log {
+        v.push("--log-file".to_string());
+        v.push(log.to_string_lossy().into_owned());
+    }
+    v
 }
 
 /// A systemd word: in double quotes, `\\` and `"` escaped, `%` doubled.
@@ -85,12 +94,15 @@ fn xml_unescape(s: &str) -> String {
 
 /// The service file for `m` that runs `exe daemon -vv --config config`.
 /// `exe` and `config` are written out in full, not as `%h` or `$HOME`.
-/// launchd keeps no output of its own, so the agent's goes to `log`.
+/// A systemd service logs to the journal. launchd keeps no log, so the
+/// agent's daemon writes its own to `log` (`--log-file`), and launchd's
+/// output file, [`daemon::err_path`] beside it, catches only what comes
+/// before that log is open.
 pub fn unit_text(m: Manager, exe: &Path, config: &Path, log: &Path) -> String {
     let exe = exe.to_string_lossy();
-    let rest = args(config);
     match m {
         Manager::Systemd => {
+            let rest = args(config, None);
             let mut words = vec![systemd_word(&exe)];
             words.extend(rest.iter().map(|a| systemd_word(a)));
             format!(
@@ -100,11 +112,12 @@ pub fn unit_text(m: Manager, exe: &Path, config: &Path, log: &Path) -> String {
             )
         }
         Manager::Launchd => {
+            let rest = args(config, Some(log));
             let strings: String = std::iter::once(exe.as_ref())
                 .chain(rest.iter().map(|s| s.as_str()))
                 .map(|s| format!("<string>{}</string>", xml_escape(s)))
                 .collect();
-            let log = xml_escape(&log.to_string_lossy());
+            let log = xml_escape(&daemon::err_path(log).to_string_lossy());
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                  <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -412,11 +425,6 @@ pub fn query(m: Manager, deadline: Duration) -> Result<bool, String> {
     }
 }
 
-/// Where the daemon's log is, in its state directory.
-pub fn daemon_log(state_dir: &Path) -> PathBuf {
-    state_dir.join("daemon.log")
-}
-
 /// The user service manager this session can talk to, if any: the one the
 /// platform has ([`irsync_engine::platform::service_manager`]), when it answers. A
 /// systemd user instance answers when `systemctl --user show-environment`
@@ -568,6 +576,15 @@ pub fn activate(m: Manager, home: &Path, restart: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Has the service manager forget a service file that was removed:
+/// systemd re-reads its units; launchd needs nothing.
+pub fn forget(m: Manager) -> Result<(), String> {
+    match m {
+        Manager::Systemd => run("systemctl", &["--user", "daemon-reload"]).map(|_| ()),
+        Manager::Launchd => Ok(()),
+    }
+}
+
 /// Stops the service and keeps it from starting again (after a reboot
 /// too), so a daemon started in the background is the only one. The
 /// service file stays. A launchd agent is also disabled, in every domain
@@ -662,23 +679,30 @@ mod tests {
     fn launchd_plist_runs_this_binary() {
         let t = text(Manager::Launchd, EXE);
         assert!(t.contains("<key>Label</key><string>org.irsync.daemon</string>"));
-        assert!(t.contains(
-            "<string>/h/.local/bin/irsync</string><string>daemon</string><string>-vv</string>\
-             <string>--config</string><string>/h/.config/irsync/irsync.toml</string>"
-        ));
-        assert!(t.contains("<key>RunAtLoad</key><true/>"));
-        assert!(t.contains("<key>KeepAlive</key><true/>"));
-        assert!(t.contains(MARKER));
+        // The daemon writes its own log and keeps it small; launchd's
+        // output file only catches what comes before the log is open.
         assert!(
             t.contains(
-                "<key>StandardOutPath</key><string>/h/.local/state/irsync/daemon.log</string>"
+                "<string>/h/.local/bin/irsync</string><string>daemon</string><string>-vv</string>\
+                 <string>--config</string><string>/h/.config/irsync/irsync.toml</string>\
+                 <string>--log-file</string><string>/h/.local/state/irsync/daemon.log</string>"
             ),
             "{t}"
         );
+        assert!(t.contains("<key>RunAtLoad</key><true/>"));
+        assert!(t.contains("<key>KeepAlive</key><true/>"));
+        assert!(t.contains(MARKER));
+        // Beside the log, joined the way this system joins paths.
+        let err = daemon::err_path(Path::new(LOG));
+        let err = err.to_string_lossy();
         assert!(
-            t.contains(
-                "<key>StandardErrorPath</key><string>/h/.local/state/irsync/daemon.log</string>"
-            ),
+            t.contains(&format!("<key>StandardOutPath</key><string>{err}</string>")),
+            "{t}"
+        );
+        assert!(
+            t.contains(&format!(
+                "<key>StandardErrorPath</key><string>{err}</string>"
+            )),
             "{t}"
         );
         let t = unit_text(
@@ -692,8 +716,11 @@ mod tests {
             t.contains("<string>--config</string><string>/c/x.toml</string>"),
             "{t}"
         );
+        let err = daemon::err_path(Path::new("/s<1>/daemon.log"));
+        let err = xml_escape(&err.to_string_lossy());
+        assert!(err.contains("/s&lt;1&gt;"), "{err}");
         assert!(
-            t.contains("<key>StandardOutPath</key><string>/s&lt;1&gt;/daemon.log</string>"),
+            t.contains(&format!("<key>StandardOutPath</key><string>{err}</string>")),
             "{t}"
         );
     }

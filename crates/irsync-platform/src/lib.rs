@@ -141,6 +141,15 @@ impl Platform {
         }
     }
 
+    /// Whether `irsync setup` sets a daemon up here: makes its key and runs
+    /// it as a user service or in the background. Not on Windows yet.
+    pub const fn sets_up_a_daemon(self) -> bool {
+        match self {
+            Platform::Unix => true,
+            Platform::Windows => false,
+        }
+    }
+
     /// Whether the byte `b` separates the components of a path on this kind
     /// of system: `/` on Unix; `\` and `/` on Windows. Both are ASCII, so
     /// they never occur inside a longer UTF-8 or WTF-8 sequence.
@@ -173,6 +182,19 @@ pub const fn service_manager() -> Option<ServiceManager> {
         Some(ServiceManager::Launchd)
     } else {
         None
+    }
+}
+
+/// The directory the daemon's own log goes in: `~/Library/Logs/irsync` on
+/// macOS, where the Console app shows it, when there is a home; else the
+/// state directory `state_dir`.
+pub fn daemon_log_dir(
+    home: Option<&std::path::Path>,
+    state_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    match home {
+        Some(h) if cfg!(target_os = "macos") => h.join("Library/Logs/irsync"),
+        _ => state_dir.to_path_buf(),
     }
 }
 
@@ -447,4 +469,23 @@ pub struct Open {
 pub enum LinkKind {
     File,
     Dir,
+}
+
+#[cfg(test)]
+mod daemon_log_dir_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn the_daemon_log_is_in_library_logs_on_a_mac_else_in_the_state_dir() {
+        let (home, state) = (Path::new("/h"), Path::new("/h/.local/state/irsync"));
+        let want = if Os::CURRENT == Os::MacOs {
+            Path::new("/h/Library/Logs/irsync")
+        } else {
+            state
+        };
+        assert_eq!(daemon_log_dir(Some(home), state), want);
+        // Without a home, always the state directory.
+        assert_eq!(daemon_log_dir(None, state), state);
+    }
 }

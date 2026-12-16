@@ -78,6 +78,7 @@ message Daemon {
   optional bool allow_all_paths = 18;
   optional bool allow_root = 19;
   google.protobuf.Duration direct_timeout = 20;
+  optional string log_size = 21;
 }
 
 message Telemetry {

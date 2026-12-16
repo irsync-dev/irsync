@@ -20,15 +20,14 @@ pub fn send_stop(_pid: u32) -> anyhow::Result<()> {
     anyhow::bail!(NOT_YET)
 }
 
-/// Not on Windows yet (`Unsupported`): the daemon is never started, so
-/// no log is opened for it.
-pub fn open_log(_log: &Path) -> std::io::Result<File> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        NOT_YET,
-    ))
+/// Opens the daemon's log `log` to append to, made if missing. Windows
+/// has no modes; the file takes the folder's permissions.
+pub fn open_log(log: &Path) -> std::io::Result<File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
 }
 
-/// Does nothing: on Windows [`open_log`] fails first, so no daemon is
-/// started.
+/// Does nothing: no daemon is started in the background on Windows yet.
 pub fn new_session(_cmd: &mut Command) {}

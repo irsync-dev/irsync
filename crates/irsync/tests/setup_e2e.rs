@@ -1,0 +1,328 @@
+//! `irsync setup`: the roles it gives a machine, the keys it makes, and
+//! the daemon it starts, keeps and stops. Also `irsync daemon --log-file`,
+//! the log a daemon outside systemd keeps small itself.
+#![cfg(unix)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use common::bin::{client_key, irsync_command};
+use irsync_daemon::daemon_lock::probe;
+
+/// Stand-ins for systemctl and loginctl.
+#[cfg(target_os = "linux")]
+fn fake_service_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-service-bin")
+}
+
+/// A home with an offline daemon config; kills any daemon left in it.
+struct Home {
+    dir: tempfile::TempDir,
+    /// Run with the fake systemd user session (Linux only).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    systemd: bool,
+}
+
+impl Home {
+    fn new() -> Home {
+        let h = Home {
+            dir: tempfile::tempdir().unwrap(),
+            systemd: false,
+        };
+        let cfg = h.path().join(".config/irsync");
+        std::fs::create_dir_all(&cfg).unwrap();
+        irsync_engine::fs::private::write(
+            cfg.join("irsync.toml"),
+            "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
+             listen = [\"127.0.0.1:0\"]\ndht = false\ndns = false\nmdns = false\n",
+        )
+        .unwrap();
+        h
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn state(&self) -> PathBuf {
+        self.path().join(".local/state/irsync")
+    }
+
+    fn daemon_key(&self) -> PathBuf {
+        self.path().join(".config/irsync/daemon_ed25519")
+    }
+
+    /// Where the daemon keeps its own log.
+    fn log(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.path().join("Library/Logs/irsync/daemon.log")
+        } else {
+            self.state().join("daemon.log")
+        }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn service_log(&self) -> String {
+        std::fs::read_to_string(self.path().join("service.log")).unwrap_or_default()
+    }
+
+    /// `irsync args` with no terminal on stdin.
+    fn irsync(&self, args: &[&str]) -> Output {
+        let mut cmd = irsync_command(self.path());
+        cmd.args(args)
+            .env_remove("IRSYNC_PASSPHRASE")
+            .env_remove("RUST_LOG")
+            .env("FAKE_SERVICE_LOG", self.path().join("service.log"))
+            .stdin(Stdio::null());
+        // Never the real service manager of this machine.
+        #[cfg(target_os = "linux")]
+        if self.systemd {
+            cmd.env("IRSYNC_TEST_SERVICE_BIN_DIR", fake_service_bin());
+        } else {
+            cmd.env("IRSYNC_TEST_SERVICE_BIN_DIR", self.path().join("no-tools"));
+        }
+        #[cfg(not(target_os = "linux"))]
+        cmd.env("IRSYNC_TEST_SERVICE_BIN_DIR", self.path().join("no-tools"));
+        cmd.output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> (String, String) {
+        let o = self.irsync(args);
+        let (out, err) = (text(&o.stdout), text(&o.stderr));
+        assert!(o.status.success(), "irsync {args:?}: {err}");
+        (out, err)
+    }
+
+    /// The pid of the daemon holding the lock, once it does.
+    fn daemon_pid(&self) -> Option<u32> {
+        probe(&self.state()).map(|i| i.pid).filter(|&p| p != 0)
+    }
+
+    fn wait_for_no_daemon(&self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.daemon_pid().is_some() {
+            assert!(Instant::now() < deadline, "the daemon did not stop");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if let Some(pid) = self.daemon_pid() {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        }
+        if let Ok(pid) = std::fs::read_to_string(self.path().join(".fake-service.pid")) {
+            let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+        }
+    }
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// The EndpointId `id show` prints for `role`.
+fn id_of(h: &Home, role: &str) -> String {
+    let args: &[&str] = if role == "daemon" {
+        &["id", "show", "--daemon"]
+    } else {
+        &["id", "show"]
+    };
+    h.ok(args).0.trim().lines().last().unwrap().to_string()
+}
+
+#[test]
+fn setup_yes_on_a_fresh_home_makes_only_the_client_key() {
+    let h = Home::new();
+    let (out, err) = h.ok(&["setup", "--yes"]);
+    assert!(client_key(h.path()).exists(), "{err}");
+    assert!(!h.daemon_key().exists(), "{err}");
+    assert!(err.contains("made the client identity"), "{err}");
+    assert!(h.daemon_pid().is_none());
+    assert_eq!(out, format!("client {}\n", id_of(&h, "client")));
+}
+
+#[test]
+fn setup_without_a_terminal_takes_the_defaults_and_says_so() {
+    let h = Home::new();
+    let (_, err) = h.ok(&["setup"]);
+    assert!(err.contains("no terminal to ask"), "{err}");
+    assert!(err.contains("--daemon=yes"), "{err}");
+    assert!(client_key(h.path()).exists(), "{err}");
+    assert!(!h.daemon_key().exists(), "{err}");
+}
+
+#[test]
+fn setup_with_both_roles_off_makes_nothing() {
+    let h = Home::new();
+    let (out, _) = h.ok(&["setup", "--client=no", "--daemon=no"]);
+    assert_eq!(out, "");
+    assert!(!client_key(h.path()).exists());
+    assert!(!h.daemon_key().exists());
+}
+
+#[test]
+fn a_second_run_keeps_the_client_key() {
+    let h = Home::new();
+    h.ok(&["setup", "--yes"]);
+    let id = id_of(&h, "client");
+    let (out, err) = h.ok(&["setup"]);
+    assert!(!err.contains("made the client identity"), "{err}");
+    assert!(
+        !err.contains("no terminal to ask"),
+        "a second run asks nothing: {err}"
+    );
+    assert_eq!(out, format!("client {id}\n"));
+}
+
+#[test]
+fn the_daemon_role_without_a_service_runs_in_the_background_and_logs_to_its_own_file() {
+    let h = Home::new();
+    let (out, err) = h.ok(&["setup", "--client=no", "--daemon=yes", "--no-service"]);
+    assert!(h.daemon_key().exists(), "{err}");
+    assert!(!client_key(h.path()).exists(), "{err}");
+    assert!(err.contains("made the daemon identity"), "{err}");
+    assert!(err.contains("started the daemon"), "{err}");
+    assert!(err.contains("in the background"), "{err}");
+    assert!(err.contains(&h.log().display().to_string()), "{err}");
+    assert_eq!(out, format!("daemon {}\n", id_of(&h, "daemon")));
+    let pid = h.daemon_pid().expect("a running daemon");
+    let log = std::fs::read_to_string(h.log()).unwrap();
+    assert!(log.contains("starting irsync"), "{log}");
+    assert!(h.log().with_file_name("daemon.err").exists());
+
+    // Again, with no flags: the daemon is kept, nothing is asked or made.
+    let (_, err) = h.ok(&["setup", "--no-service"]);
+    assert_eq!(h.daemon_pid(), Some(pid), "{err}");
+    assert!(!err.contains("no terminal to ask"), "{err}");
+    assert!(!err.contains("started the daemon"), "{err}");
+    assert!(!client_key(h.path()).exists(), "{err}");
+
+    // Taken away: the daemon stops, its key stays.
+    let (_, err) = h.ok(&["setup", "--daemon=no"]);
+    assert!(err.contains("stopped the daemon"), "{err}");
+    h.wait_for_no_daemon();
+    assert!(h.daemon_key().exists(), "{err}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_daemon_role_with_systemd_writes_the_unit_and_removes_it_again() {
+    let mut h = Home::new();
+    h.systemd = true;
+    let unit = h.path().join(".config/systemd/user/irsync.service");
+    let (_, err) = h.ok(&["setup", "--client=no", "--daemon=yes"]);
+    let text = std::fs::read_to_string(&unit).unwrap();
+    // The journal keeps a systemd service's log.
+    assert!(!text.contains("--log-file"), "{text}");
+    assert!(
+        h.service_log()
+            .contains("systemctl --user enable --now irsync"),
+        "{}",
+        h.service_log()
+    );
+    assert!(err.contains("systemd user service"), "{err}");
+
+    let (_, err) = h.ok(&["setup", "--daemon=no"]);
+    assert!(
+        h.service_log()
+            .contains("systemctl --user disable --now irsync"),
+        "{}",
+        h.service_log()
+    );
+    assert!(!unit.exists(), "{err}");
+    assert!(h.daemon_key().exists(), "{err}");
+}
+
+/// Starts the daemon on `log`, which already holds 100 KiB, with `args`
+/// added; returns once it has logged its start, and whether the old
+/// lines went to `log.1`.
+fn rotated_at_start(h: &Home, log: &Path, args: &[&str]) -> bool {
+    std::fs::write(log, "old line\n".repeat(100 * 1024 / 9)).unwrap();
+    let old = log.with_file_name("my.log.1");
+    let mut child = irsync_command(h.path())
+        .args(["daemon", "-vv", "--log-file"])
+        .arg(log)
+        .args(args)
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .contains("starting irsync")
+    {
+        assert!(Instant::now() < deadline, "no log in {}", log.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let rotated = std::fs::read_to_string(&old).is_ok_and(|s| s.starts_with("old line"));
+    let _ = std::fs::remove_file(&old);
+    rotated
+}
+
+#[test]
+fn the_log_size_comes_from_the_flag_else_from_the_config() {
+    let h = Home::new();
+    h.ok(&["id", "add", "daemon"]);
+    let log = h.path().join("my.log");
+    // The default, 10 MiB, leaves 100 KiB where it is.
+    assert!(!rotated_at_start(&h, &log, &[]));
+    h.ok(&["config", "set", "daemon.log_size", "64KiB"]);
+    assert!(rotated_at_start(&h, &log, &[]));
+    // The flag wins over the config.
+    assert!(!rotated_at_start(&h, &log, &["--log-size", "1MiB"]));
+    h.ok(&["config", "unset", "daemon.log_size"]);
+    assert!(rotated_at_start(&h, &log, &["--log-size", "64KiB"]));
+}
+
+#[test]
+fn a_bad_log_size_flag_is_refused() {
+    let h = Home::new();
+    let o = irsync_command(h.path())
+        .args(["daemon", "--log-size", "1KiB"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("64KiB"), "{}", text(&o.stderr));
+}
+
+#[test]
+fn the_daemon_writes_its_log_to_the_log_file_and_not_to_stderr() {
+    let h = Home::new();
+    h.ok(&["id", "add", "daemon"]);
+    let log = h.path().join("my.log");
+    let mut child = irsync_command(h.path())
+        .args(["daemon", "-vv", "--log-file"])
+        .arg(&log)
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .contains("starting irsync")
+    {
+        assert!(Instant::now() < deadline, "no log in {}", log.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let o = child.wait_with_output().unwrap();
+    assert!(
+        !text(&o.stderr).contains("starting irsync"),
+        "{}",
+        text(&o.stderr)
+    );
+}

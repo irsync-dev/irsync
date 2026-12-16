@@ -140,6 +140,7 @@ fn report_roundtrips() {
                     dht: dht.clone(),
                     daemon: d.clone(),
                     log: PathBuf::from("/home/u/.local/state/irsync/daemon.log"),
+                    state: Some(PathBuf::from("/home/u/.local/state/irsync")),
                     relay: g
                         .eq(&GrantOutcome::Added)
                         .then(|| "https://relay.example.net./".parse().unwrap()),
@@ -151,7 +152,7 @@ fn report_roundtrips() {
                     } else {
                         Vec::new()
                     },
-                    service: irsync_cli::ssh::service::ServiceOutcome::Skipped,
+                    service: irsync_cli::service::ServiceOutcome::Skipped,
                 };
                 let text = r.to_lines();
                 assert_eq!(SetupReport::parse(&text).unwrap(), r, "{text}");
@@ -172,7 +173,15 @@ fn fresh_home_generates_grants_starts() {
     assert_eq!(r.grant, GrantOutcome::Added);
     assert_eq!(r.daemon, DaemonOutcome::Started);
     assert_eq!(r.version, *irsync_engine::build_info::LONG_VERSION);
-    assert_eq!(r.log, home.state().join("daemon.log"));
+    // The daemon's own log: in ~/Library/Logs on a Mac, else in its state.
+    let log_dir = if cfg!(target_os = "macos") {
+        home.path().join("Library/Logs/irsync")
+    } else {
+        home.state()
+    };
+    assert_eq!(r.log, log_dir.join("daemon.log"));
+    let log = std::fs::read_to_string(&r.log).unwrap_or_default();
+    assert!(log.contains("starting irsync"), "{log}");
     let doc = read_config(&home);
     // The client is saved under its host name, with all_paths = "rw".
     assert_eq!(doc["clients"]["myclient"]["all_paths"].as_str(), Some("rw"));

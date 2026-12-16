@@ -2610,6 +2610,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "rustls",
+ "tempfile",
  "tokio",
  "tonic",
  "tracing",

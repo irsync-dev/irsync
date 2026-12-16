@@ -1111,3 +1111,20 @@ fn the_daemon_does_not_reload() {
         assert!(!help.contains("reload"), "{args:?}: {help}");
     }
 }
+
+/// `irsync setup` sets up the client role; there is no daemon role on
+/// Windows yet, so asking for one is refused and makes nothing.
+#[test]
+fn setup_makes_the_client_key_and_refuses_a_daemon() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let o = common::irsync_bin(&home, &["setup", "--daemon=yes"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("no daemon on Windows yet"), "{err}");
+    assert!(!home.join(".irsync").join("id_ed25519").exists());
+    let out = bin_ok(&home, &["setup", "--yes"]);
+    assert!(home.join(".irsync").join("id_ed25519").is_file());
+    assert!(out.starts_with("client "), "{out}");
+}
