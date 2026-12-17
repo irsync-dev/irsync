@@ -239,7 +239,7 @@ pub struct FileWriter {
     #[cfg(feature = "test-hooks")]
     written: u64,
     #[cfg(feature = "test-hooks")]
-    fail_at: Option<u32>,
+    fail_at: Option<(u32, usize)>,
     #[cfg(feature = "test-hooks")]
     finalize_delay: Duration,
 }
@@ -1123,10 +1123,23 @@ impl FileWriter {
         self.sparse = sparse;
     }
 
-    /// Make the `pwrite` of chunk `idx` fail with `ENOSPC`.
+    /// Make the next write of chunk `idx` fail with `ENOSPC` once its first
+    /// `after` bytes are written. The one after it works again.
     #[cfg(feature = "test-hooks")]
-    pub fn fail_write_at(&mut self, idx: u32) {
-        self.fail_at = Some(idx);
+    pub fn fail_write_at(&mut self, idx: u32, after: usize) {
+        self.fail_at = Some((idx, after));
+    }
+
+    /// The failure [`FileWriter::fail_write_at`] asked for, if it is for a
+    /// write of chunk `idx`: after how many bytes.
+    #[cfg(feature = "test-hooks")]
+    fn take_failure(&mut self, idx: u32) -> Option<usize> {
+        self.fail_at.take_if(|(at, _)| *at == idx).map(|(_, n)| n)
+    }
+
+    #[cfg(not(feature = "test-hooks"))]
+    fn take_failure(&mut self, _idx: u32) -> Option<usize> {
+        None
     }
 
     /// Make `finalize` take `delay` longer, as slow storage would (reporting
@@ -1171,10 +1184,7 @@ impl FileWriter {
             io::Error::new(io::ErrorKind::InvalidInput, "chunk index out of range")
         })?;
         let meter = self.meter.clone();
-        #[cfg(feature = "test-hooks")]
-        let inject = self.fail_at == Some(idx);
-        #[cfg(not(feature = "test-hooks"))]
-        let inject = false;
+        let fail_after = self.take_failure(idx);
         let target = self.target();
         let (wrote, data) = tokio::task::spawn_blocking(move || {
             let data = match src {
@@ -1197,7 +1207,7 @@ impl FileWriter {
                 return Err(invalid(format!("chunk {idx} does not match its hash")));
             }
             let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
-            Ok((target.write(&data, c.offset, inject)?, data))
+            Ok((target.write(&data, c.offset, fail_after)?, data))
         })
         .await
         .map_err(io::Error::other)??;
@@ -1278,13 +1288,10 @@ impl FileWriter {
         if !hole {
             let (meter, bytes) = (self.meter.clone(), data.clone());
             let target = self.target();
-            #[cfg(feature = "test-hooks")]
-            let inject = self.fail_at == Some(idx);
-            #[cfg(not(feature = "test-hooks"))]
-            let inject = false;
+            let fail_after = self.take_failure(idx);
             let wrote = tokio::task::spawn_blocking(move || {
                 let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
-                target.write(&bytes, offset, inject)
+                target.write(&bytes, offset, fail_after)
             })
             .await
             .map_err(io::Error::other)??;
@@ -1802,12 +1809,12 @@ struct Wrote {
 
 impl Target {
     /// Writes `data` at `offset`, opening the `.part` first if it is not
-    /// open. `inject`: fail the write as a full disk does (a test hook).
-    /// An `Err` means that no `.part` is open that was not before.
-    fn write(self, data: &[u8], offset: u64, inject: bool) -> io::Result<Wrote> {
+    /// open. `fail_after`: fail as a full disk does once that many bytes are
+    /// written (a test hook). An `Err` means that no `.part` is open that was not before.
+    fn write(self, data: &[u8], offset: u64, fail_after: Option<usize>) -> io::Result<Wrote> {
         let zeros = self.sparse && data.iter().all(|&b| b == 0);
         // A write of the whole file gives a new `.part` its size too.
-        let fills = offset == 0 && data.len() as u64 == self.size && !zeros && !inject;
+        let fills = offset == 0 && data.len() as u64 == self.size && !zeros;
         let opened = match self.held {
             Some(_) => None,
             None => Some(open_sized_part(
@@ -1826,8 +1833,9 @@ impl Target {
         // A hole (`set_len` past the opened length) already reads as
         // zeros; below `hole_from` an earlier writer's bytes may be there.
         let hole = zeros && offset >= hole_from;
-        let res = if inject {
-            Err(crate::platform::no_space_error())
+        let res = if let Some(n) = fail_after {
+            crate::platform::write_all_at(file, &data[..n.min(data.len())], offset)
+                .and_then(|()| Err(crate::platform::no_space_error()))
         } else if hole {
             Ok(())
         } else {

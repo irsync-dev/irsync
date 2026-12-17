@@ -529,7 +529,7 @@ async fn write_error_keeps_partial_and_no_final_file() {
     let data = content(29);
     let cl = chunk_list(&data);
     let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-    w.fail_write_at(2);
+    w.fail_write_at(2, 0);
     write_all(&mut w, &data, &cl, &[0, 1]).await;
     let written = w.bytes_written();
     let err = w.write_chunk(2, piece(&data, &cl, 2)).await.unwrap_err();
@@ -545,6 +545,48 @@ async fn write_error_keeps_partial_and_no_final_file() {
     assert_eq!(p.ranges.ranges[0].length, cl.chunks[2].offset);
     drop(w);
     assert!(!final_path(&e.root).exists());
+}
+
+/// The first write of a small file is all of it, so the `.part` gets its
+/// size from that write. When it fails, at the start or part of the way,
+/// the next one must give the `.part` its size: here it comes in pieces
+/// and the last, all zeros, is left a hole.
+#[tokio::test]
+async fn a_failed_only_write_leaves_no_short_part() {
+    let mut data = content(37)[..3000].to_vec();
+    data.resize(6000, 0);
+    let cl = chunk_list(&data);
+    assert_eq!(cl.chunks.len(), 1);
+    for in_pieces in [false, true] {
+        for after in [0, 1000, 4000] {
+            let e = env();
+            let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+            w.set_sparse(true);
+            w.fail_write_at(0, after);
+            let failed = if in_pieces {
+                w.write_piece(0, 0, bytes(&data)).await
+            } else {
+                w.write_chunk(0, &data).await
+            };
+            assert_eq!(failed.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+            assert!(!w.is_open(), "kept a short .part open");
+            // The write got that far, and nothing sized the file before it.
+            assert_eq!(
+                fs::metadata(part_path(&e.root)).unwrap().len(),
+                after as u64
+            );
+            assert!(!final_path(&e.root).exists());
+
+            w.write_piece(0, 0, bytes(&data[..3000])).await.unwrap();
+            w.write_piece(0, 3000, bytes(&data[3000..])).await.unwrap();
+            w.complete_held(0).await.unwrap();
+            w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+            assert!(
+                fs::read(final_path(&e.root)).unwrap() == data,
+                "in pieces: {in_pieces}, failed after {after} bytes"
+            );
+        }
+    }
 }
 
 #[tokio::test]
