@@ -131,13 +131,18 @@ pub fn server_names(msg: &pb::Config) -> Vec<String> {
 
 /// The lines `server list` prints: `name: id`, then one indented
 /// `key = value` per other key, in the writer's order and spelling.
-pub fn server_list(msg: &pb::Config) -> Vec<String> {
+/// With `z32`, the id is followed by its z-base-32 spelling
+/// ([`id_text`](crate::identity::id_text)).
+pub fn server_list(msg: &pb::Config, z32: bool) -> Vec<String> {
     let mut out = Vec::new();
     for h in &msg.servers {
         let id = if h.endpoint_id.is_empty() {
             "(missing)".to_string()
         } else {
-            id_of(&h.endpoint_id).map_or_else(|| "(invalid)".to_string(), |id| id.to_string())
+            id_of(&h.endpoint_id).map_or_else(
+                || "(invalid)".to_string(),
+                |id| crate::identity::id_text(&id, z32),
+            )
         };
         out.push(format!("{}: {id}", h.name));
         // The writer does the spelling: write the host alone, without its

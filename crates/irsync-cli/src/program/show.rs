@@ -80,7 +80,7 @@ fn plain(facts: &Facts, files: &FilesArgs, redacted: bool) -> anyhow::Result<Str
     // The servers and clients sections are `server list` and
     // `client list`, line for line.
     let msg = manage::load_message(&paths.config)?;
-    let server_lines = manage::servers::server_list(&msg);
+    let server_lines = manage::servers::server_list(&msg, false);
     let client_lines = manage::clients::client_list(&msg);
     let key = files
         .identity

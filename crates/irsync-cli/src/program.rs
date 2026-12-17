@@ -1433,7 +1433,8 @@ fn run_server(s: &ServerArgs, log: LogArgs, files: &FilesArgs) -> i32 {
                 // Load first: a file that does not load is an error, not an
                 // empty list.
                 manage::load_first(&paths)?;
-                for line in manage::servers::server_list(&manage::load_message(&paths.config)?) {
+                let msg = manage::load_message(&paths.config)?;
+                for line in servers::server_list(&msg, log.extra()) {
                     println!("{line}");
                 }
                 Ok(())
@@ -1529,7 +1530,7 @@ fn existing_identity(
 fn run_id(i: &IdArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     // Parsing turns a bare `id` into its help.
     match i.cmd.as_ref().unwrap_or(&IdCmd::List) {
-        IdCmd::List => id_list(files),
+        IdCmd::List => id_list(files, log),
         IdCmd::Add { name, force } => id_add(files, log, (*name).into(), *force),
         IdCmd::Set { name, key } => id_set(files, log, (*name).into(), key),
         IdCmd::Remove { name, force } => id_remove(files, log, (*name).into(), *force),
@@ -1825,9 +1826,9 @@ fn id_show(f: &FilesArgs, log: LogArgs, daemon: bool, all: bool) -> i32 {
 }
 
 /// `irsync id list`: one `ROLE ENDPOINTID` line per identity this
-/// machine has, the client's first. Makes none. A key that cannot be
+/// machine has, the client's first; `-v` adds the id in z-base-32. Makes none. A key that cannot be
 /// looked at is an error, not an identity left out.
-fn id_list(f: &FilesArgs) -> i32 {
+fn id_list(f: &FilesArgs, log: LogArgs) -> i32 {
     finish(
         "id list",
         (|| {
@@ -1845,7 +1846,8 @@ fn id_list(f: &FilesArgs) -> i32 {
                         let secret =
                             irsync_engine::identity::load_identity_interactive(&key, &pass)
                                 .with_context(what)?;
-                        println!("{} {}", role.label(), secret.public());
+                        let id = irsync_engine::identity::id_text(&secret.public(), log.extra());
+                        println!("{} {id}", role.label());
                         any = true;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

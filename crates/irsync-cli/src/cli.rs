@@ -946,7 +946,8 @@ pub struct IdArgs {
 #[derive(Debug, Subcommand)]
 pub enum IdCmd {
     /// List the identities this machine has, one line each: `client` or
-    /// `daemon`, then its EndpointId. Makes none.
+    /// `daemon`, then its EndpointId. Makes none. -v adds the id in
+    /// z-base-32, as the daemon's DNS record spells it.
     #[command(visible_alias = "ls")]
     List,
     /// Make an identity: a new Ed25519 key, and its public key as `.pub`
@@ -1048,7 +1049,8 @@ pub enum ServerCmd {
         /// The new name.
         new: String,
     },
-    /// List servers.
+    /// List servers. -v adds each id in z-base-32, as the daemon's DNS
+    /// record spells it.
     #[command(visible_alias = "ls")]
     List,
 }
@@ -1303,6 +1305,13 @@ pub struct LogArgs {
     /// Print errors only, and no summary or progress. Wins over -v.
     #[arg(short, long, global = true)]
     pub quiet: bool,
+}
+
+impl LogArgs {
+    /// Whether a command prints its own extra output: `-v`, unless `-q`.
+    pub fn extra(self) -> bool {
+        self.verbose >= 1 && !self.quiet
+    }
 }
 
 /// The files every command reads. Global: accepted before or after the

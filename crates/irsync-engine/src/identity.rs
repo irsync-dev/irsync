@@ -454,6 +454,17 @@ pub fn read_public(path: &Path, comment: &str) -> Result<PublicIdentity, Identit
     })
 }
 
+/// `id` as the listings print it: in hex, and with `z32` also in
+/// z-base-32, the spelling in the name of a daemon's DNS record
+/// (`_iroh.<z32>.dns.iroh.link`), after a space.
+pub fn id_text(id: &EndpointId, z32: bool) -> String {
+    if z32 {
+        format!("{id} {}", id.to_z32())
+    } else {
+        id.to_string()
+    }
+}
+
 /// Parse an endpoint id in any format iroh prints (hex) or z-base-32.
 pub fn parse_endpoint_id(s: &str) -> Result<EndpointId, IdentityError> {
     let s = s.trim();

@@ -82,7 +82,8 @@ address, signs it with its own key, and sends it with an HTTPS `PUT` to
 whenever its relay changes. `<z32-id>` is the daemon's `EndpointId` written in
 z-base-32, a way to write the same 32 bytes in 52 letters and digits. The
 usual 64 hexadecimal characters do not fit in a DNS name, where each part
-may have at most 63.
+may have at most 63. `irsync id list -v` on the server and
+`irsync server list -v` on the client print both spellings.
 
 **Looking up.** The client asks in two ways at the same time, and uses
 whatever comes back:
