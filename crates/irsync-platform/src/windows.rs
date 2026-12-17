@@ -987,22 +987,51 @@ fn delete_pending(path: &Path) -> Option<io::Error> {
 /// delete), as [`open_read_nofollow`] does: a final link is opened itself
 /// and refused, a directory refused, links before it followed. `options`
 /// must not truncate: a truncating open of a link would change the link.
-fn open_nofollow(mut options: std::fs::OpenOptions, path: &Path) -> io::Result<File> {
-    let file = match options
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(native_path(path)?)
-    {
-        Ok(file) => file,
+fn open_nofollow(options: std::fs::OpenOptions, path: &Path) -> io::Result<File> {
+    open_nofollow_with(options, path, || {})
+}
+
+/// How often [`open_nofollow`] tries a file that Windows refuses with an
+/// "access denied" it finds no reason for. It does not wait in between, so
+/// one the user really may not open is still reported at once.
+const OPEN_TRIES: u32 = 3;
+
+/// [`open_nofollow`], which calls `denied` each time Windows answers
+/// "access denied", before it looks at `path` to find out why: where a
+/// test changes what is there.
+fn open_nofollow_with(
+    mut options: std::fs::OpenOptions,
+    path: &Path,
+    mut denied: impl FnMut(),
+) -> io::Result<File> {
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let native = native_path(path)?;
+    let mut tries = 1;
+    let file = loop {
+        let e = match options.open(&native) {
+            Ok(file) => break file,
+            Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => e,
+            Err(e) => return Err(e),
+        };
+        denied();
         // Only says which error it was: what is there is not used.
-        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
-            return Err(match lstat(path) {
-                Ok(st) if matches!(st.kind, Kind::Symlink | Kind::Other) => link_refused(),
-                Ok(st) if st.kind == Kind::Dir => is_a_directory(),
-                Ok(_) => e,
-                Err(_) => delete_pending(path).unwrap_or(e),
-            })
+        match lstat(path) {
+            Ok(st) if matches!(st.kind, Kind::Symlink | Kind::Other) => return Err(link_refused()),
+            Ok(st) if st.kind == Kind::Dir => return Err(is_a_directory()),
+            Ok(_) => {}
+            Err(_) => {
+                if let Some(pending) = delete_pending(path) {
+                    return Err(pending);
+                }
+            }
         }
-        Err(e) => return Err(e),
+        // Nothing there explains it. Either the user may not open the file,
+        // or it was being deleted and is gone by now, perhaps with a new one
+        // in its place. Only another try tells which.
+        if tries == OPEN_TRIES {
+            return Err(e);
+        }
+        tries += 1;
     };
     let (a, _) = attribute_tag(file.as_handle())?;
     if is_reparse(a) {
