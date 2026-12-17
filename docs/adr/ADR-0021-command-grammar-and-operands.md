@@ -4,8 +4,8 @@
 - **Date:** 2026-10-28
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `irsync`, `area:client`
-- **Issues:** [#31](https://github.com/irsync-dev/irsync/issues/31), [#32](https://github.com/irsync-dev/irsync/issues/32), [#37](https://github.com/irsync-dev/irsync/issues/37), [#62](https://github.com/irsync-dev/irsync/issues/62), [#126](https://github.com/irsync-dev/irsync/issues/126), [#202](https://github.com/irsync-dev/irsync/issues/202), [#253](https://github.com/irsync-dev/irsync/issues/253), [#256](https://github.com/irsync-dev/irsync/issues/256), [#284](https://github.com/irsync-dev/irsync/issues/284), [#293](https://github.com/irsync-dev/irsync/issues/293), [#295](https://github.com/irsync-dev/irsync/issues/295), [#353](https://github.com/irsync-dev/irsync/issues/353), [#395](https://github.com/irsync-dev/irsync/issues/395), [#456](https://github.com/irsync-dev/irsync/issues/456), [#485](https://github.com/irsync-dev/irsync/issues/485), [#519](https://github.com/irsync-dev/irsync/issues/519), [#520](https://github.com/irsync-dev/irsync/issues/520), [#528](https://github.com/irsync-dev/irsync/issues/528), [#786](https://github.com/irsync-dev/irsync/issues/786)
-- **Pull requests:** [#39](https://github.com/irsync-dev/irsync/pull/39), [#56](https://github.com/irsync-dev/irsync/pull/56), [#61](https://github.com/irsync-dev/irsync/pull/61), [#67](https://github.com/irsync-dev/irsync/pull/67), [#83](https://github.com/irsync-dev/irsync/pull/83), [#161](https://github.com/irsync-dev/irsync/pull/161), [#194](https://github.com/irsync-dev/irsync/pull/194), [#197](https://github.com/irsync-dev/irsync/pull/197), [#199](https://github.com/irsync-dev/irsync/pull/199), [#272](https://github.com/irsync-dev/irsync/pull/272), [#280](https://github.com/irsync-dev/irsync/pull/280), [#290](https://github.com/irsync-dev/irsync/pull/290), [#303](https://github.com/irsync-dev/irsync/pull/303), [#333](https://github.com/irsync-dev/irsync/pull/333), [#366](https://github.com/irsync-dev/irsync/pull/366), [#477](https://github.com/irsync-dev/irsync/pull/477), [#486](https://github.com/irsync-dev/irsync/pull/486), [#527](https://github.com/irsync-dev/irsync/pull/527), [#788](https://github.com/irsync-dev/irsync/pull/788). The first three decisions (the noun-verb grammar, the remote path and single-file sources) predate the project's pull requests.
+- **Issues:** [#31](https://github.com/irsync-dev/irsync/issues/31), [#32](https://github.com/irsync-dev/irsync/issues/32), [#37](https://github.com/irsync-dev/irsync/issues/37), [#62](https://github.com/irsync-dev/irsync/issues/62), [#126](https://github.com/irsync-dev/irsync/issues/126), [#202](https://github.com/irsync-dev/irsync/issues/202), [#253](https://github.com/irsync-dev/irsync/issues/253), [#256](https://github.com/irsync-dev/irsync/issues/256), [#284](https://github.com/irsync-dev/irsync/issues/284), [#293](https://github.com/irsync-dev/irsync/issues/293), [#295](https://github.com/irsync-dev/irsync/issues/295), [#353](https://github.com/irsync-dev/irsync/issues/353), [#395](https://github.com/irsync-dev/irsync/issues/395), [#456](https://github.com/irsync-dev/irsync/issues/456), [#485](https://github.com/irsync-dev/irsync/issues/485), [#519](https://github.com/irsync-dev/irsync/issues/519), [#520](https://github.com/irsync-dev/irsync/issues/520), [#528](https://github.com/irsync-dev/irsync/issues/528), [#786](https://github.com/irsync-dev/irsync/issues/786), [#793](https://github.com/irsync-dev/irsync/issues/793)
+- **Pull requests:** [#39](https://github.com/irsync-dev/irsync/pull/39), [#56](https://github.com/irsync-dev/irsync/pull/56), [#61](https://github.com/irsync-dev/irsync/pull/61), [#67](https://github.com/irsync-dev/irsync/pull/67), [#83](https://github.com/irsync-dev/irsync/pull/83), [#161](https://github.com/irsync-dev/irsync/pull/161), [#194](https://github.com/irsync-dev/irsync/pull/194), [#197](https://github.com/irsync-dev/irsync/pull/197), [#199](https://github.com/irsync-dev/irsync/pull/199), [#272](https://github.com/irsync-dev/irsync/pull/272), [#280](https://github.com/irsync-dev/irsync/pull/280), [#290](https://github.com/irsync-dev/irsync/pull/290), [#303](https://github.com/irsync-dev/irsync/pull/303), [#333](https://github.com/irsync-dev/irsync/pull/333), [#366](https://github.com/irsync-dev/irsync/pull/366), [#477](https://github.com/irsync-dev/irsync/pull/477), [#486](https://github.com/irsync-dev/irsync/pull/486), [#527](https://github.com/irsync-dev/irsync/pull/527), [#788](https://github.com/irsync-dev/irsync/pull/788), [#802](https://github.com/irsync-dev/irsync/pull/802). The first three decisions (the noun-verb grammar, the remote path and single-file sources) predate the project's pull requests.
 - **Supersedes:** none
 
 This ADR is written after the fact. It covers the shape of the irsync
@@ -622,6 +622,12 @@ form the rsync-compatible shorthand, not legacy.
 - A command name is recognised only as the first argument. A local path
   named like a command is written `./sync`. This was already true of the
   nine existing names; the docs state the rule once, for all.
+  Since 2026-12-17 the docs recommend `irsync sync` first instead
+  ([#793](https://github.com/irsync-dev/irsync/issues/793)):
+  `irsync sync -a ls nas:photos/` reads every name after `sync` as a
+  path, also the name of a command added later. `./ls` still works. When
+  a sync option comes before a command name and the current folder has a
+  file or folder of that name, the error adds a hint with that form.
 - Right after parsing, the short forms are rewritten into the long ones:
   an rsync-style sync becomes `Command::Sync`, a one-remote-operand call
   (and `sync HOST:...` with one operand) becomes `Command::List`, and a
@@ -694,6 +700,8 @@ where every other noun says `remove`.
   pages are built from. Examples use the full words.
 - A local path named `ls` is written `./ls` when it comes first, the
   rule of decision 6. Before, `irsync ls HOST:PATH` pushed that file.
+  The docs now recommend `irsync sync ls HOST:PATH` (see decision 6);
+  `irsync ls HOST:PATH` is a valid listing, so it gets no hint.
 - No other verb gets an alias.
 
 A test walks the command tree and fails when a `list` lacks `ls` or a
@@ -833,8 +841,8 @@ the book are the reference.
   sync when the first operand is a path.
 - A pull without a trailing slash costs one extra short connection, the
   probe.
-- A local path named like a command needs `./`. Every new command name
-  takes one more word away from the rsync-style form. That is the reason
+- A local path named like a command needs `irsync sync` or `./`. Every
+  new command name takes one more word away from the rsync-style form. That is the reason
   `sync` and `list` exist.
 - A push of a file to a missing path through an automatic export gives
   the client lasting read-write access to the whole parent directory.
@@ -935,8 +943,9 @@ All the decisions are built. Where to look today:
 ### How we know it works
 
 - `crates/irsync/tests/cli.rs`, which holds the parser tests
-  (`crates/irsync-cli/src/cli.rs` has one of its own, that every `list`
-  has `ls` and every `remove` has `rm`): every noun and
+  (`crates/irsync-cli/src/cli.rs` has two of its own: that every `list`
+  has `ls` and every `remove` has `rm`, and that `irsync sync` reads
+  every command name as a path): every noun and
   verb, the flags in each
   position, each short form parsing to the same command as its long
   form, filter order included, and `./sync` as a path.
