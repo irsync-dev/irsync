@@ -41,6 +41,61 @@ irsync server add myserver <daemon-id>
 
 Then check that `irsync daemon` is running on the server.
 
+If the ID is right and the daemon runs, see whether the lookup works:
+[Check the DNS lookup by hand](#check-the-dns-lookup-by-hand).
+
+## Check the DNS lookup by hand
+
+A client finds a daemon with, among others, an ordinary DNS query
+([The DNS lookup](../explanation/networking.md#the-dns-lookup) explains it).
+You can send the same query yourself. The name in it holds the daemon's ID in
+another spelling, z-base-32. On the client, `-v` prints it after the usual one:
+
+```sh
+irsync server list -v
+```
+
+```text
+myserver: 021e1123d368a06fc1fbbdfbba4fcaf76851f6adf893dec51d634f477acaae42 yexbne6upnog9ox5zz75wu6k67wfd7ip9nj77te7cp8wq6ski3by
+```
+
+Put that second spelling in the name, and ask with `dig`, a common DNS tool:
+
+```sh
+dig +short TXT _iroh.<z32-id>.dns.iroh.link
+```
+
+When the lookup works, it prints the daemon's relay:
+
+```text
+"relay=https://euc1-1.relay.n0.iroh.link./"
+```
+
+The record can outlive the daemon, so this does not prove that the daemon
+still runs.
+
+When it prints nothing, ask a public DNS server:
+
+```sh
+dig +short TXT _iroh.<z32-id>.dns.iroh.link @1.1.1.1
+```
+
+- **The public server has the record:** your own DNS server blocks or breaks
+  the lookup. Allow `iroh.link` and every name below it there; n0's relays
+  have names below it too.
+- **The public server has nothing either:** the daemon has not published. The
+  ID is wrong, the daemon does not run, or its `dns` is `false` or its `relay`
+  is `disabled`. Or a firewall on its side blocks HTTPS to `dns.iroh.link`.
+  To test that, run this on the server. `irsync id list -v` prints the
+  `<z32-id>` there, on the `daemon` line:
+
+  ```sh
+  curl -sS -o /dev/null -w '%{http_code}\n' https://dns.iroh.link/pkarr/<z32-id>
+  ```
+
+  `200` means there is a record, `404` that there is none. An error instead of
+  a number like these means the server cannot reach `dns.iroh.link`.
+
 ## A server paired with irsync pair did not answer
 
 The sync's error ends like this, after what it tried:

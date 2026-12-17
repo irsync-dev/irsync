@@ -1117,10 +1117,11 @@ irsync server rename OLD NEW
   server already. Only the config file changes: scripts and commands that use
   OLD keep using it.
 
-irsync server list
+irsync server list [-v]
 
   One NAME: ID line per server, then one indented key = value line per other
-  key.
+  key. With -v, the id is followed by a space and the same id in z-base-32,
+  the spelling that the name of the daemon's DNS record uses.
 
 The flags of server add set the keys of the server's table; see irsync.toml(5)
 for what each does. --address replaces the stored list and may be repeated.
@@ -1268,10 +1269,11 @@ A machine has up to two identities, each a key file: client, the key it
 connects to servers with, and daemon, the key its daemon serves with. NAME is
 one of these two words; other names are refused for now.
 
-irsync id list [--identity FILE] [--passphrase-file PATH]
+irsync id list [-v] [--identity FILE] [--passphrase-file PATH]
 
   Print one line per identity this machine has, the client's first: client or
-  daemon, a space, then its EndpointId. Makes no key: with none, it prints
+  daemon, a space, then its EndpointId. With -v, a space and the same id in
+  z-base-32 follow, as in server list -v. Makes no key: with none, it prints
   nothing and says on stderr how to make one.
 
 irsync id add [-f] [NAME] [--passphrase-file PATH]

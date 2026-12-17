@@ -2028,6 +2028,46 @@ fn verbose_before_a_management_command_runs_the_command() {
     assert!(o.status.success() && o.stderr.is_empty());
 }
 
+/// `-v` adds the z-base-32 spelling of each id, the one in the name of the
+/// daemon's DNS record. The plain lines stay as they are, for scripts.
+#[test]
+fn verbose_id_list_and_server_list_add_the_z_base_32_id() {
+    // A daemon's id and the name n0's DNS server had its record under.
+    const HEX: &str = "021e1123d368a06fc1fbbdfbba4fcaf76851f6adf893dec51d634f477acaae42";
+    const Z32: &str = "yexbne6upnog9ox5zz75wu6k67wfd7ip9nj77te7cp8wq6ski3by";
+    let (_d, home) = fresh_home();
+    let out = |args: &[&str]| {
+        let o = irsync(&home, args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{args:?}: {err}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+
+    out(&["server", "add", "nas", HEX, "--parallel", "2"]);
+    let plain = format!("nas: {HEX}\n    parallel = 2\n");
+    assert_eq!(out(&["server", "list"]), plain);
+    assert_eq!(out(&["server", "list", "-q", "-v"]), plain);
+    assert_eq!(
+        out(&["server", "list", "-v"]),
+        format!("nas: {HEX} {Z32}\n    parallel = 2\n")
+    );
+
+    out(&["id", "add"]);
+    out(&["id", "add", "daemon"]);
+    let plain = out(&["id", "list"]);
+    assert_eq!(out(&["id", "list", "-q", "-v"]), plain);
+    let want: String = plain
+        .lines()
+        .map(|l| {
+            let hex = l.split_once(' ').unwrap().1;
+            let id = irsync_engine::identity::parse_endpoint_id(hex).unwrap();
+            format!("{l} {}\n", id.to_z32())
+        })
+        .collect();
+    assert_eq!(want.lines().count(), 2, "{want}");
+    assert_eq!(out(&["-v", "id", "list"]), want);
+}
+
 #[test]
 fn config_before_a_command_names_the_file_the_command_uses() {
     let (_d, home) = fresh_home();

@@ -14,7 +14,9 @@ punching, QUIC, TLS and streams) and the standards behind them.
 A daemon publishes where it can be reached, in up to three places, each turned
 on or off by a key of the same name in [`[daemon]`](../reference/configuration.md#daemon):
 
-- `dns`: n0's DNS service, through signed pkarr records.
+- `dns`: n0's DNS service, through signed pkarr records. The daemon publishes
+  over HTTPS, and a client looks it up with an ordinary DNS query and over
+  HTTPS; see [The DNS lookup](networking.md#the-dns-lookup).
 - `dht`: the mainline DHT, with the same kind of record.
 - `mdns`: the local network.
 

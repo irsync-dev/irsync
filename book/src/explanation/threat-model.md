@@ -60,7 +60,9 @@ daemon, or send the client to another machine.
 
 - A relay, and anyone who watches the network, sees that two keys talk, when,
   and roughly how much. The public lookup records tie a daemon's key to its
-  relay. irsync does not hide who talks to whom.
+  relay. Your DNS server and n0's lookup server see which daemons a client
+  looks up; see [The DNS lookup](networking.md#the-dns-lookup). irsync does
+  not hide who talks to whom.
 - Anyone on the path can block or slow the connection.
 - **A recording of a connection could be decrypted later** by someone with a
   large quantum computer, when one side does not offer the hybrid key

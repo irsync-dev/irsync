@@ -181,7 +181,7 @@ fn list_shows_the_keys_and_not_config_version() {
     server_add(&mut m, "b", id(1), &f).unwrap();
     server_add(&mut m, "a", id(2), &ServerFlags::default()).unwrap();
     assert_eq!(
-        server_list(&m),
+        server_list(&m, false),
         vec![
             format!("b: {}", id(1)),
             "    address = [\"10.0.0.1:4000\"]".to_string(),
@@ -233,7 +233,9 @@ fn list_marks_a_missing_or_invalid_id() {
         ],
         ..Default::default()
     };
-    assert_eq!(server_list(&m), ["none: (missing)", "bad: (invalid)"]);
+    for z32 in [false, true] {
+        assert_eq!(server_list(&m, z32), ["none: (missing)", "bad: (invalid)"]);
+    }
 }
 
 /// `server add` refuses `--address` beside `--relay` or a lookup flag,
