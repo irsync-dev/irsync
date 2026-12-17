@@ -5,6 +5,100 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## v0.1.0-beta.11
+
+This release adds `irsync setup`, which makes a machine a client, a server
+or both, and which the install scripts now run for you. irsync no longer
+makes keys on its own. Betas now also come through Homebrew, apt and dnf.
+
+### Upgrading
+
+- The protocol changed again. An older irsync cannot talk to this one, so
+  update the client and every server together. For a server you set up with
+  `irsync pair`, upgrade the client and run `irsync pair myserver` again: it
+  offers to upgrade the server. [#566] [#756]
+- irsync no longer makes a key on its own and no longer uses
+  `~/.ssh/id_ed25519`. Without a key, a sync and the daemon stop and say what
+  to run: `irsync id add` or `irsync id add daemon`. Keys irsync made before
+  keep working. If your client used `~/.ssh/id_ed25519`, copy it in with
+  `irsync id set client ~/.ssh/id_ed25519` to keep its access; a new key
+  would need new grants. [#753]
+- The install scripts now end with `irsync setup`, which asks on the terminal
+  what this machine is for. In a script, answer ahead with `--client=yes|no`,
+  `--daemon=yes|no` or `--yes` (`-Client` and `-Yes` on Windows).
+  `--uninstall` now also stops the daemon and removes its service. [#755]
+- `irsync pair` asks before it upgrades a machine or sets up a daemon on a
+  server that already has irsync. In a script, add `--yes`; without it and
+  without a terminal, `pair` stops when it has something to ask. [#756]
+- `irsync ls HOST:PATH` now lists, like `irsync list`. It used to push a
+  local file named `ls`. To copy such a file, write
+  `irsync sync ls HOST:PATH`. [#786]
+- `sent` and `received` at the end of a run now count irsync's own data, as
+  rsync does, and no longer the network's overhead. `-v` also prints a line
+  for each directory it creates or changes. Scripts that read this output may
+  need a change. [#387] [#440]
+
+### New
+
+- `irsync setup` makes the keys a machine needs and, for a server, installs
+  and starts the daemon as a service. Run it again at any time: it keeps what
+  is there and asks nothing. Windows can only be a client for now. [#754]
+- `irsync pair` uses the irsync a server already has when the two can talk to
+  each other, and starts its daemon again if it has stopped. [#756]
+- Betas and alphas now also go to Homebrew, apt and dnf, each in a channel of
+  its own: `brew install irsync-dev/tap/irsync-beta`, or the `beta` channel
+  on dist.irsync.org. [#523]
+- The macOS programs are signed with an Apple Developer ID and checked by
+  Apple (notarized). [#370]
+- The daemon keeps its own log small: at 10 MiB it starts a new file and keeps
+  one old one. `log_size` under `[daemon]` changes the size, and
+  `irsync daemon --log-file FILE` writes the log to a file of your choice. On
+  macOS the log is in `~/Library/Logs/irsync/`. Under systemd the journal
+  keeps it, as before. [#283] [#754]
+- Every `list` command has the short form `ls`, and every `remove` the short
+  form `rm`. `irsync config unset` is now `irsync config remove`; `unset`
+  still works. [#786]
+- `install.sh` can check the installer's signature with OpenSSL 1.1.1 or
+  newer, so a first install on most Linux machines no longer needs minisign
+  for that.
+- `irsync id list -v` and `irsync server list -v` also print each id in the
+  form DNS uses, for checking a lookup by hand. [#337]
+- irsync has a Discord server for questions and for meeting others who use it:
+  [irsync.org/chat](https://irsync.org/chat). Bugs still go to GitHub Issues.
+  [#357]
+
+### Fixed
+
+- After a sync or a daemon is stopped hard (Ctrl-C, `kill -9`, a power cut),
+  the next run keeps the pieces that had already arrived instead of asking
+  for the last few seconds again. [#734]
+- A resumed run no longer shows 100% too early: it shows no percentage until
+  the total is known. [#392]
+- A dry-run push to a new path leaves no index file behind on the server.
+  [#732]
+- On Windows, adding an automatic export no longer fails now and then with
+  "Access is denied". [#795]
+- When a local file or folder is named like a command, as in
+  `irsync -a ls myserver:photos/` or `irsync server myserver:photos/`, the
+  error now says how to copy it. [#793] [#813]
+- The warning about small UDP buffers goes to stderr like every other warning,
+  and no longer calls the size a limit on macOS and FreeBSD. [#380]
+- A failed connection attempt from an unknown machine no longer fills the
+  daemon's log with warnings. `-vvv` shows it, with the address it came from.
+  [#386]
+- A command typed without what it needs, such as `irsync pair`, prints a short
+  help instead of every option. [#740]
+- Receiving many small files takes the daemon a little less CPU. [#736]
+
+### Behind the scenes
+
+- The book has new pages on security, on how irsync finds a daemon and picks
+  a path, and tables of the protocol's states. The README was rewritten.
+  Maintainers can install a draft release to test it before it is public, and
+  the release scripts are tested on Windows and macOS too. New tests cover a
+  file that arrives damaged and a write that fails part of the way. [#334]
+  [#337] [#340] [#355] [#516] [#720] [#807] [#828]
+
 ## v0.1.0-beta.10
 
 This release adds compression with `-z`, shows symlinks in listings and
