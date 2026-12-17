@@ -408,7 +408,7 @@ impl Args {
                     let path: Vec<&str> = path.iter().map(String::as_str).collect();
                     return Err(bare_help(&path));
                 }
-                _ => return Err(e),
+                _ => return Err(with_local_path_hint(e, &argv)),
             },
         };
         reject_sync_args_with_command(&m, &argv)?;
@@ -599,11 +599,66 @@ fn local_path_conflict(m: &clap::ArgMatches) -> Option<clap::Error> {
     Some(sync_option_conflict(
         &flag,
         &cmd,
-        &format!(
-            "\nhint: to copy the local path '{word}', put sync first: \
-             irsync sync {flag}{value} {word} ..."
-        ),
+        &format!("\n{}", sync_first_hint(&format!("{flag}{value} "), &word)),
     ))
+}
+
+/// How to copy the local path `word`, which is named like a command;
+/// `options` come before it, each with a space after it.
+fn sync_first_hint(options: &str, word: &str) -> String {
+    format!(
+        "hint: to copy the local path '{word}', put sync first: irsync sync {options}{word} ..."
+    )
+}
+
+/// `e`, the error of a command that failed to parse. When the line would
+/// copy a local path named like that command (`server nas:photos/` next to
+/// a folder `server`), its message also says how (#813).
+fn with_local_path_hint(e: clap::Error, argv: &[OsString]) -> clap::Error {
+    let Some(word) = copied_path_named_like_a_command(argv) else {
+        return e;
+    };
+    let text = e.render().to_string();
+    // The message, then clap's usage. Anything else is not such an error.
+    match text
+        .strip_prefix("error: ")
+        .and_then(|t| t.split_once("\n\n"))
+    {
+        Some((message, usage)) => clap::Error::raw(
+            e.kind(),
+            format!("{message}\n{}\n\n{usage}", sync_first_hint("", &word)),
+        ),
+        None => e,
+    }
+}
+
+/// The first path of the line with `sync` put first, when that line is a
+/// push of local paths that are all here and the first is named like a
+/// command. A mistyped command (`server lsit`) is no such push.
+fn copied_path_named_like_a_command(argv: &[OsString]) -> Option<String> {
+    let (program, rest) = argv.split_first()?;
+    let line = [program.clone(), "sync".into()]
+        .into_iter()
+        .chain(rest.iter().cloned());
+    let m = Args::command_tree().try_get_matches_from(line).ok()?;
+    let sync = m.subcommand_matches("sync")?;
+    let (word, _) = first_path_command(sync)?;
+    let paths: Vec<&String> = sync.get_many("paths")?.collect();
+    let locations: Vec<Location> = paths
+        .iter()
+        .map(|p| Location::parse(p).ok())
+        .collect::<Option<_>>()?;
+    let (dest, srcs) = locations.split_last()?;
+    // The first path is local, so a valid pair is a push.
+    validate(srcs, dest).ok()?;
+    paths[..srcs.len()]
+        .iter()
+        .all(|p| {
+            irsync_engine::platform::local_path(Path::new(p))
+                .symlink_metadata()
+                .is_ok()
+        })
+        .then_some(word)
 }
 
 fn sub_matches<'a>(m: &'a clap::ArgMatches, name: &str) -> &'a clap::ArgMatches {

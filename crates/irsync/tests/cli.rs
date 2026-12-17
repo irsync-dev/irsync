@@ -1427,13 +1427,67 @@ fn a_sync_option_before_a_local_path_named_like_a_command_hints_at_sync() {
             "{args:?}: {e}"
         );
     }
-    // No sync option before the name (`-n` is gc's own), or nothing here of
-    // that name: no hint.
+    // Nothing here of that name: no hint.
+    let e = stderr(&["-a", "id", "show"]);
+    assert!(!e.contains("hint:"), "{e}");
+}
+
+/// Without a sync option before the name, a line that fails as the command
+/// keeps the command's error, with the same hint when it would work as a
+/// copy of what is here (#813).
+#[test]
+fn a_failed_command_that_would_copy_a_local_path_hints_at_sync() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let stderr = |args: &[&str]| {
+        let out = bin::irsync_command(home.path())
+            .args(args)
+            .current_dir(cwd.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let lines: &[(&[&str], &str)] = &[
+        (&["server", "nas:photos/"], "server"),
+        (&["gc", "nas:photos/"], "gc"),
+        (&["-v", "gc", "nas:photos/"], "gc"),
+        (&["--config", "f", "gc", "nas:photos/"], "gc"),
+        // Options after the name, gc's own or not.
+        (&["gc", "-n", "nas:photos/"], "gc"),
+        (&["gc", "-a", "nas:photos/"], "gc"),
+        // More than one source, and the alias as typed.
+        (&["server", "gc", "nas:photos/"], "server"),
+        (&["ls", "gc", "nas:photos/"], "ls"),
+    ];
+    let before: Vec<String> = lines.iter().map(|(args, _)| stderr(args)).collect();
+    for ((args, _), e) in lines.iter().zip(&before) {
+        assert!(!e.contains("hint:"), "{args:?}: {e}");
+    }
+    for (_, name) in lines {
+        std::fs::write(cwd.path().join(name), "x").unwrap();
+    }
+    for ((args, name), before) in lines.iter().zip(&before) {
+        // The command's own error and usage, with the hint between.
+        let (message, rest) = before.split_once("\n\n").unwrap();
+        assert_eq!(
+            stderr(args),
+            format!(
+                "{message}\nhint: to copy the local path '{name}', put sync first: \
+                 irsync sync {name} ...\n\n{rest}"
+            ),
+            "{args:?}"
+        );
+    }
     for args in [
-        &["server", "nas:photos/"][..],
-        &["-v", "gc", "nas:photos/"],
-        &["-v", "gc", "-n", "nas:photos/"],
-        &["-a", "id", "show"],
+        // A typo: no server in it.
+        &["server", "lsit"][..],
+        &["server", "gc"],
+        // No such source next to `server`: meant as the command.
+        &["server", "lsit", "nas:photos/"],
+        // Not a copy either.
+        &["gc", "--bogus", "nas:photos/"],
+        &["gc", "nas:photos/", "nas:more/"],
     ] {
         let e = stderr(args);
         assert!(!e.contains("hint:"), "{args:?}: {e}");
