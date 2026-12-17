@@ -21,6 +21,9 @@ const SUMS: &str = "sha256.sum";
 /// The signature of [`SUMS`].
 const SUMS_SIG: &str = "sha256.sum.minisig";
 
+/// The shell installer every release carries, with its checksums filled in.
+const INSTALLER: &str = "irsync-installer.sh";
+
 /// The release target for a server platform, as `parse_uname` names it.
 pub fn target_for(os: Option<&str>, arch: Option<&str>) -> Option<&'static str> {
     match (os?, arch?) {
@@ -186,6 +189,49 @@ pub fn fetch(tag: &str, target: &str) -> Result<Fetched> {
     }
     Ok(Fetched {
         dir: unpacked,
+        _tmp: dir,
+    })
+}
+
+/// The release's own shell installer, downloaded and checked. Its
+/// directory is removed on drop.
+#[derive(Debug)]
+pub struct Installer {
+    path: PathBuf,
+    _tmp: tempfile::TempDir,
+}
+
+impl Installer {
+    /// The checked `irsync-installer.sh`.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// The shell installer the release `tag` publishes, `irsync-installer.sh`,
+/// with the checksums of that release's tarballs inside, and its signature,
+/// made for exactly `tag` and checked here before the script is used.
+pub fn fetch_installer(tag: &str) -> Result<Installer> {
+    let (base, allow_file) = source(tag);
+    let dir = tempfile::Builder::new()
+        .prefix("irsync-installer.")
+        .tempdir()
+        .context("cannot make a temporary directory for the download")?;
+    let script = dir.path().join(INSTALLER);
+    let sig = dir.path().join(format!("{INSTALLER}.minisig"));
+    download(&format!("{base}/{INSTALLER}"), &script, tag, allow_file)?;
+    download(
+        &format!("{base}/{INSTALLER}.minisig"),
+        &sig,
+        tag,
+        allow_file,
+    )?;
+    let keys = keys()?;
+    if let Err(e) = verify_file(&script, &sig, &keys, Some(&format!("irsync {tag}"))) {
+        bail!("the installer of release {tag} failed the signature check: {e}");
+    }
+    Ok(Installer {
+        path: script,
         _tmp: dir,
     })
 }

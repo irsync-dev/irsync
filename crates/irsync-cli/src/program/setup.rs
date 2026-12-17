@@ -109,7 +109,7 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
     let daemon_here = Platform::CURRENT.sets_up_a_daemon();
     let present = Present {
         client: exists(&client_key),
-        daemon: daemon_here && exists(&daemon_key) && daemon::installed(&settings.state_dir),
+        daemon: has_daemon_role(f, &settings),
     };
     let wanted = Wanted {
         client: a.client,
@@ -135,6 +135,13 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
                 (false, true) => "a daemon, without a client",
                 (false, false) => "neither a client nor a daemon",
             }
+        );
+    }
+    // Before any key is made: the daemon refuses to run as root.
+    if choice.daemon && super::running_as_root() {
+        anyhow::bail!(
+            "this account is root, and {}",
+            crate::ssh::onboard::ROOT_ACCOUNT
         );
     }
     // Quiet: setup says what it made in its own words.
@@ -186,6 +193,11 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
             say!(log, "irsync: {line}");
         }
+        // Raw, so the unit file and commands can be pasted.
+        let os = Some(std::env::consts::OS);
+        for line in crate::ssh::onboard::howto(os, &outcome, &service, state) {
+            say!(log, "{line}");
+        }
         ids.push(("daemon", public_id(&daemon_key)?));
     } else if a.daemon == Some(false) && daemon_here {
         let r = daemon::remove(&settings.state_dir)?;
@@ -213,6 +225,39 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         println!("{role} {id}");
     }
     Ok(())
+}
+
+/// This machine has the daemon role: a daemon key, and its daemon set up
+/// (a service irsync wrote, or a daemon running). Never on Windows yet.
+fn has_daemon_role(f: &FilesArgs, settings: &irsync_engine::config::settings::Settings) -> bool {
+    Platform::CURRENT.sets_up_a_daemon()
+        && exists(&id_path(f, settings, IdRole::Daemon))
+        && daemon::installed(&settings.state_dir)
+}
+
+/// `irsync ssh-info`: what `pair` reads first on a server
+/// ([`crate::ssh::compat::Info`]). Reads only; makes no key.
+pub fn run_ssh_info(f: &FilesArgs) -> i32 {
+    finish(
+        "ssh-info",
+        (|| {
+            let settings = Config::load(&file_paths(f))?.settings;
+            let info = crate::ssh::compat::Info {
+                version: irsync_engine::build_info::LONG_VERSION.clone(),
+                speaks: crate::ssh::compat::Speaks::this_build(),
+                client: exists(&id_path(f, &settings, IdRole::Client)),
+                daemon: has_daemon_role(f, &settings),
+                running: daemon::running(&settings.state_dir).is_ok(),
+                daemon_id: Some(id_path(f, &settings, IdRole::Daemon))
+                    .filter(|k| exists(k))
+                    .map(|k| public_id(&k))
+                    .transpose()?
+                    .map(|id| id.to_string()),
+            };
+            print!("{}", info.to_lines());
+            Ok(())
+        })(),
+    )
 }
 
 /// Whether anything is at `path`, a dangling link included.
@@ -286,6 +331,13 @@ fn ask_on_terminal(q: Question) -> bool {
             None,
         ),
     };
+    ask_yes_no(prompt, default)
+}
+
+/// Asks `prompt` on the terminal until it gets a yes or a no. An empty
+/// answer takes `default` where there is one; the end of input takes it
+/// too, or no.
+pub(super) fn ask_yes_no(prompt: &str, default: Option<bool>) -> bool {
     let stdin = std::io::stdin();
     loop {
         eprint!("irsync: {prompt}");

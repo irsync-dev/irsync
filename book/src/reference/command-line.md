@@ -138,13 +138,22 @@ irsync pair [OPTIONS] HOST
 sync, push, pull or listing never does. `HOST` is an ssh destination, such as
 `myserver` or `me@myserver`, or a saved server name. `pair` then:
 
+- asks the irsync on the server, if there is one, what it speaks, and uses
+  it as it is when this client can talk to it;
 - installs `irsync`, `fileset` and the manual pages on the server (the same
-  files as `install.sh`, in `~/.local/bin`) when the server has no matching
-  build;
+  files as `install.sh`, in `~/.local/bin`) when the server has none;
+- has the installer run `irsync setup --client=no --daemon=yes` there,
+  which makes the daemon's key and starts the daemon as a user service: a
+  systemd service on Linux, a launchd agent on macOS;
 - gives this client `all_paths = "rw"`, access to any path, and `admin = "rw"`, the right to manage the server remotely;
-- starts the daemon and makes it a user service: a systemd service on Linux, a
-  launchd agent on macOS;
 - saves `HOST` as a server with `ssh = "HOST"`.
+
+When the two share no protocol version, `pair` offers to upgrade the older
+side: the server to this client's version, or this machine to the
+server's, after which it stops so you run it again. A server with irsync but
+no daemon set up is offered `irsync setup --daemon=yes`. `pair` asks on
+the terminal; `--yes` agrees to everything, and with neither it stops and
+changes nothing. The book's page on pairing over ssh has the details.
 
 It prints what it did and ends with `paired with myserver; syncs go over
 iroh, not ssh`. The account you log in to must not be root.
@@ -153,9 +162,11 @@ On Windows `pair` is not available yet: it stops at once with exit code 2
 and `irsync: ssh onboarding is not available on Windows yet`. It cannot set
 up a Windows server from another machine either.
 
-A release build downloads the release files on this machine, for every server
-platform. If that fails and the server has the same OS and CPU, it installs
-this machine's own files instead. The server needs no internet access.
+A release build lets the server download its release, with the release's
+installer, whose signature this machine checks first. When the server
+cannot, this machine downloads the release files, for every server
+platform, and sends them; if that fails too and the server has the same OS
+and CPU, it sends its own files.
 
 On Linux the service is `~/.config/systemd/user/irsync.service`, and `pair`
 turns on linger so that it runs when you are logged out. On macOS it is
@@ -163,12 +174,12 @@ turns on linger so that it runs when you are logged out. On macOS it is
 only once someone logs in on the Mac. A service file that irsync did not write
 is left alone. With no service manager, a foreign service file or
 `--no-service`, the daemon runs in the background until the server reboots and
-`pair` prints the steps to make a service yourself. See
+`irsync setup` there prints the steps to make a service yourself. See
 [Run the daemon](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service).
 
-For a saved server, `pair` checks it again: it updates irsync, starts the
-daemon if it has stopped and updates the server's `endpoint_id` if it
-changed. It never adds back `all_paths` removed on the server; with `--export`,
+For a saved server, `pair` checks it again: it starts the daemon if it has
+stopped and updates the server's `endpoint_id` if it changed. It does not
+upgrade a server this client can talk to. It never adds back `all_paths` removed on the server; with `--export`,
 `--all-exports` or `--admin` it sets the client's rights to what they ask
 for. A sync
 to a server `pair` saved dials once and waits at most 15 seconds for the
@@ -189,9 +200,10 @@ but refuses the client fails `pair` at once.
 | Flag | Meaning |
 | --- | --- |
 | `--rsh CMD` | The remote shell, split on spaces like rsync's `-e`, for example `--rsh "ssh -p 2222"`. Default: `IRSYNC_RSH`, else `ssh`. |
-| `--no-ssh-install` | Copy nothing to the server: use the irsync already at `~/.local/bin/irsync` there, and stop if it is missing or another version. Default: `ssh_install` in the config file, else install. |
+| `--yes`, `-y` | Agree to every question: upgrading the server or this machine, and setting up the daemon on the server. Without a terminal and without `--yes`, `pair` stops instead. |
+| `--no-ssh-install` | Never install or upgrade irsync on the server: use the one already at `~/.local/bin/irsync` there, and stop if it is missing or too old to talk to. Default: `ssh_install` in the config file, else install. |
 | `--server-no-dht` | Turn the server's DHT publishing off (`[daemon] dht = false`); a running daemon re-reads its settings. Without it the server's setting is left alone, and new servers publish. |
-| `--no-service` | Do not make the daemon a user service: start it in the background, until the server reboots. For a daemon you run your own way. |
+| `--no-service` | When `pair` sets the daemon up, do not make it a user service: start it in the background, until the server reboots. For a daemon you run your own way. A daemon set up already is left as it is. |
 | `--export NAME=rw`, `--export NAME=ro` | Give the client only this export, read-write or read-only; repeat for more. The export must exist on the server. With this, `--all-exports` or `--admin`, the client gets no `all_paths`, and `admin` only with `--admin`. The book's page on pairing over ssh shows examples. |
 | `--all-exports rw`, `--all-exports ro` | Give the client every export on the server (`all_exports`), and no `all_paths`. |
 | `--admin[=BOOL]` | With `--export` or `--all-exports`: give the client `admin = "rw"` too (default: false). `--admin=true` alone: admin and no paths. `admin = "rw"` is as strong as `all_paths`. |
@@ -470,7 +482,7 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
 - **As a client** it makes the client's key, when there is none.
 - **As a daemon** it makes the daemon's key, when there is none, and starts
   the daemon as a user service: a systemd service on Linux, a launchd agent
-  on macOS, as `irsync pair` does on a server (see
+  on macOS. `irsync pair` runs it on a server it sets up (see
   [Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
   With no service manager, or with `--no-service`, it starts the daemon in
   the background, until the machine reboots.

@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use anyhow::{anyhow, bail, Context, Result};
 use iroh::EndpointId;
 
+use super::compat::Info;
 use super::onboard::SetupFlags;
 use super::payload::{Contents, Packed, Staged};
 use super::release;
@@ -24,6 +25,9 @@ const BY_HAND_URL: &str = "https://irsync.org/book/tutorial/first-sync#set-the-s
 
 /// Printed first by the probe so a login banner before it can be ignored.
 const PROBE_MARKER: &str = "irsync-probe";
+
+/// Marks each line of `ssh-info` in the probe's reply.
+const INFO_PREFIX: &str = "i.";
 
 #[cfg(feature = "test-hooks")]
 static EXE_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
@@ -102,6 +106,9 @@ pub struct Probe {
     pub root: bool,
     /// The server's short host name (`uname -n`), when it can be a server name.
     pub hostname: Option<String>,
+    /// What `~/REMOTE_BIN ssh-info` says it speaks; `None` when there is no
+    /// irsync there, or one too old to say (it counts as older).
+    pub info: Option<Info>,
 }
 
 /// Map `uname -sm` output to the names `std::env::consts` uses.
@@ -129,7 +136,8 @@ pub fn probe(rsh: &Rsh, dest: &str) -> Result<Probe> {
     let cmd = format!(
         "echo {PROBE_MARKER}; echo \"u=$(id -u 2>/dev/null)\"; \
          echo \"s=$(uname -sm 2>/dev/null)\"; echo \"n=$(uname -n 2>/dev/null)\"; \
-         echo \"v=$(\"$HOME/{REMOTE_BIN}\" --version 2>/dev/null)\""
+         echo \"v=$(\"$HOME/{REMOTE_BIN}\" --version 2>/dev/null)\"; \
+         \"$HOME/{REMOTE_BIN}\" ssh-info 2>/dev/null | sed \"s/^/{INFO_PREFIX}/\"; :"
     );
     let out = rsh
         .command(dest, &cmd)
@@ -164,23 +172,35 @@ pub fn probe(rsh: &Rsh, dest: &str) -> Result<Probe> {
     let installed = Some(answer("v="))
         .filter(|l| !l.is_empty())
         .map(str::to_owned);
+    // An answer that cannot be read is taken as no answer: an older irsync.
+    let info_text: String = reply
+        .iter()
+        .filter_map(|l| l.strip_prefix(INFO_PREFIX))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let info = Info::parse(&info_text).ok();
     Ok(Probe {
         os,
         arch,
         installed,
         root,
         hostname,
+        info,
     })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Install {
+    /// Nothing was installed: the irsync there was kept.
     Current,
     /// This machine's own files, copied over.
     Copied {
         replaced: Option<String>,
         contents: Contents,
     },
+    /// The release, downloaded and installed by the server itself with the
+    /// release's own installer.
+    Fetched { replaced: Option<String> },
     /// The release files for `platform` ("linux aarch64"), downloaded
     /// here and copied over.
     Downloaded {
@@ -190,43 +210,29 @@ pub enum Install {
     },
 }
 
-/// Make sure the server has this exact build, installed by the release
-/// installer into `~/.local`. A release build sends the release files for
-/// the server's platform; on the same OS and CPU it falls back to this
-/// machine's own files when there are no release files for this build. A
-/// development build sends its own files, and only to the same platform.
-///
-/// `no_install` copies nothing: the irsync already in `~/.local/bin` must be
-/// this exact build, or this fails and the server is left as it was.
-/// `no_service` goes to the installer's `irsync setup` ([`installer_flags`]).
-pub fn ensure_installed(
-    rsh: &Rsh,
-    dest: &str,
-    probe: &Probe,
-    no_install: bool,
-    no_service: bool,
-) -> Result<Install> {
-    // `--version` prints the program name, then LONG_VERSION. The commit
-    // date may be missing on either side (a build from crates.io has none).
-    let ours = build_id(&format!("irsync {}", *LONG_VERSION));
-    if probe.installed.as_deref().map(build_id).as_deref() == Some(ours.as_str()) {
-        return Ok(Install::Current);
-    }
-    if no_install {
-        let found = match &probe.installed {
-            Some(v) => format!("found {v}"),
-            None => "found none".to_string(),
-        };
-        bail!(
-            "--no-ssh-install: {dest} has no irsync {} at ~/.local/bin/irsync ({found}). \
-             Install that version there, or run without --no-ssh-install (or set \
-             ssh_install = true in the config). Nothing was changed.",
-            *LONG_VERSION
-        );
-    }
+/// Install this build on the server, into `~/.local`, with the release
+/// installer, which then runs `irsync setup` there ([`installer_flags`]:
+/// the daemon role, no client key). A release build first lets the server
+/// download its release itself ([`install_on_server`]); when that fails it
+/// sends the release files for the server's platform, and on the same OS
+/// and CPU falls back to this machine's own files when there are no
+/// release files for this build. A development build sends its own files,
+/// and only to the same platform. Whether to install at all is
+/// [`super::compat::plan`]'s call.
+pub fn install(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result<Install> {
     let (my_os, my_arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let same = probe.os == Some(my_os) && probe.arch == Some(my_arch);
     let target = release::target_for(probe.os, probe.arch);
+    if let (Some(_), Some(tag)) = (target, release_tag()) {
+        match install_on_server(rsh, dest, &tag, no_service)? {
+            Ok(()) => {
+                return Ok(Install::Fetched {
+                    replaced: probe.installed.clone(),
+                })
+            }
+            Err(reason) => eprintln!("irsync: {reason}; sending the files from here"),
+        }
+    }
     if let (Some(target), Some(tag)) = (target, release_tag()) {
         match install_release(rsh, dest, probe, target, &tag, same, no_service)? {
             Ok(install) => return Ok(install),
@@ -254,6 +260,94 @@ pub fn ensure_installed(
          build ({}). Only release builds install on another OS or CPU. {by_hand}",
         *LONG_VERSION
     )
+}
+
+/// Let the server download the release `tag` and install it with the
+/// release's own installer, which checks the download against the
+/// checksums inside it. The installer is downloaded here and its signature
+/// checked first; only then is it sent. The inner `Err` says why the
+/// server did not install it, when sending the files may still work: no
+/// installer to be had here, or a server that could not download or check
+/// the release. A server that installed the files and then failed in
+/// `irsync setup` is an error: sending them again would fail the same way.
+fn install_on_server(
+    rsh: &Rsh,
+    dest: &str,
+    tag: &str,
+    no_service: bool,
+) -> Result<std::result::Result<(), String>> {
+    let installer = match release::fetch_installer(tag) {
+        Ok(i) => i,
+        Err(e) => return Ok(Err(format!("no installer of release {tag}: {e:#}"))),
+    };
+    let file = std::fs::File::open(installer.path()).context("cannot read the installer")?;
+    // As in `install_remote`, the versions are compared without the commit date.
+    let want = build_id(&format!("irsync {}", *LONG_VERSION));
+    debug_assert!(!want.contains(['"', '$', '`']), "{want}");
+    // Exit 6: the installer failed with this build in place (its setup
+    // failed); 7: no work directory; 8: it failed before that, in the
+    // download or its check.
+    let setup = installer_flags(no_service);
+    let cmd = format!(
+        "w=; clean() {{ [ -z \"$w\" ] || rm -rf \"$w\"; }}; \
+         trap clean EXIT; trap \"exit 129\" HUP; trap \"exit 130\" INT; trap \"exit 143\" TERM; \
+         w=$(mktemp -d \"$HOME/.irsync-install.XXXXXX\") || exit 7; \
+         cat > \"$w/installer.sh\" || exit 7; \
+         sh \"$w/installer.sh\" {setup} </dev/null && exit 0; \
+         v=$(\"$HOME/{REMOTE_BIN}\" --version 2>/dev/null | head -n 1 | sed \"{BUILD_ID_SED}\"); \
+         [ \"$v\" = \"{want}\" ] && exit 6; exit 8"
+    );
+    let status = rsh
+        .command(dest, &cmd)
+        .stdin(Stdio::from(file))
+        .status()
+        .with_context(|| format!("cannot run {}", rsh.argv[0]))?;
+    match status.code() {
+        Some(0) => Ok(Ok(())),
+        Some(6) => bail!("{}", Upload::InstallerFailed.failure(dest)),
+        Some(7) => Ok(Err(format!(
+            "{dest} has no room for the installer in its home directory"
+        ))),
+        _ => Ok(Err(format!(
+            "{dest} could not download release {tag} itself ({status})"
+        ))),
+    }
+}
+
+/// `pair` stopped after it upgraded this machine: the message says to run
+/// it again, with the new irsync.
+#[derive(Debug)]
+pub struct ClientUpgraded(pub String);
+
+impl std::fmt::Display for ClientUpgraded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ClientUpgraded {}
+
+/// Upgrade this machine to irsync `version` (as `ssh-info` reports it:
+/// the version, then maybe the build in brackets), with the shell
+/// installer of that release, its signature checked here first. The
+/// installer runs on this terminal, then runs `irsync setup`, which keeps
+/// the roles this machine has.
+pub fn upgrade_this_machine(version: &str) -> Result<()> {
+    let v = version.split_whitespace().next().unwrap_or(version);
+    let tag = format!("v{v}");
+    let installer = release::fetch_installer(&tag).with_context(|| {
+        format!("cannot upgrade this machine to irsync {v}; install that version by hand")
+    })?;
+    let status = std::process::Command::new("sh")
+        .arg(installer.path())
+        .status()
+        .context("cannot run sh for the installer")?;
+    if !status.success() {
+        bail!(
+            "the installer of irsync {v} failed on this machine ({status}); see its message above"
+        );
+    }
+    Ok(())
 }
 
 /// This machine's own files, for a server of the same OS and CPU.
@@ -379,17 +473,36 @@ impl Upload {
     }
 }
 
-/// What the installer passes to `irsync setup` under `pair`: no client
-/// key on the server, and the daemon role as the server has it, so an
-/// upgrade restarts a daemon set up before. A first install sets up no
-/// daemon there: `ssh-setup` does that, after the grant, until `pair` is
-/// reworked (#756).
+/// What the installer passes to `irsync setup` under `pair`: the daemon
+/// role, which `pair` needs, and no client key on the server (a client
+/// key already there stays). An upgrade restarts the daemon on the new
+/// build.
 pub fn installer_flags(no_service: bool) -> &'static str {
     if no_service {
-        "--client=no --yes --no-service"
+        "--client=no --daemon=yes --yes --no-service"
     } else {
-        "--client=no --yes"
+        "--client=no --daemon=yes --yes"
     }
+}
+
+/// Run `irsync setup --daemon=yes` with the irsync on the server, keeping
+/// its client role as `client` says. What it prints goes to this
+/// terminal.
+pub fn add_daemon_role(rsh: &Rsh, dest: &str, client: bool, no_service: bool) -> Result<()> {
+    let client = if client { "yes" } else { "no" };
+    let service = if no_service { " --no-service" } else { "" };
+    let cmd = format!(
+        "\"$HOME/{REMOTE_BIN}\" setup --client={client} --daemon=yes{service} </dev/null >&2"
+    );
+    let status = rsh
+        .command(dest, &cmd)
+        .stdin(Stdio::null())
+        .status()
+        .with_context(|| format!("cannot run {}", rsh.argv[0]))?;
+    if !status.success() {
+        bail!("irsync setup --daemon=yes failed on {dest} ({status}); see its message above");
+    }
+    Ok(())
 }
 
 /// Send `packed` to the server and run its installer there. Nothing is
@@ -489,9 +602,6 @@ pub fn setup_command(client: EndpointId, client_name: &str, flags: &SetupFlags) 
     if flags.no_dht {
         cmd.push_str(" --no-dht");
     }
-    if flags.no_service {
-        cmd.push_str(" --no-service");
-    }
     if let Some(l) = &flags.limited {
         // Export names, like the client's name, may hold anything a shell reads.
         for (name, access) in &l.exports {
@@ -535,8 +645,7 @@ pub fn decode_limited(
 
 /// Run `ssh-setup` on the server and parse what it reports; `recheck`
 /// passes `--recheck` (a saved host: never add back a removed grant),
-/// `no_dht` passes `--no-dht` (turn the daemon's DHT publishing off),
-/// `no_service` passes `--no-service` (no user service).
+/// `no_dht` passes `--no-dht` (turn the daemon's DHT publishing off).
 pub(crate) fn run_setup(
     rsh: &Rsh,
     dest: &str,

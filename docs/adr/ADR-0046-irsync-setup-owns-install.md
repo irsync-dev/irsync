@@ -4,7 +4,7 @@
 - **Date:** 2026-12-14
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
-- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283)
+- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756)
 - **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787)
 - **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
 
@@ -17,8 +17,8 @@ or launchd service. The installers stay as small as they are and run it
 once the files are in place. No key is ever made without being asked for,
 and the client no longer borrows `~/.ssh/id_ed25519`. `irsync pair`
 becomes a user of all this: it pairs with any irsync on the server that
-this client can talk to, offers to upgrade an older one, and installs one
-when there is none.
+this client can talk to, installs one when there is none, and when the two
+cannot talk offers to upgrade whichever side is older.
 
 ## Context
 
@@ -120,6 +120,8 @@ Simple and safe, but every client upgrade forces a server upgrade. Rejected.
 
 The server's owner keeps control of its version; `pair` still helps bring
 an old one up to date. It needs a version check that a machine can read.
+An upgrade is offered only when the two cannot talk: a server that works
+with this client is left at its version.
 
 #### Option E: any version, never upgrade
 
@@ -128,13 +130,20 @@ Rejected.
 
 ### A server newer than the client
 
-#### Option F: stop, and say to upgrade the client (chosen)
+#### Option F: stop, and say to upgrade the client
 
-Nothing on the server changes; the client is right in front of the user.
+Nothing on the server changes, but the user has to find and install the
+right version by hand. Rejected.
 
 #### Option G: upgrade the client first, then carry on
 
-`pair` would replace the binary it runs from. Rejected.
+`pair` would go on running from a binary it has just replaced. Rejected.
+
+#### Option G2: offer to upgrade the client to the server's version, then stop (chosen)
+
+The client runs the installer of the server's release, with its signature
+checked as for any download, and `pair` stops and says to run it again.
+Nothing on the server changes, and the next `pair` is the new build.
 
 #### Option H: install the client's older version on the server
 
@@ -209,11 +218,8 @@ A downgrade of a working server that may serve other clients. Rejected.
 - The PowerShell installer takes `-Client yes|no` and `-Yes`: on Windows
   there is only the client role so far.
 - `--from DIR`, the mode `pair` uses, runs it the same way, with the flags
-  `pair` gives. Until `pair` is reworked (decision 4), `ssh-setup` still
-  sets the daemon up after its grant, so `pair` gives
-  `--client=no --yes` (and `--no-service` when it has it): no client key
-  on the server, no daemon on a first install, and a daemon there already
-  kept and restarted on the new build.
+  `pair` gives: `--client=no --daemon=yes --yes`, and `--no-service`
+  when it has it (decision 4).
 - `--uninstall` first runs `irsync setup --client=no --daemon=no`, so no
   service is left pointing at a removed binary and no key is made on a
   machine that has none. A failure there only warns. On Windows, with no
@@ -225,16 +231,23 @@ A downgrade of a working server that may serve other clients. Rejected.
 what it does on the server:
 
 1. **Ask what is there.** The probe asks the server's irsync for its
-   version, its protocol number and the version of the commands `pair`
-   runs there, in a form made for a program to read. An irsync too old to
-   answer counts as older.
-2. **Same protocol and setup interface:** pair with it. If it is older,
-   offer to upgrade it first; declining still pairs.
-3. **Older, and they cannot talk:** offer to upgrade. Declining stops,
-   and nothing on the server changes.
-4. **Newer, and they cannot talk:** stop. Say the server runs a newer
-   irsync and to upgrade this client. Nothing on the server changes.
-5. **Nothing installed, or upgrading:**
+   version, the protocol versions it speaks and the versions of the
+   commands `pair` runs there (the setup interface), each a list, so a
+   build can speak more than one. An irsync too old to answer counts as
+   older. The two can talk when both lists share a version with this
+   client's.
+2. **They can talk:** pair with it, whatever its version. No upgrade is
+   offered.
+3. **They cannot talk, and every version the server speaks is older than
+   every one this client speaks:** offer to upgrade the server. Declining
+   stops, and nothing on the server changes.
+4. **They cannot talk, and the server's versions are all newer:** offer
+   to upgrade this client to the server's version, with the installer of
+   that release (Option G2), then stop and say to run `pair` again.
+   Declining stops. Nothing on the server changes either way.
+5. **They cannot talk, and the lists interleave** (neither side is
+   simply older): stop, naming both lists. No offer.
+6. **Nothing installed, or upgrading:**
    - first, install on the server directly: run the built-in installer
      there in its download mode, for this client's release tag, so the
      server fetches and checks the release itself;
@@ -245,26 +258,38 @@ what it does on the server:
 
    Either way the installer runs `irsync setup --client=no --daemon=yes
    --yes`, and `--no-service` when `pair` was given it.
-6. **A server with irsync but no daemon role:** offer to run
-   `irsync setup --daemon=yes` there, without installing.
-7. **Grant and report.** `ssh-setup` shrinks to `pair`'s own part: grant
+7. **A server with irsync but no daemon role:** offer to run
+   `irsync setup --daemon=yes` there, without installing. A daemon that
+   was started in the background and has since stopped counts as no role.
+8. **Grant and report.** `ssh-setup` shrinks to `pair`'s own part: grant
    this client, apply `--server-no-dht`, and report the daemon's id and
    address. It no longer makes keys or services; it stops if the daemon
    role is missing.
 
-Offers are questions on the client's terminal. Without one, `pair` does
-not upgrade: it pairs when the two can talk and stops otherwise, saying
-which flag would upgrade. `--no-ssh-install` (and `ssh_install = false`)
-still means "never install or upgrade": `pair` pairs with what is there or
-stops.
+Offers are questions on the client's terminal; `pair --yes` (`-y`)
+accepts them all. With neither, `pair` changes nothing it would have
+asked about: it pairs when the two can talk and the daemon role is there,
+and otherwise stops, naming `--yes`. `--no-ssh-install` (and
+`ssh_install = false`) still means "never install or upgrade the server":
+`pair` pairs with what is there or stops. It may still add the daemon role
+to an irsync that is there, and upgrade this client.
 
-### Calls left to the builder
+### Calls made in building it
 
-- The name and output of the version check of step 4.1, and how its setup
-  interface version is counted.
-- The flag that lets `pair` upgrade without a terminal.
-- How `setup` tells that a role is already there.
-- The exact wording of questions and messages, in the book's style.
+- The version check is a hidden `irsync ssh-info`, which prints
+  `key=value` lines: `version`, `protocols`, `setup` (comma-separated
+  lists), `client` and `daemon` (`yes` or `no`), and `daemon_id` when
+  the machine has a daemon key. Unknown keys are ignored. The setup
+  interface is a number, 1 for this design, raised when what `pair` runs
+  on the server changes in a way an older client cannot use.
+- The flag is `pair --yes`.
+- A machine has the daemon role when it has a daemon key and its service
+  file or a running daemon (`setup` and `ssh-info` agree).
+- `setup` refuses the daemon role as root, before it makes a key, as the
+  daemon refuses to run as root.
+- When `pair` adds the daemon role, a grant the server's owner took away
+  is not added back if the server reports the daemon's id that this client
+  has saved.
 
 ## Consequences
 
@@ -283,7 +308,7 @@ stops.
   ssh install already checks this; the plain one did not.
 - Users who relied on their ssh key as the client identity must act once
   after upgrading.
-- `pair` has more paths to test: four server states times two install
+- `pair` has more paths to test: five server states times two install
   routes.
 
 ### Risks
@@ -301,8 +326,8 @@ stops.
 
 - **Users:** new command `irsync setup`. The installers end by running it.
   Keys are no longer made on first use, and `~/.ssh/id_ed25519` is no
-  longer read. `pair` keeps an older, compatible server as it is unless
-  the user agrees to upgrade it.
+  longer read. `pair` keeps a server it can talk to at its version, and
+  upgrades either side only when the user agrees. New flag `pair --yes`.
 - **Wire protocol:** none.
 - **Stored state:** none new. The service files and key paths stay where
   they are.
@@ -340,14 +365,16 @@ daemon key explicitly until piece 4.
 - The installer tests (`tools/tests`) see `irsync setup` run with the
   flags passed through.
 - `pair` tests with a fake ssh for each server state: same build, older
-  and compatible, older and not, newer, nothing installed; and for each
-  install route.
+  and compatible, older and not, newer, interleaved, nothing installed,
+  no daemon role; and for each install route.
 
 ### When to revisit
 
 - A daemon on Windows: `setup` registers a Windows service.
 - Packages start running `irsync setup` themselves.
-- The protocol starts accepting more than one version.
+- A build starts speaking more than one protocol version: the lists of
+  step 4.1 are ready for it, and the rules of steps 2 to 5 should be
+  checked against real version ranges.
 
 ## References
 

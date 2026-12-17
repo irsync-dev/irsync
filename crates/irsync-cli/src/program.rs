@@ -111,12 +111,12 @@ pub fn main() {
             let opts = SyncOptions::for_command(&args);
             exit_after_capture(run_remote(r, &opts));
         }
+        Some(Command::SshInfo) => std::process::exit(setup::run_ssh_info(files)),
         Some(Command::SshSetup {
             client,
             client_name_hex,
             recheck,
             no_dht,
-            no_service,
             export_hex,
             all_exports,
             admin,
@@ -127,7 +127,6 @@ pub fn main() {
                 client_name_hex,
                 *recheck,
                 *no_dht,
-                *no_service,
                 (export_hex, all_exports.as_deref(), *admin),
                 files,
             ))
@@ -558,14 +557,10 @@ fn verb(dry_run: bool) -> &'static str {
     }
 }
 
-/// What setting a host up over ssh did, then the service how-to.
+/// What setting a host up over ssh did.
 fn report_onboarded(log: &LogWriter, o: &crate::ssh::onboard::Onboarded) {
     for line in crate::ssh::onboard::summary(o) {
         log.eprintln(&format!("irsync: {line}"));
-    }
-    // Raw, so the unit file and commands can be pasted.
-    for line in crate::ssh::onboard::howto(o) {
-        log.eprintln(&line);
     }
 }
 
@@ -614,6 +609,17 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 )?,
             };
             let host = &t.host;
+            // An offer is a question on the terminal; --yes agrees to it.
+            let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+            let mut ask = |q: &str| {
+                if a.yes {
+                    Some(true)
+                } else if terminal {
+                    Some(setup::ask_yes_no(&format!("{q} [y/n] "), None))
+                } else {
+                    None
+                }
+            };
             let o = crate::ssh::onboard::onboard(
                 &paths,
                 &rsh,
@@ -621,19 +627,27 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 &t.dest,
                 secret.public(),
                 flags,
+                &mut ask,
             )
-            .with_context(|| match t.kind {
-                crate::ssh::pair::PairKind::ClientOnly => format!(
-                    "{host} is saved in {} as a client only; setting its daemon \
-                     up over ssh failed",
-                    paths.config.display()
-                ),
-                crate::ssh::pair::PairKind::First => {
-                    format!("pairing with {host} over ssh failed")
+            .map_err(|e| {
+                // Not a failure: this machine was upgraded, and says so.
+                if e.is::<crate::ssh::client::ClientUpgraded>() {
+                    return e;
                 }
-                crate::ssh::pair::PairKind::Saved => {
-                    format!("checking {host} over ssh failed")
-                }
+                let context = match t.kind {
+                    crate::ssh::pair::PairKind::ClientOnly => format!(
+                        "{host} is saved in {} as a client only; setting its daemon \
+                         up over ssh failed",
+                        paths.config.display()
+                    ),
+                    crate::ssh::pair::PairKind::First => {
+                        format!("pairing with {host} over ssh failed")
+                    }
+                    crate::ssh::pair::PairKind::Saved => {
+                        format!("checking {host} over ssh failed")
+                    }
+                };
+                e.context(context)
             })?;
             if !quiet.quiet {
                 report_onboarded(&log, &o);
@@ -1215,7 +1229,6 @@ fn run_ssh_setup(
     client_name_hex: &str,
     recheck: bool,
     no_dht: bool,
-    no_service: bool,
     (export_hex, all_exports, admin): (&[String], Option<&str>, bool),
     files: &FilesArgs,
 ) -> i32 {
@@ -1230,19 +1243,6 @@ fn run_ssh_setup(
     let result = parse_endpoint_id(client)
         .with_context(|| format!("--client {client:?}"))
         .and_then(|id| {
-            // The client never passes --passphrase-file, and setup never
-            // asks for a passphrase. Given by hand with no daemon key, refuse
-            // rather than generate an unencrypted one.
-            if files.passphrase_file.is_some() {
-                let settings = Config::load(&file_paths(files))?.settings;
-                let key = settings.daemon.identity;
-                let pass = PassphraseSource::from_env(
-                    files.passphrase_file.clone(),
-                    settings.unsafe_config_allowed,
-                );
-                irsync_engine::identity::refuse_to_generate_with_passphrase_file(&key, &pass)
-                    .with_context(|| format!("identity {}", key.display()))?;
-            }
             let name =
                 crate::ssh::client::decode_name(client_name_hex).context("--client-name-hex")?;
             let limited = crate::ssh::client::decode_limited(export_hex, all_exports, admin)?;
@@ -1252,7 +1252,6 @@ fn run_ssh_setup(
                 &name,
                 recheck,
                 no_dht,
-                no_service,
                 limited.as_ref(),
             )
         });

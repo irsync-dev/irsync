@@ -2411,23 +2411,9 @@ fn commands_with_a_passphrase_file_and_no_key_say_how_to_make_it() {
         &["id", "show", "--passphrase-file", pf_s][..],
         &["--passphrase-file", pf_s, "id", "show"],
         &["daemon", "--passphrase-file", pf_s],
-        &[
-            "ssh-setup",
-            "--client",
-            &id,
-            "--client-name-hex",
-            "6d79636c69656e74",
-            "--passphrase-file",
-            pf_s,
-        ],
         &["--passphrase-file", pf_s, "-a", &src, &dest],
         &["--passphrase-file", pf_s, &listing],
-    ]
-    .into_iter()
-    // `ssh-setup` is refused before anything on Windows (`windows.rs`).
-    .filter(|a| {
-        a[0] != "ssh-setup" || irsync_engine::platform::Platform::CURRENT.onboards_over_ssh()
-    }) {
+    ] {
         let o = irsync(&home, args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr).to_string();

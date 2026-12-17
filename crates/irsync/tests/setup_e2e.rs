@@ -326,3 +326,80 @@ fn the_daemon_writes_its_log_to_the_log_file_and_not_to_stderr() {
         text(&o.stderr)
     );
 }
+
+/// `irsync ssh-info`, the lines `pair` reads, as a map.
+fn ssh_info(h: &Home) -> std::collections::BTreeMap<String, String> {
+    let (out, _) = h.ok(&["ssh-info"]);
+    out.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[test]
+fn ssh_info_says_what_this_irsync_speaks() {
+    let h = Home::new();
+    let info = ssh_info(&h);
+    let (version, _) = h.ok(&["--version"]);
+    let version = version.lines().next().unwrap();
+    assert_eq!(
+        Some(version),
+        info.get("version")
+            .map(|v| format!("irsync {v}"))
+            .as_deref()
+    );
+    let protocols: Vec<String> = irsync_proto::PROTOCOL_VERSIONS
+        .iter()
+        .map(u32::to_string)
+        .collect();
+    assert_eq!(info.get("protocols"), Some(&protocols.join(",")));
+    assert_eq!(info.get("setup").map(String::as_str), Some("1"));
+    assert_eq!(info.get("client").map(String::as_str), Some("no"));
+    assert_eq!(info.get("daemon").map(String::as_str), Some("no"));
+    assert_eq!(info.get("running").map(String::as_str), Some("no"));
+    assert_eq!(info.get("daemon_id"), None);
+    assert!(!client_key(h.path()).exists(), "ssh-info makes no key");
+    assert!(!h.daemon_key().exists(), "ssh-info makes no key");
+}
+
+#[test]
+fn ssh_info_reports_the_daemon_role_once_it_is_set_up() {
+    let h = Home::new();
+    h.ok(&["setup", "--client=no", "--daemon=yes", "--no-service"]);
+    let info = ssh_info(&h);
+    assert_eq!(info.get("daemon").map(String::as_str), Some("yes"));
+    assert_eq!(info.get("running").map(String::as_str), Some("yes"));
+    assert_eq!(info.get("daemon_id"), Some(&id_of(&h, "daemon")));
+    let h = Home::new();
+    h.ok(&["setup", "--yes"]);
+    assert_eq!(ssh_info(&h).get("client").map(String::as_str), Some("yes"));
+    // A key alone is not the daemon role.
+    let h = Home::new();
+    h.ok(&["id", "add", "daemon"]);
+    let info = ssh_info(&h);
+    assert_eq!(info.get("daemon").map(String::as_str), Some("no"));
+    // The key's id all the same: a pair can tell a rebuilt server by it.
+    assert_eq!(info.get("daemon_id"), Some(&id_of(&h, "daemon")));
+}
+
+/// The daemon refuses to run as root, so `setup` refuses the daemon role
+/// as root before it makes a key.
+#[test]
+fn the_daemon_role_is_refused_as_root_before_any_key() {
+    let h = Home::new();
+    let o = irsync_command(h.path())
+        .args(["setup", "--client=no", "--daemon=yes", "--no-service"])
+        .env("IRSYNC_TEST_EUID_ROOT", "1")
+        .env("IRSYNC_TEST_SERVICE_BIN_DIR", h.path().join("no-tools"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = text(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    assert!(
+        err.contains("irsync does not set up a daemon as root"),
+        "{err}"
+    );
+    assert!(!h.daemon_key().exists(), "{err}");
+    assert!(h.daemon_pid().is_none(), "{err}");
+}

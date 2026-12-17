@@ -1,13 +1,18 @@
 //! The client side of `irsync pair`: set the server up over ssh, save a
-//! server entry for it, and say what was done. It never asks first; it
-//! acts, then reports.
+//! server entry for it, and say what was done. It pairs with the irsync
+//! there when the two can talk, installs one where there is none, and asks
+//! before it upgrades one or sets up its daemon (ADR-0046).
 
 use anyhow::Context;
 use iroh::EndpointId;
 
-use super::client::{client_host_name, ensure_installed, probe, run_setup, Install, Rsh};
+use super::client::{
+    add_daemon_role, client_host_name, install, probe, run_setup, upgrade_this_machine, Install,
+    Probe, Rsh,
+};
+use super::compat::{plan, Offer, Speaks, Step, Stop};
 use super::payload::Contents;
-use super::setup::{Created, DaemonOutcome, Dht, GrantOutcome, Limited, SetupReport};
+use super::setup::{DaemonOutcome, Dht, GrantOutcome, Limited, SetupReport};
 use crate::service::ServiceOutcome;
 use irsync_daemon::manage::{self, servers::ServerFlags};
 use irsync_engine::build_info::LONG_VERSION;
@@ -142,6 +147,8 @@ pub struct Onboarded {
     pub install: Install,
     /// The server's OS (`std::env::consts::OS` names), from the probe.
     pub os: Option<&'static str>,
+    /// The daemon role was set up on the server (`irsync setup --daemon=yes`).
+    pub role_added: bool,
     /// This client's EndpointId, the one `ssh-setup` granted.
     pub client: EndpointId,
     /// This client's host name, the name the server saved it under.
@@ -153,25 +160,28 @@ pub struct Onboarded {
 /// What an onboarding run is asked to do beyond the defaults.
 #[derive(Debug, Clone, Default)]
 pub struct SetupFlags {
-    /// `name` is a saved host being checked, so `ssh-setup` must not add
-    /// back a removed grant.
+    /// `name` is a saved host being checked: when its daemon is the one
+    /// saved, `ssh-setup` must not add back a removed grant.
     pub recheck: bool,
     /// Turn the daemon's DHT publishing off.
     pub no_dht: bool,
-    /// Copy nothing to the server: use the irsync already there.
+    /// Never install or upgrade irsync on the server.
     pub no_install: bool,
-    /// Start the daemon in the background, not as a user service.
+    /// When `pair` sets the daemon up: in the background, not as a user
+    /// service.
     pub no_service: bool,
     /// Grant only this, not full power (`--export`, `--all-exports`,
     /// `--admin`).
     pub limited: Option<Limited>,
 }
 
-/// Sets up `dest` (an ssh destination) for `client`: probe, install this
-/// build, run `ssh-setup`, then save the host with `ssh = dest`.
-/// `name`: a saved host being checked, the only entry updated; `None` on
-/// a first run, which saves what `choose_names` says. `flags` says
-/// what else to do.
+/// Sets up `dest` (an ssh destination) for `client`: probe, do what
+/// [`plan`] says (pair with the irsync there, install one, upgrade it, or
+/// set up its daemon), run `ssh-setup`, then save the host with
+/// `ssh = dest`. `name`: a saved host being checked, the only entry
+/// updated; `None` on a first run, which saves what `choose_names` says.
+/// `flags` says what else to do. `ask` asks a question on the terminal:
+/// `Some(yes)`, or `None` when nothing can be asked.
 pub fn onboard(
     paths: &Paths,
     rsh: &Rsh,
@@ -179,6 +189,7 @@ pub fn onboard(
     dest: &str,
     client: EndpointId,
     flags: SetupFlags,
+    ask: &mut dyn FnMut(&str) -> Option<bool>,
 ) -> anyhow::Result<Onboarded> {
     match name {
         Some(a) => check(a, dest)?,
@@ -198,7 +209,66 @@ pub fn onboard(
     if name.is_none() {
         check_first(dest, p.hostname.as_deref())?;
     }
-    let install = ensure_installed(rsh, dest, &p, flags.no_install, flags.no_service)?;
+    let me = Speaks::this_build();
+    let step = plan(
+        &me,
+        p.installed.is_some(),
+        p.info.as_ref(),
+        flags.no_install,
+        &mut |o| ask(&question(o, dest, &p)),
+    )
+    .map_err(|s| anyhow::anyhow!(stop_message(s, dest, &p, &me)))?;
+    let install = match &step {
+        Step::Pair => Install::Current,
+        Step::Install | Step::Upgrade => install(rsh, dest, &p, flags.no_service)?,
+        Step::AddDaemonRole { client } | Step::StartDaemon { client } => {
+            add_daemon_role(rsh, dest, *client, flags.no_service)?;
+            Install::Current
+        }
+        Step::UpgradeClient { version } => {
+            upgrade_this_machine(version)?;
+            let v = version.split_whitespace().next().unwrap_or(version);
+            let mut msg = format!(
+                "upgraded this machine to irsync {v} in ~/.local/bin. Run `irsync pair {dest}` \
+                 again: this irsync stops here, as it was replaced while it ran. Nothing \
+                 was changed on {dest}."
+            );
+            let home_bin =
+                irsync_engine::config::paths::home_dir().map(|h| h.join(".local/bin/irsync"));
+            if let (Ok(me), Some(new)) = (std::env::current_exe(), home_bin) {
+                if me != new {
+                    msg.push_str(&format!(
+                        " This irsync is {}, not ~/.local/bin/irsync: make sure the new one \
+                         comes first on your PATH.",
+                        me.display()
+                    ));
+                }
+            }
+            return Err(super::client::ClientUpgraded(msg).into());
+        }
+    };
+    let role_added = matches!(step, Step::AddDaemonRole { .. });
+    // A saved host is rechecked (a grant its owner removed is not put
+    // back) only when its daemon is the one saved: a rebuilt server, with a
+    // new daemon key, is granted again.
+    let saved = match name {
+        Some(n) => saved_id(&manage::lock_config(&paths.config)?.load()?, n),
+        None => None,
+    };
+    let there = p.info.as_ref().and_then(|i| i.daemon_id.clone());
+    let same_daemon = match (&step, there) {
+        // Nothing was there: the daemon key is new.
+        (Step::Install, _) => false,
+        (_, Some(id)) => saved.is_some_and(|s| s.to_string() == id),
+        // No daemon key there yet: the one set up now is new.
+        (Step::AddDaemonRole { .. }, None) => false,
+        // Too old to say: the key it had stays through an upgrade.
+        (_, None) => true,
+    };
+    let flags = SetupFlags {
+        recheck: flags.recheck && same_daemon,
+        ..flags
+    };
     // The setup is run by the irsync that was just put there, so a setup
     // that fails cannot leave the server without that install: say so.
     let report = run_setup(rsh, dest, client, &client_name, &flags).map_err(|e| {
@@ -268,11 +338,103 @@ pub fn onboard(
         saved,
         install,
         os: p.os,
+        role_added,
         client,
         client_name,
         report,
         limited: flags.limited,
     })
+}
+
+/// What irsync is on the server, for a message: its `--version` line.
+fn found(p: &Probe) -> String {
+    p.installed.clone().unwrap_or_else(|| "no irsync".into())
+}
+
+/// The protocols and command versions a side speaks, for a message.
+fn speaks(s: &Speaks) -> String {
+    let list = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    format!(
+        "protocols {}; pair commands {}",
+        list(&s.protocols),
+        list(&s.setup)
+    )
+}
+
+/// The question for `o`, asked on the terminal.
+fn question(o: Offer, dest: &str, p: &Probe) -> String {
+    let ours = &*LONG_VERSION;
+    match o {
+        Offer::UpgradeServer => format!(
+            "{dest} runs {}, which this irsync ({ours}) cannot pair with. \
+             Upgrade it to {ours}?",
+            found(p)
+        ),
+        Offer::UpgradeClient => format!(
+            "{dest} runs {}, newer than this irsync ({ours}), and the two cannot pair. \
+             Upgrade this machine to that version? pair stops after the upgrade; run it again then.",
+            found(p)
+        ),
+        Offer::DaemonRole => format!(
+            "{dest} has irsync, but no daemon is set up there. \
+             Set one up (irsync setup --daemon=yes)?"
+        ),
+    }
+}
+
+/// Why `pair` stopped before it changed anything, and what would let it go on.
+fn stop_message(s: Stop, dest: &str, p: &Probe, me: &Speaks) -> String {
+    let nothing = "Nothing was changed.";
+    let what = |o: Offer| match o {
+        Offer::UpgradeServer => format!(
+            "{dest} runs {}, which this irsync ({}) cannot pair with without upgrading it",
+            found(p),
+            *LONG_VERSION
+        ),
+        Offer::UpgradeClient => format!(
+            "{dest} runs {}, newer than this irsync ({}), and the two cannot pair; \
+             upgrade this machine to that version, then pair again",
+            found(p),
+            *LONG_VERSION
+        ),
+        Offer::DaemonRole => format!(
+            "{dest} has irsync but no daemon set up, and pairing needs one; \
+             `irsync setup --daemon=yes` there sets it up"
+        ),
+    };
+    match s {
+        Stop::NoIrsync => format!(
+            "--no-ssh-install: {dest} has no irsync at ~/.local/bin/irsync. Install it \
+             there, or run without --no-ssh-install (or set ssh_install = true in the \
+             config). {nothing}"
+        ),
+        Stop::NoUpgrade => format!(
+            "--no-ssh-install: {dest} runs {}, which this irsync ({}) cannot pair with, \
+             and it is not upgraded. Upgrade it there, or run without --no-ssh-install. \
+             {nothing}",
+            found(p),
+            *LONG_VERSION
+        ),
+        Stop::Declined(o) => format!("{}. {nothing}", what(o)),
+        Stop::CannotAsk(o) => format!(
+            "{}. There is no terminal to ask on; `irsync pair --yes` agrees. {nothing}",
+            what(o)
+        ),
+        Stop::Apart => {
+            let theirs = p
+                .info
+                .as_ref()
+                .map_or_else(|| "nothing".to_string(), |i| speaks(&i.speaks));
+            format!(
+                "{dest} runs {} ({theirs}) and this is irsync {} ({}): they have nothing \
+                 in common, and upgrading either is not sure to help. Install the same \
+                 version on both. {nothing}",
+                found(p),
+                *LONG_VERSION,
+                speaks(me)
+            )
+        }
+    }
 }
 
 /// The server `name` of `msg`.
@@ -321,8 +483,20 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
     let version = &*LONG_VERSION;
     let r = &o.report;
     let mut out = vec![format!("set up {dest} over ssh:")];
+    if let Install::Fetched { replaced } = &o.install {
+        let how = "(the server downloaded the release)";
+        match replaced {
+            None => out.push(format!("  installed irsync {version} in {dir} {how}")),
+            Some(old) => {
+                let old = old.strip_prefix("irsync ").unwrap_or(old);
+                out.push(format!(
+                    "  replaced irsync {old} with {version} in {dir} {how}"
+                ));
+            }
+        }
+    }
     let (replaced, note, contents) = match &o.install {
-        Install::Current => (None, String::new(), None),
+        Install::Current | Install::Fetched { .. } => (None, String::new(), None),
         Install::Copied { replaced, contents } => (Some(replaced), String::new(), Some(contents)),
         Install::Downloaded {
             replaced,
@@ -346,8 +520,8 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
             }
         }
     }
-    if r.identity == Created::Generated {
-        out.push("  generated the daemon identity".into());
+    if o.role_added {
+        out.push("  set up the daemon there (irsync setup --daemon=yes)".into());
     }
     match r.grant {
         GrantOutcome::Added => out.push(format!(
@@ -395,18 +569,8 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
         DaemonOutcome::Reloaded => {
             out.push("  told the daemon to reload its settings".into());
         }
-        // A service's output goes to the service manager, not to that log.
-        DaemonOutcome::Started
-            if matches!(r.service, ServiceOutcome::Systemd | ServiceOutcome::Launchd) =>
-        {
-            out.push("  started the daemon".into());
-        }
-        DaemonOutcome::Started => {
-            out.push(format!("  started the daemon (log: {})", r.log.display()));
-        }
-        DaemonOutcome::Restarted { old_version } => {
-            out.push(format!("  restarted the daemon (was {old_version})"));
-        }
+        // `ssh-setup` starts no daemon: `irsync setup` there said so itself.
+        DaemonOutcome::Started | DaemonOutcome::Restarted { .. } => {}
         DaemonOutcome::Foreign { exe, version } => {
             out.push(format!(
                 "  another irsync daemon is running there ({}, {version}); left it alone",
@@ -417,9 +581,6 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
                  daemon uses another config, syncs may fail"
             ));
         }
-    }
-    if let Some(line) = service_line(&r.service, &r.log) {
-        out.push(line);
     }
     for a in &o.saved {
         let name = &a.name;
@@ -445,8 +606,6 @@ pub fn summary(o: &Onboarded) -> Vec<String> {
     out
 }
 
-/// How the daemon runs, after the daemon line; none when the service was
-/// not touched. `log`: where a launchd agent's output goes.
 /// Why `irsync pair` failed when its check, for `limit`, never found the
 /// daemon it set up: what the daemon reported about where it can be
 /// reached, and that running `pair` again checks once more.
@@ -480,35 +639,6 @@ pub fn not_found(o: &Onboarded, limit: std::time::Duration) -> String {
          it keeps what was set up.",
         limit.as_secs()
     )
-}
-
-fn service_line(s: &ServiceOutcome, log: &std::path::Path) -> Option<String> {
-    const UNTIL: &str = "the daemon runs in the background until the server reboots";
-    Some(match s {
-        ServiceOutcome::Systemd => "  the daemon runs as a systemd user service (irsync.service), \
-                                    also after a reboot"
-            .into(),
-        ServiceOutcome::Launchd => format!(
-            "  the daemon runs as a launchd agent (org.irsync.daemon, log: {}); after a \
-             reboot it starts when you log in on the Mac",
-            log.display()
-        ),
-        ServiceOutcome::Skipped => format!("  {UNTIL} (--no-service)"),
-        ServiceOutcome::Unavailable => {
-            format!("  no systemd or launchd user session there: {UNTIL}")
-        }
-        ServiceOutcome::Failed(e) => format!(
-            "  warning: could not make the daemon a user service: {}; it runs in the \
-             background until the server reboots",
-            e.replace(['\r', '\n'], " ")
-        ),
-        ServiceOutcome::Foreign(p) => format!(
-            "  {} was not written by irsync; left it alone. The daemon runs in the \
-             background until the server reboots",
-            home_tilde(p)
-        ),
-        ServiceOutcome::NotTouched => return None,
-    })
 }
 
 /// What an install put beside `irsync`, as the tail of the install line:
@@ -557,37 +687,39 @@ fn short(id: &EndpointId) -> String {
     id.fmt_short().to_string()
 }
 
-/// After a daemon was started or restarted in the background because
-/// irsync could not make it a user service: how to do that by hand on the
-/// server's OS. Printed without a prefix so it can be pasted. Empty
-/// otherwise.
-pub fn howto(o: &Onboarded) -> Vec<String> {
+/// After `irsync setup` started or restarted the daemon in the background
+/// because it could not make it a user service: how to do that by hand on
+/// this machine's OS (`os`, as `std::env::consts::OS` names it), with its
+/// state directory `state`. Printed without a prefix so it can be pasted.
+/// Empty otherwise.
+pub fn howto(
+    os: Option<&str>,
+    daemon: &DaemonOutcome,
+    service: &ServiceOutcome,
+    state: &std::path::Path,
+) -> Vec<String> {
     let by_hand = matches!(
-        o.report.service,
+        service,
         ServiceOutcome::Unavailable | ServiceOutcome::Failed(_) | ServiceOutcome::Foreign(_)
     );
     if !by_hand
         || !matches!(
-            o.report.daemon,
+            daemon,
             DaemonOutcome::Started | DaemonOutcome::Restarted { .. }
         )
     {
         return Vec::new();
     }
-    // The daemon irsync started holds this lock, in its state directory
-    // (an older irsync names none: its log was there too); the service
-    // can't start until that daemon is stopped.
-    let lock = match &o.report.state {
-        Some(s) => server_child(s, "daemon.lock"),
-        None => server_sibling(&o.report.log, "daemon.lock"),
-    };
+    // The daemon irsync started holds this lock, in its state directory;
+    // the service can't start until that daemon is stopped.
+    let lock = server_child(state, "daemon.lock");
     // The service starts only once the old daemon has let go of the lock.
     let stop = [
         format!("  pid=\"$(sed -n 's/^pid=//p' {})\"", shell_path(&lock)),
         "  kill \"$pid\"".to_string(),
         "  while kill -0 \"$pid\" 2>/dev/null; do sleep 0.2; done".to_string(),
     ];
-    let (file, body, start): (&str, &[&str], &[&str]) = match o.os {
+    let (file, body, start): (&str, &[&str], &[&str]) = match os {
         Some("macos") => (
             "~/Library/LaunchAgents/org.irsync.daemon.plist (with your home directory for $HOME)",
             &[
@@ -628,20 +760,6 @@ pub fn howto(o: &Onboarded) -> Vec<String> {
     out.extend(stop);
     out.extend(start.iter().map(|l| l.to_string()));
     out
-}
-
-/// The file `name` beside `path`, a path on the server: a Unix host, so
-/// `/` separates its components wherever this runs. On Unix that is
-/// [`Path::with_file_name`]; elsewhere the text before the last `/`, as
-/// a separator of this system (`\` on Windows) is no separator there.
-fn server_sibling(path: &std::path::Path, name: &str) -> String {
-    if irsync_engine::platform::Platform::CURRENT == irsync_engine::platform::Platform::Unix {
-        return path.with_file_name(name).to_string_lossy().into_owned();
-    }
-    match path.to_string_lossy().rsplit_once('/') {
-        Some((dir, _)) => format!("{dir}/{name}"),
-        None => name.to_string(),
-    }
 }
 
 /// `name` in the server's directory `dir`, joined with `/` as the server
@@ -785,7 +903,6 @@ mod tests {
             report: SetupReport {
                 version: LONG_VERSION.clone(),
                 endpoint_id: id(2),
-                identity: Created::Existing,
                 grant: GrantOutcome::Already,
                 dht: Dht::On,
                 daemon,
@@ -793,11 +910,10 @@ mod tests {
                 state: None,
                 relay: None,
                 addrs: Vec::new(),
-                // Says nothing, so each test adds only the lines it checks.
-                service: ServiceOutcome::NotTouched,
             },
             install,
             os,
+            role_added: false,
             client: id(1),
             client_name: "myclient".into(),
             limited: None,
@@ -921,6 +1037,33 @@ mod tests {
         assert!(s.contains(&want), "{s:?}");
     }
 
+    /// The server's own download says so.
+    #[test]
+    fn fetched_says_the_server_downloaded_it() {
+        let v = &*LONG_VERSION;
+        let o = onboarded(
+            Install::Fetched { replaced: None },
+            DaemonOutcome::Running,
+            None,
+        );
+        at(
+            &summary(&o),
+            &format!("  installed irsync {v} in ~/.local/bin (the server downloaded the release)"),
+        );
+        let old = Some("irsync 0.0.1 (old)".to_string());
+        let o = onboarded(
+            Install::Fetched { replaced: old },
+            DaemonOutcome::Running,
+            None,
+        );
+        at(
+            &summary(&o),
+            &format!(
+                "  replaced irsync 0.0.1 (old) with {v} in ~/.local/bin (the server downloaded the release)"
+            ),
+        );
+    }
+
     /// A copy of this machine's files says what it left out, and why.
     #[test]
     fn copied_says_what_is_missing() {
@@ -954,23 +1097,19 @@ mod tests {
 
     #[test]
     fn replaced_restarted_on_macos() {
-        let mut o = onboarded(
+        let o = onboarded(
             Install::Copied {
                 replaced: Some("irsync 0.0.1 (old)".into()),
                 contents: ALL,
             },
-            DaemonOutcome::Restarted {
-                old_version: "0.0.1 (old)".into(),
-            },
+            DaemonOutcome::Running,
             Some("macos"),
         );
-        o.report.service = ServiceOutcome::Unavailable;
         let s = summary(&o).join("\n");
         assert!(s.contains(&format!(
             "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset, the manual pages and the HTML manual",
             *LONG_VERSION
         )));
-        assert!(s.contains("  restarted the daemon (was 0.0.1 (old))"));
         assert!(s.contains(&format!(
             "  updated server myserver: {} -> {}",
             id(3).fmt_short(),
@@ -978,7 +1117,14 @@ mod tests {
         )));
         assert!(!s.contains("generated the daemon identity"));
         assert!(!s.contains("granted"));
-        let h = howto(&o);
+        let h = howto(
+            Some("macos"),
+            &DaemonOutcome::Restarted {
+                old_version: "0.0.1 (old)".into(),
+            },
+            &ServiceOutcome::Unavailable,
+            std::path::Path::new("/s"),
+        );
         let text = h.join("\n");
         assert!(text.contains("org.irsync.daemon.plist"));
         assert!(text.contains("<key>KeepAlive</key>"));
@@ -1011,10 +1157,15 @@ mod tests {
 
     #[test]
     fn started_on_linux_stops_then_hands_over() {
-        let mut o = onboarded(Install::Current, DaemonOutcome::Started, Some("linux"));
-        o.report.service = ServiceOutcome::Unavailable;
-        o.report.log = PathBuf::from("/home/u/.local/state/irsync/daemon.log");
-        let h = howto(&o);
+        let howto_at = |state: &str| {
+            howto(
+                Some("linux"),
+                &DaemonOutcome::Started,
+                &ServiceOutcome::Unavailable,
+                std::path::Path::new(state),
+            )
+        };
+        let h = howto_at("/home/u/.local/state/irsync");
         assert_eq!(
             h[0],
             "To keep the daemon running after a reboot, make it a user service."
@@ -1036,18 +1187,9 @@ mod tests {
         assert!(enable < at(&h, "  loginctl enable-linger $USER"));
         assert!(!h.join("\n").contains("launchctl"));
         // Odd paths are quoted for the shell.
-        o.report.log = PathBuf::from("/srv/my state/daemon.log");
         at(
-            &howto(&o),
+            &howto_at("/srv/my state"),
             "  pid=\"$(sed -n 's/^pid=//p' '/srv/my state/daemon.lock')\"",
-        );
-        // A newer server names its state directory: the lock is there,
-        // wherever its log is.
-        o.report.log = PathBuf::from("/home/u/Library/Logs/irsync/daemon.log");
-        o.report.state = Some(PathBuf::from("/home/u/.local/state/irsync"));
-        at(
-            &howto(&o),
-            "  pid=\"$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)\"",
         );
     }
 
@@ -1070,7 +1212,6 @@ mod tests {
             s[2].starts_with("  server myserver is saved with the daemon identity of this config")
         );
         assert!(!s.join("\n").contains("installed"));
-        assert!(howto(&o).is_empty());
     }
 
     /// `pair --server-no-dht` on a running daemon: the setting line, then the
@@ -1085,7 +1226,6 @@ mod tests {
             "  turned off DHT publishing on myserver ([daemon] dht = false)",
         );
         assert!(off < at(&s, "  told the daemon to reload its settings"));
-        assert!(howto(&o).is_empty());
         o.report.dht = Dht::Off;
         assert!(!summary(&o).join("\n").contains("DHT"));
     }
@@ -1094,7 +1234,7 @@ mod tests {
     /// about the name when it existed with the same id (a plain restart).
     #[test]
     fn name_line_says_saved_updated_or_nothing() {
-        let mut o = onboarded(Install::Current, DaemonOutcome::Started, Some("linux"));
+        let mut o = onboarded(Install::Current, DaemonOutcome::Running, Some("linux"));
         o.saved[0].previous_id = None;
         o.saved[0].existed = false;
         let s = summary(&o).join("\n");
@@ -1109,10 +1249,7 @@ mod tests {
             !all.contains("saved server") && !all.contains("updated server"),
             "{s:#?}"
         );
-        assert_eq!(
-            s.last().unwrap(),
-            "  started the daemon (log: /s/daemon.log)"
-        );
+        assert_eq!(s, ["set up myserver over ssh:"]);
         o.saved[0].previous_id = Some(id(3));
         let s = summary(&o).join("\n");
         assert!(
@@ -1125,71 +1262,21 @@ mod tests {
         );
     }
 
-    /// One line after the daemon line says how the daemon runs.
+    /// A server that had no daemon role says it got one.
     #[test]
-    fn summary_names_the_service() {
-        let mut o = onboarded(Install::Current, DaemonOutcome::Started, Some("linux"));
-        o.saved[0].existed = true;
-        o.saved[0].previous_id = None;
-        for (service, want) in [
-            (
-                ServiceOutcome::Systemd,
-                Some("  the daemon runs as a systemd user service (irsync.service), also after a reboot".to_string()),
-            ),
-            (
-                ServiceOutcome::Launchd,
-                Some("  the daemon runs as a launchd agent (org.irsync.daemon, log: /s/daemon.log); after a reboot it starts when you log in on the Mac".to_string()),
-            ),
-            (
-                ServiceOutcome::Skipped,
-                Some("  the daemon runs in the background until the server reboots (--no-service)".to_string()),
-            ),
-            (
-                ServiceOutcome::Unavailable,
-                Some("  no systemd or launchd user session there: the daemon runs in the background until the server reboots".to_string()),
-            ),
-            (
-                ServiceOutcome::Failed("linger: access denied".into()),
-                Some("  warning: could not make the daemon a user service: linger: access denied; it runs in the background until the server reboots".to_string()),
-            ),
-            (
-                ServiceOutcome::Foreign(PathBuf::from("/home/u/.config/systemd/user/irsync.service")),
-                Some("  ~/.config/systemd/user/irsync.service was not written by irsync; left it alone. The daemon runs in the background until the server reboots".to_string()),
-            ),
-            (ServiceOutcome::NotTouched, None),
-        ] {
-            o.report.service = service.clone();
-            let s = summary(&o);
-            // A service's output does not go to the log.
-            let daemon = match service {
-                ServiceOutcome::Systemd | ServiceOutcome::Launchd => at(&s, "  started the daemon"),
-                _ => at(&s, "  started the daemon (log: /s/daemon.log)"),
-            };
-            match want {
-                Some(want) => {
-                    assert_eq!(s.len(), daemon + 2, "{s:#?}");
-                    assert_eq!(s[daemon + 1], want);
-                }
-                None => assert_eq!(s.len(), daemon + 1, "{s:#?}"),
-            }
-        }
-    }
-
-    /// A multi-line error is one line of the summary.
-    #[test]
-    fn failed_service_error_is_one_line() {
-        let mut o = onboarded(Install::Current, DaemonOutcome::Started, Some("linux"));
-        o.report.service = ServiceOutcome::Failed("first\nsecond".into());
+    fn a_daemon_set_up_there_is_said() {
+        let mut o = onboarded(Install::Current, DaemonOutcome::Running, Some("linux"));
+        assert!(!summary(&o).join("\n").contains("set up the daemon"));
+        o.role_added = true;
         at(
             &summary(&o),
-            "  warning: could not make the daemon a user service: first second; it runs in the background until the server reboots",
+            "  set up the daemon there (irsync setup --daemon=yes)",
         );
     }
 
     /// The manual steps only when irsync could not make the service itself.
     #[test]
     fn howto_only_without_a_service() {
-        let mut o = onboarded(Install::Current, DaemonOutcome::Started, Some("linux"));
         for (service, steps) in [
             (ServiceOutcome::Systemd, false),
             (ServiceOutcome::Launchd, false),
@@ -1202,8 +1289,13 @@ mod tests {
                 true,
             ),
         ] {
-            o.report.service = service.clone();
-            assert_eq!(!howto(&o).is_empty(), steps, "{service:?}");
+            let h = howto(
+                Some("linux"),
+                &DaemonOutcome::Started,
+                &service,
+                std::path::Path::new("/s"),
+            );
+            assert_eq!(!h.is_empty(), steps, "{service:?}");
         }
     }
 }

@@ -118,11 +118,8 @@ platform", comes for a server no release is built for, such as an Intel Mac.
 
 **Fix.** Use a released irsync on the client
 ([Install](../introduction.md#install)), or install irsync on the server
-yourself and
-[set the server up by hand](../tutorial/first-sync.md#set-the-server-up-by-hand).
-Installing it on the server does not make `pair` work, unless you run
-with `--no-ssh-install`: `pair` otherwise uses its own copy of the client's
-exact build.
+yourself, in `~/.local/bin`, and run `pair` again: it uses an irsync it
+finds there when the two can talk.
 
 Other messages from this step:
 
@@ -183,17 +180,48 @@ These stop `pair` after the files reached the server:
 ## pair stops: --no-ssh-install
 
 ```text
-irsync: pairing with myserver over ssh failed: --no-ssh-install: myserver has no irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) at ~/.local/bin/irsync (found none). Install that version there, or run without --no-ssh-install (or set ssh_install = true in the config). Nothing was changed.
+irsync: pairing with myserver over ssh failed: --no-ssh-install: myserver has no irsync at ~/.local/bin/irsync. Install it there, or run without --no-ssh-install (or set ssh_install = true in the config). Nothing was changed.
 ```
 
 **Cause.** With `--no-ssh-install`, or `ssh_install = false` in the config file,
-`pair` copies nothing. It needs the client's exact build at
-`~/.local/bin/irsync` on the server, and found another version there
-(`found irsync …`) or none.
+`pair` never installs or upgrades irsync on the server. It found none at
+`~/.local/bin/irsync` there, or, with `myserver runs irsync …, which this
+irsync … cannot pair with, and it is not upgraded`, one too old to talk to
+this client.
 
-**Fix.** Install the same version as the client on the server, in
-`~/.local/bin`. Or let `pair` install it: run without `--no-ssh-install`, and
-remove `ssh_install = false` from the config file if it is there.
+**Fix.** Install irsync on the server, in `~/.local/bin`, in a version this
+client can talk to; the same version is always safe. Or let `pair` install
+it: run without `--no-ssh-install`, and remove `ssh_install = false` from
+the config file if it is there.
+
+## pair stops and names --yes
+
+```text
+irsync: pairing with myserver over ssh failed: myserver runs irsync 0.1.0-beta.9 (5e1f0c2a7 2026-10-01), which this irsync (0.1.0 (1a2b3c4d5 2026-11-05)) cannot pair with without upgrading it. There is no terminal to ask on; `irsync pair --yes` agrees. Nothing was changed.
+```
+
+**Cause.** `pair` needed to ask before it went on: whether to upgrade the
+server, to upgrade this machine, or to set the daemon up on the server. It
+had no terminal to ask on, as in a script, so it changed nothing.
+
+**Fix.** Run it in a terminal and answer, or add `--yes` to agree. See
+[A server that already has irsync](pair.md#a-server-that-already-has-irsync).
+
+## pair stops: the server runs a newer irsync
+
+```text
+irsync: pairing with myserver over ssh failed: myserver runs irsync 0.2.0 (7c3d9e1b2 2027-02-01), newer than this irsync (0.1.0 (1a2b3c4d5 2026-11-05)), and the two cannot pair; upgrade this machine to that version, then pair again. Nothing was changed.
+```
+
+**Cause.** The server's irsync speaks only newer protocol versions than this
+one, and you said no to upgrading this machine (or there was no terminal
+to ask on).
+
+**Fix.** Upgrade irsync on this machine to the server's version, then run
+`pair` again. `irsync pair --yes myserver` does it for you: it runs that
+release's installer here, after checking its signature, and stops. Then run
+`irsync pair myserver` once more, with the new irsync. If `pair` then says
+the new irsync is not the first on your `PATH`, fix the `PATH` first.
 
 ## The daemon rejected this client's key
 

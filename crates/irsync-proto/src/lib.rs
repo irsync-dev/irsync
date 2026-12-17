@@ -38,6 +38,10 @@ pub static FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), 
 pub const ALPN: &[u8] = b"irsync/1";
 /// Current protocol version.
 pub const PROTOCOL_VERSION: u32 = 14;
+/// Every protocol version this build speaks, oldest first. One today; a
+/// binary may speak several, and `pair` compares these lists, not single
+/// numbers (ADR-0046). The handshake still checks [`PROTOCOL_VERSION`].
+pub const PROTOCOL_VERSIONS: &[u32] = &[PROTOCOL_VERSION];
 /// The most bytes of a chunk one `DataChunk` frame carries: a chunk's bytes
 /// travel in pieces of this size, so a connection that drops mid-chunk
 /// still leaves the receiver the pieces that arrived.

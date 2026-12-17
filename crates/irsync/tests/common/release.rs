@@ -149,3 +149,49 @@ pub fn put_extras(dir: &Path) {
         std::fs::write(p, "<html>stand-in</html>\n").unwrap();
     }
 }
+
+/// Where the shell installer's template is.
+fn installer_template() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/installer/irsync-installer.sh.in")
+}
+
+/// Write `dir/irsync-installer.sh` as a release does, with the checksums
+/// of the tarballs in `dir` (a target without one gets a checksum nothing
+/// matches), and sign it with test key `key` for [`tag`]. Its download
+/// URL leads nowhere: the server reads the tarballs from `dir` through
+/// `IRSYNC_INSTALLER_ARCHIVE_DIR`, or fails to download.
+pub fn signed_installer(dir: &Path, key: &str) {
+    let mut text = std::fs::read_to_string(installer_template()).unwrap();
+    text = text
+        .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+        .replace("@BASE_URL@", "https://127.0.0.1:9/irsync-test-no-download");
+    for (placeholder, target) in [
+        ("@SHA256_AARCH64_APPLE_DARWIN@", "aarch64-apple-darwin"),
+        (
+            "@SHA256_AARCH64_UNKNOWN_LINUX_MUSL@",
+            "aarch64-unknown-linux-musl",
+        ),
+        (
+            "@SHA256_X86_64_UNKNOWN_LINUX_MUSL@",
+            "x86_64-unknown-linux-musl",
+        ),
+    ] {
+        let tarball = dir.join(format!("irsync-{target}.tar.xz"));
+        let sha = match std::fs::read(&tarball) {
+            Ok(bytes) => Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            Err(_) => "0".repeat(64),
+        };
+        text = text.replace(placeholder, &sha);
+    }
+    let script = dir.join("irsync-installer.sh");
+    std::fs::write(&script, text).unwrap();
+    crate::signing::sign(
+        &script,
+        &dir.join("irsync-installer.sh.minisig"),
+        key,
+        &format!("irsync {}", tag()),
+    );
+}

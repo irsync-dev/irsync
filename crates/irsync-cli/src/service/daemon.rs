@@ -56,6 +56,49 @@ pub fn err_path(log: &Path) -> PathBuf {
     log.with_file_name("daemon.err")
 }
 
+/// The daemon running for this machine's state, as `ssh-setup` finds it.
+#[derive(Debug, Clone)]
+pub enum Running {
+    /// One of this executable, at `pid`.
+    Ours { pid: u32 },
+    /// One of another executable; left alone.
+    Foreign { exe: PathBuf, version: String },
+}
+
+/// The daemon that holds the lock in `state`; an error, naming
+/// `irsync setup`, when none does. Starts nothing.
+pub fn running(state: &Path) -> anyhow::Result<Running> {
+    let exe = std::env::current_exe().context("finding this executable")?;
+    match probe(state) {
+        Some(i) if i.pid != 0 && i.exe == exe => Ok(Running::Ours { pid: i.pid }),
+        Some(i) if i.pid != 0 => Ok(Running::Foreign {
+            exe: i.exe,
+            version: i.version,
+        }),
+        _ => bail!(
+            "the daemon is not running on this machine. `irsync setup` here starts it \
+             (as a user service where there is one), then pair again"
+        ),
+    }
+}
+
+impl Running {
+    /// What became of it: told to re-read its settings when `reload`.
+    pub fn reload_if(&self, reload: bool) -> anyhow::Result<DaemonOutcome> {
+        Ok(match self {
+            Running::Ours { pid } if reload => {
+                reload_daemon(*pid)?;
+                DaemonOutcome::Reloaded
+            }
+            Running::Ours { .. } => DaemonOutcome::Running,
+            Running::Foreign { exe, version } => DaemonOutcome::Foreign {
+                exe: exe.clone(),
+                version: version.clone(),
+            },
+        })
+    }
+}
+
 /// Whether this machine runs a daemon set up by irsync: one holds the lock
 /// in `state`, or a service file irsync wrote is there.
 pub fn installed(state: &Path) -> bool {

@@ -1,14 +1,50 @@
 # Pair with a server over ssh
 
 When `ssh myserver` logs you in to the server, `irsync pair myserver` sets
-the server up: it installs irsync there, grants this client access, starts
-the daemon and saves `myserver` as a server.
+the server up: it installs irsync there when there is none, has it set up
+the daemon, grants this client access and saves `myserver` as a server.
+An irsync that is already there is used as it is, when this client can
+talk to it.
 [Your first sync](../tutorial/first-sync.md#the-quick-way-over-ssh) walks
 through it. This page covers the options.
 
 `pair` is the only command that uses ssh. A sync, push, pull or listing
 never does: it dials the daemon over iroh. A sync to a name irsync does not
 know stops and tells you to run `irsync pair`.
+
+## A server that already has irsync
+
+`pair` first asks the irsync at `~/.local/bin/irsync` on the server what
+it speaks: which versions of irsync's protocol, and which versions of the
+steps `pair` runs there. When both share a version with this client, the
+two can talk, and `pair` uses that irsync as it is, even an older one. It
+never upgrades a server that works with this client.
+
+When they share nothing, `pair` offers to upgrade the side that is older:
+
+- **The server is older**, or too old to say what it speaks: `pair` asks
+  whether to upgrade it to this client's version, then installs it as on a
+  new server (see [What gets installed](#what-gets-installed-and-from-where)).
+- **The server is newer:** `pair` asks whether to upgrade this machine to
+  the server's version. It downloads that release's installer, checks its
+  signature, runs it here and stops. Run `irsync pair myserver` again with
+  the new irsync. Nothing on the server changes.
+- **Neither is older than the other:** `pair` stops, and names what each
+  side speaks. Install the same version on both.
+
+A server with irsync but no daemon set up gets one question too: whether
+to run `irsync setup --daemon=yes` there. It makes the daemon's key and
+starts the daemon, and installs nothing.
+
+`pair` asks on the terminal:
+
+```text
+irsync: myserver runs irsync 0.1.0-beta.9 (5e1f0c2a7 2026-10-01), which this irsync (0.1.0 (1a2b3c4d5 2026-11-05)) cannot pair with. Upgrade it to 0.1.0 (1a2b3c4d5 2026-11-05)? [y/n]
+```
+
+Pass `--yes` (`-y`) to agree to every question, for example in a script.
+With no terminal and no `--yes`, `pair` changes nothing it would have
+asked about: it stops, says what it would have done, and names `--yes`.
 
 ## The connection check
 
@@ -124,17 +160,26 @@ there; that install stays, and the message says so. The cases:
 
 ## Pair again
 
-Run `pair` again on purpose, for example to update irsync on the server
-after you updated the client, or to start a daemon that has stopped:
+Run `pair` again on purpose, for example to start a daemon that has
+stopped:
 
 ```sh
 irsync pair myserver
 ```
 
-For a saved server it runs the same setup again. It never adds back an
+For a saved server it checks the server again. A daemon that is set up as
+a service but has stopped is started again, with `irsync setup
+--daemon=yes` there, without a question. A daemon that ran in the
+background, with no service, and has stopped counts as not set up, so
+`pair` asks before it sets it up again. `pair` never adds back an
 `all_paths` you removed on the server. With `--export`, `--all-exports`
 or `--admin`, it sets the client's access to exactly what you ask for
 instead.
+
+Pairing again does not update irsync on a server that this client can
+talk to. To update it, run the installer on the server, as in
+[Install](../introduction.md#install): its `irsync setup` restarts the
+daemon on the new version.
 
 A sync never does this for you. When the daemon does not answer within
 15 seconds, the sync stops and says `myserver did not answer`. It names what
@@ -230,15 +275,34 @@ The daemon then ignores `all_paths`, and you grant exports by hand as in
 
 ## What gets installed, and from where
 
-`pair` installs the same files as `install.sh`: `irsync` and `fileset` in
+When the server has no irsync, or you agreed to upgrade it, `pair`
+installs the same files as `install.sh`: `irsync` and `fileset` in
 `~/.local/bin`, the three manual pages under `~/.local/share/man`, and
 their HTML copies, which `irsync man --html` opens, in
-`~/.local/share/doc/irsync`. It runs the installer script on files the
-client sends. The installer never edits your shell startup files. When the server's login shell does not find
-`irsync`, `pair` shows the line to add.
+`~/.local/share/doc/irsync`. The installer never edits your shell startup
+files. When the server's login shell does not find `irsync`, `pair` shows
+the line to add.
 
-A released irsync downloads the release files of its own version on the
-client, for every server platform, and checks their SHA-256:
+The installer then runs `irsync setup --client=no --daemon=yes --yes` on
+the server: it makes the daemon's key, starts the daemon and makes it a
+user service (see [Keep the daemon running](#keep-the-daemon-running)).
+It makes no client key there. What `setup` prints comes through on your
+terminal.
+
+A released irsync first lets the server download its release itself. The
+client downloads the release's installer, `irsync-installer.sh`, checks
+that an irsync release key signed it for exactly this version, and runs it
+on the server. The installer downloads the release files for the server's
+platform there and checks them against the SHA-256 sums written inside it:
+
+```text
+irsync:   installed irsync 0.1.0 (1a2b3c4d5 2026-11-05) in ~/.local/bin (the server downloaded the release)
+```
+
+That needs `curl` or `wget` and internet access on the server. When the
+server cannot download the release, `pair` says why and sends the files
+from the client instead. The client downloads the release files of its own
+version, for every server platform, and checks their SHA-256:
 
 ```text
 irsync: downloading irsync v0.1.0-beta.1 for linux aarch64
@@ -255,31 +319,32 @@ own `irsync` finds them:
 irsync:   installed irsync 0.1.0-beta.1 (ae5ebe5d1 2026-11-05) in ~/.local/bin (no fileset, no manual pages, no HTML manual: this machine has none beside its irsync)
 ```
 
-The download happens on the client, which needs `curl` or `wget`, and a
+That download happens on the client, which needs `curl` or `wget`, and a
 `tar` that reads `.xz`. The client also checks that an irsync release key
 signed the release's list of SHA-256 sums for exactly this version. The
-server needs no internet access, but it needs `tar` to unpack the files it
-is sent, and a home directory you can write to. Either way the server runs
-the new binary with `--version` before it replaces anything, and keeps what
-it had unless the binary reports the client's exact build.
+server then needs no internet access, but it needs `tar` to unpack the
+files it is sent, and a home directory you can write to. The server runs
+the binary it is sent with `--version` before it replaces anything, and
+keeps what it had unless the binary reports the client's exact build.
 
 `pair` can install release files on Linux on x86_64 and arm64 and on macOS
 on Apple Silicon. For any other server, and for a client built from source whose
 server has another OS or CPU, `pair` stops and changes nothing. Then
-install irsync on the server yourself and
-[set the server up by hand](../tutorial/first-sync.md#set-the-server-up-by-hand).
-Installing it on the server does not make `pair` work, unless you run
-with `--no-ssh-install`: `pair` otherwise uses its own copy of the client's
-exact build. See
+install irsync on the server yourself, in `~/.local/bin`, and run `pair`
+again: it uses that irsync when the two can talk. See
 [Troubleshooting](troubleshooting.md#pair-stops-the-server-runs-another-os-or-cpu)
 for the messages.
 
-To copy nothing to the server, use `--no-ssh-install` (or `ssh_install = false`
-in the config file). `pair` then uses the irsync at `~/.local/bin/irsync`
-there, and stops if it is missing or another version.
+To never install or upgrade irsync on the server, use `--no-ssh-install`
+(or `ssh_install = false` in the config file). `pair` then uses the
+irsync at `~/.local/bin/irsync` there when the two can talk, and stops if
+it is missing or too old. It may still set the daemon up there, start it,
+or upgrade this machine, as above.
 
 ## Keep the daemon running
 
-`pair` makes the daemon a user service, so it starts again after a reboot.
-Pass `--no-service` to skip that. See
-[Run the daemon](run-the-daemon.md#run-the-daemon-as-a-user-service).
+When `pair` installs irsync or sets the daemon up, `irsync setup` on the
+server makes the daemon a user service, so it starts again after a
+reboot. Pass `--no-service` to skip that. A daemon that is already set up
+is left as it is; to change how it runs, run `irsync setup` on the server.
+See [Run the daemon](run-the-daemon.md#run-the-daemon-as-a-user-service).

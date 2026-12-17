@@ -29,7 +29,6 @@ use irsync_engine::identity::{
 use irsync_proto::config as pb;
 
 pub use crate::service::daemon::DaemonOutcome;
-use crate::service::ServiceOutcome;
 
 /// The first line of the report; text before it (a login shell's) is ignored.
 pub const BEGIN: &str = "irsync-setup-begin";
@@ -39,12 +38,6 @@ pub const END: &str = "irsync-setup-end";
 /// How long to wait for a running daemon to know its address (its home
 /// relay, or with relays off a direct address).
 const ADDR_WAIT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Created {
-    Existing,
-    Generated,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantOutcome {
@@ -169,7 +162,6 @@ pub struct SetupReport {
     pub version: String,
     /// The daemon's EndpointId.
     pub endpoint_id: EndpointId,
-    pub identity: Created,
     pub grant: GrantOutcome,
     pub dht: Dht,
     pub daemon: DaemonOutcome,
@@ -182,8 +174,6 @@ pub struct SetupReport {
     pub relay: Option<RelayUrl>,
     /// The daemon's direct addresses, as it reported them.
     pub addrs: Vec<SocketAddr>,
-    /// What happened to the user service.
-    pub service: ServiceOutcome,
 }
 
 impl SetupReport {
@@ -193,13 +183,6 @@ impl SetupReport {
             BEGIN.to_string(),
             format!("version={}", self.version),
             format!("endpoint_id={}", self.endpoint_id),
-            format!(
-                "identity={}",
-                match self.identity {
-                    Created::Existing => "existing",
-                    Created::Generated => "generated",
-                }
-            ),
             format!(
                 "grant={}",
                 match self.grant {
@@ -251,21 +234,6 @@ impl SetupReport {
         }
         let addrs: Vec<String> = self.addrs.iter().map(|a| a.to_string()).collect();
         lines.push(format!("addrs={}", addrs.join(",")));
-        match &self.service {
-            ServiceOutcome::Systemd => lines.push("service=systemd".into()),
-            ServiceOutcome::Launchd => lines.push("service=launchd".into()),
-            ServiceOutcome::Skipped => lines.push("service=skipped".into()),
-            ServiceOutcome::NotTouched => lines.push("service=not_touched".into()),
-            ServiceOutcome::Unavailable => lines.push("service=unavailable".into()),
-            ServiceOutcome::Failed(e) => {
-                lines.push("service=failed".into());
-                lines.push(format!("service_error={}", e.replace(['\r', '\n'], " ")));
-            }
-            ServiceOutcome::Foreign(f) => {
-                lines.push("service=foreign".into());
-                lines.push(format!("service_file={}", f.display()));
-            }
-        }
         lines.push(END.to_string());
         lines.join("\n") + "\n"
     }
@@ -300,11 +268,6 @@ impl SetupReport {
         let bad = |k: &str, v: &str| format!("unknown {k} value {v:?}");
         let endpoint_id =
             parse_endpoint_id(&get("endpoint_id")?).map_err(|e| format!("endpoint_id: {e}"))?;
-        let identity = match get("identity")?.as_str() {
-            "existing" => Created::Existing,
-            "generated" => Created::Generated,
-            v => return Err(bad("identity", v)),
-        };
         let grant = match get("grant")?.as_str() {
             "added" => GrantOutcome::Added,
             "already" => GrantOutcome::Already,
@@ -340,25 +303,9 @@ impl SetupReport {
             },
             v => return Err(bad("daemon", v)),
         };
-        let service = match get("service")?.as_str() {
-            "skipped" => ServiceOutcome::Skipped,
-            "systemd" => ServiceOutcome::Systemd,
-            "launchd" => ServiceOutcome::Launchd,
-            "not_touched" => ServiceOutcome::NotTouched,
-            "unavailable" => ServiceOutcome::Unavailable,
-            "failed" => ServiceOutcome::Failed(
-                fields
-                    .get("service_error")
-                    .map(|e| e.to_string())
-                    .unwrap_or_default(),
-            ),
-            "foreign" => ServiceOutcome::Foreign(PathBuf::from(get("service_file")?)),
-            v => return Err(bad("service", v)),
-        };
         Ok(SetupReport {
             version: get("version")?,
             endpoint_id,
-            identity,
             grant,
             dht,
             daemon,
@@ -368,7 +315,6 @@ impl SetupReport {
                 Some(v) => Some(v.parse().map_err(|e| format!("relay: {e}"))?),
                 None => None,
             },
-            service,
             addrs: match fields.get("addrs") {
                 Some(v) if !v.is_empty() => v
                     .split(',')
@@ -563,13 +509,14 @@ pub fn grant_limited(
     Ok(lowered)
 }
 
-/// Does every server-side step for `client`: identity, grant, daemon.
+/// Does the server's part of pairing for `client`: grant it, and report the
+/// daemon that `irsync setup --daemon=yes` set up here. It makes no key and
+/// starts no daemon; without them it stops before anything is changed.
 /// `client_name`: the client's host name, the name it is saved and granted
 /// under; refused, before anything is changed, when it cannot be a name
 /// here or belongs to another client.
-/// With `recheck` (a client checking a saved host that did not answer) a
-/// missing `all_paths` right is set only when the daemon identity was just
-/// generated, a rebuilt server; otherwise the owner removed it, and it is
+/// With `recheck` (a client checking a saved host whose daemon it knows) a
+/// missing `all_paths` right is not set: the owner removed it, and it is
 /// reported as [`GrantOutcome::Missing`] instead.
 /// With `no_dht`, `[daemon] dht` is set to `false` when it is on;
 /// without it the setting is left as it is.
@@ -583,7 +530,6 @@ pub fn run(
     client_name: &str,
     recheck: bool,
     no_dht: bool,
-    no_service: bool,
     limited: Option<&Limited>,
 ) -> anyhow::Result<SetupReport> {
     let Config { settings, .. } = Config::load(paths)?;
@@ -603,44 +549,29 @@ pub fn run(
             .with_context(|| format!("in {}", paths.config.display()))?;
     }
 
-    // 1. The daemon identity; no one is there to type a passphrase.
+    // 1. The daemon identity, which `irsync setup --daemon=yes` made; no one
+    // is there to type a passphrase. Never made here (ADR-0046).
     let key = &settings.daemon.identity;
     let pass = PassphraseSource {
         allow_open: settings.unsafe_config_allowed,
         ..PassphraseSource::default()
     };
-    // The one place that still makes the daemon's key when it is missing,
-    // until `irsync setup` does (ADR-0046).
-    let loaded = match load_existing(key, &pass, KeyRole::Daemon) {
-        Err(IdentityError::NoKey { .. }) => {
-            if let Some(parent) = key.parent().filter(|p| !p.as_os_str().is_empty()) {
-                irsync_engine::fs::private::create_dir_all(parent)
-                    .with_context(|| format!("creating {}", parent.display()))?;
-            }
-            match irsync_engine::identity::generate_openssh(key, "irsync-daemon") {
-                Ok(secret) => Ok((secret, true)),
-                // Another process made it first: load that one.
-                Err(IdentityError::AlreadyExists(_)) => {
-                    load_existing(key, &pass, KeyRole::Daemon).map(|s| (s, false))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        r => r.map(|s| (s, false)),
-    };
-    let (secret, generated) = match loaded {
-        Ok(r) => r,
+    let secret = match load_existing(key, &pass, KeyRole::Daemon) {
+        Ok(s) => s,
+        Err(IdentityError::NoKey { .. }) => bail!(
+            "this machine has no daemon identity ({}), so it is not set up as a \
+             daemon. Run `irsync setup --daemon=yes` here, then pair again",
+            key.display()
+        ),
         Err(IdentityError::NoPassphraseSource(_) | IdentityError::PassphraseRequired) => bail!(
             "the daemon identity {} is encrypted: start the daemon by hand with `irsync daemon`",
             key.display()
         ),
         Err(e) => return Err(e).with_context(|| format!("identity {}", key.display())),
     };
-    let identity = if generated {
-        Created::Generated
-    } else {
-        Created::Existing
-    };
+    // 2. The daemon, before anything is changed: `irsync setup` starts it,
+    // this never does.
+    let running = crate::service::daemon::running(state)?;
 
     let log = crate::service::daemon::log_path(state);
     // 2. The grant.
@@ -664,7 +595,7 @@ pub fn run(
         // Checked again on the locked message: it may have changed.
         let added = grant_client(&mut msg, &paths.config, client, client_name)
             .with_context(|| format!("in {}", paths.config.display()))?;
-        match (added, recheck && !generated) {
+        match (added, recheck) {
             (false, _) => {
                 // The client already had `all_paths = "rw"` and `admin = "rw"`:
                 // nothing changed.
@@ -697,9 +628,8 @@ pub fn run(
         Dht::On
     };
 
-    // 4. The daemon, as a user service when there is a service manager.
-    let reload = dht == Dht::TurnedOff;
-    let (daemon, service) = crate::service::daemon::run(paths, state, no_service, reload)?;
+    // 4. The running daemon re-reads a setting changed here.
+    let daemon = running.reload_if(dht == Dht::TurnedOff)?;
 
     // 5. Where the daemon can be reached, as it knows it: when `pair`'s
     // check cannot find the daemon, this says whether it is up at all.
@@ -712,7 +642,6 @@ pub fn run(
     Ok(SetupReport {
         version: LONG_VERSION.clone(),
         endpoint_id: secret.public(),
-        identity,
         grant,
         dht,
         daemon,
@@ -720,7 +649,6 @@ pub fn run(
         state: Some(state.to_path_buf()),
         relay: reached.relay,
         addrs: reached.addrs,
-        service,
     })
 }
 
@@ -732,7 +660,6 @@ mod tests {
         SetupReport {
             version: "irsync 1.2.3 (abc 2026-11-10)".into(),
             endpoint_id: iroh::SecretKey::from_bytes(&[7; 32]).public(),
-            identity: Created::Existing,
             grant: GrantOutcome::Already,
             dht: Dht::Off,
             daemon: DaemonOutcome::Running,
@@ -740,29 +667,7 @@ mod tests {
             state: Some(PathBuf::from("/home/u/.local/state/irsync")),
             relay: None,
             addrs: Vec::new(),
-            service: ServiceOutcome::Skipped,
         }
-    }
-
-    #[test]
-    fn report_round_trips_each_service_outcome() {
-        for service in [
-            ServiceOutcome::Systemd,
-            ServiceOutcome::Launchd,
-            ServiceOutcome::Skipped,
-            ServiceOutcome::NotTouched,
-            ServiceOutcome::Unavailable,
-            ServiceOutcome::Failed("linger: denied".into()),
-            ServiceOutcome::Foreign(PathBuf::from("/h/.config/systemd/user/irsync.service")),
-        ] {
-            let mut r = report();
-            r.service = service;
-            assert_eq!(SetupReport::parse(&r.to_lines()).unwrap(), r);
-        }
-        let mut r = report();
-        r.service = ServiceOutcome::Failed("first\nsecond".into());
-        let text = r.to_lines();
-        assert!(text.contains("\nservice_error=first second\n"), "{text}");
     }
 
     #[test]
@@ -842,16 +747,5 @@ mod tests {
             let e = format!("{:#}", flags(exports, all, admin).unwrap_err());
             assert!(e.contains(want), "{exports:?} {all:?} {admin:?}: {e}");
         }
-    }
-
-    #[test]
-    fn report_without_a_service_line_is_refused() {
-        let text: String = report()
-            .to_lines()
-            .lines()
-            .filter(|l| !l.starts_with("service"))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        assert_eq!(SetupReport::parse(&text).unwrap_err(), "missing service");
     }
 }
