@@ -822,6 +822,46 @@ async fn sparse_never_leaves_stale_bytes_of_an_old_part() {
     assert!(fs::read(final_path(&e.root)).unwrap() == data);
 }
 
+/// A file that arrives in one write is not sized first. One that another
+/// writer left longer bytes of, after this writer looked, still is: in a
+/// piece, and as a whole chunk.
+#[tokio::test]
+async fn a_file_in_one_write_drops_a_longer_old_part() {
+    for pieces in [true, false] {
+        let e = env();
+        let data = content(5)[..5000].to_vec();
+        let cl = chunk_list(&data);
+        assert_eq!(cl.chunks.len(), 1);
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        assert!(!w.is_open());
+        fs::write(part_path(&e.root), content(6)).unwrap();
+        if pieces {
+            w.write_piece(0, 0, bytes(&data)).await.unwrap();
+            w.complete_held(0).await.unwrap();
+        } else {
+            w.write_chunk(0, &data).await.unwrap();
+        }
+        w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+        assert!(fs::read(final_path(&e.root)).unwrap() == data);
+    }
+}
+
+/// A sparse file of zeros only, in one piece: nothing is written, so the
+/// `.part` must get its size some other way.
+#[tokio::test]
+async fn a_sparse_file_of_one_zero_piece_gets_its_size() {
+    let e = env();
+    let data = vec![0u8; 5000];
+    let cl = chunk_list(&data);
+    let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+    w.set_sparse(true);
+    w.write_piece(0, 0, bytes(&data)).await.unwrap();
+    w.complete_held(0).await.unwrap();
+    assert_eq!(w.bytes_written(), 0);
+    w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+    assert!(fs::read(final_path(&e.root)).unwrap() == data);
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn part_symlink_is_refused() {
