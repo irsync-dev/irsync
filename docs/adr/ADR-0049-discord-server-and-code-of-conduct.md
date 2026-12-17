@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature (drafted with Claude)
 - **Areas:** `area:site`, `area:book`
 - **Issues:** [#357](https://github.com/irsync-dev/irsync/issues/357)
-- **Pull requests:** none yet
+- **Pull requests:** [#833](https://github.com/irsync-dev/irsync/pull/833)
 - **Supersedes:** none
 
 ## Summary
