@@ -66,7 +66,9 @@ def site(stack):
     keep = []
     for addr in stack:
         for fn, loc in frames.get(addr, []):
-            if "/irsync/src/" in loc and "/fs/transient" not in loc:
+            # The platform crate only wraps the call: its caller says more.
+            if (re.search(r"/crates/irsync[^/]*/src/", loc) and "/fs/transient" not in loc
+                    and "/irsync-platform/" not in loc):
                 fn = re.sub(r"<.*?>", "", fn).split("::")[-1]
                 keep.append(f"{fn} ({loc.split('/src/')[-1].split()[0]})")
     return " < ".join(keep[:depth]) or "(no irsync frame)"
