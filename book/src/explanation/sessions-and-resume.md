@@ -60,7 +60,9 @@ retrying forever. `--reconnect 0` gives up at once, as rsync does.
 Some answers end the session instead of a retry: an `Error` from the daemon
 (the key may not use the path, the export is read-only, another protocol
 version), and close codes 1 to 3 (see
-[Protocol](../reference/protocol.md#connection)). A daemon that no longer knows
+[Protocol](../reference/protocol.md#connection)), except a daemon's refusal
+for want of a direct path after it acknowledged a session in this run,
+which is redialled. A daemon that no longer knows
 the session answers `BAD_SESSION`, and the client starts a fresh session at
 once.
 
@@ -143,7 +145,8 @@ redial, not to the end of the session:
   on the session for that long.
 - **The client's `--idle-timeout`**, or `idle_timeout` under `[defaults]`,
   off by default: no control message, no data and no local progress for that
-  long. It also bounds the wait for the daemon's reply to `Hello`.
+  long. It also bounds the wait for the daemon's reply to `Hello`, which is never
+  shorter than the direct-path timeout plus 5 s.
 
 Local progress (hashing, writing, finalizing, deleting) counts as activity, so
 that a side busy with a large file does not look dead. The busy side tells the

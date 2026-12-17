@@ -249,10 +249,16 @@ three re-requests fails with `WRITE_ERROR`.
 
 ### Finalize
 
-`file_io::finalize` runs `fsync` (only with `--fsync`, or on a push into an
-export with `fsync = true`), compares the whole-file hash with the
-sender's, applies metadata through the descriptor, renames the `.part` over
-the destination, records the file in the index and sends `FileAck DONE`.
+Finalizing comes in two halves, with a question to the sender between them.
+`file_io::verify` runs `fsync` (only with `--fsync`, or on a push into an
+export with `fsync = true`) and compares the whole-file hash with the
+sender's; nothing is at the final name yet. The receiver then sends
+`MayPlace`, and the sender checks that its source is still as it was hashed.
+On an unchanged `PlaceVerdict`, `file_io::commit` applies metadata through
+the descriptor, renames the `.part` over the destination and records the file
+in the index, and the receiver sends `FileAck DONE`. On a changed verdict the
+receiver discards the verified `.part` and waits for the sender's new chunk
+list, or its `SourceError`.
 
 The hash is not computed by reading the `.part` back. BLAKE3 is a Merkle tree
 over 1 KiB leaves at absolute offsets, and the writer folds the file's hash
@@ -261,19 +267,21 @@ of each chunk is hashed as aligned power-of-two subtrees through the `blake3`
 crate's `hazmat` API, the up to 1,023 bytes at either end of a chunk wait
 until the neighbouring chunk completes their leaf, sibling nodes merge eagerly
 so that a few dozen chaining values are held at most, and the root is folded
-at finalize along the tree's own split points. A chunk adopted from an earlier
+at verification along the tree's own split points. A chunk adopted from an earlier
 `.part` or a clone is read once to verify it and feeds the tree from that
 read; a sparse hole feeds its zeros. The result equals `b3sum` of the file.
-What finalize does not catch is a byte changed on disk after the verified
+What this does not catch is a byte changed on disk after the verified
 write, which rsync does not catch either.
 
 ### Settle in place
 
 When `open_writer` returns `Opened::Identical`, the content is already there,
 and the file is settled in place rather than placed. The receiver sends an
-empty `NeedChunks`, which tells the sender to wait for the acknowledgement,
-emits the held-back `-i` line if any attribute differs, and spawns
-`settle_identical`. That task discards a leftover `.part` of an earlier
+empty `NeedChunks`, which tells the sender there is nothing to send, emits
+the held-back `-i` line if any attribute differs, and asks `MayPlace`, as for
+any verified file. On an unchanged `PlaceVerdict` it spawns
+`settle_identical`; on a changed one it touches nothing and waits for the new
+chunk list. That task discards a leftover `.part` of an earlier
 attempt with its progress record, unless another writer holds it, applies the
 sender's mode, ownership and times to the existing inode through the open
 descriptor, and records the file in the index with the sender's digest, so
@@ -282,7 +290,7 @@ that the next run's quick check passes. The receiver then acknowledges `DONE`.
 The file counts as a metadata-only update: no bytes, no placed file. A
 metadata failure fails the file like a write error, and the next run tries
 again. A `touch` on either side, or a restore from backup, comes to one read
-of the old file on the side whose index row was stale, four small control
+of the old file on the side whose index row was stale, six small control
 messages and no write. The sender takes the count of files transferred from
 the receiver's `SessionDone`, so a push that only settles files in place
 reports zero files transferred. Under `-c` no index row is trusted on either side, so
