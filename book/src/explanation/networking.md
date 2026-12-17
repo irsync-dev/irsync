@@ -53,8 +53,9 @@ An id says whom to reach, not where. iroh turns an id into addresses with
 
 - **DNS, through pkarr.** [pkarr](https://github.com/pubky/pkarr) records are
   small DNS records signed with the endpoint's own key, so nobody else can
-  forge them. n0, the company behind iroh, runs the DNS server that serves
-  them.
+  forge them. n0, the company behind iroh, runs the server that takes them in
+  and answers for them. [The DNS lookup](#the-dns-lookup) below goes through
+  it step by step.
 - **The mainline DHT.** The same signed records, stored in BitTorrent's
   distributed hash table ([BEP 5](https://www.bittorrent.org/beps/bep_0005.html)),
   as signed mutable items
@@ -69,6 +70,68 @@ one publishes, is in [Connections](connections.md#finding-the-daemon). With
 an address given by hand (`--address`), irsync turns every lookup off and
 dials that address.
 
+### The DNS lookup
+
+Behind the `dns` setting is one small record per daemon, on a server n0 runs
+at `dns.iroh.link`. The daemon puts it there over HTTPS. A client reads it
+with an ordinary DNS query, and over HTTPS as well.
+
+**Publishing.** The daemon makes a small DNS packet that holds its relay
+address, signs it with its own key, and sends it with an HTTPS `PUT` to
+`https://dns.iroh.link/pkarr/<z32-id>`. It sends it again every 5 minutes, and
+whenever its relay changes. `<z32-id>` is the daemon's `EndpointId` written in
+z-base-32, a way to write the same 32 bytes in 52 letters and digits. The
+usual 64 hexadecimal characters do not fit in a DNS name, where each part
+may have at most 63.
+
+**Looking up.** The client asks in two ways at the same time, and uses
+whatever comes back:
+
+- **A DNS query** for the `TXT` record (a record that holds plain text) of
+  `_iroh.<z32-id>.dns.iroh.link`. It goes to the DNS server this machine is
+  set up to use, like the lookup of any web site. The answer is one line of
+  text:
+
+  ```text
+  "relay=https://euc1-1.relay.n0.iroh.link./"
+  ```
+
+- **An HTTPS `GET`** of the address the daemon published to. This returns the
+  signed packet itself, and the client checks the signature. A plain DNS
+  answer carries no signature. That is safe, because the client still
+  connects only to the key it asked for.
+
+The client then reaches the daemon through that relay, as the next section
+describes.
+
+**What this means in practice:**
+
+- It works wherever DNS works, and a DNS server that filters names can break
+  it. The HTTPS request does not get around such a filter, because it has to
+  look up `dns.iroh.link` first.
+- When your DNS server reports an error or does not answer, iroh asks public
+  ones instead: Cloudflare, Google and Quad9. After an answer of
+  "no such name", iroh asks no other DNS server.
+- Publishing needs HTTPS, not only DNS. A firewall can let the client look
+  daemons up and still keep a daemon from publishing.
+
+[Check the DNS lookup by hand](../how-to/troubleshooting.md#check-the-dns-lookup-by-hand)
+shows how to ask for the record yourself.
+
+**Who sees what:**
+
+- Your DNS server, and whoever runs it, sees which daemon ids this machine
+  looks up, and when. So does anyone on the way, when the query is not
+  encrypted.
+- n0's server sees the same ids. Through the HTTPS requests, it also sees the
+  IP addresses of the client that asks and of the daemon that publishes. The
+  record itself never holds an IP address.
+- Anyone who knows a daemon's id can look up its relay.
+
+On the client, `dns = false`, or `--no-dns` for one sync, stops the lookup.
+On the daemon, `dns = false` stops the publishing. DNS is then still used to
+find other servers by name, such as the relays, but those queries hold no id.
+
 ## Paths: relays and hole punching
 
 Most machines sit behind a NAT, a router that shares one public address
@@ -81,6 +144,13 @@ connection to its home relay, over HTTPS upgraded to a WebSocket
 ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455)); the relay protocol is
 derived from Tailscale's DERP. The relay forwards QUIC packets between the
 two endpoints. It cannot read them: they are encrypted end to end.
+
+To pick its home relay, an endpoint measures how fast each relay it knows
+answers, and takes the fastest. By default it knows n0's public relays, so a
+client and a daemon each contact all of those when they start. The relays see
+the endpoint's IP address. A relay that carries a connection's packets also
+sees the ids of both ends. With [a relay of your own](../how-to/direct-and-relay.md#use-your-own-relay)
+on both sides, n0's relays are not contacted at all.
 
 **Hole punching.** Both sides send packets to each other's public address at
 about the same time, so that each NAT sees outgoing traffic and lets the
