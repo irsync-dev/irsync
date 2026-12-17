@@ -560,11 +560,7 @@ fn open_locked_part(part: &At, activity: &AtomicU64) -> io::Result<(File, Stat)>
 /// open find that directory gone (removed since it was opened), it is
 /// made again from the root, never through a symlink, and the open goes
 /// on there: the directory then held comes back with the file.
-fn open_part_in_dir(
-    part: &Beneath,
-    at: &At,
-    activity: &AtomicU64,
-) -> io::Result<(File, Stat, Option<At>)> {
+fn open_part_in_dir(part: &Beneath, at: &At, activity: &AtomicU64) -> io::Result<Opened> {
     match open_locked_part(at, activity) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let at = held_made(part)?;
@@ -877,16 +873,30 @@ impl FileWriter {
         }
         let (part, at) = (self.part.clone(), self.part_at.clone());
         let (size, activity) = (self.size, self.activity.clone());
-        let opened =
-            tokio::task::spawn_blocking(move || open_sized_part(&part, &at, size, &activity))
-                .await
-                .map_err(io::Error::other)??;
+        let opened = tokio::task::spawn_blocking(move || {
+            open_sized_part(&part, &at, size, false, &activity)
+        })
+        .await
+        .map_err(io::Error::other)??;
         self.opened(opened)
+    }
+
+    /// The `.part` as a blocking call takes it to write to.
+    fn target(&self) -> Target {
+        Target {
+            held: self.file.clone(),
+            part: self.part.clone(),
+            at: self.part_at.clone(),
+            size: self.size,
+            hole_from: self.hole_from,
+            sparse: self.sparse,
+            activity: self.activity.clone(),
+        }
     }
 
     /// Holds the `.part` [`open_sized_part`] opened, its metadata as it
     /// was then, and the directory it was opened in when that changed.
-    fn opened(&mut self, (file, meta, moved): (File, Stat, Option<At>)) -> io::Result<Arc<File>> {
+    fn opened(&mut self, (file, meta, moved): Opened) -> io::Result<Arc<File>> {
         if let Some(at) = moved {
             self.hold_part_dir(at)?;
         }
@@ -1165,10 +1175,8 @@ impl FileWriter {
         let inject = self.fail_at == Some(idx);
         #[cfg(not(feature = "test-hooks"))]
         let inject = false;
-        let (held, hole_from, sparse) = (self.file.clone(), self.hole_from, self.sparse);
-        let (part, at) = (self.part.clone(), self.part_at.clone());
-        let (size, activity) = (self.size, self.activity.clone());
-        let (opened, data, hole, res) = tokio::task::spawn_blocking(move || {
+        let target = self.target();
+        let (wrote, data) = tokio::task::spawn_blocking(move || {
             let data = match src {
                 Source::Bytes(data) => data,
                 Source::Local { from, offset } => {
@@ -1189,29 +1197,11 @@ impl FileWriter {
                 return Err(invalid(format!("chunk {idx} does not match its hash")));
             }
             let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
-            let opened = match held {
-                Some(_) => None,
-                None => Some(open_sized_part(&part, &at, size, &activity)?),
-            };
-            let (file, hole_from) = match (&held, &opened) {
-                (Some(f), _) => (&**f, hole_from),
-                (None, Some((f, meta, _))) => (f, meta.size),
-                (None, None) => unreachable!("opened above"),
-            };
-            // A hole (`set_len` past the opened length) already reads as
-            // zeros; below `hole_from` an earlier writer's bytes may be there.
-            let hole = sparse && c.offset >= hole_from && data.iter().all(|&b| b == 0);
-            let res = if hole && !inject {
-                Ok(())
-            } else if inject {
-                Err(crate::platform::no_space_error())
-            } else {
-                crate::platform::write_all_at(file, &data, c.offset)
-            };
-            Ok((opened, data, hole, res))
+            Ok((target.write(&data, c.offset, inject)?, data))
         })
         .await
         .map_err(io::Error::other)??;
+        let Wrote { opened, hole, res } = wrote;
         if let Some(opened) = opened {
             self.opened(opened)?;
         }
@@ -1279,25 +1269,32 @@ impl FileWriter {
                 "piece at {at} of chunk {idx} does not continue it"
             )));
         }
-        let file = self.ensure_open().await?;
         let offset = c.offset + u64::from(at);
-        // As for a whole chunk: zeros above `hole_from` already read as zeros.
-        let hole = self.sparse && offset >= self.hole_from && data.iter().all(|&b| b == 0);
+        // Zeros where the open `.part` has a hole need no blocking call.
+        let mut hole = self.file.is_some()
+            && self.sparse
+            && offset >= self.hole_from
+            && data.iter().all(|&b| b == 0);
         if !hole {
             let (meter, bytes) = (self.meter.clone(), data.clone());
+            let target = self.target();
             #[cfg(feature = "test-hooks")]
             let inject = self.fail_at == Some(idx);
             #[cfg(not(feature = "test-hooks"))]
             let inject = false;
-            tokio::task::spawn_blocking(move || {
+            let wrote = tokio::task::spawn_blocking(move || {
                 let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
-                if inject {
-                    return Err(crate::platform::no_space_error());
-                }
-                crate::platform::write_all_at(&file, &bytes, offset)
+                target.write(&bytes, offset, inject)
             })
             .await
             .map_err(io::Error::other)??;
+            if let Some(opened) = wrote.opened {
+                self.opened(opened)?;
+            }
+            wrote.res?;
+            hole = wrote.hole;
+        }
+        if !hole {
             #[cfg(feature = "test-hooks")]
             {
                 self.written += data.len() as u64;
@@ -1777,8 +1774,77 @@ fn verify_parts(meter: Option<&Meter>, c: &ChunkRecord, parts: &[&[u8]]) -> bool
     *hasher.finalize().as_bytes() == c.hash
 }
 
+/// A `.part` just opened, its metadata as it was then, and the directory
+/// it was opened in when that is not the one the writer held.
+type Opened = (File, Stat, Option<At>);
+
+/// The `.part` to write to: held open, or opened by the first write in
+/// the same blocking call.
+struct Target {
+    held: Option<Arc<File>>,
+    part: Beneath,
+    at: At,
+    size: u64,
+    /// See [`FileWriter`]; for a `.part` not open yet, its length then.
+    hole_from: u64,
+    sparse: bool,
+    activity: Arc<AtomicU64>,
+}
+
+/// What [`Target::write`] did.
+struct Wrote {
+    /// The `.part`, when this write opened it.
+    opened: Option<Opened>,
+    /// Nothing was written: the bytes are zeros where a hole reads as such.
+    hole: bool,
+    res: io::Result<()>,
+}
+
+impl Target {
+    /// Writes `data` at `offset`, opening the `.part` first if it is not
+    /// open. `inject`: fail the write as a full disk does (a test hook).
+    /// An `Err` means that no `.part` is open that was not before.
+    fn write(self, data: &[u8], offset: u64, inject: bool) -> io::Result<Wrote> {
+        let zeros = self.sparse && data.iter().all(|&b| b == 0);
+        // A write of the whole file gives a new `.part` its size too.
+        let fills = offset == 0 && data.len() as u64 == self.size && !zeros && !inject;
+        let opened = match self.held {
+            Some(_) => None,
+            None => Some(open_sized_part(
+                &self.part,
+                &self.at,
+                self.size,
+                fills,
+                &self.activity,
+            )?),
+        };
+        let (file, hole_from) = match (&self.held, &opened) {
+            (Some(f), _) => (&**f, self.hole_from),
+            (None, Some((f, meta, _))) => (f, meta.size),
+            (None, None) => unreachable!("opened above"),
+        };
+        // A hole (`set_len` past the opened length) already reads as
+        // zeros; below `hole_from` an earlier writer's bytes may be there.
+        let hole = zeros && offset >= hole_from;
+        let res = if inject {
+            Err(crate::platform::no_space_error())
+        } else if hole {
+            Ok(())
+        } else {
+            crate::platform::write_all_at(file, data, offset)
+        };
+        // Every open `.part` has its full size. One that this write should
+        // have given it is closed again: the next write sizes it.
+        match res {
+            Err(e) if fills && opened.is_some() => Err(e),
+            res => Ok(Wrote { opened, hole, res }),
+        }
+    }
+}
+
 /// Opens and locks the `.part` at `part` (in its held directory) and
-/// sizes it to `size`; also returns its metadata from before that: its
+/// sizes it to `size`, unless it is empty and the caller `fills` it (writes
+/// all of it in one go). Also returns its metadata from before that: its
 /// length then (another writer may have left bytes there meanwhile, and
 /// below that length nothing is known to be a hole), which file it is and
 /// its owner.
@@ -1786,10 +1852,13 @@ fn open_sized_part(
     part: &Beneath,
     at: &At,
     size: u64,
+    fills: bool,
     activity: &AtomicU64,
-) -> io::Result<(File, Stat, Option<At>)> {
+) -> io::Result<Opened> {
     let (file, meta, moved) = open_part_in_dir(part, at, activity)?;
-    file.set_len(size)?;
+    if meta.size != size && !(fills && meta.size == 0) {
+        file.set_len(size)?;
+    }
     Ok((file, meta, moved))
 }
 

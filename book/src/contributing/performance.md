@@ -140,8 +140,8 @@ and the innermost irsync frames. Use a small workload (a few hundred
 files), since every call writes a full stack:
 
 ```sh
-CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_TARGET_DIR=target/dbg \
-  cargo build --release -p irsync
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \
+  CARGO_TARGET_DIR=target/dbg cargo build --release -p irsync
 strace -f -k -e trace=statx,fstat,newfstatat -o trace.txt \
   target/dbg/release/irsync daemon --config irsync.toml
 # ... run the client against it, then stop the daemon ...
