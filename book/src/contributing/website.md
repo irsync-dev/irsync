@@ -12,7 +12,7 @@ someone promotes.
 
 | Path | What it holds |
 | --- | --- |
-| [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html), [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The landing page, the page served for an unknown URL outside `/book/`, and the files served next to them, copied as they are. |
+| [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html), [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The landing page, the page served for an unknown URL outside `/book/`, and the files served next to them, copied as they are. |
 | [`tailwind.css`](../../../site/tailwind.css) | The landing page's stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
@@ -477,7 +477,7 @@ on their own. `site/serve.sh PORT` serves on another port. It needs Node.js:
 it runs `chokidar-cli` (the watcher) and `browser-sync` (the server) through
 `npx`, at the versions pinned at its top. Ctrl-C stops both.
 
-The local server ignores [`_headers`](../../../site/_headers); the headers apply on Cloudflare only.
+The local server ignores [`_headers`](../../../site/_headers) and [`_redirects`](../../../site/_redirects); they apply on Cloudflare only.
 Like Cloudflare, it serves `x.html` at `x` (browser-sync's `--extensions
 html`).
 
@@ -711,6 +711,14 @@ curl -I https://irsync.org/nope
 The first line of each answer should read `HTTP/2 404`. With
 `not_found_handling` set to `404-page` in [`wrangler.jsonc`](../../../site/wrangler.jsonc), Cloudflare
 serves [`404.html`](../../../site/404.html) with that status for any path that is not a file.
+
+## The chat address
+
+Every link to the Discord server goes to `https://irsync.org/chat`, which
+[`_redirects`](../../../site/_redirects) sends on to the invite. When the invite is replaced, change it
+there and promote the site; links in older books and READMEs then keep
+working. Use an invite that never expires. Why it works this way is in
+[ADR-0049](../../../docs/adr/ADR-0049-discord-server-and-code-of-conduct.md).
 
 ## Indexing
 
