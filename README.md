@@ -5,6 +5,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17931/badge)](https://www.bestpractices.dev/projects/17931)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)
+[![Chat on Discord](https://img.shields.io/badge/chat-on%20Discord-5865F2.svg)](https://irsync.org/chat)
 
 irsync copies a directory tree from one machine to another and keeps the copy
 up to date: each run sends only what changed since the last one. It is a
@@ -197,11 +198,16 @@ To work on irsync itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Getting help
 
-Ask questions and report bugs in
-[GitHub Issues](https://github.com/irsync-dev/irsync/issues). For a bug, say
-which version runs on each machine (`irsync --version`), which OS, the
+Ask questions and talk to other users in the chat:
+[Chat on Discord](https://irsync.org/chat). Without Discord, ask in
+[GitHub Issues](https://github.com/irsync-dev/irsync/issues).
+
+Report bugs in GitHub Issues, not in the chat, so that they do not get lost.
+Say which version runs on each machine (`irsync --version`), which OS, the
 command you ran and what it printed. Report security problems privately to
 security@irsync.org instead; see [SECURITY.md](SECURITY.md).
+
+The [code of conduct](CODE_OF_CONDUCT.md) applies in both places.
 
 ## License
 

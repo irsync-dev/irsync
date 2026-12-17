@@ -235,10 +235,14 @@ The source is at [github.com/irsync-dev/irsync](https://github.com/irsync-dev/ir
 
 - **A first sync fails.** [Troubleshoot a first sync](how-to/troubleshooting.md)
   goes through the common causes and their fixes.
-- **Questions and bugs.** Ask a question or report a bug in
-  [GitHub Issues](https://github.com/irsync-dev/irsync/issues). For a bug,
-  say which version runs on each machine (`irsync --version`), which OS, the
-  command you ran and what it printed.
+- **Questions.** Ask them, and talk to other users, in the chat:
+  [Chat on Discord](https://irsync.org/chat). Without Discord, ask in
+  [GitHub Issues](https://github.com/irsync-dev/irsync/issues). The
+  [code of conduct](../../CODE_OF_CONDUCT.md) applies in both.
+- **Bugs.** Report them in
+  [GitHub Issues](https://github.com/irsync-dev/irsync/issues), not in the
+  chat, so that they do not get lost. Say which version runs on each machine
+  (`irsync --version`), which OS, the command you ran and what it printed.
 - **Security problems.** Do not open a public issue. Email
   [security@irsync.org](mailto:security@irsync.org) instead; the
   [security policy](../../SECURITY.md)
