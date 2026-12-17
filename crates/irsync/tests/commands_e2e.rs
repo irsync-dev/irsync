@@ -2648,6 +2648,36 @@ fn list_usage_error_shows_list_usage() {
     assert!(e.contains("irsync list [OPTIONS] <HOST[:PATH]>"), "{e}");
 }
 
+/// `irsync ls` and `irsync list` alone are the command without its server,
+/// even in a folder that holds a file of that name.
+#[test]
+fn ls_alone_is_a_usage_error_beside_a_file_named_ls() {
+    for name in ["ls", "list"] {
+        let (d, home) = fresh_home();
+        let dir = d.path().join("work");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(name), "a file, not the command").unwrap();
+        let o = irsync_command(&home)
+            .arg(name)
+            .current_dir(&dir)
+            .state_home(home.join("xdg"))
+            .env_remove("RUST_LOG")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{name}: {e}");
+        assert!(
+            e.contains("the following required arguments were not provided"),
+            "{name}: {e}"
+        );
+        assert!(
+            e.contains("Usage: irsync list <HOST[:PATH]>"),
+            "{name}: {e}"
+        );
+    }
+}
+
 /// `host add` changes the daemon id, which no grant goes by: grants name
 /// the client, and stay with it, with nothing to say.
 #[test]
