@@ -96,16 +96,15 @@ meant to show.
 The text in `#welcome`:
 
 ```text
-Welcome to irsync: rsync-style syncs that survive bad networks.
+Welcome to **irsync** — rsync-style syncs that survive bad networks.
 
-Stuck?          Post in #help. Say what you ran and what it printed.
-Just arrived?   Say hi in #general and tell us what you sync, and
-                between what.
-Found a bug?    GitHub Issues, so it doesn't get lost here.
-Security hole?  Not here: security@irsync.org
+* **Stuck?** Post in `#help` and include what you ran and what it printed.
+* **Just arrived?** Say hi in `#general` and tell us what you sync and between what.
+* **Found a bug?** Open a [GitHub Issue](<https://github.com/irsync-dev/irsync/issues>) so it doesn't get lost here.
+* **Want to contribute?** Check the [contribution guide](<https://dev.irsync.org/dev/contributing/setup>) and visit the [development hub](<https://hub.irsync.org/>).
+* **Security hole?** Not here — email `security@irsync.org`.
 
-irsync is beta, and this is a small server. Michael reads
-everything and usually answers within a few days.
+irsync is in beta, and this is a small server. We try to read everything and usually reply within a few days.
 ```
 
 Before the link is public, the maintainer pins a post about their own setup
