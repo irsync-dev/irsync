@@ -63,8 +63,10 @@ single-mode yellow kept for the beta warning only.
   Condensed (`font-condensed`), in semibold for the labels in running
   text, at the size of the text around them ("No open ports.", "Beta."),
   and for the step headings, and in regular (400) for the release
-  versions. [Inter](https://rsms.me/inter/)
-  (`font-body`) for running text, and
+  versions.
+  [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next)
+  (`font-body`) for running text: it was made for readers with low vision
+  and keeps `I`, `l` and `1` apart. And
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (`font-mono`) for
   commands. The stacks and the text sizes are in [`tokens.json`](../../../site/tokens.json). Text
   sizes are the named steps `text-display`, `text-heading`, `text-lede`,
@@ -274,8 +276,8 @@ and compiles [`tailwind.css`](../../../site/tailwind.css) into `target/site/styl
 keeps only the classes that [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html) and the
 version lines in [`versions.py`](../../../site/tools/versions.py) use. The
 Tailwind CLI, daisyUI and the fonts (`@fontsource/barlow`,
-`@fontsource/barlow-semi-condensed`, `@fontsource/inter` and
-`@fontsource/jetbrains-mono`) come from `site/node_modules/` (git-ignored);
+`@fontsource/barlow-semi-condensed`, `@fontsource/atkinson-hyperlegible-next`
+and `@fontsource/jetbrains-mono`) come from `site/node_modules/` (git-ignored);
 the build runs `npm ci` there first when it is missing or older than
 [`package-lock.json`](../../../site/package-lock.json). To move to newer versions, change them in
 [`package.json`](../../../site/package.json) and run `npm install` in [`site/`](../../../site), which updates the lock
@@ -315,9 +317,9 @@ because the build deletes it first. The check is on the resolved path, so a
 
 The book takes the landing page's design from the same tokens:
 [`irsync.css`](../../../book/theme/irsync.css) maps mdbook's variables onto them. Running text
-is in Inter, headings and the book's controls (sidebar, menu bar, search)
-in Barlow, code in JetBrains Mono; bold is semibold (600), the weight
-that ships. mdbook sets the root font size to
+is in Atkinson Hyperlegible Next, headings and the book's controls (sidebar,
+menu bar, search) in Barlow, code in JetBrains Mono; bold is semibold (600),
+the weight that ships. mdbook sets the root font size to
 62.5%, so the token sizes, in `rem`, are multiplied by `--ir-book-rem`
 (1.6). Page titles use the landing page's `heading` size.
 
@@ -439,8 +441,8 @@ It enforces five things:
 - **No `.html` addresses.** No link inside the built site ends in `.html`
   (see [Addresses without `.html`](#addresses-without-html)).
 - **No fonts but the site's own.** No font file and no `fonts/` directory
-  is in the build, except Barlow, Inter and JetBrains Mono in the
-  top-level `fonts/`.
+  is in the build, except Barlow, Atkinson Hyperlegible Next and JetBrains Mono
+  in the top-level `fonts/`.
 - **Moved files.** Documents that moved into the book (the list is
   `MOVED_FILES` in [`check.py`](../../../site/tools/check.py)) are not referred to, by path or by bare name,
   from any tracked file once they are gone. [`docs/adr/`](../../../docs/adr) records that

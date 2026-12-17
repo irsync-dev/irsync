@@ -26,21 +26,23 @@ SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
-# and the release versions, Inter for running text, JetBrains Mono for code.
-# Only the faces tailwind.css and book/theme/irsync.css name, Latin only, and
-# each family's licence (SIL Open Font License), which must ship with it. The
-# two Barlow packages carry the same Barlow Project licence.
-FONTS = ["barlow/files/barlow-latin-400-normal.woff2",
+# and the release versions, Atkinson Hyperlegible Next for running text,
+# JetBrains Mono for code. Only the faces tailwind.css and book/theme/irsync.css
+# name, Latin only, and each family's licence (SIL Open Font License), which
+# must ship with it. The two Barlow packages carry the same Barlow Project
+# licence.
+FONTS = ["atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-400-normal.woff2",
+         "atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-400-italic.woff2",
+         "atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-600-normal.woff2",
+         "barlow/files/barlow-latin-400-normal.woff2",
          "barlow/files/barlow-latin-600-normal.woff2",
          "barlow-semi-condensed/files/barlow-semi-condensed-latin-400-normal.woff2",
          "barlow-semi-condensed/files/barlow-semi-condensed-latin-600-normal.woff2",
-         "inter/files/inter-latin-400-normal.woff2",
-         "inter/files/inter-latin-400-italic.woff2",
-         "inter/files/inter-latin-600-normal.woff2",
          "jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2",
          "jetbrains-mono/files/jetbrains-mono-latin-400-italic.woff2",
          "jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2"]
-FONT_LICENCES = {"barlow/LICENSE": "barlow-OFL.txt", "inter/LICENSE": "inter-OFL.txt",
+FONT_LICENCES = {"atkinson-hyperlegible-next/LICENSE": "atkinson-hyperlegible-next-OFL.txt",
+                 "barlow/LICENSE": "barlow-OFL.txt",
                  "jetbrains-mono/LICENSE": "jetbrains-mono-OFL.txt"}
 
 
