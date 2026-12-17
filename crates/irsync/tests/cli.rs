@@ -1372,6 +1372,72 @@ fn a_path_named_ls_is_still_a_path_when_it_is_not_first() {
         e.contains("-a is a sync option and cannot be used with 'list'"),
         "{e}"
     );
+    assert!(!e.contains("hint:"), "{e}");
+}
+
+/// The error for a sync option before a command name says how to copy the
+/// local file or folder of that name, when there is one (#793).
+#[test]
+fn a_sync_option_before_a_local_path_named_like_a_command_hints_at_sync() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let stderr = |args: &[&str]| {
+        let out = bin::irsync_command(home.path())
+            .args(args)
+            .current_dir(cwd.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let lines: &[(&[&str], &str, &str)] = &[
+        // The word as typed, not the command's full name.
+        (&["-a", "ls", "nas:photos/"], "ls", "-a ls"),
+        (&["-a", "list", "nas:photos/"], "list", "-a list"),
+        (&["-v", "-a", "index", "nas:photos/"], "index", "-a index"),
+        // These fail to parse as the command, before the check for sync
+        // options.
+        (&["-a", "server", "nas:photos/"], "server", "-a server"),
+        (&["-a", "gc", "nas:photos/"], "gc", "-a gc"),
+        (&["-a", "pair"], "pair", "-a pair"),
+        // An option's value is left out, and is not taken for the path.
+        (
+            &["--exclude", "ls", "gc", "nas:photos/"],
+            "gc",
+            "--exclude ... gc",
+        ),
+    ];
+    let before: Vec<String> = lines.iter().map(|(args, ..)| stderr(args)).collect();
+    for ((args, ..), e) in lines.iter().zip(&before) {
+        assert!(!e.contains("hint:"), "{args:?}: {e}");
+    }
+    for (_, name, _) in lines {
+        std::fs::write(cwd.path().join(name), "x").unwrap();
+    }
+    for (args, name, rest) in lines {
+        let e = stderr(args);
+        assert!(
+            e.contains("is a sync option and cannot be used with '"),
+            "{args:?}: {e}"
+        );
+        assert!(
+            e.contains(&format!(
+                "\nhint: to copy the local path '{name}', put sync first: irsync sync {rest} ...\n"
+            )),
+            "{args:?}: {e}"
+        );
+    }
+    // No sync option before the name (`-n` is gc's own), or nothing here of
+    // that name: no hint.
+    for args in [
+        &["server", "nas:photos/"][..],
+        &["-v", "gc", "nas:photos/"],
+        &["-v", "gc", "-n", "nas:photos/"],
+        &["-a", "id", "show"],
+    ] {
+        let e = stderr(args);
+        assert!(!e.contains("hint:"), "{args:?}: {e}");
+    }
 }
 
 #[test]

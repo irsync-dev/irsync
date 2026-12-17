@@ -393,6 +393,9 @@ impl Args {
             // name after the flags (`-v gc host:path`) keeps its error.
             Err(e) => match sync_reading(&argv) {
                 Ok(m) if paths_given(&m) && !names_a_command(&m) => m,
+                // `-a server h:photos/` with a local `server`: say how to
+                // copy it, not that `server` has no `h:photos/`.
+                Ok(m) if let Some(conflict) = local_path_conflict(&m) => return Err(conflict),
                 // `irsync pair` alone: the short help, as for a bare
                 // `irsync server`, not clap's whole help.
                 _ if e.kind()
@@ -408,7 +411,7 @@ impl Args {
                 _ => return Err(e),
             },
         };
-        reject_sync_args_with_command(&m)?;
+        reject_sync_args_with_command(&m, &argv)?;
         let mut args = Args::from_arg_matches(&m)?;
         if let Some(path) = bare_command(&args.cmd) {
             return Err(bare_help(path));
@@ -518,39 +521,89 @@ fn sync_reading(argv: &[OsString]) -> Result<clap::ArgMatches, clap::Error> {
 /// The first path of a sync reading is the name of a command, so the line
 /// was meant as that command (`-v gc host:path`), not as a sync.
 fn names_a_command(m: &clap::ArgMatches) -> bool {
-    let Some(first) = m.get_many::<String>("paths").and_then(|mut p| p.next()) else {
-        return false;
-    };
-    Args::command()
-        .get_subcommands()
-        .any(|c| c.get_name() == first || c.get_all_aliases().any(|a| a == first))
+    first_path_command(m).is_some()
 }
 
-/// With a command, every sync argument set on the command line is an
-/// error: clap no longer rejects it once `-v`/`-q` may come first.
-fn reject_sync_args_with_command(m: &clap::ArgMatches) -> Result<(), clap::Error> {
-    let Some(cmd) = m.subcommand_name() else {
-        return Ok(());
-    };
+/// The first path of a sync reading and the full name of the command it
+/// names: `ls` and `list`.
+fn first_path_command(m: &clap::ArgMatches) -> Option<(String, String)> {
+    let first = m.get_many::<String>("paths")?.next()?;
+    let cmd = Args::command()
+        .get_subcommands()
+        .find(|c| c.get_name() == first || c.get_all_aliases().any(|a| a == first))?
+        .get_name()
+        .to_string();
+    Some((first.clone(), cmd))
+}
+
+/// The first sync option (not a path) set on the command line for which
+/// `counts` holds, given its id: how it is typed, and whether a value
+/// follows it.
+fn sync_option(m: &clap::ArgMatches, counts: impl Fn(&str) -> bool) -> Option<(String, bool)> {
     let sync = SyncArgs::augment_args(clap::Command::new("sync"));
-    for arg in sync.get_arguments() {
+    let found = sync.get_arguments().find_map(|arg| {
         let id = arg.get_id().as_str();
-        if m.value_source(id) != Some(clap::parser::ValueSource::CommandLine) {
-            continue;
+        if m.value_source(id) != Some(clap::parser::ValueSource::CommandLine) || !counts(id) {
+            return None;
         }
         let flag = match (arg.get_short(), arg.get_long()) {
             (Some(c), _) => format!("-{c}"),
             (None, Some(l)) => format!("--{l}"),
-            // The paths. Not reached: a line with a path and a command is
-            // re-read as a sync in `Args::try_parse_from` before this check.
-            (None, None) => continue,
+            // The paths.
+            (None, None) => return None,
         };
-        return Err(Args::command().error(
-            clap::error::ErrorKind::ArgumentConflict,
-            format!("{flag} is a sync option and cannot be used with '{cmd}'"),
-        ));
-    }
-    Ok(())
+        Some((flag, arg.get_action().takes_values()))
+    });
+    found
+}
+
+fn sync_option_conflict(flag: &str, cmd: &str, hint: &str) -> clap::Error {
+    Args::command().error(
+        clap::error::ErrorKind::ArgumentConflict,
+        format!("{flag} is a sync option and cannot be used with '{cmd}'{hint}"),
+    )
+}
+
+/// With a command, every sync argument set on the command line is an
+/// error: clap no longer rejects it once `-v`/`-q` may come first.
+fn reject_sync_args_with_command(
+    m: &clap::ArgMatches,
+    argv: &[OsString],
+) -> Result<(), clap::Error> {
+    let Some(cmd) = m.subcommand_name() else {
+        return Ok(());
+    };
+    // Never the paths: a line with a path and a command is re-read as a
+    // sync in `Args::try_parse_from` before this check.
+    let Some((flag, _)) = sync_option(m, |_| true) else {
+        return Ok(());
+    };
+    Err(sync_reading(argv)
+        .ok()
+        .and_then(|m| local_path_conflict(&m))
+        .unwrap_or_else(|| sync_option_conflict(&flag, cmd, "")))
+}
+
+/// The error for a sync reading whose first path comes after a sync option
+/// and names both a command and something in the current folder
+/// (`-a ls nas:photos/` next to a file `ls`), with a hint at the form that
+/// copies it (#793).
+fn local_path_conflict(m: &clap::ArgMatches) -> Option<clap::Error> {
+    let (word, cmd) = first_path_command(m)?;
+    // An option after the word may be the command's own (`gc -n`).
+    let at = m.index_of("paths")?;
+    let (flag, value) = sync_option(m, |id| m.index_of(id).is_some_and(|i| i < at))?;
+    // A symlink that leads nowhere can be copied too.
+    Path::new(&word).symlink_metadata().ok()?;
+    let value = if value { " ..." } else { "" };
+    Some(sync_option_conflict(
+        &flag,
+        &cmd,
+        &format!(
+            "\nhint: to copy the local path '{word}', put sync first: \
+             irsync sync {flag}{value} {word} ..."
+        ),
+    ))
 }
 
 fn sub_matches<'a>(m: &'a clap::ArgMatches, name: &str) -> &'a clap::ArgMatches {
@@ -1993,5 +2046,41 @@ mod tests {
             seen, 20,
             "11 list and 9 remove; update when a noun is added"
         );
+    }
+
+    /// After `irsync sync` every command name and alias is a path, with or
+    /// without options between, so a new command takes no name away from it
+    /// (#793).
+    #[test]
+    fn sync_reads_every_command_name_as_a_path() {
+        fn names(c: &clap::Command, into: &mut std::collections::BTreeSet<String>) {
+            for s in c.get_subcommands() {
+                into.insert(s.get_name().to_string());
+                into.extend(s.get_all_aliases().map(String::from));
+                names(s, into);
+            }
+        }
+        let mut tree = Args::command_tree();
+        // Adds clap's own `help`.
+        tree.build();
+        let mut all = std::collections::BTreeSet::new();
+        names(&tree, &mut all);
+        for known in ["sync", "list", "ls", "server", "ssh-setup", "unset"] {
+            assert!(all.contains(known), "{known} is missing from {all:?}");
+        }
+        for name in &all {
+            for (line, paths) in [
+                (vec!["sync", name, "h:m/"], [name, "h:m/"]),
+                (vec!["sync", "-a", name, "h:m/"], [name, "h:m/"]),
+                (vec!["sync", "-a", "h:m/", name], ["h:m/", name]),
+            ] {
+                let args = Args::try_parse_from(["irsync"].iter().chain(&line))
+                    .unwrap_or_else(|e| panic!("{line:?}: {e}"));
+                match &args.cmd {
+                    Some(Command::Sync(s)) => assert_eq!(s.paths, paths, "{line:?}"),
+                    c => panic!("{line:?} is not a sync: {c:?}"),
+                }
+            }
+        }
     }
 }

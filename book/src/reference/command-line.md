@@ -417,9 +417,15 @@ The book has a how-to, "Manage a server from your client".
 
 `-v`, `-q`, `--config PATH`, `--passphrase-file PATH` and `--identity FILE`
 are accepted before or after any command: `irsync -v gc` and `irsync id list -vv` both work. A
-command name right after these flags is the command. So a directory called
-`gc` is written `./gc`: `irsync -v ./gc host:path`. The same goes for `sync`,
-`list` and `ls`: `irsync -av ./sync myserver:` pushes the directory `sync`.
+command name right after these flags is the command.
+
+To copy a local file or directory that is named like a command, such as
+`ls`, `gc` or `server`, start with `irsync sync`. Every name after it is a
+path: `irsync sync -av ls myserver:` pushes `ls`. This holds for commands
+that a later irsync adds, too. Without `sync`, `irsync ls myserver:` lists
+what is on the server. `sync` must come before the options:
+`irsync -av sync ls myserver:` is an error. Writing the path as `./ls` also
+works: `irsync -av ./ls myserver:`.
 
 - `-v` asks for the command's own extra output. Where a command has none,
   `-v` shows nothing more. `-vv` gives info logs, `-vvv` debug, `-vvvv`
