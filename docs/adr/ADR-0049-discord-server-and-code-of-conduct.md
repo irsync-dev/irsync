@@ -1,6 +1,6 @@
 # ADR-0049: Run a small Discord server, with one code of conduct for chat and GitHub
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-17
 - **Author:** Michael Wildpaner @lambdanature (drafted with Claude)
 - **Areas:** `area:site`, `area:book`
@@ -38,7 +38,7 @@ empty, and at first only a few people will be there.
 - Must: bugs stay in GitHub Issues, and security problems stay private.
 - Must: replacing the invite does not break links already published.
 - Must: the code of conduct names a private address for reports.
-- Should: one person can look after the server.
+- Should: the server takes little work to look after.
 
 ### Out of scope
 
@@ -115,8 +115,9 @@ and announces the latest release. No made-up users.
 
 `CODE_OF_CONDUCT.md` holds the Contributor Covenant 3.0 and says that it
 covers the GitHub repository and the Discord server. Reports go to
-`conduct@irsync.org` and stay private. The usual steps are a private warning,
-a temporary ban, then a permanent one; a serious case skips steps.
+`conduct@irsync.org` and stay private. The usual steps are the Covenant's: a
+private warning, a cooldown period, a temporary suspension, then a permanent
+ban. A serious case skips steps.
 
 Discord's rules screen shows a short version:
 
@@ -199,7 +200,6 @@ is promoted to production right after.
 ### When to revisit
 
 - A topic crowds out the others in `#general`: give it a channel.
-- A second person helps run the project: add them as a contact for reports.
 - The server has enough people that a number on the badge helps.
 
 ## References
