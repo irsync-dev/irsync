@@ -232,9 +232,11 @@ turns its relay, DNS, DHT, mDNS and port mapper off. The daemon's
 
 An address picks where the connection starts. Once connected, the two sides
 still tell each other their local addresses, and iroh may open more paths
-between them and move the transfer to the fastest one: a LAN path instead of
-the VPN you dialled, say. Neither irsync nor iroh can turn that exchange off,
-but each side offers only the addresses its sockets are bound to:
+between them and move the transfer to the one with the shortest round trip: a
+LAN path instead of the VPN you dialled, say
+([how iroh chooses](../explanation/networking.md#paths-relays-and-hole-punching)).
+Neither irsync nor iroh can turn that exchange off, but each side offers only
+the addresses its sockets are bound to:
 
 - **The client**, given an address, binds to the local address the system
   sends from to reach it, one for IPv4 and one for IPv6, taken from the

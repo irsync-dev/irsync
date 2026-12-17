@@ -153,6 +153,15 @@ the endpoint's IP address. A relay that carries a connection's packets also
 sees the ids of both ends. With [a relay of your own](../how-to/direct-and-relay.md#use-your-own-relay)
 on both sides, n0's relays are not contacted at all.
 
+With this test, iroh may also send one unencrypted web request, for
+`http://<relay>/generate_204`, to a relay it knows. It checks for a network
+that shows a login page before it lets you out, as many hotels do: such a
+network answers in the relay's place. The request holds no id. iroh skips it
+when the relays have already answered over UDP. The test runs when an endpoint
+starts, when its network changes and about every 5 minutes. irsync has no
+setting for the request alone; without relays (`relay = "disabled"`, or
+`--address`) there is none.
+
 **Hole punching.** Both sides send packets to each other's public address at
 about the same time, so that each NAT sees outgoing traffic and lets the
 answers in ([RFC 5128](https://www.rfc-editor.org/rfc/rfc5128) describes the
@@ -174,6 +183,20 @@ level: `reached the daemon through a relay` for first contact, then
 when there was no relay step;
 [Connect directly or through a relay](../how-to/direct-and-relay.md) shows
 how to check and how to change it.
+
+**Choosing a path.** Two machines can often reach each other in several ways,
+such as over the LAN and over a VPN, or over IPv4 and IPv6. iroh uses one path
+at a time:
+
+- A direct path always wins over the relay, even when the relay answers faster.
+- Among direct paths, the one with the shortest round trip wins: the time a
+  packet takes to the other side and back. IPv6 gets a head start of 3 ms.
+- iroh moves to another direct path only when that one is at least 5 ms
+  better, so that it does not jump back and forth.
+
+It does not measure bandwidth, so a path with a short round trip wins over one
+that could carry more data. It closes the direct paths it does not need and
+keeps the relay open as a backup.
 
 In irsync, the relay choice and the port mapper are set in
 [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs). The in-process network tests replace all
