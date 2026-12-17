@@ -79,6 +79,35 @@ class LinkTests(TmpCase):
         self.assertIn("no id #gone", problems[1])
 
 
+class RedirectTests(TmpCase):
+    """Addresses the site redirects with `_redirects`, such as /chat."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.d, "index.html", '<a href="https://irsync.org/chat">c</a>')
+
+    def test_a_redirected_address_passes(self):
+        write(self.d, "_redirects", "# the chat\n\n/chat https://discord.gg/x 302\n")
+        self.assertEqual(check_links(self.d), [])
+
+    def test_without_a_redirect_it_is_reported(self):
+        self.assertEqual(check_links(self.d),
+                         ["index.html: https://irsync.org/chat: no such file"])
+
+    def test_only_the_exact_address_redirects(self):
+        write(self.d, "_redirects", "/chat https://discord.gg/x 302\n")
+        write(self.d, "index.html", '<a href="https://irsync.org/chatter">a</a>'
+                                    '<a href="https://irsync.org/chat#x">b</a>')
+        self.assertEqual(check_links(self.d),
+                         ["index.html: https://irsync.org/chatter: no such file",
+                          "index.html: https://irsync.org/chat#x: no such file"])
+
+    def test_a_document_may_link_to_it(self):
+        write(self.d, "_redirects", "/chat https://discord.gg/x 302\n")
+        write(self.d, "repo/README.md", "[Chat on Discord](https://irsync.org/chat).")
+        self.assertEqual(check_doc_links(self.d / "repo", self.d, ["README.md"]), [])
+
+
 class DocLinkTests(TmpCase):
     """Links from README.md and SECURITY.md to the two sites (#334)."""
 

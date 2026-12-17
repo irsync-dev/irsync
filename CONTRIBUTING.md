@@ -4,6 +4,10 @@ Thanks for helping. The full guide is in the book, under
 [Contributing](https://dev.irsync.org/dev/contributing/setup). This page is
 the short version.
 
+Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md), on
+GitHub and in the chat. Questions and ideas are welcome there:
+[Chat on Discord](https://irsync.org/chat).
+
 ## Report a bug
 
 Open an issue at

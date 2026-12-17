@@ -68,6 +68,15 @@ def _in_dev(path):
     return path == "/dev" or path.startswith("/dev/")
 
 
+def redirects(site_dir):
+    """The addresses that the build's `_redirects` sends elsewhere, such as /chat."""
+    path = Path(site_dir) / "_redirects"
+    if not path.is_file():
+        return set()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {line.split()[0] for line in lines if line.strip() and not line.startswith("#")}
+
+
 def _ref_problem(site_dir, pages, src, rel_src, ref):
     """What is wrong with `ref` on page `src` (shown as `rel_src`), or None.
     `pages` caches the parsed pages by path."""
@@ -78,6 +87,8 @@ def _ref_problem(site_dir, pages, src, rel_src, ref):
         if parts.netloc == _PUB.netloc and _in_dev(parts.path):
             return (f"{rel_src}: {ref}: irsync.org has no /dev/; "
                     f"link to {DEV_URL}{parts.path} instead")
+        if not parts.fragment and parts.path in redirects(site_dir):
+            return None
         target = site_dir / unquote(parts.path).lstrip("/")
     elif parts.scheme or parts.netloc:
         return None

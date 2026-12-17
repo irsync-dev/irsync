@@ -1,0 +1,6 @@
+# Addresses that Cloudflare sends elsewhere, for both Workers' static files.
+
+# The Discord invite. Every link to the chat goes through /chat, so a new
+# invite is changed here only (ADR-0049). Temporary (302), so that browsers
+# do not remember an old one.
+/chat https://discord.gg/fbKBhxmWdt 302

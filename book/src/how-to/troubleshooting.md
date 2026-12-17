@@ -412,6 +412,12 @@ net.core.wmem_max = 16777216
 On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
 `/etc/sysctl.conf`.
 
+## Ask for help
+
+When nothing here fits, ask in the `#help` channel:
+[Chat on Discord](https://irsync.org/chat). Give the command you ran and what
+it printed. If it turns out to be a bug, report it as below.
+
 ## Report a problem
 
 Run `irsync show --debug` and paste its output into an issue. It reports the
