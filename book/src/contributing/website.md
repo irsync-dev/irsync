@@ -432,7 +432,8 @@ It enforces five things:
   resolves to a file (`x` to `x.html`, as Cloudflare serves it), and every
   `#fragment` to an `id` on the target page. A link to
   `https://irsync.org/…` or `https://dev.irsync.org/…` is checked the same
-  way, against the build: both sites serve it. Because irsync.org has no
+  way, against the build: both sites serve it. An address that
+  [`_redirects`](../../../site/_redirects) sends elsewhere, such as `/chat`, counts as present. Because irsync.org has no
   `/dev/`, a link to `https://irsync.org/dev/…` is refused, and so is a
   relative link into `dev/` from a page outside it. Other external links
   are not fetched. This covers the landing page and all five books, and
