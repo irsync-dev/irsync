@@ -2,8 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
-- **Author:** Michael Wildpaner @lambdanature (drafted with Claude)
-- **Areas:** `area:packaging`, `area:ci`, `area:security`, `os:macos`
+- **Author:** Michael Wildpaner @lambdanature- **Areas:** `area:packaging`, `area:ci`, `area:security`, `os:macos`
 - **Issues:** [#370](https://github.com/irsync-dev/irsync/issues/370)
 - **Pull requests:** [#778](https://github.com/irsync-dev/irsync/pull/778), [#789](https://github.com/irsync-dev/irsync/pull/789), [#794](https://github.com/irsync-dev/irsync/pull/794)
 - **Supersedes:** nothing

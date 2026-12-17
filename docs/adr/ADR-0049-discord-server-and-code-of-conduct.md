@@ -2,8 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Author:** Michael Wildpaner @lambdanature (drafted with Claude)
-- **Areas:** `area:site`, `area:book`
+- **Author:** Michael Wildpaner @lambdanature- **Areas:** `area:site`, `area:book`
 - **Issues:** [#357](https://github.com/irsync-dev/irsync/issues/357)
 - **Pull requests:** [#833](https://github.com/irsync-dev/irsync/pull/833)
 - **Supersedes:** none
