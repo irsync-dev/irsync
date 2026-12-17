@@ -30,7 +30,8 @@
   [#420](https://github.com/irsync-dev/irsync/pull/420),
   [#525](https://github.com/irsync-dev/irsync/pull/525),
   [#589](https://github.com/irsync-dev/irsync/pull/589),
-  [#590](https://github.com/irsync-dev/irsync/pull/590)
+  [#590](https://github.com/irsync-dev/irsync/pull/590),
+  [#817](https://github.com/irsync-dev/irsync/pull/817)
 - **Supersedes:** none
 
 This record was written after the fact, on 2026-12-10. Its sources were three
@@ -524,8 +525,8 @@ The fonts changed in four steps:
    and code in JetBrains Mono, both as web fonts, Latin only. The serif and
    the system monospace looked different on every platform (on Linux they fell
    back to DejaVu), and a serif sat poorly next to commands.
-4. 2026-12-17 ([#816](https://github.com/irsync-dev/irsync/issues/816)):
-   running text in Atkinson Hyperlegible Next instead of Inter. In Inter,
+4. 2026-12-17 ([#816](https://github.com/irsync-dev/irsync/issues/816),
+   [#817](https://github.com/irsync-dev/irsync/pull/817)): running text in Atkinson Hyperlegible Next instead of Inter. In Inter,
    `I` and `l` look nearly the same, and irsync's text is full of names,
    flags and IDs. Atkinson Hyperlegible Next was made for readers with low
    vision, keeps such characters apart and goes well with Barlow. It was
