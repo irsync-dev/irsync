@@ -174,10 +174,11 @@ def check_html_links(site_dir):
 
 _FONT_SUFFIXES = {".woff", ".woff2", ".ttf", ".otf", ".eot"}
 
-# The web fonts that ship: Barlow, Inter and JetBrains Mono, in the
-# top-level fonts/ directory (see site/build.sh), which the book shares.
+# The web fonts that ship: Barlow, Atkinson Hyperlegible Next and JetBrains Mono,
+# in the top-level fonts/ directory (see site/build.sh), which the book shares.
 _ALLOWED_FONT = re.compile(
-    r"fonts/(barlow|barlow-semi-condensed|inter|jetbrains-mono)-latin-\d{3}-(normal|italic)\.woff2"
+    r"fonts/(atkinson-hyperlegible-next|barlow|barlow-semi-condensed|jetbrains-mono)"
+    r"-latin-\d{3}-(normal|italic)\.woff2"
 )
 
 

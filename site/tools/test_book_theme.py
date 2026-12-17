@@ -55,12 +55,12 @@ class BookThemeTest(unittest.TestCase):
         self.assertEqual(
             sorted(urls),
             [
+                "../../fonts/atkinson-hyperlegible-next-latin-400-italic.woff2",
+                "../../fonts/atkinson-hyperlegible-next-latin-400-normal.woff2",
+                "../../fonts/atkinson-hyperlegible-next-latin-600-normal.woff2",
                 "../../fonts/barlow-latin-400-normal.woff2",
                 "../../fonts/barlow-latin-600-normal.woff2",
                 "../../fonts/barlow-semi-condensed-latin-600-normal.woff2",
-                "../../fonts/inter-latin-400-italic.woff2",
-                "../../fonts/inter-latin-400-normal.woff2",
-                "../../fonts/inter-latin-600-normal.woff2",
                 "../../fonts/jetbrains-mono-latin-400-italic.woff2",
                 "../../fonts/jetbrains-mono-latin-400-normal.woff2",
                 "../../fonts/jetbrains-mono-latin-600-normal.woff2",
@@ -68,8 +68,8 @@ class BookThemeTest(unittest.TestCase):
         )
 
     def test_bold_is_the_shipped_semibold(self):
-        # Inter and JetBrains Mono ship 600, not 700, so bold text uses 600
-        # rather than a weight the browser would have to fake.
+        # Atkinson Hyperlegible Next and JetBrains Mono ship 600, not 700, so
+        # bold text uses 600 rather than a weight the browser would have to fake.
         self.assertRegex(RULES, r"strong,\s*b\s*\{[^}]*font-weight:\s*600")
 
     def test_inline_code_takes_the_code_token(self):

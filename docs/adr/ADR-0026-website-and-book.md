@@ -13,7 +13,8 @@
   [#587](https://github.com/irsync-dev/irsync/issues/587),
   [#588](https://github.com/irsync-dev/irsync/issues/588),
   [#602](https://github.com/irsync-dev/irsync/issues/602),
-  [#612](https://github.com/irsync-dev/irsync/issues/612)
+  [#612](https://github.com/irsync-dev/irsync/issues/612),
+  [#816](https://github.com/irsync-dev/irsync/issues/816)
 - **Pull requests:** [#23](https://github.com/irsync-dev/irsync/pull/23),
   [#53](https://github.com/irsync-dev/irsync/pull/53),
   [#55](https://github.com/irsync-dev/irsync/pull/55),
@@ -29,7 +30,8 @@
   [#420](https://github.com/irsync-dev/irsync/pull/420),
   [#525](https://github.com/irsync-dev/irsync/pull/525),
   [#589](https://github.com/irsync-dev/irsync/pull/589),
-  [#590](https://github.com/irsync-dev/irsync/pull/590)
+  [#590](https://github.com/irsync-dev/irsync/pull/590),
+  [#817](https://github.com/irsync-dev/irsync/pull/817)
 - **Supersedes:** none
 
 This record was written after the fact, on 2026-12-10. Its sources were three
@@ -507,7 +509,7 @@ behind. The look comes from network cabling: deep navy ink, aqua (the jacket
 colour of multimode fibre) for links, buttons and the route line that joins
 the steps, and single-mode yellow kept for the beta warning.
 
-The fonts changed in three steps:
+The fonts changed in four steps:
 
 1. 2026-11-15 (commit `5ab3e874`): headings in a DIN-style system face,
    body text in a book serif, commands in monospace; still no font files.
@@ -523,9 +525,17 @@ The fonts changed in three steps:
    and code in JetBrains Mono, both as web fonts, Latin only. The serif and
    the system monospace looked different on every platform (on Linux they fell
    back to DejaVu), and a serif sat poorly next to commands.
+4. 2026-12-17 ([#816](https://github.com/irsync-dev/irsync/issues/816),
+   [#817](https://github.com/irsync-dev/irsync/pull/817)): running text in Atkinson Hyperlegible Next instead of Inter. In Inter,
+   `I` and `l` look nearly the same, and irsync's text is full of names,
+   flags and IDs. Atkinson Hyperlegible Next was made for readers with low
+   vision, keeps such characters apart and goes well with Barlow. It was
+   compared with Inter, Barlow, Source Sans 3 and IBM Plex Sans on the
+   irsync hub. Barlow, JetBrains Mono and the text sizes stayed.
 
 Today the build copies ten WOFF2 files and three licence files into
-`target/site/fonts/`: one each for Barlow, Inter and JetBrains Mono.
+`target/site/fonts/`: one each for Barlow, Atkinson Hyperlegible Next and
+JetBrains Mono.
 Barlow Semi Condensed comes from a package of its own but is part of
 the Barlow family and is covered by the same Barlow licence. Nothing is loaded from a third party, which still
 holds from 2026-11-08. `site/tools/check.py` refuses any other font file.
@@ -570,9 +580,9 @@ What that came to:
 - **The book's look.** `book/theme/irsync.css` maps mdbook's variables
   onto the tokens. Headings, the sidebar, menus and the search bar are in
   Barlow, code in monospace. The spec set running text in "the serif";
-  the same pull request then moved both the site and the book to Inter
-  (decision 9). Yellow stays for warnings and aqua-ink is the link
-  colour, as on the site.
+  the same pull request then moved both the site and the book to Inter,
+  since replaced by Atkinson Hyperlegible Next (decision 9). Yellow stays for
+  warnings and aqua-ink is the link colour, as on the site.
 - **Fonts are shared, not copied.** The book loads the site's files from
   `../../fonts/`. Its `@font-face` block is hand-written in its
   stylesheet: these are file paths, not design values, so they do not go
@@ -672,9 +682,9 @@ take palette colours, and the book's title links to the landing page.
   `.sh` and `.cmd` stand-ins, since
   [#420](https://github.com/irsync-dev/irsync/pull/420).
 - **Dependencies:** mdbook; the Tailwind CLI, daisyUI and the
-  `@fontsource` packages for Barlow, Barlow Semi Condensed, Inter and
-  JetBrains Mono, pinned in `site/package-lock.json`; `wrangler` for
-  deploys. The fonts ship with the SIL Open Font License.
+  `@fontsource` packages for Barlow, Barlow Semi Condensed, Atkinson
+  Hyperlegible Next and JetBrains Mono, pinned in
+  `site/package-lock.json`; `wrangler` for deploys. The fonts ship with the SIL Open Font License.
 - **Performance:** None for irsync.
 - **Documentation:** this decision is the documentation's shape. How the
   site is built, checked and deployed is in

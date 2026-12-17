@@ -55,17 +55,17 @@ typography:
     fontWeight: 600
     lineHeight: 1.75
   lede:
-    fontFamily: "Inter, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
+    fontFamily: "\"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
     fontSize: "1.3125rem"
     fontWeight: 400
     lineHeight: 1.5
   body:
-    fontFamily: "Inter, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
+    fontFamily: "\"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
     fontSize: "1.0625rem"
     fontWeight: 400
     lineHeight: 1.6
   small:
-    fontFamily: "Inter, system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
+    fontFamily: "\"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
     fontSize: "0.9375rem"
     fontWeight: 400
     lineHeight: 1.55
@@ -160,7 +160,8 @@ pictures, gradients, or decorative icons beyond the logo mark.
 **Key Characteristics:**
 - Flat, borders and tone instead of shadows.
 - One accent (aqua) for every action and the route; yellow only for beta.
-- Road-sign type (Barlow) for anything you scan, Inter for anything you read.
+- Road-sign type (Barlow) for anything you scan, Atkinson Hyperlegible Next for
+  anything you read.
 - Commands on dark terminal strips, dark in both themes.
 - Nearly square corners: 2px and 4px, no pills.
 
@@ -213,12 +214,14 @@ ground it sits on (`site/tools/test_gen_tokens.py` checks it).
 
 **Display Font:** Barlow (with Bahnschrift, DIN Alternate)
 **Condensed Font:** Barlow Semi Condensed (with Bahnschrift, Arial Narrow)
-**Body Font:** Inter (with system-ui)
+**Body Font:** Atkinson Hyperlegible Next (with system-ui)
 **Mono Font:** JetBrains Mono (with ui-monospace, SF Mono, Menlo)
 
 **Character:** Barlow is modelled on road signs. Like the labels on a patch
-panel, it is for what you scan. Inter is for what you read. JetBrains Mono
-is for what you type. All three ship as web fonts, Latin only.
+panel, it is for what you scan. Atkinson Hyperlegible Next is for what you
+read: it was made for readers with low vision and keeps `I`, `l` and `1`
+apart, which matters in text full of names, flags and IDs. JetBrains Mono is
+for what you type. All three ship as web fonts, Latin only.
 
 ### Hierarchy
 - **Display** (Barlow 600, clamp(2rem, 4vw, 3rem), 1.05, -0.01em): the
@@ -227,11 +230,12 @@ is for what you type. All three ship as web fonts, Latin only.
   page titles.
 - **Title** (Barlow Semi Condensed 600, 1rem): the step headings on the
   route ("Install", "Sync").
-- **Lede** (Inter 400, 1.3125rem, 1.5): the introduction under the
-  headline.
-- **Body** (Inter 400, 1.0625rem, 1.6): running text. Keep lines under
-  about 36em.
-- **Small** (Inter 400, 0.9375rem, 1.55): notes under commands, the footer.
+- **Lede** (Atkinson Hyperlegible Next 400, 1.3125rem, 1.5): the introduction
+  under the headline.
+- **Body** (Atkinson Hyperlegible Next 400, 1.0625rem, 1.6): running text. Keep
+  lines under about 36em.
+- **Small** (Atkinson Hyperlegible Next 400, 0.9375rem, 1.55): notes under
+  commands, the footer.
 - **Label** (Barlow 600, 1rem, 1.25): navigation, buttons, the header.
 - **Code** (JetBrains Mono, 0.9em of the text around it): inline code
   never wraps.
@@ -240,8 +244,9 @@ The scale is a perfect fourth (4:3) from a 17px body, in rem so the
 reader's font size setting applies.
 
 ### Named Rules
-**The Sign, Read, Type Rule.** Barlow for what you scan, Inter for what you
-read, JetBrains Mono for what you type. Never swap them.
+**The Sign, Read, Type Rule.** Barlow for what you scan, Atkinson
+Hyperlegible Next for what you read, JetBrains Mono for what you type. Never
+swap them.
 
 **The Inline Label Rule.** A label in running text ("No open ports.",
 "Beta.") is Barlow Semi Condensed 600 at the size of the text around it,
@@ -343,5 +348,6 @@ Aqua ink, underlined 1px with a 3px offset, 2px on hover.
   as text.
 - **Don't** add shadows, gradients, glows or lift-on-hover to flat surfaces.
 - **Don't** round corners past 4px, or use pill shapes.
-- **Don't** set running text in Barlow or headings in Inter.
+- **Don't** set running text in Barlow or headings in Atkinson Hyperlegible
+  Next.
 - **Don't** add illustrations, stock imagery or decorative icons.

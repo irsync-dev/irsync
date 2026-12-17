@@ -7,10 +7,10 @@
    yellow kept for the beta warning only) on cool, deep-navy ink. Headings
    and controls are set in Barlow, a typeface modelled on road signs, like
    the labels on a patch panel, and the labels in running text in its
-   narrower Barlow Semi Condensed; running text in Inter; commands in
-   JetBrains Mono. All three ship as web fonts (Latin only, from
-   @fontsource; site/build.sh copies the files into fonts/, and the book
-   loads them from there too).
+   narrower Barlow Semi Condensed; running text in Atkinson Hyperlegible
+   Next, which keeps I, l and 1 apart; commands in JetBrains Mono. All three
+   ship as web fonts (Latin only, from @fontsource; site/build.sh copies the
+   files into fonts/, and the book loads them from there too).
 
    The colours, font stacks, text sizes and radii are not written here:
    they come from site/tokens.json, which the book shares. site/build.sh
@@ -52,27 +52,27 @@
   src: url("fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Inter";
+  font-family: "Atkinson Hyperlegible Next";
   font-style: normal;
   font-weight: 400;
   font-display: fallback;
-  src: url("fonts/inter-latin-400-normal.woff2") format("woff2");
+  src: url("fonts/atkinson-hyperlegible-next-latin-400-normal.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Inter";
+  font-family: "Atkinson Hyperlegible Next";
   font-style: italic;
   font-weight: 400;
   font-display: fallback;
-  src: url("fonts/inter-latin-400-italic.woff2") format("woff2");
+  src: url("fonts/atkinson-hyperlegible-next-latin-400-italic.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Inter";
+  font-family: "Atkinson Hyperlegible Next";
   font-style: normal;
   font-weight: 600;
   font-display: fallback;
-  src: url("fonts/inter-latin-600-normal.woff2") format("woff2");
+  src: url("fonts/atkinson-hyperlegible-next-latin-600-normal.woff2") format("woff2");
 }
 
 @font-face {
