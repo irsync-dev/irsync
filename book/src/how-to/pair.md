@@ -12,6 +12,11 @@ through it. This page covers the options.
 never does: it dials the daemon over iroh. A sync to a name irsync does not
 know stops and tells you to run `irsync pair`.
 
+`pair` does not run on Windows yet: it stops with exit code 2 and
+`irsync: ssh onboarding is not available on Windows yet`. It cannot set up
+a Windows server either. With Windows on either side,
+[set the server up by hand](../tutorial/first-sync.md#set-the-server-up-by-hand).
+
 ## A server that already has irsync
 
 `pair` first asks the irsync at `~/.local/bin/irsync` on the server what
