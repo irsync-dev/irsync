@@ -16,7 +16,7 @@ someone promotes.
 | [`tailwind.css`](../../../site/tailwind.css) | The landing page's stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`size_diagrams.py`](../../../site/tools/size_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
@@ -414,8 +414,10 @@ What to know when you draw one:
   [`irsync.css`](../../../book/theme/irsync.css) repaints those classes
   with the [design tokens](../../../docs/DESIGN.md), so a drawing follows the
   book's light and dark themes like the rest of the page. The text is
-  Barlow. d2 measures it in its own font, which is about as wide; the
-  font still comes with each drawing, about 50 KB, unused.
+  Barlow. d2 measures it in its own font, which is about as wide, and
+  puts that font into each drawing;
+  [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) takes it out
+  after the build, since the page never uses it.
 - Colour comes from classes, never from the diagram itself: a
   `style.fill` or `style.stroke` stays the same in the dark theme, where
   it no longer fits. Give the line or box the data takes `class: route`
@@ -428,7 +430,7 @@ What to know when you draw one:
 - A drawing keeps its natural size, and one wider than the text shrinks
   to fit. mdbook-d2 gives a drawing no width, so the browser would stretch
   a narrow one, text and all, to the width of the text;
-  [`size_diagrams.py`](../../../site/tools/size_diagrams.py) writes it in after the build.
+  [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) writes it in after the build.
 - Start a new diagram with `vars: { d2-config: { layout-engine: elk } }`.
   ELK, one of d2's layout engines, draws straight lines with square bends.
   Leave it out of a diagram built on a grid (`grid-rows`,

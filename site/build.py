@@ -181,8 +181,9 @@ def build(out, local):
         # too, and its link from every page.
         shutil.rmtree(os.path.join(out, path, "fonts"), ignore_errors=True)
         tool("strip_font_link.py", os.path.join(out, path))
-        # Each diagram at its natural width, not stretched to the text's.
-        tool("size_diagrams.py", os.path.join(out, path))
+        # Each diagram at its natural width, not stretched to the text's,
+        # and without the fonts d2 put in it, which the book never uses.
+        tool("tidy_diagrams.py", os.path.join(out, path))
 
     # The landing page files and install.sh. Everything else in site/ (the
     # tools, the sources, the scripts, the deploy settings) stays behind.
