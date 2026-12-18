@@ -458,6 +458,13 @@ impl SenderRole {
                             (item.entry.size, Some(item))
                         }
                     };
+                    #[cfg(feature = "test-hooks")]
+                    {
+                        ctx.hooks.held(super::Step::Hash, &path).await;
+                        if let Some(e) = ctx.hooks.failure(super::Step::Hash, &path) {
+                            return Err(e);
+                        }
+                    }
                     // Only as far ahead of the room as it holds.
                     let size = size.saturating_sub(append_from.unwrap_or(0));
                     let held = ahead
@@ -1077,13 +1084,18 @@ impl SenderRole {
             f.cloned.clone(),
         );
         #[cfg(feature = "test-hooks")]
-        let path = f.path.clone();
+        let (path, hooks_ctx) = (f.path.clone(), self.ctx.clone());
         f.streams += 1;
         let send_span = tracing::debug_span!(parent: &f.span, "send");
         let task = self.tasks.start(|task, sent| {
             async move {
                 #[cfg(feature = "test-hooks")]
+                hooks_ctx.hooks.held(super::Step::Send, &path).await;
+                #[cfg(feature = "test-hooks")]
+                let failed = hooks_ctx.hooks.failure(super::Step::Send, &path);
+                #[cfg(feature = "test-hooks")]
                 let result = match hook {
+                    _ if failed.is_some() => Err(failed.expect("a failure")),
                     Some(h) if idxs.len() > 1 => {
                         let first: HashMap<u32, Basis> =
                             bases.remove_entry(&idxs[0]).into_iter().collect();
@@ -1352,6 +1364,8 @@ impl SenderRole {
         let span = tracing::debug_span!(parent: &f.span, "verdict");
         let task = tokio::spawn(
             async move {
+                #[cfg(feature = "test-hooks")]
+                ctx.hooks.held(super::Step::Check, &check.path).await;
                 let verdict = check.run(&ctx).await;
                 let _ = events.send(Ev::Send(Done::Verdict {
                     file_id,

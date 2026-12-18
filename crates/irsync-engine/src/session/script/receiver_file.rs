@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use irsync_proto::v1::{file_ack::Status, plan_item::Action};
 
-use super::{archive, fail_at, receiver, receiver_seeded, seen, verdict, Gate, List};
+use super::{
+    archive, bytes, fail_at, receiver, receiver_seeded, seen, verdict, Gate, List, SEVERAL,
+};
 use crate::session::SideHooks;
 use crate::session::{EventLog, Step};
 
@@ -26,22 +28,6 @@ fn set_mtime(path: &std::path::Path, secs: u64) {
         .unwrap()
         .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
         .unwrap();
-}
-
-/// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
-const SEVERAL: usize = 2 * 1024 * 1024 + 1;
-
-/// Pseudo-random bytes, different for each `seed`.
-fn bytes(len: usize, seed: u32) -> Vec<u8> {
-    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
-    (0..len)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect()
 }
 
 /// The `.part` files and other leftovers in `root`, besides `keep`.

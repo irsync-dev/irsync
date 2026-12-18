@@ -2233,7 +2233,18 @@ pub(super) async fn test_ctx_with(
     let index = crate::index::Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
-    let hasher = Arc::new(Hasher::new(index.clone(), root.path().to_path_buf(), 1));
+    // Built as a role's are: `forced` and `verify` always re-read.
+    let activity: Arc<AtomicU64> = Arc::default();
+    let meter = Meter::new(Side::Client, Role::Sender, None, false);
+    let (hasher, forced, verify) = hashers(
+        Hasher::new(index.clone(), root.path().to_path_buf(), 1),
+        &index,
+        root.path(),
+        &activity,
+        &meter,
+        None,
+        &hooks,
+    );
     let ctx = Ctx {
         conn,
         session_id: [7; 16],
@@ -2242,8 +2253,8 @@ pub(super) async fn test_ctx_with(
         record: None,
         owner: None,
         progress: Arc::default(),
-        activity: Arc::default(),
-        meter: Meter::new(Side::Client, Role::Sender, None, false),
+        activity,
+        meter,
         busy: Arc::default(),
         stream_bytes: Arc::default(),
         idle_timeout: None,
@@ -2254,9 +2265,9 @@ pub(super) async fn test_ctx_with(
         root: root.path().to_path_buf(),
         base: root.path().to_path_buf(),
         scope: IndexScope::new(index, RelPath::root()),
-        hasher: hasher.clone(),
-        forced: hasher.clone(),
-        verify: hasher,
+        hasher,
+        forced,
+        verify,
         cold: Arc::default(),
         filters: Arc::new(FilterSet::new(vec![])),
         single: None,
