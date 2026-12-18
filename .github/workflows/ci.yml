@@ -289,13 +289,25 @@ jobs:
       - name: Clippy for every platform
         run: tools/ci.sh typecheck
 
+  # The offline book (ADR-0051), built once on Linux for the release builds
+  # below, which take it through IRSYNC_BOOK_DIR as release.yml's do: their
+  # runners have no mdbook or d2.
+  book:
+    needs: changes
+    if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/book.yml
+    with:
+      artifact: book-ci
+
   # Runs the release build itself (dist and packaging/dist/build.py) for the
   # Linux and Windows targets, on the same runners as release.yml, so a broken release
   # build shows up here and not in a prerelease run. A prerelease run
   # skips it: release.yml runs the same build there anyway.
   release-build:
     name: release build ${{ matrix.target }}
-    needs: changes
+    needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -397,10 +409,17 @@ jobs:
             tar -xJf "$RUNNER_TEMP/dist.tar.xz" -C "$RUNNER_TEMP"
           fi
           echo "$RUNNER_TEMP/${{ matrix.dist }}" >> "$GITHUB_PATH"
+      - name: Fetch the book
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: book-ci
+          path: ${{ runner.temp }}/book
       # release-yml.sh check, the build, and a look inside the tarball.
       - name: Build the release artifacts
         env:
           CI_RELEASE_TARGET: ${{ matrix.target }}
+          # The book of the job `book`, for this system (ADR-0051).
+          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/${{ runner.os == 'Windows' && 'windows' || 'unix' }}
         run: tools/ci.sh release-build
 
   # The workflow rules (.github/scripts/tests, including the supply chain
@@ -613,7 +632,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, check, windows, typecheck, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
+    needs: [changes, check, windows, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1308,6 +1308,59 @@ class PrereleaseTests(unittest.TestCase):
         self.assertNotIn("prerelease-extra", read("nightly.yml"))
 
 
+class BookTests(unittest.TestCase):
+    """The offline book (ADR-0051): book.yml builds it once, on Linux, and
+    every release build takes it through IRSYNC_BOOK_DIR, as no build
+    runner has mdbook or d2."""
+
+    BOOK_DIR = ("${{ runner.temp }}/book/"
+                "${{ runner.os == 'Windows' && 'windows' || 'unix' }}")
+
+    @staticmethod
+    def build_env(job, name):
+        step = next(s for s in job["steps"] if s.get("name") == name)
+        return step.get("env", {})
+
+    def test_ci_release_build_takes_the_book(self):
+        # Without it, CI's release build falls back to building the book
+        # itself, and its runners have no mdbook.
+        ci = jobs(load_workflows()["ci.yml"])
+        self.assertEqual(ci["book"]["uses"], "./.github/workflows/book.yml")
+        self.assertEqual(ci["book"]["if"], ci["release-build"]["if"])
+        self.assertIn("book", ci["release-build"]["needs"])
+        fetch = next(s for s in ci["release-build"]["steps"]
+                     if s.get("name") == "Fetch the book")
+        self.assertEqual(fetch["with"]["name"], ci["book"]["with"]["artifact"])
+        self.assertEqual(self.build_env(ci["release-build"], "Build the release artifacts")
+                         .get("IRSYNC_BOOK_DIR"), self.BOOK_DIR)
+        self.assertIn("book", ci["ci-result"]["needs"])
+
+    def test_release_build_takes_the_book(self):
+        rel = jobs(load_workflows()["release.yml"])
+        self.assertIn("book", rel["build-local-artifacts"]["needs"])
+        self.assertEqual(self.build_env(rel["build-local-artifacts"], "Build artifacts")
+                         .get("IRSYNC_BOOK_DIR"), self.BOOK_DIR)
+
+    def test_book_runs_its_own_tests(self):
+        # tools/tests/test_build_book.py skips without mdbook, d2 and
+        # pandoc; book.yml has them, so there it must run.
+        steps = jobs(load_workflows()["book.yml"])["book"]["steps"]
+        runs = " ".join(s.get("run", "") for s in steps)
+        self.assertIn("BOOK_TESTS_REQUIRED=1", runs)
+        self.assertIn("test_build_book.py", runs)
+
+    def test_book_of_a_ref_without_it_is_skipped(self):
+        # freebsd.yml may build a tag from before the book: its own check
+        # then says so, which a failed book job would hide.
+        steps = jobs(load_workflows()["book.yml"])["book"]["steps"]
+        check = next(s for s in steps if s.get("id") == "has")
+        self.assertIn("tools/build-book.sh", check["run"])
+        after = steps[steps.index(check) + 1:]
+        self.assertTrue(after)
+        for s in after:
+            self.assertEqual(s.get("if"), "steps.has.outputs.book == 'true'", s.get("name"))
+
+
 class FreeBsdTests(unittest.TestCase):
     """freebsd.yml: the FreeBSD build, Tier 3 (ADR-0043): by hand, or from
     prerelease-extra.yml. Built, not tested (#696)."""

@@ -123,6 +123,10 @@ function Install-Irsync {
     $pages = @('index.html', 'man\irsync.1.html', 'man\fileset.1.html', 'man\irsync.toml.5.html')
     # Where releases before the book put the HTML man pages.
     $oldPages = @('irsync.1.html', 'fileset.1.html', 'irsync.toml.5.html')
+    # Where an install copies the new book first, and moves the old one
+    # aside, before it swaps them.
+    $newBook = Join-Path $docDir '.book.new'
+    $oldBook = Join-Path $docDir '.book.old'
 
     $envKey = 'HKCU:\Environment'
     $broadcast = $true
@@ -190,6 +194,10 @@ function Install-Irsync {
         if (Test-Path -LiteralPath $bookDir) {
             Remove-Item -LiteralPath $bookDir -Recurse -Force
             Say "removed $bookDir"
+        }
+        # Left by an install that was stopped halfway.
+        foreach ($d in @($newBook, $oldBook)) {
+            if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
         }
         if ((Test-Path -LiteralPath $docDir) -and -not (Get-ChildItem -LiteralPath $docDir -Force)) {
             Remove-Item -LiteralPath $docDir -Force
@@ -306,18 +314,36 @@ function Install-Irsync {
                 Die "could not install $($t): $($_.Exception.Message)"
             }
         }
-        # A page is not in use as a program can be: the old book goes, the
-        # new one is copied in, and the pages of releases before the book go.
+        # The new book is copied beside the old one and swapped in, as
+        # install.sh does, so a failed copy leaves the old book whole. Then
+        # the old book and the pages of releases before the book go.
         if (-not $noDocs) {
             try {
                 New-Item -ItemType Directory -Path $docDir -Force | Out-Null
-                if (Test-Path -LiteralPath $bookDir) { Remove-Item -LiteralPath $bookDir -Recurse -Force }
-                Copy-Item -LiteralPath (Join-Path $src 'doc\book') -Destination $bookDir -Recurse -Force
-                foreach ($p in $oldPages) {
-                    $f = Join-Path $docDir $p
-                    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+                foreach ($d in @($newBook, $oldBook)) {
+                    if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
                 }
-            } catch { Die "could not install the book into $($bookDir): $($_.Exception.Message)" }
+                Copy-Item -LiteralPath (Join-Path $src 'doc\book') -Destination $newBook -Recurse -Force
+                if (Test-Path -LiteralPath $bookDir) { Rename-Item -LiteralPath $bookDir -NewName (Split-Path -Leaf $oldBook) }
+                Rename-Item -LiteralPath $newBook -NewName 'book'
+            } catch {
+                $why = $_.Exception.Message
+                if (Test-Path -LiteralPath $newBook) {
+                    Remove-Item -LiteralPath $newBook -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                if (-not (Test-Path -LiteralPath $bookDir) -and (Test-Path -LiteralPath $oldBook)) {
+                    Rename-Item -LiteralPath $oldBook -NewName 'book' -ErrorAction SilentlyContinue
+                }
+                Die "could not install the book into $($bookDir): $why"
+            }
+            # Only clutter is left if these fail; the next install tries again.
+            if (Test-Path -LiteralPath $oldBook) {
+                Remove-Item -LiteralPath $oldBook -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            foreach ($p in $oldPages) {
+                $f = Join-Path $docDir $p
+                if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+            }
         }
     } finally {
         if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

@@ -291,6 +291,18 @@ class InstallTest(unittest.TestCase):
             self.assertEqual([p.name for p in (self.dir / "doc").iterdir()], ["book"])
             self.assertFalse((self.dir / "doc" / "book" / "gone.html").exists())
 
+    def test_install_leaves_no_half_book_behind(self):
+        # The new book is copied beside the old one and swapped in, as in
+        # install.sh: no staging folder stays, and the old book is gone.
+        for shell in self.each_shell():
+            (self.dir / "doc" / "book").mkdir(parents=True)
+            (self.dir / "doc" / "book" / "gone.html").write_text("old")
+            r = self.run_installer(shell)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(sorted(p.name for p in (self.dir / "doc").iterdir()), ["book"])
+            self.assertFalse((self.dir / "doc" / "book" / "gone.html").exists())
+            self.assertTrue((self.dir / "doc" / "book" / "index.html").is_file())
+
     def test_uninstall_removes_an_old_install_too(self):
         for shell in self.each_shell():
             self.assertEqual(self.run_installer(shell).returncode, 0)
