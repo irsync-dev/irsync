@@ -1084,10 +1084,6 @@ class PrepareCheckTests(FakeGh):
                                     "v1.30.0-beta.1": dict(REL, isDraft=True)})
         self.assertEqual(self.check("1.3.0-beta.1").returncode, 0)
 
-    def test_pin_refused(self):
-        self.update_state(branches=["main", "release-1.3", "pinned/v1.3.0-beta.1"])
-        self.assert_refused(self.check("1.3.0-beta.2"), "pinned/v1.3.0-beta.1")
-
     def test_gate_running_refused(self):
         for status in ["queued", "in_progress", "waiting"]:
             with self.subTest(status=status):
@@ -1101,10 +1097,15 @@ class PrepareCheckTests(FakeGh):
         self.assertEqual(self.check("1.3.0-beta.1").returncode, 0)
 
     def test_failed_lookup_stops(self):
-        for path in ["git/matching-refs/tags/", "git/matching-refs/heads/", "releases"]:
+        for path in ["git/matching-refs/tags/", "releases"]:
             with self.subTest(path=path):
                 self.update_state(api_fails=[path])
                 self.assert_refused(self.check("1.3.0-beta.1"), "Could not read")
+
+    def test_failed_fixed_branch_lookup_stops(self):
+        self.update_state(branches=["main", "release-1.3", "fix-1.3"],
+                          api_fails=["git/matching-refs/heads/"])
+        self.assert_refused(self.check("1.3.0-beta.1", "fix-1.3"), "Could not read")
 
     def test_fixed_branch_name_refused(self):
         for fixed in ["release-1.3-fix", "release-1.3", "pinned/x", "main", "-x", "a b", "a;b"]:
@@ -1358,22 +1359,15 @@ class PrepareBusyTests(FakeGh):
     def test_draft_of_other_line(self):
         self.assertEqual(self.busy(releases={"v1.30.0-beta.1": dict(REL, isDraft=True)}).returncode, 0)
 
-    def test_pin(self):
-        r = self.busy(branches=["main", "pinned/v1.3.0-beta.1"])
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("pinned/v1.3.0-beta.1", r.stderr)
-
     def test_gate_running(self):
         r = self.busy(runs=[{"workflow": "release-gate.yml", "status": "in_progress"}])
         self.assertEqual(r.returncode, 1)
         self.assertIn("release gate", r.stderr)
 
     def test_failed_lookup_stops(self):
-        for path in ["releases", "git/matching-refs/heads/"]:
-            with self.subTest(path=path):
-                r = self.busy(api_fails=[path])
-                self.assertEqual(r.returncode, 1)
-                self.assertIn("Could not read", r.stderr)
+        r = self.busy(api_fails=["releases"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Could not read", r.stderr)
 
     def test_bad_line(self):
         self.assertNotEqual(self.run_script(PREP_BUSY, "1.3.0").returncode, 0)
