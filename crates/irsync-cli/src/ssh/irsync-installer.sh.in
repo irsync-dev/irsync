@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install irsync @VERSION@ for this account: the irsync and fileset programs
-# into ~/.local/bin, their manual pages into ~/.local/share/man and the same
-# pages as HTML into ~/.local/share/doc/irsync.
+# into ~/.local/bin, their manual pages into ~/.local/share/man and the book,
+# with the same pages as HTML inside it, into ~/.local/share/doc/irsync/book.
 #
 #   sh irsync-installer.sh               install
 #   sh irsync-installer.sh --uninstall   remove what the installer placed
@@ -23,9 +23,10 @@
 #
 # --from DIR skips the download and the checksum and installs from DIR, which
 # holds irsync and, optionally, fileset, man/man1/irsync.1,
-# man/man1/fileset.1 and man/man5/irsync.toml.5, and doc/irsync.1.html,
-# doc/fileset.1.html and doc/irsync.toml.5.html. It places fileset if DIR has
-# it, the manual pages only if DIR has all three, and the HTML pages the same.
+# man/man1/fileset.1 and man/man5/irsync.toml.5, and the book in doc/book/
+# (index.html, and man/irsync.1.html, man/fileset.1.html and
+# man/irsync.toml.5.html in it). It places fileset if DIR has it, the manual
+# pages only if DIR has all three, and the book only if it has those four.
 #
 # dist's installer, which earlier releases shipped, took more. Its flags
 # --no-modify-path, --quiet (-q) and --verbose (-v), and IRSYNC_NO_MODIFY_PATH,
@@ -102,7 +103,8 @@ main() {
   if [ "$mode" = help ]; then
     usage
     printf '\n%s\n' "Installs irsync $version into ~/.local/bin, its manual pages into
-~/.local/share/man and the same pages as HTML into ~/.local/share/doc/irsync.
+~/.local/share/man and the book, with the same pages as HTML inside it,
+into ~/.local/share/doc/irsync/book.
 --uninstall removes them again; your config and state
 stay in place. --no-modify-path, --quiet and --verbose are accepted for
 compatibility with earlier installers and do nothing: this installer never
@@ -143,6 +145,7 @@ go to it; it asks on the terminal about what they leave open."
       fi
     fi
     # Missing files are fine. Directories stay: they may hold other things.
+    # The three HTML pages are where releases before the book put them.
     for f in "$bin/irsync" "$bin/fileset" "$man1/irsync.1" "$man1/fileset.1" \
              "$man5/irsync.toml.5" "$doc/irsync.1.html" "$doc/fileset.1.html" \
              "$doc/irsync.toml.5.html"; do
@@ -151,6 +154,11 @@ go to it; it asks on the terminal about what they leave open."
         say "removed $f"
       fi
     done
+    # The book is irsync's own, as a whole.
+    if [ -e "$doc/book" ]; then
+      rm -rf "$doc/book" || die "could not remove $doc/book"
+      say "removed $doc/book"
+    fi
     # The HTML folder is irsync's own; it goes if nothing else is in it.
     rmdir "$doc" 2>/dev/null || :
     say "left your config (~/.config/irsync) and state (~/.local/state/irsync by
@@ -167,7 +175,7 @@ go to it; it asks on the terminal about what they leave open."
   part=
   clean_up() {
     [ -z "$tmp" ] || rm -rf "$tmp"
-    [ -z "$part" ] || rm -f "$part"
+    [ -z "$part" ] || rm -rf "$part"
   }
   trap clean_up EXIT
   trap 'exit 129' HUP
@@ -273,7 +281,8 @@ go to it; it asks on the terminal about what they leave open."
     fi
     src=$tmp/x/irsync-$target
     for f in irsync fileset man/man1/irsync.1 man/man1/fileset.1 man/man5/irsync.toml.5 \
-             doc/irsync.1.html doc/fileset.1.html doc/irsync.toml.5.html; do
+             doc/book/index.html doc/book/man/irsync.1.html doc/book/man/fileset.1.html \
+             doc/book/man/irsync.toml.5.html; do
       [ -f "$src/$f" ] || die "$name has no $f; nothing was installed"
     done
   fi
@@ -296,11 +305,12 @@ go to it; it asks on the terminal about what they leave open."
   no_pages=no
   no_docs=no
   if [ -n "$from" ]; then
-    # Pages are all or none, as in a release, and so are the HTML pages.
+    # Pages are all or none, as in a release, and so is the book.
     for f in man/man1/irsync.1 man/man1/fileset.1 man/man5/irsync.toml.5; do
       [ -f "$src/$f" ] || { pages=no; no_pages=yes; }
     done
-    for f in doc/irsync.1.html doc/fileset.1.html doc/irsync.toml.5.html; do
+    for f in doc/book/index.html doc/book/man/irsync.1.html doc/book/man/fileset.1.html \
+             doc/book/man/irsync.toml.5.html; do
       [ -f "$src/$f" ] || { docs=no; no_docs=yes; }
     done
   fi
@@ -327,6 +337,25 @@ go to it; it asks on the terminal about what they leave open."
     fi
     part=
   }
+  # The same for a folder: copied beside the target, then put in place of
+  # the old one, which goes. Folders 0755, files 0644.
+  place_tree() { # SRC DIR NAME
+    mkdir -p "$2" || die "could not create $2"
+    part=$2/.$3.irsync-installer.$$
+    if ! { cp -R "$1" "$part" && chmod -R u=rwX,go=rX "$part"; }; then
+      rm -rf "$part"
+      die "could not install $2/$3"
+    fi
+    if [ -e "$2/$3" ]; then
+      old=$2/.$3.irsync-installer-old.$$
+      mv -f "$2/$3" "$old" || die "could not replace $2/$3"
+      mv -f "$part" "$2/$3" || die "could not install $2/$3"
+      rm -rf "$old"
+    else
+      mv -f "$part" "$2/$3" || die "could not install $2/$3"
+    fi
+    part=
+  }
   place "$src/irsync" "$bin" irsync 0755
   if [ -f "$src/fileset" ]; then
     place "$src/fileset" "$bin" fileset 0755
@@ -339,9 +368,9 @@ go to it; it asks on the terminal about what they leave open."
     place "$src/man/man5/irsync.toml.5" "$man5" irsync.toml.5 0644
   fi
   if [ "$docs" = yes ]; then
-    place "$src/doc/irsync.1.html" "$doc" irsync.1.html 0644
-    place "$src/doc/fileset.1.html" "$doc" fileset.1.html 0644
-    place "$src/doc/irsync.toml.5.html" "$doc" irsync.toml.5.html 0644
+    place_tree "$src/doc/book" "$doc" book
+    # Releases before the book put the HTML man pages here.
+    rm -f "$doc/irsync.1.html" "$doc/fileset.1.html" "$doc/irsync.toml.5.html"
   fi
 
   # Set the machine up with the irsync just placed. Its questions go to the
@@ -472,13 +501,13 @@ $export_line" ;;
     say "installed without fileset: $from has none"
   fi
   if [ "$no_docs" = yes ]; then
-    say "installed without the HTML manual: $from has none"
+    say "installed without the book: $from has none"
   elif [ "$docs" = no ]; then
     say "warning: cannot write to $doc,
-  so the HTML manual was not installed. Check that you own that directory
+  so the book was not installed. Check that you own that directory
   and can write to it, then run again."
   else
-    say "the manual as HTML is in $doc"
+    say "the book, with the manual as HTML, is in $doc/book (open index.html)"
   fi
   if [ "$no_pages" = yes ]; then
     say "installed without the manual pages: $from has none"

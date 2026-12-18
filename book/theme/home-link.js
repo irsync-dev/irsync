@@ -23,7 +23,9 @@
   const text = title.textContent.trim();
   const cut = text.indexOf(" ");
   const link = document.createElement("a");
-  link.href = "/";
+  // The offline book every release ships opens from disk, where "/" is the
+  // root of the disk: tools/build-book.py sets the website instead.
+  link.href = window.irsyncHome || "/";
   link.title = "irsync home page";
   link.className = "menu-home";
   link.append(cut < 0 ? text : text.slice(0, cut));

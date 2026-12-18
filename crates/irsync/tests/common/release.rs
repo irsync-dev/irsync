@@ -116,7 +116,7 @@ pub const PAGES: [&str; 3] = [
 ];
 
 /// A release as the real ones are: a copy of `bin` as `irsync`, a stand-in
-/// `fileset`, the three man pages and their HTML copies.
+/// `fileset`, the three man pages and the offline book.
 pub fn full_release(dir: &Path, target: &str, bin: &Path) -> String {
     pack(dir, target, |inner| {
         std::fs::copy(bin, inner.join("irsync")).unwrap();
@@ -124,15 +124,16 @@ pub fn full_release(dir: &Path, target: &str, bin: &Path) -> String {
     })
 }
 
-/// The HTML copies of the man pages a release holds, relative to its
-/// directory.
-pub const DOCS: [&str; 3] = [
-    "doc/irsync.1.html",
-    "doc/fileset.1.html",
-    "doc/irsync.toml.5.html",
+/// The offline book a release holds, with the man pages as HTML inside it,
+/// relative to its directory (ADR-0051): what the installer checks for.
+pub const DOCS: [&str; 4] = [
+    "doc/book/index.html",
+    "doc/book/man/irsync.1.html",
+    "doc/book/man/fileset.1.html",
+    "doc/book/man/irsync.toml.5.html",
 ];
 
-/// A stand-in `fileset`, the three man pages and their HTML copies, in
+/// A stand-in `fileset`, the three man pages and the offline book, in
 /// `dir`.
 pub fn put_extras(dir: &Path) {
     let fileset = dir.join("fileset");

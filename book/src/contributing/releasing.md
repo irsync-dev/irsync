@@ -344,7 +344,13 @@ release starts. It does this, in order:
    file with [`release.yml`](../../../.github/workflows/release.yml): `irsync` and `fileset` for Linux,
    Windows and macOS on Apple Silicon. Each tarball also holds the man pages
    `irsync(1)`, `fileset(1)` and `irsync.toml(5)`, built from the book with
-   pandoc. [`promote-check.sh`](../../../.github/scripts/promote-check.py)
+   pandoc, and each archive the whole book for reading offline, in
+   `doc/book/`, with the man pages as HTML inside it. The job `book`
+   ([`book.yml`](../../../.github/workflows/book.yml)) builds the book once, on
+   Linux, with [`tools/build-book.sh`](../../../tools/build-book.py), and every
+   build takes it from there
+   ([ADR-0051](../../../docs/adr/ADR-0051-ship-the-book-offline.md)).
+   [`promote-check.sh`](../../../.github/scripts/promote-check.py)
    takes the run you named, or the newest green one of the branch's tip,
    and checks it: a green run of `prerelease.yml`, on `release-X.Y`, of the
    commit the gate runs on, which is still the branch's tip, and with every
@@ -385,8 +391,8 @@ on a `v*` tag:
     release to `irsync-dev/homebrew-tap`. First it runs
     [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds three lines to the
     formula (`man1.install`, `man5.install` and `doc.install`), so brew
-    puts the man pages where `man` looks and their HTML copies in
-    `share/doc/irsync`, where `irsync man --html` looks. This happens before the tap is checked out
+    puts the man pages where `man` looks and the offline book in
+    `share/doc/irsync/book`, where `irsync man --html` looks. This happens before the tap is checked out
     with its token. The script fails if dist's formula template changed,
     so look at the formula then. Then
     [`formula-channel.sh`](../../../.github/scripts/formula-channel.sh) names
@@ -1179,7 +1185,7 @@ Do the one-time setup first. Then:
    cp irsync.rb "$(brew --repository local/rehearsal)/Formula/"
    brew install local/rehearsal/irsync
    man -w irsync fileset irsync.toml
-   ls "$(brew --prefix)/share/doc/irsync"
+   ls "$(brew --prefix)/share/doc/irsync/book/man"
    brew uninstall irsync
    brew untap local/rehearsal
    rm irsync.rb
@@ -1188,7 +1194,8 @@ Do the one-time setup first. Then:
    `man -w` should print a path under Homebrew's `share/man` for each of
    the three pages, and `ls` should list their three HTML copies
    (`irsync.1.html`, `fileset.1.html`, `irsync.toml.5.html`). Use a
-   release from v0.1.0-beta.9 on: older ones have no HTML copies.
+   release that ships the offline book (ADR-0051): older ones have
+   `doc/*.html` instead.
 4. **Dry-run the packages on the pre-release.** Only needed for a
    pre-release from before #523, which skipped Homebrew, apt and dnf. Once
    the rehearsal release from step 3 is published, run them without

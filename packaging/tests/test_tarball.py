@@ -12,7 +12,9 @@ SCRIPT = os.path.join(ROOT, "packaging", "tarball.sh")
 
 T = "x86_64-unknown-freebsd"
 PAGES = ["man/man1/fileset.1", "man/man1/irsync.1", "man/man5/irsync.toml.5"]
-HTML = ["doc/fileset.1.html", "doc/irsync.1.html", "doc/irsync.toml.5.html"]
+# The offline book (tools/build-book.sh), with the man pages inside it.
+HTML = ["doc/book/index.html", "doc/book/man/fileset.1.html", "doc/book/man/irsync.1.html",
+        "doc/book/man/irsync.toml.5.html", "doc/book/theme/irsync.css"]
 
 
 class TarballTests(unittest.TestCase):
@@ -81,11 +83,18 @@ class TarballTests(unittest.TestCase):
         self.assertIn("tarball.sh:", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.out, f"irsync-{T}.tar.xz")))
 
-    def test_missing_html_pages_fail_and_leave_nothing(self):
+    def test_missing_book_fails_and_leaves_nothing(self):
         shutil.rmtree(os.path.join(self.bin, "doc"))
         r = self.run_script(T, self.bin, self.out)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("irsync.1.html", r.stderr)
+        self.assertIn("doc/book/index.html", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, f"irsync-{T}.tar.xz")))
+
+    def test_missing_html_pages_fail_and_leave_nothing(self):
+        os.remove(os.path.join(self.bin, "doc", "book", "man", "irsync.1.html"))
+        r = self.run_script(T, self.bin, self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("book/man/irsync.1.html", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.out, f"irsync-{T}.tar.xz")))
 
     def test_wrong_argument_count_fails(self):

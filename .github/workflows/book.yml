@@ -1,0 +1,75 @@
+# Builds the offline book that every release archive carries in doc/book/
+# (docs/adr/ADR-0051-ship-the-book-offline.md), once, on Linux: the Unix
+# one and the Windows one, which differ only in the man pages inside them.
+# Each holds the book.json that packaging/dist/build.py checks against the
+# build it goes into. The builds take it through IRSYNC_BOOK_DIR, so none of
+# them needs mdbook, d2 or the pinned pandoc for it.
+#
+# Only other workflows call it: ci.yml, release.yml (written by
+# release-yml.sh), prerelease-extra.yml and the FreeBSD build. The artifact
+# holds unix/ and windows/, each as tools/build-book.sh leaves it. A ref
+# from before the offline book has no tools/build-book.sh: then it builds
+# nothing and keeps no artifact, and the caller's own checks say what is
+# missing.
+
+name: Book
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag or branch to build; empty means the caller's.
+        type: string
+        required: false
+      artifact:
+        description: The name of the artifact to keep the book in.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  book:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - name: Check that this version has the offline book
+        id: has
+        run: |
+          if [ -x tools/build-book.sh ]; then
+            echo "book=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This version has no offline book, as it has no tools/build-book.sh: nothing to build."
+            echo "book=false" >> "$GITHUB_OUTPUT"
+          fi
+      # uv runs tools/build-book.py and the tool installer.
+      - name: Install uv
+        if: steps.has.outputs.book == 'true'
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - name: Install mdbook, mdbook-d2, d2 and pandoc
+        if: steps.has.outputs.book == 'true'
+        run: .github/scripts/install-book-tools.sh
+      # Its tests skip without these tools; here they have them.
+      - name: Test the book build
+        if: steps.has.outputs.book == 'true'
+        run: BOOK_TESTS_REQUIRED=1 python3 -m unittest discover -s tools/tests -p test_build_book.py
+      - name: Build the book
+        if: steps.has.outputs.book == 'true'
+        run: |
+          tools/build-book.sh --platform unix "$RUNNER_TEMP/book/unix"
+          tools/build-book.sh --platform windows "$RUNNER_TEMP/book/windows"
+      - name: Keep the book
+        if: steps.has.outputs.book == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/book/
+          if-no-files-found: error

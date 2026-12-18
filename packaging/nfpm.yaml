@@ -5,8 +5,8 @@
 #   IRSYNC_BIN_DIR  directory holding the irsync and fileset binaries
 #   IRSYNC_MAN_DIR  directory holding the gzipped pages: man1/irsync.1.gz,
 #                   man1/fileset.1.gz and man5/irsync.toml.5.gz
-#   IRSYNC_DOC_DIR  directory holding the same pages as HTML: irsync.1.html,
-#                   fileset.1.html and irsync.toml.5.html
+#   IRSYNC_BOOK_DIR the offline book (doc/book/ of a release archive), with the
+#                   man pages as HTML inside it
 name: irsync
 version: ${IRSYNC_VERSION}
 release: ${IRSYNC_RELEASE}
@@ -48,18 +48,10 @@ contents:
     expand: true
     file_info:
       mode: 0644
-  - src: ${IRSYNC_DOC_DIR}/irsync.1.html
-    dst: /usr/share/doc/irsync/irsync.1.html
+  # The whole book, as a tree: its pages, styles, scripts and search index.
+  # A tree keeps the modes it has (build-packages.sh sets them): a file_info
+  # mode here would apply to its folders too.
+  - src: ${IRSYNC_BOOK_DIR}
+    dst: /usr/share/doc/irsync/book
+    type: tree
     expand: true
-    file_info:
-      mode: 0644
-  - src: ${IRSYNC_DOC_DIR}/fileset.1.html
-    dst: /usr/share/doc/irsync/fileset.1.html
-    expand: true
-    file_info:
-      mode: 0644
-  - src: ${IRSYNC_DOC_DIR}/irsync.toml.5.html
-    dst: /usr/share/doc/irsync/irsync.toml.5.html
-    expand: true
-    file_info:
-      mode: 0644

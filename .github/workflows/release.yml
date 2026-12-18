@@ -114,12 +114,20 @@ jobs:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
 
+  # The offline book (ADR-0051), built once on Linux for every build:
+  # the Unix one and the Windows one (release-yml.sh).
+  book:
+    uses: ./.github/workflows/book.yml
+    with:
+      artifact: book
+
   # Build and packages all the platform-specific things
   build-local-artifacts:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
     # Let the initial task tell us to not run (currently very blunt)
     needs:
       - plan
+      - book
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') || inputs.tag == 'dry-run' }}
     strategy:
       fail-fast: false
@@ -199,11 +207,18 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - name: Fetch the book
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: book
+          path: ${{ runner.temp }}/book
       - name: Build artifacts
         # ADR-0048: required on a Mac build of a release-* branch, empty
         # elsewhere (packaging/dist/macos_signing.py). The secrets are
         # empty without the macos-signing environment.
         env:
+          # The book of the job `book`, for this system (ADR-0051).
+          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/${{ runner.os == 'Windows' && 'windows' || 'unix' }}
           IRSYNC_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release-') && contains(join(matrix.targets, ','), '-apple-darwin') && 'required' || '' }}
           CODESIGN_CERTIFICATE: ${{ secrets.CODESIGN_CERTIFICATE }}
           CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}

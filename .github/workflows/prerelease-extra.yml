@@ -25,9 +25,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The offline book, built once on Linux (ADR-0051); the Mac build takes the
+  # Unix one. freebsd.yml builds its own.
+  book:
+    uses: ./.github/workflows/book.yml
+    with:
+      artifact: book
+    permissions:
+      contents: read
+
   # The release build script (packaging/dist/build.py), as dist runs it,
   # without dist: the binaries, the man pages, and its check that they run.
   x86_64-apple-darwin:
+    needs: book
     runs-on: macos-26-intel
     continue-on-error: true
     timeout-minutes: 45
@@ -69,11 +79,17 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
+      - name: Fetch the book
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: book
+          path: ${{ runner.temp }}/book
       # On a release-* branch it signs and notarizes the binaries
       # (packaging/dist/macos_signing.py), as release.yml's Mac build does.
       - name: Build
         env:
           CARGO_DIST_TARGET: x86_64-apple-darwin
+          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/unix
           IRSYNC_MACOS_SIGNING: ${{ startsWith(github.ref, 'refs/heads/release-') && 'required' || '' }}
           CODESIGN_CERTIFICATE: ${{ secrets.CODESIGN_CERTIFICATE }}
           CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.CODESIGN_CERTIFICATE_PASSWORD }}
@@ -82,7 +98,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: packaging/dist/build.sh
-      # As dist packs a release tarball: the binaries, man/ and doc/, with
+      # As dist packs a release tarball: the binaries, man/ and doc/book/, with
       # its .sha256. dist builds only its own targets, and this one is not
       # among them, so its installers and formula never name it.
       - name: Pack the tarball

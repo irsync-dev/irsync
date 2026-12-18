@@ -21,7 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Rust triple arch, deb arch, rpm arch.
 ARCHES = [("x86_64", "amd64", "x86_64"), ("aarch64", "arm64", "aarch64")]
 PAGES = ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"]
-HTML = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
+# The offline book (tools/build-book.sh), packed as a whole; these must be in it.
+BOOK = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.toml.5.html"]
 
 
 def fail(msg):
@@ -69,13 +70,19 @@ def main(argv):
                 os.makedirs(os.path.join(man_dir, os.path.dirname(page)), exist_ok=True)
                 with open(os.path.join(man_dir, page + ".gz"), "wb") as f:
                     subprocess.run(["gzip", "-9n", "-c", src], stdout=f, check=True)
-            # The same pages as HTML, in doc/ next to them.
-            for page in HTML:
-                if not os.path.isfile(os.path.join(bin_dir, "doc", page)):
-                    fail(f"{archive}: doc/{page} not found")
+            # The offline book, with the man pages inside it, in doc/book/.
+            for page in BOOK:
+                if not os.path.isfile(os.path.join(bin_dir, "doc", "book", page)):
+                    fail(f"{archive}: doc/book/{page} not found")
+            # Folders 0755, files 0644, whatever the archive says: the
+            # package installs the tree with the modes it has here.
+            for top, dirs, files in os.walk(os.path.join(bin_dir, "doc", "book")):
+                os.chmod(top, 0o755)
+                for f in files:
+                    os.chmod(os.path.join(top, f), 0o644)
             env = dict(os.environ, IRSYNC_VERSION=a.version, IRSYNC_ARCH=deb_arch,
                        IRSYNC_BIN_DIR=bin_dir, IRSYNC_MAN_DIR=man_dir,
-                       IRSYNC_DOC_DIR=os.path.join(bin_dir, "doc"))
+                       IRSYNC_BOOK_DIR=os.path.join(bin_dir, "doc", "book"))
             config = os.path.join(HERE, "nfpm.yaml")
             for packager, release, target in [
                     ("deb", "", f"irsync_{a.version}_{deb_arch}.deb"),

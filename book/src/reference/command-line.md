@@ -602,23 +602,24 @@ and `irsync help --full` do the same.
 
 | Flag | Meaning |
 | --- | --- |
-| `--html` | Open the page as HTML in the default browser. |
+| `--html` | Open the page in the default browser, from the book that comes with irsync. |
 
 <div class="unix">
 
 On Linux, macOS and FreeBSD it runs `man`, which shows the page the
-installer put in place. `--html` opens the HTML copy instead, from
-`~/.local/share/doc/irsync` or `/usr/share/doc/irsync`.
+installer put in place. `--html` opens the page in the offline book
+instead, from `~/.local/share/doc/irsync/book` or
+`/usr/share/doc/irsync/book`.
 
 </div>
 
 <div class="windows">
 
-Windows has no `man`. There `irsync man` opens the HTML copy, which the
-installer puts in the `doc` folder beside `irsync.exe`, in the default
-browser. Over SSH, when the output is not a terminal, or when the HTML copy
-is missing, it prints the page as text instead, through `more` on a
-terminal. `irsync man > irsync.txt` saves it.
+Windows has no `man`. There `irsync man` opens the page in the offline
+book, which the installer puts in the `doc\book` folder beside
+`irsync.exe`, in the default browser. Over SSH, when the output is not a
+terminal, or when the book is missing, it prints the page as text instead,
+through `more` on a terminal. `irsync man > irsync.txt` saves it.
 
 </div>
 

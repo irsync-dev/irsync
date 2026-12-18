@@ -5,10 +5,11 @@
 # ///
 """Pack irsync-TARGET.tar.xz, laid out like the tarballs dist puts on a
 release: one folder, irsync-TARGET, with irsync, fileset, the man pages
-(man/) and the same pages as HTML (doc/), README.md and LICENSE. Writes irsync-TARGET.tar.xz.sha256 next to it.
+(man/) and the offline book with the man pages inside it (doc/book/),
+README.md and LICENSE. Writes irsync-TARGET.tar.xz.sha256 next to it.
 
-BIN_DIR holds the two built binaries, the man pages in man/ and the HTML
-pages in doc/, as packaging/dist/build.sh leaves them. OUT_DIR is created if needed.
+BIN_DIR holds the two built binaries, the man pages in man/ and the book
+in doc/book/, as packaging/dist/build.sh leaves them. OUT_DIR is created if needed.
 
 `tools/ci.sh freebsd-build` runs this: dist cannot build on FreeBSD yet, so
 the FreeBSD build packs its own tarball. The release targets don't use it;
@@ -23,8 +24,11 @@ import tarfile
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The man pages, and the offline book with the man pages inside it
+# (tools/build-book.sh): the whole doc/ folder is packed, these must be in it.
 PAGES = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5",
-         "doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
+         "doc/book/index.html", "doc/book/man/irsync.1.html", "doc/book/man/fileset.1.html",
+         "doc/book/man/irsync.toml.5.html"]
 
 
 def die(msg):

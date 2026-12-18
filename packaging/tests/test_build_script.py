@@ -70,9 +70,10 @@ class BuildScriptTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(BUILD), "dist.toml")) as f:
             self.assertIn('build-command = ["uv", "run", "--script", "build.py"]', f.read())
 
-    def test_builds_man_pages_into_package_dir(self):
-        # Run a copy of build.sh in a fake checkout, with a fake cargo that
-        # succeeds and a fake tools/build-man.sh that records its argument.
+    def fake_checkout(self, target):
+        """A copy of build.sh in a fake checkout, with a fake cargo that
+        succeeds and fake tools/build-man.sh and tools/build-book.sh that
+        record their arguments. Returns the package dir and the logs."""
         repo = os.path.realpath(os.path.join(self.tmp, "repo"))
         pkg = os.path.join(repo, "packaging", "dist")
         os.makedirs(pkg)
@@ -83,42 +84,94 @@ class BuildScriptTests(unittest.TestCase):
         shutil.copy(os.path.join(os.path.dirname(BUILD), "dist.toml"), pkg)
         # The fake irsync reports the version in dist.toml, whatever it is:
         # build.sh compares the two.
-        with open(os.path.join(pkg, "dist.toml")) as f:
-            version = re.search(r'^version = "(.*)"$', f.read(), re.M).group(1)
-        target = "aarch64-apple-darwin"
         out = os.path.join(repo, "target", target, "dist")
-        man_log = os.path.join(self.tmp, "man.log")
+        logs = {k: os.path.join(self.tmp, k + ".log") for k in ("man", "book")}
         write = lambda path, body: (open(path, "w").write(body), os.chmod(path, 0o755))
         write(os.path.join(self.tmp, "bin", "cargo"), f"""#!/bin/sh
+echo "$*" >> "{self.log}"
 mkdir -p "{out}"
-printf '#!/bin/sh\necho "irsync {version} (fake)"\n' > "{out}/irsync"
-printf '#!/bin/sh\n' > "{out}/fileset"
+printf '#!/bin/sh\\necho "irsync {self.version} (fake)"\\n' > "{out}/irsync"
+printf '#!/bin/sh\\n' > "{out}/fileset"
 chmod +x "{out}/irsync" "{out}/fileset"
 """)
         write(os.path.join(repo, "tools", "build-man.sh"), f"""#!/bin/sh
-echo "$*" >> "{man_log}"
-for out; do :; done
-mkdir -p "$out"
-case $1 in
-  --format) touch "$out/irsync.1.html" ;;
-  *) mkdir -p "$out/man1"; touch "$out/man1/irsync.1" ;;
-esac
+echo "$*" >> "{logs['man']}"
+mkdir -p "$1/man1"; touch "$1/man1/irsync.1"
 """)
+        write(os.path.join(repo, "tools", "build-book.sh"), f"""#!/bin/sh
+echo "$*" >> "{logs['book']}"
+platform=$2; out=$3
+mkdir -p "$out/book/man"; touch "$out/book/index.html" "$out/book/man/irsync.1.html"
+printf '{{"version": "{self.version}", "platform": "%s", "commit": "%s"}}\\n' "$platform" {"0" * 40} > "$out/book.json"
+""")
+        return pkg, logs
+
+    @property
+    def version(self):
+        with open(os.path.join(os.path.dirname(BUILD), "dist.toml")) as f:
+            return re.search(r'^version = "(.*)"$', f.read(), re.M).group(1)
+
+    def given_book(self, platform, version=None):
+        """A book as tools/build-book.sh leaves it, for IRSYNC_BOOK_DIR."""
+        d = os.path.join(self.tmp, "given-" + platform)
+        os.makedirs(os.path.join(d, "book", "man"))
+        for f in ("index.html", "man/irsync.1.html", "given"):
+            open(os.path.join(d, "book", f), "w").close()
+        with open(os.path.join(d, "book.json"), "w") as f:
+            f.write(f'{{"version": "{version or self.version}", "platform": "{platform}", '
+                    f'"commit": "{"0" * 40}"}}\n')
+        return d
+
+    def test_builds_man_pages_and_book_into_package_dir(self):
+        target = "aarch64-apple-darwin"
+        pkg, logs = self.fake_checkout(target)
         # A leftover from an earlier build must not survive.
         for d in ("man", "doc"):
             os.makedirs(os.path.join(pkg, d))
             open(os.path.join(pkg, d, "stale"), "w").close()
-        r = subprocess.run([os.path.join(pkg, "build.sh")], capture_output=True, text=True,
-                           env=dict(self.env, CARGO_DIST_TARGET=target))
+        env = dict(self.env, CARGO_DIST_TARGET=target)
+        env.pop("IRSYNC_BOOK_DIR", None)
+        r = subprocess.run([os.path.join(pkg, "build.sh")], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        with open(man_log) as f:
-            self.assertEqual(f.read().splitlines(), [
-                os.path.join(pkg, "man"),
-                f"--format html --platform unix {os.path.join(pkg, 'doc')}"])
+        with open(logs["man"]) as f:
+            self.assertEqual(f.read().splitlines(), [os.path.join(pkg, "man")])
+        with open(logs["book"]) as f:
+            self.assertRegex(f.read(), r"^--platform unix \S+\n$")
         for d in ("man", "doc"):
             self.assertFalse(os.path.exists(os.path.join(pkg, d, "stale")))
         self.assertTrue(os.path.exists(os.path.join(pkg, "man", "man1", "irsync.1")))
-        self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "irsync.1.html")))
+        self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "book", "index.html")))
+        self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "book", "man", "irsync.1.html")))
+        self.assertEqual(sorted(os.listdir(os.path.join(pkg, "doc"))), ["book"])
+
+    def test_takes_the_book_it_is_given(self):
+        target = "aarch64-apple-darwin"
+        pkg, logs = self.fake_checkout(target)
+        given = self.given_book("unix")
+        r = subprocess.run([os.path.join(pkg, "build.sh")], capture_output=True, text=True,
+                           env=dict(self.env, CARGO_DIST_TARGET=target, IRSYNC_BOOK_DIR=given))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(logs["book"]))
+        self.assertTrue(os.path.exists(os.path.join(pkg, "doc", "book", "given")))
+
+    def test_refuses_a_book_for_another_platform(self):
+        given = self.given_book("unix")
+        r = subprocess.run([BUILD], capture_output=True, text=True, env=dict(
+            self.env, CARGO_DIST_TARGET="x86_64-pc-windows-msvc", IRSYNC_BOOK_DIR=given))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("book for unix", r.stderr)
+        self.assertIn("windows", r.stderr)
+        # Before the build: nothing was compiled.
+        self.assertFalse(os.path.exists(self.log))
+
+    def test_refuses_a_book_of_another_version(self):
+        given = self.given_book("unix", version="0.0.1")
+        r = subprocess.run([BUILD], capture_output=True, text=True, env=dict(
+            self.env, CARGO_DIST_TARGET="x86_64-unknown-linux-musl", IRSYNC_BOOK_DIR=given))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("0.0.1", r.stderr)
+        self.assertIn(self.version, r.stderr)
+        self.assertFalse(os.path.exists(self.log))
 
     def test_signing_is_only_for_mac_targets(self):
         # A workflow that asks a Linux build to sign has a mistake in it;

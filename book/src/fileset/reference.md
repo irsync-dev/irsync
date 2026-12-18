@@ -91,7 +91,8 @@ pattern, or the shell expands it first.
 
 `man` shows this page, or irsync's pages: `irsync` or `irsync.toml`.
 `fileset --man`, `fileset help --man` and `fileset help --full` do the
-same. `--html` opens the page as HTML in the default browser.
+same. `--html` opens the page in the default browser, from the book that
+comes with irsync.
 
 <div class="unix">
 
@@ -101,9 +102,10 @@ On Linux, macOS and FreeBSD it runs `man`.
 
 <div class="windows">
 
-Windows has no `man`. There `fileset man` opens the HTML copy beside
-`fileset.exe` in the default browser, and prints the page as text over
-SSH, when the output is not a terminal, or when the HTML copy is missing.
+Windows has no `man`. There `fileset man` opens the page in the offline
+book beside `fileset.exe` in the default browser, and prints the page as
+text over SSH, when the output is not a terminal, or when the book is
+missing.
 
 </div>
 

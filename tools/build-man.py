@@ -8,8 +8,9 @@ book's Markdown with pandoc.
 
 Writes OUTDIR/man1/irsync.1, OUTDIR/man1/fileset.1 and
 OUTDIR/man5/irsync.toml.5, and fails on any pandoc warning. With
---format html it writes the same pages as OUTDIR/irsync.1.html and so on,
-which every release ships; with --format text, as OUTDIR/irsync.1.txt and
+--format book it writes the same pages as HTML pieces, OUTDIR/irsync.1.html
+and so on, which tools/build-book.py puts into the offline book every
+release ships; with --format text, as OUTDIR/irsync.1.txt and
 so on, which the Windows build of irsync shows (crates/irsync-man/pages).
 --platform windows keeps what the chapters mark as Windows-only, and drops
 what they mark as Unix-only (see packaging/man/filter.lua). Each page is a
@@ -132,7 +133,7 @@ def pinned_pandoc():
     return None
 
 
-FORMATS = ["man", "html", "text"]
+FORMATS = ["man", "book", "text"]
 PLATFORMS = ["unix", "windows"]
 
 
@@ -143,17 +144,17 @@ def pandoc_args(fmt, name, section, title, version, date):
                 "-V", f"title={title}", "-V", f"section={section}",
                 "-V", f"footer=irsync {version}", "-V", f"date={date}",
                 "-V", "header=irsync manual"]
-    page = f"{name.rsplit('.', 1)[0]}({section})"
-    if fmt == "html":
-        return ["--to", "html5", "--standalone", "-M", f"title={page}",
-                "-M", f"subtitle=irsync {version}, {date}", "-M", "lang=en"]
+    if fmt == "book":
+        # A piece of a page, not a page: tools/build-book.py puts it into
+        # the offline book's man/PAGE.html, which has the head and title.
+        return ["--to", "html5", "-M", "book=true"]
     return ["--to", "plain", "--columns", "78"]
 
 
 def output_path(out, fmt, name, section):
     if fmt == "man":
         return os.path.join(out, f"man{section}", name)
-    return os.path.join(out, name + (".html" if fmt == "html" else ".txt"))
+    return os.path.join(out, name + (".html" if fmt == "book" else ".txt"))
 
 
 def build(out, fmt="man", platform="unix", pandoc="pandoc"):
@@ -233,7 +234,7 @@ def main(argv):
     p = argparse.ArgumentParser(prog="tools/build-man.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--format", choices=FORMATS, default="man",
-                   help="man pages (the default), HTML or plain text")
+                   help="man pages (the default), HTML for the offline book, or plain text")
     p.add_argument("--platform", choices=PLATFORMS, default="unix",
                    help="the platform the pages are for (default: unix)")
     p.add_argument("--check", action="store_true",

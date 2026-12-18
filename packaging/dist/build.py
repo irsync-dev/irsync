@@ -9,16 +9,21 @@ cargo dist runs this, through build.sh, from packaging/dist with
 CARGO_DIST_TARGET set to the target triple. It builds the `irsync` and
 `fileset` crates from the repo root, copies both binaries here (where dist
 picks up a generic package's binaries), builds the man pages, and refuses to
-hand over a broken binary. Every target also gets the man pages as HTML,
-in doc/; Windows, which has no man, gets them with its own text (#546).
+hand over a broken binary. Every target also gets the offline book in
+doc/book/, the man pages inside it (ADR-0051): the one in IRSYNC_BOOK_DIR,
+as tools/build-book.sh left it, when that is set (the release builds it once,
+on Linux), else one built here. Windows, which has no man, gets the man
+pages with its own text (#546).
 On a release-* branch the Mac binaries are signed and notarized
 (macos_signing.py, ADR-0048).
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 import macos_signing
@@ -51,13 +56,37 @@ def with_pandoc(env):
     return env
 
 
+def check_book(path, platform, version):
+    """Refuses a book (tools/build-book.sh's OUTDIR) for another platform or
+    version than this build's."""
+    try:
+        with open(os.path.join(path, "book.json"), encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail(f"{path} is not a book from tools/build-book.sh: {e}") from None
+    if info.get("platform") != platform:
+        raise Fail(f"{path} holds the book for {info.get('platform')}, "
+                   f"this build is for {platform}")
+    if info.get("version") != version:
+        raise Fail(f"{path} holds the book of {info.get('version')}, "
+                   f"this build is of {version}")
+    if not os.path.isfile(os.path.join(path, "book", "index.html")):
+        raise Fail(f"{path} has no book/index.html")
+
+
 def build(target):
     with open(os.path.join(PKG_DIR, "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
     if not version:
         raise Fail(f"no version found in {os.path.join(PKG_DIR, 'dist.toml')}")
 
-    # Before the build, so a missing secret fails in seconds, not after it.
+    # Before the build, so a missing secret or a wrong book fails in
+    # seconds, not after it.
+    windows = target.endswith("-windows-msvc")
+    platform = "windows" if windows else "unix"
+    given = os.environ.get("IRSYNC_BOOK_DIR")
+    if given:
+        check_book(given, platform, version)
     try:
         if macos_signing.required(os.environ):
             if not target.endswith("-apple-darwin"):
@@ -79,7 +108,6 @@ def build(target):
     # run without Microsoft's Visual C++ Redistributable installed. RUSTFLAGS
     # applies to the target only, as --target is given: build scripts stay as
     # they are.
-    windows = target.endswith("-windows-msvc")
     if windows:
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
     exe = ".exe" if windows else ""
@@ -105,12 +133,22 @@ def build(target):
         os.mkdir(os.path.join(PKG_DIR, "man"))
     else:
         run([build_man, os.path.join(PKG_DIR, "man")])
-    # The same pages as HTML, in doc/ (include = ["packaging/dist/doc"]):
-    # the installers put them next to the programs, and irsync man opens
-    # them. The Windows pages carry what the book marks for Windows.
-    shutil.rmtree(os.path.join(PKG_DIR, "doc"), ignore_errors=True)
-    run([build_man, "--format", "html", "--platform", "windows" if windows else "unix",
-         os.path.join(PKG_DIR, "doc")], env=with_pandoc(os.environ))
+    # The offline book, with the man pages as HTML inside it, in doc/book/
+    # (include = ["packaging/dist/doc"]): the installers put it next to the
+    # programs, and irsync man --html opens its man pages. The Windows man
+    # pages carry what the book marks for Windows.
+    doc = os.path.join(PKG_DIR, "doc")
+    shutil.rmtree(doc, ignore_errors=True)
+    os.mkdir(doc)
+    if given:
+        shutil.copytree(os.path.join(given, "book"), os.path.join(doc, "book"))
+    else:
+        build_book = os.path.join(REPO_ROOT, "tools",
+                                  "build-book.cmd" if os.name == "nt" else "build-book.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            run([build_book, "--platform", platform, tmp], env=with_pandoc(os.environ))
+            check_book(tmp, platform, version)
+            shutil.copytree(os.path.join(tmp, "book"), os.path.join(doc, "book"))
 
     if target.endswith("-linux-musl"):
         for b in ("irsync", "fileset"):

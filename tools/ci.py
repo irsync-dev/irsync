@@ -1036,8 +1036,10 @@ def windows_target():
     return f"{arch}-pc-windows-msvc"
 
 
-# The man pages as HTML, which every release archive holds in doc/ (#546).
-HTML_PAGES = ["doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
+# The offline book, with the man pages as HTML inside it, which every release
+# archive holds in doc/book/ (ADR-0051).
+HTML_PAGES = ["doc/book/index.html", "doc/book/man/irsync.1.html",
+              "doc/book/man/fileset.1.html", "doc/book/man/irsync.toml.5.html"]
 
 
 def job_release_build_windows(target):
@@ -1046,7 +1048,7 @@ def job_release_build_windows(target):
     both programs carry their C runtime."""
     run([stand_in(".github/scripts/release-yml.sh"), "check"])
     run(["dist", "build", "--artifacts=local", f"--target={target}"])
-    print("\n== the zip holds both programs at its top, the HTML pages, and no man pages", flush=True)
+    print("\n== the zip holds both programs at its top, the book, and no man pages", flush=True)
     path = f"target/distrib/irsync-{target}.zip"
     try:
         with zipfile.ZipFile(path) as z:
@@ -1125,7 +1127,7 @@ def job_release_build():
     # release.yml must be what release-yml.sh makes from dist-workspace.toml.
     run([".github/scripts/release-yml.sh", "check"])
     run(["dist", "build", "--artifacts=local", f"--target={target}"])
-    print("\n== the tarball holds both binaries, the man pages and the HTML pages", flush=True)
+    print("\n== the tarball holds both binaries, the man pages and the book", flush=True)
     contents = tar_list(target)
     man = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"]
     for name in ["irsync", "fileset", *man, *HTML_PAGES]:
@@ -1274,7 +1276,7 @@ def job_freebsd_build():
     target = FREEBSD_TARGETS[uname("-m")]
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
-    print("\n== the tarball holds both binaries, the man pages and the HTML pages", flush=True)
+    print("\n== the tarball holds both binaries, the man pages and the book", flush=True)
     contents = tar_list(target)
     for name in ("irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
                  "man/man5/irsync.toml.5", *HTML_PAGES):
