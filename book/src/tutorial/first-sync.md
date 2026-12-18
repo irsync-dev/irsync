@@ -5,6 +5,11 @@ an interrupted push, and pull the library back. First the quick way, over
 ssh; then the same setup by hand, for when ssh is not available or you want
 to share only named directories.
 
+The quick way needs Linux or macOS on both machines: `irsync pair` does not
+run on Windows yet. If either machine runs Windows, go straight to
+[Set the server up by hand](#set-the-server-up-by-hand), which works between
+any two.
+
 You need `irsync` on the client (see [Install](../introduction.md#install)).
 The quick way installs it on the server for you; for the setup by hand,
 install it on the server too.
@@ -155,7 +160,8 @@ hand. It shows what the quick way does for you.
 
 Here you export two directories under names, grant the client access to
 them, and start the daemon yourself. Nothing goes through ssh. irsync must
-be installed on both machines.
+be installed on both machines, and either one may run Windows. Where a step
+differs there, a PowerShell block follows the one for Linux and macOS.
 
 This part is an alternative to the quick way, not a next step. Follow it on a
 server that was not set up over ssh: on one that was, a daemon is already
@@ -196,8 +202,18 @@ irsync export add photos:/srv/photos
 irsync export add backup:/backup
 ```
 
-`irsync export add` writes `~/.config/irsync/irsync.toml` and prints the
-daemon's `EndpointId` on stdout. Copy it. You paste it on the client in
+On a Windows server, an export's path starts with a drive letter:
+
+```powershell
+irsync id add daemon
+mkdir C:\srv\photos, C:\backup
+irsync export add photos:C:\srv\photos
+irsync export add backup:C:\backup
+```
+
+`irsync export add` writes `~/.config/irsync/irsync.toml`, on Windows
+`%APPDATA%\irsync\irsync.toml`, and prints the daemon's `EndpointId` on
+stdout. Copy it. You paste it on the client in
 step 5.
 
 This is the ID clients connect to. `irsync id list` prints it again later,
@@ -245,6 +261,9 @@ can find it. Leave it running for the rest of the tutorial. To keep it running
 after you close the terminal and after a reboot, stop it with Ctrl-C and run
 `irsync setup --daemon=yes` instead; see
 [Run the daemon as a user service](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service).
+On Windows irsync cannot make the daemon a service yet: keep its console
+window open, and start it again after a reboot (see
+[Known limitations](../reference/limitations.md#windows)).
 
 ### 5. Name the server on the client
 
@@ -274,6 +293,8 @@ backup /backup rw
 photos /srv/photos rw
 ```
 
+A Windows server shows its own paths, such as `C:\srv\photos`.
+
 ### 7. Push the library
 
 Copy the contents of `~/Photos` into the `photos` export:
@@ -282,8 +303,22 @@ Copy the contents of `~/Photos` into the `photos` export:
 irsync -av ~/Photos/ myserver:photos/
 ```
 
+On a Windows client, in PowerShell:
+
+```powershell
+irsync -av ~\Photos\ myserver:photos/
+```
+
+The trailing `\` copies the folder's contents, as `/` does.
+
 Resuming and pulling work as in the quick way, with `myserver:photos/` in
 place of `myserver:/srv/photos/`.
+
+Between Unix and Windows, `-a` keeps less. Owners and groups are never
+carried. From Windows to Unix, every file gets the mode `0644` and every
+directory `0755`, so a script there loses its execute bit. From Unix to
+Windows, FIFOs and devices are skipped. See
+[Between Unix and Windows](../reference/limitations.md#between-unix-and-windows).
 
 ### 8. Push by real path
 
@@ -293,6 +328,13 @@ export that the client has a grant for, here `backup`:
 ```sh
 irsync -av ~/Documents/ myserver:/backup/myclient/Documents/
 ```
+
+```powershell
+irsync -av ~\Documents\ myserver:/backup/myclient/Documents/
+```
+
+On a Windows server the real path has its drive:
+`myserver:C:/backup/myclient/Documents/`.
 
 A path outside every export the client may use is refused as "no access",
 whether it exists or not.
