@@ -137,6 +137,30 @@ pub type FirstChunkHook =
 pub type PathHook =
     Arc<dyn Fn(&RelPath) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
 
+/// A step of a file's handling on the receiver that a test can hold or
+/// make fail (see [`SideHooks::hold`] and [`SideHooks::fail`]).
+#[cfg(feature = "test-hooks")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Opening the `.part` for a complete chunk list.
+    Open,
+    /// Writing a chunk received from the sender.
+    Write,
+    /// Checking the whole file once every chunk is in.
+    Verify,
+    /// Placing the verified file, or settling the destination in place.
+    Commit,
+}
+
+/// Test hook: runs at the start of a step's task (see [`SideHooks::hold`]).
+#[cfg(feature = "test-hooks")]
+pub type HoldHook =
+    Arc<dyn Fn(Step, &RelPath) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
+/// Test hook: whether a step fails (see [`SideHooks::fail`]).
+#[cfg(feature = "test-hooks")]
+pub type FailHook = Arc<dyn Fn(Step, &RelPath) -> bool + Send + Sync>;
+
 /// Test-only hooks; empty in normal builds.
 #[derive(Clone, Default)]
 pub struct SideHooks {
@@ -372,6 +396,19 @@ pub struct SideHooks {
     /// owner or a group (see `Ctx::apply_opts`).
     #[cfg(feature = "test-hooks")]
     pub mode_or_owner_asks: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Receiver: awaited at the start of the task of a step (`Open`,
+    /// `Verify`, `Commit`; not `Write`), off the main loop: a test parks
+    /// the file in that state until it lets go.
+    #[cfg(feature = "test-hooks")]
+    pub hold: Option<HoldHook>,
+    /// Receiver: a step for which this says true fails with an I/O error
+    /// instead of doing its work (`Write`: the first missing chunk's write).
+    #[cfg(feature = "test-hooks")]
+    pub fail: Option<FailHook>,
+    /// Receiver: how long it waits for a busy `.part` (another writer holds
+    /// its lock), instead of 60 s.
+    #[cfg(feature = "test-hooks")]
+    pub part_busy_wait: Option<std::time::Duration>,
 }
 
 /// Test hook: a connection drop after a number of frames of one kind
@@ -527,6 +564,22 @@ mod no_change_checks_tests {
         for v in ["0", "", "yes", "true", " 1"] {
             assert!(!no_change_checks_value(Some(v)), "{v:?}");
         }
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+impl SideHooks {
+    /// Waits as [`Self::hold`] says for `step` of `path`.
+    pub(crate) async fn held(&self, step: Step, path: &RelPath) {
+        if let Some(h) = &self.hold {
+            h(step, path).await;
+        }
+    }
+
+    /// The error [`Self::fail`] asks `step` of `path` to fail with.
+    pub(crate) fn failure(&self, step: Step, path: &RelPath) -> Option<std::io::Error> {
+        let f = self.fail.as_ref()?;
+        f(step, path).then(|| std::io::Error::other(format!("test hook: {step:?} fails")))
     }
 }
 

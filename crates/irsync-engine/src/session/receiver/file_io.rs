@@ -371,6 +371,10 @@ pub(super) async fn open_writer(
     mut digest: Arc<FileDigest>,
     sparse: bool,
 ) -> io::Result<Opened> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(e) = ctx.hooks.failure(crate::session::Step::Open, &path) {
+        return Err(e);
+    }
     // The writer works on index keys under the index root, so its partial
     // record is keyed like every other index row; the file lands at the same place.
     let key = ctx.key(&path);
@@ -461,9 +465,11 @@ pub(super) async fn open_writer(
         warm_candidates(&ctx, digest.size).await;
     }
     let lookup_base = ctx.base.clone();
+    #[cfg(feature = "test-hooks")]
+    let busy_wait = ctx.hooks.part_busy_wait;
     // The writer, and where its missing chunks can be copied from, in one
     // blocking call.
-    let (mut w, found) = blocking(move || {
+    let open = move || {
         let clone = match (&clone_file, &clone_digest) {
             (Some(file), Some(digest)) => Some(CloneSource { file, digest }),
             _ => None,
@@ -504,6 +510,12 @@ pub(super) async fn open_writer(
             Ok(wanted.iter().map(|&(i, _)| (i, None)).collect())
         };
         Ok((w, found))
+    };
+    let (mut w, found) = blocking(move || {
+        #[cfg(feature = "test-hooks")]
+        return crate::part_file::with_busy_wait(busy_wait, open);
+        #[cfg(not(feature = "test-hooks"))]
+        open()
     })
     .await?;
     if w.cloned() {
@@ -515,6 +527,16 @@ pub(super) async fn open_writer(
     w.set_sparse(sparse);
     w.set_verify_whole(verify_whole);
     w.set_sync(ctx.opts.fsync);
+    #[cfg(feature = "test-hooks")]
+    if ctx
+        .hooks
+        .failure(crate::session::Step::Write, &path)
+        .is_some()
+    {
+        if let Some(&i) = w.missing_chunks().first() {
+            w.fail_write_at(i, 0);
+        }
+    }
     let (mut remote, mut local) = (Vec::new(), Vec::new());
     match found {
         Ok(found) => {
@@ -892,6 +914,10 @@ pub(super) async fn settle_identical(
     entry: FileEntry,
     digest: Arc<FileDigest>,
 ) -> Result<(), FinalizeError> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(e) = ctx.hooks.failure(crate::session::Step::Commit, &path) {
+        return Err(e.into());
+    }
     let apply = ctx.apply_opts(&entry);
     let (base, key, index, pd) = (
         ctx.base.clone(),
@@ -1151,6 +1177,10 @@ pub(super) async fn verify(
     path: RelPath,
 ) -> Result<Verified, FinalizeError> {
     #[cfg(feature = "test-hooks")]
+    if let Some(e) = ctx.hooks.failure(crate::session::Step::Verify, &path) {
+        return Err(e.into());
+    }
+    #[cfg(feature = "test-hooks")]
     let mut w = w;
     #[cfg(feature = "test-hooks")]
     if let Some(d) = ctx.hooks.slow_finalize {
@@ -1176,6 +1206,10 @@ pub(super) async fn commit(
     entry: FileEntry,
     digest: Arc<FileDigest>,
 ) -> Result<(), FinalizeError> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(e) = ctx.hooks.failure(crate::session::Step::Commit, &path) {
+        return Err(e.into());
+    }
     let apply = ctx.apply_opts(&entry);
     let placed = v.commit(&entry, &apply).await?;
     ctx.hooks.event("placed", &path);
