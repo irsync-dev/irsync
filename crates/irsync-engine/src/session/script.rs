@@ -421,6 +421,7 @@ pub(super) async fn sender_seeded(
         listed,
         data,
         stop,
+        in_flight: Default::default(),
     };
     (
         Rig {
@@ -477,6 +478,9 @@ pub(super) struct FakeReceiver {
     data: mpsc::UnboundedReceiver<Got>,
     /// Non-zero: the code every data stream is stopped with from now on.
     stop: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Files planned and not ended yet (no `FileAck` `DONE` or
+    /// `WRITE_ERROR` sent, no `SourceError` read).
+    in_flight: std::collections::BTreeSet<u64>,
 }
 
 impl FakeReceiver {
@@ -501,6 +505,7 @@ impl FakeReceiver {
     /// Plans `rel` as `file_id`, once the sender's listing has ended.
     pub async fn plan(&mut self, file_id: u64, rel: &str, action: Action) {
         self.listing_end().await;
+        self.in_flight.insert(file_id);
         self.send(receiver_frame::Msg::Plan(PlanItem {
             file_id,
             path: rel.as_bytes().to_vec(),
@@ -534,6 +539,9 @@ impl FakeReceiver {
 
     /// [`Self::ack`] with a message.
     pub async fn ack_with(&mut self, file_id: u64, status: Status, message: &str) {
+        if matches!(status, Status::Done | Status::WriteError) {
+            self.in_flight.remove(&file_id);
+        }
         self.send(receiver_frame::Msg::Ack(FileAck {
             file_id,
             status: status as i32,
@@ -635,7 +643,7 @@ impl FakeReceiver {
 
     /// The sender's next frame other than a heartbeat.
     pub async fn recv(&mut self) -> sender_frame::Msg {
-        within("a frame from the sender", async {
+        let m = within("a frame from the sender", async {
             loop {
                 match self.frames.recv().await {
                     Some(Some(sender_frame::Msg::Heartbeat(_))) => {}
@@ -644,7 +652,11 @@ impl FakeReceiver {
                 }
             }
         })
-        .await
+        .await;
+        if let sender_frame::Msg::SourceError(e) = &m {
+            self.in_flight.remove(&e.file_id);
+        }
+        m
     }
 
     /// Checks that no frame but heartbeats comes for `d` of real time.
@@ -680,7 +692,10 @@ impl FakeReceiver {
         (e, outcome.expect_err("the session fails"))
     }
 
-    /// Ends the session as the receiver does: `SessionDone`, then the end
+    /// Ends the session as the receiver does: every file still in flight
+    /// fails (`FileAck WRITE_ERROR`, "the test ends here"), as a receiver
+    /// acks every file before it is done (and #823 would refuse a
+    /// `SessionDone` with files in flight); then `SessionDone`, and the end
     /// of its control stream; waits for the sender to end its own, closes
     /// the connection and waits for the role. Any frame but a heartbeat
     /// before the sender's end fails the test.
@@ -694,6 +709,10 @@ impl FakeReceiver {
         rig: &mut Rig,
         done: SessionDone,
     ) -> anyhow::Result<Outcome> {
+        for id in std::mem::take(&mut self.in_flight) {
+            self.ack_with(id, Status::WriteError, "the test ends here")
+                .await;
+        }
         self.send(receiver_frame::Msg::Done(done)).await;
         let _ = self.ctl.finish();
         within("the end of the sender's control stream", async {

@@ -934,6 +934,47 @@ async fn an_ended_file_ignores_what_comes_later() {
     );
 }
 
+/// Any end: a late hash or send for a file that has ended → ignored. The
+/// file fails (`FileAck WRITE_ERROR`, Failed) while its hash or its send
+/// is held; let go, neither sends anything nor adds an error.
+async fn late_work_is_ignored(step: Step, seed: u32) {
+    let (gate, hold) = Gate::hold(step);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _) = planned(hooks, seed).await;
+    if step == Step::Send {
+        peer.expect_list(1).await;
+        peer.need(1, 1, &[0]).await;
+    }
+    gate.reached().await;
+    peer.ack_with(1, Status::WriteError, "disk full").await;
+    peer.quiet(Duration::from_millis(300)).await;
+    gate.open();
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.no_data(Duration::from_millis(1)).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert_eq!(
+        outcome
+            .errors
+            .iter()
+            .map(|(_, m)| m.as_str())
+            .collect::<Vec<_>>(),
+        ["receiver: disk full"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_file_ignores_its_late_hash() {
+    late_work_is_ignored(Step::Hash, 68).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_file_ignores_its_late_send() {
+    late_work_is_ignored(Step::Send, 69).await;
+}
+
 /// The clock is paused and the network simulated for the sender too.
 #[tokio::test(start_paused = true)]
 async fn the_clock_is_paused_for_the_sender_too() {
