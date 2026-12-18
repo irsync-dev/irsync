@@ -449,7 +449,9 @@ works: `irsync -av ./ls myserver:`.
   `-v` shows nothing more. `-vv` gives info logs, `-vvv` debug, `-vvvv`
   trace, and `-vvvvv` trace plus every protocol message. These are irsync's
   own levels; the libraries it uses, such as iroh, log one step lower
-  (warnings at `-vv`, info at `-vvv`, debug from `-vvvv`).
+  (warnings at `-vv`, info at `-vvv`, debug from `-vvvv`). The mDNS
+  library's warnings wait for `-vvvv` too: on some networks it warns about
+  every packet it cannot send.
 - Up to `-v`, a warning or error prints like irsync's own messages,
   `irsync: warning: …` or `irsync: error: …`, whether irsync or a library
   logged it. From `-vv`, and whenever `RUST_LOG` is set, each log line

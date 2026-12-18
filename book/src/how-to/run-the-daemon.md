@@ -407,6 +407,9 @@ The service files run the daemon with `-vv`, which logs at info level,
 what a service wants in its journal. Without it the daemon logs warnings
 and errors only. `-vvv` gives debug, `-vvvv` trace, and `-vvvvv` trace plus
 every protocol message, as on the client. `-q` lowers it to errors only.
+The mDNS library's warnings show only from `-vvvv`: on some networks, a Mac
+with many network interfaces for one, it warns about every packet it cannot
+send, about once a second.
 `RUST_LOG` overrides all of them, in the `tracing` filter syntax, for example
 `RUST_LOG=irsync=debug`.
 

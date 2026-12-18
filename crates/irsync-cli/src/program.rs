@@ -176,12 +176,16 @@ fn init_command_logging(log: LogArgs) {
 
 /// The log filter for `-q` and `-v` on both sides, unless `RUST_LOG` is set.
 /// Callers pass the `-v` count minus one: `-v` alone is still warnings.
+///
+/// `swarm_discovery`, the mDNS library under iroh, logs a warning for
+/// every packet it cannot send, about one a second on a Mac (#859). Its
+/// warnings wait for debug, where the rest of its lines are.
 fn log_default(verbose: u8, quiet: bool) -> &'static str {
     match (quiet, verbose) {
         (true, _) => "error",
-        (false, 0) => "warn",
-        (false, 1) => "warn,irsync=info",
-        (false, 2) => "info,irsync=debug",
+        (false, 0) => "warn,swarm_discovery=error",
+        (false, 1) => "warn,irsync=info,swarm_discovery=error",
+        (false, 2) => "info,irsync=debug,swarm_discovery=error",
         (false, 3) => "debug,irsync=trace,irsync::wire=off",
         // `-vvvvv`: every protocol message too.
         _ => "debug,irsync=trace",
@@ -1915,7 +1919,8 @@ mod tests {
         );
     }
 
-    /// Whether the filter `spec` lets `target` log at TRACE.
+    /// Whether the filter `spec` lets `target` log at TRACE (the mDNS
+    /// library's `swarm_discovery::socket`: at WARN).
     fn filter_enables(spec: &str, target: &str) -> bool {
         use tracing_subscriber::layer::SubscriberExt;
         let sub = tracing_subscriber::registry().with(tracing_subscriber::EnvFilter::new(spec));
@@ -1935,6 +1940,9 @@ mod tests {
             }
             "irsync_cli::program" => {
                 tracing::enabled!(target: "irsync_cli::program", tracing::Level::TRACE)
+            }
+            "swarm_discovery::socket" => {
+                tracing::enabled!(target: "swarm_discovery::socket", tracing::Level::WARN)
             }
             _ => tracing::enabled!(target: "irsync::session", tracing::Level::TRACE),
         })
@@ -1996,7 +2004,10 @@ mod tests {
         // from -vv, where irsync's info lines start.
         for quiet in [false, true] {
             for v in 0..=5 {
-                let warnings_alone = matches!(log_default(v, quiet), "warn" | "error");
+                let warnings_alone = matches!(
+                    log_default(v, quiet),
+                    "warn,swarm_discovery=error" | "error"
+                );
                 let plain = log_style(v, quiet) == LogStyle::Plain;
                 assert_eq!(plain, warnings_alone, "v={v} quiet={quiet}");
             }
@@ -2004,10 +2015,27 @@ mod tests {
     }
 
     #[test]
+    fn mdns_send_warnings_wait_for_debug() {
+        // swarm_discovery warns once per packet it cannot send (#859).
+        for quiet in [false, true] {
+            for v in 0..=2 {
+                let spec = log_default(v, quiet);
+                assert!(!filter_enables(spec, "swarm_discovery::socket"), "{spec}");
+            }
+        }
+        for v in 3..=5 {
+            assert!(filter_enables(
+                log_default(v, false),
+                "swarm_discovery::socket"
+            ));
+        }
+    }
+
+    #[test]
     fn daemon_counts_v_like_the_client() {
         let d = |v: u8| log_default(v.saturating_sub(1), false);
-        assert_eq!(d(0), "warn");
-        assert_eq!(d(2), "warn,irsync=info");
+        assert_eq!(d(0), "warn,swarm_discovery=error");
+        assert_eq!(d(2), "warn,irsync=info,swarm_discovery=error");
         assert!(!filter_enables_wire(d(4)));
         assert!(filter_enables_wire(d(5)));
     }
