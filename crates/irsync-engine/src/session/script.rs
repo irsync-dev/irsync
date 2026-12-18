@@ -582,6 +582,21 @@ impl FakeSender {
         }
     }
 
+    /// Skips frames until the receiver's `Error`, then waits for the role
+    /// to fail: the `Error` and the role's error.
+    pub async fn failed(mut self, rig: &mut Rig) -> (irsync_proto::v1::Error, anyhow::Error) {
+        let e = loop {
+            if let receiver_frame::Msg::Error(e) = self.recv().await {
+                break e;
+            }
+        };
+        let role = rig.role.take().expect("the role");
+        let outcome = within("the role's end", role)
+            .await
+            .expect("the role panicked");
+        (e, outcome.expect_err("the session fails"))
+    }
+
     /// Takes the receiver's `SessionDone`, ends this side of the control
     /// stream and waits for the role to end. The rig stays, with its root.
     pub async fn finish(mut self, rig: &mut Rig) -> (SessionDone, anyhow::Result<Outcome>) {

@@ -886,6 +886,174 @@ async fn placing_drops_a_list_that_comes_meanwhile() {
     assert_eq!(done.files_placed, 1);
 }
 
+/// Requested: a part of a chunk list is malformed (here a gap) →
+/// `FileAck WRITE_ERROR`, and the list's room back (Failed).
+#[tokio::test(start_paused = true)]
+async fn requested_a_malformed_list_fails_the_file() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, 60));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    let list = peer.chunk_list_parts(id, "a", 1);
+    let total = list.digest.chunks.len() as u64;
+    assert!(total >= 3);
+    peer.send(list.msgs[0].clone()).await;
+    // The second part skipped: the third leaves a gap.
+    peer.send(list.msgs[2].clone()).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32, "{ack:?}");
+    assert_eq!(expect_msg!(peer, ListRoom).records, total);
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"a"),
+        "{:?}",
+        done.errors
+    );
+}
+
+/// Requested to Placing: `WithdrawChunkList` → the list being assembled is
+/// dropped and its room returned; the file goes on with a new list.
+#[tokio::test(start_paused = true)]
+async fn withdraw_drops_a_list_being_assembled() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, 61));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    let parts = peer.chunk_list_parts(id, "a", 1);
+    let total = parts.digest.chunks.len() as u64;
+    peer.send(parts.msgs[0].clone()).await;
+    peer.send(irsync_proto::v1::sender_frame::Msg::WithdrawChunkList(
+        irsync_proto::v1::WithdrawChunkList { file_id: id },
+    ))
+    .await;
+    assert_eq!(expect_msg!(peer, ListRoom).records, total);
+    let list = peer.chunk_list(id, "a");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    // A withdrawal counts against the limit on lists, not as a list.
+    assert_eq!(need.list, 2);
+    peer.data(id, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Requested to Placing: `SourceError` → the writer is dropped and the
+/// sender's reason recorded; no `FileAck` (Given up). What it wrote stays
+/// in the `.part` for a later run.
+#[tokio::test(start_paused = true)]
+async fn source_error_gives_the_file_up() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 62).await;
+    peer.data(id, &list.digest, &[0]).await;
+    peer.send(irsync_proto::v1::sender_frame::Msg::SourceError(
+        irsync_proto::v1::SourceError {
+            file_id: id,
+            message: "gone".into(),
+        },
+    ))
+    .await;
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    // No `FileAck`: the next frame ends the session, its only file given up.
+    let (done, _) = peer.finish(&mut rig).await;
+    let e = done
+        .errors
+        .iter()
+        .find(|e| e.path == b"a")
+        .expect("an error for a");
+    assert_eq!(e.message, "sender: gone");
+}
+
+/// Any state: late events are ignored. A `PlaceVerdict` not waited for
+/// (Receiving) or about another list (Confirming); after the file is
+/// placed, a chunk list for it (its room goes back) and a data stream for
+/// it (stopped with code 0). A second file keeps the session going.
+#[tokio::test(start_paused = true)]
+async fn late_events_are_ignored() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, 63));
+    peer.write("b", &bytes(1000, 64));
+    peer.listing(vec![peer.entry("a"), peer.entry("b")]).await;
+    peer.end_listing().await;
+    let a = expect_msg!(peer, Plan);
+    let b = expect_msg!(peer, Plan);
+    assert_eq!(
+        (a.path.as_slice(), b.path.as_slice()),
+        (&b"a"[..], &b"b"[..])
+    );
+    let id = a.file_id;
+    let list = peer.chunk_list(id, "a");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.send(verdict(id, 1, false)).await;
+    peer.data(id, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen + 7, false)).await;
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let late = peer.chunk_list(id, "a");
+    peer.send_list(&late).await;
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        late.digest.chunks.len() as u64
+    );
+    assert_eq!(peer.data_answer(id, &list.digest, 0).await, Some(0));
+    peer.deliver(b.file_id, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+}
+
+/// Any state: a chunk list for a file id never planned → `Error`; the
+/// session fails.
+#[tokio::test(start_paused = true)]
+async fn a_list_for_a_file_never_planned_fails_the_session() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(1000, 64));
+    peer.send_list(&peer.chunk_list(999, "a")).await;
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("never planned"), "{e:?}");
+    assert!(format!("{err:#}").contains("never planned"), "{err:#}");
+}
+
+/// Any state: a fourth list for one file → `Error`; the session fails.
+#[tokio::test(start_paused = true)]
+async fn a_fourth_list_fails_the_session() {
+    let (mut rig, mut peer, id, _) = receiving(SideHooks::default(), 65).await;
+    for _ in 0..3 {
+        peer.send_list(&peer.chunk_list(id, "a")).await;
+    }
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("more than 3 chunk lists"), "{e:?}");
+}
+
+/// Any state: a list larger than the room granted → `Error`; the session
+/// fails.
+#[tokio::test(start_paused = true)]
+async fn a_list_beyond_the_room_fails_the_session() {
+    let hooks = SideHooks {
+        list_budget: Some(2),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, 66));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    peer.send_list(&peer.chunk_list(id, "a")).await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("beyond the granted room"), "{e:?}");
+}
+
 /// The clock is paused and the network simulated: two minutes of waiting,
 /// past QUIC's idle timeout, take far less real time, and the connection
 /// outlives them.
