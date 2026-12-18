@@ -9,8 +9,9 @@
 # packaging/winget/winget-manifests.py, from the release's own tag, writes
 # the manifests: a stable release goes to irsync.irsync, irsync.irsync.beta
 # and irsync.irsync.alpha, a beta to the last two, an alpha to the last one.
-# komac (https://github.com/russellbanks/Komac) opens one pull request per
-# package, from the token owner's fork of winget-pkgs.
+# komac (https://github.com/russellbanks/Komac) first brings the token
+# owner's fork of winget-pkgs up to date, then opens one pull request per
+# package from it.
 #
 # Safe to run again: a package whose version winget-pkgs already has, or
 # has an open pull request for, is left out.
@@ -103,4 +104,7 @@ jobs:
             echo "Nothing to send for $TAG."
             exit 0
           fi
+          # GitHub refuses to make a branch in a fork at an upstream commit
+          # far ahead of it (CreateRef: FORBIDDEN), so sync the fork first (#867).
+          "$RUNNER_TEMP/komac/komac" sync
           "$RUNNER_TEMP/komac/komac" submit manifests --yes --all

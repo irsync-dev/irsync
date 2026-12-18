@@ -1199,6 +1199,13 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(irsync), 1)
         self.assertIs(irsync[0]["with"].get("persist-credentials"), False)
 
+    def test_winget_fork_synced_before_submit(self):
+        # A fork far behind winget-pkgs makes komac submit fail (#867).
+        job = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        run = [s for s in job["steps"] if "secrets.WINGET_TOKEN" in str(s)][0]["run"]
+        self.assertIn("komac/komac\" sync\n", run)
+        self.assertLess(run.index("komac\" sync"), run.index("komac\" submit"))
+
     def test_komac_download_is_checked(self):
         job = jobs(load_workflows()["publish-winget.yml"])["winget"]
         self.assertRegex(job["env"]["KOMAC_SHA256"], r"^[0-9a-f]{64}$")

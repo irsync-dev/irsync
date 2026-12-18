@@ -399,9 +399,9 @@ on a `v*` tag:
   [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) runs
   [`winget-manifests.py`](../../../packaging/winget/winget-manifests.py),
   which writes the winget manifests for the release's Windows zips, then
-  [komac](https://github.com/russellbanks/Komac) opens one pull request per
-  package on `microsoft/winget-pkgs`, from the `WINGET_TOKEN` account's
-  fork. A stable release goes to `irsync.irsync`, `irsync.irsync.beta` and
+  [komac](https://github.com/russellbanks/Komac) brings the `WINGET_TOKEN`
+  account's fork of `microsoft/winget-pkgs` up to date and opens one pull
+  request per package from it. A stable release goes to `irsync.irsync`, `irsync.irsync.beta` and
   `irsync.irsync.alpha`, a beta to the last two, an alpha to the last one,
   as `install.sh --beta` and `--alpha` pick releases. winget's moderators
   and bots check and merge the pull requests, usually within a day or two;
@@ -1002,13 +1002,14 @@ Then send the first version of the packages by hand, from a checkout of
 `main`, with [komac](https://github.com/russellbanks/Komac) installed
 (`winget install RussellBanks.Komac` on Windows). Write the manifests
 first, while `gh` still uses your own login, then give komac the token in
-`GITHUB_TOKEN` for this one command, typed in without echo so it stays out
+`GITHUB_TOKEN` for these two commands, typed in without echo so it stays out
 of your shell's history, and remove it afterwards. In Git Bash or another
 Unix shell:
 
 ```sh
 packaging/winget/winget-manifests.sh v0.1.0-beta.8 winget-out
 read -rs GITHUB_TOKEN && export GITHUB_TOKEN
+komac sync
 komac submit winget-out --all
 unset GITHUB_TOKEN
 ```
@@ -1018,6 +1019,7 @@ In PowerShell 7:
 ```powershell
 packaging\winget\winget-manifests.cmd v0.1.0-beta.8 winget-out
 $env:GITHUB_TOKEN = Read-Host -MaskInput "winget token"
+komac sync
 komac submit winget-out --all
 Remove-Item Env:GITHUB_TOKEN
 ```
