@@ -674,7 +674,7 @@ html .hljs-deletion {
   padding: 0;
 }
 
-/* site/tools/size_diagrams.py gives each drawing its natural width; one
+/* site/tools/tidy_diagrams.py gives each drawing its natural width; one
    wider than the text shrinks to fit, keeping its proportions. */
 .content main pre > svg[data-d2-version] {
   max-width: 100%;
