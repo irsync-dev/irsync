@@ -77,7 +77,9 @@ exports inside it, is in
    ```
 
    Under the systemd unit from [Run the daemon](run-the-daemon.md#under-systemd),
-   `systemctl reload irsync` does the same. On Windows there is no SIGHUP:
+   `systemctl reload irsync` does the same;
+   [Configure the service](run-the-daemon.md#configure-the-service) has the
+   command for each kind of service. On Windows there is no SIGHUP:
    stop the daemon and start it again instead.
 
 The daemon re-reads the config file and applies `listen`, `relay`,
