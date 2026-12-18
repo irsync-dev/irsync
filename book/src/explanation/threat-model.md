@@ -145,6 +145,8 @@ client's session, or exhaust the daemon.
 - **Metadata is applied as sent,** as with `rsync -a`: permission bits
   including setuid, and, when the daemon runs as root, owners and device
   files. Do not run the daemon as root for keys you do not trust that far.
+  A daemon on Windows applies none of these: it ignores permissions,
+  carries no owners and skips device files.
 - **A granted client can use the daemon's resources:** CPU for hashing, disk
   reads, memory, and the sessions it has open at once. The limits above
   bound single messages, queues and stored sessions, not a client that works
@@ -292,6 +294,14 @@ symlink while a sync runs in a tree they can write.
 - A file being received is readable by its owner only until it is placed.
 - The index of file names and hashes sits in a directory only its owner can
   enter. A new config file and the daemon's log are for the owner only.
+
+On Windows these checks are not made yet. irsync does not check who can read
+the config file, a key or a passphrase file, and `unsafe_config_allowed`
+changes nothing. The files it makes, keys, `.part` files and the index
+included, get the access their folder passes on, which in your profile is
+usually only you and the machine's administrators. Keep them in your
+profile. There is no check against an elevated daemon either: do not run it
+as administrator. See [Known limitations](../reference/limitations.md#windows).
 
 **What is left:**
 

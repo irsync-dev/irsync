@@ -54,6 +54,20 @@ expands `$HOME`; it does not expand `~` everywhere, for example not in `PATH=`
 lines, so write `$HOME` or the full path. The mail only arrives if local mail
 is set up on the machine.
 
+On Windows, Task Scheduler can run the same check. This makes a task that
+runs at 03:00 on the first of each month, as your user, and writes the log
+to your profile:
+
+```powershell
+schtasks /Create /TN "fileset check" /SC MONTHLY /D 1 /ST 03:00 /TR "cmd /c %LOCALAPPDATA%\Programs\irsync\fileset.exe check -q %USERPROFILE%\Photos > %USERPROFILE%\fileset-check.log 2>&1"
+```
+
+The path to `fileset.exe` is where `install.ps1` puts it. `cmd` fills in
+`%LOCALAPPDATA%` and `%USERPROFILE%` when the task runs. By default the task
+runs only while you are logged on. Task Scheduler sends no mail: it shows
+the exit code as the task's Last Run Result, `0x1` for differences and
+`0x2` for a failed run.
+
 `-q` hides progress. The summary line still goes to stderr, which is why the
 log takes both streams. Add `--fail-on-warnings` when an unreadable file
 should count as a failure too. Warnings alone give exit 0 otherwise.
