@@ -317,7 +317,16 @@ pub(super) async fn sender_seeded(
     opts: impl FnOnce(&mut RoleOpts),
     hooks: SideHooks,
 ) -> (Rig, FakeReceiver) {
-    sender_linked(seed, &[], opts, hooks).await
+    sender_rig(seed, &[], false, opts, hooks).await
+}
+
+/// [`sender_seeded`], the receiver's own listing ending `incomplete`.
+pub(super) async fn sender_incomplete(
+    seed: &[(&str, &[u8])],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    sender_rig(seed, &[], true, opts, hooks).await
 }
 
 /// [`sender_seeded`], and these hard links (name, then the seeded file it
@@ -325,6 +334,18 @@ pub(super) async fn sender_seeded(
 pub(super) async fn sender_linked(
     seed: &[(&str, &[u8])],
     links: &[(&str, &str)],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    sender_rig(seed, links, false, opts, hooks).await
+}
+
+/// The sender's rig: the source files and hard links, and whether the
+/// receiver's listing (its root alone) ends incomplete.
+async fn sender_rig(
+    seed: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+    incomplete: bool,
     opts: impl FnOnce(&mut RoleOpts),
     hooks: SideHooks,
 ) -> (Rig, FakeReceiver) {
@@ -362,7 +383,7 @@ pub(super) async fn sender_linked(
     for frame in [
         Frame::Entry(super::control::wire_entry(root)),
         Frame::End(ListingEnd {
-            incomplete: false,
+            incomplete,
             count: 1,
             foreign_links: 0,
         }),
@@ -764,6 +785,20 @@ impl FakeReceiver {
                 other => panic!("expected the link check's answer, got {other:?}"),
             }
         }
+    }
+
+    /// Ends the control stream, as a receiver that stops without
+    /// `SessionDone`.
+    pub fn end_ctl(&mut self) {
+        let _ = self.ctl.finish();
+    }
+
+    /// Waits for the role to end on its own: its result.
+    pub async fn role_end(self, rig: &mut Rig) -> anyhow::Result<Outcome> {
+        let role = rig.role.take().expect("the role");
+        within("the role's end", role)
+            .await
+            .expect("the role panicked")
     }
 
     /// Ends the session as the receiver does: every file still in flight

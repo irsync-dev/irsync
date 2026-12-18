@@ -4,12 +4,13 @@
 //! scripted peer.
 
 use irsync_proto::v1::{
-    file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, CheckLink,
-    CheckLinksEnd, SessionDone, SourceStat,
+    file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, CheckLink, CheckLinksEnd, PathError, SessionDone, SourceStat,
 };
 
-use super::{archive, bytes, sender_linked, sender_seeded, FakeReceiver, Rig, SEVERAL};
-use crate::session::engine::RoleOpts;
+use super::{
+    archive, bytes, sender_incomplete, sender_linked, sender_seeded, FakeReceiver, Rig, SEVERAL,
+};
+use crate::session::engine::{PeerError, RoleOpts, TransportError};
 use crate::session::SideHooks;
 
 /// An archive run with `--paranoid`.
@@ -353,4 +354,79 @@ async fn check_link_with_a_too_long_path_fails() {
 #[tokio::test(start_paused = true)]
 async fn session_done_before_check_links_end_fails() {
     fails(hard_links, vec![done()], "without the link check (-H)").await;
+}
+
+/// Waiting for the receiver: its own listing ends incomplete → the
+/// session goes on, and ends with that error.
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_listing_from_the_receiver_is_an_error() {
+    let a = bytes(SEVERAL, 30);
+    let (mut rig, mut peer) = sender_incomplete(&[("a", &a)], archive, SideHooks::default()).await;
+    peer.listing_end().await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|(p, m)| p.as_bytes().is_empty() && m == "the receiver's listing is incomplete"),
+        "{:?}",
+        outcome.errors
+    );
+}
+
+/// Waiting for the receiver: `SessionDone` → the role ends, with the
+/// receiver's errors and the paths it deleted.
+#[tokio::test(start_paused = true)]
+async fn session_done_brings_the_receivers_errors_and_deletions() {
+    let a = bytes(SEVERAL, 31);
+    let (mut rig, mut peer) = sender_seeded(&[("a", &a)], archive, SideHooks::default()).await;
+    peer.listing_end().await;
+    let done = SessionDone {
+        errors: vec![PathError {
+            path: b"x".to_vec(),
+            message: "boom".into(),
+        }],
+        deleted_paths: vec![b"old".to_vec()],
+        ..SessionDone::default()
+    };
+    let outcome = peer.finish_with(&mut rig, done).await.expect("the role ends cleanly");
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|(p, m)| p.as_bytes() == b"x" && m == "receiver: boom"),
+        "{:?}",
+        outcome.errors
+    );
+    let deleted: Vec<&[u8]> = outcome.deleted.iter().map(|p| p.as_bytes()).collect();
+    assert_eq!(deleted, [&b"old"[..]]);
+}
+
+/// Any state: `Error` from the receiver → the session ends with it. (The
+/// sender still sends an `Error` of its own, "peer error: …", on the way
+/// out; the book does not say either way, so the test does not hold it to
+/// one.)
+#[tokio::test(start_paused = true)]
+async fn an_error_from_the_receiver_ends_the_session() {
+    let (mut rig, mut peer, _) = linked(&[]).await;
+    peer.send(receiver_frame::Msg::Error(irsync_proto::v1::Error {
+        message: "boom".into(),
+        ..Default::default()
+    }))
+    .await;
+    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    assert!(
+        err.downcast_ref::<PeerError>().is_some_and(|e| e.0 == "boom"),
+        "{err:#}"
+    );
+}
+
+/// Any state: the receiver ends its control stream without `SessionDone`
+/// → transport error.
+#[tokio::test(start_paused = true)]
+async fn the_receiver_ending_its_stream_is_a_transport_error() {
+    let (mut rig, mut peer, _) = linked(&[]).await;
+    peer.end_ctl();
+    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    assert!(err.downcast_ref::<TransportError>().is_some(), "{err:#}");
 }
