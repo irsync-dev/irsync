@@ -8,7 +8,8 @@ use irsync_proto::chunk::digest_bytes;
 use irsync_proto::v1::{file_ack::Status, plan_item::Action, receiver_frame};
 
 use super::{
-    archive, bytes, fail_at, sender, sender_seeded, FakeReceiver, Gate, Rig, SentList, SEVERAL,
+    archive, bytes, fail_at, holds, sender, sender_seeded, FakeReceiver, Gate, Rig, SentList,
+    SEVERAL,
 };
 use crate::session::{SideHooks, Step};
 
@@ -510,6 +511,168 @@ async fn listed_may_place_starts_the_checks() {
     assert_eq!((v.gen, v.changed), (1, false));
     peer.ack(1, Status::Done).await;
     peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// A sender with `a` planned, its list read and an empty request made,
+/// held at its checks: the gate, the rig, the receiver.
+async fn check_held(seed: u32) -> (Gate, Rig, FakeReceiver) {
+    let (gate, hold) = Gate::hold(Step::Check);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, _, _) = listed(hooks, seed).await;
+    peer.need(1, 1, &[]).await;
+    (gate, rig, peer)
+}
+
+/// Checking: the source is as it was hashed → `PlaceVerdict`, unchanged
+/// (Placing).
+#[tokio::test(start_paused = true)]
+async fn checking_an_unchanged_source_lets_it_be_placed() {
+    let (gate, mut rig, mut peer) = check_held(40).await;
+    peer.may_place(1, 1).await;
+    gate.reached().await;
+    gate.open();
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.file_id, v.gen, v.changed), (1, 1, false));
+    peer.ack(1, Status::Done).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Checking: the source changed, retry left → `PlaceVerdict`, changed,
+/// then `WithdrawChunkList`; it is hashed again (Hashing).
+#[tokio::test(start_paused = true)]
+async fn checking_a_changed_source_hashes_again() {
+    let (gate, mut rig, mut peer) = check_held(41).await;
+    peer.may_place(1, 1).await;
+    gate.reached().await;
+    let new = change(&rig, 42);
+    gate.open();
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (1, true));
+    expect_sent!(peer, WithdrawChunkList);
+    let list = peer.expect_list(1).await;
+    assert_eq!(
+        list.start.stat.as_ref().expect("a stat").size,
+        new.len() as u64
+    );
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Checking: the source is gone, retry spent → `PlaceVerdict`, changed,
+/// then `SourceError` (Given up).
+#[tokio::test(start_paused = true)]
+async fn checking_a_change_after_the_retry_gives_up() {
+    let (gate, hold) = Gate::hold(Step::Check);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _, _) = listed(hooks, 43).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    peer.expect_list(1).await;
+    peer.need(1, 2, &[]).await;
+    peer.may_place(1, 2).await;
+    gate.reached().await;
+    std::fs::remove_file(rig.t.root().join("a")).expect("remove a");
+    gate.open();
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (2, true));
+    let e = expect_sent!(peer, SourceError);
+    assert!(e.message.contains("(after retry)"), "{e:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Checking: a send finds the file changed → the checks stop; `PlaceVerdict`,
+/// changed; then as in Listed: `WithdrawChunkList` and a new list. The
+/// checks, let go afterwards, answer nothing more.
+#[tokio::test(start_paused = true)]
+async fn checking_a_send_that_finds_a_change_stops_the_checks() {
+    let (sends, hold_send) = Gate::hold_from(Step::Send, 2);
+    let (checks, hold_check) = Gate::hold(Step::Check);
+    let hooks = SideHooks {
+        hold: Some(holds(hold_send, hold_check)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, content, _) = listed(hooks, 44).await;
+    let d = digest_bytes(&content);
+    let all: Vec<u32> = (0..d.chunks.len() as u32).collect();
+    peer.need(1, 1, &all).await;
+    assert_eq!(peer.data(1, &d, &all).await, content);
+    // The receiver asks again for a chunk; that send is held.
+    peer.need(1, 1, &[0]).await;
+    sends.reached().await;
+    peer.may_place(1, 1).await;
+    checks.reached().await;
+    change(&rig, 45);
+    sends.open();
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (1, true));
+    expect_sent!(peer, WithdrawChunkList);
+    peer.expect_list(1).await;
+    checks.open();
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Checking: a second `MayPlace` for the same list → protocol error.
+#[tokio::test(start_paused = true)]
+async fn checking_a_second_may_place_fails_the_session() {
+    let (gate, mut rig, mut peer) = check_held(46).await;
+    peer.may_place(1, 1).await;
+    gate.reached().await;
+    peer.may_place(1, 1).await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("a second MayPlace"), "{e:?}");
+}
+
+/// Placing: a second `MayPlace` for the same list → protocol error.
+#[tokio::test(start_paused = true)]
+async fn placing_a_second_may_place_fails_the_session() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 47).await;
+    peer.need(1, 1, &[]).await;
+    peer.may_place(1, 1).await;
+    assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.may_place(1, 1).await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("a second MayPlace"), "{e:?}");
+}
+
+/// Placing: `FileAck DONE` → the file is placed (Placed): what comes
+/// for it later is ignored.
+#[tokio::test(start_paused = true)]
+async fn placing_done_ends_the_file() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 48).await;
+    peer.need(1, 1, &[]).await;
+    peer.may_place(1, 1).await;
+    assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.ack(1, Status::Done).await;
+    peer.need(1, 1, &[0]).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    peer.quiet(Duration::from_millis(1)).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+}
+
+/// Placing: a send fails → nothing: the receiver has every chunk.
+#[tokio::test(start_paused = true)]
+async fn placing_a_failed_send_changes_nothing() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 49).await;
+    let d = digest_bytes(&content);
+    let all: Vec<u32> = (0..d.chunks.len() as u32).collect();
+    peer.need(1, 1, &all).await;
+    peer.data(1, &d, &all).await;
+    peer.may_place(1, 1).await;
+    assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.stop_streams_with(1);
+    peer.need(1, 1, &[0]).await;
+    assert_eq!(peer.stream().await.stopped, Some(1));
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.ack(1, Status::Done).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
 }
 
 /// The clock is paused and the network simulated for the sender too.

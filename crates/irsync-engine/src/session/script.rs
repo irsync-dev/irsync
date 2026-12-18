@@ -171,7 +171,6 @@ impl Gate {
 }
 
 /// One hook that runs `a`, then `b` (gates at two steps).
-#[allow(dead_code)] // first used by the Checking rows
 pub(super) fn holds(a: HoldHook, b: HoldHook) -> HoldHook {
     std::sync::Arc::new(move |s, path| {
         let (fa, fb) = (a(s, path), b(s, path));
