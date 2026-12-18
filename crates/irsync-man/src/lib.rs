@@ -2,11 +2,12 @@
 //! `fileset man` show them (#546).
 //!
 //! On Unix the man pages are installed with the programs, so the command
-//! runs `man`; `--html` opens the HTML copy every release ships. Windows
-//! has no man. There the command opens the HTML copy in the default browser,
-//! or, with no desktop to show it on (a session over SSH), when the output is
-//! not a terminal, or when the HTML is missing, prints the page as text,
-//! which the Windows build carries in the binary (`pages/`, made by
+//! runs `man`; `--html` opens the HTML copy in the offline book every
+//! release ships. Windows has no man. There the command opens the HTML copy
+//! in the default browser, or, with no desktop to show it on (a session over
+//! SSH), when the output is not a terminal, or when the HTML is missing,
+//! prints the page as text, which the Windows build carries in the binary
+//! (`pages/`, made by
 //! `tools/build-man.sh --format text --platform windows`).
 //!
 //! This crate depends on no other irsync crate, so fileset can use it and
@@ -167,9 +168,12 @@ fn over_ssh() -> bool {
 
 /// Where the HTML copy of `page` may be, for the program at `exe`: in
 /// `doc` beside it (the Windows install and an unpacked release), or in
-/// `share/doc/irsync` beside its `bin` (`~/.local` and `/usr`).
+/// `share/doc/irsync` beside its `bin` (`~/.local` and `/usr`): in
+/// `book/man` there, the man pages of the offline book (ADR-0051).
 pub fn html_candidates(exe: &Path, page: Page) -> Vec<PathBuf> {
-    let file = format!("{}.html", page.file_stem());
+    let file = Path::new("book")
+        .join("man")
+        .join(format!("{}.html", page.file_stem()));
     let Some(dir) = exe.parent() else {
         return Vec::new();
     };
@@ -373,10 +377,10 @@ mod tests {
         assert_eq!(
             html_candidates(&exe, Page::IrsyncToml),
             vec![
-                Path::new("home/.local/bin/doc/irsync.toml.5.html")
+                Path::new("home/.local/bin/doc/book/man/irsync.toml.5.html")
                     .components()
                     .collect::<PathBuf>(),
-                Path::new("home/.local/share/doc/irsync/irsync.toml.5.html")
+                Path::new("home/.local/share/doc/irsync/book/man/irsync.toml.5.html")
                     .components()
                     .collect::<PathBuf>(),
             ]
@@ -388,20 +392,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("irsync-man-test-{}", std::process::id()));
         let bin = dir.join("bin");
         let share = dir.join("share").join("doc").join("irsync");
+        let man = Path::new("book").join("man");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(&share).unwrap();
+        std::fs::create_dir_all(share.join(&man)).unwrap();
         let exe = bin.join("irsync");
         assert_eq!(find_html(&exe, Page::Irsync), None);
+        // Where releases before the book put it: not looked at any more.
         std::fs::write(share.join("irsync.1.html"), "x").unwrap();
+        assert_eq!(find_html(&exe, Page::Irsync), None);
+        std::fs::write(share.join(&man).join("irsync.1.html"), "x").unwrap();
         assert_eq!(
             find_html(&exe, Page::Irsync),
-            Some(share.join("irsync.1.html"))
+            Some(share.join(&man).join("irsync.1.html"))
         );
-        std::fs::create_dir_all(bin.join("doc")).unwrap();
-        std::fs::write(bin.join("doc").join("irsync.1.html"), "x").unwrap();
+        std::fs::create_dir_all(bin.join("doc").join(&man)).unwrap();
+        std::fs::write(bin.join("doc").join(&man).join("irsync.1.html"), "x").unwrap();
         assert_eq!(
             find_html(&exe, Page::Irsync),
-            Some(bin.join("doc").join("irsync.1.html"))
+            Some(bin.join("doc").join(&man).join("irsync.1.html"))
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

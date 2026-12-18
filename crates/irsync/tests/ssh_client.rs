@@ -31,18 +31,17 @@ mod signing;
 /// code runs. (nextest also runs each test in a process of its own.)
 static ENV: Mutex<()> = Mutex::new(());
 
-/// Neither `fileset` nor the man pages nor their HTML copies.
+/// Neither `fileset` nor the man pages.
 const ALONE: Contents = Contents {
     fileset: false,
     man: false,
-    html: false,
 };
 
-/// `fileset`, the man pages and their HTML copies.
+/// `fileset` and the man pages. Never HTML: a server reached over ssh has
+/// no browser (ADR-0051).
 const ALL: Contents = Contents {
     fileset: true,
     man: true,
-    html: true,
 };
 
 fn fake_ssh() -> PathBuf {
@@ -263,6 +262,7 @@ fn install_brings_fileset_and_pages_when_beside_the_exe() {
         }
     );
     assert_extras_installed(&f);
+    assert_no_html_sent(&f);
 }
 
 #[test]
@@ -349,6 +349,7 @@ fn release_install_brings_everything() {
         std::fs::read(&ours).unwrap()
     );
     assert_extras_installed(&f);
+    assert_no_html_sent(&f);
     assert_no_work_dir(&f);
 }
 
@@ -383,6 +384,7 @@ fn a_release_build_lets_the_server_download_it() {
         std::fs::read(&ours).unwrap()
     );
     assert_extras_installed(&f);
+    assert_book_installed(&f);
     assert_no_work_dir(&f);
 }
 
@@ -1009,8 +1011,7 @@ fn assert_nothing_installed(f: &Fake) {
     assert_no_work_dir(f);
 }
 
-/// `fileset`, the three man pages and their HTML copies are in place
-/// under `~/.local`.
+/// `fileset` and the three man pages are in place under `~/.local`.
 fn assert_extras_installed(f: &Fake) {
     let fileset = f.home.join(".local/bin/fileset");
     assert_ne!(mode_of(&fileset.metadata().unwrap()) & 0o111, 0);
@@ -1018,10 +1019,19 @@ fn assert_extras_installed(f: &Fake) {
         let p = f.home.join(".local/share/man").join(page);
         assert!(p.is_file(), "{} missing", p.display());
     }
-    for doc in ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"] {
-        let p = f.home.join(".local/share/doc/irsync").join(doc);
-        assert!(p.is_file(), "{} missing", p.display());
-    }
+}
+
+/// No HTML under `~/.local`: the client sends none (ADR-0051).
+fn assert_no_html_sent(f: &Fake) {
+    let doc = f.home.join(".local/share/doc/irsync");
+    assert!(!doc.exists(), "{} exists", doc.display());
+}
+
+/// A server that downloads the release itself gets its book, as from
+/// the installer run by hand.
+fn assert_book_installed(f: &Fake) {
+    let p = f.home.join(".local/share/doc/irsync/book/man/irsync.1.html");
+    assert!(p.is_file(), "{} missing", p.display());
 }
 
 #[test]

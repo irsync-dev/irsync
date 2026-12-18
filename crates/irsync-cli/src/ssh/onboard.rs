@@ -642,14 +642,13 @@ pub fn not_found(o: &Onboarded, limit: std::time::Duration) -> String {
 }
 
 /// What an install put beside `irsync`, as the tail of the install line:
-/// `, with fileset, the manual pages and the HTML manual`, or what it
+/// `, with fileset and the manual pages`, or what it
 /// left out and why, then `note`.
 fn contents_phrase(c: &Contents, note: &str) -> String {
     const WHY: &str = "this machine has none beside its irsync";
     let parts = [
         (c.fileset, "fileset", "no fileset"),
         (c.man, "the manual pages", "no manual pages"),
-        (c.html, "the HTML manual", "no HTML manual"),
     ];
     let with: Vec<&str> = parts.iter().filter(|p| p.0).map(|p| p.1).collect();
     let without: Vec<&str> = parts.iter().filter(|p| !p.0).map(|p| p.2).collect();
@@ -796,7 +795,6 @@ mod tests {
     const ALONE: Contents = Contents {
         fileset: false,
         man: false,
-        html: false,
     };
 
     fn id(b: u8) -> EndpointId {
@@ -1000,7 +998,6 @@ mod tests {
     const ALL: Contents = Contents {
         fileset: true,
         man: true,
-        html: true,
     };
 
     #[test]
@@ -1016,7 +1013,7 @@ mod tests {
         );
         let s = summary(&o);
         let want = format!(
-            "  installed irsync {} in ~/.local/bin, with fileset, the manual pages and the HTML manual (release files for linux aarch64)",
+            "  installed irsync {} in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)",
             *LONG_VERSION
         );
         assert!(s.contains(&want), "{s:?}");
@@ -1031,7 +1028,7 @@ mod tests {
         );
         let s = summary(&o);
         let want = format!(
-            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset, the manual pages and the HTML manual (release files for linux aarch64)",
+            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset and the manual pages (release files for linux aarch64)",
             *LONG_VERSION
         );
         assert!(s.contains(&want), "{s:?}");
@@ -1070,19 +1067,15 @@ mod tests {
         let why = "this machine has none beside its irsync";
         let v = &*LONG_VERSION;
         for (contents, want) in [
-            (ALL, format!("  installed irsync {v} in ~/.local/bin, with fileset, the manual pages and the HTML manual")),
-            (ALONE, format!("  installed irsync {v} in ~/.local/bin (no fileset, no manual pages, no HTML manual: {why})")),
+            (ALL, format!("  installed irsync {v} in ~/.local/bin, with fileset and the manual pages")),
+            (ALONE, format!("  installed irsync {v} in ~/.local/bin (no fileset, no manual pages: {why})")),
             (
-                Contents { fileset: true, man: false, html: false },
-                format!("  installed irsync {v} in ~/.local/bin, with fileset (no manual pages, no HTML manual: {why})"),
+                Contents { fileset: true, man: false },
+                format!("  installed irsync {v} in ~/.local/bin, with fileset (no manual pages: {why})"),
             ),
             (
-                Contents { fileset: false, man: true, html: true },
-                format!("  installed irsync {v} in ~/.local/bin, with the manual pages and the HTML manual (no fileset: {why})"),
-            ),
-            (
-                Contents { fileset: true, man: true, html: false },
-                format!("  installed irsync {v} in ~/.local/bin, with fileset and the manual pages (no HTML manual: {why})"),
+                Contents { fileset: false, man: true },
+                format!("  installed irsync {v} in ~/.local/bin, with the manual pages (no fileset: {why})"),
             ),
         ] {
             let o = onboarded(
@@ -1107,7 +1100,7 @@ mod tests {
         );
         let s = summary(&o).join("\n");
         assert!(s.contains(&format!(
-            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset, the manual pages and the HTML manual",
+            "  replaced irsync 0.0.1 (old) with {} in ~/.local/bin, with fileset and the manual pages",
             *LONG_VERSION
         )));
         assert!(s.contains(&format!(

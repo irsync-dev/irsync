@@ -1,7 +1,7 @@
 //! The files the ssh install sends to the server: the program, and the
-//! `fileset` program, the man pages and their HTML copies when there are
-//! any, packed with the
-//! installer script into one plain tar. The server unpacks it with `tar -xf`
+//! `fileset` program and the man pages when there are any, packed with the
+//! installer script into one plain tar. No HTML: a server reached over ssh
+//! has no browser to show it in (ADR-0051). The server unpacks it with `tar -xf`
 //! and runs the script on `files/`, which has the release tarball's layout.
 
 use std::path::{Path, PathBuf};
@@ -15,15 +15,11 @@ use irsync_engine::platform::{symlink_path, Kind};
 /// The three man pages, relative to a man directory.
 const PAGES: [&str; 3] = ["man1/irsync.1", "man1/fileset.1", "man5/irsync.toml.5"];
 
-/// The HTML copies of the man pages, relative to a `doc` directory.
-const DOCS: [&str; 3] = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"];
-
 /// What the staged files hold besides `irsync`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Contents {
     pub fileset: bool,
     pub man: bool,
-    pub html: bool,
 }
 
 /// The files to install, in the tarball's layout, at `files()`.
@@ -36,7 +32,7 @@ pub struct Staged {
 }
 
 impl Staged {
-    /// The files of a downloaded release: only the eight known names, each
+    /// The files of a downloaded release: only the five known names, each
     /// checked to be a regular file under real directories. A symlink on
     /// any of those paths is an error, never skipped, so a release cannot
     /// make the client send some other file. Anything else in the release
@@ -59,7 +55,6 @@ impl Staged {
             link(&base.join("fileset"), &files.join("fileset"))?;
         }
         stage_release_set(base, &files, "man", &PAGES)?;
-        stage_release_set(base, &files, "doc", &DOCS)?;
         Ok(Staged {
             root,
             _release: Some(fetched),
@@ -68,9 +63,7 @@ impl Staged {
 
     /// This machine's files: `exe` as `irsync`; `fileset` beside it if a
     /// regular file; the three man pages from `<exe dir>/man`, else
-    /// `<exe dir>/../share/man`, all three or none; their HTML copies from
-    /// where `irsync man --html` looks (`local_doc_dirs`), the same way.
-    /// Symlinks are followed on purpose: package managers use them, and the
+    /// `<exe dir>/../share/man`, all three or none. Symlinks are followed on purpose: package managers use them, and the
     /// user ran this binary.
     pub fn from_local(exe: &Path) -> Result<Staged> {
         let exe =
@@ -86,7 +79,6 @@ impl Staged {
         }
         let man = [exe_dir.join("man"), exe_dir.join("../share/man")];
         stage_local_set(&man, &files.join("man"), &PAGES)?;
-        stage_local_set(&local_doc_dirs(exe_dir), &files.join("doc"), &DOCS)?;
         Ok(Staged {
             root,
             _release: None,
@@ -102,7 +94,6 @@ impl Staged {
         Contents {
             fileset: is_file(&files.join("fileset")),
             man: PAGES.iter().all(|p| is_file(&files.join("man").join(p))),
-            html: DOCS.iter().all(|d| is_file(&files.join("doc").join(d))),
         }
     }
 
@@ -168,17 +159,6 @@ impl Packed {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
-}
-
-/// Where the HTML copies may be for a program in `exe_dir`: in `doc`
-/// beside it, else in `share/doc/irsync` beside its `bin`. The same
-/// places, in the same order, as `irsync_man::html_candidates`.
-fn local_doc_dirs(exe_dir: &Path) -> Vec<PathBuf> {
-    let mut v = vec![exe_dir.join("doc")];
-    if let Some(prefix) = exe_dir.parent() {
-        v.push(prefix.join("share").join("doc").join("irsync"));
-    }
-    v
 }
 
 /// Stages `dir/<name>` of the release at `base` as `files/dir/<name>`
@@ -290,9 +270,10 @@ mod tests {
         }
     }
 
+    /// The HTML man pages where releases before the book put them.
     fn put_docs(doc: &Path) {
         std::fs::create_dir_all(doc).unwrap();
-        for d in DOCS {
+        for d in ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"] {
             std::fs::write(doc.join(d), b"<html>").unwrap();
         }
     }
@@ -332,8 +313,7 @@ mod tests {
             s.contents(),
             Contents {
                 fileset: false,
-                man: false,
-                html: false
+                man: false
             }
         );
         let (names, _out, _p) = unpack(&s);
@@ -349,8 +329,7 @@ mod tests {
             s.contents(),
             Contents {
                 fileset: true,
-                man: false,
-                html: false
+                man: false
             }
         );
         let (names, out, _p) = unpack(&s);
@@ -402,69 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn local_html_beside() {
-        let (d, exe) = bin_dir("irsync");
-        put_docs(&d.path().join("doc"));
-        let s = Staged::from_local(&exe).unwrap();
-        assert!(s.contents().html);
-        assert!(!s.contents().man);
-        let (names, _out, _p) = unpack(&s);
-        for f in DOCS {
-            assert!(names.contains(&format!("files/doc/{f}")), "{names:?}");
-        }
-    }
-
-    #[test]
-    fn local_html_in_share() {
-        let top = tempfile::tempdir().unwrap();
-        let bin = top.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let exe = bin.join("irsync");
-        std::fs::write(&exe, b"fake irsync").unwrap();
-        put_docs(&top.path().join("share/doc/irsync"));
-        let s = Staged::from_local(&exe).unwrap();
-        assert!(s.contents().html);
-        let (names, out, _p) = unpack(&s);
-        for f in DOCS {
-            assert!(names.contains(&format!("files/doc/{f}")), "{names:?}");
-        }
-        assert_eq!(
-            std::fs::read(out.path().join("files/doc").join(DOCS[0])).unwrap(),
-            b"<html>"
-        );
-    }
-
-    #[test]
-    fn local_two_html_pages_is_none() {
-        let (d, exe) = bin_dir("irsync");
-        let doc = d.path().join("doc");
-        put_docs(&doc);
-        std::fs::remove_file(doc.join(DOCS[1])).unwrap();
-        let s = Staged::from_local(&exe).unwrap();
-        assert!(!s.contents().html);
-        let (names, _out, _p) = unpack(&s);
-        assert!(!names.iter().any(|n| n.contains("doc")), "{names:?}");
-    }
-
-    /// The HTML pages are sent from where `irsync man --html` finds them.
-    #[test]
-    fn local_html_places_are_those_of_irsync_man() {
-        use clap::ValueEnum;
-        let exe = Path::new("top/bin/irsync");
-        let pages = irsync_man::Page::value_variants();
-        assert_eq!(pages.len(), DOCS.len());
-        for page in pages {
-            let file = format!("{}.html", page.file_stem());
-            assert!(DOCS.contains(&file.as_str()), "{file}");
-            let ours: Vec<PathBuf> = local_doc_dirs(exe.parent().unwrap())
-                .iter()
-                .map(|d| d.join(&file))
-                .collect();
-            assert_eq!(ours, irsync_man::html_candidates(exe, *page), "{page:?}");
-        }
-    }
-
-    #[test]
     fn exe_with_another_name() {
         let (_d, exe) = bin_dir("irsync-abc123");
         let s = Staged::from_local(&exe).unwrap();
@@ -512,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_release_stages_all_eight() {
+    fn a_full_release_stages_all_five() {
         let (tmp, dir) = release_dir();
         std::fs::write(dir.join("fileset"), b"f").unwrap();
         put_pages(&dir.join("man"));
@@ -522,8 +438,7 @@ mod tests {
             s.contents(),
             Contents {
                 fileset: true,
-                man: true,
-                html: true
+                man: true
             }
         );
         let (names, _out, _p) = unpack(&s);
@@ -535,39 +450,27 @@ mod tests {
         for p in PAGES {
             assert!(names.contains(&format!("files/man/{p}")), "{names:?}");
         }
-        for f in DOCS {
-            assert!(names.contains(&format!("files/doc/{f}")), "{names:?}");
-        }
-    }
-
-    #[test]
-    fn a_release_with_two_html_pages_has_no_html() {
-        let (tmp, dir) = release_dir();
-        let doc = dir.join("doc");
-        put_docs(&doc);
-        std::fs::remove_file(doc.join(DOCS[2])).unwrap();
-        let s = staged_from(tmp, &dir).unwrap();
-        assert!(!s.contents().html);
-        let (names, _out, _p) = unpack(&s);
         assert!(!names.iter().any(|n| n.contains("doc")), "{names:?}");
     }
 
+    /// A server reached over ssh has no browser: no HTML goes to it, from
+    /// a release of any age (ADR-0051).
     #[test]
-    fn a_release_symlink_for_the_html_directory_or_a_page_is_an_error() {
+    fn no_html_is_sent() {
         let (tmp, dir) = release_dir();
-        let real = tmp.path().join("elsewhere");
-        put_docs(&real);
-        symlink_path(&real, dir.join("doc")).unwrap();
-        let e = staged_from(tmp, &dir).unwrap_err().to_string();
-        assert!(e.contains("doc"), "{e}");
+        put_docs(&dir.join("doc"));
+        let book = dir.join("doc").join("book").join("man");
+        std::fs::create_dir_all(&book).unwrap();
+        std::fs::write(book.join("irsync.1.html"), b"<html>").unwrap();
+        let s = staged_from(tmp, &dir).unwrap();
+        let (names, _out, _p) = unpack(&s);
+        assert!(!names.iter().any(|n| n.contains("doc")), "{names:?}");
 
-        let (tmp, dir) = release_dir();
-        let doc = dir.join("doc");
-        put_docs(&doc);
-        std::fs::remove_file(doc.join(DOCS[0])).unwrap();
-        symlink_path("/etc/hosts", doc.join(DOCS[0])).unwrap();
-        let e = staged_from(tmp, &dir).unwrap_err().to_string();
-        assert!(e.contains(DOCS[0]), "{e}");
+        let (d, exe) = bin_dir("irsync");
+        put_docs(&d.path().join("doc"));
+        let s = Staged::from_local(&exe).unwrap();
+        let (names, _out, _p) = unpack(&s);
+        assert!(!names.iter().any(|n| n.contains("doc")), "{names:?}");
     }
 
     #[test]
