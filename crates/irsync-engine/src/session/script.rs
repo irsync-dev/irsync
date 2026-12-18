@@ -11,12 +11,13 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use iroh::endpoint::{Connection, SendStream};
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
-    listing_frame::Frame, receiver_frame, sender_frame, DataChunk, DataStreamHeader, FileAck,
-    FileEntry, ListingEnd, ListingFrame, ListingStreamHeader, PlaceVerdict, ReceiverFrame,
-    SenderFrame, SessionDone, SourceStat,
+    file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
+    DataChunk, DataStreamHeader, FileAck, FileEntry, ListRoom, ListingEnd, ListingFrame,
+    ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict, PlanItem, ReceiverFrame, SenderFrame,
+    SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -70,6 +71,17 @@ macro_rules! expect_msg {
     };
 }
 
+/// The next sender frame other than a heartbeat, as the variant named, or a
+/// panic naming what came instead.
+macro_rules! expect_sent {
+    ($peer:expr, $v:ident) => {
+        match $peer.recv().await {
+            irsync_proto::v1::sender_frame::Msg::$v(m) => m,
+            other => panic!("expected {}, got {other:?}", stringify!($v)),
+        }
+    };
+}
+
 /// [`expect_msg!`] after any `ListRoom`s, which it adds up: the
 /// message, and the room they returned.
 macro_rules! expect_after_room {
@@ -86,6 +98,23 @@ macro_rules! expect_after_room {
 }
 
 mod receiver_file;
+mod sender_file;
+
+/// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
+pub(super) const SEVERAL: usize = 2 * 1024 * 1024 + 1;
+
+/// Pseudo-random bytes, different for each `seed`.
+pub(super) fn bytes(len: usize, seed: u32) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
 
 /// Holds every file at one step until the test opens it (see
 /// [`SideHooks::hold`]).
@@ -208,26 +237,15 @@ pub(super) async fn receiver_seeded(
     }
     let peer = t._peer.clone();
     let session_id = t.ctx.session_id;
-    // The control stream: the peer opens it, with one frame that stands in
-    // for `Hello` and `HelloAck` (the role never sees it).
-    let (mut ctl, mut ctl_in) = peer.open_bi().await.expect("open the control stream");
-    let header = ListingStreamHeader {
-        session_id: session_id.to_vec(),
-    };
-    write_msg(&mut ctl, &header)
-        .await
-        .expect("control preamble");
-    let (role_send, mut role_recv) = t.ctx.conn.accept_bi().await.expect("accept control");
-    let _: ListingStreamHeader = read_msg(&mut role_recv)
-        .await
-        .expect("read the preamble")
-        .expect("a preamble");
-    let (listing, mut listing_in, _) = listing_stream::open(&peer, &session_id)
-        .await
-        .expect("open the listing stream");
-    let role_listing = listing_stream::accept(&t.ctx.conn, &session_id)
-        .await
-        .expect("accept the listing stream");
+    let Streams {
+        ctl,
+        ctl_in,
+        role_send,
+        role_recv,
+        listing,
+        mut listing_in,
+        role_listing,
+    } = streams(&t).await;
     let role = tokio::spawn(run_role(
         t.ctx.clone(),
         (role_send, role_recv, StreamTap::off()),
@@ -235,22 +253,7 @@ pub(super) async fn receiver_seeded(
         false,
         Side::Daemon,
     ));
-    let (tx, frames) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        loop {
-            match read_msg::<ReceiverFrame, _>(&mut ctl_in).await {
-                Ok(Some(f)) => {
-                    if let Some(m) = f.msg {
-                        let _ = tx.send(Some(m));
-                    }
-                }
-                Ok(None) | Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-            }
-        }
-    });
+    let frames = read_frames(ctl_in, |f: ReceiverFrame| f.msg);
     // The receiver's own listing: drained, so its walk never waits on us.
     tokio::spawn(async move {
         while let Ok(Some(_)) = read_msg::<ListingFrame, _>(&mut listing_in).await {}
@@ -271,6 +274,497 @@ pub(super) async fn receiver_seeded(
         },
         sender,
     )
+}
+
+/// A sender role with an empty root, and the fake receiver facing it.
+pub(super) async fn sender(
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    sender_seeded(&[], opts, hooks).await
+}
+
+/// [`sender`] with these files in the root (the source) before the role
+/// starts.
+pub(super) async fn sender_seeded(
+    seed: &[(&str, &[u8])],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    crate::scan::clock_hold::enable();
+    let board = crate::net::netsim::Switchboard::new();
+    let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
+    for (rel, bytes) in seed {
+        put(t.root(), rel, bytes);
+    }
+    let peer = t._peer.clone();
+    let session_id = t.ctx.session_id.to_vec();
+    let Streams {
+        ctl,
+        ctl_in,
+        role_send,
+        role_recv,
+        mut listing,
+        mut listing_in,
+        role_listing,
+    } = streams(&t).await;
+    let role = tokio::spawn(run_role(
+        t.ctx.clone(),
+        (role_send, role_recv, StreamTap::off()),
+        role_listing,
+        true,
+        Side::Daemon,
+    ));
+    let frames = read_frames(ctl_in, |f: SenderFrame| f.msg);
+    // The receiver's own listing: an empty destination, its root alone.
+    let dst = tempfile::tempdir().expect("destination folder");
+    let root = crate::fs::meta::lstat_entry(dst.path(), &RelPath::root()).expect("stat the root");
+    for frame in [
+        Frame::Entry(super::control::wire_entry(root)),
+        Frame::End(ListingEnd {
+            incomplete: false,
+            count: 1,
+            foreign_links: 0,
+        }),
+    ] {
+        write_msg(&mut listing, &ListingFrame { frame: Some(frame) })
+            .await
+            .expect("write the receiver's listing");
+    }
+    let _ = listing.finish();
+    // The sender's listing: the paths it names, and whether it has ended.
+    let (listed_tx, listed) = tokio::sync::watch::channel(Listed::default());
+    tokio::spawn(async move {
+        loop {
+            match read_msg::<ListingFrame, _>(&mut listing_in).await {
+                Ok(Some(ListingFrame {
+                    frame: Some(Frame::Entry(e)),
+                })) => listed_tx.send_modify(|l| l.paths.push(e.path)),
+                Ok(Some(ListingFrame {
+                    frame: Some(Frame::End(_)),
+                }))
+                | Ok(None)
+                | Err(_) => {
+                    listed_tx.send_modify(|l| l.ended = true);
+                    return;
+                }
+                Ok(Some(_)) => {}
+            }
+        }
+    });
+    // Every data stream the sender opens: read whole, or stopped.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (data_tx, data) = mpsc::unbounded_channel();
+    {
+        let (conn, stop) = (peer.clone(), stop.clone());
+        tokio::spawn(async move {
+            while let Ok(mut s) = conn.accept_uni().await {
+                let (data_tx, stop) = (data_tx.clone(), stop.clone());
+                tokio::spawn(async move {
+                    let Ok(Some(h)) = read_msg::<DataStreamHeader, _>(&mut s).await else {
+                        return;
+                    };
+                    let mut got = Got {
+                        file_id: h.file_id,
+                        offset: h.offset,
+                        length: h.length,
+                        data: Vec::new(),
+                        ops: 0,
+                        stopped: None,
+                    };
+                    let code = stop.load(std::sync::atomic::Ordering::SeqCst);
+                    if code != 0 {
+                        let _ = s.stop(iroh::endpoint::VarInt::from_u32(code));
+                        got.stopped = Some(code);
+                    } else {
+                        while let Ok(Some(c)) = read_msg::<DataChunk, _>(&mut s).await {
+                            got.data.extend_from_slice(&c.data);
+                            got.ops += c.ops.len();
+                        }
+                    }
+                    let _ = data_tx.send(got);
+                });
+            }
+        });
+    }
+    let receiver = FakeReceiver {
+        _dst: dst,
+        conn: peer,
+        _session_id: session_id,
+        ctl,
+        frames,
+        listed,
+        data,
+        stop,
+    };
+    (
+        Rig {
+            t,
+            role: Some(role),
+        },
+        receiver,
+    )
+}
+
+/// What the sender's listing named so far.
+#[derive(Default)]
+pub(super) struct Listed {
+    paths: Vec<Vec<u8>>,
+    ended: bool,
+}
+
+/// A data stream the sender sent: its header, the raw bytes of its pieces,
+/// how many delta operations it carried instead, and the code the fake
+/// receiver stopped it with, if it did.
+#[derive(Debug)]
+pub(super) struct Got {
+    pub file_id: u64,
+    pub offset: u64,
+    pub length: u64,
+    pub data: Vec<u8>,
+    pub ops: usize,
+    pub stopped: Option<u32>,
+}
+
+/// A chunk list as the sender sent it: its start and any more parts.
+#[derive(Debug)]
+pub(super) struct SentList {
+    pub start: irsync_proto::v1::ChunkListStart,
+    pub more: Vec<irsync_proto::v1::ChunkListMore>,
+}
+
+impl SentList {
+    /// The chunk records in every part.
+    pub fn records(&self) -> usize {
+        self.start.chunks.len() + self.more.iter().map(|m| m.chunks.len()).sum::<usize>()
+    }
+}
+
+/// The receiver's end, driven frame by frame by the test.
+// Some helpers are first used by later tests of the plan.
+#[allow(dead_code)]
+pub(super) struct FakeReceiver {
+    _dst: tempfile::TempDir,
+    conn: Connection,
+    _session_id: Vec<u8>,
+    ctl: SendStream,
+    /// The sender's frames; `None` once its control stream ended.
+    frames: mpsc::UnboundedReceiver<Option<sender_frame::Msg>>,
+    listed: tokio::sync::watch::Receiver<Listed>,
+    data: mpsc::UnboundedReceiver<Got>,
+    /// Non-zero: the code every data stream is stopped with from now on.
+    stop: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[allow(dead_code)]
+impl FakeReceiver {
+    /// Waits until the sender's listing has ended.
+    pub async fn listing_end(&mut self) {
+        let mut l = self.listed.clone();
+        within("the end of the sender's listing", l.wait_for(|l| l.ended))
+            .await
+            .expect("the listing reader is gone");
+    }
+
+    /// Whether the sender's listing named `rel` (once it has ended).
+    pub async fn listed(&mut self, rel: &str) -> bool {
+        self.listing_end().await;
+        self.listed
+            .borrow()
+            .paths
+            .iter()
+            .any(|p| p == rel.as_bytes())
+    }
+
+    /// Plans `rel` as `file_id`, once the sender's listing has ended.
+    pub async fn plan(&mut self, file_id: u64, rel: &str, action: Action) {
+        self.listing_end().await;
+        self.send(receiver_frame::Msg::Plan(PlanItem {
+            file_id,
+            path: rel.as_bytes().to_vec(),
+            action: action as i32,
+            ..PlanItem::default()
+        }))
+        .await;
+    }
+
+    /// Asks for chunks `idx` of chunk list `list`.
+    pub async fn need(&mut self, file_id: u64, list: u32, idx: &[u32]) {
+        self.send(receiver_frame::Msg::Need(NeedChunks {
+            file_id,
+            chunk_idx: idx.to_vec(),
+            list,
+            ..NeedChunks::default()
+        }))
+        .await;
+    }
+
+    /// Asks whether the file, verified against list `gen`, may be placed.
+    pub async fn may_place(&mut self, file_id: u64, gen: u32) {
+        self.send(receiver_frame::Msg::MayPlace(MayPlace { file_id, gen }))
+            .await;
+    }
+
+    /// Tells how the file ended.
+    pub async fn ack(&mut self, file_id: u64, status: Status) {
+        self.ack_with(file_id, status, "").await;
+    }
+
+    /// [`Self::ack`] with a message.
+    pub async fn ack_with(&mut self, file_id: u64, status: Status, message: &str) {
+        self.send(receiver_frame::Msg::Ack(FileAck {
+            file_id,
+            status: status as i32,
+            message: message.into(),
+            matched: 0,
+        }))
+        .await;
+    }
+
+    /// Grants `records` chunk records of room.
+    pub async fn room(&mut self, records: u64) {
+        self.send(receiver_frame::Msg::ListRoom(ListRoom { records }))
+            .await;
+    }
+
+    /// The sender's next chunk list, for `file_id`: its start and every
+    /// part after it.
+    pub async fn expect_list(&mut self, file_id: u64) -> SentList {
+        let start = expect_sent!(self, ChunkListStart);
+        assert_eq!(start.file_id, file_id, "{start:?}");
+        let mut l = SentList {
+            start,
+            more: Vec::new(),
+        };
+        while l.records() < l.start.total as usize {
+            let m = expect_sent!(self, ChunkListMore);
+            assert_eq!(m.file_id, file_id, "{m:?}");
+            l.more.push(m);
+        }
+        l
+    }
+
+    /// Stops every data stream from now on with `code`.
+    pub fn stop_streams_with(&self, code: u32) {
+        self.stop.store(code, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The next data stream the sender sends.
+    pub async fn stream(&mut self) -> Got {
+        within("a data stream from the sender", self.data.recv())
+            .await
+            .expect("the stream acceptor is gone")
+    }
+
+    /// Reads data streams of `file_id` until it holds every byte of chunks
+    /// `idx` of `d`; their bytes, in the order of `idx`.
+    pub async fn data(&mut self, file_id: u64, d: &FileDigest, idx: &[u32]) -> Vec<u8> {
+        let mut have: std::collections::BTreeMap<u64, Vec<u8>> = Default::default();
+        let wanted: u64 = idx
+            .iter()
+            .map(|&i| u64::from(d.chunks[i as usize].len))
+            .sum();
+        let mut got_bytes = 0u64;
+        while got_bytes < wanted {
+            let g = self.stream().await;
+            assert_eq!(g.file_id, file_id, "{g:?}");
+            assert_eq!(g.ops, 0, "raw data expected: {g:?}");
+            assert_eq!(g.data.len() as u64, g.length, "a whole stream expected");
+            got_bytes += g.length;
+            have.insert(g.offset, g.data);
+        }
+        assert_eq!(got_bytes, wanted, "more data than asked for");
+        let mut flat = Vec::new();
+        let mut at = 0u64;
+        let mut all = Vec::new();
+        for (off, bytes) in have {
+            assert!(off >= at, "overlapping streams");
+            at = off + bytes.len() as u64;
+            all.push((off, bytes));
+        }
+        for &i in idx {
+            let c = d.chunks[i as usize];
+            let (off, bytes) = all
+                .iter()
+                .find(|(o, b)| *o <= c.offset && c.offset < o + b.len() as u64)
+                .unwrap_or_else(|| panic!("chunk {i} was not sent"));
+            let from = (c.offset - off) as usize;
+            flat.extend_from_slice(&bytes[from..from + c.len as usize]);
+        }
+        flat
+    }
+
+    /// Checks that no data stream comes for `d` of real time.
+    pub async fn no_data(&mut self, d: Duration) {
+        tokio::select! {
+            biased;
+            g = self.data.recv() => panic!("expected no data, got {g:?}"),
+            () = real_sleep(d) => {}
+        }
+    }
+
+    /// Sends one control frame.
+    pub async fn send(&mut self, m: receiver_frame::Msg) {
+        let f = ReceiverFrame { msg: Some(m) };
+        within("writing a control frame", write_msg(&mut self.ctl, &f))
+            .await
+            .expect("write a control frame");
+    }
+
+    /// The sender's next frame other than a heartbeat.
+    pub async fn recv(&mut self) -> sender_frame::Msg {
+        within("a frame from the sender", async {
+            loop {
+                match self.frames.recv().await {
+                    Some(Some(sender_frame::Msg::Heartbeat(_))) => {}
+                    Some(Some(m)) => return m,
+                    _ => panic!("the sender's control stream ended"),
+                }
+            }
+        })
+        .await
+    }
+
+    /// Checks that no frame but heartbeats comes for `d` of real time.
+    pub async fn quiet(&mut self, d: Duration) {
+        let frames = &mut self.frames;
+        let next = async {
+            loop {
+                match frames.recv().await {
+                    Some(Some(sender_frame::Msg::Heartbeat(_))) => {}
+                    other => return other,
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            m = next => panic!("expected nothing from the sender, got {m:?}"),
+            () = real_sleep(d) => {}
+        }
+    }
+
+    /// Skips frames until the sender's `Error`, then waits for the role to
+    /// fail: the `Error` and the role's error.
+    pub async fn failed(mut self, rig: &mut Rig) -> (irsync_proto::v1::Error, anyhow::Error) {
+        let e = loop {
+            if let sender_frame::Msg::Error(e) = self.recv().await {
+                break e;
+            }
+        };
+        let role = rig.role.take().expect("the role");
+        let outcome = within("the role's end", role)
+            .await
+            .expect("the role panicked");
+        (e, outcome.expect_err("the session fails"))
+    }
+
+    /// Ends the session as the receiver does: `SessionDone`, then the end
+    /// of its control stream; waits for the sender to end its own, closes
+    /// the connection and waits for the role. Any frame but a heartbeat
+    /// before the sender's end fails the test.
+    pub async fn finish(self, rig: &mut Rig) -> anyhow::Result<Outcome> {
+        self.finish_with(rig, SessionDone::default()).await
+    }
+
+    /// [`Self::finish`] with this `SessionDone`.
+    pub async fn finish_with(
+        mut self,
+        rig: &mut Rig,
+        done: SessionDone,
+    ) -> anyhow::Result<Outcome> {
+        self.send(receiver_frame::Msg::Done(done)).await;
+        let _ = self.ctl.finish();
+        within("the end of the sender's control stream", async {
+            loop {
+                match self.frames.recv().await {
+                    Some(Some(sender_frame::Msg::Heartbeat(_))) => {}
+                    Some(Some(m)) => panic!("expected the sender's end, got {m:?}"),
+                    _ => return,
+                }
+            }
+        })
+        .await;
+        self.conn.close(0u32.into(), b"done");
+        let role = rig.role.take().expect("the role");
+        within("the role's end", role)
+            .await
+            .expect("the role panicked")
+    }
+}
+
+/// The streams between the role and its peer, the peer's ends first.
+struct Streams {
+    ctl: SendStream,
+    ctl_in: RecvStream,
+    role_send: SendStream,
+    role_recv: RecvStream,
+    listing: SendStream,
+    listing_in: RecvStream,
+    role_listing: (SendStream, RecvStream, StreamTap),
+}
+
+/// Opens the control and listing streams from the peer's end, and takes
+/// them on the role's. The control stream starts with one frame that stands
+/// in for `Hello` and `HelloAck` (the role never sees it).
+async fn streams(t: &TestCtx) -> Streams {
+    let peer = t._peer.clone();
+    let session_id = t.ctx.session_id;
+    let (mut ctl, ctl_in) = peer.open_bi().await.expect("open the control stream");
+    let header = ListingStreamHeader {
+        session_id: session_id.to_vec(),
+    };
+    write_msg(&mut ctl, &header)
+        .await
+        .expect("control preamble");
+    let (role_send, mut role_recv) = t.ctx.conn.accept_bi().await.expect("accept control");
+    let _: ListingStreamHeader = read_msg(&mut role_recv)
+        .await
+        .expect("read the preamble")
+        .expect("a preamble");
+    let (listing, listing_in, _) = listing_stream::open(&peer, &session_id)
+        .await
+        .expect("open the listing stream");
+    let role_listing = listing_stream::accept(&t.ctx.conn, &session_id)
+        .await
+        .expect("accept the listing stream");
+    Streams {
+        ctl,
+        ctl_in,
+        role_send,
+        role_recv,
+        listing,
+        listing_in,
+        role_listing,
+    }
+}
+
+/// The frames read from `s`, as `msg` takes them apart; `None` once
+/// the stream has ended.
+fn read_frames<F, M>(
+    mut s: RecvStream,
+    msg: fn(F) -> Option<M>,
+) -> mpsc::UnboundedReceiver<Option<M>>
+where
+    F: prost::Message + Default + 'static,
+    M: Send + 'static,
+{
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            match read_msg::<F, _>(&mut s).await {
+                Ok(Some(f)) => {
+                    if let Some(m) = msg(f) {
+                        let _ = tx.send(Some(m));
+                    }
+                }
+                Ok(None) | Err(_) => {
+                    let _ = tx.send(None);
+                    return;
+                }
+            }
+        }
+    });
+    rx
 }
 
 /// Writes `bytes` to `rel` under `root`, making its folders.
