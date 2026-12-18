@@ -98,7 +98,13 @@ on the daemon's machine, as described in
 names `irsync pair`; see [irsync pair](#irsync-pair).
 
 - A `:` before the first `/` makes an operand remote, as in rsync. To name a
-  local file whose name has a colon, write `./name:with:colons`.
+  local file whose name has a colon, write `./name:with:colons`. On
+  Windows a drive path (`C:\Photos`, `c:/Photos`, `C:`) is local, and a
+  host whose name is one letter needs a path that does not start with a
+  separator (`h:photos`); see
+  [Remote addresses](remote-addresses.md). A daemon on Windows reads `PATH`
+  by Windows rules; see
+  [On a Windows server](remote-addresses.md#on-a-windows-server).
 - Exactly one side is remote. A push (local to remote) may have several
   sources; each one runs as its own session, one after the other. A pull has
   one source.

@@ -19,6 +19,17 @@ irsync grant add music myclient
 irsync grant remove photos phone
 ```
 
+On a Windows server, give the export's path with its drive:
+
+```powershell
+irsync export add music:D:\Music
+```
+
+A path without a drive (`\Music`) is taken on the current drive, and a
+relative one under the current directory. An export must be on a local
+drive, not a network share; see
+[On a Windows server](../reference/remote-addresses.md#on-a-windows-server).
+
 Nothing else is needed. The daemon reads `irsync.toml` afresh on every
 accepted connection, once the handshake has proved the peer's `EndpointId`. It takes the clients, exports
 and grants from that read.

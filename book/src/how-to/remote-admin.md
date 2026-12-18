@@ -47,6 +47,11 @@ shell turns `~` into your home directory here, and the server would get the
 wrong path. `irsync remote` notices a path that starts with your own home
 and stops before it connects, with the command to use instead.
 
+On a Windows server, the path starts with a drive or with `~`, as in
+`'music:D:\Music'` (the quotes keep the `\` in a Unix shell). A path
+without a drive (`\Music`) is refused, since it would depend on the
+server's current drive, and so is a network share or a device.
+
 The commands that work remotely:
 
 | Command | Needs |
