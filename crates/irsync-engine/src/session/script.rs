@@ -466,8 +466,6 @@ impl SentList {
 }
 
 /// The receiver's end, driven frame by frame by the test.
-// Some helpers are first used by later tests of the plan.
-#[allow(dead_code)]
 pub(super) struct FakeReceiver {
     _dst: tempfile::TempDir,
     conn: Connection,
@@ -481,7 +479,6 @@ pub(super) struct FakeReceiver {
     stop: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
-#[allow(dead_code)]
 impl FakeReceiver {
     /// Waits until the sender's listing has ended.
     pub async fn listing_end(&mut self) {

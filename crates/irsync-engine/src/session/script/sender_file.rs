@@ -5,7 +5,9 @@
 use std::time::Duration;
 
 use irsync_proto::chunk::digest_bytes;
-use irsync_proto::v1::{file_ack::Status, plan_item::Action, receiver_frame};
+use irsync_proto::v1::{
+    file_ack::Status, plan_item::Action, receiver_frame, FileAck, ListRoom, MayPlace, NeedChunks,
+};
 
 use super::{
     archive, bytes, fail_at, holds, sender, sender_seeded, FakeReceiver, Gate, Rig, SentList,
@@ -48,6 +50,7 @@ async fn planning_a_listed_file_goes_to_placed() {
     let content = bytes(SEVERAL, 1);
     let seed: &[(&str, &[u8])] = &[("a", &content)];
     let (mut rig, mut peer) = sender_seeded(seed, archive, SideHooks::default()).await;
+    assert!(peer.listed("a").await, "the sender lists a");
     peer.plan(7, "a", Action::Whole).await;
     let list = peer.expect_list(7).await;
     let want = digest_bytes(&content);
@@ -673,6 +676,253 @@ async fn placing_a_failed_send_changes_nothing() {
     peer.ack(1, Status::Done).await;
     let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+}
+
+/// Spends the file's retry on a hash mismatch: `WithdrawChunkList`, and
+/// list 2 read.
+async fn spend_the_retry(peer: &mut FakeReceiver) {
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    peer.expect_list(1).await;
+}
+
+/// Any but an end: `NeedChunks` about an older list → dropped; one about
+/// the latest is answered.
+#[tokio::test(start_paused = true)]
+async fn a_request_about_an_older_list_is_dropped() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 60).await;
+    spend_the_retry(&mut peer).await;
+    peer.need(1, 1, &[0]).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    let d = digest_bytes(&content);
+    peer.need(1, 2, &[0]).await;
+    assert_eq!(peer.data(1, &d, &[0]).await.len(), d.chunks[0].len as usize);
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Any but an end: `NeedChunks` about the latest list while a retry is
+/// under way → dropped.
+#[tokio::test(start_paused = true)]
+async fn a_request_during_a_retry_is_dropped() {
+    let (gate, hold) = Gate::hold_from(Step::Hash, 2);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _, _) = listed(hooks, 61).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    gate.reached().await;
+    peer.need(1, 1, &[0]).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    gate.open();
+    peer.expect_list(1).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Any but an end: `MayPlace` about an older list → `PlaceVerdict`,
+/// changed; no new retry.
+#[tokio::test(start_paused = true)]
+async fn may_place_about_an_older_list_answers_changed() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 62).await;
+    spend_the_retry(&mut peer).await;
+    peer.may_place(1, 1).await;
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (1, true));
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Any but an end: `MayPlace` about the latest list while a retry is under
+/// way → `PlaceVerdict`, changed; no new retry.
+#[tokio::test(start_paused = true)]
+async fn may_place_during_a_retry_answers_changed() {
+    let (gate, hold) = Gate::hold_from(Step::Hash, 2);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _, _) = listed(hooks, 63).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    gate.reached().await;
+    peer.may_place(1, 1).await;
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (1, true));
+    peer.quiet(Duration::from_millis(300)).await;
+    gate.open();
+    peer.expect_list(1).await;
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Any but an end: `FileAck WRITE_ERROR` → the error is reported (Failed).
+#[tokio::test(start_paused = true)]
+async fn a_write_error_fails_the_file() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 64).await;
+    peer.ack_with(1, Status::WriteError, "disk full").await;
+    peer.quiet(Duration::from_millis(300)).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|(p, m)| p.as_bytes() == b"a" && m == "receiver: disk full"),
+        "{:?}",
+        outcome.errors
+    );
+}
+
+/// Any but an end: frames that break the rules → protocol error: `Error`,
+/// and the session ends. `a` is listed (list 1 sent) and `frames` sent;
+/// the message must contain `why`.
+async fn listed_then_fails(hooks: SideHooks, frames: Vec<receiver_frame::Msg>, why: &str) {
+    let (mut rig, mut peer, _, _) = listed(hooks, 65).await;
+    for f in frames {
+        peer.send(f).await;
+    }
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
+}
+
+fn need_frame(list: u32, chunk_idx: Vec<u32>) -> receiver_frame::Msg {
+    receiver_frame::Msg::Need(NeedChunks {
+        file_id: 1,
+        chunk_idx,
+        list,
+        ..NeedChunks::default()
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_for_a_list_never_sent_fails_the_session() {
+    let frames = vec![need_frame(2, vec![0])];
+    listed_then_fails(SideHooks::default(), frames, "which has had 1 lists").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn may_place_for_a_list_never_sent_fails_the_session() {
+    let frames = vec![receiver_frame::Msg::MayPlace(MayPlace {
+        file_id: 1,
+        gen: 2,
+    })];
+    listed_then_fails(SideHooks::default(), frames, "which has had 1 lists").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_past_its_limits_fails_the_session() {
+    let n = crate::session::limits::NEED_PIECE as u32;
+    let frames = vec![need_frame(1, (0..=n).collect())];
+    listed_then_fails(SideHooks::default(), frames, "chunks (at most").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_holding_too_much_fails_the_session() {
+    let n = crate::part_file::MAX_HELD_CHUNKS as u32;
+    let frames = vec![receiver_frame::Msg::Need(NeedChunks {
+        file_id: 1,
+        chunk_idx: vec![0],
+        list: 1,
+        held: (0..=n).map(|i| (i, 1)).collect(),
+    })];
+    listed_then_fails(SideHooks::default(), frames, "partial chunks").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ack_without_a_status_fails_the_session() {
+    let frames = vec![receiver_frame::Msg::Ack(FileAck {
+        file_id: 1,
+        ..FileAck::default()
+    })];
+    listed_then_fails(SideHooks::default(), frames, "with status 0").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn room_past_the_start_fails_the_session() {
+    let frames = vec![receiver_frame::Msg::ListRoom(ListRoom {
+        records: 1_000_000,
+    })];
+    listed_then_fails(SideHooks::default(), frames, "list room beyond the budget").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bases_over_the_budget_fail_the_session() {
+    let hooks = SideHooks {
+        basis_budget: Some(64),
+        ..SideHooks::default()
+    };
+    let content = bytes(SEVERAL, 65);
+    let d = digest_bytes(&content);
+    let basis = |i: usize| {
+        let c = d.chunks[i];
+        let old = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+        receiver_frame::Msg::ChunkBasis(
+            crate::delta::Basis::sign(c.offset, old).to_wire(1, i as u32),
+        )
+    };
+    listed_then_fails(
+        hooks,
+        vec![basis(0), basis(1)],
+        "chunk bases above the budget",
+    )
+    .await;
+}
+
+/// Given up: `MayPlace` → `PlaceVerdict`, changed.
+#[tokio::test(start_paused = true)]
+async fn given_up_may_place_answers_changed() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Hash)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _) = planned(hooks, 66).await;
+    expect_sent!(peer, SourceError);
+    peer.may_place(1, 1).await;
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.file_id, v.gen, v.changed), (1, 1, true));
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Any end: anything else about the file (`NeedChunks`, `ChunkBasis`,
+/// `FileAck`) → ignored, after Placed and after Given up.
+#[tokio::test(start_paused = true)]
+async fn an_ended_file_ignores_what_comes_later() {
+    let content = bytes(SEVERAL, 67);
+    let files: &[(&str, &[u8])] = &[("a", &content), ("b", &content)];
+    let hooks = SideHooks {
+        fail: Some(std::sync::Arc::new(|s, p| {
+            s == Step::Hash && p.as_bytes() == b"b"
+        })),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = sender_seeded(files, archive, hooks).await;
+    peer.plan(1, "a", Action::Whole).await;
+    peer.expect_list(1).await;
+    peer.need(1, 1, &[]).await;
+    peer.may_place(1, 1).await;
+    assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.ack(1, Status::Done).await;
+    peer.plan(2, "b", Action::Whole).await;
+    expect_sent!(peer, SourceError);
+    let c = digest_bytes(&content).chunks[0];
+    let old = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+    for id in [1, 2] {
+        let basis = crate::delta::Basis::sign(c.offset, old).to_wire(id, 0);
+        peer.send(receiver_frame::Msg::ChunkBasis(basis)).await;
+        peer.need(id, 1, &[0]).await;
+        peer.ack(id, Status::Done).await;
+        peer.ack_with(id, Status::WriteError, "late").await;
+    }
+    peer.no_data(Duration::from_millis(300)).await;
+    peer.quiet(Duration::from_millis(1)).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(
+        outcome.errors.iter().all(|(_, m)| !m.contains("late")),
+        "{:?}",
+        outcome.errors
+    );
 }
 
 /// The clock is paused and the network simulated for the sender too.
