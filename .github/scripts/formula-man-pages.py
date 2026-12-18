@@ -4,14 +4,14 @@
 # dependencies = []
 # ///
 """Adds three lines to the Homebrew formula that dist builds, so brew puts the
-man pages where `man` looks, and their HTML copies in share/doc/irsync,
-where `irsync man --html` looks. dist's `install` moves the binaries out,
+man pages where `man` looks, and the offline book, with the man pages as
+HTML inside it, in share/doc/irsync/book, where `irsync man --html` looks. dist's `install` moves the binaries out,
 then puts every leftover file in pkgshare, where neither looks. These lines
 go just before that step, with the same indentation:
 
     man1.install Dir["man/man1/*.1"]
     man5.install Dir["man/man5/*.5"]
-    doc.install Dir["doc/*.html"]
+    doc.install "doc/book"
 
 The file is edited in place. Running it again changes nothing. It fails
 (exit 1, file untouched) if only some of the lines are there, or if the
@@ -25,7 +25,7 @@ import releaselib as rl
 ANCHOR = 'leftover_contents = Dir["*"] - doc_files'
 MAN1 = 'man1.install Dir["man/man1/*.1"]'
 MAN5 = 'man5.install Dir["man/man5/*.5"]'
-DOC = 'doc.install Dir["doc/*.html"]'
+DOC = 'doc.install "doc/book"'
 LINES = (MAN1, MAN5, DOC)
 
 

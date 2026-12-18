@@ -36,10 +36,14 @@ TARGETS = {  # target -> (uname -s, uname -m)
 FILES = [".local/bin/irsync", ".local/bin/fileset",
          ".local/share/man/man1/irsync.1", ".local/share/man/man1/fileset.1",
          ".local/share/man/man5/irsync.toml.5"]
-# The manual as HTML.
-DOCS = [".local/share/doc/irsync/irsync.1.html", ".local/share/doc/irsync/fileset.1.html",
-        ".local/share/doc/irsync/irsync.toml.5.html"]
+# The offline book, with the man pages as HTML inside it (ADR-0051).
+BOOK = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.toml.5.html",
+        "theme/irsync.css"]
+DOCS = [".local/share/doc/irsync/book/" + p for p in BOOK]
 FILES += DOCS
+# Where releases before the book put the HTML man pages.
+OLD_DOCS = [".local/share/doc/irsync/irsync.1.html", ".local/share/doc/irsync/fileset.1.html",
+            ".local/share/doc/irsync/irsync.toml.5.html"]
 
 # What the installer runs, besides uname, a downloader and a checksum tool.
 # GNU tar runs xz to read .tar.xz; bsdtar reads it on its own.
@@ -128,9 +132,11 @@ def make_tarball(path, target):
         "man/man1/irsync.1": f".TH IRSYNC 1\n.SH NAME\nirsync \\- {target}\n",
         "man/man1/fileset.1": ".TH FILESET 1\n.SH NAME\nfileset \\- test\n",
         "man/man5/irsync.toml.5": ".TH IRSYNC.TOML 5\n.SH NAME\nirsync.toml \\- test\n",
-        "doc/irsync.1.html": f"<title>irsync(1) {target}</title>\n",
-        "doc/fileset.1.html": "<title>fileset(1)</title>\n",
-        "doc/irsync.toml.5.html": "<title>irsync.toml(5)</title>\n",
+        "doc/book/index.html": f"<title>irsync {target}</title>\n",
+        "doc/book/man/irsync.1.html": f"<title>irsync(1) {target}</title>\n",
+        "doc/book/man/fileset.1.html": "<title>fileset(1)</title>\n",
+        "doc/book/man/irsync.toml.5.html": "<title>irsync.toml(5)</title>\n",
+        "doc/book/theme/irsync.css": "body {}\n",
         "README.md": "readme\n",
         "LICENSE": "license\n",
     }
@@ -738,13 +744,13 @@ class UnwritableTests(Base):
         self.assertIn("manual pages were not installed", r.stderr)
         self.assertNotIn("man irsync", r.stderr)
 
-    def test_unwritable_doc_dir_skips_only_the_html(self):
+    def test_unwritable_doc_dir_skips_only_the_book(self):
         doc = self.lock(".local/share/doc/irsync")
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES[:5]))
         self.assertIn(doc, r.stderr)
-        self.assertIn("HTML manual was not installed", r.stderr)
+        self.assertIn("the book was not installed", r.stderr)
         self.assertIn("man irsync", r.stderr)
 
     def test_unwritable_bin_changes_nothing(self):
@@ -784,8 +790,7 @@ class FromDirTests(Base):
     """--from DIR: install from an unpacked release directory."""
 
     ALL = ["irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
-           "man/man5/irsync.toml.5", "doc/irsync.1.html", "doc/fileset.1.html",
-           "doc/irsync.toml.5.html"]
+           "man/man5/irsync.toml.5"] + ["doc/book/" + p for p in BOOK]
 
     def test_from_installs_every_file(self):
         r = self.install("--from", self.make_dir(self.ALL), archives=False)
@@ -806,11 +811,11 @@ class FromDirTests(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), {".local/bin/irsync"})
 
-    def test_from_some_html_pages_installs_none(self):
+    def test_from_a_book_without_its_man_pages_installs_none(self):
         r = self.install("--from", self.make_dir(self.ALL[:6]), archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES[:5]))
-        self.assertIn("without the HTML manual", r.stderr)
+        self.assertIn("without the book", r.stderr)
 
     def test_from_without_irsync_changes_nothing(self):
         r = self.install("--from", self.make_dir(["fileset"]), archives=False)
@@ -1139,6 +1144,28 @@ class SetupTests(Base):
 
 
 class UninstallTests(Base):
+    def test_upgrade_removes_the_old_html_pages(self):
+        for f in OLD_DOCS:
+            self.put(f)
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES))
+
+    def test_install_replaces_the_whole_book(self):
+        self.put(".local/share/doc/irsync/book/gone.html")
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES))
+        self.assertIn(".local/share/doc/irsync/book", r.stderr)
+
+    def test_uninstall_removes_an_old_install_too(self):
+        for f in FILES[:5] + OLD_DOCS:
+            self.put(f)
+        r = self.install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set())
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/doc/irsync")))
+
     def test_removes_what_install_placed(self):
         self.assertEqual(self.install().returncode, 0)
         self.put(".config/irsync/irsync.toml", "# config\n")

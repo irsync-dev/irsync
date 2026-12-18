@@ -19,8 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 GEN = ROOT / "packaging" / "installer" / "build-installer.py"
 TEMPLATE = ROOT / "packaging" / "installer" / "irsync-installer.ps1.in"
 TARGETS = ["aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"]
-# The manual pages as HTML, in doc\ in the zip and in the install folder.
-PAGES = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
+# The offline book, with the man pages as HTML inside it, in doc\book\ in the
+# zip and in the install folder (ADR-0051).
+PAGES = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.toml.5.html",
+         "theme/irsync.css"]
+# Where releases before the book put the HTML man pages.
+OLD_PAGES = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
 WINDOWS = sys.platform == "win32"
 PWSH = shutil.which("pwsh")
 
@@ -150,7 +154,7 @@ class InstallTest(unittest.TestCase):
                 z.writestr("irsync.exe", self.irsync_for(f"irsync for {t}"))
                 z.writestr("fileset.exe", f"fileset for {t}")
                 for p in PAGES:
-                    z.writestr(f"doc/{p}", f"<title>{p} for {t}</title>")
+                    z.writestr(f"doc/book/{p}", f"<title>{p} for {t}</title>")
                 z.writestr("README.md", "readme")
             sums[t] = hashlib.sha256(zpath.read_bytes()).hexdigest()
         write_sums(self.archives, sums)
@@ -219,7 +223,7 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(self.marker().startswith("irsync for "))
             self.assertTrue((self.dir / "fileset.exe").is_file())
             for p in PAGES:
-                self.assertTrue((self.dir / "doc" / p).read_text().startswith(f"<title>{p}"))
+                self.assertTrue((self.dir / "doc" / "book" / p).read_text().startswith(f"<title>{p}"))
             self.assertFalse((self.dir / "README.md").exists())
             self.assertIn("irsync man", r.stderr)
             value, kind = self.user_path()
@@ -254,7 +258,7 @@ class InstallTest(unittest.TestCase):
         for shell in self.each_shell():
             r = self.run_installer(shell, archives=bare)
             self.assertNotEqual(r.returncode, 0)
-            self.assertIn("has no doc\\irsync.1.html", r.stderr)
+            self.assertIn("has no doc\\book\\index.html", r.stderr)
             self.assertFalse(self.dir.exists())
 
     def test_no_modify_path_leaves_path_alone(self):
@@ -269,12 +273,32 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.run_installer(shell).returncode, 0)
             r = self.run_installer(shell, "-Uninstall")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("irsync.1.html", r.stderr)
+            self.assertIn("book", r.stderr)
             self.assertFalse(self.dir.exists())
             self.assertEqual(self.user_path()[0], "%USERPROFILE%\\bin;C:\\other")
             # Safe to run twice.
             r = self.run_installer(shell, "-Uninstall")
             self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_upgrade_removes_the_old_pages_and_book(self):
+        for shell in self.each_shell():
+            (self.dir / "doc" / "book").mkdir(parents=True)
+            (self.dir / "doc" / "book" / "gone.html").write_text("old")
+            for p in OLD_PAGES:
+                (self.dir / "doc" / p).write_text("old")
+            r = self.run_installer(shell)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([p.name for p in (self.dir / "doc").iterdir()], ["book"])
+            self.assertFalse((self.dir / "doc" / "book" / "gone.html").exists())
+
+    def test_uninstall_removes_an_old_install_too(self):
+        for shell in self.each_shell():
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            for p in OLD_PAGES:
+                (self.dir / "doc" / p).write_text("old")
+            r = self.run_installer(shell, "-Uninstall")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(self.dir.exists())
 
     def test_uninstall_leaves_other_files(self):
         for shell in self.each_shell():
@@ -306,7 +330,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.marker(), "from dir")
             self.assertEqual(self.irsync_calls(), ["setup"])
             self.assertIn("installed without fileset", r.stderr)
-            self.assertIn("installed without the manual", r.stderr)
+            self.assertIn("installed without the book", r.stderr)
             self.assertFalse((self.dir / "doc").exists())
 
     def test_from_without_irsync_changes_nothing(self):

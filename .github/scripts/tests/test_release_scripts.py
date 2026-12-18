@@ -2088,7 +2088,7 @@ class FormulaManPagesTests(unittest.TestCase):
     ANCHOR = 'leftover_contents = Dir["*"] - doc_files'
     MAN1 = '    man1.install Dir["man/man1/*.1"]'
     MAN5 = '    man5.install Dir["man/man5/*.5"]'
-    DOC = '    doc.install Dir["doc/*.html"]'
+    DOC = '    doc.install "doc/book"'
     LINES = (MAN1, MAN5, DOC)
 
     def setUp(self):
@@ -2138,7 +2138,7 @@ class FormulaManPagesTests(unittest.TestCase):
         text = self.text().replace(
             "    " + self.ANCHOR,
             '  man1.install Dir["man/man1/*.1"]\n\tman5.install Dir["man/man5/*.5"]\n'
-            '  doc.install Dir["doc/*.html"] \n    ' + self.ANCHOR)
+            '  doc.install "doc/book" \n    ' + self.ANCHOR)
         self.write(text)
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
