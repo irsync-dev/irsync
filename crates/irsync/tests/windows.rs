@@ -1122,7 +1122,7 @@ fn setup_makes_the_client_key_and_refuses_a_daemon() {
     let o = common::irsync_bin(&home, &["setup", "--daemon=yes"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
-    assert!(err.contains("no daemon on Windows yet"), "{err}");
+    assert!(err.contains("as a service on Windows yet"), "{err}");
     assert!(!home.join(".irsync").join("id_ed25519").exists());
     let out = bin_ok(&home, &["setup", "--yes"]);
     assert!(home.join(".irsync").join("id_ed25519").is_file());

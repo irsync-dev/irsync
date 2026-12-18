@@ -64,7 +64,7 @@ pub fn choose(
 ) -> Result<Choice, String> {
     if w.daemon == Some(true) && !daemon_here {
         return Err(
-            "there is no daemon on Windows yet; `irsync setup --daemon=no` sets up the client"
+            "the daemon cannot be set up as a service on Windows yet: start it yourself with `irsync daemon`; `irsync setup --daemon=no` sets up the client"
                 .into(),
         );
     }
@@ -483,6 +483,6 @@ mod tests {
             ..Wanted::default()
         };
         let e = choose(w, FRESH, false, None).unwrap_err();
-        assert!(e.contains("no daemon on Windows yet"), "{e}");
+        assert!(e.contains("as a service on Windows yet"), "{e}");
     }
 }
