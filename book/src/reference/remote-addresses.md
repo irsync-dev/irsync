@@ -22,6 +22,19 @@ A remote operand is `HOST:PATH`.
 An operand is remote when it has a `:` before its first `/`, as in rsync.
 `HOST` may not be empty.
 
+<div class="windows">
+
+On Windows a drive path is local: `C:\Photos`, `c:/Photos` and `C:` name
+drive `C`, never a host called `C`. `\` separates as `/` does, so
+`.\h:x` and `\\nas\share\x` are local too. A host whose name is one
+letter needs a path that does not start with a separator, `h:photos`, or a
+longer name (`irsync server add`). `irsync h:` and `irsync list h` list
+the host `h`. `C:x` is read as host `C` and path `x`: irsync has no
+drive-relative paths. A trailing `\` on a local path copies its contents,
+as `/` does; on the remote side only `/` does.
+
+</div>
+
 An operand that starts with `[`, or with `USER@[`, is read by its brackets
 first:
 
@@ -54,6 +67,25 @@ The daemon reads `PATH` in this order:
 
 `.` and empty components are dropped. A `..` component or a NUL byte is
 refused.
+
+## On a Windows server
+
+A daemon on Windows reads `PATH` by Windows rules, whatever system the
+client runs:
+
+- `/` and `\` both separate. From a Unix shell, write `/`, which needs no
+  quotes: `myserver:C:/backup`.
+- An absolute path starts with a drive: `myserver:C:/backup/myclient`. A
+  path that starts with `/` or `\` alone is on the daemon's current drive,
+  the one it was started on; name the drive instead.
+- A relative path, and `~`, are under the profile folder of the daemon's
+  account (`%USERPROFILE%`): `myserver:Pictures` is
+  `%USERPROFILE%\Pictures`.
+- A `:` inside a component is refused: on Windows it names a drive or a
+  stream, never part of a name.
+- An export lies on a local NTFS, ReFS, exFAT or FAT32 drive, never on a
+  network share or a device. See
+  [Known limitations](limitations.md#windows).
 
 ## Exports decide access
 
@@ -89,12 +121,19 @@ irsync client set myclient all_paths=rw
 ```
 
 `irsync pair` does this for the client it pairs. `/` itself is never
-exported automatically. To sync the whole root as one tree, export it by hand
-and grant it:
+exported automatically, nor is a drive's root (`C:\`) on Windows. To sync
+the whole root as one tree, export it by hand and grant it:
 
 ```sh
 irsync export add root:/
 irsync grant add root myclient
+```
+
+On a Windows server, export a drive the same way:
+
+```powershell
+irsync export add c:C:\
+irsync grant add c myclient
 ```
 
 `irsync export add home:~` exports the home directory.
