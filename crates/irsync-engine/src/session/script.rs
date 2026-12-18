@@ -126,13 +126,22 @@ pub(super) struct Gate {
 impl Gate {
     /// A gate at `step`, and the hook that waits on it.
     pub fn hold(step: Step) -> (Gate, HoldHook) {
+        Self::hold_from(step, 1)
+    }
+
+    /// [`Self::hold`] from the `n`-th time a file reaches `step`; the
+    /// times before pass.
+    pub fn hold_from(step: Step, n: u32) -> (Gate, HoldHook) {
+        let arrived = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (reach_tx, reached) = tokio::sync::watch::channel(0u32);
         let (open, open_rx) = tokio::sync::watch::channel(false);
         let reach_tx = std::sync::Arc::new(reach_tx);
         let hook: HoldHook = std::sync::Arc::new(move |s, _path| {
             let (reach_tx, mut open_rx) = (reach_tx.clone(), open_rx.clone());
+            let early =
+                s != step || arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 < n;
             Box::pin(async move {
-                if s != step {
+                if early {
                     return;
                 }
                 reach_tx.send_modify(|n| *n += 1);
@@ -154,6 +163,18 @@ impl Gate {
     pub fn open(&self) {
         let _ = self.open.send(true);
     }
+}
+
+/// One hook that runs `a`, then `b` (gates at two steps).
+#[allow(dead_code)] // first used by the Checking rows
+pub(super) fn holds(a: HoldHook, b: HoldHook) -> HoldHook {
+    std::sync::Arc::new(move |s, path| {
+        let (fa, fb) = (a(s, path), b(s, path));
+        Box::pin(async move {
+            fa.await;
+            fb.await;
+        })
+    })
 }
 
 /// Waits until `log` (the receiver's events, see [`SideHooks::events`])

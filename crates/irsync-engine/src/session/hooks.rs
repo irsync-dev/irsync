@@ -137,8 +137,9 @@ pub type FirstChunkHook =
 pub type PathHook =
     Arc<dyn Fn(&RelPath) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
 
-/// A step of a file's handling on the receiver that a test can hold or
-/// make fail (see [`SideHooks::hold`] and [`SideHooks::fail`]).
+/// A step of a file's handling that a test can hold or make fail (see
+/// [`SideHooks::hold`] and [`SideHooks::fail`]): the receiver's first,
+/// then the sender's.
 #[cfg(feature = "test-hooks")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -150,6 +151,13 @@ pub enum Step {
     Verify,
     /// Placing the verified file, or settling the destination in place.
     Commit,
+    /// Sender: hashing the file into a chunk list, after its stat and
+    /// before it is read.
+    Hash,
+    /// Sender: sending the chunks the receiver asked for.
+    Send,
+    /// Sender: the checks before it lets the receiver place the file.
+    Check,
 }
 
 /// Test hook: runs at the start of a step's task (see [`SideHooks::hold`]).
