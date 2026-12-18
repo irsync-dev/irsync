@@ -96,6 +96,12 @@ def check_mdbook():
     return mdbook
 
 
+# The margin d2 leaves around each diagram, in its pixels. d2's own is 100,
+# which the page's margins make far too wide. mdbook-d2 has no setting for
+# it, but d2 reads D2_PAD, and mdbook-d2 runs d2 with mdbook's environment.
+D2_PAD = "10"
+
+
 def check_d2():
     """mdbook-d2 and d2, which draw the book's diagrams (```d2 blocks). d2
     at exactly the version CI uses, as mdbook is: another d2 lays out the
@@ -168,7 +174,8 @@ def build(out, local):
             except Fail:
                 raise Fail(f"cannot build the book of {version}") from None
         tool("label_book.py", work, path, version, commit, state)
-        run(mdbook, "build", work, "-d", os.path.join(out, path))
+        run(mdbook, "build", work, "-d", os.path.join(out, path),
+            env=dict(os.environ, D2_PAD=D2_PAD))
         # The book uses the system font stacks from the tokens. The empty
         # theme/fonts/fonts.css keeps mdbook's web fonts out; drop that file
         # too, and its link from every page.

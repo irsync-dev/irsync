@@ -615,3 +615,82 @@ html .hljs-deletion {
   color: var(--ir-muted);
   font-weight: 400;
 }
+
+/* Diagrams (```d2 blocks, drawn by mdbook-d2 at build time; see "Diagrams"
+   in contributing/website.md). d2 draws in its own colours, but marks each
+   colour with a class named after its slot in d2's theme (fill-N1,
+   stroke-B1 ...), so these rules repaint the slots with the tokens and the
+   drawing follows the book's theme. Each drawing's own <style> scopes its
+   rules to .d2-<number>; "html" makes these more specific than those.
+   Box outlines and lines are muted, not rule: a graphic someone has to read
+   wants 3:1 against its ground, and rule is a hairline colour. The text is
+   Barlow, the face for anything you scan; d2 measured it in Source Sans,
+   which is about as wide, and each label is centred, so it still fits. */
+/* mdbook-d2 puts each drawing in a <pre>, which would frame it as a code
+   block; a diagram stands on the page without a frame. It still scrolls
+   sideways when it is wider than the page. */
+.content main pre:has(> svg[data-d2-version]) {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+html .d2-svg .text,
+html .d2-svg .text-bold,
+html .d2-svg .text-italic {
+  font-family: var(--ir-font-display);
+}
+
+html .d2-svg .text-bold {
+  font-weight: 600;
+}
+
+html .d2-svg :is(.text-mono, .text-mono-bold, .text-mono-italic) {
+  font-family: var(--ir-font-mono);
+}
+
+/* Text: ink, and muted for the labels on lines. */
+html .d2-svg .fill-N1 { fill: var(--ir-ink); }
+html .d2-svg .fill-N2,
+html .d2-svg .fill-N3 { fill: var(--ir-muted); }
+/* The background and the wash behind a line's label: the page. */
+html .d2-svg .fill-N7 { fill: var(--ir-ground); }
+/* Neutral fills: d2 fills a diamond or a hexagon in grey. Their shape
+   tells them apart already; they stay raised, like a box. */
+html .d2-svg :is(.fill-N4, .fill-N5, .fill-N6) { fill: var(--ir-raised); }
+html .d2-svg :is(.stroke-N1, .stroke-N2, .stroke-N3, .stroke-N4, .stroke-N5) {
+  stroke: var(--ir-muted);
+}
+
+/* Boxes: raised, on the page. An area that holds others (B4, the first
+   level) is a well in the page's own tone. d2 fills the boxes inside it
+   with B5, the same as an area one level deeper, so B5 stays raised. */
+html .d2-svg :is(.fill-B5, .fill-B6) { fill: var(--ir-raised); }
+html .d2-svg :is(.fill-B3, .fill-B4) { fill: var(--ir-ground); }
+/* Outlines, lines and arrowheads. */
+html .d2-svg :is(.stroke-B1, .stroke-B2, .stroke-B3) { stroke: var(--ir-muted); }
+html .d2-svg :is(.fill-B1, .fill-B2) { fill: var(--ir-muted); }
+
+/* Nearly square corners, as everywhere: ELK draws a box at 6px. */
+html .d2-svg .shape > rect {
+  rx: var(--ir-radius-md);
+}
+
+/* A box that stands out, by `class:` in the diagram, on the book's soft
+   grounds: aqua-soft for the outcome you want, warn-soft and danger-soft
+   for what is slow, costs or stops. The text on them stays ink. */
+html .d2-svg .aqua-soft > .shape > * { fill: var(--ir-aqua-soft); }
+html .d2-svg .warn-soft > .shape > * { fill: var(--ir-warn-soft); }
+html .d2-svg .danger-soft > .shape > * { fill: var(--ir-danger-soft); }
+
+/* The route the data takes, the one use of the accent: a line or box with
+   `class: route` in the diagram (see contributing/website.md). */
+html .d2-svg .route .connection.stroke-B1,
+html .d2-svg .route .connection.stroke-B2,
+html .d2-svg .route .shape :is(.stroke-B1, .stroke-B2) {
+  stroke: var(--ir-aqua);
+}
+
+html .d2-svg .route .connection:is(.fill-B1, .fill-B2) {
+  fill: var(--ir-aqua);
+}

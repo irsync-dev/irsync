@@ -155,7 +155,9 @@ the landing page and mdbook's theme in the book.
 
 The commands are the content. A real command on a dark terminal strip,
 copyable in one click, says more than any illustration. There are no
-pictures, gradients, or decorative icons beyond the logo mark.
+pictures, gradients, or decorative icons beyond the logo mark. The one
+drawing the book allows is a diagram that shows how something works, drawn
+in the same flat tokens (see Diagrams under Components).
 
 **Key Characteristics:**
 - Flat, borders and tone instead of shadows.
@@ -172,7 +174,8 @@ single-mode yellow held back for warnings.
 
 ### Primary
 - **Multimode Aqua** (`aqua`): the fibre-jacket aqua as a fill. The route
-  line that joins the Get started steps, and its stations. Never text.
+  line that joins the Get started steps, and its stations; in the book,
+  the route the data takes in a diagram. Never text.
 - **Aqua Ink** (`aqua-ink`): the same aqua deepened to read as text. Every
   link, the primary button, the focus outline. The one colour of action.
 - **On Aqua** (`on-aqua`): text on an aqua or aqua-ink fill.
@@ -197,7 +200,8 @@ single-mode yellow held back for warnings.
 ### Book only
 - `warn-ink` / `warn-soft` and `danger-ink` / `danger-soft`: warning
   and caution notes and code highlighting in the book. `aqua-soft`: search
-  matches and menu hover in the book. The landing page uses none of them.
+  matches and menu hover in the book. All three soft grounds also mark a
+  box in a diagram that stands out. The landing page uses none of them.
 - `error` / `on-error`: daisyUI's error colour; nothing on the landing
   page uses it today.
 
@@ -332,6 +336,30 @@ and semibold; versions are muted.
 ### Links in text
 Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 
+### Diagrams
+Book only. A diagram earns its place when a mechanism is hard to follow
+in words alone: who talks to whom, what moves where, in what order. It is
+never decoration, and the words next to it make the same point, so a reader
+who cannot see it, or reads the man page, loses nothing.
+
+Diagrams are ```d2 blocks that mdbook-d2 draws into the page at build
+time, and `book/theme/irsync.css` repaints them from the tokens, so they
+follow the book's theme like the rest of the page:
+- Boxes are `raised` with a `muted` outline at 4px corners; a box that
+  holds others is a well in `ground`. Lines and arrowheads are `muted`:
+  a graphic someone has to read keeps 3:1 against its ground, which
+  `rule` does not.
+- Labels in Barlow: `ink` on boxes, `muted` on lines.
+- The route the data takes is the one line in `aqua` (`class: route`),
+  as the route on the landing page.
+- A box that stands out takes a soft ground by class: `aqua-soft` for the
+  outcome you want, `warn-soft` for what is slow or costs, `danger-soft`
+  for what stops or is refused.
+- No colours of a diagram's own (`style.fill`, `style.stroke`,
+  `style.font-color`): they do not follow the dark theme.
+- ELK lays out a new diagram (`layout-engine: elk`), for straight lines
+  and square bends.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -342,6 +370,8 @@ Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 - **Do** keep text at 4.5:1 or better on its ground, and touch targets at
   44px on a coarse pointer.
 - **Do** keep the page working without script; script only adds buttons.
+- **Do** draw a diagram where a mechanism is hard to follow in words, by
+  the rules under Diagrams, and say the same next to it.
 
 ### Don't:
 - **Don't** use signal yellow for anything but the beta badge and note, or
@@ -350,4 +380,6 @@ Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 - **Don't** round corners past 4px, or use pill shapes.
 - **Don't** set running text in Barlow or headings in Atkinson Hyperlegible
   Next.
-- **Don't** add illustrations, stock imagery or decorative icons.
+- **Don't** add illustrations, stock imagery or decorative icons. A
+  diagram that explains is not an illustration; one that only decorates is.
+- **Don't** give a diagram colours of its own; use the classes.

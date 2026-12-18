@@ -407,11 +407,29 @@ prints no version, so `dev-setup.sh` installs it when it is missing and
 takes any copy it finds; to replace an older one, delete it and run
 `dev-setup.sh` again. CI always installs the pinned one.
 
-Two things to know when you draw one:
+What to know when you draw one:
 
-- d2 draws in its own default colours and font, on a light background,
-  in every theme of the book. The font comes with each drawing, about
-  50 KB.
+- d2 draws in its own colours, but marks each colour with a class named
+  after its place in d2's theme (`fill-N1`, `stroke-B1` and so on).
+  [`irsync.css`](../../../book/theme/irsync.css) repaints those classes
+  with the [design tokens](../../../docs/DESIGN.md), so a drawing follows the
+  book's light and dark themes like the rest of the page. The text is
+  Barlow. d2 measures it in its own font, which is about as wide; the
+  font still comes with each drawing, about 50 KB, unused.
+- Colour comes from classes, never from the diagram itself: a
+  `style.fill` or `style.stroke` stays the same in the dark theme, where
+  it no longer fits. Give the line or box the data takes `class: route`
+  (aqua), and a box that stands out `class: aqua-soft` (the outcome you
+  want), `warn-soft` (slow or costly) or `danger-soft` (stops or is
+  refused). A class needs no `classes:` block in the diagram.
+- d2 leaves a margin of 10 of its pixels around each drawing, not its
+  usual 100: [`build.py`](../../../site/build.py) sets `D2_PAD` for it.
+  A bare `mdbook build` draws the wide margin.
+- Start a new diagram with `vars: { d2-config: { layout-engine: elk } }`.
+  ELK, one of d2's layout engines, draws straight lines with square bends.
+- Say the same in words next to it, so the page still makes sense without
+  the drawing. [`docs/DESIGN.md`](../../../docs/DESIGN.md), under
+  "Diagrams", has the rest of the rules.
 - The man pages are built from some of the book's chapters (see
   [`build-man.py`](../../../tools/build-man.py)), and pandoc shows a d2 block there as
   code. Keep diagrams out of those chapters, or say the same in words
