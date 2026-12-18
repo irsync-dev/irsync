@@ -15,19 +15,30 @@ and its API at [docs.rs/iroh](https://docs.rs/iroh).
 ## The stack
 
 The layers of a connection, each with what it carries and where it is
-implemented. Read it from the bottom up: above the line is irsync's own
-protocol, below it is iroh.
+implemented. Read it from the bottom up: the upper group is irsync's own
+protocol, the lower one is iroh.
 
-```text
-  irsync messages     Hello, SenderFrame, DataChunk, ...   crates/irsync-proto/proto/irsync/v1/
-  frames              varint length + one protobuf         net/frame.rs
-  ------------------------------------------------------------------------
-  QUIC streams        control, listing, data               session/, data_stream.rs
-  QUIC connection     RFC 9000, multipath extension        iroh
-  TLS 1.3 in QUIC     RFC 8446, RFC 9001, RFC 7250, ALPN   iroh
-  paths               direct UDP (hole punched) or relay   iroh
-  finding the peer    EndpointId -> addresses              iroh lookups
-  identity            Ed25519 key pair                     iroh, identity.rs
+```d2
+grid-columns: 1
+grid-gap: 12
+irsync: "irsync's protocol" {
+  style.font-size: 16
+  grid-columns: 1
+  grid-gap: 0
+  msgs: "irsync messages: Hello, SenderFrame, DataChunk, ...\ncrates/irsync-proto/proto/irsync/v1/" {width: 560}
+  frames: "frames: varint length + one protobuf\nnet/frame.rs" {width: 560}
+}
+iroh: "iroh" {
+  style.font-size: 16
+  grid-columns: 1
+  grid-gap: 0
+  streams: "QUIC streams: control, listing, data\nsession/, data_stream.rs" {width: 560}
+  conn: "QUIC connection: RFC 9000, multipath extension" {width: 560}
+  tls: "TLS 1.3 in QUIC: RFC 8446, RFC 9001, RFC 7250, ALPN" {width: 560}
+  paths: "paths: direct UDP (hole punched) or relay" {width: 560}
+  find: "finding the peer: EndpointId to addresses" {width: 560}
+  id: "identity: Ed25519 key pair\nidentity.rs" {width: 560}
+}
 ```
 
 irsync configures iroh in [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs);
@@ -345,6 +356,39 @@ bytes), from a client to a daemon on the same machine, into an empty export
 ```sh
 RUST_LOG=info,irsync::wire=trace irsync -av --address 127.0.0.1:57528 ./src/ <daemon-id>:photos/
 ```
+
+The whole exchange, before the trace goes through it step by step. Each
+group names the stream its messages take; the file data is the line in
+aqua:
+
+```d2
+shape: sequence_diagram
+client
+daemon
+handshake: "control stream" {
+  client -> daemon: "Hello: push into photos"
+  daemon -> client: "HelloReply: the session id"
+}
+listing: "listing stream" {
+  client -> daemon: "its listing: the directory, a.txt, b.txt"
+  daemon -> client: "its listing: the directory"
+}
+plan: "control stream" {
+  daemon -> client: "PlanItem a.txt, PlanItem b.txt"
+  client -> daemon: "ChunkListStart for each"
+  daemon -> client: "NeedChunks: chunk 0 of each"
+}
+data: "data streams 2 and 6" {
+  client -> daemon: "DataChunk: a.txt and b.txt, side by side" {class: route}
+}
+place: "control stream" {
+  daemon -> client: "MayPlace a.txt, b.txt"
+  client -> daemon: "PlaceVerdict: unchanged"
+  daemon -> client: "FileAck DONE, for each"
+  daemon -> client: "SessionDone: 2 files, 18 bytes"
+}
+```
+
 
 These are the client's `irsync::wire` lines, trimmed to fit: the timestamp,
 the log span and the fields that are the same on every line (`side`, `conn`,

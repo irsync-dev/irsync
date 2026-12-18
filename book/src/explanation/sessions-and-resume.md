@@ -39,6 +39,31 @@ receiver reads each recorded chunk of the `.part` back, checks it against its
 hash, and requests only the rest. Chunks that were written but not yet
 recorded are requested again.
 
+A session can outlive several connections. Each new one names the session in
+its `Hello`, and both sides carry on from what they saved:
+
+```d2
+grid-columns: 1
+grid-gap: 40
+conns: "one session, over three connections" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 70
+  c1: "connection 1\nHello: a new session" {class: danger-soft}
+  c2: "connection 2\nHello with the session id" {class: danger-soft}
+  c3: "connection 3\nHello with the session id\nto the end" {class: aqua-soft}
+  c1 -> c2: "drops"
+  c2 -> c3: "drops"
+}
+state: "saved every 2 s: the plan, and how far each file got" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 24
+  client: "client: in the index\nof its local root"
+  daemon: "daemon: in the index of the export,\nwith the verified ranges of each .part"
+}
+```
+
 A chunk is up to 1 MiB, and it travels in pieces of 64 KiB. The receiver
 writes each piece into the `.part` as it arrives, so a chunk that was cut off
 continues after its last piece: the request says how many of its bytes the

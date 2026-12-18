@@ -120,6 +120,31 @@ edit. irsync narrows that to blocks:
   does not verify (the old file changed in place, a hostile operation list, a
   collision of the 8-byte hash) is requested again, without a basis.
 
+The basis of a missing chunk of length `n` at offset `o`: the old file's
+bytes around the place the chunk has in the new file, from one chunk length
+before it to two after.
+
+```d2
+grid-columns: 1
+grid-gap: 24
+new: "new file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "0 to o" {width: 300; height: 56}
+  m: "missing\nchunk" {width: 120; height: 56; class: warn-soft}
+  b: "" {width: 240; height: 56}
+}
+old: "old file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "" {width: 180; height: 56}
+  r: "basis: o - n to o + 2n" {width: 360; height: 56; class: aqua-soft}
+  b: "" {width: 120; height: 56}
+}
+```
+
 The integration tests in [`sub_chunk_delta.rs`](../../../crates/irsync/tests/sub_chunk_delta.rs) measure the
 bytes on the data path, which leave out the chunk list and the signatures:
 
