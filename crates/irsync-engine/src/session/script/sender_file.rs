@@ -246,6 +246,57 @@ async fn hashing_a_read_error_gives_up() {
     );
 }
 
+/// (none): `PlanItem` naming the root → `SourceError` (Given up).
+#[tokio::test(start_paused = true)]
+async fn planning_the_root_gives_up() {
+    let (mut rig, mut peer) = sender(archive, SideHooks::default()).await;
+    peer.plan(1, "", Action::Whole).await;
+    let e = expect_sent!(peer, SourceError);
+    assert_eq!(e.file_id, 1);
+    assert!(e.message.contains("not a listed regular file"), "{e:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// (none): `PlanItem` that breaks the rules → protocol error: `Error`,
+/// and the session ends. `plan` makes the receiver's plans; the message
+/// must contain `why`.
+async fn planning_fails_the_session(plans: &[(u64, &str)], why: &str) {
+    let files: &[(&str, &[u8])] = &[("a", b"a"), ("b", b"b")];
+    let (mut rig, mut peer) = sender_seeded(files, archive, SideHooks::default()).await;
+    for &(id, rel) in plans {
+        peer.plan(id, rel, Action::Whole).await;
+    }
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn planning_a_used_file_id_fails_the_session() {
+    planning_fails_the_session(&[(1, "a"), (1, "b")], "duplicate file id 1").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn planning_an_invalid_path_fails_the_session() {
+    planning_fails_the_session(&[(1, "../a")], "invalid path").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn planning_an_oversized_path_fails_the_session() {
+    let long = "x".repeat(64 * 1024 + 1);
+    planning_fails_the_session(&[(1, &long)], "has a path of 65537 bytes").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn planning_an_unlisted_path_fails_the_session() {
+    planning_fails_the_session(&[(1, "nope")], "did not list as a regular file").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn planning_a_file_twice_fails_the_session() {
+    planning_fails_the_session(&[(1, "a"), (2, "a")], "or one already planned").await;
+}
+
 /// The clock is paused and the network simulated for the sender too.
 #[tokio::test(start_paused = true)]
 async fn the_clock_is_paused_for_the_sender_too() {
