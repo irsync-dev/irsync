@@ -358,7 +358,8 @@ follow the book's theme like the rest of the page:
 - No colours of a diagram's own (`style.fill`, `style.stroke`,
   `style.font-color`): they do not follow the dark theme.
 - ELK lays out a new diagram (`layout-engine: elk`), for straight lines
-  and square bends.
+  and square bends; not a grid (`grid-rows`, `grid-columns`), which ELK
+  puts side by side.
 
 ## Do's and Don'ts
 

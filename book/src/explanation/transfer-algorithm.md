@@ -62,6 +62,40 @@ same path: for a moved or copied file, every chunk is found locally.
 
 ## The delta inside a chunk
 
+The sender cuts the file where its bytes say so, not at fixed offsets, so an
+edit moves only the cuts near it. Past the edit the cuts fall on the same
+bytes as before: the chunks there are the old chunks, further along in the
+file, and their hashes match. Only the chunk around the edit is missing.
+
+```d2
+grid-columns: 1
+grid-gap: 60
+old: "old file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "A" {width: 130}
+  b: "B" {width: 90}
+  c: "C" {width: 120}
+  d: "D" {width: 150}
+  e: "E" {width: 100}
+}
+new: "new file: bytes inserted in C" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "A" {width: 130}
+  b: "B" {width: 90}
+  c: "C', missing" {width: 170; class: warn-soft}
+  d: "D" {width: 150}
+  e: "E" {width: 100}
+}
+old.a -- new.a
+old.b -- new.b
+old.d -- new.d
+old.e -- new.e
+```
+
 A content-defined chunk resynchronises within about one chunk after an edit,
 so whole-chunk reuse alone would cost one or two chunks, 64 KiB to 1 MiB, per
 edit. irsync narrows that to blocks:

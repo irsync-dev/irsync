@@ -427,6 +427,9 @@ What to know when you draw one:
   A bare `mdbook build` draws the wide margin.
 - Start a new diagram with `vars: { d2-config: { layout-engine: elk } }`.
   ELK, one of d2's layout engines, draws straight lines with square bends.
+  Leave it out of a diagram built on a grid (`grid-rows`,
+  `grid-columns`): ELK sets the grid's rows side by side and runs the lines
+  through the boxes.
 - Say the same in words next to it, so the page still makes sense without
   the drawing. [`docs/DESIGN.md`](../../../docs/DESIGN.md), under
   "Diagrams", has the rest of the rules.
