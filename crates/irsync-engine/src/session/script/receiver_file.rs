@@ -1028,6 +1028,10 @@ async fn late_events_are_ignored() {
         late.digest.chunks.len() as u64
     );
     assert_eq!(peer.data_answer(id, &list.digest, 0).await, Some(0));
+    // A verdict, and a part of a list, for the placed file.
+    peer.send(verdict(id, may.gen, false)).await;
+    let parts = peer.chunk_list_parts(id, "a", 1);
+    peer.send(parts.msgs[1].clone()).await;
     peer.deliver(b.file_id, "b").await;
     let (done, outcome) = peer.finish(&mut rig).await;
     outcome.expect("the role ends cleanly");
@@ -1044,6 +1048,18 @@ async fn a_list_for_a_file_never_planned_fails_the_session() {
     let (e, err) = peer.failed(&mut rig).await;
     assert!(e.message.contains("never planned"), "{e:?}");
     assert!(format!("{err:#}").contains("never planned"), "{err:#}");
+}
+
+/// Any state: a later part of a chunk list for a file id never planned →
+/// `Error`; the session fails.
+#[tokio::test(start_paused = true)]
+async fn a_list_part_for_a_file_never_planned_fails_the_session() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, 67));
+    let parts = peer.chunk_list_parts(999, "a", 1);
+    peer.send(parts.msgs[1].clone()).await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("never planned"), "{e:?}");
 }
 
 /// Any state: a fourth list for one file → `Error`; the session fails.
