@@ -1,42 +1,159 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>irsync package repository</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-  pre { background: #f2f2f2; padding: 0.8rem; overflow-x: auto; }
-  @media (prefers-color-scheme: dark) { body { background: #151515; color: #ddd; } pre { background: #252525; } }
-</style>
-</head>
-<body>
-<h1>irsync package repository</h1>
-<p>Signed packages for <a href="https://irsync.org">irsync</a>, for Debian and Ubuntu (apt) and Fedora and RHEL (dnf), in three channels. <b>stable</b> has stable releases only.
-<b>beta</b> has beta and stable releases, and <b>alpha</b> all three: pick one channel per machine.
-The commands below are for stable; for another channel, see <a href="#channels">Other channels</a>.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>irsync packages for apt and dnf</title>
+    <meta
+      name="description"
+      content="The signed apt and dnf repositories of irsync, and the commands that set them up on Debian, Ubuntu, Fedora and RHEL."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/barlow-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <!-- The page at dist.irsync.org. packaging/repo_page.py writes it into the
+       packages repo and fills in the marked regions: the commands are for the
+       most stable channel that has a package, and the beta badge and note show
+       only while that is not stable. -->
+  <body>
+    <header>
+      <nav aria-label="Site">
+        <p>
+          <a class="home" href="https://irsync.org/"
+            ><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M13.2 18.8 21 11" stroke="currentColor" stroke-width="4" fill="none" /><circle cx="8.5" cy="23.5" r="5.5" fill="none" stroke="currentColor" stroke-width="4" /><circle cx="23.5" cy="8.5" r="7.5" fill="currentColor" /></svg>irsync</a
+          >
+          <!-- page:prerelease --><span class="badge"><!-- page:channel -->beta<!-- /page:channel --></span><!-- /page:prerelease -->
+        </p>
+        <ul>
+          <li><a href="https://irsync.org/book/">Documentation</a></li>
+          <li><a href="https://github.com/irsync-dev/irsync">Source</a></li>
+        </ul>
+      </nav>
+    </header>
 
-<h2>Debian, Ubuntu</h2>
-<pre>sudo install -d /etc/apt/keyrings
-sudo curl -fsSL https://dist.irsync.org/irsync.gpg -o /etc/apt/keyrings/irsync.gpg
-echo "deb [signed-by=/etc/apt/keyrings/irsync.gpg] https://dist.irsync.org/apt stable main" \
-  | sudo tee /etc/apt/sources.list.d/irsync.list
-sudo apt update
-sudo apt install irsync</pre>
+    <main>
+      <h1>Install irsync with apt or dnf</h1>
+      <p class="lede">
+        Signed packages for Debian, Ubuntu, Fedora and RHEL, on x86_64 and
+        arm64. They install <code>irsync</code> and <code>fileset</code>, and
+        new releases arrive with your system's updates.
+      </p>
+      <!-- page:prerelease --><p class="note" role="note">
+        <strong><!-- page:Channel -->Beta<!-- /page:Channel -->.</strong>
+        There is no stable release yet, so the commands below use the
+        <!-- page:channel -->beta<!-- /page:channel --> channel. It gets the stable release too, once that
+        is out. The command line and the protocol may still change: keep a
+        backup.
+        <a href="https://irsync.org/book/reference/limitations">Known limitations</a>.
+      </p><!-- /page:prerelease -->
 
-<h2>Fedora, RHEL</h2>
-<pre>sudo curl -fsSL https://dist.irsync.org/irsync.repo -o /etc/yum.repos.d/irsync.repo
-sudo dnf install irsync</pre>
+      <section aria-labelledby="apt">
+      <h2 id="apt">Debian, Ubuntu</h2>
+      <div class="cmd">
+        <pre><span class="prompt">$</span> <span class="copy">sudo install -d /etc/apt/keyrings</span>
+<span class="prompt">$</span> <span class="copy">sudo curl -fsSL https://dist.irsync.org/irsync.gpg -o /etc/apt/keyrings/irsync.gpg</span>
+<span class="prompt">$</span> <span class="copy">echo "deb [signed-by=/etc/apt/keyrings/irsync.gpg] https://dist.irsync.org/apt <!-- page:channel -->beta<!-- /page:channel --> main" \
+  | sudo tee /etc/apt/sources.list.d/irsync.list</span>
+<span class="prompt">$</span> <span class="copy">sudo apt update</span>
+<span class="prompt">$</span> <span class="copy">sudo apt install irsync</span></pre>
+      </div>
+      </section>
 
-<h2 id="channels">Other channels</h2>
-<p>For apt, write <code>beta</code> or <code>alpha</code> instead of <code>stable</code> in the
-<code>deb</code> line. For dnf, download <code>irsync-beta.repo</code> or <code>irsync-alpha.repo</code>
-instead of <code>irsync.repo</code>, and remove the others from <code>/etc/yum.repos.d</code>:</p>
-<pre>sudo curl -fsSL https://dist.irsync.org/irsync-beta.repo -o /etc/yum.repos.d/irsync-beta.repo</pre>
-<p>apt and dnf order a pre-release such as <code>0.2.0~beta.1</code> below the stable
-<code>0.2.0</code>, so the stable release replaces it when it comes out.</p>
+      <section aria-labelledby="dnf">
+      <h2 id="dnf">Fedora, RHEL</h2>
+      <div class="cmd">
+        <pre><span class="prompt">$</span> <span class="copy">sudo curl -fsSL https://dist.irsync.org/<!-- page:repo -->irsync-beta.repo<!-- /page:repo --> -o /etc/yum.repos.d/<!-- page:repo -->irsync-beta.repo<!-- /page:repo --></span>
+<span class="prompt">$</span> <span class="copy">sudo dnf install irsync</span></pre>
+      </div>
+      </section>
 
-<p>Both install <code>/usr/bin/irsync</code> and <code>/usr/bin/fileset</code>. The signing key is
-<a href="irsync.asc">irsync.asc</a> (key owner: irsync releases &lt;releases@irsync.org&gt;).</p>
-</body>
+      <section aria-labelledby="channels">
+      <h2 id="channels">Other channels</h2>
+      <p>
+        Pick one channel per machine. For apt, write its name in the
+        <code>deb</code> line. For dnf, download its file instead, and remove
+        the others from <code>/etc/yum.repos.d</code>.
+      </p>
+      <div class="table">
+        <table>
+          <thead>
+            <tr><th scope="col">Channel</th><th scope="col">Releases</th><th scope="col">File for dnf</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>stable</code></td><td>Stable only</td><td><a href="irsync.repo"><code>irsync.repo</code></a></td></tr>
+            <tr><td><code>beta</code></td><td>Beta and stable</td><td><a href="irsync-beta.repo"><code>irsync-beta.repo</code></a></td></tr>
+            <tr><td><code>alpha</code></td><td>All</td><td><a href="irsync-alpha.repo"><code>irsync-alpha.repo</code></a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        apt and dnf order a pre-release such as <code>0.2.0~beta.1</code> below
+        the stable <code>0.2.0</code>, so the stable release replaces it when
+        it comes out.
+      </p>
+      </section>
+
+      <section aria-labelledby="key">
+      <h2 id="key">Signing key</h2>
+      <p>
+        apt and dnf check every download against
+        <a href="irsync.asc"><code>irsync.asc</code></a>, the key of irsync
+        releases &lt;releases@irsync.org&gt;.
+        <a href="https://irsync.org/book/how-to/verify-a-download#the-apt-and-dnf-signing-key"
+          >Check its fingerprint</a
+        >
+        once, when you add the repository.
+      </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        irsync is built by
+        <a href="https://github.com/lambdanature/">Michael Wildpaner</a> under
+        the
+        <a href="https://github.com/irsync-dev/irsync/blob/main/LICENSE"
+          >MIT license</a
+        >.
+      </p>
+      <ul>
+        <li><a href="https://irsync.org/book/introduction#install">Other ways to install</a></li>
+        <li><a href="https://irsync.org/book/introduction#get-help">Get help</a></li>
+        <li><a href="mailto:security@irsync.org">Report a security problem</a></li>
+      </ul>
+    </footer>
+
+    <!-- Where the script says "Copied" for a screen reader. -->
+    <p id="copy-status" class="sr-only" role="status"></p>
+
+    <!-- Adds a Copy button to each strip, which copies all its commands
+         without the prompts. Without script the page is the same, minus the
+         buttons. -->
+    <script>
+      if (navigator.clipboard) {
+        const status = document.getElementById("copy-status");
+        for (const cmd of document.querySelectorAll(".cmd")) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Copy";
+          button.onclick = () => {
+            const lines = [...cmd.querySelectorAll(".copy")].map((c) => c.textContent);
+            navigator.clipboard.writeText(lines.join("\n")).then(() => {
+              button.textContent = status.textContent = "Copied";
+              setTimeout(() => {
+                button.textContent = "Copy";
+                status.textContent = "";
+              }, 1500);
+            });
+          };
+          cmd.append(button);
+        }
+      }
+    </script>
+  </body>
 </html>

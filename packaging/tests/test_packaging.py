@@ -343,7 +343,16 @@ class Tests(Base):
             self.assertNotIn(b"BEGIN PGP", f.read())
         with open(f"{repo}/irsync.repo") as f:
             self.assertIn("repo_gpgcheck=1", f.read())
-        self.assertTrue(os.path.isfile(f"{repo}/index.html"))
+        for name in ("index.html", "tokens.css", "style.css", "favicon.svg"):
+            self.assertTrue(os.path.isfile(f"{repo}/{name}"), name)
+
+    def test_the_page_shows_the_most_stable_channel_with_a_package(self):
+        repo = self.new_repo()
+        for version, channel in (("0.2.0-alpha.1", "alpha"), ("0.2.0-beta.1", "beta"),
+                                 ("0.2.0", "stable"), ("0.2.1-beta.1", "stable")):
+            self.update(repo, [version])
+            with open(f"{repo}/index.html") as f:
+                self.assertIn(f"https://dist.irsync.org/apt {channel} main", f.read(), version)
 
 
     def test_release_files_are_the_signed_repo_files(self):
