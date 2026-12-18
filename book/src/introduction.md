@@ -97,8 +97,8 @@ Both have three channels, like the install script: stable, beta (betas
 and stable releases) and alpha (all releases). Until v0.1.0 is out, use
 beta: `brew install irsync-dev/tap/irsync-beta`, or the `beta` channel on
 dist.irsync.org. Install only one of the three: each installs `irsync` and
-`fileset`. Pre-releases reach Homebrew, apt and dnf from the first one
-after v0.1.0-beta.10.
+`fileset`. Pre-releases reach Homebrew, apt and dnf from v0.1.0-beta.11
+on.
 
 On Windows 10 (version 1809 or later) and Windows 11, on x64 or ARM64,
 winget installs both programs and puts them on your `PATH`:
@@ -147,7 +147,7 @@ or newer. If you have no Rust yet, or an older one, get it from
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you have no Rust
-cargo install irsync@0.1.0-beta.10 fileset@0.1.0-beta.10
+cargo install irsync@0.1.0-beta.11 fileset@0.1.0-beta.11
 ```
 
 Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,

@@ -31,7 +31,7 @@ winget install irsync.irsync.beta
 On any other machine, build it from source with Rust's `cargo`:
 
 ```sh
-cargo install fileset@0.1.0-beta.10
+cargo install fileset@0.1.0-beta.11
 ```
 
 [Introduction](introduction.md#install) has the details and the other ways.
