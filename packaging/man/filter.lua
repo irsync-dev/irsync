@@ -1,10 +1,11 @@
 -- Pandoc filter for tools/build-man.sh: turns a page header and the book
 -- chapters after it into the sections of one man page.
 --
--- The page is roff (FORMAT "man"), or the same page as HTML or plain text
--- for Windows, which has no man, and for the HTML copies every release
--- ships. HTML keeps its links: a link into the book goes to the released
--- book, one to another page to that page's HTML file. Plain text gives
+-- The page is roff (FORMAT "man"), plain text for Windows, which has no
+-- man, or HTML for the man/ pages of the offline book every release ships
+-- (metadata "book" true, tools/build-book.py). HTML keeps its links: a link
+-- into the book goes to that page of the offline book, one to another man
+-- page to that page's HTML file beside it. Plain text gives
 -- URLs as the man page does.
 --
 -- The metadata field "platform" ("unix" unless set) picks the platform the
@@ -233,8 +234,11 @@ local function link(el, chapter, state, notes)
     return words
   end
   -- Another page of the book. The site serves x.html at x, and redirects
-  -- x.html there.
+  -- x.html there. In the offline book it is x.html, one level up from man/.
   local url = BOOK .. path:gsub("%.md$", "") .. (anchor ~= "" and "#" .. anchor or "")
+  if state.book then
+    url = "../" .. path:gsub("%.md$", ".html") .. (anchor ~= "" and "#" .. anchor or "")
+  end
   if HTML then
     return pandoc.Link(text, url)
   end
@@ -559,6 +563,9 @@ function Pandoc(doc)
     page = PAGE[chapters[1].path].page,
     headings = headings(chapters),
     linked = {},
+    -- "book": the page goes into man/ of the offline book
+    -- (tools/build-book.py), so a link into the book is relative.
+    book = doc.meta.book and stringify(doc.meta.book) == "true",
   }
   local out = pandoc.Blocks({})
   -- The header's own blocks; a code block in its SYNOPSIS is a synopsis.

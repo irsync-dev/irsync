@@ -1,4 +1,4 @@
-"""Tests for tools/build-man.sh --format html and --format text, and for the
+"""Tests for tools/build-man.sh --format book and --format text, and for the
 platform blocks of packaging/man/filter.lua.
 
 These need pandoc only, not mandoc, so they also run on Windows. A missing
@@ -46,9 +46,9 @@ class FormatTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="build-man-formats-")
-        cls.html = os.path.join(cls.tmp, "html")
+        cls.book = os.path.join(cls.tmp, "book")
         cls.text = os.path.join(cls.tmp, "text")
-        for out, args in ((cls.html, ["--format", "html"]),
+        for out, args in ((cls.book, ["--format", "book"]),
                           (cls.text, ["--format", "text", "--platform", "windows"])):
             r = build(SCRIPT, out, *args)
             if r.returncode:
@@ -58,32 +58,39 @@ class FormatTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def test_html_pages(self):
-        self.assertEqual(sorted(os.listdir(self.html)), sorted(p + ".html" for p in PAGES))
-        page = read(os.path.join(self.html, "irsync.1.html"))
-        self.assertIn('<h1 class="title">irsync(1)</h1>', page)
-        self.assertIn(f"irsync {VERSION}, {DATE}", page)
-        self.assertIn("<h1", page)
+    def test_book_fragments(self):
+        # Pieces that tools/build-book.py puts into the book's man/ pages:
+        # no page of their own, the book's page gives head and title.
+        self.assertEqual(sorted(os.listdir(self.book)), sorted(p + ".html" for p in PAGES))
+        for name in PAGES:
+            page = read(os.path.join(self.book, name + ".html"))
+            for tag in ("<html", "<head", "<body", "<style", "<title"):
+                self.assertNotIn(tag, page, name)
+        page = read(os.path.join(self.book, "irsync.1.html"))
         self.assertRegex(page, r"<h[12][^>]*>EXIT STATUS</h[12]>")
-
-    def test_html_links(self):
-        page = read(os.path.join(self.html, "irsync.1.html"))
-        # Another page by its file, the book by its released URL; no link
-        # into the book's sources.
-        self.assertIn('href="irsync.toml.5.html"', page)
-        self.assertIn('href="https://irsync.org/book/how-to/seed-the-index"', page)
-        self.assertIn('href="https://irsync.org/book/explanation/', page)
-        self.assertNotRegex(page, r'href="[^"]*\.md[#"]')
-        # The man page's URL notes are for text only.
-        self.assertNotIn("Clean up state: https://", page)
         # Nothing the man page needs is left as roff.
         self.assertNotIn(".br", re.sub(r"<[^>]+>", "", page).split())
 
-    def test_html_is_self_contained(self):
-        # It opens from disk, offline: no stylesheet, script or font fetched.
-        for name in PAGES:
-            page = read(os.path.join(self.html, name + ".html"))
-            self.assertNotRegex(page, r'<(link|script)[^>]+(href|src)="https?:', name)
+    def test_book_links(self):
+        page = read(os.path.join(self.book, "irsync.1.html"))
+        # Another man page by its file beside it in man/, the rest of the
+        # book by its page in the same offline book; nothing on irsync.org,
+        # and no link into the book's sources.
+        self.assertIn('href="irsync.toml.5.html"', page)
+        self.assertIn('href="../how-to/seed-the-index.html"', page)
+        self.assertIn('href="../explanation/', page)
+        # SEE ALSO still names the online book itself, but no page of it.
+        self.assertNotRegex(page, r'irsync\.org/book/[a-z]')
+        self.assertNotRegex(page, r'href="[^"]*\.md[#"]')
+        self.assertNotIn("Clean up state: https://", page)
+
+    def test_book_link_keeps_its_anchor(self):
+        page = read(os.path.join(self.book, "irsync.1.html"))
+        self.assertIn('href="../how-to/run-the-daemon.html#run-the-daemon-as-a-user-service"', page)
+
+    def test_html_is_gone(self):
+        r = build(SCRIPT, os.path.join(self.tmp, "x"), "--format", "html")
+        self.assertNotEqual(r.returncode, 0)
 
     def test_text_pages(self):
         self.assertEqual(sorted(os.listdir(self.text)), sorted(p + ".txt" for p in PAGES))
@@ -214,7 +221,7 @@ class CheckedInTextTests(unittest.TestCase):
         self.assertIn("tools/dev-setup.sh installs it", r.stderr)
 
     def test_check_is_for_text_only(self):
-        r = build(SCRIPT, WINDOWS_TEXT, "--format", "html", "--check")
+        r = build(SCRIPT, WINDOWS_TEXT, "--format", "book", "--check")
         self.assertEqual(r.returncode, 2)
         self.assertIn("--check needs --format text", r.stderr)
 
