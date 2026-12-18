@@ -944,3 +944,30 @@ async fn links_checked_outside_the_check_fails() {
     let m = sender_frame::Msg::LinksChecked(LinksChecked {});
     link_check_fails(false, vec![m], "LinksChecked outside the link check").await;
 }
+
+/// Any state but Done: `Error` from the sender → the session ends with
+/// it.
+#[tokio::test(start_paused = true)]
+async fn an_error_from_the_sender_ends_the_session() {
+    let (mut rig, mut peer, _) = links_listed(archive, &[], 61).await;
+    peer.send(sender_frame::Msg::Error(irsync_proto::v1::Error {
+        message: "boom".into(),
+        ..Default::default()
+    }))
+    .await;
+    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    assert!(
+        err.downcast_ref::<PeerError>().is_some_and(|e| e.0 == "boom"),
+        "{err:#}"
+    );
+}
+
+/// Any state but Done: the sender ends its control stream without the
+/// session being over → transport error.
+#[tokio::test(start_paused = true)]
+async fn the_sender_ending_its_stream_is_a_transport_error() {
+    let (mut rig, mut peer, _) = links_listed(archive, &[], 62).await;
+    peer.end_ctl();
+    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    assert!(err.downcast_ref::<TransportError>().is_some(), "{err:#}");
+}

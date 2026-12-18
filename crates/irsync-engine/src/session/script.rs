@@ -1303,6 +1303,19 @@ impl FakeSender {
         (e, outcome.expect_err("the session fails"))
     }
 
+    /// Ends the control stream, as a sender that stops early.
+    pub fn end_ctl(&mut self) {
+        let _ = self.ctl.finish();
+    }
+
+    /// Waits for the role to end on its own: its result.
+    pub async fn role_end(self, rig: &mut Rig) -> anyhow::Result<Outcome> {
+        let role = rig.role.take().expect("the role");
+        within("the role's end", role)
+            .await
+            .expect("the role panicked")
+    }
+
     /// Takes the receiver's `SessionDone`, ends this side of the control
     /// stream and waits for the role to end. The rig stays, with its root.
     pub async fn finish(mut self, rig: &mut Rig) -> (SessionDone, anyhow::Result<Outcome>) {
