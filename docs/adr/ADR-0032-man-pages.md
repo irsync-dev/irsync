@@ -490,6 +490,11 @@ it changes nothing.
 
 ### 10. The manual on Windows, `irsync man`, and HTML copies (2026-12-09)
 
+> **Changed by [ADR-0051](ADR-0051-ship-the-book-offline.md):** the three
+> HTML pages are now built by mdbook, as part of the whole book, which every
+> release ships in `doc/book/`. `--html` opens `doc/book/man/PAGE.html`,
+> and `irsync pair` sends no HTML. The rest of this section stands.
+
 Windows has no `man`, so a Windows install had no offline reference
 beyond `--help`. [#546](https://github.com/irsync-dev/irsync/issues/546), a follow-up of [#369](https://github.com/irsync-dev/irsync/issues/369), set the following,
 and [#555](https://github.com/irsync-dev/irsync/pull/555) built it.

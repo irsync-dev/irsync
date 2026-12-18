@@ -27,8 +27,8 @@ states what a completed sync promises, and how you can check it yourself.
 Pick one way. Every package contains both `irsync` and `fileset`.
 
 The install script puts both in `~/.local/bin`, the man pages in
-`~/.local/share/man` and the same pages as HTML in
-`~/.local/share/doc/irsync`:
+`~/.local/share/man` and this book, with the man pages as HTML inside it,
+in `~/.local/share/doc/irsync/book`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh
@@ -51,7 +51,7 @@ If none of them can, it warns and goes on. Add `--require-signature` (next to
 v0.1.0-beta.5 have no signatures, so the script never installs them.
 
 Then `man irsync`, `man fileset` and `man irsync.toml` work, and so does
-`irsync man`; `irsync man --html` opens the HTML copy. The script
+`irsync man`; `irsync man --html` opens the page in the book. The script
 never edits your shell startup files. If `~/.local/bin` is not on your
 `PATH`, it says how to add it; on Linux, logging out and in again is
 usually enough.

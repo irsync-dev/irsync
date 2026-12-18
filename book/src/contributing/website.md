@@ -244,6 +244,27 @@ branch that was built, `main` on staging.
 `https://dev.irsync.org/VERSIONS` shows what staging holds. The promote reads it (see
 [Promoting to irsync.org](#promoting-to-irsyncorg)).
 
+### The offline book
+
+Every release archive also carries the book, to read without a network, in
+`doc/book/` ([ADR-0051](../../../docs/adr/ADR-0051-ship-the-book-offline.md)).
+[`tools/build-book.sh [--platform unix|windows] OUTDIR`](../../../tools/build-book.py)
+builds it into `OUTDIR/book/`, with a `book.json` that names its version,
+platform and commit. It is the same book as on the site, with these
+differences:
+
+- the man pages are inside it, under `man/`, as pandoc builds them
+  (`tools/build-man.sh --format book`) for that platform;
+- no version switcher, no print page, no "edit this page" links, and the
+  web fonts are left out, so it opens from `file:///`;
+- the logo links to `https://irsync.org/`, and links to the repository go
+  to GitHub at the release's tag, as on the site.
+
+[`book.yml`](../../../.github/workflows/book.yml) builds the Unix and the
+Windows book once, on Linux, for every release build, which takes it
+through `IRSYNC_BOOK_DIR`. To look at it, open `OUTDIR/book/index.html` in
+a browser.
+
 ### Linking from the landing page
 
 The landing page is built from `main`, and `/book/` from a release. Link
