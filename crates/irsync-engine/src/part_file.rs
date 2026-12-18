@@ -513,6 +513,30 @@ fn names_file(held: FileId, part: &At) -> io::Result<bool> {
     })
 }
 
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    static BUSY_WAIT_FOR: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test hook: runs `f` with a busy `.part` waited for `wait` instead of
+/// [`BUSY_WAIT`] (on this thread, which opens the `.part` inside `f`).
+#[cfg(feature = "test-hooks")]
+pub(crate) fn with_busy_wait<T>(wait: Option<Duration>, f: impl FnOnce() -> T) -> T {
+    BUSY_WAIT_FOR.with(|c| c.set(wait));
+    let out = f();
+    BUSY_WAIT_FOR.with(|c| c.set(None));
+    out
+}
+
+/// How long to wait for a busy `.part`.
+fn busy_wait() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some(d) = BUSY_WAIT_FOR.with(std::cell::Cell::get) {
+        return d;
+    }
+    BUSY_WAIT
+}
+
 /// Opens and locks the `.part`, waiting up to [`BUSY_WAIT`] for another
 /// holder: a finalize that outlived its connection releases the lock when it
 /// finishes. The lock is only kept on a regular file the path still names
@@ -521,6 +545,7 @@ fn names_file(held: FileId, part: &At) -> io::Result<bool> {
 /// another writer may still have been growing it.
 fn open_locked_part(part: &At, activity: &AtomicU64) -> io::Result<(File, Stat)> {
     let start = Instant::now();
+    let busy_wait = busy_wait();
     loop {
         // A momentary descriptor shortage is waited out rather than failing
         // the file (see `fs::transient`).
@@ -538,7 +563,7 @@ fn open_locked_part(part: &At, activity: &AtomicU64) -> io::Result<(File, Stat)>
                     return Ok((file, meta));
                 }
             }
-            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < BUSY_WAIT => {
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < busy_wait => {
                 drop(file);
                 activity.fetch_add(1, Ordering::Relaxed);
                 std::thread::sleep(BUSY_RETRY);

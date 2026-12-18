@@ -23,7 +23,7 @@ use tokio::task::JoinHandle;
 
 use super::engine::{run_role, test_ctx_with, RoleOpts, TestCtx, TestNet};
 use super::parts::{self, ListStat};
-use super::{listing_stream, Outcome, SideHooks};
+use super::{listing_stream, EventLog, FailHook, HoldHook, Outcome, SideHooks, Step};
 use crate::fs::paths::RelPath;
 use crate::net::frame::{read_msg, write_msg};
 use crate::net::tap::StreamTap;
@@ -70,7 +70,82 @@ macro_rules! expect_msg {
     };
 }
 
+/// [`expect_msg!`] after any `ListRoom`s, which it adds up: the
+/// message, and the room they returned.
+macro_rules! expect_after_room {
+    ($peer:expr, $v:ident) => {{
+        let mut room = 0u64;
+        loop {
+            match $peer.recv().await {
+                irsync_proto::v1::receiver_frame::Msg::ListRoom(r) => room += r.records,
+                irsync_proto::v1::receiver_frame::Msg::$v(m) => break (m, room),
+                other => panic!("expected {}, got {other:?}", stringify!($v)),
+            }
+        }
+    }};
+}
+
 mod receiver_file;
+
+/// Holds every file at one step until the test opens it (see
+/// [`SideHooks::hold`]).
+pub(super) struct Gate {
+    reached: tokio::sync::watch::Receiver<u32>,
+    open: tokio::sync::watch::Sender<bool>,
+}
+
+impl Gate {
+    /// A gate at `step`, and the hook that waits on it.
+    pub fn hold(step: Step) -> (Gate, HoldHook) {
+        let (reach_tx, reached) = tokio::sync::watch::channel(0u32);
+        let (open, open_rx) = tokio::sync::watch::channel(false);
+        let reach_tx = std::sync::Arc::new(reach_tx);
+        let hook: HoldHook = std::sync::Arc::new(move |s, _path| {
+            let (reach_tx, mut open_rx) = (reach_tx.clone(), open_rx.clone());
+            Box::pin(async move {
+                if s != step {
+                    return;
+                }
+                reach_tx.send_modify(|n| *n += 1);
+                let _ = open_rx.wait_for(|o| *o).await;
+            })
+        });
+        (Gate { reached, open }, hook)
+    }
+
+    /// Waits until a file has reached the step.
+    pub async fn reached(&self) {
+        let mut r = self.reached.clone();
+        within("a file at the gate", r.wait_for(|n| *n > 0))
+            .await
+            .expect("the hook is gone");
+    }
+
+    /// Lets every file through, now and later.
+    pub fn open(&self) {
+        let _ = self.open.send(true);
+    }
+}
+
+/// Waits until `log` (the receiver's events, see [`SideHooks::events`])
+/// holds `what` at least `n` times.
+pub(super) async fn seen(log: &EventLog, what: &str, n: usize) {
+    within(&format!("{n} times {what}"), async {
+        loop {
+            let count = log.lock().unwrap().iter().filter(|e| *e == what).count();
+            if count >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
+/// A hook that makes `step` fail for every file.
+pub(super) fn fail_at(step: Step) -> FailHook {
+    std::sync::Arc::new(move |s, _path| s == step)
+}
 
 /// The role's options for an archive run (`-a` without owners, devices
 /// and specials): recursive, links, permissions and times.
@@ -327,6 +402,29 @@ impl FakeSender {
             let _ = s.stopped().await;
         })
         .await;
+    }
+
+    /// Answers the receiver's requests for one file until it sends
+    /// `MayPlace`: skips `ChunkBasis` frames and sends the chunks each
+    /// `NeedChunks` asks for. Returns every chunk asked for, in order, and
+    /// the `MayPlace`.
+    pub async fn serve(
+        &mut self,
+        file_id: u64,
+        d: &FileDigest,
+    ) -> (Vec<u32>, irsync_proto::v1::MayPlace) {
+        let mut asked = Vec::new();
+        loop {
+            match self.recv().await {
+                receiver_frame::Msg::ChunkBasis(_) => {}
+                receiver_frame::Msg::Need(n) => {
+                    self.data(file_id, d, &n.chunk_idx).await;
+                    asked.extend(n.chunk_idx);
+                }
+                receiver_frame::Msg::MayPlace(m) => return (asked, m),
+                other => panic!("expected ChunkBasis, Need or MayPlace, got {other:?}"),
+            }
+        }
     }
 
     /// The whole plain path of one file from its `PlanItem`: list, every

@@ -6,8 +6,27 @@ use std::time::Duration;
 
 use irsync_proto::v1::{file_ack::Status, plan_item::Action};
 
-use super::{archive, receiver, receiver_seeded, verdict};
+use super::{archive, fail_at, receiver, receiver_seeded, seen, verdict, Gate, List};
 use crate::session::SideHooks;
+use crate::session::{EventLog, Step};
+
+/// `l` with its whole-file hash spoiled.
+fn spoiled(mut l: List) -> List {
+    if let Some(irsync_proto::v1::sender_frame::Msg::ChunkListStart(s)) = l.msgs.first_mut() {
+        s.whole_hash.as_mut().expect("a whole-file hash").bytes[0] ^= 0xff;
+    }
+    l
+}
+
+/// Sets the mtime of `path` to `secs` after the epoch.
+fn set_mtime(path: &std::path::Path, secs: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
 
 /// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
 const SEVERAL: usize = 2 * 1024 * 1024 + 1;
@@ -174,6 +193,216 @@ async fn planning_waits_for_room_in_flight() {
     let (done, outcome) = peer.finish(&mut rig).await;
     outcome.expect("the role ends cleanly");
     assert_eq!(done.files_placed, 2);
+}
+
+/// Opening: `DELTA`, and the destination already holds the content →
+/// an empty `NeedChunks`, then `MayPlace` (Confirming); settled in place
+/// once the verdict is in.
+#[tokio::test(start_paused = true)]
+async fn opening_delta_identical_settles_after_the_verdict() {
+    let content = bytes(SEVERAL, 6);
+    let seed: &[(&str, &[u8])] = &[("a", &content)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    let dest = rig.t.root().join("a");
+    peer.write("a", &content);
+    set_mtime(&peer.src.path().join("a"), 2_000_000_000);
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.action, Action::Delta as i32);
+    let list = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    assert!(need.chunk_idx.is_empty(), "{need:?}");
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::Done as i32);
+    assert_eq!(ack.matched, content.len() as u64);
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    // Settled in place: no file was transferred.
+    assert_eq!(done.files_placed, 0);
+    let mtime = std::fs::metadata(&dest).unwrap().modified().unwrap();
+    assert_eq!(
+        mtime,
+        std::time::UNIX_EPOCH + Duration::from_secs(2_000_000_000)
+    );
+}
+
+/// Opening: every chunk is already there, adopted from earlier progress →
+/// an empty `NeedChunks` (Verifying). The earlier progress is a `.part`
+/// kept after a first whole-file hash mismatch (Verifying: the first
+/// mismatch → `HASH_MISMATCH`, Requested).
+#[tokio::test(start_paused = true)]
+async fn opening_adopted_chunks_go_straight_to_verifying() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, 7));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    let first = spoiled(peer.chunk_list(plan.file_id, "a"));
+    peer.send_list(&first).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(plan.file_id, &first.digest, &need.chunk_idx)
+        .await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::HashMismatch as i32);
+    peer.quiet(Duration::from_millis(300)).await;
+    let second = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&second).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    assert!(need.chunk_idx.is_empty(), "{need:?}");
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::Done as i32);
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        second.digest.chunks.len() as u64
+    );
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
+/// Opening: `DELTA` with chunks missing → only the changed chunks are
+/// asked for (Receiving); the rest come from the old file.
+#[tokio::test(start_paused = true)]
+async fn delta_asks_only_for_changed_chunks() {
+    let old = bytes(4 * 1024 * 1024, 8);
+    let mut new = old.clone();
+    for b in &mut new[2 * 1024 * 1024..2 * 1024 * 1024 + 4096] {
+        *b ^= 0x5a;
+    }
+    let seed: &[(&str, &[u8])] = &[("a", &old)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    peer.write("a", &new);
+    set_mtime(&peer.src.path().join("a"), 2_000_000_000);
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.action, Action::Delta as i32);
+    let list = peer.chunk_list(plan.file_id, "a");
+    let n = list.digest.chunks.len();
+    peer.send_list(&list).await;
+    let (asked, may) = peer.serve(plan.file_id, &list.digest).await;
+    assert!(!asked.is_empty() && asked.len() < n, "{asked:?} of {n}");
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::Done as i32);
+    assert_eq!(expect_msg!(peer, ListRoom).records, n as u64);
+    let root = rig.t.root().to_path_buf();
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), new);
+}
+
+/// Opening: another writer holds the `.part` (for 60 s; here, as the hook
+/// sets, 100 ms) → `FileAck WRITE_ERROR`, "part file busy" (Failed).
+#[tokio::test(start_paused = true)]
+async fn opening_a_busy_part_fails_the_file() {
+    let hooks = SideHooks {
+        part_busy_wait: Some(Duration::from_millis(100)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(1000, 9));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    let part = std::fs::File::create(rig.t.root().join(".irsync.a.part")).unwrap();
+    crate::platform::try_lock_file(&part).expect("lock the .part");
+    let list = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&list).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32);
+    assert!(ack.message.contains(crate::part_file::PART_BUSY), "{ack:?}");
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    drop(part);
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 0);
+}
+
+/// Opening: the open fails for another reason → `FileAck WRITE_ERROR`
+/// (Failed).
+#[tokio::test(start_paused = true)]
+async fn opening_fails_for_another_reason() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Open)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(1000, 10));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    let list = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&list).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32);
+    assert!(ack.message.starts_with("opening partial file"), "{ack:?}");
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 0);
+}
+
+/// Opening: the open ends, but a newer chunk list arrived meanwhile → this
+/// writer is dropped and the newer list opened. And: Opening..Placing, a
+/// new list is complete → kept, the latest only.
+#[tokio::test(start_paused = true)]
+async fn opening_a_newer_list_reopens_for_it() {
+    let (gate, hold) = Gate::hold(Step::Open);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, 11));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    peer.send_list(&peer.chunk_list(plan.file_id, "a")).await;
+    gate.reached().await;
+    peer.write("a", &bytes(SEVERAL, 12));
+    peer.send_list(&peer.chunk_list(plan.file_id, "a")).await;
+    let latest = bytes(SEVERAL, 13);
+    peer.write("a", &latest);
+    let third = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&third).await;
+    // The receiver has taken all three lists while the first opens.
+    seen(&log, "part:a", 3).await;
+    gate.open();
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 3);
+    peer.data(plan.file_id, &third.digest, &need.chunk_idx)
+        .await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::Done as i32);
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        third.digest.chunks.len() as u64
+    );
+    let root = rig.t.root().to_path_buf();
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), latest);
 }
 
 /// The clock is paused and the network simulated: two minutes of waiting,

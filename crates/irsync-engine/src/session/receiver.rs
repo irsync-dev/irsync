@@ -980,6 +980,8 @@ impl Receiver {
         self.retire_writer(file_id).await;
         let (ctx, events) = (self.ctx.clone(), self.events.clone());
         self.tasks.spawn(async move {
+            #[cfg(feature = "test-hooks")]
+            ctx.hooks.held(super::Step::Open, &path).await;
             let result = open_writer(ctx, path, action, prehash, digest, sparse).await;
             let _ = events.send(Ev::Recv(Done::Opened {
                 file_id,
@@ -997,6 +999,8 @@ impl Receiver {
         let received = w.received();
         self.tasks.spawn(
             async move {
+                #[cfg(feature = "test-hooks")]
+                ctx.hooks.held(super::Step::Verify, &path).await;
                 let result = verify(ctx, w, path).await.map(Box::new);
                 let _ = events.send(Ev::Recv(Done::Verified {
                     file_id,
@@ -1023,6 +1027,8 @@ impl Receiver {
         let place = tracing::debug_span!(parent: &f.span, "place");
         self.tasks.spawn(
             async move {
+                #[cfg(feature = "test-hooks")]
+                ctx.hooks.held(super::Step::Commit, &path).await;
                 let (received, result) = match held {
                     Held::Writer(v, received) => {
                         (received, commit(ctx, *v, path, entry, digest).await)
