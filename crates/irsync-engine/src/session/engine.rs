@@ -1654,7 +1654,7 @@ async fn refuse<T>(
 
 /// Wires the control and listing streams to the chosen role and reports a
 /// fatal error to the peer before giving up.
-async fn run_role(
+pub(super) async fn run_role(
     ctx: Arc<Ctx>,
     control: (SendStream, RecvStream, StreamTap),
     listing: (SendStream, RecvStream, StreamTap),
@@ -2150,17 +2150,83 @@ pub(super) struct TestCtx {
     pub _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
+#[cfg(all(test, feature = "test-hooks", feature = "netsim"))]
+impl TestCtx {
+    /// The role's root.
+    pub fn root(&self) -> &Path {
+        self._dirs.0.path()
+    }
+}
+
+/// The network a [`TestCtx`]'s two endpoints are built on.
+#[cfg(test)]
+pub(super) enum TestNet {
+    /// UDP sockets on loopback.
+    Udp,
+    /// Netsim's in-memory network (`test-wan`): nothing waits on the
+    /// operating system, so tokio's paused clock only moves from one timer
+    /// to the next.
+    #[cfg(feature = "netsim")]
+    Memory(Arc<crate::net::netsim::Switchboard>),
+}
+
 #[cfg(test)]
 pub(super) async fn test_ctx() -> TestCtx {
+    test_ctx_with(|_| {}, SideHooks::default(), TestNet::Udp).await
+}
+
+/// [`test_ctx`] with the role's options as `opts` leaves them, these
+/// hooks, on `net`.
+#[cfg(test)]
+pub(super) async fn test_ctx_with(
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+    net: TestNet,
+) -> TestCtx {
     use crate::net::{build_endpoint, EndpointOpts};
-    let endpoint = || async {
+    let endpoint_opts = || {
         let mut opts = EndpointOpts::isolated(iroh::SecretKey::generate());
         opts.bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
-        build_endpoint(opts).await.unwrap()
+        opts
     };
-    let (a, b) = (endpoint().await, endpoint().await);
+    let (a, b, b_addr) = match net {
+        TestNet::Udp => {
+            let a = build_endpoint(endpoint_opts()).await.unwrap();
+            let b = build_endpoint(endpoint_opts()).await.unwrap();
+            let addr = b.addr();
+            (a, b, addr)
+        }
+        #[cfg(feature = "netsim")]
+        TestNet::Memory(board) => {
+            use crate::net::netsim::{custom_addr, ProfileName, Spec, WireChoice};
+            let spec = |side, stream| Spec {
+                profile: ProfileName::TestWan,
+                side,
+                seed: 1,
+                stream,
+                acks: None,
+            };
+            let on = |side, stream| {
+                let (spec, board) = (spec(side, stream), board.clone());
+                async move {
+                    crate::net::build_netsim_endpoint(
+                        endpoint_opts(),
+                        &spec,
+                        WireChoice::Memory(board),
+                    )
+                    .await
+                }
+            };
+            let a = on(Side::Client, 1).await.unwrap();
+            let b = on(Side::Daemon, 0).await.unwrap();
+            let port = board.last_port().expect("a port on the switchboard");
+            let addr = iroh::EndpointAddr::new(b.id())
+                .with_addrs([iroh::TransportAddr::Custom(custom_addr(port))]);
+            (a, b, addr)
+        }
+    };
     let (conn, peer) = tokio::join!(
-        async { a.connect(b.addr(), irsync_proto::ALPN).await.unwrap() },
+        async { a.connect(b_addr, irsync_proto::ALPN).await.unwrap() },
         async { b.accept().await.unwrap().await.unwrap() },
     );
     let (root, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -2195,31 +2261,35 @@ pub(super) async fn test_ctx() -> TestCtx {
         filters: Arc::new(FilterSet::new(vec![])),
         single: None,
         families: Families::both(Platform::CURRENT),
-        opts: RoleOpts {
-            preserve: Preserve::default(),
-            checksum: false,
-            update_only: false,
-            reuse_local: true,
-            partial_dir: None,
-            parallel: 1,
-            bwlimit: None,
-            compress: None,
-            delete: DeleteMode::Off,
-            delete_excluded: false,
-            max_delete: None,
-            dry_run: false,
-            ignore_errors: false,
-            itemize: false,
-            inplace: false,
-            fsync: false,
-            numeric_ids: false,
-            append: Append::Off,
-            paranoid: false,
-            settle: false,
-            check_links: false,
+        opts: {
+            let mut o = RoleOpts {
+                preserve: Preserve::default(),
+                checksum: false,
+                update_only: false,
+                reuse_local: true,
+                partial_dir: None,
+                parallel: 1,
+                bwlimit: None,
+                compress: None,
+                delete: DeleteMode::Off,
+                delete_excluded: false,
+                max_delete: None,
+                dry_run: false,
+                ignore_errors: false,
+                itemize: false,
+                inplace: false,
+                fsync: false,
+                numeric_ids: false,
+                append: Append::Off,
+                paranoid: false,
+                settle: false,
+                check_links: false,
+            };
+            opts(&mut o);
+            o
         },
         privs: Privs::current(),
-        hooks: SideHooks::default(),
+        hooks,
         bus: super::EventBus::default(),
     };
     TestCtx {

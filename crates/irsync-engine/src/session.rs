@@ -22,6 +22,8 @@ mod receiver;
 pub mod reconnect;
 mod record;
 mod registry;
+#[cfg(all(test, feature = "test-hooks", feature = "netsim"))]
+mod script;
 mod sender;
 pub mod single;
 mod span_scope;
