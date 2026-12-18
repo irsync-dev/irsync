@@ -17,7 +17,7 @@ use irsync_proto::v1::{
     file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
     link_changed, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
     ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict,
-    PlanItem, ReceiverFrame, Recheck, RecheckDone, SenderFrame, SessionDone, SourceStat,
+    PlanItem, ReceiverFrame, Recheck, RecheckChanged, RecheckDone, SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -1167,6 +1167,22 @@ impl FakeSender {
         within("writing the listing", write_msg(s, &f))
             .await
             .expect("write a listing frame");
+    }
+
+    /// Sends `RecheckChanged` for source file `rel`, with its entry now.
+    pub async fn recheck_changed(&mut self, rel: &str) {
+        let entry = Some(self.entry(rel));
+        self.send(sender_frame::Msg::RecheckChanged(RecheckChanged { entry }))
+            .await;
+    }
+
+    /// Sends `RecheckDone`, these files vanished.
+    pub async fn recheck_done(&mut self, vanished: &[&str]) {
+        let d = RecheckDone {
+            vanished: vanished.iter().map(|p| p.as_bytes().to_vec()).collect(),
+            ..RecheckDone::default()
+        };
+        self.send(sender_frame::Msg::RecheckDone(d)).await;
     }
 
     /// Lists these entries, in the order given (path order). The first call

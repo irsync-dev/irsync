@@ -3,12 +3,17 @@
 //! final re-check, `-H`'s link check and `SessionDone`, against a
 //! scripted peer.
 
+use std::time::Duration;
+
 use irsync_proto::v1::{
-    file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, CheckLink, CheckLinksEnd, PathError, SessionDone, SourceStat,
+    file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, sender_frame,
+    CheckLink, CheckLinksEnd, PathError, RecheckChanged, RecheckDone, SessionDone, SourceError,
+    SourceStat,
 };
 
 use super::{
-    archive, bytes, sender_incomplete, sender_linked, sender_seeded, FakeReceiver, Rig, SEVERAL,
+    archive, bytes, receiver, sender_incomplete, sender_linked, sender_seeded, FakeReceiver,
+    FakeSender, Rig, SEVERAL,
 };
 use crate::session::engine::{PeerError, RoleOpts, TransportError};
 use crate::session::SideHooks;
@@ -429,4 +434,218 @@ async fn the_receiver_ending_its_stream_is_a_transport_error() {
     peer.end_ctl();
     let err = peer.role_end(&mut rig).await.expect_err("the session fails");
     assert!(err.downcast_ref::<TransportError>().is_some(), "{err:#}");
+}
+
+// The receiver's side.
+
+/// A `--paranoid` receiver whose sender listed source file `a` and
+/// delivered it: the rig, the sender and `a`'s file id. The receiver's
+/// `Recheck` is not read yet.
+async fn delivered(seed: u32) -> (Rig, FakeSender, u64) {
+    let (rig, mut peer) = receiver(paranoid, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, seed));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    peer.deliver(plan.file_id, "a").await;
+    (rig, peer, plan.file_id)
+}
+
+/// [`delivered`], and the receiver's `Recheck` read.
+async fn rechecking(seed: u32) -> (Rig, FakeSender, u64) {
+    let (rig, mut peer, id) = delivered(seed).await;
+    expect_msg!(peer, Recheck);
+    (rig, peer, id)
+}
+
+/// Transferring: nothing in flight or waiting, `--paranoid` → `Recheck`,
+/// once and only then (Re-checking); `RecheckDone` → `SessionDone`.
+#[tokio::test(start_paused = true)]
+async fn once_nothing_is_in_flight_the_receiver_asks_for_the_recheck() {
+    // `deliver` reads every frame of the file's path: a `Recheck` among
+    // them would fail it.
+    let (mut rig, mut peer, _) = delivered(40).await;
+    expect_msg!(peer, Recheck);
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.recheck_done(&[]).await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    assert_eq!(outcome.expect("the role ends cleanly").exit_code(), 0);
+    assert_eq!(done.files_placed, 1);
+}
+
+/// Re-checking: `RecheckChanged` for a file it placed → plans it again
+/// under a new file id above every earlier one (and, in the file table,
+/// Placed → Planning); the new content is placed.
+#[tokio::test(start_paused = true)]
+async fn recheck_changed_plans_the_file_again() {
+    let (mut rig, mut peer, id) = rechecking(41).await;
+    let content = bytes(SEVERAL + 4096, 42);
+    peer.write("a", &content);
+    peer.recheck_changed("a").await;
+    peer.recheck_done(&[]).await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"a");
+    assert!(plan.file_id > id, "{} after {id}", plan.file_id);
+    peer.deliver(plan.file_id, "a").await;
+    let root = rig.t.root().to_path_buf();
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), content);
+}
+
+/// Re-checking: `RecheckChanged` for a path planned as a directory, for
+/// a file that failed, or for a path never listed → ignored.
+#[tokio::test(start_paused = true)]
+async fn recheck_changed_for_a_path_not_planned_as_a_file_is_ignored() {
+    let (mut rig, mut peer) = receiver(paranoid, SideHooks::default()).await;
+    peer.write("a", &bytes(1000, 43));
+    std::fs::create_dir(peer.src.path().join("d")).expect("make d");
+    peer.write("f", &bytes(1000, 44));
+    peer.listing(vec![peer.entry("a"), peer.entry("d"), peer.entry("f")])
+        .await;
+    peer.end_listing().await;
+    let a = expect_msg!(peer, Plan);
+    let f = expect_msg!(peer, Plan);
+    assert_eq!(f.path, b"f");
+    peer.send(sender_frame::Msg::SourceError(SourceError {
+        file_id: f.file_id,
+        message: "gone".into(),
+    }))
+    .await;
+    peer.deliver(a.file_id, "a").await;
+    expect_msg!(peer, Recheck);
+    let as_file = |path: &[u8]| {
+        let mut e = peer.entry("a");
+        e.path = path.to_vec();
+        sender_frame::Msg::RecheckChanged(RecheckChanged { entry: Some(e) })
+    };
+    for m in [as_file(b"d"), as_file(b"f"), as_file(b"never")] {
+        peer.send(m).await;
+    }
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.recheck_done(&[]).await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
+/// Re-checking: `RecheckDone` naming a vanished file → noted (exit 24).
+#[tokio::test(start_paused = true)]
+async fn recheck_done_notes_vanished_files() {
+    let (mut rig, mut peer, _) = rechecking(45).await;
+    peer.recheck_done(&["a"]).await;
+    let (_, outcome) = peer.finish(&mut rig).await;
+    let outcome = outcome.expect("the role ends cleanly");
+    let vanished: Vec<&[u8]> = outcome.vanished.iter().map(|p| p.as_bytes()).collect();
+    assert_eq!(vanished, [&b"a"[..]]);
+    assert_eq!(outcome.exit_code(), 24);
+}
+
+/// Re-checking: `RecheckDone` with files the sender could not stat →
+/// errors (exit 23).
+#[tokio::test(start_paused = true)]
+async fn recheck_done_notes_files_it_could_not_stat() {
+    let (mut rig, mut peer, _) = rechecking(46).await;
+    peer.send(sender_frame::Msg::RecheckDone(RecheckDone {
+        errors: vec![PathError {
+            path: b"a".to_vec(),
+            message: "boom".into(),
+        }],
+        ..RecheckDone::default()
+    }))
+    .await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"a" && e.message == "sender: boom"),
+        "{:?}",
+        done.errors
+    );
+    assert_eq!(outcome.expect("the role ends cleanly").exit_code(), 23);
+}
+
+/// A `--paranoid` receiver past its `Recheck` (`settle`), or with its one
+/// file still in flight (Transferring), that gets `frames`: the session
+/// fails with an `Error` whose message contains `why`.
+async fn receiver_fails(settle: bool, frames: Vec<sender_frame::Msg>, why: &str) {
+    let (mut rig, mut peer) = if settle {
+        let (rig, peer, _) = rechecking(47).await;
+        (rig, peer)
+    } else {
+        let (rig, mut peer) = receiver(paranoid, SideHooks::default()).await;
+        peer.write("a", &bytes(1000, 47));
+        peer.listing(vec![peer.entry("a")]).await;
+        peer.end_listing().await;
+        expect_msg!(peer, Plan);
+        (rig, peer)
+    };
+    for f in frames {
+        peer.send(f).await;
+    }
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
+}
+
+fn changed(entry: Option<irsync_proto::v1::FileEntry>) -> sender_frame::Msg {
+    sender_frame::Msg::RecheckChanged(RecheckChanged { entry })
+}
+
+/// Re-checking: a second `RecheckChanged` for one path → protocol error.
+#[tokio::test(start_paused = true)]
+async fn a_second_recheck_changed_for_one_path_fails() {
+    let (mut rig, mut peer, _) = rechecking(48).await;
+    peer.recheck_changed("a").await;
+    peer.recheck_changed("a").await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("a second RecheckChanged for one path"), "{e:?}");
+}
+
+/// Re-checking: `RecheckChanged` without an entry, or with a
+/// directory's → protocol error.
+#[tokio::test(start_paused = true)]
+async fn recheck_changed_without_a_regular_entry_fails() {
+    let why = "RecheckChanged without a regular file's entry";
+    receiver_fails(true, vec![changed(None)], why).await;
+    let root = irsync_proto::v1::FileEntry {
+        kind: irsync_proto::v1::file_entry::Kind::Directory as i32,
+        path: b"a".to_vec(),
+        ..Default::default()
+    };
+    receiver_fails(true, vec![changed(Some(root))], why).await;
+}
+
+/// Re-checking: `RecheckChanged` with a path that is no path inside a tree
+/// → protocol error.
+#[tokio::test(start_paused = true)]
+async fn recheck_changed_with_an_invalid_path_fails() {
+    let e = irsync_proto::v1::FileEntry {
+        kind: irsync_proto::v1::file_entry::Kind::Regular as i32,
+        path: b"../a".to_vec(),
+        ..Default::default()
+    };
+    let why = "RecheckChanged with an invalid path";
+    receiver_fails(true, vec![changed(Some(e))], why).await;
+}
+
+/// Any state but Done: `RecheckChanged` outside Re-checking → protocol
+/// error.
+#[tokio::test(start_paused = true)]
+async fn recheck_changed_outside_the_recheck_fails() {
+    let e = irsync_proto::v1::FileEntry {
+        kind: irsync_proto::v1::file_entry::Kind::Regular as i32,
+        path: b"a".to_vec(),
+        ..Default::default()
+    };
+    let why = "RecheckChanged outside the final re-check";
+    receiver_fails(false, vec![changed(Some(e))], why).await;
+}
+
+/// Any state but Done: `RecheckDone` outside Re-checking → protocol
+/// error.
+#[tokio::test(start_paused = true)]
+async fn recheck_done_outside_the_recheck_fails() {
+    let done = sender_frame::Msg::RecheckDone(RecheckDone::default());
+    let why = "RecheckDone outside the final re-check";
+    receiver_fails(false, vec![done], why).await;
 }
