@@ -204,7 +204,7 @@ def generate(tmp):
     if not done:
         die("no '- id: cargo-dist' step in build-global-artifacts; "
             "did dist change its template?")
-    return sign_macos(pin_dist(add_timeouts(out)))
+    return add_book(sign_macos(pin_dist(add_timeouts(out))))
 
 
 def add_timeouts(lines):
@@ -361,6 +361,58 @@ def sign_macos(lines):
         f"    environment: ${{{{ {MAC_RELEASE} && 'macos-signing' || '' }}}}",
     ]
     return lines[:start] + job + lines[end:]
+
+
+# The offline book (ADR-0051): built once, on Linux, by the reusable
+# workflow book.yml, for every build; each build takes the one for its
+# system through IRSYNC_BOOK_DIR (packaging/dist/build.py).
+BOOK_JOB = [
+    "  # The offline book (ADR-0051), built once on Linux for every build:",
+    "  # the Unix one and the Windows one (release-yml.sh).",
+    "  book:",
+    "    uses: ./.github/workflows/book.yml",
+    "    with:",
+    "      artifact: book",
+    "",
+]
+BOOK_STEP = [
+    "      - name: Fetch the book",
+    # As dist pins it, without a version comment (test_workflow_policy.py).
+    "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "        with:",
+    "          name: book",
+    "          path: ${{ runner.temp }}/book",
+]
+BOOK_ENV = [
+    "          # The book of the job `book`, for this system (ADR-0051).",
+    "          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/"
+    "${{ runner.os == 'Windows' && 'windows' || 'unix' }}",
+]
+
+
+def add_book(lines):
+    """Adds the job book before build-local-artifacts, which waits for it,
+    fetches its files and hands them to its build step."""
+    start = lines.index("  build-local-artifacts:")
+    end = next(i for i in range(start + 1, len(lines)) if JOB_RE.fullmatch(lines[i]))
+    job = lines[start:end]
+    if "    needs:" not in job:
+        die("build-local-artifacts has no needs:; did dist change its template?")
+    i = job.index("    needs:") + 1
+    while i < len(job) and job[i].startswith("      - "):
+        i += 1
+    job[i:i] = ["      - book"]
+    step = job.index(BUILD_STEP)
+    if "        env:" not in job[step:]:
+        die("the 'Build artifacts' step has no env:; did dist change its template?")
+    env = job.index("        env:", step) + 1
+    job[env:env] = BOOK_ENV
+    job[step:step] = BOOK_STEP
+    # Before the comment lines that go with build-local-artifacts.
+    top = start
+    while top > 0 and lines[top - 1].startswith("  #"):
+        top -= 1
+    return lines[:top] + BOOK_JOB + lines[top:start] + job + lines[end:]
 
 
 def run(argv):

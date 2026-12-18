@@ -2295,24 +2295,39 @@ class ReleaseYmlTests(unittest.TestCase):
 
     # What dist writes for .github/build-setup.yml, in build-local-artifacts.
     SETUP = '      - name: "Install uv"\n        uses: "o/r@x"\n'
-    LOCAL_HEAD = "  build-local-artifacts:\n    runs-on: ${{ matrix.runner }}\n    steps:\n"
+    LOCAL_HEAD = ("  # Build them\n  build-local-artifacts:\n    needs:\n      - plan\n"
+                  "    runs-on: ${{ matrix.runner }}\n    steps:\n")
     BUILD = "      - name: Build artifacts\n        run: |\n          dist build\n"
     LOCAL = LOCAL_HEAD + RUSTUP + SETUP + MATRIX + BUILD
     # What release-yml.sh adds for the Mac signing (ADR-0048).
     MAC = ("startsWith(github.ref, 'refs/heads/release-') && "
            "contains(join(matrix.targets, ','), '-apple-darwin')")
+    # The offline book, built once for every build (ADR-0051).
+    BOOK_JOB = ("  # The offline book (ADR-0051), built once on Linux for every build:\n"
+                "  # the Unix one and the Windows one (release-yml.sh).\n"
+                "  book:\n    uses: ./.github/workflows/book.yml\n    with:\n      artifact: book\n\n")
+    BOOK_STEP = ("      - name: Fetch the book\n"
+                 "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+                 "\n        with:\n          name: book\n"
+                 "          path: ${{ runner.temp }}/book\n")
+    BOOK_ENV = ("          # The book of the job `book`, for this system (ADR-0051).\n"
+                "          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/"
+                "${{ runner.os == 'Windows' && 'windows' || 'unix' }}\n")
     LOCAL_HEAD_WRITTEN = (
-        "  build-local-artifacts:\n    runs-on: ${{ matrix.runner }}\n    timeout-minutes: 60\n"
+        "  # Build them\n  build-local-artifacts:\n    needs:\n      - plan\n      - book\n"
+        "    runs-on: ${{ matrix.runner }}\n    timeout-minutes: 60\n"
         "    # The signing secrets, for a Mac build of a release-* branch only\n"
         "    # (ADR-0048, release-yml.sh).\n"
         f"    environment: ${{{{ {MAC} && 'macos-signing' || '' }}}}\n    steps:\n")
     BUILD_WRITTEN = (
-        "      - name: Build artifacts\n"
+        BOOK_STEP
+        + "      - name: Build artifacts\n"
         "        # ADR-0048: required on a Mac build of a release-* branch, empty\n"
         "        # elsewhere (packaging/dist/macos_signing.py). The secrets are\n"
         "        # empty without the macos-signing environment.\n"
         "        env:\n"
-        f"          IRSYNC_MACOS_SIGNING: ${{{{ {MAC} && 'required' || '' }}}}\n"
+        + BOOK_ENV
+        + f"          IRSYNC_MACOS_SIGNING: ${{{{ {MAC} && 'required' || '' }}}}\n"
         + "".join(f"          {n}: ${{{{ secrets.{n} }}}}\n" for n in (
             "CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY",
             "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"))
@@ -2370,7 +2385,7 @@ class ReleaseYmlTests(unittest.TestCase):
                     + installed("$HOME/.cargo/bin", DIST_PINS) + "      - name: Cache dist\n")
     LOCAL_WRITTEN = (LOCAL_HEAD_WRITTEN + SETUP + "      - name: Install dist\n"
                      + installed("$RUNNER_TEMP/dist-bin", DIST_PINS) + BUILD_WRITTEN)
-    WRITTEN = (TOP_READ + CALL + "jobs:\n" + PLAN_WRITTEN + LOCAL_WRITTEN
+    WRITTEN = (TOP_READ + CALL + "jobs:\n" + PLAN_WRITTEN + BOOK_JOB + LOCAL_WRITTEN
                + GLOBAL.replace("      - id:", SETUP + "      - id:")
                + "  host:\n" + CLEANUP + COPY + STRIP + DRAFT + "done\n")
 
@@ -2410,6 +2425,22 @@ class ReleaseYmlTests(unittest.TestCase):
         r = self.run_script("write", local=local)
         self.assertEqual(r.returncode, 1)
         self.assertIn("not all in a row", r.stderr)
+        self.assert_untouched()
+
+    def test_every_build_waits_for_the_book(self):
+        r = self.run_script("write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read_repo(".github/workflows/release.yml")
+        self.assertIn(self.BOOK_JOB + "  build-local-artifacts:\n", text.replace("  # Build them\n", ""))
+        self.assertIn("    needs:\n      - plan\n      - book\n", text)
+        self.assertIn(self.BOOK_STEP + "      - name: Build artifacts\n", text)
+        self.assertIn(self.BOOK_ENV, text)
+
+    def test_no_needs_fails(self):
+        local = self.LOCAL.replace("    needs:\n      - plan\n", "")
+        r = self.run_script("write", local=local)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("needs", r.stderr)
         self.assert_untouched()
 
     def test_no_build_step_fails(self):
