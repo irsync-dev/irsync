@@ -146,6 +146,28 @@ async fn planning_up_to_date_sends_nothing() {
     assert_eq!(done.files_placed, 0);
 }
 
+/// Planning: this is a dry run → nothing is sent (Up to date), and
+/// nothing is written.
+#[tokio::test(start_paused = true)]
+async fn planning_a_dry_run_sends_nothing() {
+    let (mut rig, mut peer) = receiver(
+        |o| {
+            archive(o);
+            o.dry_run = true;
+        },
+        SideHooks::default(),
+    )
+    .await;
+    peer.write("a", &bytes(1000, 70));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let root = rig.t.root().to_path_buf();
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 0);
+    assert!(!root.join("a").exists());
+}
+
 /// Planning: only the metadata differs → it is applied; nothing is sent
 /// (Up to date).
 #[cfg(unix)]
