@@ -1030,7 +1030,9 @@ fn assert_no_html_sent(f: &Fake) {
 /// A server that downloads the release itself gets its book, as from
 /// the installer run by hand.
 fn assert_book_installed(f: &Fake) {
-    let p = f.home.join(".local/share/doc/irsync/book/man/irsync.1.html");
+    let p = f
+        .home
+        .join(".local/share/doc/irsync/book/man/irsync.1.html");
     assert!(p.is_file(), "{} missing", p.display());
 }
 
