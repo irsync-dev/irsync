@@ -47,7 +47,31 @@ There is no trust on first use. The client never learns a daemon's key from
 the network, has no `known_hosts` file to add to, and never asks whether to
 trust a key it has not seen. Each id travels once, in its own direction: the
 client's id to the daemon's machine, for the client entry, and the daemon's id
-to the client, for the server entry. `irsync pair` carries both over ssh, a
+to the client, for the server entry. The private keys stay on the machines
+that made them:
+
+```d2
+grid-rows: 1
+grid-gap: 160
+client: "client machine: myclient" {
+  style.font-size: 16
+  grid-columns: 1
+  grid-gap: 50
+  key: "id_ed25519\nthe client's key pair" {width: 230}
+  cfg: "irsync.toml, [servers.myserver]\nendpoint_id: the daemon's id" {width: 230}
+}
+server: "server: myserver" {
+  style.font-size: 16
+  grid-columns: 1
+  grid-gap: 50
+  cfg: "irsync.toml, [clients.myclient]\nclient_id: the client's id" {width: 230}
+  key: "daemon_ed25519\nthe daemon's key pair" {width: 230}
+}
+client.key -> server.cfg: "the client's id"
+server.key -> client.cfg: "the daemon's id"
+```
+
+`irsync pair` carries both ids over ssh, a
 login you already trust; set up by hand, you copy them yourself, as in
 [Your first sync](../tutorial/first-sync.md). In exchange, nothing on the way can redirect a client: a DNS or DHT
 record, a relay or an address given by hand only says where to knock, and a

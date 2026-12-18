@@ -62,6 +62,40 @@ same path: for a moved or copied file, every chunk is found locally.
 
 ## The delta inside a chunk
 
+The sender cuts the file where its bytes say so, not at fixed offsets, so an
+edit moves only the cuts near it. Past the edit the cuts fall on the same
+bytes as before: the chunks there are the old chunks, further along in the
+file, and their hashes match. Only the chunk around the edit is missing.
+
+```d2
+grid-columns: 1
+grid-gap: 60
+old: "old file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "A" {width: 130}
+  b: "B" {width: 90}
+  c: "C" {width: 120}
+  d: "D" {width: 150}
+  e: "E" {width: 100}
+}
+new: "new file: bytes inserted in C" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "A" {width: 130}
+  b: "B" {width: 90}
+  c: "C', missing" {width: 170; class: warn-soft}
+  d: "D" {width: 150}
+  e: "E" {width: 100}
+}
+old.a -- new.a
+old.b -- new.b
+old.d -- new.d
+old.e -- new.e
+```
+
 A content-defined chunk resynchronises within about one chunk after an edit,
 so whole-chunk reuse alone would cost one or two chunks, 64 KiB to 1 MiB, per
 edit. irsync narrows that to blocks:
@@ -85,6 +119,31 @@ edit. irsync narrows that to blocks:
 - The receiver rebuilds the chunk and verifies its 32-byte hash. A chunk that
   does not verify (the old file changed in place, a hostile operation list, a
   collision of the 8-byte hash) is requested again, without a basis.
+
+The basis of a missing chunk of length `n` at offset `o`: the old file's
+bytes around the place the chunk has in the new file, from one chunk length
+before it to two after.
+
+```d2
+grid-columns: 1
+grid-gap: 24
+new: "new file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "0 to o" {width: 300; height: 56}
+  m: "missing\nchunk" {width: 120; height: 56; class: warn-soft}
+  b: "" {width: 240; height: 56}
+}
+old: "old file" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "" {width: 180; height: 56}
+  r: "basis: o - n to o + 2n" {width: 360; height: 56; class: aqua-soft}
+  b: "" {width: 120; height: 56}
+}
+```
 
 The integration tests in [`sub_chunk_delta.rs`](../../../crates/irsync/tests/sub_chunk_delta.rs) measure the
 bytes on the data path, which leave out the chunk list and the signatures:

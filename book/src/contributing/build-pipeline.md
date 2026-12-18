@@ -41,7 +41,7 @@ pr: "2. The pull request: ~20 min per push" {
   grid-gap: 40
   open: "gh pr create"
   ci: "CI workflow\n~20 min"
-  result: "CI result\n(required)" {style.fill: "#d7f5dd"}
+  result: "CI result\n(required)" {class: aqua-soft}
   merge: "merge" {shape: circle}
   site: "Site check\n~3 min\n(a CI job)"
   open -> ci -> result -> merge
@@ -135,13 +135,13 @@ direction: down
 
 start: "git commit"
 staged: "Does the commit stage a file under\nbook/src/reference/, book/src/fileset/reference.md,\npackaging/man/, tools/build-man.* or\ncrates/irsync-man/pages/ ?" {shape: diamond}
-pass: "commit goes ahead\n(instant)" {style.fill: "#d7f5dd"}
+pass: "commit goes ahead\n(instant)" {class: aqua-soft}
 copy: "copy the staged files\n(git checkout-index) to a temp dir"
 build: "tools/build-man.sh --format text\n--platform windows --check"
 r: "result" {shape: diamond}
-ok: "commit goes ahead" {style.fill: "#d7f5dd"}
-stale: "refused: a page is out of date\n→ rebuild, git add, commit again" {style.fill: "#fbdada"}
-pandoc: "refused: wrong pandoc\n→ tools/dev-setup.sh" {style.fill: "#fbdada"}
+ok: "commit goes ahead" {class: aqua-soft}
+stale: "refused: a page is out of date\n→ rebuild, git add, commit again" {class: danger-soft}
+pandoc: "refused: wrong pandoc\n→ tools/dev-setup.sh" {class: danger-soft}
 
 start -> staged
 staged -> pass: "no (most commits)"
@@ -200,9 +200,9 @@ named: "jobs named?" {shape: diamond}
 given: "those jobs"
 all: "every job in ALL_JOBS\nthat this system runs"
 needs: "needs_JOB() for each job:\nis every tool there?\n(cargo-nextest, pandoc, actionlint, ...)"
-missing: "stops before any job,\nnaming every missing tool" {style.fill: "#fbdada"}
+missing: "stops before any job,\nnaming every missing tool" {class: danger-soft}
 jobs: "job_JOB() for each job, in order;\nthe first failure stops the run"
-passed: "ci.sh: passed: ..." {style.fill: "#d7f5dd"}
+passed: "ci.sh: passed: ..." {class: aqua-soft}
 
 args -> named
 named -> given: "yes"
@@ -258,7 +258,7 @@ lint: "3. Lint" {
 test: "4. Test (more than half the time)" {
   grid-rows: 1
   grid-gap: 16
-  a: "cargo nextest run --workspace\n--all-features --profile ci\n--run-ignored all" {style.fill: "#fbdada"; style.stroke-width: 3}
+  a: "cargo nextest run --workspace\n--all-features --profile ci\n--run-ignored all" {class: danger-soft; style.stroke-width: 3}
   b: "cargo test --workspace\n--all-features --doc\n(nextest skips doc tests)"
 }
 ship: "5. What users see" {
@@ -455,7 +455,7 @@ codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
 tooling: "Release tooling\nonly for packaging/,\nrelease workflows,\n.github/scripts/, ..."
 site: "Site (site.yml)\ncalled by CI's site job,\nbuild job only, for\nbook/, site/, crates/,\ntools/, docs/, ..."
 
-result: "CI result" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+result: "CI result" {class: aqua-soft; style.stroke-width: 3}
 rules: "main ruleset: a pull request, CI result passed,\nno force push, no deletion of main"
 merge: "merge" {shape: circle}
 
@@ -501,10 +501,10 @@ builds: "Only when code changed" {
   grid-gap: 16
   lmx: "check\nx86_64 linux musl\nubuntu-26.04"
   lma: "check\naarch64 linux musl\nubuntu-26.04-arm"
-  macos: "check\naarch64 apple darwin\nmacos-26\n15-21 min" {style.fill: "#fbe7c6"}
+  macos: "check\naarch64 apple darwin\nmacos-26\n15-21 min" {class: warn-soft}
   tc: "typecheck\nevery target, every tier\nubuntu-26.04"
   deny: "deny\n< 1 min"
-  wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {style.fill: "#fbe7c6"}
+  wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {class: warn-soft}
   wa: "windows\naarch64 msvc\nwindows-11-arm\n13-20 min"
   lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
   l1: "release build\nx86_64 linux musl\n3-5 min"
@@ -522,7 +522,7 @@ always: "Always" {
   depreview: "dependency-review\n< 1 min"
 }
 
-result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {style.fill: "#d7f5dd"; style.stroke-width: 3}
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {class: aqua-soft; style.stroke-width: 3}
 
 changes -> gate
 gate -> builds: "yes"
@@ -556,8 +556,8 @@ known: "BASE known and\nthe diff worked?" {shape: diamond}
 each: "for each changed file"
 man: "a man page source?\n(the reference chapters named\nin build-man, packaging/man/*)" {shape: diamond}
 docs: "*.md, book/* or site/*?" {shape: diamond}
-yes: "code=true\nrun the builds" {style.fill: "#fbe7c6"}
-no: "code=false\nskip the builds" {style.fill: "#d7f5dd"}
+yes: "code=true\nrun the builds" {class: warn-soft}
+no: "code=false\nskip the builds" {class: aqua-soft}
 
 diff -> known
 known -> yes: "no: when in doubt, test"
@@ -621,8 +621,8 @@ key: "Minutes; a bar's length is its time" {
   grid-gap: 6
   a: "setup and cache"
   b: "lint, formatting, Python"
-  c: "build the tests" {style.fill: "#fbe7c6"}
-  d: "run the tests" {style.fill: "#fbdada"}
+  c: "build the tests" {class: warn-soft}
+  d: "run the tests" {class: danger-soft}
   e: "the rest"
 }
 wx: "windows-latest: 19.4 min" {
@@ -630,8 +630,8 @@ wx: "windows-latest: 19.4 min" {
   grid-gap: 0
   a: "1.7" {width: 61}
   b: "1.8" {width: 65}
-  c: "4.9" {width: 176; style.fill: "#fbe7c6"}
-  d: "9.1" {width: 328; style.fill: "#fbdada"}
+  c: "4.9" {width: 176; class: warn-soft}
+  d: "9.1" {width: 328; class: danger-soft}
   e: "1.9" {width: 68}
 }
 mac: "macos-latest: 16.5 min" {
@@ -639,8 +639,8 @@ mac: "macos-latest: 16.5 min" {
   grid-gap: 0
   a: "1.4" {width: 50}
   b: "2.7" {width: 97}
-  c: "3.0" {width: 108; style.fill: "#fbe7c6"}
-  d: "8.1" {width: 292; style.fill: "#fbdada"}
+  c: "3.0" {width: 108; class: warn-soft}
+  d: "8.1" {width: 292; class: danger-soft}
   e: "1.3" {width: 47}
 }
 wa: "windows-11-arm: 12.8 min" {
@@ -648,8 +648,8 @@ wa: "windows-11-arm: 12.8 min" {
   grid-gap: 0
   a: "2.4" {width: 86}
   b: "1.0" {width: 36}
-  c: "2.6" {width: 94; style.fill: "#fbe7c6"}
-  d: "5.7" {width: 205; style.fill: "#fbdada"}
+  c: "2.6" {width: 94; class: warn-soft}
+  d: "5.7" {width: 205; class: danger-soft}
   e: "1.1" {width: 40}
 }
 rel: "release build aarch64 windows: 11.4 min" {
@@ -663,8 +663,8 @@ u: "ubuntu-latest: 10.7 min" {
   grid-gap: 0
   a: "1.4" {width: 50}
   b: "1.1" {width: 40}
-  c: "1.3" {width: 47; style.fill: "#fbe7c6"}
-  d: "4.8" {width: 173; style.fill: "#fbdada"}
+  c: "1.3" {width: 47; class: warn-soft}
+  d: "4.8" {width: 173; class: danger-soft}
   e: "2.1" {width: 76}
 }
 ```

@@ -16,7 +16,7 @@ someone promotes.
 | [`tailwind.css`](../../../site/tailwind.css) | The landing page's stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`size_diagrams.py`](../../../site/tools/size_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
@@ -407,11 +407,36 @@ prints no version, so `dev-setup.sh` installs it when it is missing and
 takes any copy it finds; to replace an older one, delete it and run
 `dev-setup.sh` again. CI always installs the pinned one.
 
-Two things to know when you draw one:
+What to know when you draw one:
 
-- d2 draws in its own default colours and font, on a light background,
-  in every theme of the book. The font comes with each drawing, about
-  50 KB.
+- d2 draws in its own colours, but marks each colour with a class named
+  after its place in d2's theme (`fill-N1`, `stroke-B1` and so on).
+  [`irsync.css`](../../../book/theme/irsync.css) repaints those classes
+  with the [design tokens](../../../docs/DESIGN.md), so a drawing follows the
+  book's light and dark themes like the rest of the page. The text is
+  Barlow. d2 measures it in its own font, which is about as wide; the
+  font still comes with each drawing, about 50 KB, unused.
+- Colour comes from classes, never from the diagram itself: a
+  `style.fill` or `style.stroke` stays the same in the dark theme, where
+  it no longer fits. Give the line or box the data takes `class: route`
+  (aqua), and a box that stands out `class: aqua-soft` (the outcome you
+  want), `warn-soft` (slow or costly) or `danger-soft` (stops or is
+  refused). A class needs no `classes:` block in the diagram.
+- d2 leaves a margin of 10 of its pixels around each drawing, not its
+  usual 100: [`build.py`](../../../site/build.py) sets `D2_PAD` for it.
+  A bare `mdbook build` draws the wide margin.
+- A drawing keeps its natural size, and one wider than the text shrinks
+  to fit. mdbook-d2 gives a drawing no width, so the browser would stretch
+  a narrow one, text and all, to the width of the text;
+  [`size_diagrams.py`](../../../site/tools/size_diagrams.py) writes it in after the build.
+- Start a new diagram with `vars: { d2-config: { layout-engine: elk } }`.
+  ELK, one of d2's layout engines, draws straight lines with square bends.
+  Leave it out of a diagram built on a grid (`grid-rows`,
+  `grid-columns`): ELK sets the grid's rows side by side and runs the lines
+  through the boxes.
+- Say the same in words next to it, so the page still makes sense without
+  the drawing. [`docs/DESIGN.md`](../../../docs/DESIGN.md), under
+  "Diagrams", has the rest of the rules.
 - The man pages are built from some of the book's chapters (see
   [`build-man.py`](../../../tools/build-man.py)), and pandoc shows a d2 block there as
   code. Keep diagrams out of those chapters, or say the same in words

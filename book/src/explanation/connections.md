@@ -40,6 +40,23 @@ A relay is a server both sides can reach. It forwards QUIC packets that are
 encrypted end to end between the client and the daemon; it cannot read or
 change them. n0 runs public relays, which are the default.
 
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: right
+mobile: "mobile network, behind CGNAT" {
+  style.font-size: 16
+  client
+}
+lan: "LAN, behind router NAT" {
+  style.font-size: 16
+  daemon
+}
+relay
+mobile.client -- relay: 1. through the relay
+relay -- lan.daemon
+mobile.client -- lan.daemon: 2. direct, after hole punching {class: route}
+```
+
 A relay has two jobs. The first is to help the two sides connect: a
 connection starts through a relay and moves to a direct path when hole
 punching succeeds. The second is to carry the data when no direct path

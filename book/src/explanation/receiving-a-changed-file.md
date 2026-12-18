@@ -358,6 +358,34 @@ itemizes at once. A file of a resumed plan carries no held-back line.
 
 ## The chain
 
+Each box below is one pass over the file, except the network transfer. In
+the lower group, the boxes in one column run at the same time, and the
+whole-file check is gone:
+
+```d2
+grid-columns: 1
+grid-gap: 24
+seq: "one after another" {
+  style.font-size: 16
+  grid-rows: 1
+  grid-gap: 0
+  a: "sender's digest" {width: 140}
+  b: "old file's hash" {width: 140}
+  c: "local copy" {width: 140}
+  d: "network transfer" {width: 170; class: warn-soft}
+  e: "whole-file check" {width: 140}
+}
+over: "as the receiver runs it" {
+  style.font-size: 16
+  grid-columns: 2
+  grid-gap: 0
+  a: "sender's digest" {width: 140}
+  b: "old file's hash" {width: 140}
+  d: "network transfer" {width: 170; class: warn-soft}
+  c: "local copy" {width: 170}
+}
+```
+
 For a large file with a small change and a warm index, where *S* is the time
 of one full pass over the file on either disk:
 
