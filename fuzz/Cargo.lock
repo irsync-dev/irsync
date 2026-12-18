@@ -1097,7 +1097,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "fileset"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-engine"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2070,18 +2070,18 @@ dependencies = [
 
 [[package]]
 name = "irsync-glob"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 
 [[package]]
 name = "irsync-man"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "irsync-platform"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2095,7 +2095,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-proto"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "blake3",
  "fastcdc",
@@ -2107,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "irsync-telemetry"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "irsync-platform",
  "metrics",
@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "pbcap"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "prost",
  "prost-build",
@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "pbwalk"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "clap",
