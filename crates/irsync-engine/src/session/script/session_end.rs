@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use irsync_proto::v1::{
     file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, sender_frame,
-    CheckLink, CheckLinksEnd, PathError, RecheckChanged, RecheckDone, SessionDone, SourceError,
+    CheckLink, CheckLinksEnd, LinkChanged, LinksChecked, PathError, RecheckChanged, RecheckDone, SessionDone, SourceError,
     SourceStat,
 };
 
 use super::{
-    archive, bytes, receiver, sender_incomplete, sender_linked, sender_seeded, FakeReceiver,
+    archive, bytes, receiver, receiver_seeded, sender_incomplete, sender_linked, sender_seeded, FakeReceiver,
     FakeSender, Rig, SEVERAL,
 };
 use crate::session::engine::{PeerError, RoleOpts, TransportError};
@@ -648,4 +648,299 @@ async fn recheck_done_outside_the_recheck_fails() {
     let done = sender_frame::Msg::RecheckDone(RecheckDone::default());
     let why = "RecheckDone outside the final re-check";
     receiver_fails(false, vec![done], why).await;
+}
+
+/// The number of names destination file `rel` has.
+fn nlink(rig: &Rig, rel: &str) -> u32 {
+    let rel = crate::fs::paths::RelPath::new(rel.as_bytes()).expect("a relative path");
+    crate::fs::meta::lstat_entry(rig.t.root(), &rel)
+        .expect("stat a destination file")
+        .nlink
+}
+
+/// A receiver with `opts` whose sender lists source file `a` and these
+/// other names of it, as `-H` lists them (hard links to `a`), and plans
+/// `a` alone: the rig, the sender and `a`'s `PlanItem`.
+async fn links_listed(
+    opts: fn(&mut RoleOpts),
+    names: &[&str],
+    seed: u32,
+) -> (Rig, FakeSender, irsync_proto::v1::PlanItem) {
+    let (rig, mut peer) = receiver(opts, SideHooks::default()).await;
+    peer.write("a", &bytes(SEVERAL, seed));
+    let mut entries = vec![peer.entry("a")];
+    for n in names {
+        peer.hard_link(n, "a");
+        entries.push(peer.link_entry(n, "a"));
+    }
+    entries[0].nlink = names.len() as u32 + 1;
+    peer.listing(entries).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"a");
+    (rig, peer, plan)
+}
+
+/// [`links_listed`] with `-H`, `a` delivered and the receiver's
+/// `CheckLink`s and `CheckLinksEnd` read: the rig, the sender and the
+/// `want` of each `CheckLink`, by name.
+async fn link_check(names: &[&str], seed: u32) -> (Rig, FakeSender, Vec<(Vec<u8>, SourceStat)>) {
+    let (rig, mut peer, plan) = links_listed(hard_links, names, seed).await;
+    peer.deliver(plan.file_id, "a").await;
+    let asked = asks(&mut peer).await;
+    (rig, peer, asked)
+}
+
+/// The receiver's `CheckLink`s up to its `CheckLinksEnd`: name and `want`.
+async fn asks(peer: &mut FakeSender) -> Vec<(Vec<u8>, SourceStat)> {
+    let mut asked = Vec::new();
+    loop {
+        match peer.recv().await {
+            receiver_frame::Msg::CheckLink(c) => asked.push((c.path, c.want.expect("a stat"))),
+            receiver_frame::Msg::CheckLinksEnd(_) => return asked,
+            other => panic!("expected CheckLink or CheckLinksEnd, got {other:?}"),
+        }
+    }
+}
+
+/// The stat a list of `a` carries now, as the sender sends it.
+fn list_stat(peer: &FakeSender) -> SourceStat {
+    match &peer.chunk_list(1, "a").msgs[0] {
+        sender_frame::Msg::ChunkListStart(s) => s.stat.expect("a stat"),
+        other => panic!("expected ChunkListStart, got {other:?}"),
+    }
+}
+
+/// Transferring: nothing in flight or waiting, `-H` → a `CheckLink` for
+/// each link to a file sent in this session, with the stat its target's
+/// chunk list carried, then `CheckLinksEnd` (Checking links).
+#[tokio::test(start_paused = true)]
+async fn once_nothing_is_in_flight_the_receiver_asks_about_each_link() {
+    let (mut rig, mut peer, asked) = link_check(&["b", "c"], 50).await;
+    let want = list_stat(&peer);
+    assert_eq!(asked, [(b"b".to_vec(), want), (b"c".to_vec(), want)]);
+    peer.links_checked().await;
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Transferring: a link whose target was up to date (not sent in this
+/// session) → not asked about; `CheckLinksEnd` alone.
+#[tokio::test(start_paused = true)]
+async fn a_link_to_a_file_not_sent_is_not_asked_about() {
+    let content = bytes(10_000, 51);
+    let seed: &[(&str, &[u8])] = &[("a", &content)];
+    let (mut rig, mut peer) = receiver_seeded(seed, hard_links, SideHooks::default()).await;
+    peer.write("a", &content);
+    peer.same_mtime("a", &rig.t.root().join("a"));
+    peer.hard_link("b", "a");
+    let mut a = peer.entry("a");
+    a.nlink = 2;
+    peer.listing(vec![a, peer.link_entry("b", "a")]).await;
+    peer.end_listing().await;
+    assert!(asks(&mut peer).await.is_empty());
+    peer.links_checked().await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 0);
+    assert_eq!(nlink(&rig, "a"), 2);
+}
+
+/// Transferring: a link whose target failed → not asked about; the link
+/// fails in the link pass.
+#[tokio::test(start_paused = true)]
+async fn a_link_to_a_failed_file_is_not_asked_about() {
+    let (mut rig, mut peer, plan) = links_listed(hard_links, &["b"], 52).await;
+    peer.send(sender_frame::Msg::SourceError(SourceError {
+        file_id: plan.file_id,
+        message: "gone".into(),
+    }))
+    .await;
+    assert!(asks(&mut peer).await.is_empty());
+    peer.links_checked().await;
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"b"),
+        "{:?}",
+        done.errors
+    );
+}
+
+/// Transferring: a link whose target was placed, then sent again after
+/// the re-check, and failed then → not asked about; the link fails.
+#[tokio::test(start_paused = true)]
+async fn a_link_to_a_file_that_failed_when_sent_again_is_not_asked_about() {
+    fn both(o: &mut RoleOpts) {
+        hard_links(o);
+        o.settle = true;
+    }
+    let (mut rig, mut peer, plan) = links_listed(both, &["b"], 60).await;
+    peer.deliver(plan.file_id, "a").await;
+    expect_msg!(peer, Recheck);
+    peer.recheck_changed("a").await;
+    peer.recheck_done(&[]).await;
+    let again = expect_msg!(peer, Plan);
+    peer.send(sender_frame::Msg::SourceError(SourceError {
+        file_id: again.file_id,
+        message: "gone".into(),
+    }))
+    .await;
+    assert!(asks(&mut peer).await.is_empty());
+    peer.links_checked().await;
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"b"),
+        "{:?}",
+        done.errors
+    );
+}
+
+/// `--paranoid` and `-H`: `Recheck` first; the `CheckLink`s only once
+/// `RecheckDone` is in (Re-checked → Checking links).
+#[tokio::test(start_paused = true)]
+async fn with_paranoid_the_recheck_comes_first() {
+    fn both(o: &mut RoleOpts) {
+        hard_links(o);
+        o.settle = true;
+    }
+    let (mut rig, mut peer, plan) = links_listed(both, &["b"], 53).await;
+    peer.deliver(plan.file_id, "a").await;
+    expect_msg!(peer, Recheck);
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.recheck_done(&[]).await;
+    assert_eq!(asks(&mut peer).await.len(), 1);
+    peer.links_checked().await;
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Checking links: `LinksChecked` → the links are made (Links checked,
+/// then Finishing): `a` and `b` are one file.
+#[tokio::test(start_paused = true)]
+async fn links_checked_lets_the_links_be_made() {
+    let (mut rig, mut peer, asked) = link_check(&["b"], 54).await;
+    assert_eq!(asked.len(), 1);
+    peer.links_checked().await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    assert_eq!((nlink(&rig, "a"), nlink(&rig, "b")), (2, 2));
+}
+
+/// Checking links: `LinkChanged` with a regular file's entry → the name is
+/// not linked but planned and sent as a file of its own.
+#[tokio::test(start_paused = true)]
+async fn link_changed_with_an_entry_sends_the_name_as_a_file() {
+    let (mut rig, mut peer, _) = link_check(&["b"], 55).await;
+    std::fs::remove_file(peer.src.path().join("b")).expect("unlink b");
+    let content = bytes(SEVERAL + 4096, 56);
+    peer.write("b", &content);
+    peer.link_changed_entry("b").await;
+    peer.links_checked().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"b");
+    peer.deliver(plan.file_id, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    assert_eq!(std::fs::read(rig.t.root().join("b")).unwrap(), content);
+    assert_eq!((nlink(&rig, "a"), nlink(&rig, "b")), (1, 1));
+}
+
+/// Checking links: `LinkChanged` `failed` → the name is not linked; it
+/// fails in the link pass.
+#[tokio::test(start_paused = true)]
+async fn link_changed_failed_leaves_the_name_unlinked() {
+    let (mut rig, mut peer, _) = link_check(&["b"], 57).await;
+    peer.link_changed_failed("b").await;
+    peer.links_checked().await;
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"b" && e.message.contains("changed during the sync")),
+        "{:?}",
+        done.errors
+    );
+    assert!(!rig.t.root().join("b").exists());
+    assert_eq!(nlink(&rig, "a"), 1);
+}
+
+/// A `-H` receiver past its `CheckLinksEnd` (name `b` asked about), or
+/// (`!checking`) with `a` still in flight, that gets `frames`: the
+/// session fails with an `Error` whose message contains `why`.
+async fn link_check_fails(checking: bool, frames: Vec<sender_frame::Msg>, why: &str) {
+    let (mut rig, mut peer) = if checking {
+        let (rig, peer, _) = link_check(&["b"], 58).await;
+        (rig, peer)
+    } else {
+        let (rig, peer, _) = links_listed(hard_links, &["b"], 58).await;
+        (rig, peer)
+    };
+    for f in frames {
+        peer.send(f).await;
+    }
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
+}
+
+fn link_changed(name: Option<Name>) -> sender_frame::Msg {
+    sender_frame::Msg::LinkChanged(LinkChanged { name })
+}
+
+fn failed(rel: &str) -> sender_frame::Msg {
+    link_changed(Some(Name::Failed(rel.as_bytes().to_vec())))
+}
+
+/// Checking links: `LinkChanged` for a name not being linked → protocol
+/// error.
+#[tokio::test(start_paused = true)]
+async fn link_changed_for_a_name_not_being_linked_fails() {
+    let why = "LinkChanged for a name not being linked";
+    link_check_fails(true, vec![failed("zzz")], why).await;
+}
+
+/// Checking links: a second `LinkChanged` for one name → protocol error:
+/// a second `failed`; or anything after its entry, which took it off the
+/// names being linked.
+#[tokio::test(start_paused = true)]
+async fn a_second_link_changed_for_one_name_fails() {
+    let why = "a second LinkChanged for one name";
+    link_check_fails(true, vec![failed("b"), failed("b")], why).await;
+    let (mut rig, mut peer, _) = link_check(&["b"], 59).await;
+    peer.link_changed_entry("b").await;
+    peer.link_changed_failed("b").await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("for a name not being linked"), "{e:?}");
+}
+
+/// Checking links: `LinkChanged` with an entry of another kind, without
+/// a name, or with an invalid path → protocol error.
+#[tokio::test(start_paused = true)]
+async fn link_changed_with_another_kind_fails() {
+    let dir = irsync_proto::v1::FileEntry {
+        kind: irsync_proto::v1::file_entry::Kind::Directory as i32,
+        path: b"b".to_vec(),
+        ..Default::default()
+    };
+    let frames = vec![link_changed(Some(Name::Entry(dir)))];
+    link_check_fails(true, frames, "LinkChanged with an entry of another kind").await;
+    link_check_fails(true, vec![link_changed(None)], "LinkChanged without a name").await;
+    let why = "LinkChanged with an invalid path";
+    link_check_fails(true, vec![failed("../b")], why).await;
+}
+
+/// Any state but Done: `LinkChanged` outside Checking links → protocol
+/// error.
+#[tokio::test(start_paused = true)]
+async fn link_changed_outside_the_check_fails() {
+    let why = "LinkChanged outside the link check";
+    link_check_fails(false, vec![failed("b")], why).await;
+}
+
+/// Any state but Done: `LinksChecked` outside Checking links → protocol
+/// error.
+#[tokio::test(start_paused = true)]
+async fn links_checked_outside_the_check_fails() {
+    let m = sender_frame::Msg::LinksChecked(LinksChecked {});
+    link_check_fails(false, vec![m], "LinksChecked outside the link check").await;
 }

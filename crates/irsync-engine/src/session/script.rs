@@ -16,7 +16,7 @@ use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
     file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
     link_changed, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
-    ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict,
+    LinkChanged, LinksChecked, ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict,
     PlanItem, ReceiverFrame, Recheck, RecheckChanged, RecheckDone, SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
@@ -1167,6 +1167,42 @@ impl FakeSender {
         within("writing the listing", write_msg(s, &f))
             .await
             .expect("write a listing frame");
+    }
+
+    /// Makes source name `name` a hard link to source file `target`.
+    pub fn hard_link(&self, name: &str, target: &str) {
+        let root = self.src.path();
+        std::fs::hard_link(root.join(target), root.join(name)).expect("make a hard link");
+    }
+
+    /// The listing entry of source name `rel` as `-H` lists a name after
+    /// the first of its file: a hard link to `target`.
+    pub fn link_entry(&self, rel: &str, target: &str) -> FileEntry {
+        let mut e = self.entry(rel);
+        e.kind = irsync_proto::v1::file_entry::Kind::Hardlink as i32;
+        e.link_target = target.as_bytes().to_vec();
+        e
+    }
+
+    /// Sends `LinkChanged` for source name `rel`, a regular file of its
+    /// own now: its entry.
+    pub async fn link_changed_entry(&mut self, rel: &str) {
+        let name = link_changed::Name::Entry(self.entry(rel));
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged { name: Some(name) }))
+            .await;
+    }
+
+    /// Sends `LinkChanged` for name `rel`, failed.
+    pub async fn link_changed_failed(&mut self, rel: &str) {
+        let name = link_changed::Name::Failed(rel.as_bytes().to_vec());
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged { name: Some(name) }))
+            .await;
+    }
+
+    /// Sends `LinksChecked`.
+    pub async fn links_checked(&mut self) {
+        self.send(sender_frame::Msg::LinksChecked(LinksChecked {}))
+            .await;
     }
 
     /// Sends `RecheckChanged` for source file `rel`, with its entry now.
