@@ -14,7 +14,7 @@ systemd on Linux, launchd on macOS. This chapter covers both:
   [why it does not run](#when-it-does-not-run), the same way for all of them.
 
 On Windows the daemon runs, but irsync cannot set it up as a service yet: you
-start it yourself; see [Known limitations](../reference/limitations.md#windows).
+start it yourself; see [On Windows](#on-windows).
 Its flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
 ## What it prints
@@ -475,6 +475,38 @@ When you ask for help, paste the output of `irsync show --debug`. It covers
 the build, the config, the keys, the daemon's lock and the user service, and it
 hides names, paths and ids (see
 [Reporting a problem](../reference/management.md#reporting-a-problem)).
+
+## On Windows
+
+irsync cannot make the daemon a service on Windows yet, and nothing starts
+it when Windows starts. Start it yourself, in a PowerShell window that you
+leave open, and start it again after a reboot:
+
+```powershell
+irsync daemon
+```
+
+It prints the same lines as on Unix (see [What it prints](#what-it-prints))
+and logs to that window. To keep the log in a file, name one:
+
+```powershell
+irsync daemon --log-file ~\irsync-daemon.log
+```
+
+At 10 MiB (`--log-size`) the file moves to `irsync-daemon.log.1` and a new
+one begins.
+
+It reads `%APPDATA%\irsync\irsync.toml`, and its key is
+`%APPDATA%\irsync\daemon_ed25519` (see
+[Files and state](../reference/files-and-state.md#on-windows)). There is no
+account of its own as under systemd or launchd, and no check for
+administrator rights: an elevated daemon starts like any other. Run it as
+your own user, not elevated.
+
+Ctrl-C, Ctrl-Break or closing the window stops it. There is no reload:
+restart it to apply changed `[daemon]` settings. Exports, grants and
+clients apply from the next connection, as on Unix. See
+[Known limitations](../reference/limitations.md#windows).
 
 ## Durability
 

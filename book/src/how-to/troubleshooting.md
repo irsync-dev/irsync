@@ -105,7 +105,8 @@ irsync: ...; myserver did not answer. On myserver, check that the daemon is runn
 ```
 
 **Cause.** The daemon is not running or cannot be reached. A sync never uses
-ssh, so it cannot start the daemon for you.
+ssh, so it cannot start the daemon for you. `pair` sets up only Linux and
+macOS servers, so this is about one of those.
 
 **Fix.** Do what the message says. On the server, check the service. Its log is
 in `journalctl --user -u irsync` when a systemd service runs the daemon. On
@@ -356,7 +357,10 @@ irsync: warning:   then restart the daemon there: systemctl --user restart irsyn
 irsync: warning: see "Tune the kernel for long-distance links" in the manual
 ```
 
-The daemon logs the same at startup, about its own machine. On macOS and
+The daemon logs the same at startup, about its own machine. Windows does not
+limit UDP buffers this way, so a Windows machine never warns about itself; a
+Windows client can still show the warning about a Linux, macOS or FreeBSD
+server. On macOS and
 FreeBSD the first line says `gives UDP buffers only` instead of `limits UDP
 buffers to`: there the kernel refuses the larger size outright, and the size
 shown is the socket's default, which can be well below the limit.
@@ -411,6 +415,28 @@ net.core.wmem_max = 16777216
 
 On macOS and FreeBSD, add `kern.ipc.maxsockbuf=16777216` to
 `/etc/sysctl.conf`.
+
+## Errors only on Windows
+
+Each of these fails one file, folder or link, and the rest of the sync goes
+on, apart from the first, which stops the sync. See
+[Known limitations](../reference/limitations.md#windows) for the details.
+
+- **`... is not on a local NTFS, ReFS, exFAT or FAT32 volume`.** The folder
+  is on a network share or a file system irsync does not support. Use a
+  folder on a local drive.
+- **`this volume cannot hold symlinks (exFAT and FAT32 have none)`.** Sync to
+  an NTFS or ReFS drive to keep the links.
+- **A symlink fails with Windows' own error.** Making a symlink needs
+  Developer Mode, an elevated process, or the privilege to create symbolic
+  links. Turn Developer Mode on, or leave links out.
+- **`differs only by case from NAME`.** NTFS folders ignore case, so
+  `readme` and `README` cannot both be there. For a file renamed by case
+  only, sync once with `--delete-before`, or rename it by hand.
+- **`in use by another program`.** Another program holds the file open.
+  Close it and run the same command again.
+- **`holds a character Windows does not allow`.** The name has one of
+  `< > : " | ? * \` or a control character. Rename it on the sending side.
 
 ## Ask for help
 

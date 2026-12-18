@@ -87,6 +87,23 @@ It leaves the directories, your config (`~/.config/irsync`) and your state
 Delete those by hand when you want them gone. If you installed with
 Homebrew, apt or dnf, remove irsync with that tool instead.
 
+On Windows, run `install.ps1` again with `-Uninstall`. Until v0.1.0 is out,
+add the channel, `-Beta`:
+
+```powershell
+& ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta -Uninstall
+```
+
+It removes `irsync.exe` and `fileset.exe` from
+`%LOCALAPPDATA%\Programs\irsync`, the HTML manual pages in its `doc`
+folder, both folders once they are empty, and that folder from your user
+`PATH`. There is no daemon service to stop on Windows, so it does not run
+`irsync setup` first. It leaves your config and the daemon's key
+(`%APPDATA%\irsync`), the client's key (`%USERPROFILE%\.irsync`) and your
+state (`%LOCALAPPDATA%\irsync`), and says so. Delete those by hand when you
+want them gone. If you installed with winget, `winget uninstall` removes
+irsync, with the same name you installed it by.
+
 ## See also
 
 - [Seed the index](seed-the-index.md)

@@ -16,7 +16,8 @@ The attestation checks need the [GitHub CLI](https://cli.github.com/)
 ## Check the signature with minisign
 
 Install [minisign](https://jedisct1.github.io/minisign/) 0.10 or newer
-(`apt install minisign`, `dnf install minisign`, `brew install minisign`).
+(`apt install minisign`, `dnf install minisign`, `brew install minisign`;
+on Windows, its Windows build from the minisign releases page).
 Download the file and its signature, which has the same name with
 `.minisig` added, from the
 [releases page](https://github.com/irsync-dev/irsync/releases). Then:
@@ -36,6 +37,8 @@ signed files. A failure means: don't use the file, and please
 [report it](../../../SECURITY.md).
 
 The same works for every file on the release, the checksum files included.
+On Windows, check the zip the same way in PowerShell, for example
+`irsync-x86_64-pc-windows-msvc.zip` (`aarch64` on ARM64).
 Releases from before signing started have no `.minisig` files; use the
 checks below for them.
 
@@ -68,6 +71,13 @@ instead. A Mac has no such OpenSSL (it ships LibreSSL), so on a first
 install there, without minisign, the script warns. If you run `irsync-installer.sh` straight from the release page,
 nothing checks its signature. Check it yourself as above.
 
+On Windows, `install.ps1` checks the signature of `irsync-installer.ps1`
+the same way, with irsync or minisign, but not with OpenSSL. With
+neither it warns `cannot check the installer's signature (install minisign
+to check it); relying on HTTPS and checksums`; add `-RequireSignature` to
+make it stop instead. The installer then checks the zip against the SHA-256
+written into it, and installs nothing when they differ.
+
 ## An archive or the installer
 
 Download the file from the
@@ -95,7 +105,8 @@ failure means: don't use the file, and please
 [report it](../../../SECURITY.md).
 
 The same works for every other file on the release: the other archives,
-`irsync-installer.sh`, `irsync.rb` and the checksum files. Releases up to
+the Windows zips, `irsync-installer.sh`, `irsync-installer.ps1`,
+`irsync.rb` and the checksum files. Releases up to
 v0.1.0-beta.2 have attestations for the archives only.
 
 ## The Apple signature on a Mac
@@ -118,6 +129,12 @@ Requirement`. The second shows `Identifier=org.irsync.irsync`, an
 [`packaging/signing/apple-team-id`](../../../packaging/signing/apple-team-id).
 This checks Apple's signature, which says who built the binary. The
 minisign signature and the attestation above check the whole download.
+
+## The Windows programs
+
+`irsync.exe` and `fileset.exe` carry no Authenticode signature, Windows'
+own signature for programs, so Windows shows no publisher for them. Check
+the zip with minisign or its attestation, as above, before you unpack it.
 
 ## A `.deb` or `.rpm` package
 
