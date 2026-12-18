@@ -405,6 +405,146 @@ async fn opening_a_newer_list_reopens_for_it() {
     assert_eq!(std::fs::read(root.join("a")).unwrap(), latest);
 }
 
+/// A file of exactly three chunks of the source's `rel`: list, plan and
+/// the first `NeedChunks` (Receiving).
+async fn receiving(hooks: SideHooks, seed: u32) -> (super::Rig, super::FakeSender, u64, List) {
+    let (rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, seed));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    let list = peer.chunk_list(plan.file_id, "a");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    assert_eq!(need.chunk_idx.len(), list.digest.chunks.len());
+    (rig, peer, plan.file_id, list)
+}
+
+/// Receiving: every chunk is written and verified → no more data streams
+/// for the file are taken (Verifying): one sent after stops at once, with
+/// code 0.
+#[tokio::test(start_paused = true)]
+async fn receiving_all_chunks_moves_to_verifying() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 20).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    assert_eq!(peer.data_answer(id, &list.digest, 0).await, Some(0));
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Receiving: every data stream has ended with a chunk still missing → it
+/// is asked for again, with the bytes already held.
+#[tokio::test(start_paused = true)]
+async fn receiving_missing_chunks_are_asked_again_with_held() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 21).await;
+    let last = list.digest.chunks.len() as u32 - 1;
+    peer.data(id, &list.digest, &(0..last).collect::<Vec<_>>())
+        .await;
+    peer.data_short(id, &list.digest, last, 1000).await;
+    let need = expect_msg!(peer, Need);
+    assert_eq!(need.chunk_idx, vec![last]);
+    assert_eq!(need.held.get(&last), Some(&1000));
+    peer.data_from(id, &list.digest, last, 1000).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
+/// Receiving: a chunk whose bytes do not match its hash is not a write
+/// error: it is asked for again.
+#[tokio::test(start_paused = true)]
+async fn receiving_wrong_bytes_are_asked_again() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 22).await;
+    let last = list.digest.chunks.len() as u32 - 1;
+    peer.data(id, &list.digest, &(0..last).collect::<Vec<_>>())
+        .await;
+    peer.data_wrong(id, &list.digest, last).await;
+    let need = expect_msg!(peer, Need);
+    assert_eq!(need.chunk_idx, vec![last]);
+    peer.data(id, &list.digest, &[last]).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Receiving: still missing after 3 re-requests → `FileAck WRITE_ERROR`,
+/// "incomplete after retries" (Failed).
+#[tokio::test(start_paused = true)]
+async fn receiving_gives_up_after_three_rerequests() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 23).await;
+    let last = list.digest.chunks.len() as u32 - 1;
+    peer.data(id, &list.digest, &(0..last).collect::<Vec<_>>())
+        .await;
+    peer.data_short(id, &list.digest, last, 0).await;
+    for _ in 0..3 {
+        let need = expect_msg!(peer, Need);
+        assert_eq!(need.chunk_idx, vec![last]);
+        peer.data_short(id, &list.digest, last, 0).await;
+    }
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32);
+    assert_eq!(ack.message, "incomplete after retries");
+    expect_msg!(peer, ListRoom);
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"a"),
+        "{:?}",
+        done.errors
+    );
+}
+
+/// Receiving: writing a chunk fails (a disk error) → `FileAck
+/// WRITE_ERROR` (Failed).
+#[tokio::test(start_paused = true)]
+async fn receiving_a_write_error_fails_the_file() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Write)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, id, list) = receiving(hooks, 24).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32, "{ack:?}");
+    expect_msg!(peer, ListRoom);
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 0);
+}
+
+/// Receiving: a new chunk list is complete → the writer is closed and the
+/// file opened for the new list (Opening, then Receiving again).
+#[tokio::test(start_paused = true)]
+async fn receiving_a_new_list_reopens() {
+    let (mut rig, mut peer, id, _) = receiving(SideHooks::default(), 25).await;
+    let new = bytes(SEVERAL, 26);
+    peer.write("a", &new);
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    peer.data(id, &second.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let root = rig.t.root().to_path_buf();
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), new);
+}
+
 /// The clock is paused and the network simulated: two minutes of waiting,
 /// past QUIC's idle timeout, take far less real time, and the connection
 /// outlives them.

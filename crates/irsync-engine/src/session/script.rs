@@ -373,10 +373,61 @@ impl FakeSender {
         panic!("no source file has this digest's content");
     }
 
+    /// Like [`Self::data`] for chunk `idx` alone, but only its first `keep`
+    /// bytes are sent before the stream ends (the header announces all).
+    pub async fn data_short(&self, file_id: u64, d: &FileDigest, idx: u32, keep: usize) {
+        let content = self.content_of(d);
+        let c = d.chunks[idx as usize];
+        let start = c.offset as usize;
+        let bytes = &content[start..start + keep];
+        self.stream(file_id, idx, c.offset, bytes, c.len.into())
+            .await;
+    }
+
+    /// Like [`Self::data`] for chunk `idx` alone, with its first byte
+    /// flipped: the bytes do not match the chunk's hash.
+    pub async fn data_wrong(&self, file_id: u64, d: &FileDigest, idx: u32) {
+        let content = self.content_of(d);
+        let c = d.chunks[idx as usize];
+        let mut bytes = content[c.offset as usize..(c.offset + u64::from(c.len)) as usize].to_vec();
+        bytes[0] ^= 0xff;
+        self.stream(file_id, idx, c.offset, &bytes, c.len.into())
+            .await;
+    }
+
+    /// The rest of chunk `idx` from byte `skip`, as the sender answers a
+    /// request whose `held` says the receiver has the first `skip` bytes.
+    pub async fn data_from(&self, file_id: u64, d: &FileDigest, idx: u32, skip: u32) {
+        let content = self.content_of(d);
+        let c = d.chunks[idx as usize];
+        let start = c.offset + u64::from(skip);
+        let bytes = &content[start as usize..(c.offset + u64::from(c.len)) as usize];
+        self.stream(file_id, idx, start, bytes, u64::from(c.len - skip))
+            .await;
+    }
+
+    /// [`Self::data`] for chunk `idx` alone; the code the receiver stopped
+    /// the stream with, `None` when it read it all.
+    pub async fn data_answer(&self, file_id: u64, d: &FileDigest, idx: u32) -> Option<u64> {
+        let content = self.content_of(d);
+        let c = d.chunks[idx as usize];
+        let bytes = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+        self.stream(file_id, idx, c.offset, bytes, c.len.into())
+            .await
+    }
+
     /// One data stream for chunk `idx`: a header announcing `length`
     /// bytes from `offset`, then `bytes` in pieces, then the end. Waits
-    /// until the receiver has read it all or stopped it.
-    async fn stream(&self, file_id: u64, idx: u32, offset: u64, bytes: &[u8], length: u64) {
+    /// until the receiver has read it all (`None`) or stopped it (its
+    /// code).
+    async fn stream(
+        &self,
+        file_id: u64,
+        idx: u32,
+        offset: u64,
+        bytes: &[u8],
+        length: u64,
+    ) -> Option<u64> {
         within("a data stream", async {
             let mut s = self.conn.open_uni().await.expect("open a data stream");
             let header = DataStreamHeader {
@@ -386,22 +437,24 @@ impl FakeSender {
                 length,
                 first_chunk_idx: idx,
             };
-            if write_msg(&mut s, &header).await.is_err() {
-                return;
-            }
+            let mut write = write_msg(&mut s, &header).await.is_ok();
             for piece in bytes.chunks(irsync_proto::DATA_PIECE) {
+                if !write {
+                    break;
+                }
                 let f = DataChunk {
                     data: piece.to_vec().into(),
                     ..DataChunk::default()
                 };
-                if write_msg(&mut s, &f).await.is_err() {
-                    return;
-                }
+                write = write_msg(&mut s, &f).await.is_ok();
             }
             let _ = s.finish();
-            let _ = s.stopped().await;
+            match s.stopped().await {
+                Ok(Some(code)) => Some(code.into_inner()),
+                _ => None,
+            }
         })
-        .await;
+        .await
     }
 
     /// Answers the receiver's requests for one file until it sends
