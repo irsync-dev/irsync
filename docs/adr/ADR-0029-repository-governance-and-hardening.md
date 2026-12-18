@@ -274,7 +274,7 @@ not now".
 
 **Who decided what.** The maintainer named the threats, accepted the two
 approval clicks and settled the three review conflicts. These calls were
-proposed by Claude and not objected to, or settled while writing the
+proposed during the design and not objected to, or settled while writing the
 specification: the 7-day Dependabot cooldown with weekly grouped updates;
 a manual approval on each release through the `release` environment;
 protecting `irsync-*` branches in the iroh fork; duplicate crate versions
@@ -433,7 +433,7 @@ Non-goals of this round:
 **Who decided what.** The maintainer chose option A, wanted the
 Scorecard last, set the merge rule (each pull request merged once `CI
 result` is green, no stacked branches) and the 7-day reply time. The
-specification marks these as Claude's calls: what to do with a crash
+specification marks these as settled while writing it: what to do with a crash
 found while building the fuzz step, and with one that looks exploitable;
 CodeQL not required at first; leaving `release.yml` alone; and the
 follow-up rule for the Scorecard table.

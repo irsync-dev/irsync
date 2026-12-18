@@ -266,7 +266,7 @@ again from scratch, planned and sent. The second time, irsync gives up on
 that file, records an error that names it, and continues with the others.
 The run ends with exit 23. The destination keeps what it held before.
 
-**Metadata travels with the digest** (Claude's call in the design). Every
+**Metadata travels with the digest** (settled while writing the design). Every
 send, first try or retry, carries the size and times the digest was taken
 under, not the walk's. For a clone that is the source's stat at the
 moment of cloning: a Linux clone is a new file with its own inode and
@@ -287,7 +287,7 @@ request (`paranoid` in
      up the file's filesystem as possible. Start at the mount point and
      take the highest directory on the path down to the file that irsync
      can write to, on the same device. The name is per user,
-     `.irsync-clones-<uid>` (Claude's call). The walk never lists the
+     `.irsync-clones-<uid>` (settled while writing the design). The walk never lists the
      folder, and the delete pass never touches it.
    - Clones are deleted when the receiver reports the file placed or
      failed, when the sender gives up on it, and when the session ends. A
