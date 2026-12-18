@@ -12,14 +12,17 @@ use std::path::Path;
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, SendStream};
+use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
-    listing_frame::Frame, receiver_frame, sender_frame, FileEntry, ListingEnd, ListingFrame,
-    ListingStreamHeader, ReceiverFrame, SenderFrame, SessionDone,
+    listing_frame::Frame, receiver_frame, sender_frame, DataChunk, DataStreamHeader, FileAck,
+    FileEntry, ListingEnd, ListingFrame, ListingStreamHeader, PlaceVerdict, ReceiverFrame,
+    SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::engine::{run_role, test_ctx_with, RoleOpts, TestCtx, TestNet};
+use super::parts::{self, ListStat};
 use super::{listing_stream, Outcome, SideHooks};
 use crate::fs::paths::RelPath;
 use crate::net::frame::{read_msg, write_msg};
@@ -69,9 +72,32 @@ macro_rules! expect_msg {
 
 mod receiver_file;
 
+/// The role's options for an archive run (`-a` without owners, devices
+/// and specials): recursive, links, permissions and times.
+pub(super) fn archive(o: &mut RoleOpts) {
+    o.preserve.recursive = true;
+    o.preserve.links = true;
+    o.preserve.perms = true;
+    o.preserve.times = true;
+}
+
+/// The sender's answer to `MayPlace` number `gen`.
+pub(super) fn verdict(file_id: u64, gen: u32, changed: bool) -> sender_frame::Msg {
+    sender_frame::Msg::PlaceVerdict(PlaceVerdict {
+        file_id,
+        changed,
+        gen,
+    })
+}
+
+/// A chunk list as the sender sends it, and the digest it was cut from.
+pub(super) struct List {
+    pub msgs: Vec<sender_frame::Msg>,
+    pub digest: FileDigest,
+}
+
 /// The role under test and what keeps it alive; dropping it stops the role.
 pub(super) struct Rig {
-    #[allow(dead_code)]
     pub t: TestCtx,
     role: Option<JoinHandle<anyhow::Result<Outcome>>>,
 }
@@ -185,9 +211,7 @@ fn put(root: &Path, rel: &str, bytes: &[u8]) {
 pub(super) struct FakeSender {
     /// The files the sender lists and sends.
     pub src: tempfile::TempDir,
-    #[allow(dead_code)]
     conn: Connection,
-    #[allow(dead_code)]
     session_id: Vec<u8>,
     ctl: SendStream,
     /// The receiver's frames; `None` once its control stream ended.
@@ -198,13 +222,134 @@ pub(super) struct FakeSender {
 
 impl FakeSender {
     /// Writes a source file.
-    #[allow(dead_code)]
     pub fn write(&self, rel: &str, bytes: &[u8]) {
         put(self.src.path(), rel, bytes);
     }
 
+    /// Gives source file `rel` the mtime of `other`.
+    pub fn same_mtime(&self, rel: &str, other: &Path) {
+        let mtime = std::fs::metadata(other).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(self.src.path().join(rel))
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    }
+
+    /// The chunk list of source file `rel` for `file_id`, made with the
+    /// crate's own chunker, in parts as the sender cuts them.
+    pub fn chunk_list(&self, file_id: u64, rel: &str) -> List {
+        self.chunk_list_parts(file_id, rel, parts::PART_RECORDS)
+    }
+
+    /// [`Self::chunk_list`] with at most `per_part` records per part.
+    pub fn chunk_list_parts(&self, file_id: u64, rel: &str, per_part: usize) -> List {
+        let content = std::fs::read(self.src.path().join(rel)).expect("read a source file");
+        let digest = irsync_proto::chunk::digest_bytes(&content);
+        let relp = RelPath::new(rel.as_bytes()).expect("a relative path");
+        let (e, ctime) = crate::fs::meta::lstat_entry_with_ctime(self.src.path(), &relp)
+            .expect("stat a source file");
+        let stat = ListStat {
+            stat: SourceStat {
+                size: digest.size,
+                mtime_sec: e.mtime_sec,
+                mtime_nsec: e.mtime_nsec,
+                ctime_sec: ctime.0,
+                ctime_nsec: ctime.1,
+                inode: e.inode,
+                mode: e.mode,
+                uid: e.uid,
+                gid: e.gid,
+            },
+            user: String::new(),
+            group: String::new(),
+        };
+        let msgs = parts::split(file_id, &digest, stat, per_part, true);
+        List { msgs, digest }
+    }
+
+    /// Sends every part of `l`.
+    pub async fn send_list(&mut self, l: &List) {
+        for m in l.msgs.clone() {
+            self.send(m).await;
+        }
+    }
+
+    /// Sends chunks `idx` of the file whose list is `d`, each on a data
+    /// stream of its own, and waits until the receiver has them all.
+    pub async fn data(&self, file_id: u64, d: &FileDigest, idx: &[u32]) {
+        let content = self.content_of(d);
+        for &i in idx {
+            let c = d.chunks[i as usize];
+            let bytes = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+            self.stream(file_id, i, c.offset, bytes, c.len.into()).await;
+        }
+    }
+
+    /// The source bytes `d` was made from (found by size and hash).
+    fn content_of(&self, d: &FileDigest) -> Vec<u8> {
+        for e in std::fs::read_dir(self.src.path()).unwrap() {
+            let bytes = std::fs::read(e.unwrap().path()).unwrap_or_default();
+            if bytes.len() as u64 == d.size && blake3::hash(&bytes).as_bytes() == &d.hash {
+                return bytes;
+            }
+        }
+        panic!("no source file has this digest's content");
+    }
+
+    /// One data stream for chunk `idx`: a header announcing `length`
+    /// bytes from `offset`, then `bytes` in pieces, then the end. Waits
+    /// until the receiver has read it all or stopped it.
+    async fn stream(&self, file_id: u64, idx: u32, offset: u64, bytes: &[u8], length: u64) {
+        within("a data stream", async {
+            let mut s = self.conn.open_uni().await.expect("open a data stream");
+            let header = DataStreamHeader {
+                session_id: self.session_id.clone(),
+                file_id,
+                offset,
+                length,
+                first_chunk_idx: idx,
+            };
+            if write_msg(&mut s, &header).await.is_err() {
+                return;
+            }
+            for piece in bytes.chunks(irsync_proto::DATA_PIECE) {
+                let f = DataChunk {
+                    data: piece.to_vec().into(),
+                    ..DataChunk::default()
+                };
+                if write_msg(&mut s, &f).await.is_err() {
+                    return;
+                }
+            }
+            let _ = s.finish();
+            let _ = s.stopped().await;
+        })
+        .await;
+    }
+
+    /// The whole plain path of one file from its `PlanItem`: list, every
+    /// chunk, `MayPlace`, verdict unchanged, `FileAck DONE`, `ListRoom`.
+    pub async fn deliver(&mut self, file_id: u64, rel: &str) -> FileAck {
+        let list = self.chunk_list(file_id, rel);
+        self.send_list(&list).await;
+        let need = expect_msg!(self, Need);
+        self.data(file_id, &list.digest, &need.chunk_idx).await;
+        let may = expect_msg!(self, MayPlace);
+        self.send(verdict(file_id, may.gen, false)).await;
+        let ack = expect_msg!(self, Ack);
+        assert_eq!(
+            ack.status,
+            irsync_proto::v1::file_ack::Status::Done as i32,
+            "{ack:?}"
+        );
+        let room = expect_msg!(self, ListRoom);
+        assert_eq!(room.records, list.digest.chunks.len() as u64);
+        ack
+    }
+
     /// The listing entry of a source file, as the sender's walk makes it.
-    #[allow(dead_code)]
     pub fn entry(&self, rel: &str) -> FileEntry {
         let rel = RelPath::new(rel.as_bytes()).expect("a relative path");
         let e = crate::fs::meta::lstat_entry(self.src.path(), &rel).expect("stat a source file");
@@ -219,10 +364,15 @@ impl FakeSender {
             .expect("write a listing frame");
     }
 
-    /// Lists these entries, in the order given (path order).
-    #[allow(dead_code)]
+    /// Lists these entries, in the order given (path order). The first call
+    /// lists the source root first, as the sender's walk does.
     pub async fn listing(&mut self, entries: Vec<FileEntry>) {
-        for e in entries {
+        let root = (self.listed == 0).then(|| {
+            let e = crate::fs::meta::lstat_entry(self.src.path(), &RelPath::root())
+                .expect("stat the source root");
+            super::control::wire_entry(e)
+        });
+        for e in root.into_iter().chain(entries) {
             self.listed += 1;
             self.listing_frame(Frame::Entry(e)).await;
         }
@@ -242,7 +392,6 @@ impl FakeSender {
     }
 
     /// Sends one control frame.
-    #[allow(dead_code)]
     pub async fn send(&mut self, m: sender_frame::Msg) {
         let f = SenderFrame { msg: Some(m) };
         within("writing a control frame", write_msg(&mut self.ctl, &f))
@@ -265,7 +414,6 @@ impl FakeSender {
     }
 
     /// Checks that no frame but heartbeats comes for `d` of real time.
-    #[allow(dead_code)]
     pub async fn quiet(&mut self, d: Duration) {
         let frames = &mut self.frames;
         let next = async {
@@ -284,8 +432,8 @@ impl FakeSender {
     }
 
     /// Takes the receiver's `SessionDone`, ends this side of the control
-    /// stream and waits for the role to end.
-    pub async fn finish(mut self, mut rig: Rig) -> (SessionDone, anyhow::Result<Outcome>) {
+    /// stream and waits for the role to end. The rig stays, with its root.
+    pub async fn finish(mut self, rig: &mut Rig) -> (SessionDone, anyhow::Result<Outcome>) {
         let done = expect_msg!(self, Done);
         let _ = self.ctl.finish();
         let role = rig.role.take().expect("the role");

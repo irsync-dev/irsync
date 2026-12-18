@@ -4,15 +4,44 @@
 
 use std::time::Duration;
 
-use super::{receiver, receiver_seeded};
+use irsync_proto::v1::{file_ack::Status, plan_item::Action};
+
+use super::{archive, receiver, receiver_seeded, verdict};
 use crate::session::SideHooks;
+
+/// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
+const SEVERAL: usize = 2 * 1024 * 1024 + 1;
+
+/// Pseudo-random bytes, different for each `seed`.
+fn bytes(len: usize, seed: u32) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+
+/// The `.part` files and other leftovers in `root`, besides `keep`.
+fn leftovers(root: &std::path::Path, keep: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !keep.contains(&n.as_str()))
+        .collect();
+    names.sort();
+    names
+}
 
 /// The rig itself: a sender that lists nothing ends the session.
 #[tokio::test(start_paused = true)]
 async fn an_empty_listing_ends_the_session() {
-    let (rig, mut peer) = receiver(|_| {}, SideHooks::default()).await;
+    let (mut rig, mut peer) = receiver(|_| {}, SideHooks::default()).await;
     peer.end_listing().await;
-    let (done, outcome) = peer.finish(rig).await;
+    let (done, outcome) = peer.finish(&mut rig).await;
     assert_eq!(done.files_placed, 0);
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     outcome.expect("the role ends cleanly");
@@ -22,9 +51,9 @@ async fn an_empty_listing_ends_the_session() {
 #[tokio::test(start_paused = true)]
 async fn a_receiver_with_files_of_its_own_still_ends() {
     let seed: &[(&str, &[u8])] = &[("a", b"1"), ("b", b"22"), ("c", b"333")];
-    let (rig, mut peer) = receiver_seeded(seed, |_| {}, SideHooks::default()).await;
+    let (mut rig, mut peer) = receiver_seeded(seed, |_| {}, SideHooks::default()).await;
     peer.end_listing().await;
-    let (done, outcome) = peer.finish(rig).await;
+    let (done, outcome) = peer.finish(&mut rig).await;
     assert_eq!(done.files_placed, 0);
     outcome.expect("the role ends cleanly");
 }
@@ -40,18 +69,125 @@ async fn the_rig_fails_fast_when_the_receiver_is_silent() {
     panic!("unexpected {m:?}");
 }
 
+/// Planning: `WHOLE` is decided → `PlanItem` (Requested); then every
+/// state of a plain transfer, through Placed: `NeedChunks` for every chunk,
+/// `MayPlace`, and once the verdict is in, `FileAck DONE` and the list's
+/// room back in `ListRoom`.
+#[tokio::test(start_paused = true)]
+async fn planning_whole_file_goes_to_placed() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    let content = bytes(SEVERAL, 1);
+    peer.write("a", &content);
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"a");
+    assert_eq!(plan.action, Action::Whole as i32);
+    let list = peer.chunk_list(plan.file_id, "a");
+    let n = list.digest.chunks.len() as u32;
+    assert!(n > 1, "a file of several chunks");
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    assert_eq!(need.file_id, plan.file_id);
+    assert_eq!(need.list, 1);
+    assert_eq!(need.chunk_idx, (0..n).collect::<Vec<_>>());
+    assert!(need.held.is_empty());
+    peer.data(plan.file_id, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    assert_eq!(may.file_id, plan.file_id);
+    peer.send(verdict(plan.file_id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(
+        (ack.file_id, ack.status),
+        (plan.file_id, Status::Done as i32)
+    );
+    assert_eq!(ack.matched, 0);
+    let room = expect_msg!(peer, ListRoom);
+    assert_eq!(room.records, u64::from(n));
+    let root = rig.t.root().to_path_buf();
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), content);
+    assert_eq!(leftovers(&root, &["a"]), Vec::<String>::new());
+}
+
+/// Planning: the content is up to date → nothing is sent (Up to date).
+#[tokio::test(start_paused = true)]
+async fn planning_up_to_date_sends_nothing() {
+    let content = bytes(10_000, 2);
+    let seed: &[(&str, &[u8])] = &[("a", &content)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    peer.write("a", &content);
+    peer.same_mtime("a", &rig.t.root().join("a"));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 0);
+}
+
+/// Planning: only the metadata differs → it is applied; nothing is sent
+/// (Up to date).
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn planning_metadata_only_applies_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let content = bytes(10_000, 3);
+    let seed: &[(&str, &[u8])] = &[("a", &content)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    let dest = rig.t.root().join("a");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600)).unwrap();
+    peer.write("a", &content);
+    let src = peer.src.path().join("a");
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+    peer.same_mtime("a", &dest);
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 0);
+    let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o644);
+}
+
+/// Planning: a file is requested only while fewer files than the limit are
+/// in flight.
+#[tokio::test(start_paused = true)]
+async fn planning_waits_for_room_in_flight() {
+    let hooks = SideHooks {
+        max_inflight: Some(1),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(1000, 4));
+    peer.write("b", &bytes(1000, 5));
+    peer.listing(vec![peer.entry("a"), peer.entry("b")]).await;
+    peer.end_listing().await;
+    let a = expect_msg!(peer, Plan);
+    assert_eq!(a.path, b"a");
+    peer.quiet(Duration::from_millis(300)).await;
+    peer.deliver(a.file_id, "a").await;
+    let b = expect_msg!(peer, Plan);
+    assert_eq!(b.path, b"b");
+    peer.deliver(b.file_id, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+}
+
 /// The clock is paused and the network simulated: two minutes of waiting,
 /// past QUIC's idle timeout, take far less real time, and the connection
 /// outlives them.
 #[tokio::test(start_paused = true)]
 async fn the_clock_is_paused_and_the_network_simulated() {
-    let (rig, mut peer) = receiver(|_| {}, SideHooks::default()).await;
+    let (mut rig, mut peer) = receiver(|_| {}, SideHooks::default()).await;
     let start = std::time::Instant::now();
     tokio::time::sleep(Duration::from_secs(120)).await;
     let real = start.elapsed();
     eprintln!("120 s of the paused clock took {real:?}");
     assert!(real < Duration::from_secs(60), "{real:?}");
     peer.end_listing().await;
-    let (_, outcome) = peer.finish(rig).await;
+    let (_, outcome) = peer.finish(&mut rig).await;
     outcome.expect("the role ends cleanly");
 }
