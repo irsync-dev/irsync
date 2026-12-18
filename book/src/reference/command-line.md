@@ -502,8 +502,10 @@ Run it again, after an upgrade say: a machine that has a role already keeps
 what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away:
 `--daemon=no` stops the daemon and removes the service file irsync wrote.
-`--client=no` and `--daemon=no` never remove a key. On Windows there is no
-daemon role yet: `--daemon=yes` is refused.
+`--client=no` and `--daemon=no` never remove a key. On Windows
+`--daemon=yes` is refused: the daemon runs there, but you start it
+yourself with `irsync daemon`, as irsync cannot set it up as a service
+yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
