@@ -981,6 +981,12 @@ class EnvironmentTests(unittest.TestCase):
                           "./.github/workflows/publish-homebrew.yml",
                           "./.github/workflows/publish-winget.yml"):
                 self.assertEqual(job.get("secrets"), "inherit", job_id)
+        # The same for the Mac build's macos-signing secrets, which
+        # release.yml reads when prerelease.yml calls it (seen on the
+        # v0.1.0-beta.11 prerelease run).
+        build = jobs(load_workflows()["prerelease.yml"])["build"]
+        self.assertEqual(build.get("uses"), "./.github/workflows/release.yml")
+        self.assertEqual(build.get("secrets"), "inherit")
 
     def test_gate_has_no_release_env_jobs(self):
         # The gate hands packages and Homebrew to the distribute run it starts.

@@ -26,6 +26,7 @@ rules:
   secrets-inherit:
     ignore:
       - release-distribute.yml # on purpose: environment secrets reach a called workflow only with inherit, and none is stored repo-wide
+      - prerelease.yml # on purpose: the Mac build's macos-signing secrets reach release.yml only with inherit, and none is stored repo-wide
   self-repository:
     # zizmor suggests calling our own workflows as `uses: $/.github/workflows/X.yml`
     # instead of `uses: ./.github/workflows/X.yml`. actionlint 1.7.7, which CI
