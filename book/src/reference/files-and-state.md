@@ -66,7 +66,7 @@ path counts as unset. irsync then never falls back to the current directory:
 | `daemon.lock` | Held by the running daemon, so a second daemon with the same state directory refuses to start. It holds the daemon's `pid`, the path of its program (`exe`) and its `version`, one `key=value` line each. `irsync pair` reads it to tell whether a daemon runs and which build it is. |
 | `daemon.addr` | Where the running daemon can be reached right now: its `pid`, its home `relay` and each direct `addr`, one `key=value` line each, rewritten whenever they change. The daemon removes it when it stops cleanly; a daemon that is killed leaves it behind, with the `pid` of a process that has gone. `irsync pair` passes them to the client, so the first sync to a daemon it just started does not wait for the daemon to appear in the DHT or DNS. |
 | `daemon.log`, `daemon.log.1` | The log of a daemon that `irsync setup` or `irsync pair` started in the background, at info level (`-vv`); on macOS it is in `~/Library/Logs/irsync/` instead, for the launchd agent too. The daemon keeps it small itself: at 10 MiB the log moves to `daemon.log.1` and a new one begins, so at most about 20 MiB stay. [`log_size`](configuration.md#daemon) under `[daemon]` changes the 10 MiB. A daemon that runs as a systemd service logs to the service manager (`journalctl --user -u irsync`). A daemon you start yourself logs to stderr, or to the file its `--log-file` names. |
-| `daemon.err` | Beside `daemon.log`: what such a daemon printed before its log was open, such as the error it stopped with at start. Begun afresh each time it starts. |
+| `daemon.err` | Beside `daemon.log`: what such a daemon prints outside its log. That is the `endpoint id:` and `listening on:` lines at each start and reload, and an error it stops with before its log is open. A daemon in the background begins it afresh each time it starts. For the launchd agent, launchd opens it and adds to it, a few lines per start and reload. |
 
 Each database holds:
 
@@ -81,7 +81,9 @@ Exports with the same path share one database.
 
 The databases hold the name and hashes of every file in the root. The `index`
 directory is therefore kept at mode 0700, and irsync creates a missing state
-directory with mode 0700 too. `daemon.log` and `daemon.err` are created with mode 0600.
+directory with mode 0700 too. `daemon.log` is created with mode 0600, and so
+is the `daemon.err` of a daemon in the background; launchd creates the agent's
+`daemon.err` with mode 0644.
 
 The whole directory is safe to delete. The next sync rebuilds what it needs,
 at the cost of hashing files again and of losing the sessions that could have
