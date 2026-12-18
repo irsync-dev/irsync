@@ -24,6 +24,8 @@ import sys
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
+sys.path.insert(0, TOOLS)
+import book_tools  # noqa: E402
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
 # and the release versions, Atkinson Hyperlegible Next for running text,
@@ -77,53 +79,6 @@ def out_dir(arg):
     return os.path.join(parent, base)
 
 
-def check_mdbook():
-    """mdbook, at exactly the version CI builds the site with, so the same
-    sources give the same pages everywhere. No other version builds."""
-    with open(os.path.join(ROOT, ".github", "workflows", "site.yml"), encoding="utf-8") as f:
-        pin = re.search(r"^ *MDBOOK_VERSION: *([0-9.]+)", f.read(), re.M).group(1)
-    mdbook = shutil.which("mdbook")
-    found = None
-    if mdbook:
-        r = subprocess.run([mdbook, "--version"], capture_output=True, text=True)
-        m = re.search(r"([0-9][0-9.]*)", r.stdout.splitlines()[0] if r.stdout else "")
-        found = m and m.group(1)
-    if not found:
-        raise Fail("mdbook not found; tools/dev-setup.sh installs it")
-    if found != pin:
-        raise Fail(f"the site is built with mdbook {pin}, found {found}; "
-                   f"tools/dev-setup.sh installs {pin}")
-    return mdbook
-
-
-# The margin d2 leaves around each diagram, in its pixels. d2's own is 100,
-# which the page's margins make far too wide. mdbook-d2 has no setting for
-# it, but d2 reads D2_PAD, and mdbook-d2 runs d2 with mdbook's environment.
-D2_PAD = "10"
-
-
-def check_d2():
-    """mdbook-d2 and d2, which draw the book's diagrams (```d2 blocks). d2
-    at exactly the version CI uses, as mdbook is: another d2 lays out the
-    same diagram differently. mdbook-d2 prints no version, so only its
-    presence is checked."""
-    with open(os.path.join(ROOT, ".github", "workflows", "site.yml"), encoding="utf-8") as f:
-        pin = re.search(r"^ *D2_VERSION: *([0-9.]+)", f.read(), re.M).group(1)
-    if not shutil.which("mdbook-d2"):
-        raise Fail("mdbook-d2 not found; tools/dev-setup.sh installs it")
-    d2 = shutil.which("d2")
-    found = None
-    if d2:
-        r = subprocess.run([d2, "--version"], capture_output=True, text=True)
-        m = re.search(r"([0-9][0-9.]*)", r.stdout.splitlines()[0] if r.stdout else "")
-        found = m and m.group(1)
-    if not found:
-        raise Fail("d2 not found; tools/dev-setup.sh installs it")
-    if found != pin:
-        raise Fail(f"the site is built with d2 {pin}, found {found}; "
-                   f"tools/dev-setup.sh installs {pin}")
-
-
 def npm_tool(name):
     """A program from site/node_modules/.bin (a .cmd on Windows)."""
     path = os.path.join(SITE, "node_modules", ".bin", name)
@@ -131,8 +86,11 @@ def npm_tool(name):
 
 
 def build(out, local):
-    mdbook = check_mdbook()
-    check_d2()
+    try:
+        mdbook = book_tools.check_mdbook(ROOT)
+        book_tools.check_d2(ROOT)
+    except book_tools.ToolError as e:
+        raise Fail(f"site/build.sh: {e}") from None
 
     # The landing page takes its tokens from the system's light or dark
     # setting; tailwind.css imports site/tokens.css. The book takes them from
@@ -175,7 +133,7 @@ def build(out, local):
                 raise Fail(f"cannot build the book of {version}") from None
         tool("label_book.py", work, path, version, commit, state)
         run(mdbook, "build", work, "-d", os.path.join(out, path),
-            env=dict(os.environ, D2_PAD=D2_PAD))
+            env=dict(os.environ, D2_PAD=book_tools.D2_PAD))
         # The book uses the system font stacks from the tokens. The empty
         # theme/fonts/fonts.css keeps mdbook's web fonts out; drop that file
         # too, and its link from every page.

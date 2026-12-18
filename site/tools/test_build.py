@@ -22,10 +22,10 @@ class BuildMdbookVersionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="site-build-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        for f in ["site/build.sh", "site/build.py", ".github/workflows/site.yml"]:
+        for f in ["site/build.sh", "site/build.py", "site/tools/book_tools.py",
+                  ".github/workflows/site.yml"]:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, f)), exist_ok=True)
             shutil.copy(ROOT / f, os.path.join(self.tmp, f))
-        os.makedirs(os.path.join(self.tmp, "site", "tools"))
         with open(os.path.join(self.tmp, "site", "tools", "gen_tokens.py"), "w") as f:
             f.write("import sys\nsys.exit(7)\n")
         # Only uv, the stand-in's sh and dirname, and the fakes: no mdbook of
@@ -68,7 +68,7 @@ class BuildMdbookVersionTests(unittest.TestCase):
         self.fake("mdbook", "echo mdbook v0.0.1")
         r = self.build()
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn(f"the site is built with mdbook {self.pin()}, found 0.0.1", r.stderr)
+        self.assertIn(f"the book is built with mdbook {self.pin()}, found 0.0.1", r.stderr)
         self.assertIn("tools/dev-setup.sh", r.stderr)
 
     def test_missing_mdbook_stops_the_build(self):
@@ -81,7 +81,7 @@ class BuildMdbookVersionTests(unittest.TestCase):
         self.diagram_tools(d2="0.0.1")
         r = self.build()
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn(f"the site is built with d2 {self.pin('D2_VERSION')}, found 0.0.1", r.stderr)
+        self.assertIn(f"the book is built with d2 {self.pin('D2_VERSION')}, found 0.0.1", r.stderr)
 
     def test_missing_d2_stops_the_build(self):
         self.fake("mdbook", f"echo mdbook v{self.pin()}")
