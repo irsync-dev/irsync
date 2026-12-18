@@ -522,7 +522,9 @@ an issue. [#175](https://github.com/irsync-dev/irsync/pull/175) was that follow-
   private half lives in a `release-branch` environment that opens only
   on `main` after the maintainer approves. A ruleset can't name one
   deploy key, so it lets every deploy key past, and the settings check
-  reports any key but this one. `pinned/*` branches can't be moved. The
+  reports any key but this one. `pinned/*` branches can't be moved
+  (until [ADR-0045](ADR-0045-release-from-a-prerelease-run.md) retired
+  them; the ruleset went in [#741](https://github.com/irsync-dev/irsync/issues/741)). The
   settings script also holds: no repo-wide secret at all, and the
   dependency graph on (the dependency review needs it; no API turns it
   on). It checks one more setting of the organisation: whether

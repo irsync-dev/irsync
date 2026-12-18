@@ -133,7 +133,7 @@ class DesiredTests(unittest.TestCase):
         rs = gs.desired(1)[REPO]["rulesets"]
         self.assertEqual(rs["Release branches"]["bypass_actors"],
                          [{"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}])
-        for name in ("main", "Pinned release commits", "Release tags"):
+        for name in ("main", "Release tags"):
             self.assertEqual(rs[name]["bypass_actors"], [], name)
 
     def test_release_branch_env(self):
@@ -216,11 +216,6 @@ class DesiredTests(unittest.TestCase):
         said = " ".join(str(c.args[0]) for c in printed.call_args_list)
         self.assertIn("release-branch", said)
         self.assertIn("deploy key", said)
-
-    def test_desired_pins_cannot_move(self):
-        pins = gs.desired(1)[REPO]["rulesets"]["Pinned release commits"]
-        self.assertEqual(pins["include"], ["refs/heads/pinned/*"])
-        self.assertEqual(set(pins["rules"]), {"update", "non_fast_forward"})
 
     def test_stray_tags_reported(self):
         self.assertEqual(gs.stray_tag_lines("v1.0.1\n"),

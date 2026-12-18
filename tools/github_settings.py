@@ -87,9 +87,6 @@ def desired(maintainer_id):
                     "pull_request": {"required_approving_review_count": 0},
                     "required_status_checks": {"contexts": [REQUIRED_CHECK]},
                 }), bypass=[DEPLOY_KEYS_BYPASS]),
-                # The release gate creates and deletes these; nobody can move one.
-                "Pinned release commits": ruleset("branch", ["refs/heads/pinned/*"],
-                                                  {"update": {}, "non_fast_forward": {}}),
                 "Release tags": ruleset("tag", ["refs/tags/v*"],
                                         dict(protect, update={})),
             },

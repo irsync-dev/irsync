@@ -330,7 +330,7 @@ best-effort build for that system.
    `pin-release.py` removed. The `Pinned release commits` ruleset
    (`tools/github_settings.py`) and the refusal of `release-prepare.yml`
    while a `pinned/` branch exists stay for now; nothing makes such a
-   branch any more.
+   branch any more. Both went later, in [#741](https://github.com/irsync-dev/irsync/issues/741).
 3. The Intel Mac build in `prerelease-extra.yml`, and
    `release-extra.yml`.
 4. The installer message and the book.

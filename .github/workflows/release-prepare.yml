@@ -7,9 +7,8 @@
 #
 # (.github/scripts/bump-version.sh prints the command.) The check job reads
 # GitHub without any secret (prepare-check.sh): main must hold the version,
-# the version must follow the line's releases, and no draft, pinned/ branch
-# or release gate run may be under way, so a branch that is being released
-# never moves. After the approval of the environment, which may take a
+# the version must follow the line's releases, and no draft or release gate
+# run may be under way, so a branch that is being released never moves. After the approval of the environment, which may take a
 # while, the push job checks that again (prepare-busy.sh), and that main
 # has not moved since the check. Then it creates release-X.Y at main, or rebases the
 # branch's own commits onto main (prepare-branch.sh). It pushes with the

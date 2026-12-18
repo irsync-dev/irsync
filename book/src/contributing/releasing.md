@@ -1264,14 +1264,9 @@ version. The two old alpha tags, `v0.1.0-alpha.1` and `v0.1.0-alpha.2`, were
 pushed before releases came with the tag. They are the only ones the check
 accepts without a release.
 
-Two more rulesets protect the branches a release runs on:
-
-- `Release branches` covers `release-*`. Like `main`, a branch there takes
-  changes only through a pull request that passed `CI result`, and can't be
-  deleted or force-pushed.
-- `Pinned release commits` covers `pinned/*`. Nobody can move such a
-  branch or force-push to it. The gate made them until it released
-  prerelease runs instead (ADR-0045); none are made now.
+One more ruleset, `Release branches`, protects the branches a release runs
+on: `release-*`. Like `main`, a branch there takes changes only through a
+pull request that passed `CI result`, and can't be deleted or force-pushed.
 
 Check all of it, stray tags included, with:
 
