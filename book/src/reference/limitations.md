@@ -5,9 +5,9 @@
   writing, for `idle_timeout`, 30 minutes by default. The client reconnects
   and resumes. See [Configuration](configuration.md#daemon).
 - **Only file-based Ed25519 keys.** Hardware keys and ssh-agent keys cannot be
-  used. Of the keys under `~/.ssh`, only `id_ed25519` is tried, unless
-  `[defaults] identity` in the config file or `--identity` names another. On
-  Windows `.ssh` is never looked in. See
+  used. irsync never reads `~/.ssh`: to use a key from there, copy it in
+  with `irsync id set client ~/.ssh/id_ed25519`, or name it with
+  `[defaults] identity` in the config file or `--identity`. See
   [Configuration](configuration.md#identity-and-state).
 - **Syncs need a direct path by default.** n0's public relays are used only
   to connect. A sync runs over a direct path, or over a relay of your own,

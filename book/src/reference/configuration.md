@@ -164,7 +164,7 @@ an encrypted key, run `irsync id add --passphrase-file PATH`. Only
 file-based Ed25519 keys work.
 
 On Windows the default client key is `%USERPROFILE%\.irsync\id_ed25519`,
-both the one looked for and the one generated, and `.ssh` is never looked in.
+both the one looked for and the one `irsync id add` makes, and `.ssh` is never looked in.
 The other defaults on this page are in `%APPDATA%\irsync` instead of
 `~/.config/irsync` and in `%LOCALAPPDATA%\irsync` instead of
 `~/.local/state/irsync`; see [Files and state](files-and-state.md#on-windows).
