@@ -1006,7 +1006,7 @@ irsync help --full do the same.
 
 --html
 
-  Open the page in the default browser, in the book that comes with irsync.
+  Open the page in the default browser, from the book that comes with irsync.
 
 Windows has no man. There irsync man opens the page in the offline book, which
 the installer puts in the doc\book folder beside irsync.exe, in the default

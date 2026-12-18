@@ -602,7 +602,7 @@ and `irsync help --full` do the same.
 
 | Flag | Meaning |
 | --- | --- |
-| `--html` | Open the page in the default browser, in the book that comes with irsync. |
+| `--html` | Open the page in the default browser, from the book that comes with irsync. |
 
 <div class="unix">
 

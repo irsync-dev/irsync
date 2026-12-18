@@ -91,7 +91,7 @@ pattern, or the shell expands it first.
 
 `man` shows this page, or irsync's pages: `irsync` or `irsync.toml`.
 `fileset --man`, `fileset help --man` and `fileset help --full` do the
-same. `--html` opens the page in the default browser, in the book that
+same. `--html` opens the page in the default browser, from the book that
 comes with irsync.
 
 <div class="unix">
