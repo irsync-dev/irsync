@@ -4,8 +4,9 @@
 background. Let a service manager start it, restart it and collect its logs:
 systemd on Linux, launchd on macOS. `irsync setup --daemon=yes` sets that up
 for your own account; see
-[Run the daemon as a user service](#run-the-daemon-as-a-user-service). On Windows irsync has no service of its
-own yet; see [Known limitations](../reference/limitations.md#windows). Its
+[Run the daemon as a user service](#run-the-daemon-as-a-user-service). On Windows the daemon runs, but irsync
+cannot set it up as a service yet: you start it yourself; see
+[Known limitations](../reference/limitations.md#windows). Its
 flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
 ## What it prints

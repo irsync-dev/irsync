@@ -132,7 +132,8 @@ To give it options, such as `-Beta`, run it as a script block:
 It checks the installer's signature as `install.sh` does, and
 `-RequireSignature` makes it stop when it cannot. `-NoModifyPath` leaves
 `PATH` alone, and `-Uninstall` removes what it installed. Last, it runs
-`irsync setup`, which makes the client's key; Windows has no daemon yet.
+`irsync setup`, which makes the client's key. It sets up no daemon: on
+Windows the daemon runs, but you start it yourself.
 `-Client yes|no` and `-Yes` answer its question ahead. Releases before
 v0.1.0-beta.8 have no Windows files.
 

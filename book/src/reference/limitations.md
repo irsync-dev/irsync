@@ -93,7 +93,10 @@ macOS in both directions. What is different there:
   it runs: Windows has no SIGHUP. Restart the daemon to apply them.
   Exports, grants and clients still apply from the next connection, as on
   Unix. Ctrl-C, Ctrl-Break and closing the daemon's console window stop it
-  cleanly. There is no Windows service yet.
+  cleanly.
+- **No service.** The daemon runs, but you start it yourself with
+  `irsync daemon` and keep its console open; nothing starts it when
+  Windows starts. `irsync setup --daemon=yes` is refused.
 - **Symlinks need the right to make them:** Developer Mode, an elevated
   process, or the privilege to create symbolic links. Without it, each
   symlink fails by itself and the rest of the sync goes on.

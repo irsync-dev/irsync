@@ -54,6 +54,44 @@ tools/ci.sh typecheck   # after a change to Rust code: clippy for every platform
 A change to Markdown alone, `book/` or `site/` needs no tests, except for the
 book chapters the man pages are built from (see [Testing](testing.md)).
 
+## Unix and Windows in the book
+
+irsync runs on Unix (Linux, macOS, FreeBSD) and on Windows, and the book
+is for readers on both. Write for Unix first, as most pages do, and show
+what differs on Windows in one of three ways:
+
+- **A short fact:** one sentence that starts "On Windows", in the
+  paragraph or table cell it belongs to.
+- **Anything longer:** a section of its own, headed "On Windows" (or
+  "Between Unix and Windows" for what happens when one side is each).
+- **In a chapter the man pages are built from** (the ones named in
+  [`build-man.py`](../../../tools/build-man.py)): a passage that holds on
+  one platform only goes in a block of its own, so that each platform's man
+  page leaves out the other's. The book shows both blocks, each under its
+  name. Put each line on its own, with blank lines around:
+
+  ```markdown
+  <div class="unix">
+
+  On Linux, macOS and FreeBSD it runs `man`.
+
+  </div>
+
+  <div class="windows">
+
+  Windows has no `man`. There it opens the HTML copy.
+
+  </div>
+  ```
+
+  A short fact inside a paragraph stays a sentence; it then shows in both
+  pages.
+
+Show a command for both platforms as a `sh` block, then a `powershell`
+block. Give Windows paths in Windows form (`%APPDATA%\irsync`,
+`C:\Users\…`), and say plainly when something does not run on Windows
+yet, with a link to [Known limitations](../reference/limitations.md#windows).
+
 ## Design records for significant changes
 
 A change that shapes irsync for a long time, and that had real

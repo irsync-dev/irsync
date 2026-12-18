@@ -306,6 +306,45 @@ pre > .buttons button.clip-button:hover::before {
   color: var(--ir-warn-ink);
 }
 
+/* Text that holds on one platform only: <div class="unix"> or
+   <div class="windows"> in a chapter. The man pages keep only their own
+   platform's blocks (packaging/man/filter.lua); the book shows both, each
+   under its name, beside a hairline. */
+.content main :is(div.unix, div.windows) {
+  border-left: 2px solid var(--ir-rule);
+  padding-left: 1em;
+  margin: 1em 0;
+}
+
+.content main :is(div.unix, div.windows)::before {
+  display: block;
+  font-family: var(--ir-font-condensed);
+  font-weight: 600;
+  font-size: calc(var(--ir-text-small) * var(--ir-book-rem));
+  line-height: var(--ir-text-small-line);
+  color: var(--ir-muted);
+}
+
+.content main div.unix::before {
+  content: "Unix";
+}
+
+.content main div.windows::before {
+  content: "Windows";
+}
+
+.content main :is(div.unix, div.windows) > :is(p, ul, ol, dl, blockquote) {
+  max-width: 35em;
+}
+
+.content main :is(div.unix, div.windows) > :first-child {
+  margin-top: 0.25em;
+}
+
+.content main :is(div.unix, div.windows) > :last-child {
+  margin-bottom: 0;
+}
+
 /* Focus: the landing page's outline */
 a:focus-visible,
 button:focus-visible,

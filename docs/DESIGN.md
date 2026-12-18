@@ -329,6 +329,12 @@ muted text with a ▾. It opens a 4px-cornered list on the ground colour with
 a hairline border and the floating-menu shadow. The current book is ticked
 and semibold; versions are muted.
 
+### Platform blocks
+In the book, text that holds on one platform only (`<div class="unix">`,
+`<div class="windows">`): a 2px hairline on the left, 1em in, under its
+name ("Unix", "Windows") in Barlow Semi Condensed 600 at the small size,
+muted. No fill and no colour: the name says which platform, not a hue.
+
 ### Links in text
 Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 
