@@ -15,9 +15,9 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
     file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
-    DataChunk, DataStreamHeader, FileAck, FileEntry, ListRoom, ListingEnd, ListingFrame,
-    ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict, PlanItem, ReceiverFrame, SenderFrame,
-    SessionDone, SourceStat,
+    link_changed, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
+    ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict,
+    PlanItem, ReceiverFrame, Recheck, RecheckDone, SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -99,6 +99,7 @@ macro_rules! expect_after_room {
 
 mod receiver_file;
 mod sender_file;
+mod session_end;
 
 /// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
 pub(super) const SEVERAL: usize = 2 * 1024 * 1024 + 1;
@@ -422,6 +423,10 @@ pub(super) async fn sender_seeded(
         data,
         stop,
         in_flight: Default::default(),
+        settle: t.ctx.opts.settle,
+        check_links: t.ctx.opts.check_links,
+        rechecked: false,
+        links_ended: false,
     };
     (
         Rig {
@@ -481,6 +486,13 @@ pub(super) struct FakeReceiver {
     /// Files planned and not ended yet (no `FileAck` `DONE` or
     /// `WRITE_ERROR` sent, no `SourceError` read).
     in_flight: std::collections::BTreeSet<u64>,
+    /// The role's `--paranoid` and `-H`: [`Self::finish`] does the final
+    /// re-check and ends the link check when the test did not.
+    settle: bool,
+    check_links: bool,
+    /// `Recheck` sent, `CheckLinksEnd` sent.
+    rechecked: bool,
+    links_ended: bool,
 }
 
 impl FakeReceiver {
@@ -692,10 +704,60 @@ impl FakeReceiver {
         (e, outcome.expect_err("the session fails"))
     }
 
+    /// Sends `Recheck`: `--paranoid`'s final re-check.
+    pub async fn recheck(&mut self) {
+        self.rechecked = true;
+        self.send(receiver_frame::Msg::Recheck(Recheck {})).await;
+    }
+
+    /// The final re-check's answer: the entry of each `RecheckChanged`,
+    /// then `RecheckDone`. Any other frame fails the test.
+    pub async fn expect_recheck(&mut self) -> (Vec<FileEntry>, RecheckDone) {
+        let mut changed = Vec::new();
+        loop {
+            match self.recv().await {
+                sender_frame::Msg::RecheckChanged(c) => changed.push(c.entry.expect("an entry")),
+                sender_frame::Msg::RecheckDone(d) => return (changed, d),
+                other => panic!("expected the re-check's answer, got {other:?}"),
+            }
+        }
+    }
+
+    /// Sends `CheckLink` for `rel`, its target hashed as `want` (`-H`).
+    pub async fn check_link(&mut self, rel: &str, want: SourceStat) {
+        let c = CheckLink {
+            path: rel.as_bytes().to_vec(),
+            want: Some(want),
+        };
+        self.send(receiver_frame::Msg::CheckLink(c)).await;
+    }
+
+    /// Sends `CheckLinksEnd`.
+    pub async fn check_links_end(&mut self) {
+        self.links_ended = true;
+        self.send(receiver_frame::Msg::CheckLinksEnd(CheckLinksEnd {}))
+            .await;
+    }
+
+    /// The link check's answer: each `LinkChanged`, then `LinksChecked`.
+    /// Any other frame fails the test.
+    pub async fn expect_links_checked(&mut self) -> Vec<link_changed::Name> {
+        let mut changed = Vec::new();
+        loop {
+            match self.recv().await {
+                sender_frame::Msg::LinkChanged(c) => changed.push(c.name.expect("a name")),
+                sender_frame::Msg::LinksChecked(_) => return changed,
+                other => panic!("expected the link check's answer, got {other:?}"),
+            }
+        }
+    }
+
     /// Ends the session as the receiver does: every file still in flight
     /// fails (`FileAck WRITE_ERROR`, "the test ends here"), as a receiver
     /// acks every file before it is done (and #823 would refuse a
-    /// `SessionDone` with files in flight); then `SessionDone`, and the end
+    /// `SessionDone` with files in flight); with `--paranoid`, the final
+    /// re-check, and with `-H`, `CheckLinksEnd`, each answered, unless the
+    /// test sent them; then `SessionDone`, and the end
     /// of its control stream; waits for the sender to end its own, closes
     /// the connection and waits for the role. Any frame but a heartbeat
     /// before the sender's end fails the test.
@@ -712,6 +774,14 @@ impl FakeReceiver {
         for id in std::mem::take(&mut self.in_flight) {
             self.ack_with(id, Status::WriteError, "the test ends here")
                 .await;
+        }
+        if self.settle && !self.rechecked {
+            self.recheck().await;
+            self.expect_recheck().await;
+        }
+        if self.check_links && !self.links_ended {
+            self.check_links_end().await;
+            self.expect_links_checked().await;
         }
         self.send(receiver_frame::Msg::Done(done)).await;
         let _ = self.ctl.finish();
