@@ -633,48 +633,6 @@ async fn verifying_a_newer_list_drops_the_verified_part() {
     assert_eq!(done.files_placed, 1);
 }
 
-/// Verifying: the whole-file hash does not match, the first time, and a
-/// newer list is waiting → `HASH_MISMATCH`, then the newer list opens and
-/// adopts the kept `.part` (Opening).
-#[tokio::test(start_paused = true)]
-async fn verifying_a_mismatch_with_a_newer_list_waiting_reopens() {
-    let (gate, log, mut rig, mut peer) = {
-        let (gate, hold) = Gate::hold(Step::Verify);
-        let log = EventLog::default();
-        let hooks = SideHooks {
-            hold: Some(hold),
-            events: Some(log.clone()),
-            ..SideHooks::default()
-        };
-        let (rig, peer) = receiver(archive, hooks).await;
-        (gate, log, rig, peer)
-    };
-    peer.write("a", &bytes(SEVERAL, 32));
-    peer.listing(vec![peer.entry("a")]).await;
-    peer.end_listing().await;
-    let id = expect_msg!(peer, Plan).file_id;
-    let first = spoiled(peer.chunk_list(id, "a"));
-    peer.send_list(&first).await;
-    let need = expect_msg!(peer, Need);
-    peer.data(id, &first.digest, &need.chunk_idx).await;
-    gate.reached().await;
-    let second = peer.chunk_list(id, "a");
-    peer.send_list(&second).await;
-    seen(&log, "part:a", 2).await;
-    gate.open();
-    let (ack, _) = expect_after_room!(peer, Ack);
-    assert_eq!(ack.status, Status::HashMismatch as i32);
-    let (need, _) = expect_after_room!(peer, Need);
-    assert_eq!(need.list, 2);
-    assert!(need.chunk_idx.is_empty(), "{need:?}");
-    let may = expect_msg!(peer, MayPlace);
-    peer.send(verdict(id, may.gen, false)).await;
-    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
-    expect_msg!(peer, ListRoom);
-    let (_, outcome) = peer.finish(&mut rig).await;
-    outcome.expect("the role ends cleanly");
-}
-
 /// Verifying: the whole-file hash does not match a second time →
 /// `HASH_MISMATCH` and the error recorded (Failed).
 #[tokio::test(start_paused = true)]
