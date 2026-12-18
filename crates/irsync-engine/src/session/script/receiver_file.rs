@@ -173,22 +173,21 @@ async fn planning_a_dry_run_sends_nothing() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn planning_metadata_only_applies_it() {
-    use std::os::unix::fs::PermissionsExt;
     let content = bytes(10_000, 3);
     let seed: &[(&str, &[u8])] = &[("a", &content)];
     let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
     let dest = rig.t.root().join("a");
-    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::platform::set_mode_path(&dest, 0o600).unwrap();
     peer.write("a", &content);
     let src = peer.src.path().join("a");
-    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+    crate::platform::set_mode_path(&src, 0o644).unwrap();
     peer.same_mtime("a", &dest);
     peer.listing(vec![peer.entry("a")]).await;
     peer.end_listing().await;
     let (done, outcome) = peer.finish(&mut rig).await;
     outcome.expect("the role ends cleanly");
     assert_eq!(done.files_placed, 0);
-    let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+    let mode = crate::platform::mode_of(&std::fs::metadata(&dest).unwrap()) & 0o777;
     assert_eq!(mode, 0o644);
 }
 
