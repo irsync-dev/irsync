@@ -25,9 +25,11 @@ MAN_PAGES = ["man/man1/irsync.1", "man/man1/fileset.1", "man/man5/irsync.toml.5"
 MAN = ["usr/share/man/man1/fileset.1.gz", "usr/share/man/man1/irsync.1.gz",
        "usr/share/man/man5/irsync.toml.5.gz"]
 HTML_TEXT = "<title>test</title>\n"
-HTML_PAGES = ["doc/irsync.1.html", "doc/fileset.1.html", "doc/irsync.toml.5.html"]
-HTML = ["usr/share/doc/irsync/fileset.1.html", "usr/share/doc/irsync/irsync.1.html",
-        "usr/share/doc/irsync/irsync.toml.5.html"]
+# The offline book (tools/build-book.sh), with the man pages inside it.
+BOOK = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.toml.5.html",
+        "theme/irsync.css"]
+HTML_PAGES = ["doc/book/" + p for p in BOOK]
+HTML = ["usr/share/doc/irsync/book/" + p for p in BOOK]
 ARCHES = {  # rust triple arch -> (deb arch, rpm arch)
     "x86_64": ("amd64", "x86_64"),
     "aarch64": ("arm64", "aarch64"),
@@ -182,12 +184,23 @@ class Tests(Base):
                      if not l.startswith("d")]
             self.assertEqual(sorted(files), sorted(
                 ["./usr/bin/fileset", "./usr/bin/irsync"] + ["./" + m for m in MAN + HTML]))
+            # The book's folders open for everyone, its files readable.
+            for line in run("dpkg-deb", "-c", deb).stdout.splitlines():
+                if "/usr/share/doc/irsync/book" in line:
+                    want = "drwxr-xr-x" if line.startswith("d") else "-rw-r--r--"
+                    self.assertTrue(line.startswith(want), line)
             self.assertEqual(run("dpkg-deb", "-f", deb, "Version").stdout.strip(), "0.2.0")
             self.assertEqual(run("dpkg-deb", "-f", deb, "Architecture").stdout.strip(), deb_arch)
             self.assertEqual(run("dpkg-deb", "-f", deb, "Maintainer").stdout.strip(), UID)
             listed = run("rpm", "-qpl", rpm).stdout.split()
+            # rpm owns the book's folders too, so removing the package removes them.
+            dirs = ["/usr/share/doc/irsync/book" + d for d in ("", "/man", "/theme")]
             self.assertEqual(sorted(listed), sorted(
-                ["/usr/bin/fileset", "/usr/bin/irsync"] + ["/" + m for m in MAN + HTML]))
+                ["/usr/bin/fileset", "/usr/bin/irsync"] + ["/" + m for m in MAN + HTML] + dirs))
+            for line in run("rpm", "-qplv", rpm).stdout.splitlines():
+                if "/usr/share/doc/irsync/book" in line:
+                    want = "drwxr-xr-x" if line.startswith("d") else "-rw-r--r--"
+                    self.assertTrue(line.startswith(want), line)
             self.assertEqual(run("rpm", "-qp", "--qf", "%{ARCH}", rpm).stdout, rpm_arch)
 
     def extract_man(self, deb, dest):
