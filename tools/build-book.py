@@ -138,7 +138,7 @@ def build(out, platform):
         run(build_man, "--format", "book", "--platform", platform, pieces)
         dest = os.path.join(out, "book")
         shutil.rmtree(dest, ignore_errors=True)
-        run(mdbook, "build", work, "-d", dest)
+        run(mdbook, "build", work, "-d", dest, env=dict(os.environ, D2_PAD=book_tools.D2_PAD))
         for name, _ in PAGES:
             page = os.path.join(dest, "man", name + ".html")
             with open(page, encoding="utf-8") as f:
@@ -158,6 +158,8 @@ def build(out, platform):
         except FileNotFoundError:
             pass
     run(sys.executable, os.path.join(TOOLS, "strip_font_link.py"), dest)
+    # The diagrams as the site has them (site/build.py).
+    run(sys.executable, os.path.join(TOOLS, "tidy_diagrams.py"), dest)
     with open(os.path.join(out, "book.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"version": version, "platform": platform, "commit": commit}, f, indent=2)
         f.write("\n")
