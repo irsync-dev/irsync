@@ -279,6 +279,10 @@ async fn check_link_for_a_name_gone_sends_failed() {
 #[tokio::test(start_paused = true)]
 async fn check_links_end_answers_the_rest_then_links_checked() {
     let (mut rig, mut peer, want) = linked(&["b", "c", "d"]).await;
+    // NTFS stamps change times with the system clock's tick (about 16 ms),
+    // and some Linux file systems coarsely too: wait past it, so taking a
+    // name off `a` moves its change time.
+    std::thread::sleep(std::time::Duration::from_millis(40));
     unlink(&rig, "b", 22);
     std::fs::remove_file(rig.t.root().join("d")).expect("remove d");
     for n in ["b", "c", "d"] {
