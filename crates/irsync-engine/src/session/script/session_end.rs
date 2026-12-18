@@ -3,9 +3,12 @@
 //! final re-check, `-H`'s link check and `SessionDone`, against a
 //! scripted peer.
 
-use irsync_proto::v1::{file_ack::Status, plan_item::Action, receiver_frame, SessionDone};
+use irsync_proto::v1::{
+    file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, CheckLink,
+    CheckLinksEnd, SessionDone, SourceStat,
+};
 
-use super::{archive, bytes, sender_seeded, FakeReceiver, Rig, SEVERAL};
+use super::{archive, bytes, sender_linked, sender_seeded, FakeReceiver, Rig, SEVERAL};
 use crate::session::engine::RoleOpts;
 use crate::session::SideHooks;
 
@@ -168,4 +171,186 @@ async fn finish_does_the_recheck_itself() {
     let (mut rig, peer) = placed(&[("a", &a)]).await;
     let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
     assert_eq!(outcome.exit_code(), 0, "{:?}", outcome.errors);
+}
+
+/// An archive run with `-H`: hard links kept, and checked before they
+/// are made.
+fn hard_links(o: &mut RoleOpts) {
+    archive(o);
+    o.preserve.hard_links = true;
+    o.check_links = true;
+}
+
+/// A `-H` sender with source file `a` and these other names of it, its
+/// listing over, and `a` planned as file 1 and listed: the rig, the
+/// receiver and the stat `a` was hashed under (its list's), which the
+/// receiver asks about each name with.
+async fn linked(names: &[&str]) -> (Rig, FakeReceiver, SourceStat) {
+    let a = bytes(SEVERAL, 20);
+    let links: Vec<(&str, &str)> = names.iter().map(|n| (*n, "a")).collect();
+    let (rig, mut peer) =
+        sender_linked(&[("a", &a)], &links, hard_links, SideHooks::default()).await;
+    peer.listing_end().await;
+    peer.plan(1, "a", Action::Whole).await;
+    let want = peer.expect_list(1).await.start.stat.expect("a stat");
+    place(&mut peer, 1).await;
+    (rig, peer, want)
+}
+
+/// Replaces name `rel` with a file of its own, of other bytes.
+fn unlink(rig: &Rig, rel: &str, seed: u32) {
+    let p = rig.t.root().join(rel);
+    std::fs::remove_file(&p).expect("remove the name");
+    std::fs::write(&p, bytes(SEVERAL + 4096, seed)).expect("write the name");
+}
+
+/// Checking links: `CheckLink` for a name that is still the file it was
+/// hashed as → no answer; `CheckLinksEnd` → only `LinksChecked`.
+#[tokio::test(start_paused = true)]
+async fn check_link_for_an_unchanged_name_answers_nothing() {
+    let (mut rig, mut peer, want) = linked(&["b"]).await;
+    peer.check_link("b", want).await;
+    peer.check_links_end().await;
+    assert!(peer.expect_links_checked().await.is_empty());
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+}
+
+/// Checking links: a name that is now a regular file of its own →
+/// `LinkChanged` with its entry; its `PlanItem` is then admitted once,
+/// with no retry left, and a second one is a protocol error.
+#[tokio::test(start_paused = true)]
+async fn check_link_for_a_name_now_its_own_file_sends_its_entry() {
+    let (mut rig, mut peer, want) = linked(&["b"]).await;
+    unlink(&rig, "b", 21);
+    peer.check_link("b", want).await;
+    peer.check_links_end().await;
+    let got = peer.expect_links_checked().await;
+    let [Name::Entry(e)] = &got[..] else {
+        panic!("expected b's entry, got {got:?}");
+    };
+    assert_eq!((&e.path[..], e.size), (&b"b"[..], SEVERAL as u64 + 4096));
+    peer.plan(2, "b", Action::Whole).await;
+    peer.expect_list(2).await;
+    peer.ack(2, Status::HashMismatch).await;
+    let e = expect_sent!(peer, SourceError);
+    assert_eq!(e.message, "whole-file hash mismatch (after retry)");
+    peer.plan(3, "b", Action::Whole).await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains("protocol error"), "{e:?}");
+}
+
+/// Checking links: a name that is gone → `LinkChanged` with the name,
+/// failed.
+#[tokio::test(start_paused = true)]
+async fn check_link_for_a_name_gone_sends_failed() {
+    let (mut rig, mut peer, want) = linked(&["b"]).await;
+    std::fs::remove_file(rig.t.root().join("b")).expect("remove b");
+    peer.check_link("b", want).await;
+    peer.check_links_end().await;
+    let got = peer.expect_links_checked().await;
+    assert!(matches!(&got[..], [Name::Failed(p)] if p == b"b"), "{got:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Checking links: several names, then `CheckLinksEnd` → an answer for
+/// each, in order, and `LinksChecked` after the last. `c` is still a
+/// name of `a`, but taking `b` and `d` off `a` moved its change time
+/// (and link count): no longer the file `a` was hashed as, it goes back
+/// with its entry too.
+#[tokio::test(start_paused = true)]
+async fn check_links_end_answers_the_rest_then_links_checked() {
+    let (mut rig, mut peer, want) = linked(&["b", "c", "d"]).await;
+    unlink(&rig, "b", 22);
+    std::fs::remove_file(rig.t.root().join("d")).expect("remove d");
+    for n in ["b", "c", "d"] {
+        peer.check_link(n, want.clone()).await;
+    }
+    peer.check_links_end().await;
+    let got = peer.expect_links_checked().await;
+    assert!(
+        matches!(&got[..], [Name::Entry(b), Name::Entry(c), Name::Failed(d)]
+            if b.path == b"b" && c.path == b"c" && d == b"d"),
+        "{got:?}"
+    );
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+fn check_link(path: &[u8], want: Option<SourceStat>) -> receiver_frame::Msg {
+    receiver_frame::Msg::CheckLink(CheckLink {
+        path: path.to_vec(),
+        want,
+    })
+}
+
+fn links_end() -> receiver_frame::Msg {
+    receiver_frame::Msg::CheckLinksEnd(CheckLinksEnd {})
+}
+
+fn any_stat() -> Option<SourceStat> {
+    Some(SourceStat::default())
+}
+
+/// Any state: `CheckLink` without `-H` → protocol error.
+#[tokio::test(start_paused = true)]
+async fn check_link_without_dash_h_fails() {
+    fails(archive, vec![check_link(b"a", any_stat())], "CheckLink without -H").await;
+}
+
+/// Any state: `CheckLinksEnd` without `-H` → protocol error.
+#[tokio::test(start_paused = true)]
+async fn check_links_end_without_dash_h_fails() {
+    fails(archive, vec![links_end()], "CheckLinksEnd without -H").await;
+}
+
+/// Checking links: `CheckLink` after `CheckLinksEnd` → protocol error.
+#[tokio::test(start_paused = true)]
+async fn check_link_after_the_end_fails() {
+    let frames = vec![links_end(), check_link(b"a", any_stat())];
+    fails(hard_links, frames, "CheckLink after CheckLinksEnd").await;
+}
+
+/// Checking links: `CheckLink` without a stat → protocol error.
+#[tokio::test(start_paused = true)]
+async fn check_link_without_a_path_or_stat_fails() {
+    let why = "CheckLink without a path or a stat";
+    fails(hard_links, vec![check_link(b"a", None)], why).await;
+}
+
+/// Checking links: a second `CheckLinksEnd` → protocol error.
+#[tokio::test(start_paused = true)]
+async fn a_second_check_links_end_fails() {
+    fails(hard_links, vec![links_end(), links_end()], "a second CheckLinksEnd").await;
+}
+
+/// Checking links: `CheckLink` with a path that is no path inside a tree
+/// → protocol error; one with a name this system cannot hold (on Windows,
+/// `a:b`) → protocol error, naming why.
+#[tokio::test(start_paused = true)]
+async fn check_link_with_an_invalid_path_fails() {
+    let frames = vec![check_link(b"../a", any_stat())];
+    fails(hard_links, frames, "CheckLink without a path or a stat").await;
+    if matches!(
+        crate::platform::Platform::CURRENT,
+        crate::platform::Platform::Windows
+    ) {
+        let frames = vec![check_link(b"a:b", any_stat())];
+        fails(hard_links, frames, "CheckLink with an invalid path").await;
+    }
+}
+
+/// Any state: `CheckLink` with a path longer than any `PlanItem` may
+/// name → protocol error, before anything else is looked at.
+#[tokio::test(start_paused = true)]
+async fn check_link_with_a_too_long_path_fails() {
+    let long = vec![b'x'; 64 * 1024 + 1];
+    let why = "CheckLink with a path of 65537 bytes";
+    fails(archive, vec![check_link(&long, any_stat())], why).await;
+}
+
+/// Waiting for the receiver: `SessionDone` before `CheckLinksEnd`, with
+/// `-H` → protocol error.
+#[tokio::test(start_paused = true)]
+async fn session_done_before_check_links_end_fails() {
+    fails(hard_links, vec![done()], "without the link check (-H)").await;
 }
