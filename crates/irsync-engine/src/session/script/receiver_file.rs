@@ -705,6 +705,187 @@ async fn verifying_fails_for_another_reason() {
     assert_eq!(done.files_placed, 0);
 }
 
+/// The `.part` of `a` in `root`.
+fn part_of_a(rig: &super::Rig) -> std::path::PathBuf {
+    rig.t.root().join(".irsync.a.part")
+}
+
+/// Confirming: `PlaceVerdict`, unchanged, about the current list → placed:
+/// the verified `.part` waits until then and is renamed into place.
+#[tokio::test(start_paused = true)]
+async fn confirming_unchanged_starts_placing() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 40).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    assert!(part_of_a(&rig).exists());
+    assert!(!rig.t.root().join("a").exists());
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    assert!(!part_of_a(&rig).exists());
+    assert!(rig.t.root().join("a").exists());
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Confirming: `PlaceVerdict`, changed → the verified `.part` is deleted
+/// and the file waits for a new list (Requested), which it then fetches
+/// whole.
+#[tokio::test(start_paused = true)]
+async fn confirming_changed_waits_for_a_new_list() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 41).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, true)).await;
+    peer.quiet(Duration::from_millis(300)).await;
+    assert!(!part_of_a(&rig).exists());
+    let new = bytes(SEVERAL, 42);
+    peer.write("a", &new);
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    assert_eq!(need.chunk_idx.len(), second.digest.chunks.len());
+    peer.data(id, &second.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let root = rig.t.root().to_path_buf();
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), new);
+}
+
+/// Confirming: `PlaceVerdict`, changed, for a destination that already
+/// holds the content → it is let go, untouched, until a new list comes.
+#[tokio::test(start_paused = true)]
+async fn confirming_changed_on_an_identical_destination_lets_it_go() {
+    let content = bytes(SEVERAL, 43);
+    let seed: &[(&str, &[u8])] = &[("a", &content)];
+    let (mut rig, mut peer) = receiver_seeded(seed, archive, SideHooks::default()).await;
+    let dest = rig.t.root().join("a");
+    let before = std::fs::metadata(&dest).unwrap().modified().unwrap();
+    peer.write("a", &content);
+    set_mtime(&peer.src.path().join("a"), 2_000_000_000);
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    peer.send_list(&peer.chunk_list(id, "a")).await;
+    assert!(expect_msg!(peer, Need).chunk_idx.is_empty());
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, true)).await;
+    peer.quiet(Duration::from_millis(300)).await;
+    assert_eq!(
+        std::fs::metadata(&dest).unwrap().modified().unwrap(),
+        before
+    );
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert!(need.chunk_idx.is_empty(), "{need:?}");
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    let after = std::fs::metadata(&dest).unwrap().modified().unwrap();
+    assert_eq!(
+        after,
+        std::time::UNIX_EPOCH + Duration::from_secs(2_000_000_000)
+    );
+}
+
+/// Confirming: `PlaceVerdict`, either answer, but a newer list has started
+/// → as for changed, then the newer list opens: no `FileAck DONE` for the
+/// old one.
+async fn a_newer_list_wins_over_the_verdict(changed: bool, seed: u32) {
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, id, list) = receiving(hooks, seed).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    let new = bytes(SEVERAL, seed + 1);
+    peer.write("a", &new);
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    seen(&log, "part:a", 2).await;
+    peer.send(verdict(id, may.gen, changed)).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    peer.data(id, &second.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let root = rig.t.root().to_path_buf();
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), new);
+}
+
+#[tokio::test(start_paused = true)]
+async fn confirming_a_newer_list_wins_over_an_unchanged_verdict() {
+    a_newer_list_wins_over_the_verdict(false, 44).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn confirming_a_newer_list_wins_over_a_changed_verdict() {
+    a_newer_list_wins_over_the_verdict(true, 46).await;
+}
+
+/// Placing: the rename or the metadata fails → `FileAck WRITE_ERROR`
+/// (Failed).
+#[tokio::test(start_paused = true)]
+async fn placing_failure_sends_write_error() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Commit)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, id, list) = receiving(hooks, 48).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32, "{ack:?}");
+    expect_msg!(peer, ListRoom);
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 0);
+}
+
+/// Placing, and a new list is complete meanwhile → the file is placed and
+/// the list dropped: `FileAck DONE`, both lists' room back, no request.
+#[tokio::test(start_paused = true)]
+async fn placing_drops_a_list_that_comes_meanwhile() {
+    let (gate, log, mut rig, mut peer, id, list) = held_at(Step::Commit, 49).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    gate.reached().await;
+    peer.write("a", &bytes(SEVERAL, 50));
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    seen(&log, "part:a", 2).await;
+    gate.open();
+    let (ack, mut room) = expect_after_room!(peer, Ack);
+    assert_eq!(ack.status, Status::Done as i32);
+    room += expect_msg!(peer, ListRoom).records;
+    let both = (list.digest.chunks.len() + second.digest.chunks.len()) as u64;
+    assert_eq!(room, both);
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
 /// The clock is paused and the network simulated: two minutes of waiting,
 /// past QUIC's idle timeout, take far less real time, and the connection
 /// outlives them.
