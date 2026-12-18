@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use irsync_proto::v1::{
     file_ack::Status, link_changed::Name, plan_item::Action, receiver_frame, sender_frame,
-    CheckLink, CheckLinksEnd, LinkChanged, LinksChecked, PathError, RecheckChanged, RecheckDone, SessionDone, SourceError,
-    SourceStat,
+    CheckLink, CheckLinksEnd, LinkChanged, LinksChecked, PathError, RecheckChanged, RecheckDone,
+    SessionDone, SourceError, SourceStat,
 };
 
 use super::{
-    archive, bytes, receiver, receiver_seeded, sender_incomplete, sender_linked, sender_seeded, FakeReceiver,
-    FakeSender, Rig, SEVERAL,
+    archive, bytes, receiver, receiver_seeded, sender_incomplete, sender_linked, sender_seeded,
+    FakeReceiver, FakeSender, Rig, SEVERAL,
 };
 use crate::session::engine::{PeerError, RoleOpts, TransportError};
 use crate::session::SideHooks;
@@ -61,7 +61,10 @@ async fn recheck_with_nothing_changed_sends_only_recheck_done() {
     peer.recheck().await;
     let (changed, done) = peer.expect_recheck().await;
     assert!(changed.is_empty(), "{changed:?}");
-    assert!(done.vanished.is_empty() && done.errors.is_empty(), "{done:?}");
+    assert!(
+        done.vanished.is_empty() && done.errors.is_empty(),
+        "{done:?}"
+    );
     let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
     assert_eq!(outcome.exit_code(), 0, "{:?}", outcome.errors);
 }
@@ -81,7 +84,10 @@ async fn recheck_sends_a_changed_file_again() {
         got,
         [(&b"a"[..], a2.len() as u64), (&b"b"[..], b2.len() as u64)]
     );
-    assert!(done.vanished.is_empty() && done.errors.is_empty(), "{done:?}");
+    assert!(
+        done.vanished.is_empty() && done.errors.is_empty(),
+        "{done:?}"
+    );
     let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
 }
@@ -115,7 +121,10 @@ async fn a_plan_after_recheck_changed_has_no_retry() {
     assert_eq!(changed.len(), 1, "{changed:?}");
     peer.plan(2, "a", Action::Whole).await;
     let list = peer.expect_list(2).await;
-    assert_eq!(list.start.stat.as_ref().expect("a stat").size, a2.len() as u64);
+    assert_eq!(
+        list.start.stat.as_ref().expect("a stat").size,
+        a2.len() as u64
+    );
     peer.ack(2, Status::HashMismatch).await;
     let e = expect_sent!(peer, SourceError);
     assert_eq!(e.file_id, 2);
@@ -255,7 +264,10 @@ async fn check_link_for_a_name_gone_sends_failed() {
     peer.check_link("b", want).await;
     peer.check_links_end().await;
     let got = peer.expect_links_checked().await;
-    assert!(matches!(&got[..], [Name::Failed(p)] if p == b"b"), "{got:?}");
+    assert!(
+        matches!(&got[..], [Name::Failed(p)] if p == b"b"),
+        "{got:?}"
+    );
     peer.finish(&mut rig).await.expect("the role ends cleanly");
 }
 
@@ -270,7 +282,7 @@ async fn check_links_end_answers_the_rest_then_links_checked() {
     unlink(&rig, "b", 22);
     std::fs::remove_file(rig.t.root().join("d")).expect("remove d");
     for n in ["b", "c", "d"] {
-        peer.check_link(n, want.clone()).await;
+        peer.check_link(n, want).await;
     }
     peer.check_links_end().await;
     let got = peer.expect_links_checked().await;
@@ -300,7 +312,12 @@ fn any_stat() -> Option<SourceStat> {
 /// Any state: `CheckLink` without `-H` → protocol error.
 #[tokio::test(start_paused = true)]
 async fn check_link_without_dash_h_fails() {
-    fails(archive, vec![check_link(b"a", any_stat())], "CheckLink without -H").await;
+    fails(
+        archive,
+        vec![check_link(b"a", any_stat())],
+        "CheckLink without -H",
+    )
+    .await;
 }
 
 /// Any state: `CheckLinksEnd` without `-H` → protocol error.
@@ -326,7 +343,12 @@ async fn check_link_without_a_path_or_stat_fails() {
 /// Checking links: a second `CheckLinksEnd` → protocol error.
 #[tokio::test(start_paused = true)]
 async fn a_second_check_links_end_fails() {
-    fails(hard_links, vec![links_end(), links_end()], "a second CheckLinksEnd").await;
+    fails(
+        hard_links,
+        vec![links_end(), links_end()],
+        "a second CheckLinksEnd",
+    )
+    .await;
 }
 
 /// Checking links: `CheckLink` with a path that is no path inside a tree
@@ -394,7 +416,10 @@ async fn session_done_brings_the_receivers_errors_and_deletions() {
         deleted_paths: vec![b"old".to_vec()],
         ..SessionDone::default()
     };
-    let outcome = peer.finish_with(&mut rig, done).await.expect("the role ends cleanly");
+    let outcome = peer
+        .finish_with(&mut rig, done)
+        .await
+        .expect("the role ends cleanly");
     assert!(
         outcome
             .errors
@@ -419,9 +444,13 @@ async fn an_error_from_the_receiver_ends_the_session() {
         ..Default::default()
     }))
     .await;
-    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    let err = peer
+        .role_end(&mut rig)
+        .await
+        .expect_err("the session fails");
     assert!(
-        err.downcast_ref::<PeerError>().is_some_and(|e| e.0 == "boom"),
+        err.downcast_ref::<PeerError>()
+            .is_some_and(|e| e.0 == "boom"),
         "{err:#}"
     );
 }
@@ -432,7 +461,10 @@ async fn an_error_from_the_receiver_ends_the_session() {
 async fn the_receiver_ending_its_stream_is_a_transport_error() {
     let (mut rig, mut peer, _) = linked(&[]).await;
     peer.end_ctl();
-    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    let err = peer
+        .role_end(&mut rig)
+        .await
+        .expect_err("the session fails");
     assert!(err.downcast_ref::<TransportError>().is_some(), "{err:#}");
 }
 
@@ -557,7 +589,9 @@ async fn recheck_done_notes_files_it_could_not_stat() {
     .await;
     let (done, outcome) = peer.finish(&mut rig).await;
     assert!(
-        done.errors.iter().any(|e| e.path == b"a" && e.message == "sender: boom"),
+        done.errors
+            .iter()
+            .any(|e| e.path == b"a" && e.message == "sender: boom"),
         "{:?}",
         done.errors
     );
@@ -598,7 +632,10 @@ async fn a_second_recheck_changed_for_one_path_fails() {
     peer.recheck_changed("a").await;
     peer.recheck_changed("a").await;
     let (e, _) = peer.failed(&mut rig).await;
-    assert!(e.message.contains("a second RecheckChanged for one path"), "{e:?}");
+    assert!(
+        e.message.contains("a second RecheckChanged for one path"),
+        "{e:?}"
+    );
 }
 
 /// Re-checking: `RecheckChanged` without an entry, or with a
@@ -856,7 +893,9 @@ async fn link_changed_failed_leaves_the_name_unlinked() {
     peer.links_checked().await;
     let (done, _) = peer.finish(&mut rig).await;
     assert!(
-        done.errors.iter().any(|e| e.path == b"b" && e.message.contains("changed during the sync")),
+        done.errors
+            .iter()
+            .any(|e| e.path == b"b" && e.message.contains("changed during the sync")),
         "{:?}",
         done.errors
     );
@@ -955,9 +994,13 @@ async fn an_error_from_the_sender_ends_the_session() {
         ..Default::default()
     }))
     .await;
-    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    let err = peer
+        .role_end(&mut rig)
+        .await
+        .expect_err("the session fails");
     assert!(
-        err.downcast_ref::<PeerError>().is_some_and(|e| e.0 == "boom"),
+        err.downcast_ref::<PeerError>()
+            .is_some_and(|e| e.0 == "boom"),
         "{err:#}"
     );
 }
@@ -968,6 +1011,9 @@ async fn an_error_from_the_sender_ends_the_session() {
 async fn the_sender_ending_its_stream_is_a_transport_error() {
     let (mut rig, mut peer, _) = links_listed(archive, &[], 62).await;
     peer.end_ctl();
-    let err = peer.role_end(&mut rig).await.expect_err("the session fails");
+    let err = peer
+        .role_end(&mut rig)
+        .await
+        .expect_err("the session fails");
     assert!(err.downcast_ref::<TransportError>().is_some(), "{err:#}");
 }

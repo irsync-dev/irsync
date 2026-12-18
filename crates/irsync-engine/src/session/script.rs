@@ -14,10 +14,11 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
-    file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
-    link_changed, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
-    LinkChanged, LinksChecked, ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict,
-    PlanItem, ReceiverFrame, Recheck, RecheckChanged, RecheckDone, SenderFrame, SessionDone, SourceStat,
+    file_ack::Status, link_changed, listing_frame::Frame, plan_item::Action, receiver_frame,
+    sender_frame, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
+    LinkChanged, LinksChecked, ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace,
+    NeedChunks, PlaceVerdict, PlanItem, ReceiverFrame, Recheck, RecheckChanged, RecheckDone,
+    SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -1188,15 +1189,19 @@ impl FakeSender {
     /// own now: its entry.
     pub async fn link_changed_entry(&mut self, rel: &str) {
         let name = link_changed::Name::Entry(self.entry(rel));
-        self.send(sender_frame::Msg::LinkChanged(LinkChanged { name: Some(name) }))
-            .await;
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged {
+            name: Some(name),
+        }))
+        .await;
     }
 
     /// Sends `LinkChanged` for name `rel`, failed.
     pub async fn link_changed_failed(&mut self, rel: &str) {
         let name = link_changed::Name::Failed(rel.as_bytes().to_vec());
-        self.send(sender_frame::Msg::LinkChanged(LinkChanged { name: Some(name) }))
-            .await;
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged {
+            name: Some(name),
+        }))
+        .await;
     }
 
     /// Sends `LinksChecked`.
