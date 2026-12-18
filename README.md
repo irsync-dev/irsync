@@ -185,7 +185,9 @@ The project's website is [irsync.org](https://irsync.org), and
   tour from nothing to a first transfer.
 - How-to guides, such as
   [Pair with a server over ssh](https://irsync.org/book/how-to/pair),
-  [Run the daemon](https://irsync.org/book/how-to/run-the-daemon) and
+  [Run the daemon](https://irsync.org/book/how-to/run-the-daemon) (as a
+  service under systemd or launchd: its config, its logs and what to do when
+  it does not run) and
   [Change exports and settings](https://irsync.org/book/how-to/change-exports).
 - The [command-line reference](https://irsync.org/book/reference/command-line)
   and the [configuration reference](https://irsync.org/book/reference/configuration).

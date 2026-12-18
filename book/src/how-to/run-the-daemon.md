@@ -2,12 +2,20 @@
 
 `irsync daemon` runs in the foreground and never puts itself in the
 background. Let a service manager start it, restart it and collect its logs:
-systemd on Linux, launchd on macOS. `irsync setup --daemon=yes` sets that up
-for your own account; see
-[Run the daemon as a user service](#run-the-daemon-as-a-user-service). On Windows the daemon runs, but irsync
-cannot set it up as a service yet: you start it yourself; see
-[Known limitations](../reference/limitations.md#windows). Its
-flags are in [Command line](../reference/command-line.md#irsync-daemon).
+systemd on Linux, launchd on macOS. This chapter covers both:
+
+- [Run the daemon as a user service](#run-the-daemon-as-a-user-service):
+  `irsync setup --daemon=yes` sets it up for your own account. Most people
+  want this.
+- [Run it as its own account](#run-it-as-its-own-account), as a system
+  service [under systemd](#under-systemd) or [under launchd](#under-launchd).
+- [Configure the service](#configure-the-service),
+  [read its logs](#read-its-logs) and find out
+  [why it does not run](#when-it-does-not-run), the same way for all of them.
+
+On Windows the daemon runs, but irsync cannot set it up as a service yet: you
+start it yourself; see [Known limitations](../reference/limitations.md#windows).
+Its flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
 ## What it prints
 
@@ -26,6 +34,106 @@ discovery); it is not printed to a pipe or a file.
 There is one `listening on:` line per bound socket. The `debug port:` line
 appears only when `debug_addr` is set (see [Telemetry](telemetry.md)). A
 process that starts the daemon can read these lines and dial at once.
+
+## Run the daemon as a user service
+
+On the server, run:
+
+```sh
+irsync setup --daemon=yes
+```
+
+It makes the daemon's key when there is none and makes the daemon a user
+service, so it keeps running and starts again after a reboot. The install
+script runs `irsync setup` too, and asks; `--daemon=yes` after
+`sh -s --` answers it ahead (see [Install](../introduction.md#install)). `irsync pair`
+runs it, through the installer, on a server it sets up. It writes one of these files, each
+marked `Written by irsync pair`:
+
+- On Linux, `~/.config/systemd/user/irsync.service`. It also turns on
+  `loginctl enable-linger`, so the service runs when you are not logged in.
+- On macOS, `~/Library/LaunchAgents/org.irsync.daemon.plist`, a launchd
+  agent. After a reboot it starts only once someone logs in on the Mac.
+
+The file runs `irsync daemon -vv --config` with the full paths of the
+binary and of the server's config file, so the service finds the same
+config as `setup` did. On macOS it adds `--log-file`; see
+[Read its logs](#read-its-logs).
+
+After an upgrade, run `irsync setup` again: it keeps the daemon and restarts
+it on the new build. `irsync setup --daemon=no` stops the daemon and removes
+the file; the keys stay.
+
+irsync never changes a service file it did not write. If such a file starts
+`daemon` with the same `irsync` binary (as the one in the steps below does),
+`setup` uses it as it is. If it starts anything else, `setup` leaves it
+alone, starts the daemon in the background instead and prints the steps
+below. It does the same on a machine with no systemd or launchd user
+session. `--no-service`, which you pass for a daemon you run your own way,
+also starts it in the background. A background daemon runs under your account
+until the server reboots. Nothing starts it again: run `irsync setup` there,
+or `irsync pair myserver` from the client, which asks before it sets it up
+again, when it has stopped.
+
+### Write the user service yourself
+
+On Linux, put this in `~/.config/systemd/user/irsync.service`:
+
+```ini
+[Unit]
+Description=irsync daemon
+[Service]
+ExecStart=%h/.local/bin/irsync daemon -vv
+Restart=on-failure
+[Install]
+WantedBy=default.target
+```
+
+Then stop the daemon irsync started and let the service take over:
+
+```sh
+pid="$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)"
+kill "$pid"
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+systemctl --user enable --now irsync
+loginctl enable-linger $USER
+```
+
+`loginctl enable-linger` lets your user services run when you are not logged
+in.
+
+On macOS, put this in `~/Library/LaunchAgents/org.irsync.daemon.plist`, with
+your home directory for `$HOME`, since launchd does not expand it:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.irsync.daemon</string>
+  <key>ProgramArguments</key><array><string>$HOME/.local/bin/irsync</string><string>daemon</string><string>-vv</string><string>--log-file</string><string>$HOME/Library/Logs/irsync/daemon.log</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/irsync/daemon.err</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/irsync/daemon.err</string>
+</dict></plist>
+```
+
+Then stop the daemon irsync started and let the service take over:
+
+```sh
+pid="$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)"
+kill "$pid"
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+mkdir -p ~/Library/Logs/irsync
+launchctl load -w ~/Library/LaunchAgents/org.irsync.daemon.plist
+```
+
+launchd does not make the folder of `StandardErrorPath`, hence the `mkdir`.
+If the state directory is not the default one, `pair` prints the path of
+`daemon.lock` to use instead. The kill is needed because the lock lets only
+one daemon run at a time: the service cannot start while the first daemon
+holds it, so the loop waits until that daemon has exited. These lines are sh
+syntax; from fish or tcsh, run them under `sh`.
 
 ## Run it as its own account
 
@@ -106,111 +214,6 @@ installs or changes anything, whatever the server's config says. `irsync
 setup` refuses the daemon role as root too, before it makes a key. Use
 another account, or set the daemon up by hand as described above.
 
-## Run the daemon as a user service
-
-On the server, run:
-
-```sh
-irsync setup --daemon=yes
-```
-
-It makes the daemon's key when there is none and makes the daemon a user
-service, so it keeps running and starts again after a reboot. The install
-script runs `irsync setup` too, and asks; `--daemon=yes` after
-`sh -s --` answers it ahead (see [Install](../introduction.md#install)). `irsync pair`
-runs it, through the installer, on a server it sets up. It writes one of these files, each
-marked `Written by irsync pair`:
-
-- On Linux, `~/.config/systemd/user/irsync.service`. It also turns on
-  `loginctl enable-linger`, so the service runs when you are not logged in.
-- On macOS, `~/Library/LaunchAgents/org.irsync.daemon.plist`, a launchd
-  agent. After a reboot it starts only once someone logs in on the Mac.
-
-The file runs `irsync daemon -vv --config` with the full paths of the
-binary and of the server's config file, so the service finds the same
-config as `setup` did.
-
-After an upgrade, run `irsync setup` again: it keeps the daemon and restarts
-it on the new build. `irsync setup --daemon=no` stops the daemon and removes
-the file; the keys stay.
-
-irsync never changes a service file it did not write. If such a file starts
-`daemon` with the same `irsync` binary (as the one in the steps below does),
-`setup` uses it as it is. If it starts anything else, `setup` leaves it
-alone, starts the daemon in the background instead and prints the steps
-below. It does the same on a machine with no systemd or launchd user
-session. `--no-service`, which you pass for a daemon you run your own way,
-also starts it in the background. A background daemon runs under your account
-until the server reboots. Nothing starts it again: run `irsync setup` there,
-or `irsync pair myserver` from the client, which asks before it sets it up
-again, when it has stopped.
-
-Where the daemon writes its log depends on how it runs. As a systemd service,
-its output goes to the service manager: `journalctl --user -u irsync`.
-Otherwise the daemon writes its own log and keeps it small: at 10 MiB it moves
-to `daemon.log.1` and a new one begins. To keep more or less, set it in the
-config and restart the daemon: `irsync config set daemon.log_size 50MiB`. On macOS, for the launchd agent and a
-daemon in the background alike, that is `~/Library/Logs/irsync/daemon.log`,
-which the Console app shows; elsewhere a background daemon writes
-`~/.local/state/irsync/daemon.log`. What the daemon prints before its log is
-open, such as an error it stops with at start, goes to `daemon.err` beside it.
-
-To make the service yourself, the steps are these.
-
-On Linux, put this in `~/.config/systemd/user/irsync.service`:
-
-```ini
-[Unit]
-Description=irsync daemon
-[Service]
-ExecStart=%h/.local/bin/irsync daemon -vv
-Restart=on-failure
-[Install]
-WantedBy=default.target
-```
-
-Then stop the daemon irsync started and let the service take over:
-
-```sh
-pid="$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)"
-kill "$pid"
-while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-systemctl --user enable --now irsync
-loginctl enable-linger $USER
-```
-
-`loginctl enable-linger` lets your user services run when you are not logged
-in.
-
-On macOS, put this in `~/Library/LaunchAgents/org.irsync.daemon.plist`, with
-your home directory for `$HOME`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>org.irsync.daemon</string>
-  <key>ProgramArguments</key><array><string>$HOME/.local/bin/irsync</string><string>daemon</string><string>-vv</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-</dict></plist>
-```
-
-Then stop the daemon irsync started and let the service take over:
-
-```sh
-pid="$(sed -n 's/^pid=//p' ~/.local/state/irsync/daemon.lock)"
-kill "$pid"
-while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-launchctl load -w ~/Library/LaunchAgents/org.irsync.daemon.plist
-```
-
-If the state directory is not the default one, `pair` prints the path of
-`daemon.lock` to use instead. The kill is needed because the lock lets only
-one daemon run at a time: the service cannot start while the first daemon
-holds it, so the loop waits until that daemon has exited. These lines are sh
-syntax; from fish or tcsh, run them under `sh`.
-
 ## Under systemd
 
 1. Write `/etc/systemd/system/irsync.service`:
@@ -243,14 +246,15 @@ syntax; from fish or tcsh, run them under `sh`.
    systemctl enable --now irsync
    ```
 
-3. Follow its log:
+3. Check that it runs, and follow its log:
 
    ```sh
+   systemctl status irsync
    journalctl -u irsync -f
    ```
 
-`systemctl reload irsync` applies changed `[daemon]` settings without a
-restart.
+A system service is managed without `--user`, as root. Everywhere else in
+this chapter, drop `--user` from `systemctl` and `journalctl` for it.
 
 ## Under launchd
 
@@ -270,16 +274,23 @@ restart.
        <string>-vv</string>
        <string>--config</string>
        <string>/usr/local/etc/irsync/irsync.toml</string>
+       <string>--log-file</string>
+       <string>/usr/local/var/log/irsync/daemon.log</string>
      </array>
      <key>RunAtLoad</key>
      <true/>
      <key>KeepAlive</key>
      <true/>
+     <key>StandardOutPath</key>
+     <string>/usr/local/var/log/irsync/daemon.err</string>
      <key>StandardErrorPath</key>
-     <string>/usr/local/var/log/irsync.log</string>
+     <string>/usr/local/var/log/irsync/daemon.err</string>
    </dict>
    </plist>
    ```
+
+   With `--log-file` the daemon writes its log itself and keeps it small;
+   launchd's output file catches only what comes before that log is open.
 
    For a daemon that runs as its own account, put the file in
    `/Library/LaunchDaemons` instead, add a `UserName` key naming the account,
@@ -287,18 +298,179 @@ restart.
    account](#run-it-as-its-own-account), with the `/usr/local/etc/irsync/`
    paths.
 
-2. Load it:
+2. Make the log folder, owned by the account the daemon runs as, and load the
+   file:
 
    ```sh
+   mkdir -p /usr/local/var/log/irsync
    launchctl load ~/Library/LaunchAgents/org.irsync.daemon.plist
    ```
 
-launchd has no reload verb. To apply changed `[daemon]` settings without a
-restart, send the signal yourself:
+3. Check that it runs, and follow its log:
+
+   ```sh
+   launchctl print gui/$(id -u)/org.irsync.daemon
+   tail -f /usr/local/var/log/irsync/daemon.log
+   ```
+
+   For a file in `/Library/LaunchDaemons`, the name is
+   `system/org.irsync.daemon`, and `launchctl print` needs `sudo`.
+
+## Configure the service
+
+The daemon reads one config file, the one its `--config` names. Under
+`irsync setup` that is the server's own, usually
+`~/.config/irsync/irsync.toml`; `irsync show` prints its path on its
+first line. For a daemon that runs as its own account it is
+`/etc/irsync/irsync.toml` or `/usr/local/etc/irsync/irsync.toml`.
+
+Change it with the management commands, as the account the daemon runs as and
+with the same `--config` (see [Change exports and settings](change-exports.md)).
+An export, a client or a grant counts from the next connection. A changed
+`[daemon]` key waits for a reload, which the daemon does on SIGHUP:
+
+| How it runs | Reload |
+| --- | --- |
+| systemd user service | `systemctl --user kill -s HUP irsync` |
+| systemd system service, as above | `systemctl reload irsync` |
+| launchd agent | `launchctl kill SIGHUP gui/$(id -u)/org.irsync.daemon` |
+| launchd daemon | `sudo launchctl kill SIGHUP system/org.irsync.daemon` |
+
+The unit `irsync setup` writes has no `ExecReload`, so `systemctl --user
+reload irsync` refuses; the `kill` line sends the same signal. A few keys,
+such as `state_dir`, `debug_addr` and `log_size`, wait for a restart:
+`systemctl --user restart irsync`, or
+`launchctl kickstart -k gui/$(id -u)/org.irsync.daemon`. The others are in
+[What waits for a restart](change-exports.md#what-waits-for-a-restart).
+
+What the daemon is started with, such as `-vv`, is in the service file. Do
+not edit a file that `irsync setup` wrote: the next `irsync setup` writes it
+again. Under systemd, add to it instead, with a file of your own that
+survives that:
 
 ```sh
-kill -HUP $(pgrep -f 'irsync daemon')
+systemctl --user edit irsync
 ```
+
+```ini
+[Service]
+Environment=RUST_LOG=irsync=debug
+```
+
+Then restart it: `systemctl --user restart irsync`. Under launchd there is
+no such file; to see more for a while, run the daemon in the foreground
+instead, as in [When it does not run](#when-it-does-not-run).
+
+## Read its logs
+
+Where the log is depends on how the daemon runs:
+
+| How it runs | Its log | To follow it |
+| --- | --- | --- |
+| systemd user service | the journal | `journalctl --user -u irsync -f` |
+| systemd system service | the journal | `journalctl -u irsync -f` |
+| launchd agent, macOS | `~/Library/Logs/irsync/daemon.log` | `tail -f ~/Library/Logs/irsync/daemon.log` |
+| In the background, macOS | `~/Library/Logs/irsync/daemon.log` | the same |
+| In the background, elsewhere | `~/.local/state/irsync/daemon.log` | `tail -f ~/.local/state/irsync/daemon.log` |
+| Started by you | stderr, or the file `--log-file` names | |
+
+The Console app shows the files under `~/Library/Logs` too. With a state
+directory of your own, the last row but one is `daemon.log` in it.
+
+Under systemd the journal keeps the log small. Where the daemon writes its own
+file, it does that itself: at 10 MiB the log moves to `daemon.log.1` and a
+new one begins, so at most about 20 MiB stay. To keep more or less, set it in
+the config and restart the daemon:
+`irsync config set daemon.log_size 50MiB`, or `--log-size` on the command
+line.
+
+What the daemon prints before its log is open, such as an error it stops with
+at start, goes to `daemon.err` beside `daemon.log`. It begins afresh at each
+start. When the daemon will not stay up, read it first. Under systemd it is all
+in the journal.
+
+Some journal commands that help:
+
+```sh
+journalctl --user -u irsync -b            # since this boot
+journalctl --user -u irsync --since -1h   # the last hour
+journalctl --user -u irsync -p warning    # warnings and errors only
+```
+
+### How much it logs
+
+The service files run the daemon with `-vv`, which logs at info level,
+what a service wants in its journal. Without it the daemon logs warnings
+and errors only. `-vvv` gives debug, `-vvvv` trace, and `-vvvvv` trace plus
+every protocol message, as on the client. `-q` lowers it to errors only.
+`RUST_LOG` overrides all of them, in the `tracing` filter syntax, for example
+`RUST_LOG=irsync=debug`.
+
+Each line of a session carries the session's span and its fields, as in
+`session{session_id=… side="daemon" …}:transfer: …`, which tells concurrent
+sessions apart.
+
+## When it does not run
+
+Start with what the service manager says:
+
+```sh
+systemctl --user status irsync                    # Linux
+launchctl print gui/$(id -u)/org.irsync.daemon    # macOS
+```
+
+`systemctl status` shows whether it runs, since when, and the last lines of
+its log. `launchctl print` shows its `state`, its `pid` when it runs, and
+`last exit code`; when it says it could not find the service, the agent is
+not loaded. Then read the log, and `daemon.err` on macOS, as in
+[Read its logs](#read-its-logs). Its last lines say why the daemon stopped.
+
+What it says most often:
+
+- `another irsync daemon (pid …, …) is already running for …`: a second
+  daemon was started with the same state directory, often a background
+  daemon from before the service was set up. Stop that pid, as in
+  [Write the user service yourself](#write-the-user-service-yourself), and the
+  service starts on its next try.
+- `refusing to run as root`: see [Do not run it as root](#do-not-run-it-as-root).
+- No daemon key: the daemon does not start without one. Run
+  `irsync id add daemon`, with the service's `--config` if it has one.
+- An error that names the config file: it does not parse. Fix what the
+  error names, or run `irsync show` with the same `--config` to see the
+  error again after each change.
+
+Other things that look like a daemon that does not run:
+
+- **It stops when you log out (Linux).** Linger is off, so systemd stops your
+  user services with your last session. `loginctl show-user $USER -p Linger`
+  must say `Linger=yes`; `loginctl enable-linger` turns it on.
+- **It does not start after a reboot (macOS).** A launchd agent starts only once
+  someone logs in on the Mac.
+- **`systemctl --user` says it cannot connect to the bus.** You came in with
+  `su` or `sudo -u`, which give no user session. Log in as that user over
+  ssh instead, or use the system service of [Under systemd](#under-systemd).
+- **It runs, but clients cannot reach it.** That is a network question:
+  see [Troubleshoot a first sync](troubleshooting.md) and
+  [Connect directly or through a relay](direct-and-relay.md).
+
+To see more, run the daemon in the foreground for a while, with more
+detail. Stop the service first, since the lock lets only one daemon run:
+
+```sh
+systemctl --user stop irsync                             # Linux
+launchctl bootout gui/$(id -u)/org.irsync.daemon         # macOS
+irsync daemon -vvv --config ~/.config/irsync/irsync.toml
+```
+
+Use the binary and the `--config` from the service file. Stop it with Ctrl-C,
+then start the service again: `systemctl --user start irsync`, or
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.irsync.daemon.plist`
+on macOS.
+
+When you ask for help, paste the output of `irsync show --debug`. It covers
+the build, the config, the keys, the daemon's lock and the user service, and it
+hides names, paths and ids (see
+[Reporting a problem](../reference/management.md#reporting-a-problem)).
 
 ## Durability
 
@@ -311,20 +483,6 @@ with `fsync = true` (`irsync export set NAME fsync=true`) flushes
 every push into it whatever the client asked. On a slow disk this costs
 time: about 30% of a push of 31,000 small files to btrfs on two spinning
 disks. Like `read_only`, the setting is read on every connection.
-
-## Logs
-
-The daemon logs to stderr, where journald captures it, or to the file
-`--log-file` names, which it keeps small itself (see
-[Run the daemon as a user service](#run-the-daemon-as-a-user-service)). The default level is `warn`: the daemon logs warnings and errors only.
-`-vv` gives info logs, which is what a service wants in its journal; `-vvv`
-gives debug, `-vvvv` trace, and `-vvvvv` trace plus every protocol message,
-as on the client. `-q` lowers it to errors only. `RUST_LOG` overrides all of
-them, in the `tracing` filter syntax, for example `RUST_LOG=irsync=debug`.
-
-Each line of a session carries the session's span and its fields, as in
-`session{session_id=… side="daemon" …}:transfer: …`, which tells concurrent
-sessions apart.
 
 ## Stop it
 
