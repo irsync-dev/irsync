@@ -289,8 +289,10 @@ this chapter, drop `--user` from `systemctl` and `journalctl` for it.
    </plist>
    ```
 
-   With `--log-file` the daemon writes its log itself and keeps it small;
-   launchd's output file catches only what comes before that log is open.
+   With `--log-file` the daemon writes its log itself and keeps it small.
+   launchd's output file catches what the daemon prints outside that log:
+   the lines of [What it prints](#what-it-prints), and an error before the
+   log is open.
 
    For a daemon that runs as its own account, put the file in
    `/Library/LaunchDaemons` instead, add a `UserName` key naming the account,
@@ -384,10 +386,12 @@ the config and restart the daemon:
 `irsync config set daemon.log_size 50MiB`, or `--log-size` on the command
 line.
 
-What the daemon prints before its log is open, such as an error it stops with
-at start, goes to `daemon.err` beside `daemon.log`. It begins afresh at each
-start. When the daemon will not stay up, read it first. Under systemd it is all
-in the journal.
+What the daemon prints outside its log goes to `daemon.err` beside
+`daemon.log`: the lines of [What it prints](#what-it-prints) at each start and
+reload, and an error it stops with before its log is open. When the daemon will
+not stay up, read the end of it first. A daemon in the background begins it
+afresh at each start. For the launchd agent, launchd adds to it, a few lines per
+start and reload. Under systemd it is all in the journal.
 
 Some journal commands that help:
 

@@ -1805,8 +1805,11 @@ daemon.log, daemon.log.1
 
 daemon.err
 
-  Beside daemon.log: what such a daemon printed before its log was open, such
-  as the error it stopped with at start. Begun afresh each time it starts.
+  Beside daemon.log: what such a daemon prints outside its log. That is the
+  endpoint id: and listening on: lines at each start and reload, and an error
+  it stops with before its log is open. A daemon in the background begins it
+  afresh each time it starts. For the launchd agent, launchd opens it and adds
+  to it, a few lines per start and reload.
 
 Each database holds:
 
@@ -1821,8 +1824,9 @@ Exports with the same path share one database.
 
 The databases hold the name and hashes of every file in the root. The index
 directory is therefore kept at mode 0700, and irsync creates a missing state
-directory with mode 0700 too. daemon.log and daemon.err are created with mode
-0600.
+directory with mode 0700 too. daemon.log is created with mode 0600, and so is
+the daemon.err of a daemon in the background; launchd creates the agent's
+daemon.err with mode 0644.
 
 The whole directory is safe to delete. The next sync rebuilds what it needs,
 at the cost of hashing files again and of losing the sessions that could have
