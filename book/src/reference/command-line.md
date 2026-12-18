@@ -228,13 +228,13 @@ different meaning have a section of their own:
 | `--no-recursive` | Turn off the recursion that `-a` implies. Also spelled `--no-r`. |
 | `-d`, `--dirs` | Without recursion, transfer directories without their contents. |
 | `-l`, `--links` | Copy symlinks as symlinks. Without it they are skipped. |
-| `-p`, `--perms` | Preserve permissions. |
+| `-p`, `--perms` | Preserve permissions. A Windows receiver ignores them, and a Windows sender sends `0644` for a file and `0755` for a directory; see [Between Unix and Windows](limitations.md#between-unix-and-windows). |
 | `-t`, `--times` | Preserve modification times. |
-| `-g`, `--group` | Preserve the group, where the receiving user may set it. |
-| `-o`, `--owner` | Preserve the owner, only when the receiving side runs as root. |
+| `-g`, `--group` | Preserve the group, where the receiving user may set it. Never between Unix and Windows. |
+| `-o`, `--owner` | Preserve the owner, only when the receiving side runs as root. Never between Unix and Windows. |
 | `-D` | The same as `--devices --specials`. |
-| `--devices` | Preserve character and block device nodes. |
-| `--specials` | Preserve FIFOs. Sockets are never copied. |
+| `--devices` | Preserve character and block device nodes. A Windows receiver skips them, with one warning. |
+| `--specials` | Preserve FIFOs. Sockets are never copied. A Windows receiver skips FIFOs, with one warning. |
 | `-H`, `--hard-links` | Files linked together in the source are linked together in the destination. |
 | `-v`, `--verbose` | List each file transferred, each directory created or changed (as `dir/`, the root as `./`) and each symlink made, as `link -> target`, and end with rsync's `sent … received …` and `total size is …` lines. `-vv` adds a summary of time, CPU, memory and bytes at the end of each session, and info logs; `-vvv` debug logs, `-vvvv` trace logs, `-vvvvv` also every protocol message (see [Trace and capture the protocol](../contributing/protocol-debugging.md#the-text-trace)). |
 | `-q`, `--quiet` | Print errors only. Also turns the live progress block off. |

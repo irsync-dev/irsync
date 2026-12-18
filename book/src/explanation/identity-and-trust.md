@@ -19,12 +19,13 @@ before any `irsync` message is exchanged.
 The client and the daemon use different keys, so both can run in one account
 on one machine and reach each other:
 
-- The client's key is `~/.config/irsync/id_ed25519` unless the config or
+- The client's key is `~/.config/irsync/id_ed25519`, on Windows
+  `%USERPROFILE%\.irsync\id_ed25519`, unless the config or
   `--identity` names another; see
   [Configuration](../reference/configuration.md#identity-and-state).
   `irsync id add` makes it. irsync never reads your ssh key on its own.
 - The daemon's key is `[daemon] identity`, `~/.config/irsync/daemon_ed25519`
-  by default. `irsync id add daemon` makes it.
+  by default, on Windows `%APPDATA%\irsync\daemon_ed25519`. `irsync id add daemon` makes it.
 
   No command makes a key behind your back, so the key every grant names is
   one you chose to make. `irsync pair` makes the keys it needs, because

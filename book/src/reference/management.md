@@ -1,7 +1,7 @@
 # Management commands
 
-These commands read and edit the config file, `~/.config/irsync/irsync.toml`
-(see [Configuration](configuration.md)). There are four nouns, `server`,
+These commands read and edit the config file, `~/.config/irsync/irsync.toml`,
+on Windows `%APPDATA%\irsync\irsync.toml` (see [Configuration](configuration.md)). There are four nouns, `server`,
 `client`, `export` and `grant`, each with `add`, `remove` and `list` (`server`,
 `client` and `export` also `rename`, `client` and `export` also `set`); `id` for the identities; `config` for any key by its dotted
 path; and `show` for an overview.

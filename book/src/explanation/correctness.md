@@ -43,6 +43,10 @@ Some things irsync does not carry at all, such as extended attributes and
 ACLs. Owners are kept only when the receiving side runs as root (see `-o` in
 the [command line](../reference/command-line.md)), and sockets are never
 copied. These edges are listed in [Known limitations](../reference/limitations.md).
+Between Unix and Windows less is carried: owners and groups never, a file
+from Windows arrives on Unix with the fixed mode `0644` (`0755` for a
+directory), and a Windows receiver skips device files; see
+[Between Unix and Windows](../reference/limitations.md#between-unix-and-windows).
 
 ## Check it yourself with fileset
 

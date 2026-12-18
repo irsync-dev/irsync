@@ -151,6 +151,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # only if you h
 cargo install irsync@0.1.0-beta.11 fileset@0.1.0-beta.11
 ```
 
+On Windows, get `rustup-init.exe` from [rustup.rs](https://rustup.rs) in
+place of the `curl` line. The build needs the Visual Studio Build Tools with
+the C++ tools and a Windows SDK, and works with the MSVC toolchain only; see
+[Windows](contributing/setup.md#windows) in the contributor guide.
+
 Cargo does not pick a beta on its own, so name the version. From v0.1.0 on,
 `cargo install irsync fileset` gets the latest stable release.
 

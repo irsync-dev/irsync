@@ -278,7 +278,9 @@ rsync spelling, different meaning.
 
 -p, --perms
 
-  Preserve permissions.
+  Preserve permissions. A Windows receiver ignores them, and a Windows sender
+  sends 0644 for a file and 0755 for a directory; see
+  Between Unix and Windows.
 
 -t, --times
 
@@ -286,11 +288,13 @@ rsync spelling, different meaning.
 
 -g, --group
 
-  Preserve the group, where the receiving user may set it.
+  Preserve the group, where the receiving user may set it. Never between Unix
+  and Windows.
 
 -o, --owner
 
-  Preserve the owner, only when the receiving side runs as root.
+  Preserve the owner, only when the receiving side runs as root. Never between
+  Unix and Windows.
 
 -D
 
@@ -298,11 +302,13 @@ rsync spelling, different meaning.
 
 --devices
 
-  Preserve character and block device nodes.
+  Preserve character and block device nodes. A Windows receiver skips them,
+  with one warning.
 
 --specials
 
-  Preserve FIFOs. Sockets are never copied.
+  Preserve FIFOs. Sockets are never copied. A Windows receiver skips FIFOs,
+  with one warning.
 
 -H, --hard-links
 
@@ -1016,11 +1022,12 @@ saves it.
 
 MANAGEMENT COMMANDS
 
-These commands read and edit the config file, ~/.config/irsync/irsync.toml
-(see irsync.toml(5)). There are four nouns, server, client, export and grant,
-each with add, remove and list (server, client and export also rename, client
-and export also set); id for the identities; config for any key by its dotted
-path; and show for an overview.
+These commands read and edit the config file, ~/.config/irsync/irsync.toml, on
+Windows %APPDATA%\irsync\irsync.toml (see irsync.toml(5)). There are four
+nouns, server, client, export and grant, each with add, remove and list
+(server, client and export also rename, client and export also set); id for
+the identities; config for any key by its dotted path; and show for an
+overview.
 
 A noun on its own does nothing: irsync server, irsync client, irsync export,
 irsync grant, irsync id and irsync config print a short help with examples and
