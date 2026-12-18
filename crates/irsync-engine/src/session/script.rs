@@ -159,6 +159,11 @@ impl Gate {
             .expect("the hook is gone");
     }
 
+    /// How many times a file has been held here so far.
+    pub fn count(&self) -> u32 {
+        *self.reached.borrow()
+    }
+
     /// Lets every file through, now and later.
     pub fn open(&self) {
         let _ = self.open.send(true);

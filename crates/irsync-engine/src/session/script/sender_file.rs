@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use irsync_proto::chunk::digest_bytes;
-use irsync_proto::v1::{file_ack::Status, plan_item::Action};
+use irsync_proto::v1::{file_ack::Status, plan_item::Action, receiver_frame};
 
 use super::{
     archive, bytes, fail_at, sender, sender_seeded, FakeReceiver, Gate, Rig, SentList, SEVERAL,
@@ -295,6 +295,221 @@ async fn planning_an_unlisted_path_fails_the_session() {
 #[tokio::test(start_paused = true)]
 async fn planning_a_file_twice_fails_the_session() {
     planning_fails_the_session(&[(1, "a"), (2, "a")], "or one already planned").await;
+}
+
+/// A sender with `a` planned and its list read, held at its `n`-th send.
+async fn send_held(n: u32, seed: u32) -> (Gate, Rig, FakeReceiver, Vec<u8>) {
+    let (gate, hold) = Gate::hold_from(Step::Send, n);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, peer, content, _) = listed(hooks, seed).await;
+    (gate, rig, peer, content)
+}
+
+/// Rewrites source file `a` with other bytes, of another length.
+fn change(rig: &Rig, seed: u32) -> Vec<u8> {
+    let content = bytes(SEVERAL + 4096, seed);
+    std::fs::write(rig.t.root().join("a"), &content).expect("rewrite a");
+    content
+}
+
+/// Listed: `ChunkBasis` for a chunk of the list → kept for the next
+/// request, which sends that chunk as operations against it.
+#[tokio::test(start_paused = true)]
+async fn listed_a_basis_is_used_by_the_next_request() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 20).await;
+    let c = digest_bytes(&content).chunks[0];
+    let old = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+    let basis = crate::delta::Basis::sign(c.offset, old).to_wire(1, 0);
+    peer.send(receiver_frame::Msg::ChunkBasis(basis)).await;
+    peer.need(1, 1, &[0]).await;
+    let g = peer.stream().await;
+    assert_eq!(g.file_id, 1);
+    assert!(g.ops > 0, "sent against the basis: {g:?}");
+    assert!(g.data.is_empty(), "{g:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: a malformed `ChunkBasis` → dropped: the chunk goes raw.
+#[tokio::test(start_paused = true)]
+async fn listed_a_malformed_basis_is_dropped() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 21).await;
+    let d = digest_bytes(&content);
+    let c = d.chunks[0];
+    let old = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+    let mut basis = crate::delta::Basis::sign(c.offset, old).to_wire(1, 0);
+    basis.block = 7;
+    peer.send(receiver_frame::Msg::ChunkBasis(basis)).await;
+    peer.need(1, 1, &[0]).await;
+    assert_eq!(peer.data(1, &d, &[0]).await, old);
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: `NeedChunks` about the latest list, naming chunks → exactly
+/// those chunks go out on data streams.
+#[tokio::test(start_paused = true)]
+async fn listed_a_request_sends_the_chunks() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 22).await;
+    let d = digest_bytes(&content);
+    peer.need(1, 1, &[0, 2]).await;
+    let got = peer.data(1, &d, &[0, 2]).await;
+    let (c0, c2) = (d.chunks[0], d.chunks[2]);
+    let mut want = content[c0.offset as usize..(c0.offset + u64::from(c0.len)) as usize].to_vec();
+    want.extend_from_slice(&content[c2.offset as usize..(c2.offset + u64::from(c2.len)) as usize]);
+    assert_eq!(got, want);
+    peer.no_data(Duration::from_millis(300)).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: `NeedChunks` while a send still runs → sent after it; and a
+/// send ends with more asked for meanwhile → those go out. One send task
+/// at a time.
+#[tokio::test(start_paused = true)]
+async fn listed_a_request_during_a_send_follows_it() {
+    let (gate, mut rig, mut peer, content) = send_held(1, 23).await;
+    let d = digest_bytes(&content);
+    peer.need(1, 1, &[0]).await;
+    gate.reached().await;
+    peer.need(1, 1, &[1]).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    assert_eq!(gate.count(), 1, "a second send started meanwhile");
+    gate.open();
+    assert_eq!(
+        peer.data(1, &d, &[0, 1]).await.len(),
+        (d.chunks[0].len + d.chunks[1].len) as usize
+    );
+    assert_eq!(gate.count(), 2);
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: an empty `NeedChunks` (the receiver holds the content) → no
+/// data; the sender waits for `MayPlace`.
+#[tokio::test(start_paused = true)]
+async fn listed_an_empty_request_waits_for_may_place() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 24).await;
+    peer.need(1, 1, &[]).await;
+    peer.no_data(Duration::from_millis(300)).await;
+    peer.quiet(Duration::from_millis(1)).await;
+    peer.may_place(1, 1).await;
+    assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.ack(1, Status::Done).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: a send finds the file changed, retry left →
+/// `WithdrawChunkList`, and it is hashed again (Hashing): a new list.
+#[tokio::test(start_paused = true)]
+async fn listed_a_send_that_finds_a_change_hashes_again() {
+    let (gate, mut rig, mut peer, _) = send_held(1, 25).await;
+    peer.need(1, 1, &[0]).await;
+    gate.reached().await;
+    let new = change(&rig, 26);
+    gate.open();
+    expect_sent!(peer, WithdrawChunkList);
+    let list = peer.expect_list(1).await;
+    assert_eq!(
+        list.start.stat.as_ref().expect("a stat").size,
+        new.len() as u64
+    );
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: `FileAck HASH_MISMATCH`, retry left → `WithdrawChunkList`, and
+/// it is hashed again (Hashing): a new list.
+#[tokio::test(start_paused = true)]
+async fn listed_a_hash_mismatch_hashes_again() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 27).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    let list = peer.expect_list(1).await;
+    assert_eq!(list.records(), digest_bytes(&content).chunks.len());
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: `FileAck HASH_MISMATCH`, retry spent → `SourceError` (Given
+/// up).
+#[tokio::test(start_paused = true)]
+async fn listed_a_second_mismatch_gives_up() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 28).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    peer.expect_list(1).await;
+    peer.ack(1, Status::HashMismatch).await;
+    let e = expect_sent!(peer, SourceError);
+    assert_eq!(e.message, "whole-file hash mismatch (after retry)");
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert!(
+        outcome.errors.iter().any(|(p, _)| p.as_bytes() == b"a"),
+        "{:?}",
+        outcome.errors
+    );
+}
+
+/// Listed: a send finds the file changed, retry spent → `SourceError`
+/// (Given up).
+#[tokio::test(start_paused = true)]
+async fn listed_a_change_found_by_a_send_after_the_retry_gives_up() {
+    let (gate, mut rig, mut peer, _) = send_held(1, 29).await;
+    peer.ack(1, Status::HashMismatch).await;
+    expect_sent!(peer, WithdrawChunkList);
+    peer.expect_list(1).await;
+    peer.need(1, 2, &[0]).await;
+    gate.reached().await;
+    change(&rig, 30);
+    gate.open();
+    let e = expect_sent!(peer, SourceError);
+    assert!(e.message.contains("(after retry)"), "{e:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: a send fails otherwise, a read error → `SourceError` (Given
+/// up).
+#[tokio::test(start_paused = true)]
+async fn listed_a_read_error_gives_up() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Send)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _, _) = listed(hooks, 31).await;
+    peer.need(1, 1, &[0]).await;
+    let e = expect_sent!(peer, SourceError);
+    assert!(e.message.contains("Send fails"), "{e:?}");
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: a send fails otherwise, the receiver stops a stream with an
+/// error → `SourceError` (Given up).
+#[tokio::test(start_paused = true)]
+async fn listed_a_stopped_stream_gives_up() {
+    let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 32).await;
+    peer.stop_streams_with(1);
+    peer.need(1, 1, &[0]).await;
+    expect_sent!(peer, SourceError);
+    assert_eq!(peer.stream().await.stopped, Some(1));
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
+/// Listed: `MayPlace` about the latest list → the checks start
+/// (Checking): no verdict while they are held.
+#[tokio::test(start_paused = true)]
+async fn listed_may_place_starts_the_checks() {
+    let (gate, hold) = Gate::hold(Step::Check);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, _, _) = listed(hooks, 33).await;
+    peer.need(1, 1, &[]).await;
+    peer.may_place(1, 1).await;
+    gate.reached().await;
+    peer.quiet(Duration::from_millis(300)).await;
+    gate.open();
+    let v = expect_sent!(peer, PlaceVerdict);
+    assert_eq!((v.gen, v.changed), (1, false));
+    peer.ack(1, Status::Done).await;
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
 }
 
 /// The clock is paused and the network simulated for the sender too.
