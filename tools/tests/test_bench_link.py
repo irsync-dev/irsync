@@ -138,9 +138,9 @@ class BenchLinkTests(unittest.TestCase):
             f.write(text)
         os.chmod(path, 0o755)
 
-    def run_script(self, *args, ok=True, env=None):
+    def run_script(self, *args, ok=True, env=None, timeout=120):
         p = subprocess.run([SCRIPT, *args], env=dict(self.env, **(env or {})),
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=timeout)
         if ok:
             self.assertEqual(p.returncode, 0, f"{args}:\n{p.stdout}\n{p.stderr}")
         return p
@@ -148,6 +148,13 @@ class BenchLinkTests(unittest.TestCase):
     def init(self, *extra, env=None):
         return self.run_script("init", *extra, "--port", str(free_port()),
                                self.src, "myserver", self.dest, env=env)
+
+    def session(self):
+        state = os.path.join(self.tmp, "state")
+        with open(os.path.join(state, "current")) as f:
+            name = f.read().strip()
+        with open(os.path.join(state, name, "session.json")) as f:
+            return json.load(f)
 
     def rows(self):
         state = os.path.join(self.tmp, "state")
@@ -214,6 +221,36 @@ class BenchLinkTests(unittest.TestCase):
         self.assertIn("| irsync | first | 1 |", out)
         self.assertIn("| server | kernel |", out)
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc")
+                         and socket.has_ipv6, "needs Linux, nc and IPv6")
+    def test_tar_nc_reaches_a_server_it_sees_over_ipv6(self):
+        # The listener must take connections on the address the client
+        # dials, not only IPv4's (OpenBSD's nc -l PORT listens on 0.0.0.0).
+        env = {"FAKE_SSH_CONNECTION": "::1 50000 ::1 22"}
+        self.init(env=env)
+        self.run_script("tar_nc", env=env, timeout=60)
+        self.assertEqual([r["method"] for r in self.rows()], ["tar_nc"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc"),
+                         "needs Linux and nc")
+    def test_tar_nc_stops_when_nc_cannot_connect(self):
+        # The client's nc fails without a word (OpenBSD's does, without -v);
+        # the run must stop, not wait for the listener for ever, and leave
+        # no listener behind on the server.
+        real_nc = shutil.which("nc")
+        self.write_exe(os.path.join(self.bin, "nc"), f"""#!/bin/sh
+for a; do case $a in -l|-h) exec {real_nc} "$@" ;; esac; done
+exit 1
+""")
+        self.init()
+        p = self.run_script("tar_nc", ok=False, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("could not reach", p.stderr)
+        port = self.session()["port"]
+        left = subprocess.run(["pgrep", "-a", "-u", str(os.getuid()), "-f", f"nc -l.* {port}"],
+                              capture_output=True, text=True).stdout
+        self.assertEqual(left, "", "a listener was left behind")
+
     def test_irsync_stops_when_the_server_runs_another_build(self):
         self.init()
         p = self.run_script("irsync", "--irsync", self.irsync, ok=False)
@@ -223,7 +260,7 @@ class BenchLinkTests(unittest.TestCase):
         # --pair puts this build there first.
         self.run_script("irsync", "--irsync", self.irsync, "--pair")
         with open(self.log) as f:
-            self.assertEqual(f.readline().strip(), "pair myserver")
+            self.assertEqual(f.readline().strip(), "pair --yes myserver")
         self.assertEqual([r["complete"] for r in self.rows()], ["yes"])
 
     def test_an_incomplete_run_fails_and_is_left_out(self):
