@@ -48,6 +48,11 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: dry-run
+    # The Mac build of a release-* branch signs with the secrets of the
+    # macos-signing environment (ADR-0048). A called workflow's job sees its
+    # environment's secrets only when the caller passes them all: without
+    # this they arrive empty. None is stored repo-wide.
+    secrets: inherit
     permissions:
       contents: write
       id-token: write
