@@ -545,6 +545,166 @@ async fn receiving_a_new_list_reopens() {
     assert_eq!(std::fs::read(root.join("a")).unwrap(), new);
 }
 
+/// Verifying: `MayPlace` carries the number of the list it is about: a
+/// later list's `MayPlace` has a higher one. (Confirming: `PlaceVerdict`,
+/// changed → Requested, on the way.)
+#[tokio::test(start_paused = true)]
+async fn verifying_sends_may_place_with_the_list_number() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 30).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let first = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, first.gen, true)).await;
+    peer.quiet(Duration::from_millis(300)).await;
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    peer.data(id, &second.digest, &need.chunk_idx).await;
+    let again = expect_msg!(peer, MayPlace);
+    assert!(again.gen > first.gen, "{first:?} then {again:?}");
+    peer.send(verdict(id, again.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// A receiver holding files at `step`, logging its events, with one file
+/// in Receiving (see [`receiving`]).
+async fn held_at(
+    step: Step,
+    seed: u32,
+) -> (Gate, EventLog, super::Rig, super::FakeSender, u64, List) {
+    let (gate, hold) = Gate::hold(step);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (rig, peer, id, list) = receiving(hooks, seed).await;
+    (gate, log, rig, peer, id, list)
+}
+
+/// Verifying: the `.part` is verified, but a newer list has started → the
+/// `.part` is deleted and the newer list opened: every chunk is asked
+/// for again, and no `MayPlace` goes out for the old list.
+#[tokio::test(start_paused = true)]
+async fn verifying_a_newer_list_drops_the_verified_part() {
+    let (gate, log, mut rig, mut peer, id, list) = held_at(Step::Verify, 31).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    gate.reached().await;
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    seen(&log, "part:a", 2).await;
+    gate.open();
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    assert_eq!(need.chunk_idx, all);
+    peer.data(id, &second.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
+/// Verifying: the whole-file hash does not match, the first time, and a
+/// newer list is waiting → `HASH_MISMATCH`, then the newer list opens and
+/// adopts the kept `.part` (Opening).
+#[tokio::test(start_paused = true)]
+async fn verifying_a_mismatch_with_a_newer_list_waiting_reopens() {
+    let (gate, log, mut rig, mut peer) = {
+        let (gate, hold) = Gate::hold(Step::Verify);
+        let log = EventLog::default();
+        let hooks = SideHooks {
+            hold: Some(hold),
+            events: Some(log.clone()),
+            ..SideHooks::default()
+        };
+        let (rig, peer) = receiver(archive, hooks).await;
+        (gate, log, rig, peer)
+    };
+    peer.write("a", &bytes(SEVERAL, 32));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    let first = spoiled(peer.chunk_list(id, "a"));
+    peer.send_list(&first).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(id, &first.digest, &need.chunk_idx).await;
+    gate.reached().await;
+    let second = peer.chunk_list(id, "a");
+    peer.send_list(&second).await;
+    seen(&log, "part:a", 2).await;
+    gate.open();
+    let (ack, _) = expect_after_room!(peer, Ack);
+    assert_eq!(ack.status, Status::HashMismatch as i32);
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, 2);
+    assert!(need.chunk_idx.is_empty(), "{need:?}");
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    let (_, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+}
+
+/// Verifying: the whole-file hash does not match a second time →
+/// `HASH_MISMATCH` and the error recorded (Failed).
+#[tokio::test(start_paused = true)]
+async fn verifying_a_second_mismatch_fails_the_file() {
+    let (mut rig, mut peer, id, list) = receiving(SideHooks::default(), 33).await;
+    drop(list);
+    let first = spoiled(peer.chunk_list(id, "a"));
+    let all: Vec<u32> = (0..first.digest.chunks.len() as u32).collect();
+    // The list already sent was a good one: this test sends spoiled ones.
+    peer.send_list(&first).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.chunk_idx, all);
+    peer.data(id, &first.digest, &all).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::HashMismatch as i32);
+    peer.send_list(&spoiled(peer.chunk_list(id, "a"))).await;
+    let (need, _) = expect_after_room!(peer, Need);
+    assert!(
+        need.chunk_idx.is_empty(),
+        "the kept .part is adopted: {need:?}"
+    );
+    let (ack, _) = expect_after_room!(peer, Ack);
+    assert_eq!(ack.status, Status::HashMismatch as i32);
+    expect_msg!(peer, ListRoom);
+    let root = rig.t.root().to_path_buf();
+    let (done, _) = peer.finish(&mut rig).await;
+    assert!(
+        done.errors.iter().any(|e| e.path == b"a"),
+        "{:?}",
+        done.errors
+    );
+    assert!(!root.join("a").exists());
+}
+
+/// Verifying: the check fails for another reason → `FileAck WRITE_ERROR`
+/// (Failed).
+#[tokio::test(start_paused = true)]
+async fn verifying_fails_for_another_reason() {
+    let hooks = SideHooks {
+        fail: Some(fail_at(Step::Verify)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, id, list) = receiving(hooks, 34).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let ack = expect_msg!(peer, Ack);
+    assert_eq!(ack.status, Status::WriteError as i32, "{ack:?}");
+    expect_msg!(peer, ListRoom);
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 0);
+}
+
 /// The clock is paused and the network simulated: two minutes of waiting,
 /// past QUIC's idle timeout, take far less real time, and the connection
 /// outlives them.
