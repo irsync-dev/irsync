@@ -26,28 +26,35 @@ There are two parts:
    daemon and on every client, plus checks that read the client logs to
    make sure the network did what it should.
 
-```text
-                         irsync-netstress
-            (filegen, fileset, run.toml, logs, checks)
-               |                                  |
-     spawns once, with                  spawns once per iteration, with
-     IRSYNC_NETSIM=...,side=daemon      IRSYNC_NETSIM=...,side=client,stream=<i>
-               |                                  |
-               v                                  v
-   +-------------------------+        +-------------------------+
-   | irsync daemon           |        | irsync client           |
-   |   session, files        |        |   session, files        |
-   |   iroh endpoint, QUIC   |        |   iroh endpoint, QUIC   |
-   |   +-------------------+ |        | +-------------------+   |
-   |   | netsim transport  | |        | | netsim transport  |   |
-   |   |  downlink model   | |        | |  uplink model     |   |
-   |   |                   | |        | |  handovers,       |   |
-   |   |                   | |        | |  dead zone        |   |
-   |   +---------+---------+ |        | +---------+---------+   |
-   +-------------|-----------+        +-----------|-------------+
-                 |     real UDP sockets on 127.0.0.1           |
-                 +---------------------------------------------+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+rig: "irsync-netstress\nfilegen, fileset, run.toml, logs, checks"
+daemon: "irsync daemon" {
+  style.font-size: 16
+  s: "session, files"
+  q: "iroh endpoint, QUIC"
+  t: "netsim transport\ndownlink model"
+  s -- q {class: route}
+  q -- t {class: route}
+}
+client: "irsync client" {
+  style.font-size: 16
+  s: "session, files"
+  q: "iroh endpoint, QUIC"
+  t: "netsim transport\nuplink model,\nhandovers, dead zone"
+  s -- q {class: route}
+  q -- t {class: route}
+}
+udp: "real UDP sockets on 127.0.0.1"
+rig -> daemon: "spawns once\nIRSYNC_NETSIM=...,side=daemon"
+rig -> client: "spawns once per iteration\nIRSYNC_NETSIM=...,side=client,stream=<i>"
+daemon.t -- udp {class: route}
+client.t -- udp {class: route}
 ```
+
+The aqua line is the way every packet takes: down through one side's fault
+transport, over a real UDP socket, and up through the other's.
 
 Both programs are the real irsync binaries, running as separate processes
 on this machine, exactly as in irsync-stress. Only the network between
