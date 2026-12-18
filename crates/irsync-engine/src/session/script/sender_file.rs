@@ -812,6 +812,15 @@ async fn may_place_for_a_list_never_sent_fails_the_session() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn may_place_for_a_file_never_planned_fails_the_session() {
+    let frames = vec![receiver_frame::Msg::MayPlace(MayPlace {
+        file_id: 9,
+        gen: 1,
+    })];
+    listed_then_fails(SideHooks::default(), frames, "which was never planned").await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_request_past_its_limits_fails_the_session() {
     let n = crate::session::limits::NEED_PIECE as u32;
     let frames = vec![need_frame(1, (0..=n).collect())];
