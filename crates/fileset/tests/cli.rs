@@ -503,7 +503,8 @@ fn cli_redb_manifest_reads_on_a_read_only_mount() {
     });
 }
 
-/// A disk image attached at `mount`, detached again when this is dropped.
+/// A disk image attached for reading only at `mount`, detached again when this is
+/// dropped.
 #[cfg(target_os = "macos")]
 struct Attached<'a> {
     mount: &'a std::path::Path,
@@ -511,95 +512,13 @@ struct Attached<'a> {
 
 #[cfg(target_os = "macos")]
 impl<'a> Attached<'a> {
-    /// Attaches `image` at `mount`, for reading only if `read_only`. An error is what
-    /// `hdiutil` said.
-    fn new(
-        image: &std::path::Path,
-        mount: &'a std::path::Path,
-        read_only: bool,
-    ) -> Result<Self, String> {
+    /// Attaches `image` at `mount`. An error is what `hdiutil` said.
+    fn new(image: &std::path::Path, mount: &'a std::path::Path) -> Result<Self, String> {
         let mut c = Command::new("hdiutil");
         // Not -quiet: a failed attach then says why.
-        c.args(["attach", "-nobrowse"]);
-        if read_only {
-            c.arg("-readonly");
-        }
-        hdiutil(c.arg("-mountpoint").arg(mount).arg(image))?;
+        c.args(["attach", "-nobrowse", "-readonly", "-mountpoint"]);
+        hdiutil(c.arg(mount).arg(image))?;
         Ok(Attached { mount })
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Attached<'_> {
-    /// Detaches the image; an error is what `hdiutil` said. macOS can hold the
-    /// volume for a moment after the last file on it is closed ("Resource busy"), so
-    /// it gets a few tries, and the last one forces it. A detach that said it was busy
-    /// can still finish a moment later; a try after that finds nothing at the mount
-    /// point, which means the image is detached.
-    fn detach(self) -> Result<(), String> {
-        let mut tries = 0;
-        retry(|| {
-            tries += 1;
-            let mut c = Command::new("hdiutil");
-            c.arg("detach");
-            if tries > DISK_IMAGE_RETRIES {
-                c.arg("-force");
-            }
-            match hdiutil(c.arg(self.mount)) {
-                Err(e) if tries > 1 && e.contains("No such file or directory") => Ok(()),
-                done => done,
-            }
-        })?;
-        // Detached: nothing left for drop to do. On an error, drop still forces it.
-        std::mem::forget(self);
-        Ok(())
-    }
-}
-
-/// How many times a busy disk image is tried again, a second apart.
-#[cfg(target_os = "macos")]
-const DISK_IMAGE_RETRIES: u32 = 5;
-
-/// Runs `f` until it succeeds or has been tried again `DISK_IMAGE_RETRIES` times, a
-/// second apart; the result is its last one.
-#[cfg(target_os = "macos")]
-fn retry<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
-    let mut tries = 0;
-    loop {
-        match f() {
-            Err(e) if tries < DISK_IMAGE_RETRIES => {
-                eprintln!("retrying: {e}");
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-            done => return done,
-        }
-    }
-}
-
-/// How long an attach is tried again after the image was detached.
-#[cfg(target_os = "macos")]
-const ATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Runs `f` until it succeeds or `window` has passed, waiting a second after the
-/// first failure and twice as long after each one after it, up to 8 s; the result is
-/// its last one.
-#[cfg(target_os = "macos")]
-fn retry_for<T>(
-    window: std::time::Duration,
-    mut f: impl FnMut() -> Result<T, String>,
-) -> Result<T, String> {
-    let end = std::time::Instant::now() + window;
-    let mut wait = std::time::Duration::from_secs(1);
-    loop {
-        match f() {
-            Err(e) if std::time::Instant::now() + wait < end => {
-                eprintln!("retrying in {wait:?}: {e}");
-                std::thread::sleep(wait);
-                wait = (wait * 2).min(std::time::Duration::from_secs(8));
-            }
-            done => return done,
-        }
     }
 }
 
@@ -625,47 +544,38 @@ fn hdiutil(c: &mut Command) -> Result<(), String> {
     }
 }
 
-/// The same on macOS, where a mount needs no root if it is a disk image: the tree and
-/// its manifest are made on an image attached for writing, which is then attached
-/// again for reading only.
+/// The same on macOS, where a mount needs no root if it is a disk image. The tree and
+/// its manifest are made in an ordinary directory, and `hdiutil makehybrid` writes the
+/// image from it without attaching anything. So the image is attached only once: macOS
+/// can hold on to an image for more than half a minute after a detach, and refuses to
+/// attach it again until it lets go (#685).
 #[cfg(target_os = "macos")]
 #[test]
 fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
     let d = tempfile::tempdir().unwrap();
+    let source = d.path().join("source");
     let image = d.path().join("tree.dmg");
     let mount = d.path().join("mnt");
     std::fs::create_dir(&mount).unwrap();
     // The tree is a directory of the volume, not its root, which macOS keeps files
     // of its own in.
-    let t = mount.join("tree");
-    let manifest = t.join(".fileset.redb");
+    let made = source.join("tree");
+    std::fs::create_dir_all(made.join("sub")).unwrap();
+    std::fs::write(made.join("a.txt"), "hello").unwrap();
+    std::fs::write(made.join("sub/b.txt"), "world").unwrap();
+    let init = bin()
+        .args(["init", "-q", "--store", "redb"])
+        .arg(&made)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    let before = std::fs::read(made.join(".fileset.redb")).unwrap();
 
-    let made = (|| {
-        let mut c = Command::new("hdiutil");
-        c.args(["create", "-quiet", "-size", "16m", "-fs", "HFS+"]);
-        hdiutil(c.args(["-volname", "fileset-test"]).arg(&image))?;
-        let attached = Attached::new(&image, &mount, false)?;
-        // Keeps Spotlight from indexing the new volume, which can leave it busy.
-        std::fs::write(mount.join(".metadata_never_index"), b"").map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(t.join("sub")).map_err(|e| e.to_string())?;
-        std::fs::write(t.join("a.txt"), "hello").map_err(|e| e.to_string())?;
-        std::fs::write(t.join("sub/b.txt"), "world").map_err(|e| e.to_string())?;
-        let init = bin()
-            .args(["init", "-q", "--store", "redb"])
-            .arg(&t)
-            .output()
-            .unwrap();
-        assert!(init.status.success(), "{init:?}");
-        let before = std::fs::read(&manifest).unwrap();
-        attached.detach()?;
-        Ok::<_, String>(before)
-    })();
-    // macOS's disk image helper can hold the image file for several seconds after the
-    // detach, and refuses a new attach until it lets go ("Resource temporarily
-    // unavailable"), so the attach for reading only keeps trying for half a minute.
-    let attach_read_only = || retry_for(ATTACH_WINDOW, || Attached::new(&image, &mount, true));
-    let attached = made.and_then(|before| Ok((before, attach_read_only()?)));
-    let (before, _attached) = match attached {
+    let mut c = Command::new("hdiutil");
+    c.args(["makehybrid", "-hfs"]);
+    c.args(["-hfs-volume-name", "fileset-test", "-o"]);
+    let attached = hdiutil(c.arg(&image).arg(&source)).and_then(|()| Attached::new(&image, &mount));
+    let _attached = match attached {
         Ok(a) => a,
         Err(e) => {
             // CI must not pass by skipping this.
@@ -674,9 +584,11 @@ fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
             return;
         }
     };
+    let t = mount.join("tree");
     let probe = std::fs::write(t.join("probe"), b"").unwrap_err();
     assert_eq!(probe.raw_os_error(), Some(30), "{probe}");
 
+    // HFS+ keeps whole seconds only, so the times differ from the recorded ones.
     assert_reads_on_read_only_mount(&t, &before, &["--relaxed"], bin);
 }
 
