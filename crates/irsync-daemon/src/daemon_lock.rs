@@ -116,6 +116,30 @@ pub(crate) fn acquire(state_dir: &Path) -> Result<DaemonLock, LockError> {
     Ok(DaemonLock { _file: file })
 }
 
+/// Empties the record a stopped daemon left in `state_dir`, so that nobody
+/// takes it for the record of the next one: a daemon holds the lock for a
+/// moment before it has written its own. Does nothing while a daemon holds
+/// the lock, or when there is no lock file.
+pub fn clear_stale(state_dir: &Path) -> std::io::Result<()> {
+    let Ok(state_dir) = irsync_engine::config::paths::require_state_dir(state_dir) else {
+        return Ok(());
+    };
+    let file = match OpenOptions::new()
+        .write(true)
+        .open(state_dir.join(LOCK_NAME))
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    match irsync_engine::platform::try_lock_file(&file) {
+        // Closing the file releases the lock.
+        Ok(()) => file.set_len(0),
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// What the lock in a state folder says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LockState {
@@ -173,6 +197,21 @@ mod tests {
             acquire(Path::new("")).map(|_| ()),
             Err(LockError::NoPlace(NoPlace::State))
         ));
+    }
+
+    #[test]
+    fn clear_stale_empties_only_a_free_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(LOCK_NAME);
+        clear_stale(dir.path()).unwrap();
+        assert!(!file.exists());
+        let lock = acquire(dir.path()).unwrap();
+        clear_stale(dir.path()).unwrap();
+        assert_eq!(probe(dir.path()).unwrap().pid, std::process::id());
+        drop(lock);
+        assert_ne!(std::fs::metadata(&file).unwrap().len(), 0);
+        clear_stale(dir.path()).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
     }
 
     #[test]
