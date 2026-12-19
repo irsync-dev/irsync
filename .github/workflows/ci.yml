@@ -23,11 +23,17 @@ on:
         required: false
 
 # A new push to a pull request cancels the run of the push before it, which
-# frees its runners (the macOS ones are scarce). Every other run gets a
-# group of its own, so a push to main or a release always runs to the end.
+# frees its runners (the macOS ones are scarce). So does a new push to main:
+# after a burst of merges, one full run per merge held the runners and every
+# pull request waited behind them, while the newest run tests all the merges
+# at once (#927). Nothing needs a green run on each commit of main:
+# already-tested.sh and code-changed.sh look at pull request runs, and a
+# release is made from a prerelease run. Every other run gets a group of its
+# own and runs to the end: a push to a release branch, and a prerelease
+# run's call, whose event is its caller's (workflow_dispatch), not a push.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 # Read-only by default; a job that needs more says so itself. The release
 # gate grants its call of this workflow contents: read.

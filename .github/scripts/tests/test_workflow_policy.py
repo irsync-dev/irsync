@@ -262,6 +262,19 @@ class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
 
+    def test_a_newer_run_cancels_an_older_one_on_a_pull_request_or_main(self):
+        # A pull request's runs share a group by its number, pushes to main
+        # share one (#927), and every other run (a push to a release branch,
+        # a prerelease run's call) has a group of its own and runs to the
+        # end. A called workflow sees its caller's event, workflow_dispatch
+        # for prerelease.yml, so a push to main never cancels a prerelease run.
+        main = "(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        self.assertEqual(self.ci["concurrency"], {
+            "group": "ci-${{ github.event.pull_request.number || "
+                     + main + " && 'main' || github.run_id }}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' || " + main + " }}",
+        })
+
     def test_ci_result_needs_every_job(self):
         j = jobs(self.ci)
         self.assertIn("ci-result", j)
