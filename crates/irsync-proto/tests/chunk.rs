@@ -108,6 +108,93 @@ fn sub_minimum_tail_is_its_own_chunk() {
     assert_eq!(d.chunks[1].hash, *blake3::hash(&data[max..]).as_bytes());
 }
 
+/// Serves `data`, at most `step` bytes a read, and keeps the size of the
+/// largest buffer it was given.
+struct Steps<'a> {
+    data: &'a [u8],
+    step: usize,
+    largest: usize,
+}
+
+impl std::io::Read for Steps<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(buf.len());
+        let n = buf.len().min(self.step).min(self.data.len());
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
+
+/// The chunks are those of the fastcdc crate's own streaming chunker,
+/// whatever the reads return: other builds of irsync cut with that one, and
+/// a file's chunks must not depend on who cut them.
+#[test]
+#[cfg_attr(miri, ignore = "megabytes of input: hours under Miri")]
+fn chunks_match_the_crates_stream_chunker() {
+    use fastcdc::v2020::{Normalization, StreamCDC};
+    let p = CHUNK_PARAMS;
+    let (min, max) = (p.min as usize, p.max as usize);
+    let mut inputs: Vec<Vec<u8>> = [
+        1,
+        min - 1,
+        min,
+        min + 1,
+        max - 1,
+        max,
+        max + 1,
+        2 * max,
+        2 * max + 1,
+        9 * max + 12_345,
+    ]
+    .iter()
+    .map(|&n| xorshift_bytes(n as u64, n))
+    .collect();
+    // Chunks of the largest size, then chunks cut by content.
+    let mut mixed = vec![0u8; 3 * max + 100];
+    mixed.extend(xorshift_bytes(7, 3 * max));
+    inputs.push(mixed);
+    for data in &inputs {
+        let want: Vec<(u64, usize)> =
+            StreamCDC::with_level(&data[..], min, p.avg as usize, max, Normalization::Level1)
+                .map(|c| c.map(|c| (c.offset, c.length)).unwrap())
+                .collect();
+        for step in [usize::MAX, max, min, 4096 + 1] {
+            let d = digest_reader(Steps {
+                data,
+                step,
+                largest: 0,
+            })
+            .unwrap();
+            let got: Vec<(u64, usize)> = d
+                .chunks
+                .iter()
+                .map(|c| (c.offset, c.len as usize))
+                .collect();
+            assert_eq!(got, want, "{} bytes, {step} a read", data.len());
+            assert_eq!(d.size, data.len() as u64);
+            assert_eq!(d.hash, *blake3::hash(data).as_bytes());
+            for c in &d.chunks {
+                let bytes = &data[c.offset as usize..c.end() as usize];
+                assert_eq!(c.hash, *blake3::hash(bytes).as_bytes());
+            }
+        }
+    }
+}
+
+/// Most files are small: one must not cost a buffer for the largest chunk.
+#[test]
+fn a_small_file_gets_a_small_buffer() {
+    let data = xorshift_bytes(6, 10 * 1024);
+    let mut r = Steps {
+        data: &data,
+        step: usize::MAX,
+        largest: 0,
+    };
+    digest_reader(&mut r).unwrap();
+    assert!(r.largest <= CHUNK_PARAMS.min as usize, "{}", r.largest);
+}
+
 #[test]
 fn chunk_record_conversion_errors() {
     use irsync_proto::chunk::ChunkRecord;
