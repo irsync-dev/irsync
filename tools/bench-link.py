@@ -8,9 +8,9 @@ over ssh and tar|nc, on the same tree, to the same place.
 
 Usage:
   tools/bench-link.sh init [--ssh DEST] [--port N] SOURCE HOST DEST
-  tools/bench-link.sh rsync  [-n RUNS]
-  tools/bench-link.sh tar_nc [-n RUNS]
-  tools/bench-link.sh irsync [-n RUNS] [--label TEXT] [--irsync BIN] [--pair] [-- FLAGS...]
+  tools/bench-link.sh rsync  [-n RUNS] [--timeout SECONDS]
+  tools/bench-link.sh tar_nc [-n RUNS] [--timeout SECONDS]
+  tools/bench-link.sh irsync [-n RUNS] [--timeout SECONDS] [--label TEXT] [--irsync BIN] [--pair] [-- FLAGS...]
   tools/bench-link.sh show [SESSION]
   tools/bench-link.sh sessions
 
@@ -30,7 +30,9 @@ no longer has the entries and bytes it had.
 
 Every run empties DEST first (it does not delete it: a deleted export
 directory breaks irsync's automatic export, #374), and afterwards checks that
-DEST has as many entries and bytes as SOURCE. For each run it records the wall
+DEST has as many entries and bytes as SOURCE. A run that takes longer than
+--timeout (default 3600 seconds) is stopped and recorded as incomplete. For
+each run it records the wall
 time; the client's CPU time, that of the programs it starts for the push
 (rsync and its ssh, tar and nc, irsync); the server's CPU time, that of all
 processes of the user there (systemd's user-UID.slice: the ssh session, rsync,
@@ -54,8 +56,10 @@ show.
 tar_nc listens with "nc -l ADDRESS PORT" on HOST (port 5201 unless --port
 says otherwise), or "nc -l -p PORT -s ADDRESS" for a netcat that wants that,
 and connects to that address: the one HOST's ssh server sees, IPv4 or IPv6.
-The port must be open between the two machines; when the client's nc cannot
-connect, the run stops and pkill ends the listener on HOST.
+The listener says it is ready once ss or netstat shows the port listening,
+and refuses a port that is already in use. The port must be open between
+the two machines. However a run ends (nc cannot connect, it times out, or
+Ctrl-C stops it), pkill ends the listener on HOST.
 
 show prints the session as Markdown: the snapshot, then per method and label
 the number of runs and the medians, and the time next to the medians of rsync
@@ -180,9 +184,12 @@ fi | awk '{ s += $1 } END { print s + 0 }'
 # Empties directory $1 (made when missing), keeping the directory.
 EMPTY_SH = 'mkdir -p "$1" && find "$1" -mindepth 1 -delete'
 
-# Listens on port $2 and unpacks what arrives into $1; says "ready" once
-# listening. A traditional netcat wants -p for the port to listen on; the
-# OpenBSD one and ncat take it as is.
+# Listens on port $2 of address $3 and unpacks what arrives into $1; says
+# "ready" once the port is listening, as ss (Linux) or netstat (macOS,
+# FreeBSD) shows, and gives up after 10 seconds or when nc ends. It refuses
+# a port something already listens on. Without either tool it waits a
+# second. A traditional netcat wants -p for the port
+# to listen on; the OpenBSD one and ncat take it as is.
 LISTEN_SH = r'''
 cd "$1" || exit 1
 help=$(nc -h 2>&1 || true)
@@ -191,13 +198,46 @@ case $help in
     *"-p port"*) listen="nc -l -p $2 -s $3" ;;
     *) listen="nc -l $2" ;;
 esac
+if command -v ss >/dev/null 2>&1; then
+    ports="ss -ltn"
+elif command -v netstat >/dev/null 2>&1; then
+    ports="netstat -an"
+else
+    { $listen | tar xf -; } &
+    sleep 1
+    echo ready
+    wait
+    exit
+fi
+listening() {
+    $ports 2>/dev/null | awk -v p="$2" '
+        /LISTEN/ { for (i = 1; i <= NF; i++) if ($i ~ "[.:]" p "$") f = 1 }
+        END { exit !f }'
+}
+if listening "$@"; then
+    echo "port $2 is in use, maybe by the listener of a run that was stopped" >&2
+    exit 1
+fi
 { $listen | tar xf -; } &
-sleep 1
+job=$!
+i=0
+until listening "$@"; do
+    if ! kill -0 "$job" 2>/dev/null; then
+        echo "nc could not listen on port $2" >&2
+        exit 1
+    fi
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+        echo "port $2 was not listening after 10 seconds" >&2
+        exit 1
+    fi
+    sleep 0.1
+done
 echo ready
 wait
 '''
 
-# Stops the listener of LISTEN_SH on port $1, after the client's nc failed.
+# Stops the listener of LISTEN_SH on port $1, when a run did not end well.
 STOP_LISTEN_SH = r'''
 pkill -u "$(id -u)" -f "^([^ ]*/)?nc -l.* $1( |\$)" || true
 '''
@@ -380,9 +420,13 @@ class Method:
     def prepare(self, log):
         """What has to happen before the clock starts."""
 
-    def push(self, log):
-        """The push itself; its exit code."""
+    def push(self, log, timeout):
+        """The push itself; its exit code. subprocess.TimeoutExpired once it
+        has taken timeout seconds."""
         raise NotImplementedError
+
+    def finish(self):
+        """Cleans up after prepare and push, however the run ended."""
 
 
 class Rsync(Method):
@@ -392,10 +436,10 @@ class Rsync(Method):
         return first_line(subprocess.run(["rsync", "--version"], capture_output=True,
                                          text=True).stdout)
 
-    def push(self, log):
+    def push(self, log, timeout):
         return subprocess.run(["rsync", "-a", "-e", "ssh", self.s["source"] + "/",
                                f"{self.s['ssh']}:{self.s['dest']}/"],
-                              stdout=log, stderr=log).returncode
+                              stdout=log, stderr=log, timeout=timeout).returncode
 
 
 class TarNc(Method):
@@ -405,7 +449,10 @@ class TarNc(Method):
         return first_line(subprocess.run(["tar", "--version"], capture_output=True,
                                          text=True).stdout)
 
+    listener = None
+
     def prepare(self, log):
+        self.done = False
         self.out = self.s["dir"] / "logs" / "nc-listen.out"
         self.out_f = open(self.out, "w")
         self.listener = subprocess.Popen(
@@ -413,7 +460,7 @@ class TarNc(Method):
             stdin=subprocess.PIPE, stdout=self.out_f, stderr=self.out_f, text=True)
         self.listener.stdin.write(LISTEN_SH)
         self.listener.stdin.close()
-        for _ in range(100):
+        for _ in range(200):
             if "ready" in self.out.read_text():
                 return
             if self.listener.poll() is not None:
@@ -422,7 +469,8 @@ class TarNc(Method):
         raise Stop(f"the listener on {self.s['host']} did not start: "
                    f"{self.out.read_text().strip()}")
 
-    def push(self, log):
+    def push(self, log, timeout):
+        deadline = time.monotonic() + timeout
         # Close the connection once tar is done, whichever netcat this is.
         r = subprocess.run(["nc", "-h"], capture_output=True, text=True)
         help_text = r.stdout + r.stderr
@@ -433,25 +481,39 @@ class TarNc(Method):
             send = ["nc", "-q", "0"]
         tar = subprocess.Popen(["tar", "cf", "-", "-C", self.s["source"], "."],
                                stdout=subprocess.PIPE, stderr=log)
-        nc = subprocess.run(send + [self.s["server_ip"], str(self.s["port"])],
-                            stdin=tar.stdout, stdout=log, stderr=log)
-        tar.stdout.close()
-        tar_rc = tar.wait()
+        try:
+            nc = subprocess.run(send + [self.s["server_ip"], str(self.s["port"])],
+                                stdin=tar.stdout, stdout=log, stderr=log, timeout=timeout)
+        except BaseException:
+            tar.kill()
+            raise
+        finally:
+            tar.stdout.close()
+            tar.wait()
         if nc.returncode != 0:
-            # The listener never got a connection and would wait for ever.
+            # The listener never got a connection; finish stops it.
+            raise Stop(f"nc could not reach {self.s['host']} at {self.s['server_ip']} "
+                       f"port {self.s['port']}: is the port open between the machines?")
+        listener_rc = self.listener.wait(timeout=max(0, deadline - time.monotonic()))
+        self.done = True
+        self.out_f.close()
+        log.write(self.out.read_text())
+        return tar.returncode or nc.returncode or listener_rc
+
+    def finish(self):
+        if self.listener is None:
+            return
+        if not self.done:
+            # The listener on the server outlives its ssh, so stop it there
+            # too, whether the run failed, stalled or was stopped by hand.
             there(self.s, STOP_LISTEN_SH, str(self.s["port"]), check=False)
             try:
                 self.listener.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.listener.kill()
                 self.listener.wait()
-            self.out_f.close()
-            raise Stop(f"nc could not reach {self.s['host']} at {self.s['server_ip']} "
-                       f"port {self.s['port']}: is the port open between the machines?")
-        listener_rc = self.listener.wait()
         self.out_f.close()
-        log.write(self.out.read_text())
-        return tar_rc or nc.returncode or listener_rc
+        self.listener = None
 
 
 class Irsync(Method):
@@ -462,13 +524,13 @@ class Irsync(Method):
         self.binary = binary
         self.flags = flags
 
-    def push(self, log):
+    def push(self, log, timeout):
         return subprocess.run([self.binary, "-a", *self.flags, self.s["source"] + "/",
                                f"{self.s['host']}:{self.s['dest']}/"],
-                              stdout=log, stderr=log).returncode
+                              stdout=log, stderr=log, timeout=timeout).returncode
 
 
-def run_once(s, method, label, version, flags):
+def run_once(s, method, label, version, flags, timeout):
     """One run of method; False when it was not complete."""
     there(s, EMPTY_SH, s["dest"])
     results = s["dir"] / "results.tsv"
@@ -476,19 +538,27 @@ def run_once(s, method, label, version, flags):
     log_path = s["dir"] / "logs" / f"{n}-{method.name}.log"
     say(f"run {n}: {method.name} ({label})")
     with open(log_path, "w") as log:
-        method.prepare(log)
-        log.flush()
-        c0 = counters(here(COUNTERS_SH, s["client_nic"]))
-        s0 = counters(there(s, COUNTERS_SH, ""))
-        t0 = time.monotonic()
-        cpu0 = children_cpu()
-        rc = method.push(log)
-        cpu1 = children_cpu()
-        t1 = time.monotonic()
+        try:
+            method.prepare(log)
+            log.flush()
+            c0 = counters(here(COUNTERS_SH, s["client_nic"]))
+            s0 = counters(there(s, COUNTERS_SH, ""))
+            t0 = time.monotonic()
+            cpu0 = children_cpu()
+            try:
+                rc = method.push(log, timeout)
+            except subprocess.TimeoutExpired:
+                rc = None
+            cpu1 = children_cpu()
+            t1 = time.monotonic()
+        finally:
+            method.finish()
     c1 = counters(here(COUNTERS_SH, s["client_nic"]))
     s1 = counters(there(s, COUNTERS_SH, ""))
     got = there(s, TREE_SH, s["dest"], check=False)
-    if rc != 0:
+    if rc is None:
+        complete = f"no (timed out after {timeout:g} s)"
+    elif rc != 0:
         complete = f"no (exit {rc})"
     elif got != s["source_tree"]:
         complete = f"no (entries and bytes: {got} of {s['source_tree']})"
@@ -506,10 +576,10 @@ def run_once(s, method, label, version, flags):
     return complete == "yes"
 
 
-def runs_of(s, method, runs, label, version, flags):
+def runs_of(s, method, a, label, version, flags):
     ok = True
-    for _ in range(runs):
-        ok = run_once(s, method, label, version, flags) and ok
+    for _ in range(a.n):
+        ok = run_once(s, method, label, version, flags, a.timeout) and ok
     return 0 if ok else 1
 
 
@@ -518,7 +588,7 @@ def cmd_baseline(a):
     check_unchanged(s)
     method = Rsync(s) if a.command == "rsync" else TarNc(s)
     warm(s)
-    return runs_of(s, method, a.n, method.name, method.version(), "")
+    return runs_of(s, method, a, method.name, method.version(), "")
 
 
 def cmd_irsync(a):
@@ -552,7 +622,7 @@ def cmd_irsync(a):
         if flag_text:
             label += " " + flag_text
     warm(s)
-    return runs_of(s, Irsync(s, binary, flags), a.n, label, version, flag_text)
+    return runs_of(s, Irsync(s, binary, flags), a, label, version, flag_text)
 
 
 # --- Reports. ----------------------------------------------------------------
@@ -627,6 +697,16 @@ def runs(text):
     return int(text)
 
 
+def seconds(text):
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0
+    if not value > 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"--timeout takes a number of seconds, not {text}")
+    return value
+
+
 def port(text):
     if not text.isdigit():
         raise argparse.ArgumentTypeError(f"--port takes a number, not {text}")
@@ -647,9 +727,11 @@ def main():
     init.add_argument("dest", metavar="DEST")
     for name, what in (("rsync", "rsync over ssh"), ("tar_nc", "tar | nc")):
         b = sub.add_parser(name, help=f"record {what} runs")
-        b.add_argument("-n", type=runs, default=1, metavar="RUNS")
     ir = sub.add_parser("irsync", help="record irsync runs")
-    ir.add_argument("-n", type=runs, default=1, metavar="RUNS")
+    for b in (sub.choices["rsync"], sub.choices["tar_nc"], ir):
+        b.add_argument("-n", type=runs, default=1, metavar="RUNS")
+        b.add_argument("--timeout", type=seconds, default=3600, metavar="SECONDS",
+                       help="give up on a run after this long (default 3600)")
     ir.add_argument("--label", metavar="TEXT")
     ir.add_argument("--irsync", metavar="BIN")
     ir.add_argument("--pair", action="store_true", help="run BIN pair --yes HOST first")
@@ -667,6 +749,9 @@ def main():
         for i, line in enumerate(str(e).splitlines()):
             print(line if i and line.startswith(" ") else f"{PROG}: {line}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        say("stopped")
+        return 130
 
 
 if __name__ == "__main__":

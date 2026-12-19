@@ -4,10 +4,12 @@ irsync copies with cp."""
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,6 +27,8 @@ while [ $# -gt 0 ]; do
 done
 shift
 SSH_CONNECTION=${FAKE_SSH_CONNECTION:-"127.0.0.1 50000 127.0.0.1 22"}; export SSH_CONNECTION
+# Like a real server's, the command is out of reach of the client's Ctrl-C.
+if [ -n "${FAKE_SSH_DETACH:-}" ]; then exec setsid sh -c "$*"; fi
 exec sh -c "$*"
 """
 
@@ -40,6 +44,7 @@ for a; do src=$prev; prev=$a; done
 dest=${prev#*:}
 cp -R "$src". "$dest"
 if [ -n "${FAKE_IRSYNC_PARTIAL:-}" ]; then rm "$dest/a/f1"; fi
+if [ -n "${FAKE_IRSYNC_STALL:-}" ]; then exec sleep 60; fi
 if [ -n "${FAKE_CPU_STAT:-}" ]; then echo "usage_usec 3500000" >"$FAKE_CPU_STAT"; fi
 """
 
@@ -250,6 +255,101 @@ exit 1
         left = subprocess.run(["pgrep", "-a", "-u", str(os.getuid()), "-f", f"nc -l.* {port}"],
                               capture_output=True, text=True).stdout
         self.assertEqual(left, "", "a listener was left behind")
+
+    def fake_nc(self, listen="", send=""):
+        """An nc that runs listen (sh) before it listens and send instead of
+        connecting; empty: the real nc's."""
+        real_nc = shutil.which("nc")
+        self.write_exe(os.path.join(self.bin, "nc"), f"""#!/bin/sh
+for a; do
+    case $a in
+        -h) exec {real_nc} "$@" ;;
+        -l) {listen or ':'}; exec {real_nc} "$@" ;;
+    esac
+done
+{send or f'exec {real_nc} "$@"'}
+""")
+
+    def listeners(self):
+        port = self.session()["port"]
+        return subprocess.run(["pgrep", "-a", "-u", str(os.getuid()), "-f", f"nc -l.* {port}"],
+                              capture_output=True, text=True).stdout
+
+    def stop_listeners(self):
+        subprocess.run(["pkill", "-u", str(os.getuid()), "-f",
+                        f"nc -l.* {self.session()['port']}"], capture_output=True)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc")
+                         and shutil.which("setsid"), "needs Linux, nc and setsid")
+    def test_tar_nc_stops_its_listener_on_ctrl_c(self):
+        # The client's nc stalls; Ctrl-C reaches the client's programs but,
+        # as with a real ssh, not the listener on the server.
+        started = os.path.join(self.tmp, "nc-started")
+        self.fake_nc(send=f'touch {started}; exec sleep 60')
+        env = {"FAKE_SSH_DETACH": "1"}
+        self.init(env=env)
+        self.addCleanup(self.stop_listeners)
+        p = subprocess.Popen([SCRIPT, "tar_nc"], env=dict(self.env, **env),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+        for _ in range(300):
+            if os.path.exists(started) or p.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(started), "the client's nc never started")
+        self.assertNotEqual(self.listeners(), "", "no listener to stop")
+        os.killpg(p.pid, signal.SIGINT)
+        _, err = p.communicate(timeout=60)
+        self.assertNotEqual(p.returncode, 0, err)
+        self.assertEqual(self.listeners(), "", "a listener was left behind")
+        self.assertEqual(self.rows(), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc")
+                         and shutil.which("ss"), "needs Linux, nc and ss")
+    def test_tar_nc_waits_until_the_listener_listens(self):
+        # A slow server: nc takes two seconds to listen.
+        self.fake_nc(listen="sleep 2")
+        self.init()
+        self.run_script("tar_nc", timeout=60)
+        self.assertEqual([r["complete"] for r in self.rows()], ["yes"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc"),
+                         "needs Linux and nc")
+    def test_tar_nc_says_why_the_listener_did_not_start(self):
+        # The port is taken, say by a listener a run left behind.
+        self.init()
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", self.session()["port"]))
+            taken.listen()
+            p = self.run_script("tar_nc", ok=False, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("did not start", p.stderr)
+        self.assertIn("is in use", p.stderr)
+        self.assertEqual(self.rows(), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc"),
+                         "needs Linux and nc")
+    def test_a_stalled_tar_nc_run_times_out_and_stops_its_listener(self):
+        self.fake_nc(send="exec sleep 60")
+        self.init()
+        self.addCleanup(self.stop_listeners)
+        p = self.run_script("tar_nc", "--timeout", "2", ok=False, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual([r["complete"] for r in self.rows()], ["no (timed out after 2 s)"])
+        self.assertEqual(self.listeners(), "", "a listener was left behind")
+
+    def test_a_stalled_irsync_run_times_out(self):
+        self.init()
+        self.install_on_server()
+        start = time.monotonic()
+        p = self.run_script("irsync", "-n", "2", "--timeout", "1", "--irsync", self.irsync,
+                            ok=False, env={"FAKE_IRSYNC_STALL": "1"}, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertEqual([r["complete"] for r in self.rows()],
+                         ["no (timed out after 1 s)"] * 2)
+        self.assertIn("--timeout takes", self.run_script("rsync", "--timeout", "0",
+                                                          ok=False).stderr)
 
     def test_irsync_stops_when_the_server_runs_another_build(self):
         self.init()
