@@ -168,6 +168,11 @@ FreeBSD are built, but not tested, and a fix there may wait. A release may
 also carry best-effort tarballs for them, listed under "Best-effort builds"
 in its notes; the installers do not use them.
 
+On FreeBSD, irsync needs FreeBSD 14 or newer, on x86_64 or arm64. The
+FreeBSD tarballs are built for 14 and do not start on 13, whose support
+ended in April 2026. There they stop at once with this message:
+`Undefined symbol "__libc_start1@FBSD_1.7"`.
+
 With ssh, the client is enough: `irsync pair` installs irsync, fileset and
 the manual pages on the server when it has none. A released irsync first lets
 the server download its release. When the server cannot, it downloads the
