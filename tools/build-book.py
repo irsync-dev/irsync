@@ -9,6 +9,11 @@ fileset(1) and irsync.toml(5) as pages of its "Manual pages" part.
 
 Writes OUTDIR/book/ (the book; doc/book/ in a release archive) and
 OUTDIR/book.json, which says what it is: {"version", "platform", "commit"}.
+The version comes from packaging/dist/dist.toml and the commit from git,
+unless --version and --commit name them: then it builds where there is no
+git checkout too, such as from a source archive, and the links into the
+source tree are checked against the files on disk. Without git, the man
+pages also need their date in IRSYNC_MAN_DATE (tools/build-man.py).
 packaging/dist/build.py takes such a directory (IRSYNC_BOOK_DIR) or runs
 this. The book is the same for every platform; only its man pages are the
 platform's own (--platform, as tools/build-man.sh).
@@ -64,6 +69,16 @@ def git(*args):
                           check=True).stdout.strip()
 
 
+def head():
+    """The commit and the branch (- for none) checked out at ROOT."""
+    if not os.path.exists(os.path.join(ROOT, ".git")):
+        raise Fail(f"{ROOT} is not a git checkout: give the commit with --commit")
+    try:
+        return git("rev-parse", "HEAD"), git("branch", "--show-current") or "-"
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise Fail(f"cannot read the commit from git: give it with --commit ({e})") from None
+
+
 def dist_version():
     with open(os.path.join(ROOT, "packaging", "dist", "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
@@ -91,12 +106,19 @@ def offline_settings(text):
         "[output.html.print]\nenable = false\n"
 
 
-def build(out, platform):
+def build(out, platform, version=None, commit=None):
+    """version and commit are None to take them from the checkout. A commit
+    given names no branch: the one checked out may hold another."""
+    if commit is not None and not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise Fail(f"--commit {commit!r} is not a full commit (40 lowercase hex digits)")
+    if version is not None and not re.fullmatch(r"[0-9A-Za-z.+-]+", version):
+        raise Fail(f"--version {version!r} is not a version")
     mdbook = book_tools.check_mdbook(ROOT)
     book_tools.check_d2(ROOT)
-    version = dist_version()
-    commit = git("rev-parse", "HEAD")
-    branch = git("branch", "--show-current") or "-"
+    version = version or dist_version()
+    branch = "-"
+    if commit is None:
+        commit, branch = head()
     released = ".dev" not in version
 
     work = os.path.join(ROOT, "target", "book-build", platform)
@@ -170,10 +192,14 @@ def main(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--platform", choices=PLATFORMS, default="unix",
                    help="the platform of the man pages in it (default: unix)")
+    p.add_argument("--version", help="the version it documents "
+                   "(default: the one in packaging/dist/dist.toml)")
+    p.add_argument("--commit", help="the full commit it is built from "
+                   "(default: the one checked out; needed without git)")
     p.add_argument("out", metavar="OUTDIR")
     args = p.parse_args(argv)
     try:
-        build(os.path.abspath(args.out), args.platform)
+        build(os.path.abspath(args.out), args.platform, args.version, args.commit)
     except (Fail, book_tools.ToolError, OSError, subprocess.CalledProcessError) as e:
         print(f"build-book.sh: {e}", file=sys.stderr)
         return 1

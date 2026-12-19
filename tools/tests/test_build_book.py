@@ -142,5 +142,65 @@ class BookTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+class GivenVersionTests(unittest.TestCase):
+    """--version and --commit: the book of a version named on the command
+    line, built where there is no git checkout, as from a source archive."""
+
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="build-book-given-")
+        # The checkout's files, as a source archive has them: no .git.
+        cls.src = os.path.join(cls.tmp, "src")
+        files = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached", "--others",
+                                "--exclude-standard"], capture_output=True, check=True
+                               ).stdout.decode().split("\0")
+        for name in filter(None, files):
+            path = os.path.join(ROOT, name)
+            if os.path.isfile(path):
+                dest = os.path.join(cls.src, name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copy2(path, dest)
+        cls.script = os.path.join(cls.src, os.path.relpath(SCRIPT, ROOT))
+        cls.out = os.path.join(cls.tmp, "out")
+        cls.result = cls.run_in_copy(cls.out, "--version", "9.8.7", "--commit", cls.COMMIT)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def run_in_copy(cls, out, *args):
+        env = dict(os.environ, IRSYNC_MAN_DATE="2026-01-02")
+        return subprocess.run([cls.script, *args, out], capture_output=True, text=True,
+                              env=env, cwd=cls.src)
+
+    def test_builds_without_git(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.src, ".git")))
+
+    def test_book_json_says_what_was_given(self):
+        with open(os.path.join(self.out, "book.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        self.assertEqual(info, {"version": "9.8.7", "platform": "unix", "commit": self.COMMIT})
+
+    def test_book_names_the_version(self):
+        tree = os.path.join(self.out, "book")
+        self.assertIn("irsync 9.8.7", read(os.path.join(tree, "introduction.html")))
+        page = read(os.path.join(tree, "contributing", "setup.html"))
+        self.assertIn("https://github.com/irsync-dev/irsync/blob/v9.8.7/", page)
+
+    def test_without_git_the_commit_is_needed(self):
+        r = self.run_in_copy(os.path.join(self.tmp, "no-commit"), "--version", "9.8.7")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--commit", r.stderr)
+
+    def test_refuses_a_short_commit(self):
+        r = build(os.path.join(self.tmp, "short"), "--commit", "0123456")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a full commit", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

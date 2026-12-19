@@ -32,6 +32,7 @@ Usage: label_book.py WORK PATH VERSION COMMIT BRANCH
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -98,7 +99,10 @@ def _with_source_js(text, path):
 def _repo_paths(repo, commit, worktree):
     """The files and the directories of the repository at `repo`: of its
     working tree (tracked and new files) when `worktree` is true, else of
-    `commit`."""
+    `commit`. When `repo` is not a git checkout, such as a source
+    archive unpacked, they are the files on disk, whatever `worktree`."""
+    if not (Path(repo) / ".git").exists():
+        return _disk_paths(Path(repo))
     if worktree:
         args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
         what = f"the working tree of {repo}"
@@ -110,6 +114,19 @@ def _repo_paths(repo, commit, worktree):
         raise BookError(f"cannot list the files of {what}: "
                         f"{r.stderr.decode(errors='replace').strip()}")
     files = {f for f in r.stdout.decode().split("\0") if f}
+    dirs = {"/".join(f.split("/")[:i]) for f in files for i in range(1, f.count("/") + 1)}
+    return files, dirs
+
+
+def _disk_paths(repo):
+    """The files and the directories under `repo`, as _repo_paths gives
+    them, without the build's own target/."""
+    files = set()
+    for top, dirs, names in os.walk(repo):
+        rel = Path(top).relative_to(repo)
+        if rel == Path("."):
+            dirs[:] = [d for d in dirs if d != "target"]
+        files.update((rel / n).as_posix() for n in names)
     dirs = {"/".join(f.split("/")[:i]) for f in files for i in range(1, f.count("/") + 1)}
     return files, dirs
 

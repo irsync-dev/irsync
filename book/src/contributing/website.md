@@ -265,6 +265,18 @@ Windows book once, on Linux, for every release build, which takes it
 through `IRSYNC_BOOK_DIR`. To look at it, open `OUTDIR/book/index.html` in
 a browser.
 
+It takes the version from `packaging/dist/dist.toml` and the commit from
+git. `--version VERSION` and `--commit COMMIT` (the full 40 characters)
+name them instead, for a book of another version, or where there is no git
+checkout, such as an unpacked source archive. Without git, give the man
+pages' date too, as `IRSYNC_MAN_DATE=YYYY-MM-DD`, and the links to the
+repository are checked against the files on disk:
+
+```sh
+IRSYNC_MAN_DATE=2026-12-19 tools/build-book.sh --version 0.1.0 \
+    --commit 0123456789abcdef0123456789abcdef01234567 OUTDIR
+```
+
 ### Linking from the landing page
 
 The landing page is built from `main`, and `/book/` from a release. Link
