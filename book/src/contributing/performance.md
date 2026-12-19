@@ -229,7 +229,10 @@ directory was deleted
 ([#374](https://github.com/irsync-dev/irsync/issues/374)). After the run, the
 script checks that the destination has as many entries and bytes as the
 source. A run that did not copy everything is kept in the results, but
-left out of the medians. For each run it records:
+left out of the medians. So is a run that takes longer than an hour, which
+the script stops and records as timed out; `--timeout SECONDS` on
+`rsync`, `tar_nc` and `irsync` gives a big tree on a slow link more
+time. For each run it records:
 
 - the wall time;
 - the client's CPU time: that of the programs the script starts for the
@@ -261,7 +264,9 @@ the sessions, and `show SESSION` prints an older one. Sessions are kept in
 place), with each run's output in the session's `logs` directory.
 
 `tar_nc` listens with `nc` on port 5201 on the server; `init --port N`
-picks another. The port must be open between the two machines.
+picks another. The port must be open between the two machines. However a
+run ends, failed, timed out or stopped with Ctrl-C, the script stops the
+listener on the server, so the next run finds the port free.
 
 ### Measured so far
 
