@@ -5,7 +5,9 @@
 # (optional: 1 makes show-environment fail, as with no user session),
 # FAKE_SERVICE_NO_START (optional: 1 makes enable and restart succeed
 # without starting anything), FAKE_SERVICE_START_FAILS (optional: 1 makes
-# enable --now enable the unit, then fail to start it).
+# enable --now enable the unit, then fail to start it), FAKE_SERVICE_SLOW_LOCK
+# (optional: a daemon.lock file, held for half a second with its old text
+# before the daemon gets it, as by a daemon slow to write its own).
 echo "systemctl $*" >> "$FAKE_SERVICE_LOG"
 if [ "$1" != --user ]; then
     echo "fake systemctl: only --user is faked" >&2
@@ -39,6 +41,13 @@ start() {
     fi
     # The unit quotes each word in double quotes, as a shell would read them.
     eval "set -- $line"
+    if [ -n "$FAKE_SERVICE_SLOW_LOCK" ]; then
+        # flock takes the lock here; the sleep inherits it and keeps it.
+        exec 9<"$FAKE_SERVICE_SLOW_LOCK"
+        flock 9
+        sleep 0.5 >/dev/null 2>&1 &
+        exec 9<&-
+    fi
     if command -v setsid >/dev/null 2>&1; then
         setsid "$@" </dev/null >>"$HOME/fake-service.log" 2>&1 &
     else

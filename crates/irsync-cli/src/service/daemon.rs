@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context};
 
-use irsync_daemon::daemon_lock::{probe, LockInfo};
+use irsync_daemon::daemon_lock::{clear_stopped, probe, LockInfo};
 use irsync_engine::build_info::LONG_VERSION;
 use irsync_engine::config::paths::Paths;
 
@@ -304,6 +304,9 @@ fn as_service(
         }
         None => DaemonOutcome::Started,
     };
+    // The wait below knows the new daemon only by its record in the lock,
+    // so one that a stopped daemon of this build left must not be there.
+    clear_stopped(state).map_err(|e| format!("clearing the old daemon lock: {e}"))?;
     // Turned off again on a failure: `enable --now` may have enabled the
     // service before its start failed.
     let off = |mut e: String| {
