@@ -1,4 +1,5 @@
 //! Options a pushing client sends to the receiving daemon (`-u`, `-c`,
+//! `--modify-window`,
 //! `-n -v`, the preserve flags `-l -p -t -D -H`, a relative `--partial-dir`)
 //! and the one a push refuses (an absolute `--partial-dir`).
 
@@ -291,6 +292,46 @@ async fn push_hard_links_only_with_h() {
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         let inode2 = |n: &str| file_id(&h2.export.path().join(n)).unwrap().1;
         assert_eq!(inode2("a"), inode2("b"), "not linked with -H");
+    })
+    .await;
+}
+
+/// `--modify-window=1` takes a destination time one second off the
+/// source's as the same, on a push (the daemon receives) and on a pull
+/// (the client receives); without it, the time is set again (#891).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn modify_window_keeps_a_time_within_the_window() {
+    within30(async {
+        for flow in [Flow::Push, Flow::Pull] {
+            let h = Harness::new().await;
+            let (from, to) = match flow {
+                Flow::Push => (h.local.path(), h.export.path()),
+                Flow::Pull => (h.export.path(), h.local.path()),
+            };
+            let (src, dst) = (from.join("f"), to.join("f"));
+            fs::write(&src, b"same").unwrap();
+            set_mtime(&src, 1_600_000_000);
+            fs::write(&dst, b"same").unwrap();
+            set_mtime(&dst, 1_600_000_001);
+            let mtime = |p: &std::path::Path| fs::metadata(p).unwrap().modified().unwrap();
+            let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+
+            let out = h.run(&opts(&["--modify-window=1"]), flow).await.unwrap();
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            assert_eq!(mtime(&dst), at(1_600_000_001), "{flow:?}: kept");
+
+            // Two seconds off is outside a window of 1.
+            set_mtime(&dst, 1_600_000_002);
+            let out = h.run(&opts(&["--modify-window=1"]), flow).await.unwrap();
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            assert_eq!(mtime(&dst), at(1_600_000_000), "{flow:?}: set");
+
+            // Without the flag, one second off is a change.
+            set_mtime(&dst, 1_600_000_001);
+            let out = h.run(&opts(&[]), flow).await.unwrap();
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            assert_eq!(mtime(&dst), at(1_600_000_000), "{flow:?}: without");
+        }
     })
     .await;
 }

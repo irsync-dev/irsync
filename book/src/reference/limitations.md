@@ -36,7 +36,8 @@
   second, so the next run sends nothing again. The check is a guess: on
   a volume that keeps finer times, it is wrong about once in a billion
   syncs, and that sync compares times to the second too, as rsync does by
-  default.
+  default. Where irsync cannot tell, such as on a network share, give
+  [`--modify-window`](command-line.md#rsync-compatible-flags) yourself.
 
 ## rsync options irsync does not have
 

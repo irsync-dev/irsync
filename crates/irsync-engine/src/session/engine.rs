@@ -312,6 +312,7 @@ pub(crate) fn set_sync_options(req: &mut SyncRequest, o: &SyncOptions, filters: 
     // the daemon knows.
     req.itemize = o.itemize || o.verbose > 0;
     req.update_only = o.update_only;
+    req.modify_window = o.modify_window;
     req.no_rename_detection = o.no_rename_detection;
     req.numeric_ids = o.numeric_ids;
     req.checksum = o.checksum;
@@ -821,7 +822,9 @@ pub(super) async fn run_client_inner(
     // On Windows only a local NTFS, ReFS, exFAT or FAT32 volume takes a
     // tree (a root still to be made, on a dry run, is judged where it would
     // be), and what it keeps is noted; Unix checks nothing.
-    let families = families.on(crate::platform::check_root(&local.root)?);
+    let families = families
+        .on(crate::platform::check_root(&local.root)?)
+        .with_modify_window(opts.modify_window);
     // Local work (hashing, writing, finalizing) bumps the same marker the
     // inactivity watchdog reads, as received and sent traffic does.
     let activity = local.hasher.activity().clone();
@@ -1353,7 +1356,14 @@ async fn accept_session(
         blocking(move || prepare_root(&m, &r, missing)).await
     };
     let (root, families) = match prepared {
-        Ok((r, volume)) => (r, families.on(volume)),
+        // `--modify-window` is the receiver's, as the other receiver-side
+        // options are.
+        Ok((r, volume)) => (
+            r,
+            families
+                .on(volume)
+                .with_modify_window(if sends { 0 } else { req.modify_window }),
+        ),
         Err(e) => {
             let msg = format!("bad session path: {e}");
             return refuse(conn, send, tap, Code::BadPath, msg).await;

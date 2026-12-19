@@ -290,13 +290,15 @@ class FlagTests(TmpCase):
             "Usage: x [OPTIONS]\n\nOptions:\n"
             "  -v, --verbose...    Log more\n"
             "      --exclude <PATTERN>  Exclude\n"
+            "  -@, --modify-window <NUM>  Window, as rsync's -@\n"
             "  -h, --help          Print help\n"
         )
         binary = Path(self.d) / "fakebin"
         binary.write_text("#!/bin/sh\ncat <<'EOF'\n" + help_text + "EOF\n")
         binary.chmod(0o755)
         flags = cli_flags(binary)
-        self.assertTrue({"-v", "--verbose", "--exclude", "-h", "--help"} <= flags, flags)
+        want = {"-v", "--verbose", "--exclude", "-@", "--modify-window", "-h", "--help"}
+        self.assertTrue(want <= flags, flags)
 
     def fake_cli(self):
         """A CLI with a listed command `sync` and a hidden command `secret`.

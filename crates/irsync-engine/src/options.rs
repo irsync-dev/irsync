@@ -69,6 +69,10 @@ pub struct SyncOptions {
     pub dry_run: bool,
     pub checksum: bool,
     pub update_only: bool,
+    /// `--modify-window`, in seconds: two mtimes whose whole seconds differ
+    /// by no more than this are the same time. 0: compared as finely as
+    /// the session's grain ([`crate::session::family::Families::mtime_grain`]).
+    pub modify_window: u32,
     pub filters: Vec<FilterRule>,
     pub bwlimit: Option<u64>,
     pub numeric_ids: bool,

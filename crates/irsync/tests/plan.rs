@@ -319,6 +319,7 @@ fn with_a_windows_side_a_difference_below_100_ns_is_none() {
                 local,
                 peer,
                 volume: Default::default(),
+                modify_window: 0,
             },
             ..opts()
         };

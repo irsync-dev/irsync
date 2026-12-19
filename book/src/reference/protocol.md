@@ -168,7 +168,8 @@ A `SyncRequest` holds:
 - the include and exclude rules, compiled and in order. A sending daemon walks
   with them; a receiving daemon protects what they exclude from deletion;
 - the receiver-side options, which the daemon honours only when it receives:
-  the deletion mode, `--delete-excluded`, `--max-delete`, `-n`, `-u`, `-c`,
+  the deletion mode, `--delete-excluded`, `--max-delete`, `-n`, `-u`,
+  `--modify-window` (`modify_window`), `-c`,
   `--inplace`, `--append` or `--append-verify`, `--partial-dir` (relative and
   inside the destination, or refused), `--no-rename-detection`
   (`no_rename_detection`), `--fsync`

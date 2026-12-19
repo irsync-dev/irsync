@@ -17,6 +17,7 @@ fn hello_roundtrips() {
         ignore_errors: true,
         itemize: true,
         update_only: true,
+        modify_window: 2,
         checksum: true,
         inplace: true,
         fsync: true,

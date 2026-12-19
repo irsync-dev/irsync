@@ -2198,3 +2198,20 @@ fn id_takes_list_add_set_and_remove() {
         );
     }
 }
+
+/// `--modify-window` and `-@` take whole seconds; unset and negative
+/// (rsync's -1, nanoseconds) are 0, which compares as finely as both
+/// sides keep times.
+#[test]
+fn modify_window_parses_as_rsync_writes_it() {
+    let w = |a: &[&str]| opts(&[a, &["src/", "host:m/"][..]].concat()).modify_window;
+    assert_eq!(w(&[]), 0);
+    assert_eq!(w(&["--modify-window=1"]), 1);
+    assert_eq!(w(&["--modify-window", "2"]), 2);
+    assert_eq!(w(&["-@", "3"]), 3);
+    assert_eq!(w(&["-@1"]), 1);
+    assert_eq!(w(&["--modify-window=-1"]), 0);
+    assert_eq!(w(&["-@", "-1"]), 0);
+    assert_eq!(w(&["--modify-window=99999999999"]), u32::MAX);
+    assert!(parse_err(&["--modify-window=x", "src/", "host:m/"]).contains("modify-window"));
+}
