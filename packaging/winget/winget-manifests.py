@@ -20,8 +20,9 @@ last one.
 
 Each package installs the release's Windows zip (x64 and arm64) as a portable
 package: winget unpacks it and puts the commands irsync and fileset on the
-PATH. The zips carry no manual; the locale manifest links to the book of
-the release's channel on irsync.org.
+PATH. The zips also carry the offline book, with the man pages inside it,
+in doc/book/ (ADR-0051), and `irsync man` shows the manual. The locale
+manifest links to the online book of the release's channel on irsync.org.
 
 The checksums come from the release's irsync-<target>.zip.sha256 files,
 downloaded with gh (GH_REPO picks the repo), or read from DIR with --from.
