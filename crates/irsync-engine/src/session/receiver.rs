@@ -1523,9 +1523,19 @@ impl Receiver {
     async fn handle(&mut self, ev: Ev) -> anyhow::Result<()> {
         match ev {
             Ev::Recv(d) => {
+                #[cfg(feature = "test-hooks")]
+                let counter = match &d {
+                    Done::Opened { .. }
+                    | Done::Ready { .. }
+                    | Done::Drained { .. }
+                    | Done::StreamFailed { .. }
+                    | Done::Verified { .. }
+                    | Done::Finalized { .. } => self.ctx.hooks.results_handled.clone(),
+                    _ => None,
+                };
                 self.on_done(d).await;
                 #[cfg(feature = "test-hooks")]
-                if let Some(c) = &self.ctx.hooks.results_handled {
+                if let Some(c) = counter {
                     c.fetch_add(1, Ordering::SeqCst);
                 }
             }

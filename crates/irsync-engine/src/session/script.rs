@@ -251,8 +251,6 @@ pub(super) fn holds(a: HoldHook, b: HoldHook) -> HoldHook {
     })
 }
 
-/// Waits until `log` (the receiver's events, see [`SideHooks::events`])
-/// holds `what` at least `n` times.
 /// [`seen`], polling on real time: for a wait while a blocking task keeps
 /// tokio's paused clock from moving (an open waiting for a `.part` another
 /// writer still holds).
@@ -265,6 +263,8 @@ pub(super) async fn seen_real(log: &EventLog, what: &str, n: usize) {
     .await;
 }
 
+/// Waits until `log` (the receiver's events, see [`SideHooks::events`])
+/// holds `what` at least `n` times.
 pub(super) async fn seen(log: &EventLog, what: &str, n: usize) {
     within(&format!("{n} times {what}"), async {
         loop {
@@ -1126,22 +1126,23 @@ pub(super) struct FakeSender {
     frames: mpsc::UnboundedReceiver<Option<receiver_frame::Msg>>,
     listing: Option<SendStream>,
     listed: u64,
-    /// The receiver's count of its own task results handled.
+    /// The receiver's count of file step results handled.
     results_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeSender {
-    /// The results of its own tasks the receiver's main loop has handled.
+    /// The results of files' steps (opens, reports, checks, placings) the
+    /// receiver's main loop has handled.
     pub fn results_handled(&self) -> u64 {
         self.results_handled
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Waits until the receiver's main loop has handled `n` results of
-    /// its own tasks.
+    /// files' steps.
     pub async fn until_results_handled(&self, n: u64) {
         let c = self.results_handled.clone();
-        within(&format!("{n} task results handled"), async move {
+        within(&format!("{n} file step results handled"), async move {
             while c.load(std::sync::atomic::Ordering::SeqCst) < n {
                 real_sleep(Duration::from_millis(1)).await;
             }

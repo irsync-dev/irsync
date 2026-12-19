@@ -1102,7 +1102,8 @@ async fn a_held_report_keeps_the_file_receiving() {
     assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
     expect_msg!(peer, ListRoom);
     peer.deliver(b, "b").await;
-    let (done, _) = peer.finish(&mut rig).await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
     assert_eq!(done.files_placed, 2);
 }
 
@@ -1179,7 +1180,6 @@ async fn a_drain_after_the_file_is_complete_asks_for_nothing() {
 
 /// After a newer list `newer` (number `n`, content `latest`) for `a`:
 /// it is requested, sent, placed; then `b` too.
-#[allow(clippy::too_many_arguments)]
 async fn newer_list_placed(
     mut rig: super::Rig,
     mut peer: super::FakeSender,
