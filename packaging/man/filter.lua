@@ -598,6 +598,14 @@ function Pandoc(doc)
   if state.page == "irsync(1)" then
     out = move_before_see_also(out, TAIL)
   end
+  -- In the offline book the page's title, such as irsync(1), is its one
+  -- <h1> (tools/build-book.py), so the sections go a level under it.
+  if state.book then
+    out = out:walk({ Header = function(h)
+      h.level = math.min(h.level + 1, 6)
+      return h
+    end })
+  end
   doc.blocks = out
   return doc
 end

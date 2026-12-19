@@ -67,7 +67,15 @@ class FormatTests(unittest.TestCase):
             for tag in ("<html", "<head", "<body", "<style", "<title"):
                 self.assertNotIn(tag, page, name)
         page = read(os.path.join(self.book, "irsync.1.html"))
-        self.assertRegex(page, r"<h[12][^>]*>EXIT STATUS</h[12]>")
+        self.assertRegex(page, r"<h[23][^>]*>EXIT STATUS</h[23]>")
+
+    def test_book_sections_sit_under_the_page_title(self):
+        # The book's page gives the title, "irsync(1)", as its one <h1>; the
+        # man sections are the headings under it.
+        for name in PAGES:
+            page = read(os.path.join(self.book, name + ".html"))
+            self.assertNotIn("<h1", page, name)
+            self.assertRegex(page, r'^<h2[^>]*>NAME</h2>', name)
         # Nothing the man page needs is left as roff.
         self.assertNotIn(".br", re.sub(r"<[^>]+>", "", page).split())
 
