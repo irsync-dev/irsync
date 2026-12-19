@@ -25,6 +25,7 @@ on:
       - book/**
       - site/**
       - README.md
+      - SECURITY.md
       - Cargo.toml
       - crates/**
       - docs/**

@@ -1069,6 +1069,15 @@ class EnvironmentTests(unittest.TestCase):
         site = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                 and any(getattr(t, "id", None) == "SITE" for t in n.targets)]
         self.assertEqual(site, [[p.replace("/**", "/*") for p in on["push"]["paths"]]])
+        # The repository docs whose links check.py checks are among them, so
+        # a change to one alone still runs the check (#926).
+        with open(os.path.join(ROOT, "site", "tools", "check.py")) as f:
+            tree = ast.parse(f.read())
+        docs = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == "REPO_DOCS" for t in n.targets)]
+        self.assertEqual(len(docs), 1)
+        for doc in docs[0]:
+            self.assertIn(doc, on["push"]["paths"])
         # GitHub refuses to start CI when a job of the called workflow, even
         # one that does not run, asks for more than the caller allows.
         allowed = caller.get("permissions") or {}
