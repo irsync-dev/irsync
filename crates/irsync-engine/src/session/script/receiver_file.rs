@@ -1026,6 +1026,77 @@ async fn a_file_in_a_subfolder_is_delivered() {
     assert_eq!(done.files_placed, 1);
 }
 
+/// The sender's `SourceError` for `file_id`.
+fn gone(file_id: u64) -> irsync_proto::v1::sender_frame::Msg {
+    irsync_proto::v1::sender_frame::Msg::SourceError(irsync_proto::v1::SourceError {
+        file_id,
+        message: "gone".into(),
+    })
+}
+
+/// Gives up file `id` (list `list`) while `gate` holds one of its steps,
+/// then lets the step end: its result comes for a file no longer in the
+/// table, and is ignored. No `FileAck`, nothing placed, the one error the
+/// sender's.
+async fn given_up_while_held(
+    gate: Gate,
+    mut rig: super::Rig,
+    mut peer: super::FakeSender,
+    id: u64,
+    list: &List,
+) {
+    gate.reached().await;
+    peer.send(gone(id)).await;
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    gate.open();
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 0);
+    let errors: Vec<_> = done.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(errors, ["sender: gone"]);
+}
+
+/// Opening, given up meanwhile: the open's result is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_open_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Open);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, 80));
+    peer.listing(vec![peer.entry("a")]).await;
+    peer.end_listing().await;
+    let id = expect_msg!(peer, Plan).file_id;
+    let list = peer.chunk_list(id, "a");
+    peer.send_list(&list).await;
+    given_up_while_held(gate, rig, peer, id, &list).await;
+}
+
+/// Verifying, given up meanwhile: the check's result is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_verify_for_a_given_up_file_is_ignored() {
+    let (gate, _, rig, peer, id, list) = held_at(Step::Verify, 81).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    given_up_while_held(gate, rig, peer, id, &list).await;
+}
+
+/// Placing, given up meanwhile: the placing's result is ignored, and no
+/// `FileAck` goes out.
+#[tokio::test(start_paused = true)]
+async fn a_late_commit_for_a_given_up_file_is_ignored() {
+    let (gate, _, rig, mut peer, id, list) = held_at(Step::Commit, 82).await;
+    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
+    peer.data(id, &list.digest, &all).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(id, may.gen, false)).await;
+    given_up_while_held(gate, rig, peer, id, &list).await;
+}
+
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for
 /// (Receiving) or about another list (Confirming); after the file is
 /// placed, a chunk list for it (its room goes back) and a data stream for
