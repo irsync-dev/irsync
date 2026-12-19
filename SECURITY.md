@@ -46,5 +46,5 @@ every check, step by step.
 ## More
 
 What irsync protects, how its releases are built and signed, and what it
-does not defend against: [Security](https://dev.irsync.org/dev/explanation/security)
+does not defend against: [Security](https://irsync.org/book/explanation/security)
 in the book.
