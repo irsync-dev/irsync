@@ -147,6 +147,10 @@ pub enum Step {
     Open,
     /// Writing a chunk received from the sender.
     Write,
+    /// Telling the main loop that the requested chunks have all ended:
+    /// every chunk is in, or some are still missing. Reached once the
+    /// report is decided and before it is sent.
+    Report,
     /// Checking the whole file once every chunk is in.
     Verify,
     /// Placing the verified file, or settling the destination in place.

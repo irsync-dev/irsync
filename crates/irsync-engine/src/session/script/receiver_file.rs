@@ -1079,6 +1079,65 @@ async fn given_up_while_held(
     assert_eq!(errors, ["sender: gone"]);
 }
 
+/// Receiving, the report held: every chunk is in, but the receiver does
+/// not ask to place the file until the report goes on.
+#[tokio::test(start_paused = true)]
+async fn a_held_report_keeps_the_file_receiving() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, a, list, b) = a_and_b(hooks, 86).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    gate.reached().await;
+    peer.quiet(Duration::from_millis(300)).await;
+    gate.open();
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let (done, _) = peer.finish(&mut rig).await;
+    assert_eq!(done.files_placed, 2);
+}
+
+/// Receiving, every chunk in, given up before the report: the report is
+/// ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_ready_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 88).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    given_up_while_held(gate, rig, peer, a, &list, b).await;
+}
+
+/// Receiving, the streams ended with a chunk missing, given up before the
+/// report: the report is ignored, and nothing is asked again.
+#[tokio::test(start_paused = true)]
+async fn a_late_drain_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 90).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+    peer.data(a, &list.digest, rest).await;
+    peer.data_wrong(a, &list.digest, *last).await;
+    given_up_while_held(gate, rig, peer, a, &list, b).await;
+}
+
 /// Opening, given up meanwhile: the open's result is ignored.
 #[tokio::test(start_paused = true)]
 async fn a_late_open_for_a_given_up_file_is_ignored() {

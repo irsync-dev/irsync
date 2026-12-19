@@ -1022,7 +1022,7 @@ pub(super) async fn copy_local_chunks(
         settle(&route, idx);
     }
     ctx.hooks.event("copied", &route.path);
-    finish_unit(&route, &events, file_id, 1).await;
+    finish_unit(&ctx, &route, &events, file_id, 1).await;
 }
 
 /// A chunk index and the indexed file and offset holding it, if any.
@@ -1138,6 +1138,7 @@ fn settle(route: &Route, idx: u32) {
 /// unit ended with chunks still missing). Whichever unit ends last makes
 /// the report; a retired writer means the file is no longer ours to report.
 async fn finish_unit(
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))] ctx: &Ctx,
     route: &Route,
     events: &mpsc::UnboundedSender<Ev>,
     file_id: u64,
@@ -1156,6 +1157,11 @@ async fn finish_unit(
     };
     if complete {
         if let Some(writer) = guard.take() {
+            drop(guard);
+            #[cfg(feature = "test-hooks")]
+            ctx.hooks
+                .held(crate::session::Step::Report, &route.path)
+                .await;
             let _ = events.send(Ev::Recv(Done::Ready {
                 file_id,
                 gen: route.gen,
@@ -1163,6 +1169,11 @@ async fn finish_unit(
             }));
         }
     } else if drained {
+        drop(guard);
+        #[cfg(feature = "test-hooks")]
+        ctx.hooks
+            .held(crate::session::Step::Report, &route.path)
+            .await;
         let _ = events.send(Ev::Recv(Done::Drained {
             file_id,
             gen: route.gen,
@@ -1355,7 +1366,7 @@ async fn read_stream(
     }
     let accounted = read_range(&ctx, &route, &events, &bytes, &header, &mut s, &tap).await;
     // This stream's range is accounted for, delivered or not.
-    finish_unit(&route, &events, file_id, accounted).await;
+    finish_unit(&ctx, &route, &events, file_id, accounted).await;
 }
 
 fn stop(s: &mut RecvStream, code: u32) {
