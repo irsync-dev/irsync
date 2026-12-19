@@ -161,6 +161,36 @@ pub fn probe(state_dir: &Path) -> Option<LockInfo> {
     }
 }
 
+/// Empties the record a stopped daemon left in the lock file of
+/// `state_dir`, and leaves a lock that is held alone. A new daemon takes
+/// the lock a moment before it writes its own record, and until then
+/// [`probe`] would report the old one as the holder. Call it before
+/// starting a daemon whose pid is not known.
+pub fn clear_stopped(state_dir: &Path) -> std::io::Result<()> {
+    // No state folder, or no file: no record either.
+    let Ok(state_dir) = irsync_engine::config::paths::require_state_dir(state_dir) else {
+        return Ok(());
+    };
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(state_dir.join(LOCK_NAME))
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    match irsync_engine::platform::try_lock_file(&file) {
+        Ok(()) => {
+            let cleared = file.set_len(0);
+            let _ = irsync_engine::platform::unlock_file(&file);
+            cleared
+        }
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +203,23 @@ mod tests {
             acquire(Path::new("")).map(|_| ()),
             Err(LockError::NoPlace(NoPlace::State))
         ));
+    }
+
+    /// The record of a stopped daemon goes; that of a running one stays.
+    #[test]
+    fn clear_stopped_empties_only_a_free_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        clear_stopped(dir.path()).unwrap();
+        assert!(!dir.path().join(LOCK_NAME).exists());
+        let lock = acquire(dir.path()).unwrap();
+        clear_stopped(dir.path()).unwrap();
+        assert_eq!(probe(dir.path()).unwrap().pid, std::process::id());
+        drop(lock);
+        let len = || std::fs::metadata(dir.path().join(LOCK_NAME)).unwrap().len();
+        assert_ne!(len(), 0);
+        clear_stopped(dir.path()).unwrap();
+        assert_eq!(len(), 0);
+        assert_eq!(check(dir.path()), LockState::NotHeld);
     }
 
     #[test]

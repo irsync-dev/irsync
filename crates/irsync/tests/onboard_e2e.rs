@@ -2090,6 +2090,26 @@ fn setup_on_the_server_moves_a_background_daemon_into_the_service() {
     assert_eq!(Some(w.lock_pid()), w.service_pid());
 }
 
+/// A daemon takes the lock a moment before it writes its own record there.
+/// `setup` does not take what the stopped daemon left in the file for the
+/// new one's (#909).
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_waits_for_the_new_daemons_own_lock_record() {
+    let mut w = World::new();
+    w.service = true;
+    ok(&w.irsync_pair(&["--no-service", "myserver"]));
+    let old = w.lock_pid();
+    let lock = w.server.path().join("xdg/irsync/daemon.lock");
+    w.env.push((
+        "FAKE_SERVICE_SLOW_LOCK".into(),
+        lock.to_str().unwrap().into(),
+    ));
+    ok(&w.on_server(&["setup", "--client=no", "--daemon=yes"]));
+    assert!(!alive(old), "the background daemon {old} still runs");
+    assert_eq!(Some(w.lock_pid()), w.service_pid());
+}
+
 #[test]
 fn pair_with_no_service_writes_no_unit() {
     let mut w = World::new();
