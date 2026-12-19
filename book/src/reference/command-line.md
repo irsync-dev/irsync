@@ -185,7 +185,9 @@ is left alone. With no service manager, a foreign service file or
 
 For a saved server, `pair` checks it again: it starts the daemon if it has
 stopped and updates the server's `endpoint_id` if it changed. It does not
-upgrade a server this client can talk to. It never adds back `all_paths` removed on the server; with `--export`,
+upgrade a server this client can talk to. It never adds back `all_paths` taken from a client the
+server still knows, but a client the server does not know gets full access, as
+on a first pairing. With `--export`,
 `--all-exports` or `--admin` it sets the client's rights to what they ask
 for. A sync
 to a server `pair` saved dials once and waits at most 15 seconds for the

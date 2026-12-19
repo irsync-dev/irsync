@@ -645,7 +645,7 @@ pub fn decode_limited(
 }
 
 /// Run `ssh-setup` on the server and parse what it reports; `recheck`
-/// passes `--recheck` (a saved host: never add back a removed grant),
+/// passes `--recheck` (a saved host: add back no right a known client lost),
 /// `no_dht` passes `--no-dht` (turn the daemon's DHT publishing off).
 pub(crate) fn run_setup(
     rsh: &Rsh,

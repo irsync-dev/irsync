@@ -715,7 +715,9 @@ these details moved after the designs.
   client's exact build. A downloaded release is checked by signature and
   SHA-256 on the client; only its five known files are sent, and a
   symlink among them is an error. `pair` never adds back a right the
-  server's owner removed.
+  server's owner removed from a client the server still knows; a key it does
+  not know is granted as on a first pairing
+  ([#866](https://github.com/irsync-dev/irsync/issues/866), [ADR-0002](ADR-0002-peer-identity-and-grants.md)).
 - **Platforms:** `pair` can install release files on Linux x86_64 and
   aarch64 and on macOS aarch64. A release also carries Windows zips,
   which `pair` does not use. FreeBSD and development builds install on the same OS
