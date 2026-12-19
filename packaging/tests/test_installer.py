@@ -977,6 +977,28 @@ class KillTests(Base):
                 self.assertEqual(self.under_home(home), set())
 
 
+    def test_killed_while_swapping_the_book_keeps_the_old_one(self):
+        # An mv that kills the shell as the new book is about to take the
+        # old one's place: the old book has been moved aside by then.
+        book = ".local/share/doc/irsync/book/index.html"
+        for name, shell in self.shells():
+            with self.subTest(shell=name):
+                home = os.path.join(self.tmp, f"home-swap-{name}")
+                os.mkdir(home)
+                self.put(book, "old book\n", home=home)
+                bindir = self.make_bindir(f"bin-mv-{name}", shell=shell)
+                os.remove(os.path.join(bindir, "mv"))
+                write_exe(os.path.join(bindir, "mv"),
+                          '#!/bin/sh\ncase "$2" in */.book.irsync-installer.*) kill -TERM $PPID; exit 1;; esac\n'
+                          + f'exec {shutil.which("mv")} "$@"\n')
+                r = self.install(bindir=bindir, home=home)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(self.temp_dirs(), [])
+                self.assertEqual(read(os.path.join(home, book)), b"old book\n")
+                doc = os.path.join(home, ".local/share/doc/irsync")
+                self.assertEqual(sorted(os.listdir(doc)), ["book"])
+
+
 class TerminalTests(Base):
     """The login shell probe saves the terminal's settings with stty and puts
     them back, and never fails the install over it."""
@@ -1159,6 +1181,26 @@ class UninstallTests(Base):
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES))
+
+    LEFTOVERS = [".local/share/doc/irsync/.book.irsync-installer-old.99/index.html",
+                 ".local/share/doc/irsync/.book.irsync-installer.99/index.html"]
+
+    def test_install_removes_what_a_killed_upgrade_left(self):
+        # A kill the installer cannot trap (SIGKILL, a power cut) leaves the
+        # copies place_tree made beside the book.
+        for f in self.LEFTOVERS:
+            self.put(f)
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES))
+
+    def test_uninstall_removes_what_a_killed_upgrade_left(self):
+        for f in FILES + self.LEFTOVERS:
+            self.put(f)
+        r = self.install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set())
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/doc/irsync")))
 
     def test_install_replaces_the_whole_book(self):
         self.put(".local/share/doc/irsync/book/gone.html")
