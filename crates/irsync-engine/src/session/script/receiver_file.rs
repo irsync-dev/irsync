@@ -937,6 +937,21 @@ async fn source_error_gives_the_file_up() {
     assert!(part_of_a(&rig).exists(), "the .part stays for a later run");
 }
 
+/// The rig: a file in a subfolder is sent like one at the top.
+#[tokio::test(start_paused = true)]
+async fn a_file_in_a_subfolder_is_delivered() {
+    let (mut rig, mut peer) = receiver(archive, SideHooks::default()).await;
+    peer.write("d/x", &bytes(1000, 65));
+    peer.listing(vec![peer.entry("d"), peer.entry("d/x")]).await;
+    peer.end_listing().await;
+    let plan = expect_msg!(peer, Plan);
+    assert_eq!(plan.path, b"d/x");
+    peer.deliver(plan.file_id, "d/x").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+}
+
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for
 /// (Receiving) or about another list (Confirming); after the file is
 /// placed, a chunk list for it (its room goes back) and a data stream for

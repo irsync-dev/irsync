@@ -39,11 +39,7 @@ pub(super) const WAIT: Duration = Duration::from_secs(5);
 /// disk work runs on blocking threads, and a bound on it could expire
 /// under work that is still going.
 pub(super) async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(WAIT);
-        let _ = tx.send(());
-    });
+    let rx = alarm(WAIT);
     tokio::select! {
         biased;
         v = f => v,
@@ -53,12 +49,58 @@ pub(super) async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
 
 /// Resolves after `d` of real time.
 async fn real_sleep(d: Duration) {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(d);
-        let _ = tx.send(());
-    });
-    let _ = rx.await;
+    let _ = alarm(d).await;
+}
+
+/// A wake-up after `d` of real time, from one watchdog thread shared by
+/// every wait (a thread per wait would sleep on long after a quick one).
+fn alarm(d: Duration) -> tokio::sync::oneshot::Receiver<()> {
+    use std::sync::{mpsc, OnceLock};
+    static WATCHDOG: OnceLock<mpsc::Sender<Alarm>> = OnceLock::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let at = std::time::Instant::now() + d;
+    WATCHDOG
+        .get_or_init(|| {
+            let (s, r) = mpsc::channel();
+            std::thread::spawn(move || watchdog(&r));
+            s
+        })
+        .send(Alarm { at, tx })
+        .expect("the watchdog thread runs");
+    rx
+}
+
+/// A wake-up the watchdog owes.
+struct Alarm {
+    at: std::time::Instant,
+    tx: tokio::sync::oneshot::Sender<()>,
+}
+
+/// Wakes each waiter at its time. Waits that ended first (their receiver
+/// dropped) are forgotten.
+fn watchdog(r: &std::sync::mpsc::Receiver<Alarm>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut alarms: Vec<Alarm> = Vec::new();
+    loop {
+        let now = std::time::Instant::now();
+        let (due, rest): (Vec<_>, Vec<_>) = alarms
+            .into_iter()
+            .filter(|a| !a.tx.is_closed())
+            .partition(|a| a.at <= now);
+        alarms = rest;
+        for a in due {
+            let _ = a.tx.send(());
+        }
+        let next = match alarms.iter().map(|a| a.at).min() {
+            Some(at) => r.recv_timeout(at.saturating_duration_since(now)),
+            None => r.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
+            Ok(a) => alarms.push(a),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
 }
 
 /// The next receiver frame other than a heartbeat, as the variant named, or
@@ -1019,10 +1061,18 @@ impl FakeSender {
 
     /// The source bytes `d` was made from (found by size and hash).
     fn content_of(&self, d: &FileDigest) -> Vec<u8> {
-        for e in std::fs::read_dir(self.src.path()).unwrap() {
-            let bytes = std::fs::read(e.unwrap().path()).unwrap_or_default();
-            if bytes.len() as u64 == d.size && blake3::hash(&bytes).as_bytes() == &d.hash {
-                return bytes;
+        let mut dirs = vec![self.src.path().to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let bytes = std::fs::read(&p).unwrap_or_default();
+                if bytes.len() as u64 == d.size && blake3::hash(&bytes).as_bytes() == &d.hash {
+                    return bytes;
+                }
             }
         }
         panic!("no source file has this digest's content");
