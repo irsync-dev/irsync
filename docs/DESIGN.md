@@ -149,9 +149,11 @@ Everything is flat and exact. State shows as a change of colour, an
 underline or a thicker rule, never as a lift or a glow. The one shadow in
 the system belongs to the version menu, which really does float above the
 page. The landing page and the book share one set of tokens
-(`site/tokens.json`), so the manual looks the same from its cover to its
-last reference page. Light and dark follow the reader's system setting on
-the landing page and mdbook's theme in the book.
+(`site/tokens.json`), and so does the page at dist.irsync.org
+(`packaging/repo/`), built from the landing page's parts. So the manual
+looks the same from its cover to its last reference page. Light and dark
+follow the reader's system setting on the landing page and dist.irsync.org,
+and mdbook's theme in the book.
 
 The commands are the content. A real command on a dark terminal strip,
 copyable in one click, says more than any illustration. There are no
@@ -229,7 +231,7 @@ for what you type. All three ship as web fonts, Latin only.
 
 ### Hierarchy
 - **Display** (Barlow 600, clamp(2rem, 4vw, 3rem), 1.05, -0.01em): the
-  landing page headline only.
+  headline of the landing page, the 404 page and dist.irsync.org only.
 - **Headline** (Barlow 600, 1.75rem, 1.15): section headings; the book's
   page titles.
 - **Title** (Barlow Semi Condensed 600, 1rem): the step headings on the

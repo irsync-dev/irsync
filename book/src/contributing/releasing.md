@@ -962,11 +962,26 @@ organisation. Create both with a README, so they have a `main` branch:
 **GitHub Pages.** In the `packages` repository, turn on Pages and serve the
 default branch. Set the custom domain to `dist.irsync.org` and turn on
 "Enforce HTTPS". You don't fill the repository by hand. Each release
-copies [`index.html`](../../../packaging/repo/index.html), [`irsync.repo`](../../../packaging/repo/irsync.repo),
+writes the page (below) into it, copies [`irsync.repo`](../../../packaging/repo/irsync.repo),
 [`irsync-beta.repo`](../../../packaging/repo/irsync-beta.repo),
 [`irsync-alpha.repo`](../../../packaging/repo/irsync-alpha.repo) and
-[`CNAME`](../../../packaging/repo/CNAME) into it, and exports the public key as `irsync.asc` (for dnf) and `irsync.gpg`
+[`CNAME`](../../../packaging/repo/CNAME), and exports the public key as `irsync.asc` (for dnf) and `irsync.gpg`
 (for apt).
+
+**The page at dist.irsync.org.** [`repo_page.py`](../../../packaging/repo_page.py) writes it from
+[`index.html`](../../../packaging/repo/index.html) and [`style.css`](../../../packaging/repo/style.css), with the colours, fonts and text
+sizes of irsync.org: it generates `tokens.css` from
+[`site/tokens.json`](../../../site/tokens.json). It needs no npm, because the job that runs it holds
+the signing key; that is why its fonts are checked in, next to the page.
+The commands are for the most stable channel that has a package, so they
+switch from beta to stable with the first stable release, and the beta
+note goes away. A change to the page goes live with the next release. To
+look at it before that:
+
+```sh
+packaging/repo_page.sh target/repo-page     # then open target/repo-page/index.html
+packaging/repo_page.sh --channel stable target/repo-page
+```
 
 **DNS.** Add a `CNAME` record that points `dist.irsync.org` at
 `irsync-dev.github.io`. If the DNS is on Cloudflare, set the record to
