@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
 - **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576)
-- **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577)
+- **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577), [#903](https://github.com/irsync-dev/irsync/pull/903)
 - **Supersedes:** none
 
 This record was written after the fact. It is built from two entries of the
@@ -373,8 +373,9 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   identity tests. The hand check was not repeated for the final 0.7.0
   ([#562](https://github.com/irsync-dev/irsync/pull/562)); the tests pass.
 - **Lost handshake datagrams.** Two datagrams give more chances for a loss on
-  a poor link, and each loss costs a timeout. Not measured yet
-  ([#441](https://github.com/irsync-dev/irsync/issues/441)).
+  a poor link, and each loss costs a timeout. Measured: the hybrid is delayed
+  about twice as often, but mostly for a shorter time, so on average it is not
+  clearly slower ([#441](https://github.com/irsync-dev/irsync/issues/441)).
 - **Small ARM machines.** aws-lc-rs picks its assembly by CPU and system. A
   core without the crypto extensions could behave differently from the
   machines measured ([#442](https://github.com/irsync-dev/irsync/issues/442)).
@@ -387,11 +388,8 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
 ### Open points
 
 - [#539](https://github.com/irsync-dev/irsync/issues/539) collects what is
-  left to measure and tune; its open parts are
-  [#441](https://github.com/irsync-dev/irsync/issues/441) and
+  left to measure and tune; its open part is
   [#442](https://github.com/irsync-dev/irsync/issues/442).
-- [#441](https://github.com/irsync-dev/irsync/issues/441): the hybrid on a
-  link with delay and loss.
 - [#442](https://github.com/irsync-dev/irsync/issues/442): the hybrid, and
   ring against aws-lc-rs, on aarch64 Linux. Needs hardware.
 - [#576](https://github.com/irsync-dev/irsync/issues/576): make the tests
@@ -621,8 +619,58 @@ round trip, no loss); median of 19 connects each:
 trip, the handshake took 119 ms with Cubic on noq 1.6.0 against 93 ms with BBR,
 and must now stay within 5 ms of BBR.
 
-Not measured: a link with added delay and loss
-([#441](https://github.com/irsync-dev/irsync/issues/441)), and aarch64 Linux
+**Measured with [#441](https://github.com/irsync-dev/irsync/issues/441)** on
+2026-12-19, with noq 1.7.0: connect times on a link with delay and loss.
+`kx_probe` dialled a hybrid server on the same x86_64 Linux machine through a
+UDP forwarder that adds half the round trip each way and drops each datagram
+at random, independently, in both directions. 499 connects per key exchange
+and row. "Delayed" counts the connects that took longer than one and a half
+round trips plus 10 ms, which means that they waited for a resend.
+
+*Without loss the hybrid costs nothing here either:* at 10, 50 and 150 ms round
+trip, with BBR and with Cubic, its median is within 0.3 ms of X25519's, and no
+connect was delayed. The medians stay within 1 ms up to 10% loss.
+
+*With loss the hybrid is delayed more often, but mostly for a shorter time:*
+
+| Congestion control | Round trip | Loss | Hybrid: delayed | mean | p99 | X25519: delayed | mean | p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| BBR | 10 ms | 1% | 3% | 12 ms | 44 ms | 1% | 23 ms | 1012 ms |
+| BBR | 10 ms | 5% | 15% | 40 ms | 1022 ms | 7% | 86 ms | 1022 ms |
+| BBR | 10 ms | 10% | 26% | 78 ms | 1024 ms | 17% | 213 ms | 2022 ms |
+| BBR | 50 ms | 1% | 5% | 57 ms | 204 ms | 1% | 64 ms | 1051 ms |
+| BBR | 50 ms | 5% | 16% | 86 ms | 810 ms | 11% | 166 ms | 1109 ms |
+| BBR | 50 ms | 10% | 37% | 155 ms | 1109 ms | 19% | 278 ms | 2103 ms |
+| BBR | 150 ms | 1% | 4% | 167 ms | 755 ms | 1% | 164 ms | 1152 ms |
+| BBR | 150 ms | 5% | 18% | 245 ms | 1303 ms | 10% | 267 ms | 1322 ms |
+| BBR | 150 ms | 10% | 35% | 388 ms | 2303 ms | 23% | 430 ms | 2302 ms |
+| Cubic | 10 ms | 1% | 2% | 12 ms | 44 ms | 2% | 33 ms | 1011 ms |
+| Cubic | 10 ms | 5% | 13% | 26 ms | 1012 ms | 9% | 112 ms | 1023 ms |
+| Cubic | 10 ms | 10% | 28% | 86 ms | 1056 ms | 20% | 225 ms | 2010 ms |
+| Cubic | 50 ms | 1% | 3% | 56 ms | 205 ms | 2% | 74 ms | 1102 ms |
+| Cubic | 50 ms | 5% | 20% | 90 ms | 416 ms | 8% | 138 ms | 1103 ms |
+| Cubic | 50 ms | 10% | 35% | 190 ms | 2050 ms | 16% | 242 ms | 2103 ms |
+| Cubic | 150 ms | 1% | 4% | 170 ms | 606 ms | 2% | 176 ms | 1302 ms |
+| Cubic | 150 ms | 5% | 19% | 247 ms | 1152 ms | 7% | 230 ms | 1321 ms |
+| Cubic | 150 ms | 10% | 38% | 413 ms | 2562 ms | 19% | 361 ms | 1325 ms |
+
+A handshake with the hybrid has more datagrams to lose, so it is delayed about
+twice as often. But most delayed X25519 connects took about a second longer,
+while most delayed hybrid connects took only a few round trips longer. This
+fits how QUIC resends: before the first round trip is measured, a sender waits
+about a second (three times the assumed 333 ms). With X25519 the client's first
+message is one datagram, and losing it costs that second. With the hybrid the
+other datagram usually arrives, its ACK gives the first measurement, and the
+resend follows soon. The explanation was not checked in a trace.
+
+On average the hybrid is therefore faster at 10 and 50 ms round trip. At
+150 ms the two are about equal: the differences in the mean are up to 52 ms
+either way, less than twice their standard error. The clearest cost is in the
+worst row, Cubic at 150 ms and 10% loss, where the slowest 1% of hybrid connects
+took about 2.6 s against 1.3 s. Nothing needs to change.
+Real links often lose packets in bursts, which this test does not imitate.
+
+Not measured: aarch64 Linux
 ([#442](https://github.com/irsync-dev/irsync/issues/442)).
 
 **Tests.** `crates/irsync/tests/pq_key_exchange.rs` holds the tests of the
@@ -658,9 +706,8 @@ puts the strict check back.
   default.
 - iroh offers a post-quantum identity key type.
 - Someone needs `require` for one export or one grant only.
-- [#441](https://github.com/irsync-dev/irsync/issues/441) or
-  [#442](https://github.com/irsync-dev/irsync/issues/442) show a real cost on
-  poor links or small ARM machines.
+- [#442](https://github.com/irsync-dev/irsync/issues/442) shows a real cost on
+  small ARM machines.
 - ring gains ML-KEM, or aws-lc-rs stops building on a platform irsync ships
   for.
 
