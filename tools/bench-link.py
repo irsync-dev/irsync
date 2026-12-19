@@ -47,14 +47,15 @@ Python.
 irsync runs BIN (default: target/release/irsync of this checkout) as
   BIN -a FLAGS... SOURCE/ HOST:DEST/
 and stops when the server's ~/.local/bin/irsync is another build; --pair runs
-"BIN pair HOST" first, which installs this build there and restarts the
-daemon. The label (default: the commit and the flags) names the row group in
+"BIN pair --yes HOST" first, which installs this build there and restarts the
+daemon without asking, also when the server runs an older irsync. The label (default: the commit and the flags) names the row group in
 show.
 
-tar_nc listens with "nc -l PORT" on HOST (port 5201 unless --port says
-otherwise), or "nc -l -p PORT" for a netcat that wants that, and connects to
-the address HOST's ssh server sees. The port must be open between the two
-machines.
+tar_nc listens with "nc -l ADDRESS PORT" on HOST (port 5201 unless --port
+says otherwise), or "nc -l -p PORT -s ADDRESS" for a netcat that wants that,
+and connects to that address: the one HOST's ssh server sees, IPv4 or IPv6.
+The port must be open between the two machines; when the client's nc cannot
+connect, the run stops and pkill ends the listener on HOST.
 
 show prints the session as Markdown: the snapshot, then per method and label
 the number of runs and the medians, and the time next to the medians of rsync
@@ -186,14 +187,19 @@ LISTEN_SH = r'''
 cd "$1" || exit 1
 help=$(nc -h 2>&1 || true)
 case $help in
-    *OpenBSD* | *Ncat* | *ncat*) listen="nc -l $2" ;;
-    *"-p port"*) listen="nc -l -p $2" ;;
+    *OpenBSD* | *Ncat* | *ncat*) listen="nc -l $3 $2" ;;
+    *"-p port"*) listen="nc -l -p $2 -s $3" ;;
     *) listen="nc -l $2" ;;
 esac
 { $listen | tar xf -; } &
 sleep 1
 echo ready
 wait
+'''
+
+# Stops the listener of LISTEN_SH on port $1, after the client's nc failed.
+STOP_LISTEN_SH = r'''
+pkill -u "$(id -u)" -f "^([^ ]*/)?nc -l.* $1( |\$)" || true
 '''
 
 
@@ -403,7 +409,7 @@ class TarNc(Method):
         self.out = self.s["dir"] / "logs" / "nc-listen.out"
         self.out_f = open(self.out, "w")
         self.listener = subprocess.Popen(
-            ssh_command(self.s, [self.s["dest"], str(self.s["port"])]),
+            ssh_command(self.s, [self.s["dest"], str(self.s["port"]), self.s["server_ip"]]),
             stdin=subprocess.PIPE, stdout=self.out_f, stderr=self.out_f, text=True)
         self.listener.stdin.write(LISTEN_SH)
         self.listener.stdin.close()
@@ -431,6 +437,17 @@ class TarNc(Method):
                             stdin=tar.stdout, stdout=log, stderr=log)
         tar.stdout.close()
         tar_rc = tar.wait()
+        if nc.returncode != 0:
+            # The listener never got a connection and would wait for ever.
+            there(self.s, STOP_LISTEN_SH, str(self.s["port"]), check=False)
+            try:
+                self.listener.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.listener.kill()
+                self.listener.wait()
+            self.out_f.close()
+            raise Stop(f"nc could not reach {self.s['host']} at {self.s['server_ip']} "
+                       f"port {self.s['port']}: is the port open between the machines?")
         listener_rc = self.listener.wait()
         self.out_f.close()
         log.write(self.out.read_text())
@@ -518,7 +535,7 @@ def cmd_irsync(a):
         say(f"pairing {s['host']} with {version}")
         log = s["dir"] / "logs" / "pair.log"
         with open(log, "w") as f:
-            if subprocess.run([binary, "pair", s["host"]], stdout=f, stderr=f).returncode:
+            if subprocess.run([binary, "pair", "--yes", s["host"]], stdout=f, stderr=f).returncode:
                 sys.stderr.write(log.read_text())
                 raise Stop(f"irsync pair {s['host']} failed")
     theirs = first_line(there(s, '"$HOME/.local/bin/irsync" --version 2>/dev/null',
@@ -635,7 +652,7 @@ def main():
     ir.add_argument("-n", type=runs, default=1, metavar="RUNS")
     ir.add_argument("--label", metavar="TEXT")
     ir.add_argument("--irsync", metavar="BIN")
-    ir.add_argument("--pair", action="store_true", help="run BIN pair HOST first")
+    ir.add_argument("--pair", action="store_true", help="run BIN pair --yes HOST first")
     ir.add_argument("flags", nargs=argparse.REMAINDER, metavar="-- FLAGS",
                     help="flags for irsync")
     show = sub.add_parser("show", help="print a session as Markdown")
