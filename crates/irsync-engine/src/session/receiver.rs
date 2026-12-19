@@ -158,11 +158,14 @@ enum St {
     Requested,
     Opening,
     Receiving,
-    /// Verifying the `.part`, or (after the sender's verdict) placing it.
+    /// Verifying the `.part`.
     Finalizing,
     /// Verified (or found identical); `MayPlace` sent, waiting for the
     /// sender's `PlaceVerdict`.
     Confirming,
+    /// The sender said to place it: placing the `.part`, or settling the
+    /// destination in place. The sender may no longer give it up.
+    Placing,
 }
 
 /// Where the receiver stands with the sender's final re-check
@@ -960,7 +963,7 @@ impl Receiver {
         };
         f.assembly = None;
         match f.st {
-            St::Opening | St::Finalizing | St::Confirming => {
+            St::Opening | St::Finalizing | St::Confirming | St::Placing => {
                 f.pending = Some((digest, n));
                 return;
             }
@@ -1449,7 +1452,7 @@ impl Receiver {
             // digest is known since the file was opened.
             unreachable!("a file waiting for its verdict holds what to place")
         };
-        f.st = St::Finalizing;
+        f.st = St::Placing;
         let gen = f.gen;
         self.spawn_commit(file_id, gen, held, digest);
     }
@@ -1466,7 +1469,7 @@ impl Receiver {
             return;
         };
         // As in `on_opened`: only this result ends the placing.
-        debug_assert!(f.gen == gen && f.st == St::Finalizing, "a stale commit");
+        debug_assert!(f.gen == gen && f.st == St::Placing, "a stale commit");
         match result {
             Ok(()) => {
                 let (path, size) = (f.path.clone(), f.entry.size);
@@ -1513,9 +1516,20 @@ impl Receiver {
     }
 
     /// The sender gave up on the file. Nothing of it is placed: a file is
-    /// placed only on the sender's word that its source is unchanged.
-    async fn on_source_error(&mut self, file_id: u64, msg: String) {
+    /// placed only on the sender's word that its source is unchanged, and
+    /// once it has given that word it may not give the file up.
+    async fn on_source_error(&mut self, file_id: u64, msg: String) -> anyhow::Result<()> {
+        if self
+            .files
+            .get(&file_id)
+            .is_some_and(|f| f.st == St::Placing)
+        {
+            anyhow::bail!(
+                "protocol error: SourceError for file id {file_id}, which is being placed"
+            );
+        }
         self.fail(file_id, None, format!("sender: {msg}")).await;
+        Ok(())
     }
 
     async fn handle(&mut self, ev: Ev) -> anyhow::Result<()> {
@@ -1545,7 +1559,7 @@ impl Receiver {
             Ev::Ctrl(In::RecheckDone(s)) => self.on_settled(s)?,
             Ev::Ctrl(In::LinkChanged(u)) => self.on_unlinked(u).await?,
             Ev::Ctrl(In::LinksChecked(_)) => self.on_links_checked()?,
-            Ev::Ctrl(In::SourceError(e)) => self.on_source_error(e.file_id, e.message).await,
+            Ev::Ctrl(In::SourceError(e)) => self.on_source_error(e.file_id, e.message).await?,
             Ev::PeerListingEnd(e, gaps) => {
                 // The session's errors report it, as an `irsync:` line.
                 if e.incomplete {
@@ -1623,7 +1637,7 @@ impl Receiver {
                 let placed = self
                     .files
                     .get(&file_id)
-                    .filter(|f| f.gen == gen && f.st == St::Finalizing)
+                    .filter(|f| f.gen == gen && f.st == St::Placing)
                     .map(|f| (f.path.clone(), f.entry.nlink, f.hashed));
                 if let Some((path, nlink, hashed)) = placed {
                     // As in `on_finalized`: the next connection does not
