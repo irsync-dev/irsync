@@ -151,12 +151,12 @@ as a later step on the same rig.
 - `listing(entries)` and `end_listing()` write listing frames.
 - `send(msg)` writes one `SenderFrame`.
 - `recv()` returns the next `ReceiverFrame` message, skipping
-  heartbeats; an `expect_msg!` macro matches one variant and returns it, or
-  fails with what came instead. `quiet(d)` checks that nothing comes
-  for a while.
+  heartbeats; an `expect_msg!` macro matches one variant and returns
+  it, or fails with what came instead. `quiet(d)` checks that nothing
+  comes for a while.
 - `chunk_list(file_id, rel)` builds a real `ChunkListStart` (and
-  any `ChunkListMore`) for the source file `rel` with the crate's own chunker and hashes, so a
-  test can then spoil exactly one field.
+  any `ChunkListMore`) for the source file `rel` with the crate's own
+  chunker and hashes, so a test can then spoil exactly one field.
 - `data(file_id, list, chunks)` opens a data stream and sends those
   chunks' bytes; variants send a chunk short (`data_short`), wrong
   bytes (`data_wrong`), or the rest of a chunk sent short

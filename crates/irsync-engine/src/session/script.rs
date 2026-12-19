@@ -606,7 +606,8 @@ pub(super) struct FakeReceiver {
 
 impl FakeReceiver {
     /// Waits until the sender's main loop has handled every control frame
-    /// sent to it: what they lead to has started.
+    /// sent to it: what they lead to has started. `Heartbeat` and
+    /// `ResumeTotals` are not waited for: the sender's reader takes them.
     pub async fn settled(&self) {
         let (n, c) = (self.sent, self.ctrl_handled.clone());
         within("the sender handling every frame sent", async move {
@@ -790,11 +791,19 @@ impl FakeReceiver {
             receiver_frame::Msg::CheckLinksEnd(_) => self.links_ended = true,
             _ => {}
         }
+        // The sender's control reader handles these itself; its main loop
+        // never counts them (see [`Self::settled`]).
+        let counted = !matches!(
+            m,
+            receiver_frame::Msg::Heartbeat(_) | receiver_frame::Msg::ResumeTotals(_)
+        );
         let f = ReceiverFrame { msg: Some(m) };
         within("writing a control frame", write_msg(&mut self.ctl, &f))
             .await
             .expect("write a control frame");
-        self.sent += 1;
+        if counted {
+            self.sent += 1;
+        }
     }
 
     /// The sender's next frame other than a heartbeat.
@@ -935,8 +944,11 @@ impl FakeReceiver {
             self.recheck().await;
             let (changed, done) = self.expect_recheck().await;
             assert!(
-                changed.is_empty() && done.vanished.is_empty(),
-                "the re-check finish ran found changes: {changed:?}, {done:?}"
+                changed.is_empty()
+                    && done.vanished.is_empty()
+                    && done.errors.is_empty()
+                    && done.vanished_omitted == 0,
+                "finish's re-check found something: {changed:?}, {done:?}"
             );
         }
         if self.check_links && !self.links_ended {
@@ -944,7 +956,7 @@ impl FakeReceiver {
             let changed = self.expect_links_checked().await;
             assert!(
                 changed.is_empty(),
-                "the link check finish ran found changes: {changed:?}"
+                "finish's link check found something: {changed:?}"
             );
         }
         self.send(receiver_frame::Msg::Done(done)).await;

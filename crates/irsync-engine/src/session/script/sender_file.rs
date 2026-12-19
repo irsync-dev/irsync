@@ -100,7 +100,8 @@ async fn waiting_for_room_sends_once_room_comes() {
     let (a, b) = (bytes(SEVERAL, 3), bytes(2 * SEVERAL, 4));
     let (na, nb) = (digest_bytes(&a).chunks.len(), digest_bytes(&b).chunks.len());
     // `b`'s list is the longer, so a queue that once held `nb` records
-    // held `b`'s.
+    // held `b`'s: it was hashed and queued. The quiet after checks it
+    // then waits for room.
     assert!(nb > na);
     let room = nb;
     let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -754,7 +755,9 @@ async fn a_request_during_a_retry_is_dropped() {
         ..SideHooks::default()
     };
     let (mut rig, mut peer, content, _) = listed(hooks, 61).await;
-    // The bases sent before it go with it.
+    // The retry drops this basis itself; one sent during the retry is
+    // ignored (the file has no list then). So the request's own drop of
+    // the bases cannot be seen here: the chunk goes raw either way.
     basis_for_chunk_0(&mut peer, &content).await;
     peer.ack(1, Status::HashMismatch).await;
     expect_sent!(peer, WithdrawChunkList);
