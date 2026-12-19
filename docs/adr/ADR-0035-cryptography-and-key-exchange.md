@@ -361,7 +361,7 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   transfer on x86_64 Linux is about 5% slower. On Apple silicon there is no
   difference (see the measurements).
 - The first handshake flight needs two datagrams, not one. With `congestion =
-  "cubic"` that costs up to about 26 ms per connection
+  "cubic"` that cost up to about 26 ms per connection until noq 1.7
   ([#434](https://github.com/irsync-dev/irsync/issues/434)).
 - With `prefer`, a peer without the hybrid gets X25519 alone, without a
   warning. Only `-vv` and the logs show it.
@@ -387,14 +387,9 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
 ### Open points
 
 - [#539](https://github.com/irsync-dev/irsync/issues/539) collects what is
-  left to measure and tune; its parts are
-  [#434](https://github.com/irsync-dev/irsync/issues/434),
+  left to measure and tune; its open parts are
   [#441](https://github.com/irsync-dev/irsync/issues/441) and
   [#442](https://github.com/irsync-dev/irsync/issues/442).
-- [#434](https://github.com/irsync-dev/irsync/issues/434): with `congestion =
-  "cubic"`, the first flight of a hybrid handshake waits up to 26 ms. Open: a
-  fix in noq's pacer, a lower `initial_rtt` in irsync's transport settings, or
-  documenting the cost.
 - [#441](https://github.com/irsync-dev/irsync/issues/441): the hybrid on a
   link with delay and loss.
 - [#442](https://github.com/irsync-dev/irsync/issues/442): the hybrid, and
@@ -584,7 +579,8 @@ against 1.2 ms. The probe of
 transport, which is Cubic, so its 93 against 67 ms is likely the same effect.
 On a long link it would cost up to about 26 ms per connection, and only with
 `congestion = "cubic"`.
-[#434](https://github.com/irsync-dev/irsync/issues/434) is about avoiding it.
+[#434](https://github.com/irsync-dev/irsync/issues/434) removed the wait; see
+the next measurement.
 
 *Falling back to an older peer costs no round trip.* rustls 0.23.46 sends two
 key shares: the hybrid, and the X25519 part of it on its own. A server without
@@ -603,6 +599,27 @@ loopback on the M4 Max, ten interleaved runs each, `e4c7852` (ring) against
 
 The difference is within the noise. On x86_64 aws-lc-rs was about 5% slower;
 on this machine it is not.
+
+**Measured with [#434](https://github.com/irsync-dev/irsync/issues/434)** on
+2026-12-19: the Cubic wait is gone with noq 1.7.0, which iroh 1.7.0 brings.
+Until a connection has measured its round trip, the pacer now lets the whole
+initial window out at once (n0-computer/noq#922), as RFC 9002 allows. The two
+other ways out, a lower `initial_rtt` in irsync's transport settings and
+documenting the cost, were not needed. Connect times from `kx_probe` on one
+x86_64 Linux machine, through a UDP forwarder that adds 20 ms each way (40 ms
+round trip, no loss); median of 19 connects each:
+
+| Both sides on | Version | Hybrid | X25519 | Hybrid client, X25519-only server |
+| --- | --- | --- | --- | --- |
+| Cubic | noq 1.6.0 | 70.8 ms | 42.5 ms | 69.3 ms |
+| Cubic | noq 1.7.0 | 44.3 ms | 41.8 ms | 41.8 ms |
+| BBR | noq 1.6.0 | 42.3 ms | 41.9 ms | 42.1 ms |
+| BBR | noq 1.7.0 | 42.2 ms | 42.0 ms | 42.2 ms |
+
+`cubic_does_not_hold_back_the_first_flight_of_a_hybrid_handshake` in
+`crates/irsync/tests/netsim.rs` guards it: over a simulated link of 90 ms round
+trip, the handshake took 119 ms with Cubic on noq 1.6.0 against 93 ms with BBR,
+and must now stay within 5 ms of BBR.
 
 Not measured: a link with added delay and loss
 ([#441](https://github.com/irsync-dev/irsync/issues/441)), and aarch64 Linux

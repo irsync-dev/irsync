@@ -49,17 +49,17 @@ protox = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util", "parking_lot"] }
 # No default features: they bring `tls-ring`. aws-lc-rs has the ML-KEM that the
 # hybrid key exchange needs (net/endpoint.rs); ring has none.
-iroh = { version = "1.6", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
-iroh-base = "1.6"
+iroh = { version = "1.7", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
+iroh-base = "1.7"
 # For the UDP buffer probe (net/udp_buffers.rs); netwatch already uses it.
 socket2 = "0.6"
 n0-watcher = "1"
-noq-udp = { version = "1.6", default-features = false }
+noq-udp = { version = "1.7", default-features = false }
 # Not 1.4.0: it closes the connection ("too many gaps in stream buffer")
 # once about 2000 full packets wait unread on one stream, so any reader
 # that falls behind ends the session; `backpressure.rs` and
 # `blocking_pool.rs` hit it. Fixed in 1.5.0 (n0-computer/noq#866).
-noq-proto = { version = "1.6", default-features = false, features = ["rustls", "aws-lc-rs", "tracing-log", "bloom"] }
+noq-proto = { version = "1.7", default-features = false, features = ["rustls", "aws-lc-rs", "tracing-log", "bloom"] }
 iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 fastcdc = "5"

@@ -16,8 +16,12 @@ use common::{
     archive_opts, irsync_bin, irsync_command, spawn_daemon_binary_env, with_netsim, BinaryDaemon,
     Flow, Harness, StateHome,
 };
-use irsync_engine::net::netsim::ProfileName;
+use iroh::{EndpointAddr, TransportAddr};
+use irsync_engine::config::settings::Congestion;
+use irsync_engine::net::netsim::{custom_addr, ProfileName, Spec, Switchboard, WireChoice};
+use irsync_engine::net::{build_netsim_endpoint, key_exchange, EndpointOpts};
 use irsync_engine::session::reconnect::ReconnectOpts;
+use irsync_engine::side::Side;
 
 /// A daemon exporting `m` (read-write for the client) and a local directory.
 struct Rig {
@@ -388,4 +392,58 @@ async fn single_file_pull_resumes_after_blackout() {
         );
     })
     .await;
+}
+
+/// How long a hybrid handshake takes over `long-rtt` (90 ms round trip, no
+/// loss) when both ends use `congestion`.
+async fn handshake_time(congestion: Congestion) -> Duration {
+    let board = Switchboard::new();
+    let mut ends = Vec::new();
+    for (stream, side) in [Side::Daemon, Side::Client].into_iter().enumerate() {
+        let spec = Spec {
+            profile: ProfileName::LongRtt,
+            side,
+            seed: 1,
+            stream: stream as u64,
+            acks: None,
+        };
+        let opts = EndpointOpts {
+            congestion,
+            ..common::offline_opts()
+        };
+        let ep = build_netsim_endpoint(opts, &spec, WireChoice::Memory(board.clone()))
+            .await
+            .unwrap();
+        let port = board.last_port().unwrap();
+        ends.push((ep, TransportAddr::Custom(custom_addr(port))));
+    }
+    let (client, _) = ends.pop().unwrap();
+    let (server, at) = ends.pop().unwrap();
+    let addr = EndpointAddr::new(server.id()).with_addrs([at]);
+    let start = tokio::time::Instant::now();
+    let accept = async { server.accept().await.unwrap().await.unwrap() };
+    let connect = async {
+        let conn = client.connect(addr, irsync_proto::ALPN).await.unwrap();
+        (conn, start.elapsed())
+    };
+    let ((conn, took), _served) = common::within(async { tokio::join!(connect, accept) }).await;
+    assert_eq!(key_exchange(&conn).as_deref(), Some("X25519MLKEM768"));
+    took
+}
+
+/// The hybrid key exchange needs two datagrams for the first message, and
+/// both leave at once with Cubic as with BBR. noq before 1.7 held the second
+/// one back for about 26 ms with Cubic, on every new connection (#434).
+#[tokio::test(start_paused = true)]
+async fn cubic_does_not_hold_back_the_first_flight_of_a_hybrid_handshake() {
+    let bbr = handshake_time(Congestion::Bbr).await;
+    let cubic = handshake_time(Congestion::Cubic).await;
+    assert!(
+        bbr >= Duration::from_millis(90),
+        "a handshake in {bbr:?} did not cross the 90 ms link"
+    );
+    assert!(
+        cubic <= bbr + Duration::from_millis(5),
+        "the handshake took {cubic:?} with Cubic, {bbr:?} with BBR"
+    );
 }

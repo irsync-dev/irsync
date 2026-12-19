@@ -58,7 +58,7 @@ Constraints that were not ours to change:
   `CustomTransport`, `CustomEndpoint`, `CustomSender`), is behind iroh's
   feature `unstable-custom-transports`. iroh marks it unstable: it may
   change in any iroh release without a major version bump. The spec was
-  written against iroh 1.3; the workspace is on iroh 1.6 today.
+  written against iroh 1.3; the workspace is on iroh 1.7 today.
 - The faults happen in real time against real processes. A 1 Mbit/s uplink
   really is 1 Mbit/s.
 - macOS and Linux, as the rest of irsync at the time.

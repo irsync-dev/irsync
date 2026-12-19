@@ -128,7 +128,7 @@ ones the sources state:
 - The index and how often session state is saved:
   [ADR-0005](ADR-0005-session-index-and-gc.md).
 - The cost of the hybrid key exchange, including the 26 ms that Cubic
-  adds to its first flight ([#434](https://github.com/irsync-dev/irsync/issues/434)):
+  added to its first flight until noq 1.7 ([#434](https://github.com/irsync-dev/irsync/issues/434)):
   [ADR-0035](ADR-0035-cryptography-and-key-exchange.md).
 - The counters and spans the measurements read:
   [ADR-0023](ADR-0023-telemetry-spans-metrics-sinks.md).
@@ -1159,7 +1159,7 @@ history no longer has; the commits named in this ADR are today's.
 - [#384](https://github.com/irsync-dev/irsync/issues/384) and [#538](https://github.com/irsync-dev/irsync/issues/538): irsync's CPU use against rsync's, and the goal of
   a large push as fast as rsync.
 - [#391](https://github.com/irsync-dev/irsync/issues/391): a full tuning run on Linux, macOS and Windows.
-- [#434](https://github.com/irsync-dev/irsync/issues/434): Cubic delays the first flight of a hybrid handshake.
+- [#434](https://github.com/irsync-dev/irsync/issues/434): Cubic delayed the first flight of a hybrid handshake, until noq 1.7.
 - [#451](https://github.com/irsync-dev/irsync/issues/451): one disk handoff per small file.
 - [#505](https://github.com/irsync-dev/irsync/issues/505): slow timers and BBR on macOS.
 - [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#378](https://github.com/irsync-dev/irsync/pull/378): upkeep of the blocking-pool test.
