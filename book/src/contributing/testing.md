@@ -152,14 +152,18 @@ process or the symlink privilege lets those tests run
 `chown`, FIFOs, devices, extended attributes) are compiled on Unix only. A
 test that needs a file nobody can read holds it open with sharing denied.
 
-irsync on ReFS, exFAT and FAT32 is tested on real volumes, and only when
-`IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` each name
+irsync on ReFS (Windows only), exFAT and FAT32 is tested on real volumes,
+and only when `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` each name
 a directory on such a volume, for example `R:\`. Each test checks that the
 directory is on that file system, and fails when it is not. One whose
 variable is not set prints a `skipping:` line and passes. CI's Windows
 jobs look for a ReFS volume with 2 GB free and, if there is one, set
 `IRSYNC_TEST_REFS` to a folder on it. The runner images have none so
-far, nor an exFAT or FAT32 volume, so these tests skip in CI. The tests are
+far, nor an exFAT or FAT32 volume, so these tests skip on Windows in CI. On
+Linux and macOS, CI makes a FAT32 and an exFAT image and mounts them (the
+step "Make FAT32 and exFAT volumes" in
+[`check.yml`](../../../.github/workflows/check.yml)); a Linux runner whose
+kernel has no exFAT driver leaves that one out. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
 [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs)
 and those in [`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
@@ -170,7 +174,16 @@ IRSYNC_TEST_REFS='R:\' IRSYNC_TEST_EXFAT='E:\' IRSYNC_TEST_FAT32='F:\' \
 ```
 
 "Testing on other file systems" in [filegen](filegen.md) says how to make
-such volumes.
+such volumes on Windows. On Linux, `udisksctl` mounts an image without
+root, and prints where:
+
+```sh
+truncate -s 64M fat32.img && mkfs.vfat -F 32 fat32.img   # or mkfs.exfat
+udisksctl loop-setup -f fat32.img                        # prints /dev/loopN
+udisksctl mount -b /dev/loopN
+IRSYNC_TEST_FAT32=/run/media/$USER/... \
+  cargo test -p irsync --all-features --test volumes
+```
 
 The macOS CI job leaves out [`backpressure.rs`](../../../crates/irsync/tests/backpressure.rs),
 [`blocking_pool.rs`](../../../crates/irsync/tests/blocking_pool.rs) and [`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs),

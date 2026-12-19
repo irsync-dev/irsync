@@ -666,9 +666,9 @@ fn whole_seconds_need_both_times_whole() {
 #[test]
 fn the_temporary_directory_keeps_finer_times() {
     let t = tempfile::tempdir().unwrap();
-    assert!(!check_root(t.path()).unwrap().whole_seconds);
+    assert_eq!(check_root(t.path()).unwrap(), Volume::default());
     let later = t.path().join("not").join("yet");
-    assert!(!check_root(&later).unwrap().whole_seconds);
+    assert_eq!(check_root(&later).unwrap(), Volume::default());
     let d = Dir::open_root(t.path()).unwrap();
-    assert!(!check_root_dir(&d, t.path()).unwrap().whole_seconds);
+    assert_eq!(check_root_dir(&d, t.path()).unwrap(), Volume::default());
 }

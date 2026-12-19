@@ -38,6 +38,23 @@
   syncs, and that sync compares times to the second too, as rsync does by
   default. Where irsync cannot tell, such as on a network share, give
   [`--modify-window`](command-line.md#rsync-compatible-flags) yourself.
+- **FAT32 and exFAT keep less than other volumes.** Most USB sticks and SD
+  cards use one of them. On Linux and macOS, irsync keeps times there only
+  from 1980 to 2099, and writes any other as the nearest one inside. FAT32
+  keeps a file's time in steps of 2 seconds and exFAT in steps of a
+  hundredth of a second, both rounded down. irsync writes and compares
+  times that way there, so the next run sends nothing again. Such a volume
+  holds no permissions and no owners, so `-p`, `-o` and `-g` do nothing
+  there. It has no hard links either: with `-H` each name of a hard-linked
+  file arrives as a copy of its own. macOS can make symlinks there; on
+  Linux each one fails by itself with
+  `this volume cannot hold symlinks (exFAT and FAT32 have none)`. Windows
+  rounds times up to 2 seconds on both, so the first sync after a stick
+  moves between Windows and another system can set times again;
+  `--modify-window=2` prevents that. macOS keeps extended attributes there
+  in files of its own, named `._NAME`. irsync treats them as any other
+  file, so `--delete` removes those the source does not have. See
+  [Windows](#windows) for the rest of what differs there.
 
 ## rsync options irsync does not have
 

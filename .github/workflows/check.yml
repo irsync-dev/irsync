@@ -133,6 +133,39 @@ jobs:
             echo "MAN_TEXT_REQUIRED=1" >> "$GITHUB_ENV"
             "$RUNNER_TEMP/pandoc-$v/bin/pandoc" --version | head -1
           fi
+      # The tests in crates/irsync/tests/volumes.rs run on the volumes these
+      # variables name, and check the file system themselves (#892). A Linux
+      # runner's kernel may come without the exFAT driver: then only FAT32.
+      - name: Make FAT32 and exFAT volumes for the tests on them
+        run: |
+          use_volume() { # VARIABLE FOLDER: the tests get a folder on it
+            mkdir -p "$2/tests"
+            echo "$1=$2/tests" >> "$GITHUB_ENV"
+            echo "$1=$2/tests"
+          }
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            hdiutil create -quiet -size 100m -fs "MS-DOS FAT32" -volname IRFAT32 irfat32.dmg
+            hdiutil create -quiet -size 100m -fs ExFAT -volname IREXFAT irexfat.dmg
+            hdiutil attach -nobrowse irfat32.dmg
+            hdiutil attach -nobrowse irexfat.dmg
+            use_volume IRSYNC_TEST_FAT32 /Volumes/IRFAT32
+            use_volume IRSYNC_TEST_EXFAT /Volumes/IREXFAT
+          else
+            sudo apt-get update && sudo apt-get install -y dosfstools exfatprogs
+            mine="loop,uid=$(id -u),gid=$(id -g)"
+            truncate -s 100M irfat32.img irexfat.img
+            mkfs.vfat -F 32 irfat32.img
+            mkfs.exfat irexfat.img
+            mkdir irfat32 irexfat
+            sudo mount -t vfat -o "$mine" irfat32.img irfat32
+            use_volume IRSYNC_TEST_FAT32 "$PWD/irfat32"
+            if sudo mount -t exfat -o "$mine" irexfat.img irexfat; then
+              use_volume IRSYNC_TEST_EXFAT "$PWD/irexfat"
+            else
+              echo "::notice::this runner has no exFAT driver: its exFAT tests skip"
+            fi
+          fi
       # Format, the dev-setup tests, clippy twice, the tests with nextest
       # and the doc tests. On macOS it leaves out slow tests that Linux
       # covers (the ci-macos profile), and runs the workflow and release

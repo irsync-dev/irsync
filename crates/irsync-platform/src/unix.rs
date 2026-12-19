@@ -119,10 +119,10 @@ pub fn is_datagram_too_large(_e: &io::Error) -> bool {
 }
 
 /// Whether a tree may lie at `root`, and on what kind of volume: on Unix
-/// always. What it notes is whether the volume keeps whole seconds only
+/// always. What it notes is what the volume cannot keep
 /// ([`check_root_dir`]), read from `root`, or from the nearest directory
 /// above it that exists when `root` does not yet. A root that cannot be
-/// read is taken to keep finer times: nothing is refused here. See the
+/// read is taken to keep everything: nothing is refused here. See the
 /// Windows version, which refuses a network share and a file system it
 /// does not know.
 pub fn check_root(root: &Path) -> io::Result<crate::Volume> {
@@ -143,15 +143,67 @@ pub fn check_root(root: &Path) -> io::Result<crate::Volume> {
 }
 
 /// [`check_root`] for a root already open as `dir`: on Unix always Ok.
-/// Its one stat says whether the volume keeps whole seconds only
+/// FAT and exFAT are known by the file system's type ([`fat_volume`]). On
+/// any other volume one stat says whether it keeps whole seconds only
 /// ([`crate::keeps_whole_seconds`]); a stat that fails says it does not.
 pub fn check_root_dir(dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
+    if let Some(fat) = fat_volume(&dir.0) {
+        return Ok(fat);
+    }
+    let whole = dir
+        .stat_self()
+        .is_ok_and(|st| crate::keeps_whole_seconds(&st));
     Ok(crate::Volume {
-        whole_seconds: dir
-            .stat_self()
-            .is_ok_and(|st| crate::keeps_whole_seconds(&st)),
+        times: if whole {
+            crate::Times::Seconds
+        } else {
+            crate::Times::Fine
+        },
         ..crate::Volume::default()
     })
+}
+
+/// What to note about the volume `fd` lies on when it is FAT or exFAT,
+/// mounted by the kernel's own driver; `None` for any other, and when the
+/// system does not say. The drivers round times down, where Windows rounds
+/// them up, and Linux's exFAT driver uses the field for 10 ms steps that
+/// Windows leaves alone (#892).
+#[cfg(target_os = "linux")]
+fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
+    use nix::sys::statfs::{fstatfs, FsType, MSDOS_SUPER_MAGIC};
+    /// `EXFAT_SUPER_MAGIC` in `linux/magic.h`, which libc does not name.
+    const EXFAT_SUPER_MAGIC: FsType = FsType(0x2011_BAB0);
+    let kind = fstatfs(fd).ok()?.filesystem_type();
+    if kind == MSDOS_SUPER_MAGIC {
+        Some(crate::Volume::fat(crate::Times::FatDown))
+    } else if kind == EXFAT_SUPER_MAGIC {
+        Some(crate::Volume::fat(crate::Times::FatHundredths))
+    } else {
+        None
+    }
+}
+
+/// See the Linux version. macOS calls the file systems `msdos` and
+/// `exfat`, FreeBSD `msdosfs`.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
+    let fs = nix::sys::statfs::fstatfs(fd).ok()?;
+    match fs.filesystem_type_name() {
+        "msdos" | "msdosfs" => Some(crate::Volume::fat(crate::Times::FatDown)),
+        "exfat" => Some(crate::Volume::fat(crate::Times::FatHundredths)),
+        _ => None,
+    }
+}
+
+/// No other system's names for them are known.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd"
+)))]
+fn fat_volume(_: &OwnedFd) -> Option<crate::Volume> {
+    None
 }
 
 /// Whether `name` at the top of a volume is one the system keeps there for
@@ -444,7 +496,17 @@ impl Dir {
     /// Makes `name` a symlink to `target`. Unix links have no kind.
     pub fn symlink(&self, name: &[u8], target: &[u8], _kind: LinkKind) -> io::Result<()> {
         let name = one_name(name)?;
-        symlinkat(target, &self.0, name).map_err(errno_of)
+        symlinkat(target, &self.0, name).map_err(|e| {
+            let refused = [nix::Error::EPERM, nix::Error::ENOTSUP, nix::Error::ENOSYS];
+            if refused.contains(&e) && fat_volume(&self.0).is_some() {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this volume cannot hold symlinks (exFAT and FAT32 have none)",
+                )
+            } else {
+                errno_of(e)
+            }
+        })
     }
 
     /// The kind the symlink `name` was made as: always [`LinkKind::File`],

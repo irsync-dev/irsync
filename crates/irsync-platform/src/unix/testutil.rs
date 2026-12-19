@@ -9,6 +9,18 @@ use std::time::Duration;
 
 use nix::libc;
 
+/// The name of the file system `dir` lies on, as the Windows version says
+/// it: `exFAT` or `FAT32` (which any FAT counts as), else `other`.
+pub fn file_system_name(dir: &Path) -> io::Result<String> {
+    let d = super::Dir::open_root(dir)?;
+    let name = match super::fat_volume(&d.0).map(|v| v.times) {
+        Some(crate::Times::FatHundredths) => "exFAT",
+        Some(_) => "FAT32",
+        None => "other",
+    };
+    Ok(name.into())
+}
+
 /// Makes `link` a symlink to `target`.
 pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
