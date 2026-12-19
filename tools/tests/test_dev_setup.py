@@ -242,6 +242,16 @@ class DevSetupCheckTests(unittest.TestCase):
         self.assertRegex(out, r"missing +mdbook.*\(optional\)")
         self.assertIn("Ready.", out)
 
+    def test_the_book_tools_are_named_for_release_builds(self):
+        # Every release build makes the offline book (ADR-0051), so someone
+        # working on packaging needs these too, not only on the site (#880).
+        r, out = self.check()
+        self.assertEqual(r.returncode, 0, out)
+        for tool, why in [("mdbook", "to build the book, the site and release builds"),
+                          ("mdbook-d2", "to draw the book's diagrams, also for release builds"),
+                          ("d2", "to draw the book's diagrams, also for release builds")]:
+            self.assertRegex(out, rf"missing  {tool} \S+, {why} \(optional\)\n")
+
     def test_minisign_is_optional_and_named(self):
         r, out = self.check()
         self.assertEqual(r.returncode, 0, out)
