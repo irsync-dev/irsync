@@ -589,8 +589,8 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 | Re-checking | `RecheckChanged` for a path not planned as a regular file, or one that failed | Ignored. | Re-checking |
 | Re-checking | `RecheckChanged` a second time for one path, without a regular file's entry, or with an invalid path | Protocol error. | Failed |
 | Re-checking | `RecheckDone` | Notes the files that vanished (exit code 24 unless worse) and those the sender could not stat (errors). | Re-checked |
-| Checking links | `LinkChanged` with a regular file's entry, for a name being linked | Does not link the name. Marks its stored link done, plans it as a file of its own and sends its `PlanItem`. | Checking links |
-| Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. | Checking links |
+| Checking links | `LinkChanged` with a regular file's entry, for a name being linked | Does not link the name. Marks its stored link done, plans it as a file of its own and sends its `PlanItem`. [#823] | Checking links |
+| Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. [#823] | Checking links |
 | Checking links | `LinkChanged` for a name not being linked, a second time for one name, for a name already sent again, or with an entry of another kind | Protocol error. | Failed |
 | Checking links | `LinksChecked` | Nothing. | Links checked |
 | Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session, and waits up to 10 s for the sender to close. | Done |
@@ -643,13 +643,13 @@ the sender keeps serving files in all of them.
 | Listing | `ListingEnd` that says the receiver's listing is incomplete | Records an error (exit code 23). | Listing |
 | Listing, From the plan | `Recheck`, with `--paranoid`, the first | Stats every file again: those it listed or sent. Sends `RecheckChanged` for each changed regular file, then `RecheckDone` with those gone and those it could not stat. | Re-checking |
 | Re-checking | `PlanItem` for a path just sent as `RecheckChanged` | Sends it, with no retry left. | Re-checking |
-| Listing, From the plan, Re-checking | `CheckLink`, with `-H` | Checks the name: a stat equal to `want`, nothing; a regular file now, `LinkChanged` with its entry (a `PlanItem` for it is then admitted once); otherwise `LinkChanged` with `failed`. | Checking links |
+| Listing, From the plan, Re-checking | `CheckLink`, with `-H` | Checks the name: a stat equal to `want`, nothing; a regular file now, `LinkChanged` with its entry (a `PlanItem` for it is then admitted once); otherwise `LinkChanged` with `failed`. [#823] | Checking links |
 | Checking links | `CheckLinksEnd` | Answers the names still waiting, then sends `LinksChecked`. | Links ended |
 | Any state | `Recheck` without `--paranoid`, or a second one | Protocol error. | Failed |
 | Any state | `CheckLink` or `CheckLinksEnd` without `-H`; `CheckLink` after `CheckLinksEnd`, or without a path or a stat; a second `CheckLinksEnd` | Protocol error. | Failed |
 | Any state | `SessionDone`, with `--paranoid` but no `Recheck` yet | Protocol error. | Failed |
 | Any state | `SessionDone`, with `-H` but no `CheckLinksEnd` yet | Protocol error. | Failed |
-| Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. | Done |
+| Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. [#823] | Done |
 | Any state | `Error` from the receiver | Ends the session; the client does not redial. | Failed |
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error. A client redials and resumes. | Failed |

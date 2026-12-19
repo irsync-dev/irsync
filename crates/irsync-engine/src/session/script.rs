@@ -14,10 +14,11 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use irsync_proto::chunk::FileDigest;
 use irsync_proto::v1::{
-    file_ack::Status, listing_frame::Frame, plan_item::Action, receiver_frame, sender_frame,
-    DataChunk, DataStreamHeader, FileAck, FileEntry, ListRoom, ListingEnd, ListingFrame,
-    ListingStreamHeader, MayPlace, NeedChunks, PlaceVerdict, PlanItem, ReceiverFrame, SenderFrame,
-    SessionDone, SourceStat,
+    file_ack::Status, link_changed, listing_frame::Frame, plan_item::Action, receiver_frame,
+    sender_frame, CheckLink, CheckLinksEnd, DataChunk, DataStreamHeader, FileAck, FileEntry,
+    LinkChanged, LinksChecked, ListRoom, ListingEnd, ListingFrame, ListingStreamHeader, MayPlace,
+    NeedChunks, PlaceVerdict, PlanItem, ReceiverFrame, Recheck, RecheckChanged, RecheckDone,
+    SenderFrame, SessionDone, SourceStat,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -99,6 +100,7 @@ macro_rules! expect_after_room {
 
 mod receiver_file;
 mod sender_file;
+mod session_end;
 
 /// Bytes enough for at least three chunks (a chunk is at most 1 MiB).
 pub(super) const SEVERAL: usize = 2 * 1024 * 1024 + 1;
@@ -316,11 +318,46 @@ pub(super) async fn sender_seeded(
     opts: impl FnOnce(&mut RoleOpts),
     hooks: SideHooks,
 ) -> (Rig, FakeReceiver) {
+    sender_rig(seed, &[], false, opts, hooks).await
+}
+
+/// [`sender_seeded`], the receiver's own listing ending `incomplete`.
+pub(super) async fn sender_incomplete(
+    seed: &[(&str, &[u8])],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    sender_rig(seed, &[], true, opts, hooks).await
+}
+
+/// [`sender_seeded`], and these hard links (name, then the seeded file it
+/// names) in the root too.
+pub(super) async fn sender_linked(
+    seed: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
+    sender_rig(seed, links, false, opts, hooks).await
+}
+
+/// The sender's rig: the source files and hard links, and whether the
+/// receiver's listing (its root alone) ends incomplete.
+async fn sender_rig(
+    seed: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+    incomplete: bool,
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeReceiver) {
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
     let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
     for (rel, bytes) in seed {
         put(t.root(), rel, bytes);
+    }
+    for (name, target) in links {
+        std::fs::hard_link(t.root().join(target), t.root().join(name)).expect("make a hard link");
     }
     let peer = t._peer.clone();
     let session_id = t.ctx.session_id.to_vec();
@@ -347,7 +384,7 @@ pub(super) async fn sender_seeded(
     for frame in [
         Frame::Entry(super::control::wire_entry(root)),
         Frame::End(ListingEnd {
-            incomplete: false,
+            incomplete,
             count: 1,
             foreign_links: 0,
         }),
@@ -422,6 +459,10 @@ pub(super) async fn sender_seeded(
         data,
         stop,
         in_flight: Default::default(),
+        settle: t.ctx.opts.settle,
+        check_links: t.ctx.opts.check_links,
+        rechecked: false,
+        links_ended: false,
     };
     (
         Rig {
@@ -481,6 +522,13 @@ pub(super) struct FakeReceiver {
     /// Files planned and not ended yet (no `FileAck` `DONE` or
     /// `WRITE_ERROR` sent, no `SourceError` read).
     in_flight: std::collections::BTreeSet<u64>,
+    /// The role's `--paranoid` and `-H`: [`Self::finish`] does the final
+    /// re-check and ends the link check when the test did not.
+    settle: bool,
+    check_links: bool,
+    /// `Recheck` sent, `CheckLinksEnd` sent.
+    rechecked: bool,
+    links_ended: bool,
 }
 
 impl FakeReceiver {
@@ -692,10 +740,74 @@ impl FakeReceiver {
         (e, outcome.expect_err("the session fails"))
     }
 
+    /// Sends `Recheck`: `--paranoid`'s final re-check.
+    pub async fn recheck(&mut self) {
+        self.rechecked = true;
+        self.send(receiver_frame::Msg::Recheck(Recheck {})).await;
+    }
+
+    /// The final re-check's answer: the entry of each `RecheckChanged`,
+    /// then `RecheckDone`. Any other frame fails the test.
+    pub async fn expect_recheck(&mut self) -> (Vec<FileEntry>, RecheckDone) {
+        let mut changed = Vec::new();
+        loop {
+            match self.recv().await {
+                sender_frame::Msg::RecheckChanged(c) => changed.push(c.entry.expect("an entry")),
+                sender_frame::Msg::RecheckDone(d) => return (changed, d),
+                other => panic!("expected the re-check's answer, got {other:?}"),
+            }
+        }
+    }
+
+    /// Sends `CheckLink` for `rel`, its target hashed as `want` (`-H`).
+    pub async fn check_link(&mut self, rel: &str, want: SourceStat) {
+        let c = CheckLink {
+            path: rel.as_bytes().to_vec(),
+            want: Some(want),
+        };
+        self.send(receiver_frame::Msg::CheckLink(c)).await;
+    }
+
+    /// Sends `CheckLinksEnd`.
+    pub async fn check_links_end(&mut self) {
+        self.links_ended = true;
+        self.send(receiver_frame::Msg::CheckLinksEnd(CheckLinksEnd {}))
+            .await;
+    }
+
+    /// The link check's answer: each `LinkChanged`, then `LinksChecked`.
+    /// Any other frame fails the test.
+    pub async fn expect_links_checked(&mut self) -> Vec<link_changed::Name> {
+        let mut changed = Vec::new();
+        loop {
+            match self.recv().await {
+                sender_frame::Msg::LinkChanged(c) => changed.push(c.name.expect("a name")),
+                sender_frame::Msg::LinksChecked(_) => return changed,
+                other => panic!("expected the link check's answer, got {other:?}"),
+            }
+        }
+    }
+
+    /// Ends the control stream, as a receiver that stops without
+    /// `SessionDone`.
+    pub fn end_ctl(&mut self) {
+        let _ = self.ctl.finish();
+    }
+
+    /// Waits for the role to end on its own: its result.
+    pub async fn role_end(self, rig: &mut Rig) -> anyhow::Result<Outcome> {
+        let role = rig.role.take().expect("the role");
+        within("the role's end", role)
+            .await
+            .expect("the role panicked")
+    }
+
     /// Ends the session as the receiver does: every file still in flight
     /// fails (`FileAck WRITE_ERROR`, "the test ends here"), as a receiver
     /// acks every file before it is done (and #823 would refuse a
-    /// `SessionDone` with files in flight); then `SessionDone`, and the end
+    /// `SessionDone` with files in flight); with `--paranoid`, the final
+    /// re-check, and with `-H`, `CheckLinksEnd`, each answered, unless the
+    /// test sent them; then `SessionDone`, and the end
     /// of its control stream; waits for the sender to end its own, closes
     /// the connection and waits for the role. Any frame but a heartbeat
     /// before the sender's end fails the test.
@@ -712,6 +824,14 @@ impl FakeReceiver {
         for id in std::mem::take(&mut self.in_flight) {
             self.ack_with(id, Status::WriteError, "the test ends here")
                 .await;
+        }
+        if self.settle && !self.rechecked {
+            self.recheck().await;
+            self.expect_recheck().await;
+        }
+        if self.check_links && !self.links_ended {
+            self.check_links_end().await;
+            self.expect_links_checked().await;
         }
         self.send(receiver_frame::Msg::Done(done)).await;
         let _ = self.ctl.finish();
@@ -1050,6 +1170,62 @@ impl FakeSender {
             .expect("write a listing frame");
     }
 
+    /// Makes source name `name` a hard link to source file `target`.
+    pub fn hard_link(&self, name: &str, target: &str) {
+        let root = self.src.path();
+        std::fs::hard_link(root.join(target), root.join(name)).expect("make a hard link");
+    }
+
+    /// The listing entry of source name `rel` as `-H` lists a name after
+    /// the first of its file: a hard link to `target`.
+    pub fn link_entry(&self, rel: &str, target: &str) -> FileEntry {
+        let mut e = self.entry(rel);
+        e.kind = irsync_proto::v1::file_entry::Kind::Hardlink as i32;
+        e.link_target = target.as_bytes().to_vec();
+        e
+    }
+
+    /// Sends `LinkChanged` for source name `rel`, a regular file of its
+    /// own now: its entry.
+    pub async fn link_changed_entry(&mut self, rel: &str) {
+        let name = link_changed::Name::Entry(self.entry(rel));
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged {
+            name: Some(name),
+        }))
+        .await;
+    }
+
+    /// Sends `LinkChanged` for name `rel`, failed.
+    pub async fn link_changed_failed(&mut self, rel: &str) {
+        let name = link_changed::Name::Failed(rel.as_bytes().to_vec());
+        self.send(sender_frame::Msg::LinkChanged(LinkChanged {
+            name: Some(name),
+        }))
+        .await;
+    }
+
+    /// Sends `LinksChecked`.
+    pub async fn links_checked(&mut self) {
+        self.send(sender_frame::Msg::LinksChecked(LinksChecked {}))
+            .await;
+    }
+
+    /// Sends `RecheckChanged` for source file `rel`, with its entry now.
+    pub async fn recheck_changed(&mut self, rel: &str) {
+        let entry = Some(self.entry(rel));
+        self.send(sender_frame::Msg::RecheckChanged(RecheckChanged { entry }))
+            .await;
+    }
+
+    /// Sends `RecheckDone`, these files vanished.
+    pub async fn recheck_done(&mut self, vanished: &[&str]) {
+        let d = RecheckDone {
+            vanished: vanished.iter().map(|p| p.as_bytes().to_vec()).collect(),
+            ..RecheckDone::default()
+        };
+        self.send(sender_frame::Msg::RecheckDone(d)).await;
+    }
+
     /// Lists these entries, in the order given (path order). The first call
     /// lists the source root first, as the sender's walk does.
     pub async fn listing(&mut self, entries: Vec<FileEntry>) {
@@ -1130,6 +1306,19 @@ impl FakeSender {
             .await
             .expect("the role panicked");
         (e, outcome.expect_err("the session fails"))
+    }
+
+    /// Ends the control stream, as a sender that stops early.
+    pub fn end_ctl(&mut self) {
+        let _ = self.ctl.finish();
+    }
+
+    /// Waits for the role to end on its own: its result.
+    pub async fn role_end(self, rig: &mut Rig) -> anyhow::Result<Outcome> {
+        let role = rig.role.take().expect("the role");
+        within("the role's end", role)
+            .await
+            .expect("the role panicked")
     }
 
     /// Takes the receiver's `SessionDone`, ends this side of the control
