@@ -77,8 +77,10 @@ pub struct DeletePass {
     kept: HashSet<RelPath>,
     /// Paths kept whole, with everything below them (see
     /// [`DeletePass::protect_tree`]). Empty unless a case clash put one
-    /// there, which happens only where case folds (not on Unix).
-    trees: HashSet<RelPath>,
+    /// there, which happens only where case folds (not on Unix). Held as
+    /// bytes, so that [`Self::in_kept_tree`] can look up each parent of a
+    /// path without building a `RelPath` for it.
+    trees: HashSet<Vec<u8>>,
     /// Bumped per path handled (the session's inactivity watchdogs read it).
     activity: Arc<AtomicU64>,
     /// Told (handled, total) before the first candidate and after each one.
@@ -186,16 +188,18 @@ impl DeletePass {
     /// `delete_excluded`.
     pub fn protect_tree(&mut self, path: &RelPath) {
         self.protect(path);
-        self.trees.insert(path.clone());
+        self.trees.insert(path.as_bytes().to_vec());
     }
 
-    /// Whether `path` is, or lies below, a path given to [`Self::protect_tree`].
+    /// Whether `path` is, or lies below, a path given to [`Self::protect_tree`]:
+    /// one lookup for the path and one per directory above it, however
+    /// many trees there are (#398).
     fn in_kept_tree(&self, path: &RelPath) -> bool {
         let b = path.as_bytes();
-        self.trees.iter().any(|t| {
-            let t = t.as_bytes();
-            b.starts_with(t) && (b.len() == t.len() || b[t.len()] == b'/')
-        })
+        self.trees.contains(b)
+            || b.iter()
+                .enumerate()
+                .any(|(i, &c)| c == b'/' && self.trees.contains(&b[..i]))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -473,6 +477,20 @@ mod tests {
 
     fn rel(s: &str) -> RelPath {
         RelPath::new(s.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_kept_tree_holds_its_path_and_what_lies_below() {
+        let mut p = pass(None, false, false);
+        p.protect_tree(&rel("a/Foo"));
+        p.protect_tree(&rel("b"));
+        for kept in ["a/Foo", "a/Foo/x", "a/Foo/x/y", "b", "b/c"] {
+            assert!(p.in_kept_tree(&rel(kept)), "{kept} not kept");
+        }
+        // Not the parents, and not names that only start with the same bytes.
+        for gone in ["a", "a/Fo", "a/Foobar", "a/Foo.d/x", "bb", "c/b", "c/a/Foo"] {
+            assert!(!p.in_kept_tree(&rel(gone)), "{gone} kept");
+        }
     }
 
     fn pass(max: Option<u64>, dry_run: bool, ignore_errors: bool) -> DeletePass {
