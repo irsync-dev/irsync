@@ -147,6 +147,10 @@ pub enum Step {
     Open,
     /// Writing a chunk received from the sender.
     Write,
+    /// Telling the main loop that the requested chunks have all ended:
+    /// every chunk is in, or some are still missing. Reached once the
+    /// report is decided and before it is sent.
+    Report,
     /// Checking the whole file once every chunk is in.
     Verify,
     /// Placing the verified file, or settling the destination in place.
@@ -242,6 +246,11 @@ pub struct SideHooks {
     /// handled (a test waits on it instead of on a quiet spell).
     #[cfg(feature = "test-hooks")]
     pub ctrl_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Receiver: counts the results of a file's steps (its open, the report
+    /// on its chunks, a failed stream, its check, its placing) the main
+    /// loop has handled; not the planner's, the deletes' or the others.
+    #[cfg(feature = "test-hooks")]
+    pub results_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Sender: counts the results of send tasks its main loop has handled.
     #[cfg(feature = "test-hooks")]
     pub sends_handled: Option<Arc<std::sync::atomic::AtomicU64>>,

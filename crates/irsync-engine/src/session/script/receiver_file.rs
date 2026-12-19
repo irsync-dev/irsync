@@ -1026,6 +1026,315 @@ async fn a_file_in_a_subfolder_is_delivered() {
     assert_eq!(done.files_placed, 1);
 }
 
+/// The sender's `SourceError` for `file_id`.
+fn gone(file_id: u64) -> irsync_proto::v1::sender_frame::Msg {
+    irsync_proto::v1::sender_frame::Msg::SourceError(irsync_proto::v1::SourceError {
+        file_id,
+        message: "gone".into(),
+    })
+}
+
+/// A receiver with `hooks` and two files planned: `a` (`SEVERAL` bytes
+/// from `seed`) and `b`, which keeps the session going while `a` is given
+/// up. The rig, the sender, `a`'s id and list (not sent), and `b`'s id.
+async fn a_and_b(hooks: SideHooks, seed: u32) -> (super::Rig, super::FakeSender, u64, List, u64) {
+    let (rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, seed));
+    peer.write("b", &bytes(1000, seed + 1));
+    peer.listing(vec![peer.entry("a"), peer.entry("b")]).await;
+    peer.end_listing().await;
+    let a = expect_msg!(peer, Plan);
+    let b = expect_msg!(peer, Plan);
+    assert_eq!(a.path, b"a");
+    let list = peer.chunk_list(a.file_id, "a");
+    (rig, peer, a.file_id, list, b.file_id)
+}
+
+/// Gives up file `id` (list `list`) while `gate` holds one of its steps,
+/// then lets the step end and waits until its result is handled: for a
+/// file no longer in the table, so it is ignored. Then file `b` is sent:
+/// placed, with no `FileAck` for `id`, and the one error the sender's.
+/// The rig, to look at the destination.
+async fn given_up_while_held(
+    gate: Gate,
+    mut rig: super::Rig,
+    mut peer: super::FakeSender,
+    id: u64,
+    list: &List,
+    b: u64,
+) -> super::Rig {
+    gate.reached().await;
+    peer.send(gone(id)).await;
+    assert_eq!(
+        expect_msg!(peer, ListRoom).records,
+        list.digest.chunks.len() as u64
+    );
+    let before = peer.results_handled();
+    gate.open();
+    peer.until_results_handled(before + 1).await;
+    peer.deliver(b, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
+    let errors: Vec<_> = done.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(errors, ["sender: gone"]);
+    rig
+}
+
+/// Receiving, the report held: every chunk is in, but the receiver does
+/// not ask to place the file until the report goes on.
+#[tokio::test(start_paused = true)]
+async fn a_held_report_keeps_the_file_receiving() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, a, list, b) = a_and_b(hooks, 86).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    gate.reached().await;
+    peer.quiet(Duration::from_millis(300)).await;
+    gate.open();
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+}
+
+/// Receiving, every chunk in, given up before the report: the report is
+/// ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_ready_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 88).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
+}
+
+/// Receiving, the streams ended with a chunk missing, given up before the
+/// report: the report is ignored, and nothing is asked again.
+#[tokio::test(start_paused = true)]
+async fn a_late_drain_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 90).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+    peer.data(a, &list.digest, rest).await;
+    peer.data_wrong(a, &list.digest, *last).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
+}
+
+/// Receiving, the streams ended with a chunk missing, and the sender sends
+/// that chunk anyway, unasked: the file is complete, and its writer taken
+/// for checking, before the drain report is handled. The drain finds no
+/// writer and asks for nothing; the file is checked and placed.
+#[tokio::test(start_paused = true)]
+async fn a_drain_after_the_file_is_complete_asks_for_nothing() {
+    let (drained, hold_drained) = Gate::hold_only(Step::Report, 1);
+    let (ready, hold_ready) = Gate::hold_only(Step::Report, 2);
+    let hooks = SideHooks {
+        hold: Some(Gate::both(hold_drained, hold_ready)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, a, list, b) = a_and_b(hooks, 98).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+    peer.data(a, &list.digest, rest).await;
+    peer.data_wrong(a, &list.digest, *last).await;
+    drained.reached().await;
+    peer.data(a, &list.digest, &[*last]).await;
+    ready.reached().await;
+    let before = peer.results_handled();
+    drained.open();
+    peer.until_results_handled(before + 1).await;
+    ready.open();
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+}
+
+/// After a newer list `newer` (number `n`, content `latest`) for `a`:
+/// it is requested, sent, placed; then `b` too.
+async fn newer_list_placed(
+    mut rig: super::Rig,
+    mut peer: super::FakeSender,
+    a: u64,
+    newer: &List,
+    n: u32,
+    latest: &[u8],
+    b: u64,
+) {
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, n);
+    peer.data(a, &newer.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let root = rig.t.root().to_path_buf();
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), latest);
+}
+
+/// The report for list 1 held, list 1 replaced by list 2 meanwhile: the
+/// late report is ignored, and list 2 is received and placed.
+async fn late_report_for_an_older_list(drained: bool, seed: u32) {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, seed).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    if drained {
+        let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+        peer.data(a, &list.digest, rest).await;
+        peer.data_wrong(a, &list.digest, *last).await;
+    } else {
+        peer.data(a, &list.digest, &need.chunk_idx).await;
+    }
+    gate.reached().await;
+    let latest = bytes(SEVERAL, seed + 50);
+    peer.write("a", &latest);
+    let newer = peer.chunk_list(a, "a");
+    peer.send_list(&newer).await;
+    // The receiver has moved on to list 2 before list 1's report comes.
+    // Its open waits for list 1's writer, which the held report still has.
+    super::seen_real(&log, "chunklist:a", 2).await;
+    gate.open();
+    newer_list_placed(rig, peer, a, &newer, 2, &latest, b).await;
+}
+
+/// Receiving, every chunk of list 1 in, list 2 comes before the report:
+/// the report is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_ready_for_an_older_list_is_ignored() {
+    late_report_for_an_older_list(false, 92).await;
+}
+
+/// Receiving, list 1's streams ended with a chunk missing, list 2 comes
+/// before the report: the report is ignored; nothing is asked again of
+/// list 1.
+#[tokio::test(start_paused = true)]
+async fn a_late_drain_for_an_older_list_is_ignored() {
+    late_report_for_an_older_list(true, 94).await;
+}
+
+/// Verifying, a whole-file hash mismatch, and a newer list came while the
+/// check ran: `HASH_MISMATCH`, then the newer list is received and placed.
+#[tokio::test(start_paused = true)]
+async fn a_mismatch_with_a_newer_list_waiting_goes_on_with_it() {
+    let (gate, hold) = Gate::hold(Step::Verify);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 96).await;
+    let list = spoiled(list);
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    gate.reached().await;
+    let latest = bytes(SEVERAL, 146);
+    peer.write("a", &latest);
+    let newer = peer.chunk_list(a, "a");
+    peer.send_list(&newer).await;
+    // Taken while the check runs, and kept for after it.
+    seen(&log, "part:a", 2).await;
+    gate.open();
+    let (ack, _) = expect_after_room!(peer, Ack);
+    assert_eq!(ack.status, Status::HashMismatch as i32);
+    newer_list_placed(rig, peer, a, &newer, 2, &latest, b).await;
+}
+
+/// Opening, given up meanwhile: the open's result is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_open_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Open);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 80).await;
+    peer.send_list(&list).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
+}
+
+/// Verifying, given up meanwhile: the check's result is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_verify_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Verify);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 82).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
+}
+
+/// Placing, given up meanwhile: the placing goes on and the file is
+/// placed, but its result is ignored: no `FileAck` goes out.
+#[tokio::test(start_paused = true)]
+async fn a_late_commit_for_a_given_up_file_is_ignored() {
+    let (gate, hold) = Gate::hold(Step::Commit);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 84).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    // The placing had begun: the file is in place, though the session
+    // reports the sender's error for it. A real sender never gives a file
+    // up once it has let the receiver place it.
+    assert_eq!(
+        std::fs::read(rig.t.root().join("a")).unwrap(),
+        bytes(SEVERAL, 84)
+    );
+}
+
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for
 /// (Receiving) or about another list (Confirming); after the file is
 /// placed, a chunk list for it (its room goes back) and a data stream for

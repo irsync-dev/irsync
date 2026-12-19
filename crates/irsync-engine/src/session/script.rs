@@ -176,6 +176,32 @@ impl Gate {
     /// [`Self::hold`] from the `n`-th time a file reaches `step`; the
     /// times before pass.
     pub fn hold_from(step: Step, n: u32) -> (Gate, HoldHook) {
+        Self::hold_when(step, move |k| k >= n)
+    }
+
+    /// [`Self::hold`] the `n`-th time a file reaches `step` only; the
+    /// times before and after pass.
+    pub fn hold_only(step: Step, n: u32) -> (Gate, HoldHook) {
+        Self::hold_when(step, move |k| k == n)
+    }
+
+    /// Two hooks as one: each counts every arrival, in the order they come.
+    pub fn both(a: HoldHook, b: HoldHook) -> HoldHook {
+        std::sync::Arc::new(move |s, path| {
+            let (a, b) = (a(s, path), b(s, path));
+            Box::pin(async move {
+                a.await;
+                b.await;
+            })
+        })
+    }
+
+    /// A gate at `step` that holds the `k`-th arrival (from 1) when
+    /// `held(k)`.
+    fn hold_when(
+        step: Step,
+        held: impl Fn(u32) -> bool + Send + Sync + 'static,
+    ) -> (Gate, HoldHook) {
         let arrived = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (reach_tx, reached) = tokio::sync::watch::channel(0u32);
         let (open, open_rx) = tokio::sync::watch::channel(false);
@@ -183,7 +209,7 @@ impl Gate {
         let hook: HoldHook = std::sync::Arc::new(move |s, _path| {
             let (reach_tx, mut open_rx) = (reach_tx.clone(), open_rx.clone());
             let early =
-                s != step || arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 < n;
+                s != step || !held(arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
             Box::pin(async move {
                 if early {
                     return;
@@ -223,6 +249,18 @@ pub(super) fn holds(a: HoldHook, b: HoldHook) -> HoldHook {
             fb.await;
         })
     })
+}
+
+/// [`seen`], polling on real time: for a wait while a blocking task keeps
+/// tokio's paused clock from moving (an open waiting for a `.part` another
+/// writer still holds).
+pub(super) async fn seen_real(log: &EventLog, what: &str, n: usize) {
+    within(&format!("{n} times {what}"), async {
+        while log.lock().unwrap().iter().filter(|e| *e == what).count() < n {
+            real_sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
 }
 
 /// Waits until `log` (the receiver's events, see [`SideHooks::events`])
@@ -307,8 +345,12 @@ pub(super) async fn receiver_linked(
     seed: &[(&str, &[u8])],
     links: &[(&str, &str)],
     opts: impl FnOnce(&mut RoleOpts),
-    hooks: SideHooks,
+    mut hooks: SideHooks,
 ) -> (Rig, FakeSender) {
+    let results_handled = hooks
+        .results_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
     // The walk's threads hold the clock, as under `with_netsim`.
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
@@ -350,6 +392,7 @@ pub(super) async fn receiver_linked(
         frames,
         listing: Some(listing),
         listed: 0,
+        results_handled,
     };
     (
         Rig {
@@ -806,6 +849,15 @@ impl FakeReceiver {
         }
     }
 
+    /// Writes a control frame with no message in it, which no role may
+    /// receive.
+    pub async fn send_empty(&mut self) {
+        let f = ReceiverFrame { msg: None };
+        within("writing a control frame", write_msg(&mut self.ctl, &f))
+            .await
+            .expect("write a control frame");
+    }
+
     /// The sender's next frame other than a heartbeat.
     pub async fn recv(&mut self) -> sender_frame::Msg {
         let m = within("a frame from the sender", async {
@@ -1074,9 +1126,30 @@ pub(super) struct FakeSender {
     frames: mpsc::UnboundedReceiver<Option<receiver_frame::Msg>>,
     listing: Option<SendStream>,
     listed: u64,
+    /// The receiver's count of file step results handled.
+    results_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeSender {
+    /// The results of files' steps (opens, reports, checks, placings) the
+    /// receiver's main loop has handled.
+    pub fn results_handled(&self) -> u64 {
+        self.results_handled
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until the receiver's main loop has handled `n` results of
+    /// files' steps.
+    pub async fn until_results_handled(&self, n: u64) {
+        let c = self.results_handled.clone();
+        within(&format!("{n} file step results handled"), async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
     /// Writes a source file.
     pub fn write(&self, rel: &str, bytes: &[u8]) {
         put(self.src.path(), rel, bytes);
