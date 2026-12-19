@@ -1522,7 +1522,13 @@ impl Receiver {
 
     async fn handle(&mut self, ev: Ev) -> anyhow::Result<()> {
         match ev {
-            Ev::Recv(d) => self.on_done(d).await,
+            Ev::Recv(d) => {
+                self.on_done(d).await;
+                #[cfg(feature = "test-hooks")]
+                if let Some(c) = &self.ctx.hooks.results_handled {
+                    c.fetch_add(1, Ordering::SeqCst);
+                }
+            }
             Ev::Ctrl(In::ChunkListStart(s)) => self.on_chunk_list_start(s).await?,
             Ev::Ctrl(In::ChunkListMore(m)) => self.on_chunk_list_more(m).await?,
             Ev::Ctrl(In::WithdrawChunkList(w)) => self.on_withdraw_chunk_list(w)?,

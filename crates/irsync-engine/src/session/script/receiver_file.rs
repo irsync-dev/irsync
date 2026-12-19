@@ -1034,16 +1034,33 @@ fn gone(file_id: u64) -> irsync_proto::v1::sender_frame::Msg {
     })
 }
 
+/// A receiver with `hooks` and two files planned: `a` (`SEVERAL` bytes
+/// from `seed`) and `b`, which keeps the session going while `a` is given
+/// up. The rig, the sender, `a`'s id and list (not sent), and `b`'s id.
+async fn a_and_b(hooks: SideHooks, seed: u32) -> (super::Rig, super::FakeSender, u64, List, u64) {
+    let (rig, mut peer) = receiver(archive, hooks).await;
+    peer.write("a", &bytes(SEVERAL, seed));
+    peer.write("b", &bytes(1000, seed + 1));
+    peer.listing(vec![peer.entry("a"), peer.entry("b")]).await;
+    peer.end_listing().await;
+    let a = expect_msg!(peer, Plan);
+    let b = expect_msg!(peer, Plan);
+    assert_eq!(a.path, b"a");
+    let list = peer.chunk_list(a.file_id, "a");
+    (rig, peer, a.file_id, list, b.file_id)
+}
+
 /// Gives up file `id` (list `list`) while `gate` holds one of its steps,
-/// then lets the step end: its result comes for a file no longer in the
-/// table, and is ignored. No `FileAck`, nothing placed, the one error the
-/// sender's.
+/// then lets the step end and waits until its result is handled: for a
+/// file no longer in the table, so it is ignored. Then file `b` is sent:
+/// placed, with no `FileAck` for `id`, and the one error the sender's.
 async fn given_up_while_held(
     gate: Gate,
     mut rig: super::Rig,
     mut peer: super::FakeSender,
     id: u64,
     list: &List,
+    b: u64,
 ) {
     gate.reached().await;
     peer.send(gone(id)).await;
@@ -1051,9 +1068,13 @@ async fn given_up_while_held(
         expect_msg!(peer, ListRoom).records,
         list.digest.chunks.len() as u64
     );
+    let before = peer.results_handled();
     gate.open();
-    let (done, _) = peer.finish(&mut rig).await;
-    assert_eq!(done.files_placed, 0);
+    peer.until_results_handled(before + 1).await;
+    peer.deliver(b, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 1);
     let errors: Vec<_> = done.errors.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(errors, ["sender: gone"]);
 }
@@ -1066,35 +1087,42 @@ async fn a_late_open_for_a_given_up_file_is_ignored() {
         hold: Some(hold),
         ..SideHooks::default()
     };
-    let (rig, mut peer) = receiver(archive, hooks).await;
-    peer.write("a", &bytes(SEVERAL, 80));
-    peer.listing(vec![peer.entry("a")]).await;
-    peer.end_listing().await;
-    let id = expect_msg!(peer, Plan).file_id;
-    let list = peer.chunk_list(id, "a");
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 80).await;
     peer.send_list(&list).await;
-    given_up_while_held(gate, rig, peer, id, &list).await;
+    given_up_while_held(gate, rig, peer, a, &list, b).await;
 }
 
 /// Verifying, given up meanwhile: the check's result is ignored.
 #[tokio::test(start_paused = true)]
 async fn a_late_verify_for_a_given_up_file_is_ignored() {
-    let (gate, _, rig, peer, id, list) = held_at(Step::Verify, 81).await;
-    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
-    peer.data(id, &list.digest, &all).await;
-    given_up_while_held(gate, rig, peer, id, &list).await;
+    let (gate, hold) = Gate::hold(Step::Verify);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 82).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    given_up_while_held(gate, rig, peer, a, &list, b).await;
 }
 
 /// Placing, given up meanwhile: the placing's result is ignored, and no
 /// `FileAck` goes out.
 #[tokio::test(start_paused = true)]
 async fn a_late_commit_for_a_given_up_file_is_ignored() {
-    let (gate, _, rig, mut peer, id, list) = held_at(Step::Commit, 82).await;
-    let all: Vec<u32> = (0..list.digest.chunks.len() as u32).collect();
-    peer.data(id, &list.digest, &all).await;
+    let (gate, hold) = Gate::hold(Step::Commit);
+    let hooks = SideHooks {
+        hold: Some(hold),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 84).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
     let may = expect_msg!(peer, MayPlace);
-    peer.send(verdict(id, may.gen, false)).await;
-    given_up_while_held(gate, rig, peer, id, &list).await;
+    peer.send(verdict(a, may.gen, false)).await;
+    given_up_while_held(gate, rig, peer, a, &list, b).await;
 }
 
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for

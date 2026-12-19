@@ -242,6 +242,10 @@ pub struct SideHooks {
     /// handled (a test waits on it instead of on a quiet spell).
     #[cfg(feature = "test-hooks")]
     pub ctrl_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Receiver: counts the results of its own tasks (opens, writes,
+    /// checks, placings) its main loop has handled.
+    #[cfg(feature = "test-hooks")]
+    pub results_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Sender: counts the results of send tasks its main loop has handled.
     #[cfg(feature = "test-hooks")]
     pub sends_handled: Option<Arc<std::sync::atomic::AtomicU64>>,

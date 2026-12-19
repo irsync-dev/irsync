@@ -307,8 +307,12 @@ pub(super) async fn receiver_linked(
     seed: &[(&str, &[u8])],
     links: &[(&str, &str)],
     opts: impl FnOnce(&mut RoleOpts),
-    hooks: SideHooks,
+    mut hooks: SideHooks,
 ) -> (Rig, FakeSender) {
+    let results_handled = hooks
+        .results_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
     // The walk's threads hold the clock, as under `with_netsim`.
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
@@ -350,6 +354,7 @@ pub(super) async fn receiver_linked(
         frames,
         listing: Some(listing),
         listed: 0,
+        results_handled,
     };
     (
         Rig {
@@ -1074,9 +1079,29 @@ pub(super) struct FakeSender {
     frames: mpsc::UnboundedReceiver<Option<receiver_frame::Msg>>,
     listing: Option<SendStream>,
     listed: u64,
+    /// The receiver's count of its own task results handled.
+    results_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeSender {
+    /// The results of its own tasks the receiver's main loop has handled.
+    pub fn results_handled(&self) -> u64 {
+        self.results_handled
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until the receiver's main loop has handled `n` results of
+    /// its own tasks.
+    pub async fn until_results_handled(&self, n: u64) {
+        let c = self.results_handled.clone();
+        within(&format!("{n} task results handled"), async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
     /// Writes a source file.
     pub fn write(&self, rel: &str, bytes: &[u8]) {
         put(self.src.path(), rel, bytes);
