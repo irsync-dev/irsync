@@ -4,8 +4,10 @@
 # dependencies = []
 # ///
 """Adds GitHub's generated list of changes to the notes of the release TAG,
-under the heading "## What's changed". If the heading is already there, it
-does nothing, so it is safe to run again.
+under the heading "## What's changed". GitHub's list comes with a heading of
+its own, "## What's Changed", which is dropped, so the heading shows once. If
+the heading is already there, in either spelling, it does nothing, so it is
+safe to run again.
 
 For a stable tag the list starts at the newest earlier stable tag, so it
 covers the betas and alphas in between too. Without that, GitHub would start
@@ -22,6 +24,11 @@ import releaselib as rl
 HEADING = "## What's changed"
 
 
+def is_heading(line):
+    """Ours, or GitHub's "## What's Changed"."""
+    return line.strip().lower() == HEADING.lower()
+
+
 def run(argv):
     if len(argv) != 1:
         raise rl.Usage
@@ -33,7 +40,7 @@ def run(argv):
     code, body = rl.run("gh", "release", "view", tag, "--json", "body", "--jq", ".body")
     if code:
         return code
-    if HEADING in body.split("\n"):
+    if any(is_heading(line) for line in body.split("\n")):
         print(f"The release notes already have '{HEADING}'. Nothing to do.")
         return 0
 
@@ -57,6 +64,7 @@ def run(argv):
                              "--jq", ".body")
     if code:
         return code
+    generated = "\n".join(line for line in generated.split("\n") if not is_heading(line)).strip()
     if not generated:
         rl.fail(f"GitHub returned an empty change list for {tag}.")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
