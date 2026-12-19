@@ -2266,6 +2266,12 @@ pub(super) async fn run(
                 _ => {}
             }
         }
+        #[cfg(feature = "test-hooks")]
+        let counter = match &ev {
+            Ev::Ctrl(_) => ctx.hooks.ctrl_handled.clone(),
+            Ev::Send(Done::Sent { .. }) => ctx.hooks.sends_handled.clone(),
+            _ => None,
+        };
         let step = match ev {
             Ev::Send(Done::Digested {
                 file_id,
@@ -2354,6 +2360,10 @@ pub(super) async fn run(
         }
         // Lists digested or room granted (or a file at the front given up).
         s.pump_lists();
+        #[cfg(feature = "test-hooks")]
+        if let Some(c) = counter {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     };
     s.transfer.end();
     if let Some(t) = s.rechecking.take() {

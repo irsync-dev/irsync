@@ -405,8 +405,16 @@ async fn sender_rig(
     links: &[(&str, &str)],
     incomplete: bool,
     opts: impl FnOnce(&mut RoleOpts),
-    hooks: SideHooks,
+    mut hooks: SideHooks,
 ) -> (Rig, FakeReceiver) {
+    let ctrl_handled = hooks
+        .ctrl_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
+    let sends_handled = hooks
+        .sends_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
     let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
@@ -520,6 +528,9 @@ async fn sender_rig(
         check_links: t.ctx.opts.check_links,
         rechecked: false,
         links_ended: false,
+        sent: 0,
+        ctrl_handled,
+        sends_handled,
     };
     (
         Rig {
@@ -586,9 +597,42 @@ pub(super) struct FakeReceiver {
     /// `Recheck` sent, `CheckLinksEnd` sent.
     rechecked: bool,
     links_ended: bool,
+    /// Control frames written to the sender.
+    sent: u64,
+    /// The sender's count of control frames handled, and of send results.
+    ctrl_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    sends_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeReceiver {
+    /// Waits until the sender's main loop has handled every control frame
+    /// sent to it: what they lead to has started.
+    pub async fn settled(&self) {
+        let (n, c) = (self.sent, self.ctrl_handled.clone());
+        within("the sender handling every frame sent", async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
+    /// The results of send tasks the sender's main loop has handled.
+    pub fn sends_handled(&self) -> u64 {
+        self.sends_handled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until the sender's main loop has handled `n` send results.
+    pub async fn until_sends_handled(&self, n: u64) {
+        let c = self.sends_handled.clone();
+        within(&format!("{n} send results handled"), async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
     /// Waits until the sender's listing has ended.
     pub async fn listing_end(&mut self) {
         let mut l = self.listed.clone();
@@ -744,6 +788,7 @@ impl FakeReceiver {
         within("writing a control frame", write_msg(&mut self.ctl, &f))
             .await
             .expect("write a control frame");
+        self.sent += 1;
     }
 
     /// The sender's next frame other than a heartbeat.

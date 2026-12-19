@@ -238,6 +238,13 @@ pub struct SideHooks {
     /// `limits::NEED_PIECE`), instead of the default.
     #[cfg(feature = "test-hooks")]
     pub need_piece: Option<usize>,
+    /// Sender: counts the receiver's control frames its main loop has
+    /// handled (a test waits on it instead of on a quiet spell).
+    #[cfg(feature = "test-hooks")]
+    pub ctrl_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Sender: counts the results of send tasks its main loop has handled.
+    #[cfg(feature = "test-hooks")]
+    pub sends_handled: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Sender: the most send tasks it has had running at once for the
     /// files in flight.
     #[cfg(feature = "test-hooks")]

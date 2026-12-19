@@ -10,8 +10,8 @@ use irsync_proto::v1::{
 };
 
 use super::{
-    archive, bytes, fail_at, holds, sender, sender_seeded, FakeReceiver, Gate, Rig, SentList,
-    SEVERAL,
+    archive, bytes, fail_at, holds, real_sleep, sender, sender_seeded, within, FakeReceiver, Gate,
+    Rig, SentList, SEVERAL,
 };
 use crate::session::{SideHooks, Step};
 
@@ -97,12 +97,16 @@ async fn hashing_a_list_that_fits_goes_out() {
 /// (Listed).
 #[tokio::test(start_paused = true)]
 async fn waiting_for_room_sends_once_room_comes() {
-    let (a, b) = (bytes(SEVERAL, 3), bytes(SEVERAL, 4));
+    let (a, b) = (bytes(SEVERAL, 3), bytes(2 * SEVERAL, 4));
     let (na, nb) = (digest_bytes(&a).chunks.len(), digest_bytes(&b).chunks.len());
-    let room = na.max(nb);
-    assert!(na + nb > room);
+    // `b`'s list is the longer, so a queue that once held `nb` records
+    // held `b`'s.
+    assert!(nb > na);
+    let room = nb;
+    let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let hooks = SideHooks {
         list_budget: Some(room as u64),
+        lists_ahead_peak: Some(queued.clone()),
         ..SideHooks::default()
     };
     let files: &[(&str, &[u8])] = &[("a", &a), ("b", &b)];
@@ -110,6 +114,12 @@ async fn waiting_for_room_sends_once_room_comes() {
     peer.plan(1, "a", Action::Whole).await;
     peer.plan(2, "b", Action::Whole).await;
     assert_eq!(peer.expect_list(1).await.records(), na);
+    within("b's list queued", async {
+        while queued.load(std::sync::atomic::Ordering::SeqCst) < nb as u64 {
+            real_sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
     peer.quiet(Duration::from_millis(300)).await;
     peer.room(na as u64).await;
     assert_eq!(peer.expect_list(2).await.records(), nb);
@@ -336,6 +346,28 @@ async fn listed_a_basis_is_used_by_the_next_request() {
     peer.finish(&mut rig).await.expect("the role ends cleanly");
 }
 
+/// Sends a `ChunkBasis` for chunk 0 of `content` (file 1): a request that
+/// used it would send the chunk as operations.
+async fn basis_for_chunk_0(peer: &mut FakeReceiver, content: &[u8]) {
+    let c = digest_bytes(content).chunks[0];
+    let old = &content[c.offset as usize..(c.offset + u64::from(c.len)) as usize];
+    let basis = crate::delta::Basis::sign(c.offset, old).to_wire(1, 0);
+    peer.send(receiver_frame::Msg::ChunkBasis(basis)).await;
+}
+
+/// Listed: an empty `NeedChunks` drops the bases: the next request for
+/// the chunk gets it raw.
+#[tokio::test(start_paused = true)]
+async fn listed_an_empty_request_drops_the_bases() {
+    let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 27).await;
+    basis_for_chunk_0(&mut peer, &content).await;
+    peer.need(1, 1, &[]).await;
+    peer.need(1, 1, &[0]).await;
+    let d = digest_bytes(&content);
+    assert_eq!(peer.data(1, &d, &[0]).await.len(), d.chunks[0].len as usize);
+    peer.finish(&mut rig).await.expect("the role ends cleanly");
+}
+
 /// Listed: a malformed `ChunkBasis` → dropped: the chunk goes raw.
 #[tokio::test(start_paused = true)]
 async fn listed_a_malformed_basis_is_dropped() {
@@ -377,6 +409,7 @@ async fn listed_a_request_during_a_send_follows_it() {
     peer.need(1, 1, &[0]).await;
     gate.reached().await;
     peer.need(1, 1, &[1]).await;
+    peer.settled().await;
     peer.no_data(Duration::from_millis(300)).await;
     assert_eq!(gate.count(), 1, "a second send started meanwhile");
     gate.open();
@@ -488,6 +521,9 @@ async fn listed_a_read_error_gives_up() {
 #[tokio::test(start_paused = true)]
 async fn listed_a_stopped_stream_gives_up() {
     let (mut rig, mut peer, _, _) = listed(SideHooks::default(), 32).await;
+    // The stop must reach the sender before its write of the chunk is
+    // acknowledged; on the simulated link it does, as the chunk's bytes go
+    // in one write.
     peer.stop_streams_with(1);
     peer.need(1, 1, &[0]).await;
     expect_sent!(peer, SourceError);
@@ -669,10 +705,16 @@ async fn placing_a_failed_send_changes_nothing() {
     peer.data(1, &d, &all).await;
     peer.may_place(1, 1).await;
     assert!(!expect_sent!(peer, PlaceVerdict).changed);
+    peer.until_sends_handled(1).await;
+    let before = peer.sends_handled();
+    // The stop must reach the sender before its write of the chunk is
+    // acknowledged; on the simulated link it does, as the chunk's bytes go
+    // in one write.
     peer.stop_streams_with(1);
     peer.need(1, 1, &[0]).await;
     assert_eq!(peer.stream().await.stopped, Some(1));
-    peer.quiet(Duration::from_millis(300)).await;
+    // The failed send's result is handled in Placing, before the ack.
+    peer.until_sends_handled(before + 1).await;
     peer.ack(1, Status::Done).await;
     let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
@@ -692,6 +734,8 @@ async fn spend_the_retry(peer: &mut FakeReceiver) {
 async fn a_request_about_an_older_list_is_dropped() {
     let (mut rig, mut peer, content, _) = listed(SideHooks::default(), 60).await;
     spend_the_retry(&mut peer).await;
+    // The bases sent before it go with it.
+    basis_for_chunk_0(&mut peer, &content).await;
     peer.need(1, 1, &[0]).await;
     peer.no_data(Duration::from_millis(300)).await;
     let d = digest_bytes(&content);
@@ -709,7 +753,9 @@ async fn a_request_during_a_retry_is_dropped() {
         hold: Some(hold),
         ..SideHooks::default()
     };
-    let (mut rig, mut peer, _, _) = listed(hooks, 61).await;
+    let (mut rig, mut peer, content, _) = listed(hooks, 61).await;
+    // The bases sent before it go with it.
+    basis_for_chunk_0(&mut peer, &content).await;
     peer.ack(1, Status::HashMismatch).await;
     expect_sent!(peer, WithdrawChunkList);
     gate.reached().await;
@@ -718,6 +764,9 @@ async fn a_request_during_a_retry_is_dropped() {
     gate.open();
     peer.expect_list(1).await;
     peer.no_data(Duration::from_millis(300)).await;
+    let d = digest_bytes(&content);
+    peer.need(1, 2, &[0]).await;
+    assert_eq!(peer.data(1, &d, &[0]).await.len(), d.chunks[0].len as usize);
     peer.finish(&mut rig).await.expect("the role ends cleanly");
 }
 
