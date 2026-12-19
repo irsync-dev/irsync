@@ -159,6 +159,8 @@ go to it; it asks on the terminal about what they leave open."
       rm -rf "$doc/book" || die "could not remove $doc/book"
       say "removed $doc/book"
     fi
+    # And what a killed install left beside it.
+    rm -rf "$doc"/.book.irsync-installer.* "$doc"/.book.irsync-installer-old.* 2>/dev/null || :
     # The HTML folder is irsync's own; it goes if nothing else is in it.
     rmdir "$doc" 2>/dev/null || :
     say "left your config (~/.config/irsync) and state (~/.local/state/irsync by
@@ -173,9 +175,19 @@ go to it; it asks on the terminal about what they leave open."
   # by a signal, hence the signal traps.
   tmp=
   part=
+  old=
+  old_of=
   clean_up() {
     [ -z "$tmp" ] || rm -rf "$tmp"
     [ -z "$part" ] || rm -rf "$part"
+    # A folder moved aside whose replacement never arrived goes back.
+    if [ -n "$old" ]; then
+      if [ -e "$old_of" ]; then
+        rm -rf "$old"
+      else
+        mv -f "$old" "$old_of" 2>/dev/null || :
+      fi
+    fi
   }
   trap clean_up EXIT
   trap 'exit 129' HUP
@@ -348,9 +360,11 @@ go to it; it asks on the terminal about what they leave open."
     fi
     if [ -e "$2/$3" ]; then
       old=$2/.$3.irsync-installer-old.$$
+      old_of=$2/$3
       mv -f "$2/$3" "$old" || die "could not replace $2/$3"
       mv -f "$part" "$2/$3" || die "could not install $2/$3"
       rm -rf "$old"
+      old=
     else
       mv -f "$part" "$2/$3" || die "could not install $2/$3"
     fi
@@ -367,6 +381,9 @@ go to it; it asks on the terminal about what they leave open."
     place "$src/man/man1/fileset.1" "$man1" fileset.1 0644
     place "$src/man/man5/irsync.toml.5" "$man5" irsync.toml.5 0644
   fi
+  # What a kill no trap catches (SIGKILL, a power cut) left of an earlier
+  # place_tree: its copy of the book, and the old book it moved aside.
+  rm -rf "$doc"/.book.irsync-installer.* "$doc"/.book.irsync-installer-old.* 2>/dev/null || :
   if [ "$docs" = yes ]; then
     place_tree "$src/doc/book" "$doc" book
   fi
