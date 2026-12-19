@@ -975,13 +975,32 @@ sizes of irsync.org: it generates `tokens.css` from
 the signing key; that is why its fonts are checked in, next to the page.
 The commands are for the most stable channel that has a package, so they
 switch from beta to stable with the first stable release, and the beta
-note goes away. A change to the page goes live with the next release. To
-look at it before that:
+note goes away. To look at the page:
 
 ```sh
 packaging/repo_page.sh target/repo-page     # then open target/repo-page/index.html
 packaging/repo_page.sh --channel stable target/repo-page
 ```
+
+A change to the page goes live with the next release. To publish it
+sooner, write it into a checkout of the `packages` repository and push
+that. The page is not signed, so this needs no signing key, only push
+access. Merge the change into `main` first, or the next release
+overwrites it, and don't do this while a release is running: it pushes to
+the same repository. From an up-to-date `main`:
+
+```sh
+gh repo clone irsync-dev/packages target/packages -- --depth 1
+packaging/repo_page.sh --channel beta target/packages
+git -C target/packages add -A
+git -C target/packages status --short     # nothing under apt/ or rpm/
+git -C target/packages commit -m "Update the page"
+git -C target/packages push
+```
+
+Here you name the channel yourself: `beta` until there is a stable release,
+`stable` after that. GitHub Pages takes a minute or so to publish the push,
+and browsers may keep the old page for ten minutes more.
 
 **DNS.** Add a `CNAME` record that points `dist.irsync.org` at
 `irsync-dev.github.io`. If the DNS is on Cloudflare, set the record to
