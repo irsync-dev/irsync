@@ -188,6 +188,28 @@ async fn finish_does_the_recheck_itself() {
     assert_eq!(outcome.exit_code(), 0, "{:?}", outcome.errors);
 }
 
+/// The rig with `--paranoid`: a `Recheck` the test sent with `send` is
+/// not sent again by [`FakeReceiver::finish`].
+#[tokio::test(start_paused = true)]
+async fn finish_knows_a_recheck_sent_directly() {
+    let a = bytes(SEVERAL, 11);
+    let (mut rig, mut peer) = placed(&[("a", &a)]).await;
+    peer.send(receiver_frame::Msg::Recheck(irsync_proto::v1::Recheck {}))
+        .await;
+    peer.expect_recheck().await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert_eq!(outcome.exit_code(), 0, "{:?}", outcome.errors);
+}
+
+/// The rig with `-H`: [`FakeReceiver::finish`] ends the link check
+/// itself, and the role still ends.
+#[tokio::test(start_paused = true)]
+async fn finish_does_the_link_check_itself() {
+    let (mut rig, peer, _) = linked(&["b"]).await;
+    let outcome = peer.finish(&mut rig).await.expect("the role ends cleanly");
+    assert_eq!(outcome.exit_code(), 0, "{:?}", outcome.errors);
+}
+
 /// An archive run with `-H`: hard links kept, and checked before they
 /// are made.
 fn hard_links(o: &mut RoleOpts) {
@@ -726,10 +748,24 @@ async fn links_listed(
 /// `CheckLink`s and `CheckLinksEnd` read: the rig, the sender and the
 /// `want` of each `CheckLink`, by name.
 async fn link_check(names: &[&str], seed: u32) -> (Rig, FakeSender, Vec<(Vec<u8>, SourceStat)>) {
-    let (rig, mut peer, plan) = links_listed(hard_links, names, seed).await;
-    peer.deliver(plan.file_id, "a").await;
-    let asked = asks(&mut peer).await;
+    let (rig, peer, asked, _) = link_check_sent(names, seed).await;
     (rig, peer, asked)
+}
+
+/// [`link_check`], with the stat `a`'s chunk list carried.
+async fn link_check_sent(
+    names: &[&str],
+    seed: u32,
+) -> (Rig, FakeSender, Vec<(Vec<u8>, SourceStat)>, SourceStat) {
+    let (rig, mut peer, plan) = links_listed(hard_links, names, seed).await;
+    let list = peer.chunk_list(plan.file_id, "a");
+    let stat = match &list.msgs[0] {
+        sender_frame::Msg::ChunkListStart(s) => s.stat.expect("a stat"),
+        other => panic!("expected ChunkListStart, got {other:?}"),
+    };
+    peer.deliver_list(plan.file_id, &list).await;
+    let asked = asks(&mut peer).await;
+    (rig, peer, asked, stat)
 }
 
 /// The receiver's `CheckLink`s up to its `CheckLinksEnd`: name and `want`.
@@ -744,21 +780,12 @@ async fn asks(peer: &mut FakeSender) -> Vec<(Vec<u8>, SourceStat)> {
     }
 }
 
-/// The stat a list of `a` carries now, as the sender sends it.
-fn list_stat(peer: &FakeSender) -> SourceStat {
-    match &peer.chunk_list(1, "a").msgs[0] {
-        sender_frame::Msg::ChunkListStart(s) => s.stat.expect("a stat"),
-        other => panic!("expected ChunkListStart, got {other:?}"),
-    }
-}
-
 /// Transferring: nothing in flight or waiting, `-H` → a `CheckLink` for
 /// each link to a file sent in this session, with the stat its target's
 /// chunk list carried, then `CheckLinksEnd` (Checking links).
 #[tokio::test(start_paused = true)]
 async fn once_nothing_is_in_flight_the_receiver_asks_about_each_link() {
-    let (mut rig, mut peer, asked) = link_check(&["b", "c"], 50).await;
-    let want = list_stat(&peer);
+    let (mut rig, mut peer, asked, want) = link_check_sent(&["b", "c"], 50).await;
     assert_eq!(asked, [(b"b".to_vec(), want), (b"c".to_vec(), want)]);
     peer.links_checked().await;
     let (_, outcome) = peer.finish(&mut rig).await;

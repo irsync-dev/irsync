@@ -784,6 +784,12 @@ impl FakeReceiver {
 
     /// Sends one control frame.
     pub async fn send(&mut self, m: receiver_frame::Msg) {
+        // [`Self::finish`] does neither again, however the test sent them.
+        match &m {
+            receiver_frame::Msg::Recheck(_) => self.rechecked = true,
+            receiver_frame::Msg::CheckLinksEnd(_) => self.links_ended = true,
+            _ => {}
+        }
         let f = ReceiverFrame { msg: Some(m) };
         within("writing a control frame", write_msg(&mut self.ctl, &f))
             .await
@@ -844,7 +850,6 @@ impl FakeReceiver {
 
     /// Sends `Recheck`: `--paranoid`'s final re-check.
     pub async fn recheck(&mut self) {
-        self.rechecked = true;
         self.send(receiver_frame::Msg::Recheck(Recheck {})).await;
     }
 
@@ -872,7 +877,6 @@ impl FakeReceiver {
 
     /// Sends `CheckLinksEnd`.
     pub async fn check_links_end(&mut self) {
-        self.links_ended = true;
         self.send(receiver_frame::Msg::CheckLinksEnd(CheckLinksEnd {}))
             .await;
     }
@@ -929,11 +933,19 @@ impl FakeReceiver {
         }
         if self.settle && !self.rechecked {
             self.recheck().await;
-            self.expect_recheck().await;
+            let (changed, done) = self.expect_recheck().await;
+            assert!(
+                changed.is_empty() && done.vanished.is_empty(),
+                "the re-check finish ran found changes: {changed:?}, {done:?}"
+            );
         }
         if self.check_links && !self.links_ended {
             self.check_links_end().await;
-            self.expect_links_checked().await;
+            let changed = self.expect_links_checked().await;
+            assert!(
+                changed.is_empty(),
+                "the link check finish ran found changes: {changed:?}"
+            );
         }
         self.send(receiver_frame::Msg::Done(done)).await;
         let _ = self.ctl.finish();
@@ -1249,7 +1261,12 @@ impl FakeSender {
     /// chunk, `MayPlace`, verdict unchanged, `FileAck DONE`, `ListRoom`.
     pub async fn deliver(&mut self, file_id: u64, rel: &str) -> FileAck {
         let list = self.chunk_list(file_id, rel);
-        self.send_list(&list).await;
+        self.deliver_list(file_id, &list).await
+    }
+
+    /// [`Self::deliver`] with this chunk list.
+    pub async fn deliver_list(&mut self, file_id: u64, list: &List) -> FileAck {
+        self.send_list(list).await;
         let need = expect_msg!(self, Need);
         self.data(file_id, &list.digest, &need.chunk_idx).await;
         let may = expect_msg!(self, MayPlace);
