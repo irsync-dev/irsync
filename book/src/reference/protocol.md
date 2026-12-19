@@ -718,7 +718,8 @@ second offer.
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
-| Planning | the content is up to date, an earlier connection placed the file, or this is a dry run | Nothing is sent; the file counts as skipped | Up to date |
+| Planning | the content is up to date, or an earlier connection placed the file | Nothing is sent; the file counts as skipped | Up to date |
+| Planning | this is a dry run, and the file would be sent | Nothing is sent or written; it is reported as a file that would be sent | Up to date |
 | Planning | only the metadata differs | Applies the metadata; nothing is sent | Up to date |
 | Planning | `WHOLE`, `DELTA` or `APPEND` is decided, or a resumed plan lists the file as not done, and fewer files than the limit are in flight | Sends `PlanItem`. For `DELTA` and `APPEND`, starts hashing the old file | Requested |
 | Requested | the last part of a `ChunkListStart` or `ChunkListMore` arrives | Takes the size, mtime, mode and owner from the list's stat; opens the `.part` | Opening |

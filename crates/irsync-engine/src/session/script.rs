@@ -297,12 +297,27 @@ pub(super) async fn receiver_seeded(
     opts: impl FnOnce(&mut RoleOpts),
     hooks: SideHooks,
 ) -> (Rig, FakeSender) {
+    receiver_linked(seed, &[], opts, hooks).await
+}
+
+/// Like [`receiver_seeded`], with each `(name, target)` of `links` a
+/// hard link in the destination to seeded file `target`, made before the
+/// receiver's walk.
+pub(super) async fn receiver_linked(
+    seed: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeSender) {
     // The walk's threads hold the clock, as under `with_netsim`.
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
     let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
     for (rel, bytes) in seed {
         put(t.root(), rel, bytes);
+    }
+    for (name, target) in links {
+        std::fs::hard_link(t.root().join(target), t.root().join(name)).expect("make a hard link");
     }
     let peer = t._peer.clone();
     let session_id = t.ctx.session_id;
