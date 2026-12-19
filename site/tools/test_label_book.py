@@ -227,6 +227,25 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(book.BookError, "no such file or directory at v0.1.0-beta.7"):
             book.prepare(self.work, "beta", "0.1.0-beta.7", first)
 
+    def test_without_git_the_files_on_disk_count(self):
+        # A source archive unpacked: no .git, so no commit to list.
+        repo = Path(tempfile.mkdtemp(prefix="site-book-repo-"))
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        (repo / "crates" / "a").mkdir(parents=True)
+        (repo / "crates" / "a" / "lib.rs").write_text("", encoding="utf-8")
+        (repo / "target" / "debug").mkdir(parents=True)
+        (repo / "target" / "debug" / "x").write_text("", encoding="utf-8")
+        # The build's own target/ is not the source.
+        self.page("contributing/x.md", "[t](../../../target/debug/x)\n")
+        with self.assertRaisesRegex(book.BookError, "target/debug/x: no such file"):
+            book.prepare(self.work, "book", "0.1.0", SHA, repo=repo)
+        p = self.page("contributing/x.md",
+                      "[lib](../../../crates/a/lib.rs) [dir](../../../crates/a/)\n")
+        book.prepare(self.work, "book", "0.1.0", SHA, repo=repo)
+        self.assertEqual(p.read_text(encoding="utf-8"),
+                         f"[lib]({URL}/blob/v0.1.0/crates/a/lib.rs) "
+                         f"[dir]({URL}/tree/v0.1.0/crates/a)\n")
+
     def test_the_book_links_only_to_files_that_exist(self):
         shutil.rmtree(self.work / "src")
         shutil.copytree(ROOT / "book" / "src", self.work / "src")
