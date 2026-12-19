@@ -369,9 +369,17 @@ go to it; it asks on the terminal about what they leave open."
   fi
   if [ "$docs" = yes ]; then
     place_tree "$src/doc/book" "$doc" book
-    # Releases before the book put the HTML man pages here.
-    rm -f "$doc/irsync.1.html" "$doc/fileset.1.html" "$doc/irsync.toml.5.html"
   fi
+  # Releases before the book put the HTML man pages here. They go even when
+  # no book comes (irsync pair sends none): irsync no longer reads them. The
+  # folder goes too if that left it empty.
+  old_pages=no
+  for f in irsync.1.html fileset.1.html irsync.toml.5.html; do
+    if [ -e "$doc/$f" ] && rm -f "$doc/$f" 2>/dev/null; then
+      old_pages=yes
+    fi
+  done
+  [ "$old_pages" = no ] || rmdir "$doc" 2>/dev/null || :
 
   # Set the machine up with the irsync just placed. Its questions go to the
   # terminal: under `curl | sh` stdin is the script, not the user. What it

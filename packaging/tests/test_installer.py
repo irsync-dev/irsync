@@ -817,6 +817,15 @@ class FromDirTests(Base):
         self.assertEqual(self.under_home(), set(FILES[:5]))
         self.assertIn("without the book", r.stderr)
 
+    def test_from_without_the_book_still_removes_the_old_pages(self):
+        # irsync pair sends no book; the pages of releases before it go anyway.
+        for f in OLD_DOCS:
+            self.put(f)
+        r = self.install("--from", self.make_dir(self.ALL[:5]), archives=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/doc/irsync")))
+
     def test_from_without_irsync_changes_nothing(self):
         r = self.install("--from", self.make_dir(["fileset"]), archives=False)
         self.assertEqual(r.returncode, 1)
