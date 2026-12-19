@@ -1054,6 +1054,7 @@ async fn a_and_b(hooks: SideHooks, seed: u32) -> (super::Rig, super::FakeSender,
 /// then lets the step end and waits until its result is handled: for a
 /// file no longer in the table, so it is ignored. Then file `b` is sent:
 /// placed, with no `FileAck` for `id`, and the one error the sender's.
+/// The rig, to look at the destination.
 async fn given_up_while_held(
     gate: Gate,
     mut rig: super::Rig,
@@ -1061,7 +1062,7 @@ async fn given_up_while_held(
     id: u64,
     list: &List,
     b: u64,
-) {
+) -> super::Rig {
     gate.reached().await;
     peer.send(gone(id)).await;
     assert_eq!(
@@ -1077,6 +1078,7 @@ async fn given_up_while_held(
     assert_eq!(done.files_placed, 1);
     let errors: Vec<_> = done.errors.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(errors, ["sender: gone"]);
+    rig
 }
 
 /// Receiving, the report held: every chunk is in, but the receiver does
@@ -1117,7 +1119,8 @@ async fn a_late_ready_for_a_given_up_file_is_ignored() {
     peer.send_list(&list).await;
     let need = expect_msg!(peer, Need);
     peer.data(a, &list.digest, &need.chunk_idx).await;
-    given_up_while_held(gate, rig, peer, a, &list, b).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
 }
 
 /// Receiving, the streams ended with a chunk missing, given up before the
@@ -1135,7 +1138,43 @@ async fn a_late_drain_for_a_given_up_file_is_ignored() {
     let (last, rest) = need.chunk_idx.split_last().expect("chunks");
     peer.data(a, &list.digest, rest).await;
     peer.data_wrong(a, &list.digest, *last).await;
-    given_up_while_held(gate, rig, peer, a, &list, b).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
+}
+
+/// Receiving, the streams ended with a chunk missing, and the sender sends
+/// that chunk anyway, unasked: the file is complete, and its writer taken
+/// for checking, before the drain report is handled. The drain finds no
+/// writer and asks for nothing; the file is checked and placed.
+#[tokio::test(start_paused = true)]
+async fn a_drain_after_the_file_is_complete_asks_for_nothing() {
+    let (drained, hold_drained) = Gate::hold_only(Step::Report, 1);
+    let (ready, hold_ready) = Gate::hold_only(Step::Report, 2);
+    let hooks = SideHooks {
+        hold: Some(Gate::both(hold_drained, hold_ready)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, a, list, b) = a_and_b(hooks, 98).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+    peer.data(a, &list.digest, rest).await;
+    peer.data_wrong(a, &list.digest, *last).await;
+    drained.reached().await;
+    peer.data(a, &list.digest, &[*last]).await;
+    ready.reached().await;
+    let before = peer.results_handled();
+    drained.open();
+    peer.until_results_handled(before + 1).await;
+    ready.open();
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
 }
 
 /// After a newer list `newer` (number `n`, content `latest`) for `a`:
@@ -1251,7 +1290,8 @@ async fn a_late_open_for_a_given_up_file_is_ignored() {
     };
     let (rig, mut peer, a, list, b) = a_and_b(hooks, 80).await;
     peer.send_list(&list).await;
-    given_up_while_held(gate, rig, peer, a, &list, b).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
 }
 
 /// Verifying, given up meanwhile: the check's result is ignored.
@@ -1266,11 +1306,12 @@ async fn a_late_verify_for_a_given_up_file_is_ignored() {
     peer.send_list(&list).await;
     let need = expect_msg!(peer, Need);
     peer.data(a, &list.digest, &need.chunk_idx).await;
-    given_up_while_held(gate, rig, peer, a, &list, b).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    assert!(!rig.t.root().join("a").exists(), "a was placed");
 }
 
-/// Placing, given up meanwhile: the placing's result is ignored, and no
-/// `FileAck` goes out.
+/// Placing, given up meanwhile: the placing goes on and the file is
+/// placed, but its result is ignored: no `FileAck` goes out.
 #[tokio::test(start_paused = true)]
 async fn a_late_commit_for_a_given_up_file_is_ignored() {
     let (gate, hold) = Gate::hold(Step::Commit);
@@ -1284,7 +1325,14 @@ async fn a_late_commit_for_a_given_up_file_is_ignored() {
     peer.data(a, &list.digest, &need.chunk_idx).await;
     let may = expect_msg!(peer, MayPlace);
     peer.send(verdict(a, may.gen, false)).await;
-    given_up_while_held(gate, rig, peer, a, &list, b).await;
+    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
+    // The placing had begun: the file is in place, though the session
+    // reports the sender's error for it. A real sender never gives a file
+    // up once it has let the receiver place it.
+    assert_eq!(
+        std::fs::read(rig.t.root().join("a")).unwrap(),
+        bytes(SEVERAL, 84)
+    );
 }
 
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for

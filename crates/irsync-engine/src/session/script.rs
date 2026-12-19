@@ -176,6 +176,32 @@ impl Gate {
     /// [`Self::hold`] from the `n`-th time a file reaches `step`; the
     /// times before pass.
     pub fn hold_from(step: Step, n: u32) -> (Gate, HoldHook) {
+        Self::hold_when(step, move |k| k >= n)
+    }
+
+    /// [`Self::hold`] the `n`-th time a file reaches `step` only; the
+    /// times before and after pass.
+    pub fn hold_only(step: Step, n: u32) -> (Gate, HoldHook) {
+        Self::hold_when(step, move |k| k == n)
+    }
+
+    /// Two hooks as one: each counts every arrival, in the order they come.
+    pub fn both(a: HoldHook, b: HoldHook) -> HoldHook {
+        std::sync::Arc::new(move |s, path| {
+            let (a, b) = (a(s, path), b(s, path));
+            Box::pin(async move {
+                a.await;
+                b.await;
+            })
+        })
+    }
+
+    /// A gate at `step` that holds the `k`-th arrival (from 1) when
+    /// `held(k)`.
+    fn hold_when(
+        step: Step,
+        held: impl Fn(u32) -> bool + Send + Sync + 'static,
+    ) -> (Gate, HoldHook) {
         let arrived = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (reach_tx, reached) = tokio::sync::watch::channel(0u32);
         let (open, open_rx) = tokio::sync::watch::channel(false);
@@ -183,7 +209,7 @@ impl Gate {
         let hook: HoldHook = std::sync::Arc::new(move |s, _path| {
             let (reach_tx, mut open_rx) = (reach_tx.clone(), open_rx.clone());
             let early =
-                s != step || arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 < n;
+                s != step || !held(arrived.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
             Box::pin(async move {
                 if early {
                     return;
