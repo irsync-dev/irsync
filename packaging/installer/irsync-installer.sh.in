@@ -383,12 +383,14 @@ go to it; it asks on the terminal about what they leave open."
 
   # Set the machine up with the irsync just placed. Its questions go to the
   # terminal: under `curl | sh` stdin is the script, not the user. What it
-  # prints goes to stderr, with everything else the installer says.
+  # says goes to stderr, with everything else the installer says. Its key
+  # lines on stdout are for scripts that run setup; here they would stand
+  # bare among the messages, so they go (`irsync id list` prints them).
   # shellcheck disable=SC2086 # setup_args holds separate words
   if (true </dev/tty) 2>/dev/null; then
-    "$bin/irsync" setup $setup_args </dev/tty >&2 || setup_failed=yes
+    "$bin/irsync" setup $setup_args </dev/tty >/dev/null || setup_failed=yes
   else
-    "$bin/irsync" setup $setup_args </dev/null >&2 || setup_failed=yes
+    "$bin/irsync" setup $setup_args </dev/null >/dev/null || setup_failed=yes
   fi
   if [ "${setup_failed-}" = yes ]; then
     die "irsync $version is in place in $bin, but irsync setup failed (see

@@ -369,11 +369,10 @@ class InstallTest(unittest.TestCase):
             r = self.run_installer(shell)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(self.irsync_calls(), ["setup"])
-            # What setup prints goes to stderr, like all the installer says.
+            # Its key lines are dropped; the installer speaks on stderr.
             self.assertEqual(r.stdout, "")
-            self.assertIn("client FAKEID", r.stderr)
-            self.assertLess(r.stderr.index("client FAKEID"),
-                            r.stderr.index(f"installed irsync {version()}"))
+            self.assertNotIn("FAKEID", r.stderr)
+            self.assertIn(f"installed irsync {version()}", r.stderr)
 
     def test_passes_client_and_yes_to_setup(self):
         for shell in self.each_shell():
