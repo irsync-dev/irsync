@@ -227,6 +227,18 @@ pub(super) fn holds(a: HoldHook, b: HoldHook) -> HoldHook {
 
 /// Waits until `log` (the receiver's events, see [`SideHooks::events`])
 /// holds `what` at least `n` times.
+/// [`seen`], polling on real time: for a wait while a blocking task keeps
+/// tokio's paused clock from moving (an open waiting for a `.part` another
+/// writer still holds).
+pub(super) async fn seen_real(log: &EventLog, what: &str, n: usize) {
+    within(&format!("{n} times {what}"), async {
+        while log.lock().unwrap().iter().filter(|e| *e == what).count() < n {
+            real_sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
 pub(super) async fn seen(log: &EventLog, what: &str, n: usize) {
     within(&format!("{n} times {what}"), async {
         loop {

@@ -1138,6 +1138,109 @@ async fn a_late_drain_for_a_given_up_file_is_ignored() {
     given_up_while_held(gate, rig, peer, a, &list, b).await;
 }
 
+/// After a newer list `newer` (number `n`, content `latest`) for `a`:
+/// it is requested, sent, placed; then `b` too.
+#[allow(clippy::too_many_arguments)]
+async fn newer_list_placed(
+    mut rig: super::Rig,
+    mut peer: super::FakeSender,
+    a: u64,
+    newer: &List,
+    n: u32,
+    latest: &[u8],
+    b: u64,
+) {
+    let (need, _) = expect_after_room!(peer, Need);
+    assert_eq!(need.list, n);
+    peer.data(a, &newer.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    assert_eq!(expect_msg!(peer, Ack).status, Status::Done as i32);
+    expect_msg!(peer, ListRoom);
+    peer.deliver(b, "b").await;
+    let root = rig.t.root().to_path_buf();
+    let (done, outcome) = peer.finish(&mut rig).await;
+    outcome.expect("the role ends cleanly");
+    assert_eq!(done.files_placed, 2);
+    assert_eq!(std::fs::read(root.join("a")).unwrap(), latest);
+}
+
+/// The report for list 1 held, list 1 replaced by list 2 meanwhile: the
+/// late report is ignored, and list 2 is received and placed.
+async fn late_report_for_an_older_list(drained: bool, seed: u32) {
+    let (gate, hold) = Gate::hold(Step::Report);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, seed).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    if drained {
+        let (last, rest) = need.chunk_idx.split_last().expect("chunks");
+        peer.data(a, &list.digest, rest).await;
+        peer.data_wrong(a, &list.digest, *last).await;
+    } else {
+        peer.data(a, &list.digest, &need.chunk_idx).await;
+    }
+    gate.reached().await;
+    let latest = bytes(SEVERAL, seed + 50);
+    peer.write("a", &latest);
+    let newer = peer.chunk_list(a, "a");
+    peer.send_list(&newer).await;
+    // The receiver has moved on to list 2 before list 1's report comes.
+    // Its open waits for list 1's writer, which the held report still has.
+    super::seen_real(&log, "chunklist:a", 2).await;
+    gate.open();
+    newer_list_placed(rig, peer, a, &newer, 2, &latest, b).await;
+}
+
+/// Receiving, every chunk of list 1 in, list 2 comes before the report:
+/// the report is ignored.
+#[tokio::test(start_paused = true)]
+async fn a_late_ready_for_an_older_list_is_ignored() {
+    late_report_for_an_older_list(false, 92).await;
+}
+
+/// Receiving, list 1's streams ended with a chunk missing, list 2 comes
+/// before the report: the report is ignored; nothing is asked again of
+/// list 1.
+#[tokio::test(start_paused = true)]
+async fn a_late_drain_for_an_older_list_is_ignored() {
+    late_report_for_an_older_list(true, 94).await;
+}
+
+/// Verifying, a whole-file hash mismatch, and a newer list came while the
+/// check ran: `HASH_MISMATCH`, then the newer list is received and placed.
+#[tokio::test(start_paused = true)]
+async fn a_mismatch_with_a_newer_list_waiting_goes_on_with_it() {
+    let (gate, hold) = Gate::hold(Step::Verify);
+    let log = EventLog::default();
+    let hooks = SideHooks {
+        hold: Some(hold),
+        events: Some(log.clone()),
+        ..SideHooks::default()
+    };
+    let (rig, mut peer, a, list, b) = a_and_b(hooks, 96).await;
+    let list = spoiled(list);
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    gate.reached().await;
+    let latest = bytes(SEVERAL, 146);
+    peer.write("a", &latest);
+    let newer = peer.chunk_list(a, "a");
+    peer.send_list(&newer).await;
+    // Taken while the check runs, and kept for after it.
+    seen(&log, "part:a", 2).await;
+    gate.open();
+    let (ack, _) = expect_after_room!(peer, Ack);
+    assert_eq!(ack.status, Status::HashMismatch as i32);
+    newer_list_placed(rig, peer, a, &newer, 2, &latest, b).await;
+}
+
 /// Opening, given up meanwhile: the open's result is ignored.
 #[tokio::test(start_paused = true)]
 async fn a_late_open_for_a_given_up_file_is_ignored() {
