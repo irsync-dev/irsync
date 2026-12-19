@@ -318,6 +318,29 @@ this chapter, drop `--user` from `systemctl` and `journalctl` for it.
    For a file in `/Library/LaunchDaemons`, the name is
    `system/org.irsync.daemon`, and `launchctl print` needs `sudo`.
 
+### mDNS does not work for a launchd agent
+
+On macOS 15 and later, a program needs your permission to use the local
+network. macOS does not ask for it when the daemon runs as a launchd agent,
+the one `irsync setup` makes included. It blocks the daemon's mDNS
+announcements instead, and the log repeats this line:
+
+```text
+WARN swarm_discovery::socket: error sending mDNS: No route to host (os error 65)
+```
+
+Clients on the same network then do not find the daemon through mDNS. They
+still find it through the relay, DNS or the DHT. Where those are off or there
+is no internet, give the client the daemon's address, as in [Connect directly
+or through a relay](direct-and-relay.md).
+
+To stop the line, turn the announcements off with
+`irsync config set daemon.mdns false`, and
+[restart or reload](#configure-the-service) the daemon.
+
+A daemon you start yourself in a terminal or over ssh is not affected.
+[#886](https://github.com/irsync-dev/irsync/issues/886) tracks a fix.
+
 ## Configure the service
 
 The daemon reads one config file, the one its `--config` names. Under
@@ -453,6 +476,9 @@ Other things that look like a daemon that does not run:
 - **`systemctl --user` says it cannot connect to the bus.** You came in with
   `su` or `sudo -u`, which give no user session. Log in as that user over
   ssh instead, or use the system service of [Under systemd](#under-systemd).
+- **It runs, but clients on the same network do not find it (macOS).** macOS
+  blocks mDNS for a launchd agent: see [mDNS does not work for a launchd
+  agent](#mdns-does-not-work-for-a-launchd-agent).
 - **It runs, but clients cannot reach it.** That is a network question:
   see [Troubleshoot a first sync](troubleshooting.md) and
   [Connect directly or through a relay](direct-and-relay.md).
