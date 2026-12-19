@@ -281,7 +281,7 @@ export.
 | `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? |
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
 | `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
-| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver drops it without a reply. |
+| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. |
 | `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
 | `ResumeTotals` | receiver to sender | A resumed session's totals from earlier connections, once, before the first request; see below. |
@@ -719,7 +719,8 @@ second offer.
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
-| Planning | the content is up to date, an earlier connection placed the file, or this is a dry run | Nothing is sent; the file counts as skipped | Up to date |
+| Planning | the content is up to date, or an earlier connection placed the file | Nothing is sent; the file counts as skipped | Up to date |
+| Planning | this is a dry run, and the file would be sent | Nothing is sent or written; it is reported as a file that would be sent | Up to date |
 | Planning | only the metadata differs | Applies the metadata; nothing is sent | Up to date |
 | Planning | `WHOLE`, `DELTA` or `APPEND` is decided, or a resumed plan lists the file as not done, and fewer files than the limit are in flight | Sends `PlanItem`. For `DELTA` and `APPEND`, starts hashing the old file | Requested |
 | Requested | the last part of a `ChunkListStart` or `ChunkListMore` arrives | Takes the size, mtime, mode and owner from the list's stat; opens the `.part` | Opening |
@@ -747,7 +748,7 @@ second offer.
 | Placing | the rename or the metadata fails | Sends `FileAck` `WRITE_ERROR` | Failed |
 | Opening, Verifying, Confirming, Placing | a new chunk list is complete | Keeps it, the latest only, until the current step ends; a file that gets placed drops it | unchanged |
 | Requested to Placing | `WithdrawChunkList` | Drops any list still being assembled; returns its room | unchanged |
-| Requested to Placing | `SourceError` | Drops the writer; records the sender's reason; no reply | Given up |
+| Requested to Placing | `SourceError` | Drops the writer and keeps the `.part` with its progress, for a later run; records the sender's reason; sends `ListRoom` with the list's room, no `FileAck` | Given up |
 | any state, or after the end | a late event: a task result for an older list, a `PlaceVerdict` not waited for or about another list, a chunk list or data stream for a file no longer in flight | Ignored; a late list's room goes back in `ListRoom` | unchanged |
 | any state | a chunk list for a file id never planned on this connection, a fourth list for one file, or a list larger than the room granted | Sends `Error`; the session fails and is not resumed | (session ends) |
 | any state | the connection drops | Each writer records its progress. A verified file waiting for its verdict is dropped; its `.part` stays. Placing gets up to 10 s to finish and is then recorded as done | Planning on the next connection (same file id), or Placed |

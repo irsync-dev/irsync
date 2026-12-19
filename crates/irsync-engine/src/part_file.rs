@@ -522,10 +522,15 @@ thread_local! {
 /// [`BUSY_WAIT`] (on this thread, which opens the `.part` inside `f`).
 #[cfg(feature = "test-hooks")]
 pub(crate) fn with_busy_wait<T>(wait: Option<Duration>, f: impl FnOnce() -> T) -> T {
-    BUSY_WAIT_FOR.with(|c| c.set(wait));
-    let out = f();
-    BUSY_WAIT_FOR.with(|c| c.set(None));
-    out
+    /// Puts the wait from before back, also when `f` panics.
+    struct Reset(Option<Duration>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            BUSY_WAIT_FOR.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(BUSY_WAIT_FOR.with(|c| c.replace(wait)));
+    f()
 }
 
 /// How long to wait for a busy `.part`.
@@ -1922,5 +1927,29 @@ impl Drop for FileWriter {
                 tracing::warn!(path = ?self.part.path(), "index busy or poisoned; partial not persisted on drop");
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_busy_wait_resets_after_a_panic() {
+        let r = std::panic::catch_unwind(|| {
+            with_busy_wait(Some(Duration::from_millis(1)), || panic!("the open failed"))
+        });
+        assert!(r.is_err());
+        assert_eq!(busy_wait(), BUSY_WAIT);
+    }
+
+    #[test]
+    fn a_nested_with_busy_wait_puts_the_outer_wait_back() {
+        let outer = Duration::from_millis(5);
+        with_busy_wait(Some(outer), || {
+            with_busy_wait(Some(Duration::from_millis(1)), || {});
+            assert_eq!(busy_wait(), outer);
+        });
+        assert_eq!(busy_wait(), BUSY_WAIT);
     }
 }

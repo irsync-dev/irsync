@@ -39,11 +39,7 @@ pub(super) const WAIT: Duration = Duration::from_secs(5);
 /// disk work runs on blocking threads, and a bound on it could expire
 /// under work that is still going.
 pub(super) async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(WAIT);
-        let _ = tx.send(());
-    });
+    let rx = alarm(WAIT);
     tokio::select! {
         biased;
         v = f => v,
@@ -53,12 +49,58 @@ pub(super) async fn within<T>(what: &str, f: impl Future<Output = T>) -> T {
 
 /// Resolves after `d` of real time.
 async fn real_sleep(d: Duration) {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(d);
-        let _ = tx.send(());
-    });
-    let _ = rx.await;
+    let _ = alarm(d).await;
+}
+
+/// A wake-up after `d` of real time, from one watchdog thread shared by
+/// every wait (a thread per wait would sleep on long after a quick one).
+fn alarm(d: Duration) -> tokio::sync::oneshot::Receiver<()> {
+    use std::sync::{mpsc, OnceLock};
+    static WATCHDOG: OnceLock<mpsc::Sender<Alarm>> = OnceLock::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let at = std::time::Instant::now() + d;
+    WATCHDOG
+        .get_or_init(|| {
+            let (s, r) = mpsc::channel();
+            std::thread::spawn(move || watchdog(&r));
+            s
+        })
+        .send(Alarm { at, tx })
+        .expect("the watchdog thread runs");
+    rx
+}
+
+/// A wake-up the watchdog owes.
+struct Alarm {
+    at: std::time::Instant,
+    tx: tokio::sync::oneshot::Sender<()>,
+}
+
+/// Wakes each waiter at its time. Waits that ended first (their receiver
+/// dropped) are forgotten.
+fn watchdog(r: &std::sync::mpsc::Receiver<Alarm>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut alarms: Vec<Alarm> = Vec::new();
+    loop {
+        let now = std::time::Instant::now();
+        let (due, rest): (Vec<_>, Vec<_>) = alarms
+            .into_iter()
+            .filter(|a| !a.tx.is_closed())
+            .partition(|a| a.at <= now);
+        alarms = rest;
+        for a in due {
+            let _ = a.tx.send(());
+        }
+        let next = match alarms.iter().map(|a| a.at).min() {
+            Some(at) => r.recv_timeout(at.saturating_duration_since(now)),
+            None => r.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
+            Ok(a) => alarms.push(a),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
 }
 
 /// The next receiver frame other than a heartbeat, as the variant named, or
@@ -255,12 +297,27 @@ pub(super) async fn receiver_seeded(
     opts: impl FnOnce(&mut RoleOpts),
     hooks: SideHooks,
 ) -> (Rig, FakeSender) {
+    receiver_linked(seed, &[], opts, hooks).await
+}
+
+/// Like [`receiver_seeded`], with each `(name, target)` of `links` a
+/// hard link in the destination to seeded file `target`, made before the
+/// receiver's walk.
+pub(super) async fn receiver_linked(
+    seed: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+    opts: impl FnOnce(&mut RoleOpts),
+    hooks: SideHooks,
+) -> (Rig, FakeSender) {
     // The walk's threads hold the clock, as under `with_netsim`.
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
     let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
     for (rel, bytes) in seed {
         put(t.root(), rel, bytes);
+    }
+    for (name, target) in links {
+        std::fs::hard_link(t.root().join(target), t.root().join(name)).expect("make a hard link");
     }
     let peer = t._peer.clone();
     let session_id = t.ctx.session_id;
@@ -348,8 +405,16 @@ async fn sender_rig(
     links: &[(&str, &str)],
     incomplete: bool,
     opts: impl FnOnce(&mut RoleOpts),
-    hooks: SideHooks,
+    mut hooks: SideHooks,
 ) -> (Rig, FakeReceiver) {
+    let ctrl_handled = hooks
+        .ctrl_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
+    let sends_handled = hooks
+        .sends_handled
+        .get_or_insert_with(std::sync::Arc::default)
+        .clone();
     crate::scan::clock_hold::enable();
     let board = crate::net::netsim::Switchboard::new();
     let t = test_ctx_with(opts, hooks, TestNet::Memory(board)).await;
@@ -463,6 +528,9 @@ async fn sender_rig(
         check_links: t.ctx.opts.check_links,
         rechecked: false,
         links_ended: false,
+        sent: 0,
+        ctrl_handled,
+        sends_handled,
     };
     (
         Rig {
@@ -529,9 +597,43 @@ pub(super) struct FakeReceiver {
     /// `Recheck` sent, `CheckLinksEnd` sent.
     rechecked: bool,
     links_ended: bool,
+    /// Control frames written to the sender.
+    sent: u64,
+    /// The sender's count of control frames handled, and of send results.
+    ctrl_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    sends_handled: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeReceiver {
+    /// Waits until the sender's main loop has handled every control frame
+    /// sent to it: what they lead to has started. `Heartbeat` and
+    /// `ResumeTotals` are not waited for: the sender's reader takes them.
+    pub async fn settled(&self) {
+        let (n, c) = (self.sent, self.ctrl_handled.clone());
+        within("the sender handling every frame sent", async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
+    /// The results of send tasks the sender's main loop has handled.
+    pub fn sends_handled(&self) -> u64 {
+        self.sends_handled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until the sender's main loop has handled `n` send results.
+    pub async fn until_sends_handled(&self, n: u64) {
+        let c = self.sends_handled.clone();
+        within(&format!("{n} send results handled"), async move {
+            while c.load(std::sync::atomic::Ordering::SeqCst) < n {
+                real_sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+
     /// Waits until the sender's listing has ended.
     pub async fn listing_end(&mut self) {
         let mut l = self.listed.clone();
@@ -683,10 +785,25 @@ impl FakeReceiver {
 
     /// Sends one control frame.
     pub async fn send(&mut self, m: receiver_frame::Msg) {
+        // [`Self::finish`] does neither again, however the test sent them.
+        match &m {
+            receiver_frame::Msg::Recheck(_) => self.rechecked = true,
+            receiver_frame::Msg::CheckLinksEnd(_) => self.links_ended = true,
+            _ => {}
+        }
+        // The sender's control reader handles these itself; its main loop
+        // never counts them (see [`Self::settled`]).
+        let counted = !matches!(
+            m,
+            receiver_frame::Msg::Heartbeat(_) | receiver_frame::Msg::ResumeTotals(_)
+        );
         let f = ReceiverFrame { msg: Some(m) };
         within("writing a control frame", write_msg(&mut self.ctl, &f))
             .await
             .expect("write a control frame");
+        if counted {
+            self.sent += 1;
+        }
     }
 
     /// The sender's next frame other than a heartbeat.
@@ -742,7 +859,6 @@ impl FakeReceiver {
 
     /// Sends `Recheck`: `--paranoid`'s final re-check.
     pub async fn recheck(&mut self) {
-        self.rechecked = true;
         self.send(receiver_frame::Msg::Recheck(Recheck {})).await;
     }
 
@@ -770,7 +886,6 @@ impl FakeReceiver {
 
     /// Sends `CheckLinksEnd`.
     pub async fn check_links_end(&mut self) {
-        self.links_ended = true;
         self.send(receiver_frame::Msg::CheckLinksEnd(CheckLinksEnd {}))
             .await;
     }
@@ -827,11 +942,22 @@ impl FakeReceiver {
         }
         if self.settle && !self.rechecked {
             self.recheck().await;
-            self.expect_recheck().await;
+            let (changed, done) = self.expect_recheck().await;
+            assert!(
+                changed.is_empty()
+                    && done.vanished.is_empty()
+                    && done.errors.is_empty()
+                    && done.vanished_omitted == 0,
+                "finish's re-check found something: {changed:?}, {done:?}"
+            );
         }
         if self.check_links && !self.links_ended {
             self.check_links_end().await;
-            self.expect_links_checked().await;
+            let changed = self.expect_links_checked().await;
+            assert!(
+                changed.is_empty(),
+                "finish's link check found something: {changed:?}"
+            );
         }
         self.send(receiver_frame::Msg::Done(done)).await;
         let _ = self.ctl.finish();
@@ -1019,10 +1145,18 @@ impl FakeSender {
 
     /// The source bytes `d` was made from (found by size and hash).
     fn content_of(&self, d: &FileDigest) -> Vec<u8> {
-        for e in std::fs::read_dir(self.src.path()).unwrap() {
-            let bytes = std::fs::read(e.unwrap().path()).unwrap_or_default();
-            if bytes.len() as u64 == d.size && blake3::hash(&bytes).as_bytes() == &d.hash {
-                return bytes;
+        let mut dirs = vec![self.src.path().to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let bytes = std::fs::read(&p).unwrap_or_default();
+                if bytes.len() as u64 == d.size && blake3::hash(&bytes).as_bytes() == &d.hash {
+                    return bytes;
+                }
             }
         }
         panic!("no source file has this digest's content");
@@ -1139,7 +1273,12 @@ impl FakeSender {
     /// chunk, `MayPlace`, verdict unchanged, `FileAck DONE`, `ListRoom`.
     pub async fn deliver(&mut self, file_id: u64, rel: &str) -> FileAck {
         let list = self.chunk_list(file_id, rel);
-        self.send_list(&list).await;
+        self.deliver_list(file_id, &list).await
+    }
+
+    /// [`Self::deliver`] with this chunk list.
+    pub async fn deliver_list(&mut self, file_id: u64, list: &List) -> FileAck {
+        self.send_list(list).await;
         let need = expect_msg!(self, Need);
         self.data(file_id, &list.digest, &need.chunk_idx).await;
         let may = expect_msg!(self, MayPlace);
