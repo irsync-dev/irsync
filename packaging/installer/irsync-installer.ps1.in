@@ -367,12 +367,14 @@ function Install-Irsync {
     }
 
     # Set the machine up with the irsync just placed. Its questions and
-    # messages go to the console on stderr; what it prints on stdout (its
-    # keys) joins them there, as everything else this installer says.
+    # messages go to the console on stderr, as everything else this
+    # installer says. Its key lines on stdout are for scripts that run
+    # setup; here they would stand bare among the messages, so they go
+    # (`irsync id list` prints them).
     $setupArgs = @('setup')
     if ($Client) { $setupArgs += "--client=$Client" }
     if ($Yes) { $setupArgs += '--yes' }
-    & (Join-Path $dir 'irsync.exe') @setupArgs | ForEach-Object { [Console]::Error.WriteLine($_) }
+    & (Join-Path $dir 'irsync.exe') @setupArgs | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Die "irsync $version is in place in $dir, but irsync setup failed (see above). Once that is fixed, run it again: irsync setup"
     }

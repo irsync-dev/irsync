@@ -290,8 +290,9 @@ the line to add.
 The installer then runs `irsync setup --client=no --daemon=yes --yes` on
 the server: it makes the daemon's key, starts the daemon and makes it a
 user service (see [Keep the daemon running](#keep-the-daemon-running)).
-It makes no client key there. What `setup` prints comes through on your
-terminal.
+It makes no client key there. What `setup` says comes through on your
+terminal. The key lines it prints for scripts do not: `pair` names the
+server's ID itself, on its `saved server` line.
 
 A released irsync first lets the server download its release itself. The
 client downloads the release's installer, `irsync-installer.sh`, checks

@@ -98,7 +98,8 @@ echo "$FAKE_SYSCTL"
 
 # The release's irsync. With FAKE_IRSYNC_LOG set it logs where it runs from,
 # whether its stdin is a terminal and its arguments; FAKE_IRSYNC_SETUP_FAIL
-# makes `irsync setup` fail.
+# makes `irsync setup` fail. `setup` says a line on stderr and prints a key
+# line on stdout, as the real one does.
 FAKE_IRSYNC = """#!/bin/sh
 if [ -n "${{FAKE_IRSYNC_LOG-}}" ]; then
   if [ -t 0 ]; then t=tty; else t=no-tty; fi
@@ -107,6 +108,11 @@ fi
 if [ "${{1-}}" = setup ] && [ -n "${{FAKE_IRSYNC_SETUP_FAIL-}}" ]; then
   echo "irsync: setup: it broke" >&2
   exit 1
+fi
+if [ "${{1-}}" = setup ]; then
+  echo "irsync: setup: made the client identity" >&2
+  echo "client FAKEID"
+  exit 0
 fi
 echo irsync {target}
 """
@@ -1061,9 +1067,11 @@ class SetupTests(Base):
     def test_runs_setup_from_its_new_place(self):
         r = self.install(popen=DETACHED)
         self.assertEqual(r.returncode, 0, r.stderr)
-        # What setup prints goes to stderr, like all the installer says.
+        # What setup says goes to stderr, like all the installer says; its
+        # key lines are dropped.
         self.assertEqual(r.stdout, "")
-        self.assertIn("irsync x86_64-unknown-linux-musl", r.stderr)
+        self.assertIn("irsync: setup: made the client identity", r.stderr)
+        self.assertNotIn("FAKEID", r.stderr)
         self.assertEqual(self.irsync_calls(), [f"{self.home_irsync()} no-tty setup"])
         self.assertEqual(self.under_home(), set(FILES))
 

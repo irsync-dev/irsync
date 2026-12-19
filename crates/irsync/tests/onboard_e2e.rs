@@ -380,6 +380,18 @@ fn ok(o: &Output) -> String {
     err
 }
 
+/// `irsync setup` on the server prints a `ROLE ID` line per key on
+/// stdout, for scripts. Pair drops them, through the installer or not: it
+/// names the server in its own words (#798).
+fn assert_no_bare_key_lines(err: &str) {
+    for l in err.lines() {
+        assert!(
+            !l.starts_with("client ") && !l.starts_with("daemon "),
+            "bare key line {l:?} in stderr:\n{err}"
+        );
+    }
+}
+
 fn same_tree(a: &Path, b: &Path) {
     common::assert_trees_equal(a, b, &common::archive_opts().preserve);
 }
@@ -398,6 +410,7 @@ fn pair_reports_the_setup_and_the_service_howto() {
     ] {
         assert!(err.contains(want), "missing {want:?} in stderr:\n{err}");
     }
+    assert_no_bare_key_lines(&err);
     // The notice comes before the report; the how-to is unprefixed so it
     // pastes.
     assert!(err.find("pairing with") < err.find("set up myserver"));
@@ -1286,6 +1299,7 @@ fn pair_sets_up_a_client_only_host() {
     let here = format!("myclient:{}", back.display());
     let err = w.pair_back("myclient");
     assert!(err.contains("pairing with myclient over ssh"), "{err}");
+    assert_no_bare_key_lines(&err);
     ok(&w.irsync_back(&["-a", &w.src_arg(), &here]));
     same_tree(w.src.path(), &back);
     let t = config_in(w.server.path());
@@ -1510,6 +1524,9 @@ fn pair_updates_the_server_not_its_ssh_name() {
     let err = ok(&w.irsync_pair(&["--yes", "nas"]));
     assert!(err.contains("pairing with nas over ssh"), "{err}");
     assert!(err.contains("updated server nas:"), "{err}");
+    // The daemon role was added without the installer.
+    assert!(!err.contains("installed irsync"), "{err}");
+    assert_no_bare_key_lines(&err);
     assert_ne!(w.saved_id("nas"), before);
     let cfg = w.client_config();
     assert!(!cfg.contains("[servers.myserver]"), "{cfg}");

@@ -486,13 +486,14 @@ pub fn installer_flags(no_service: bool) -> &'static str {
 }
 
 /// Run `irsync setup --daemon=yes` with the irsync on the server, keeping
-/// its client role as `client` says. What it prints goes to this
-/// terminal.
+/// its client role as `client` says. What it says on stderr goes to this
+/// terminal; its key lines on stdout, for scripts, are dropped: `pair`
+/// names the daemon's ID in its own words (#798).
 pub fn add_daemon_role(rsh: &Rsh, dest: &str, client: bool, no_service: bool) -> Result<()> {
     let client = if client { "yes" } else { "no" };
     let service = if no_service { " --no-service" } else { "" };
     let cmd = format!(
-        "\"$HOME/{REMOTE_BIN}\" setup --client={client} --daemon=yes{service} </dev/null >&2"
+        "\"$HOME/{REMOTE_BIN}\" setup --client={client} --daemon=yes{service} </dev/null >/dev/null"
     );
     let status = rsh
         .command(dest, &cmd)
