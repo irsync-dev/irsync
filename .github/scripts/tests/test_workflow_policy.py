@@ -1297,7 +1297,14 @@ class PrereleaseTests(unittest.TestCase):
         self.assertEqual(build["run"], "packaging/dist/build.sh")
         self.assertEqual(build["env"]["CARGO_DIST_TARGET"], "x86_64-apple-darwin")
         self.assertMacSigning(mac, build, "startsWith(github.ref, 'refs/heads/release-')")
-        self.assertNotIn("ci.sh", read("prerelease-extra.yml"))
+        self.assertNotIn("ci.sh", yaml.safe_dump(mac))
+        # arm64 FreeBSD, cross-built on Linux (#718): the one ci.sh job that
+        # builds without testing, and nothing else of ci.sh.
+        bsd = j["aarch64-unknown-freebsd"]
+        self.assertEqual(bsd["runs-on"], "ubuntu-26.04")
+        self.assertIs(bsd["continue-on-error"], True)
+        runs = [s["run"].strip() for s in bsd["steps"] if "ci.sh" in s.get("run", "")]
+        self.assertEqual(runs, ["tools/ci.sh freebsd-cross"])
         # Nothing starts or calls it; only a person does.
         for name in workflow_files():
             if name != "prerelease-extra.yml":
@@ -1695,6 +1702,12 @@ class ReleaseExtraTests(unittest.TestCase):
         self.assertLess(names.index("Build"), names.index("Pack the tarball"))
         self.assertLess(names.index("Pack the tarball"), names.index("Upload the tarball"))
         upload = mac["steps"][names.index("Upload the tarball")]
+        self.assertNotIn("if", upload)
+        kept.add(upload["with"]["name"].removeprefix("irsync-"))
+        bsd = jobs(load_workflows()["prerelease-extra.yml"])["aarch64-unknown-freebsd"]
+        names = [s.get("name") for s in bsd["steps"]]
+        self.assertLess(names.index("Build"), names.index("Upload the tarball"))
+        upload = bsd["steps"][names.index("Upload the tarball")]
         self.assertNotIn("if", upload)
         kept.add(upload["with"]["name"].removeprefix("irsync-"))
         matrix = jobs(load_workflows()["freebsd.yml"])["freebsd"]["strategy"]["matrix"]["include"]

@@ -16,6 +16,9 @@ on Linux), else one built here. Windows, which has no man, gets the man
 pages with its own text (#546).
 On a release-* branch the Mac binaries are signed and notarized
 (macos_signing.py, ADR-0048).
+With IRSYNC_CROSS_BUILD=1 (tools/ci.sh freebsd-cross) it builds for another
+system and cannot run the binaries: it checks their ELF headers and the
+version instead.
 """
 import argparse
 import json
@@ -74,6 +77,25 @@ def check_book(path, platform, version):
         raise Fail(f"{path} has no book/index.html")
 
 
+# The targets a cross build may make (IRSYNC_CROSS_BUILD=1), each with what
+# its ELF header says: the OS (EI_OSABI) and the CPU (e_machine).
+CROSS_TARGETS = {"aarch64-unknown-freebsd": (9, 183)}
+
+
+def check_cross_binary(path, target):
+    """path is a 64-bit little-endian ELF program for target."""
+    osabi, machine = CROSS_TARGETS[target]
+    with open(path, "rb") as f:
+        head = f.read(20)
+    name = os.path.basename(path)
+    if len(head) < 20 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
+        raise Fail(f"{name} is not a 64-bit little-endian ELF file")
+    got = (head[7], int.from_bytes(head[18:20], "little"))
+    if got != (osabi, machine):
+        raise Fail(f"{name} is for OS ABI {got[0]} and machine {got[1]}, "
+                   f"not {osabi} and {machine} ({target})")
+
+
 def build(target):
     with open(os.path.join(PKG_DIR, "dist.toml"), "rb") as f:
         version = str(tomllib.load(f).get("package", {}).get("version", ""))
@@ -94,6 +116,11 @@ def build(target):
             macos_signing.settings(os.environ)
     except macos_signing.SigningError as e:
         raise Fail(str(e)) from None
+
+    cross = os.environ.get("IRSYNC_CROSS_BUILD") == "1"
+    if cross and target not in CROSS_TARGETS:
+        raise Fail(f"IRSYNC_CROSS_BUILD=1, but {target} is not a cross build target "
+                   f"({', '.join(CROSS_TARGETS)})")
 
     run(["rustup", "target", "add", target])
 
@@ -176,8 +203,19 @@ def build(target):
         except macos_signing.SigningError as e:
             raise Fail(str(e)) from None
 
-    # Every release runner builds for its own platform, so the binary runs here.
-    # On a Mac this also runs the signed binary once.
+    # A cross build (tools/ci.sh freebsd-cross) cannot run what it built, so
+    # it checks the files instead: programs for the target, of this version.
+    if cross:
+        for b in ("irsync", "fileset"):
+            check_cross_binary(os.path.join(PKG_DIR, b), target)
+        with open(os.path.join(PKG_DIR, "irsync"), "rb") as f:
+            if version.encode() not in f.read():
+                raise Fail(f"irsync does not contain its version {version}")
+        print(f"build.sh: cross-built irsync {version} for {target}; it was not run")
+        return
+
+    # Every other release runner builds for its own platform, so the binary
+    # runs here. On a Mac this also runs the signed binary once.
     reported = subprocess.run([os.path.join(PKG_DIR, "irsync" + exe), "--version"],
                               capture_output=True, text=True, check=True).stdout.strip()
     if "unknown" in reported:

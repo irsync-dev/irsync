@@ -380,7 +380,8 @@ def hint(tool):
             "xz": "sudo apt install xz-utils", "node": "sudo apt install nodejs npm",
             "apt-ftparchive": "sudo apt install apt-utils", "createrepo_c": "sudo apt install createrepo-c",
             "rpmsign": "sudo apt install rpm", "gpg": "sudo apt install gnupg",
-            "dpkg-deb": "sudo apt install dpkg"}.get(tool, f"sudo apt install {tool}")
+            "dpkg-deb": "sudo apt install dpkg",
+            "clang": "sudo apt install clang lld"}.get(tool, f"sudo apt install {tool}")
 
 
 def first_version(text):
@@ -1162,6 +1163,13 @@ def system_tools():
             ok("musl-gcc")
         else:
             warn("musl-gcc, for release builds and tools/ci.sh release-build", hint("musl-gcc"))
+        # clang and lld cross-build the arm64 FreeBSD tarball. clang finds
+        # ld.lld in its own folder too, where Ubuntu's lld-NN puts it.
+        if have("clang") and os.path.isabs(output(["clang", "--print-prog-name=ld.lld"],
+                                                  stderr=subprocess.DEVNULL)[1].strip()):
+            ok("clang and lld")
+        else:
+            warn("clang and lld, for tools/ci.sh freebsd-cross", hint("clang"))
     if have("node") and have("npx"):
         ok("node and npx")
     else:

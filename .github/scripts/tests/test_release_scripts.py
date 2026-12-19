@@ -3279,7 +3279,7 @@ class ReleaseExtraTests(FakeGh):
     SHA = "a" * 40
     OLD = "b" * 40
     RUN = 5151
-    ALL = ["x86_64-apple-darwin", "x86_64-unknown-freebsd"]
+    ALL = ["x86_64-apple-darwin", "x86_64-unknown-freebsd", "aarch64-unknown-freebsd"]
 
     def good_run(self, **kw):
         return {"id": self.RUN, "event": "workflow_dispatch",
@@ -3320,7 +3320,7 @@ class ReleaseExtraTests(FakeGh):
     def test_adds_only_what_the_run_built(self):
         out = self.outputs(self.check(built=["x86_64-unknown-freebsd"]))
         self.assertEqual(out["targets"], "x86_64-unknown-freebsd")
-        self.assertEqual(out["skipped"], "x86_64-apple-darwin")
+        self.assertEqual(out["skipped"], "x86_64-apple-darwin aarch64-unknown-freebsd")
 
     def test_expired_tarball_is_skipped(self):
         self.state_for()
@@ -3332,7 +3332,7 @@ class ReleaseExtraTests(FakeGh):
 
     def test_leaves_out_what_the_draft_has(self):
         out = self.outputs(self.check(assets=["irsync-x86_64-apple-darwin.tar.xz"]))
-        self.assertEqual(out["targets"], "x86_64-unknown-freebsd")
+        self.assertEqual(out["targets"], "x86_64-unknown-freebsd aarch64-unknown-freebsd")
         out = self.outputs(self.check(assets=[f"irsync-{t}.tar.xz" for t in self.ALL]))
         self.assertEqual(out["targets"], "")
 
@@ -3381,11 +3381,15 @@ class ReleaseExtraTests(FakeGh):
     def test_notes_list_the_tier3_tarballs_on_the_draft(self):
         body = self.notes(assets=["irsync-x86_64-unknown-freebsd.tar.xz",
                                   "irsync-x86_64-apple-darwin.tar.xz", "irsync.rb",
-                                  "irsync-aarch64-unknown-freebsd.tar.xz"])
+                                  "irsync-riscv64gc-unknown-freebsd.tar.xz"])
         self.assertTrue(body.startswith("Notes.\n\n## Best-effort builds\n"), body)
         self.assertIn("- `irsync-x86_64-apple-darwin.tar.xz`: macOS on Intel\n"
                       "- `irsync-x86_64-unknown-freebsd.tar.xz`: FreeBSD on x86_64\n", body)
+        # Only the Tier 3 tarballs the draft has.
+        self.assertNotIn("riscv64gc", body)
         self.assertNotIn("aarch64-unknown-freebsd", body)
+        body = self.notes(assets=["irsync-aarch64-unknown-freebsd.tar.xz"])
+        self.assertIn("- `irsync-aarch64-unknown-freebsd.tar.xz`: FreeBSD on arm64\n", body)
 
     def test_notes_replace_the_section_written_before(self):
         old = ("Notes.\n\n## Best-effort builds\n\nold text\n- `irsync-x86_64-apple-darwin.tar.xz`"
