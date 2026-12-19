@@ -52,8 +52,10 @@ MAN_INPUTS = ["book/src/reference/command-line.md", "book/src/reference/manageme
               "packaging/man/*"]
 DOCS = ["*.md", "book/*", "site/*"]
 # What the site is built and checked from: the push paths of site.yml, which
-# test_workflow_policy.py holds this list to. fnmatch's * matches a / too.
-SITE = ["book/*", "site/*", "README.md", "Cargo.toml", "crates/*", "docs/*",
+# test_workflow_policy.py holds this list to. They include the repository
+# docs whose links site/tools/check.py checks (REPO_DOCS, #926). fnmatch's *
+# matches a / too.
+SITE = ["book/*", "site/*", "README.md", "SECURITY.md", "Cargo.toml", "crates/*", "docs/*",
         ".githooks/*", "tools/*", ".github/workflows/site.yml"]
 
 

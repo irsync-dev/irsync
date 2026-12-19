@@ -1682,7 +1682,7 @@ class CodeChangedTests(unittest.TestCase):
 
     def test_site_sources_need_the_site(self):
         # What site.yml builds from, docs or not (#612).
-        for path in ["book/src/x.md", "site/index.html", "README.md", "Cargo.toml",
+        for path in ["book/src/x.md", "site/index.html", "README.md", "SECURITY.md", "Cargo.toml",
                      "crates/x.rs", "docs/adr/x.md", ".githooks/pre-push",
                      "tools/x.py", ".github/workflows/site.yml"]:
             base = self.git("rev-parse", "HEAD")
