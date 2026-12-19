@@ -26,7 +26,13 @@ daemon's, and `irsync pair` makes the ones it needs.
 ## The quick way: over ssh
 
 If `ssh myserver` already logs you in to the server, one command on the
-client sets it up, and then you can push:
+client sets it up, and then you can push. The push uses rsync's flags. `-a`
+(archive) copies the directory with everything in it, subdirectories
+included, and keeps each file's modification time, permissions, owner and
+group, and symlinks as symlinks. `-v` (verbose) lists each file as it is
+sent.
+[rsync-compatible flags](../reference/command-line.md#rsync-compatible-flags)
+lists the others.
 
 ```sh
 irsync pair myserver
@@ -97,11 +103,9 @@ there is not one irsync wrote, `irsync setup` starts the daemon in the
 background and prints the steps to make it a service yourself (see
 [Run the daemon](../how-to/run-the-daemon.md#run-the-daemon-as-a-user-service)).
 
-The push runs over iroh. `-a` recurses into directories and keeps
-symlinks, permissions, times, group, owner and device files; `-v` lists each
-file. The trailing `/` on `~/Photos/` copies the directory's contents, as in
-rsync. Add `-P` to see a live block at the bottom of the screen that shows
-the transfer as it runs.
+The push runs over iroh. The trailing `/` on `~/Photos/` copies the
+directory's contents, as in rsync. Add `-P` to see a live block at the
+bottom of the screen that shows the transfer as it runs.
 
 Syncs use the saved server and never touch ssh. If the daemon has stopped, a sync
 waits 15 seconds for an answer, then stops and says

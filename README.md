@@ -121,9 +121,13 @@ only.
 
 `irsync pair` sets the server up once, over ssh: it installs irsync there
 when it has none, gives this client's key access, starts the daemon as a
-user service and saves
-`myserver` as a server. It prints what it did. Then push your photos with the
-same flags you would give rsync:
+user service and saves `myserver` as a server. It prints what it did. Then
+push your photos with the same flags you would give rsync. `-a` (archive)
+copies the directory with everything in it, subdirectories included, and
+keeps each file's modification time, permissions, owner and group, and
+symlinks as symlinks. `-v` (verbose) lists each file as it is sent.
+[rsync-compatible flags](https://irsync.org/book/reference/command-line#rsync-compatible-flags)
+lists the others:
 
 ```sh
 irsync pair myserver
