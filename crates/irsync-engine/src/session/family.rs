@@ -87,6 +87,11 @@ impl Families {
 
     /// These families, with this side's tree on `volume`.
     pub fn on(self, volume: Volume) -> Families {
+        if volume.whole_seconds {
+            tracing::info!(
+                "this side's volume keeps times in whole seconds: mtimes are compared to the second"
+            );
+        }
         Families { volume, ..self }
     }
 
@@ -130,10 +135,13 @@ impl Families {
     }
 
     /// The grain at which this session compares and stores mtimes, in
-    /// nanoseconds: NTFS keeps steps of 100 ns, so with a Windows side a
-    /// time that differs below that is the same time.
+    /// nanoseconds: a whole second on a volume that keeps no less
+    /// ([`Volume::whole_seconds`]); else NTFS keeps steps of 100 ns, so
+    /// with a Windows side a time that differs below that is the same time.
     pub fn mtime_grain(self) -> u32 {
-        if self.local == Platform::Windows || self.peer == Platform::Windows {
+        if self.volume.whole_seconds {
+            1_000_000_000
+        } else if self.local == Platform::Windows || self.peer == Platform::Windows {
             100
         } else {
             1
@@ -155,12 +163,15 @@ impl Families {
 
     /// A peer's mtime as this side keeps it: on Windows, as NTFS can hold
     /// it ([`clamp_to_ntfs`]), or as FAT32 and exFAT do ([`fat_time`]) on
-    /// such a volume; elsewhere as it came. So a time just set compares
+    /// such a volume; on Unix without the part of a second on a volume that
+    /// keeps whole seconds ([`Volume::whole_seconds`]), as the kernel
+    /// stores it there; elsewhere as it came. So a time just set compares
     /// equal to the peer's on the next run.
     pub fn mtime_in(self, mtime: (i64, u32)) -> (i64, u32) {
         match self.local {
             Platform::Windows if self.volume.fat_times => fat_time(clamp_to_ntfs(mtime)),
             Platform::Windows => clamp_to_ntfs(mtime),
+            Platform::Unix if self.volume.whole_seconds => (mtime.0, 0),
             Platform::Unix => mtime,
         }
     }
@@ -395,6 +406,7 @@ mod tests {
         let fat = Volume {
             fat_times: true,
             no_links: true,
+            ..Volume::default()
         };
         assert_eq!(of(W, U).on(fat).mtime_in((1, 5)), FAT_MIN);
         // 100 ns steps first, as NTFS: 50 ns past a second is that second.
@@ -408,6 +420,49 @@ mod tests {
         );
         assert_eq!(of(W, U).mtime_in((1, 5)), (1, 0));
         assert_eq!(of(U, W).on(fat).mtime_in((1, 5)), (1, 5));
+    }
+
+    /// A Unix receiver on a volume that keeps whole seconds (ext4 made
+    /// with 128-byte inodes) takes in a time without its part of a second,
+    /// as the kernel stores it, and compares times to the second (#873).
+    #[test]
+    fn whole_seconds() {
+        let whole = Volume {
+            whole_seconds: true,
+            ..Volume::default()
+        };
+        for f in [of(U, U), of(U, W)] {
+            let f = f.on(whole);
+            assert_eq!(f.mtime_in((1_500_000_000, 999_999_999)), (1_500_000_000, 0));
+            assert_eq!(f.mtime_in((1_500_000_000, 0)), (1_500_000_000, 0));
+            // Before 1970 too: the seconds stay, the part after them goes.
+            assert_eq!(f.mtime_in((-5, 7)), (-5, 0));
+            assert_eq!(f.mtime_grain(), 1_000_000_000);
+            assert!(f.same_mtime((5, 123_456_789), (5, 0)));
+            assert!(!f.same_mtime((5, 999_999_999), (6, 0)));
+            assert!(!f.later_mtime((5, 999_999_999), (5, 0)));
+            assert!(f.later_mtime((6, 0), (5, 999_999_999)));
+        }
+        // On another volume, nothing changes.
+        assert_eq!(of(U, U).mtime_in((5, 7)), (5, 7));
+        assert!(!of(U, U).same_mtime((5, 7), (5, 0)));
+    }
+
+    /// The second run after a sync to a whole-second volume finds nothing
+    /// to do: the time the receiver set, read back, is the sender's at
+    /// the session's grain.
+    #[test]
+    fn a_time_set_on_a_whole_second_volume_matches_the_next_run() {
+        let f = of(U, U).on(Volume {
+            whole_seconds: true,
+            ..Volume::default()
+        });
+        let sent = (1_700_000_000, 123_456_789);
+        let set = f.mtime_in(sent);
+        // What the kernel keeps of it: the seconds.
+        let read_back = (set.0, 0);
+        assert!(f.same_mtime(f.mtime_in(sent), read_back));
+        assert!(f.same_mtime(sent, read_back));
     }
 
     #[test]

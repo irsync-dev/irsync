@@ -370,6 +370,20 @@ pub struct Volume {
     /// The volume holds no links of any kind, hard or symbolic (FAT32 and
     /// exFAT on Windows).
     pub no_links: bool,
+    /// The volume keeps modification times in whole seconds, and drops the
+    /// part of a second a time is set with: ext4 made with 128-byte inodes,
+    /// ext3, HFS+. Found on Unix by [`keeps_whole_seconds`].
+    pub whole_seconds: bool,
+}
+
+/// Whether the stat of a directory says its volume keeps times in whole
+/// seconds: neither its change time nor its modification time has a part
+/// of a second. No call says how finely a volume keeps times, and only
+/// the kernel sets a change time, from a clock that is almost never on a
+/// whole second: on a volume that keeps finer times, a change time with
+/// no part of a second comes about once in a billion.
+pub fn keeps_whole_seconds(st: &Stat) -> bool {
+    st.ctime.1 == 0 && st.mtime.1 == 0
 }
 
 /// What [`Dir::stat`] and [`fstat`] say about a file.

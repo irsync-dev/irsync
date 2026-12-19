@@ -512,6 +512,7 @@ fn which_volumes_take_a_tree() {
     let fat = Some(Volume {
         fat_times: true,
         no_links: true,
+        whole_seconds: false,
     });
     for drive in [Fixed, Removable, RamDisk] {
         for (fs, v) in [

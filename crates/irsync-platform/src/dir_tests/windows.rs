@@ -960,6 +960,7 @@ fn every_operation_on_refs_exfat_and_fat32() {
         let volume = Volume {
             fat_times: fat,
             no_links: fat,
+            whole_seconds: false,
         };
         assert_eq!(crate::check_root(t.path()).unwrap(), volume, "{fs}");
         let later = t.path().join("not").join("yet");
