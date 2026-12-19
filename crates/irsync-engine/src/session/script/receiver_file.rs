@@ -934,6 +934,7 @@ async fn source_error_gives_the_file_up() {
         .find(|e| e.path == b"a")
         .expect("an error for a");
     assert_eq!(e.message, "sender: gone");
+    assert!(part_of_a(&rig).exists(), "the .part stays for a later run");
 }
 
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for

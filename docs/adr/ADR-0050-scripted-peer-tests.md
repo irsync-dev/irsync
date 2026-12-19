@@ -151,15 +151,16 @@ as a later step on the same rig.
 - `listing(entries)` and `end_listing()` write listing frames.
 - `send(msg)` writes one `SenderFrame`.
 - `recv()` returns the next `ReceiverFrame` message, skipping
-  heartbeats; an `expect!` macro matches one variant and returns it, or
+  heartbeats; an `expect_msg!` macro matches one variant and returns it, or
   fails with what came instead. `quiet(d)` checks that nothing comes
   for a while.
-- `chunk_list(file_id, content)` builds a real `ChunkListStart` (and
-  any `ChunkListMore`) with the crate's own chunker and hashes, so a
+- `chunk_list(file_id, rel)` builds a real `ChunkListStart` (and
+  any `ChunkListMore`) for the source file `rel` with the crate's own chunker and hashes, so a
   test can then spoil exactly one field.
 - `data(file_id, list, chunks)` opens a data stream and sends those
-  chunks' bytes; variants send a chunk short, wrong bytes, or hold a
-  stream open until told.
+  chunks' bytes; variants send a chunk short (`data_short`), wrong
+  bytes (`data_wrong`), or the rest of a chunk sent short
+  (`data_from`).
 - `files` in the test's temporary source folder give the content; the
   receiver's root is the destination.
 
@@ -167,7 +168,7 @@ as a later step on the same rig.
 
 - The mirror: reads the listing, sends `PlanItem`, `NeedChunks`,
   `ChunkBasis`, `MayPlace`, `FileAck`, `SessionDone`; accepts data
-  streams and decodes their chunks; `recv()` and `expect!` over
+  streams and decodes their chunks; `recv()` and `expect_sent!` over
   `SenderFrame`.
 
 ### Holding a role in a state
@@ -223,7 +224,8 @@ maintainer kept the end of the session in #805).
 
 ## Left to the builder
 
-- The exact helper names and the `expect!` macro's shape.
+- The exact helper names and the shape of the `expect_msg!` and
+  `expect_sent!` macros.
 - Which test hooks to add, as long as they gate work rather than delay it.
 - How to split a row that behaves differently for `WHOLE`, `DELTA` and
   `APPEND` into tests.
