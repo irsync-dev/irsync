@@ -33,6 +33,9 @@ FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 MACOS_SIGNATURE = os.path.join(SCRIPTS, "macos-signature.sh")
 HEADING = "## What's changed"
+# What GitHub's generate-notes returns: its own heading, then the list.
+CHANGES = "* a change by @someone\n\n**Full Changelog**: https://example.com/compare"
+GENERATED = f"## What's Changed\n{CHANGES}"
 # The version main holds between releases (ADR-0047); releaselib.DEV_RE.
 DEV_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+\.dev|-dev)")
 REL = {"body": "", "isDraft": False, "isPrerelease": False}
@@ -497,7 +500,7 @@ class BumpVersionTests(unittest.TestCase):
 class NotesTests(FakeGh):
     def notes(self, tag, tags, body="Intro."):
         self.set_state(releases={tag: {"body": body, "isDraft": False, "isPrerelease": False}},
-                       tags=tags, generated="* a change by @someone")
+                       tags=tags, generated=GENERATED)
         r = self.run_script(NOTES, tag)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return self.state()
@@ -505,12 +508,12 @@ class NotesTests(FakeGh):
     def test_adds_list(self):
         s = self.notes("v0.2.0", ["v0.1.0", "v0.2.0"])
         self.assertEqual(s["releases"]["v0.2.0"]["body"],
-                         f"Intro.\n\n{HEADING}\n\n* a change by @someone\n")
+                         f"Intro.\n\n{HEADING}\n\n{CHANGES}\n")
 
     def test_empty_body(self):
         s = self.notes("v0.2.0", ["v0.2.0"], body="")
         self.assertEqual(s["releases"]["v0.2.0"]["body"],
-                         f"{HEADING}\n\n* a change by @someone\n")
+                         f"{HEADING}\n\n{CHANGES}\n")
 
     def test_stable_starts_at_previous_stable(self):
         tags = ["v0.1.0", "v0.2.0-alpha.1", "v0.2.0-beta.1", "v0.2.0", "v0.3.0-beta.1",
@@ -549,6 +552,17 @@ class NotesTests(FakeGh):
         r = self.run_script(NOTES, "v0.2.0")
         self.assertEqual(r.returncode, 0)
         self.assertEqual(self.state()["releases"]["v0.2.0"]["body"].count(HEADING), 1)
+
+    def test_rerun_github_heading_does_nothing(self):
+        body = "Intro.\n\n## What's Changed\n\n* old list\n"
+        s = self.notes("v0.2.0", ["v0.2.0"], body=body)
+        self.assertEqual(s["releases"]["v0.2.0"]["body"], body)
+        self.assertNotIn("generate", s)
+
+    def test_one_heading(self):
+        # GitHub's list comes with "## What's Changed"; only ours stays.
+        body = self.notes("v0.2.0", ["v0.1.0", "v0.2.0"])["releases"]["v0.2.0"]["body"]
+        self.assertEqual(body.lower().count(HEADING.lower()), 1, body)
 
     def test_empty_list_fails(self):
         self.set_state(releases={"v0.2.0": {"body": "x", "isDraft": False, "isPrerelease": False}},
