@@ -77,7 +77,7 @@ the relay is for. And it carries the sync itself when there is no direct
 path, which is large.
 
 Constraints that are not ours to change, as recorded in the isolated
-network design (iroh 1.3 at the time; the workspace is on iroh 1.6 now):
+network design (iroh 1.3 at the time; the workspace is on iroh 1.7 now):
 
 - iroh connections are authenticated by the daemon's key, so a dial
   target is always an id plus addresses. There is no id-less mode.

@@ -209,7 +209,7 @@ unless [`deny.toml`](../../../deny.toml) lists that version under `skip` in `[ba
 First see who pulls in each version:
 
 ```sh
-cargo tree -i aes-gcm@0.10 --all-features -e normal,build,dev
+cargo tree -i rand@0.9 --all-features -e normal,build,dev
 ```
 
 If one of our own crates or a direct dependency is behind, update it. If the
@@ -218,11 +218,11 @@ version to `skip`, with the crate that pulls it in as the reason:
 
 ```toml
 skip = [
-    { crate = "aes-gcm@0.10", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
+    { crate = "rand@0.9", reason = "opentelemetry_sdk and metrics-util use rand 0.9" },
 ]
 ```
 
-Write the version without the last part (`0.10`, or `2` for `2.x`), so a
+Write the version without the last part (`0.9`, or `2` for `2.x`), so a
 patch release doesn't need a change here. Each version gets its own entry.
 `skip-tree`, which accepts a crate and everything below it, would also hide
 the next duplicate in that part of the tree.

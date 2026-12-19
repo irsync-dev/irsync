@@ -86,19 +86,6 @@ multiple-versions = "deny"
 # Single entries, not `skip-tree`: skip-tree would also hide any new
 # duplicate further down the same tree, which is what this check is for.
 skip = [
-    # iroh's QUIC stack (noq-proto) is still on the older RustCrypto AES-GCM
-    # stack; ssh-key is on the newer one.
-    { crate = "aead@0.5", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "aes@0.8", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "aes-gcm@0.10", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "cipher@0.4", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "cpufeatures@0.2", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "crypto-common@0.1", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "ctr@0.9", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "ghash@0.5", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "inout@0.1", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "polyval@0.6", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
-    { crate = "universal-hash@0.5", reason = "noq-proto (iroh) uses aes-gcm 0.10" },
     # The OpenTelemetry SDK and the metrics crates are on rand 0.9; irsync,
     # filegen and iroh are on rand 0.10.
     { crate = "getrandom@0.3", reason = "rand_core 0.9, from opentelemetry_sdk and metrics-util" },
