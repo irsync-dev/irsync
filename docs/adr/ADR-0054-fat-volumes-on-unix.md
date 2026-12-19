@@ -97,6 +97,10 @@ off on the receiver, as Windows always does.
 
 - Repeat syncs to USB sticks and SD cards do nothing when nothing changed.
 - `-H` delivers every file there.
+- On macOS, files arrive on such a volume at all. Before, each failed with
+  `was replaced while it was written`: macOS gives an empty file there a
+  stand-in inode number, and the real one at its first write. The check
+  before the rename now asks the open file for its number at that moment.
 - On Linux a symlink fails with words that say why, as on Windows.
 
 ### What gets worse, or harder
