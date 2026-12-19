@@ -922,9 +922,10 @@ def release_tools(rust_ready):
     cargo_tool("zizmor", zizmor_pin, "zizmor --version", "for tools/ci.sh workflows", rust_ready)
     cargo_tool("cargo-dist", dist_pin, "dist --version", "for release builds and tools/ci.sh release-build",
                rust_ready)
-    cargo_tool("mdbook", mdbook_pin, "mdbook --version", "to build the book and site", rust_ready)
+    cargo_tool("mdbook", mdbook_pin, "mdbook --version", "to build the book, the site and release builds", rust_ready)
     mdbook_d2_pin = pin_in(".github/workflows/site.yml", r"^ *MDBOOK_D2_VERSION: *([0-9.]*).*")
-    cargo_tool("mdbook-d2", mdbook_d2_pin, "mdbook-d2", "to draw the book's diagrams", rust_ready)
+    cargo_tool("mdbook-d2", mdbook_d2_pin, "mdbook-d2",
+               "to draw the book's diagrams, also for release builds", rust_ready)
 
     actionlint_v = tool_version("actionlint -version")
     actionlint_fetched = False
@@ -957,7 +958,7 @@ def release_tools(rust_ready):
         if version_in_cargo_bin(exe("d2"), "--version") == D2_PIN or install_d2():
             d2_fetched = True
         d2_v = tool_version("d2 --version")
-    pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams", d2_how)
+    pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams, also for release builds", d2_how)
 
 
 def install_rustup_windows():
