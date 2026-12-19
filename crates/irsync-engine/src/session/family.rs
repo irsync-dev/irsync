@@ -61,6 +61,10 @@ pub struct Families {
     /// What the root check found about this side's volume. Only the
     /// receiver sets it ([`Families::on`]): it is where times are kept.
     pub volume: Volume,
+    /// `--modify-window`, in seconds ([`Families::with_modify_window`]):
+    /// two times whose whole seconds differ by no more than this are the
+    /// same. 0: compared at [`Families::mtime_grain`].
+    pub modify_window: u32,
 }
 
 impl Families {
@@ -73,6 +77,7 @@ impl Families {
             local,
             peer,
             volume: Volume::default(),
+            modify_window: 0,
         })
     }
 
@@ -82,6 +87,7 @@ impl Families {
             local: p,
             peer: p,
             volume: Volume::default(),
+            modify_window: 0,
         }
     }
 
@@ -93,6 +99,15 @@ impl Families {
             );
         }
         Families { volume, ..self }
+    }
+
+    /// These families, comparing times with rsync's `--modify-window` of
+    /// `secs` seconds (see [`Families::same_mtime`]).
+    pub fn with_modify_window(self, secs: u32) -> Families {
+        Families {
+            modify_window: secs,
+            ..self
+        }
     }
 
     /// Whether the two sides run on different kinds of system.
@@ -150,13 +165,24 @@ impl Families {
 
     /// Whether `a` is later than `b` at [`Families::mtime_grain`] (what
     /// `--update` asks of a destination).
+    /// With a `--modify-window`, `a` must be later by more than the window,
+    /// in whole seconds, as in rsync.
     pub fn later_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
+        if self.modify_window > 0 {
+            return a.0.saturating_sub(b.0) > i64::from(self.modify_window);
+        }
         let g = self.mtime_grain();
         (a.0, a.1 / g) > (b.0, b.1 / g)
     }
 
     /// Whether `a` and `b` are the same time at [`Families::mtime_grain`].
+    /// With a `--modify-window`, they are the same when their whole seconds
+    /// differ by no more than the window, as in rsync: the parts of a
+    /// second are not looked at.
     pub fn same_mtime(self, a: (i64, u32), b: (i64, u32)) -> bool {
+        if self.modify_window > 0 {
+            return a.0.abs_diff(b.0) <= u64::from(self.modify_window);
+        }
         let g = self.mtime_grain();
         a.0 == b.0 && a.1 / g == b.1 / g
     }
@@ -463,6 +489,29 @@ mod tests {
         let read_back = (set.0, 0);
         assert!(f.same_mtime(f.mtime_in(sent), read_back));
         assert!(f.same_mtime(sent, read_back));
+    }
+
+    /// `--modify-window=N` compares whole seconds, as rsync does: equal
+    /// within N, later by more than N (#891).
+    #[test]
+    fn modify_window() {
+        for f in [of(U, U), of(U, W), of(W, U)] {
+            let w1 = f.with_modify_window(1);
+            assert!(w1.same_mtime((5, 0), (6, 999_999_999)));
+            assert!(w1.same_mtime((6, 0), (5, 0)));
+            assert!(!w1.same_mtime((5, 999_999_999), (7, 0)));
+            assert!(!w1.later_mtime((6, 0), (5, 0)));
+            assert!(w1.later_mtime((7, 0), (5, 999_999_999)));
+            assert!(!w1.later_mtime((5, 0), (7, 0)));
+            let w2 = f.with_modify_window(2);
+            assert!(w2.same_mtime((5, 999_999_999), (7, 0)));
+            // Far apart, no overflow.
+            assert!(!w2.same_mtime((i64::MIN, 0), (i64::MAX, 0)));
+            assert!(w2.later_mtime((i64::MAX, 0), (i64::MIN, 0)));
+            assert!(!w2.later_mtime((i64::MIN, 0), (i64::MAX, 0)));
+        }
+        // 0 leaves the grain in charge.
+        assert!(!of(U, U).with_modify_window(0).same_mtime((5, 1), (5, 0)));
     }
 
     #[test]

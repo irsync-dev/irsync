@@ -83,6 +83,10 @@ impl SessionKey {
         field(&mut h, b"checksum", &[opts.checksum as u8]);
         field(&mut h, b"paranoid", &[opts.paranoid as u8]);
         field(&mut h, b"update", &[opts.update_only as u8]);
+        // Only when set, so a key without it stays as it was.
+        if opts.modify_window != 0 {
+            field(&mut h, b"modify-window", &opts.modify_window.to_le_bytes());
+        }
         field(&mut h, b"inplace", &[opts.inplace as u8]);
         field(&mut h, b"append", &[opts.append as u8]);
         let delete = match opts.delete {
@@ -144,6 +148,9 @@ impl SessionKey {
             ],
         );
         field(&mut h, b"sender", &[req.paranoid as u8]);
+        if req.modify_window != 0 {
+            field(&mut h, b"modify-window", &req.modify_window.to_le_bytes());
+        }
         if let Some(s) = single {
             field(&mut h, b"single", s.local.as_bytes());
         }

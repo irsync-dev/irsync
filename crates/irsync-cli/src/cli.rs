@@ -1716,6 +1716,16 @@ pub struct SyncArgs {
     /// Skip files that are newer on the destination.
     #[arg(short, long = "update")]
     pub update: bool,
+    /// Take two times as the same when their whole seconds differ by no
+    /// more than NUM (1 for FAT). 0, the default, compares them as finely
+    /// as both sides keep them; a negative NUM is taken as 0.
+    #[arg(
+        short = '@',
+        long = "modify-window",
+        value_name = "NUM",
+        allow_negative_numbers = true
+    )]
+    pub modify_window: Option<i64>,
     /// Delete destination files that are gone from the source, after the
     /// transfer (same as --delete-after). Nothing is deleted without one
     /// of the --delete flags.
@@ -2046,6 +2056,10 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         dry_run: a.dry_run,
         checksum: a.checksum,
         update_only: a.update,
+        // rsync's -1 asks for nanoseconds, which is what 0 already does here.
+        modify_window: a
+            .modify_window
+            .map_or(0, |n| u32::try_from(n.max(0)).unwrap_or(u32::MAX)),
         filters: a.filters.clone(),
         bwlimit: a.bwlimit.filter(|&b| b != 0),
         compress: a.compress,

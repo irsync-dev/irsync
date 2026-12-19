@@ -274,6 +274,18 @@ fn compression_golden_bytes() {
 }
 
 #[test]
+fn modify_window_golden_bytes() {
+    use irsync_proto::v1::SyncRequest;
+    // SyncRequest.modify_window = 30 (two-byte tag); 0 is not sent.
+    let r = SyncRequest {
+        modify_window: 1,
+        ..Default::default()
+    };
+    assert_eq!(r.encode_to_vec(), [0xF0, 0x01, 0x01]);
+    assert_eq!(SyncRequest::default().encode_to_vec(), [0u8; 0]);
+}
+
+#[test]
 fn hello_ack_platform_golden_bytes() {
     use irsync_proto::v1::{HelloAck, PlatformFamily};
     // platform = 5

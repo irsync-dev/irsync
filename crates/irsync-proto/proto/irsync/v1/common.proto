@@ -137,6 +137,10 @@ message SyncRequest {
   // algorithm (see DataChunk.compression). Absent: no compression. Honoured
   // in both directions: a daemon compresses what it sends on a pull.
   optional Compression compress = 29;
+  // --modify-window, in seconds, honoured by a receiving daemon (a push):
+  // two mtimes whose whole seconds differ by no more than this are the
+  // same time. 0: compared as finely as the session's grain.
+  uint32 modify_window = 30;
 }
 // How a DataChunk's `data` is compressed. Zstandard is the default value,
 // so an optional field set to it means zstd; a later algorithm gets a new
