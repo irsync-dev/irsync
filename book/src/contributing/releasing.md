@@ -160,7 +160,9 @@ There are three cases. They differ only in where the version bump goes:
    to this release, do that before you sign: see
    [Tier 3 files on a release](#tier-3-files-on-a-release). To install the
    draft the way users will before you publish it, see
-   [Trying the draft](#trying-the-draft).
+   [Trying the draft](#trying-the-draft), and
+   [Testing a release](release-testing.md) for everything to check, on the
+   draft and after publishing.
 9. Publish it by running the same command with `--publish`:
 
    ```sh
@@ -638,6 +640,8 @@ promoted with the change that added the flag, run `site/install.sh` (or
 `site/install.ps1`) from a checkout instead.
 
 This is for maintainers only: the user-facing install steps leave it out.
+[Testing a release](release-testing.md) is the full list of checks, on the
+draft and after publishing.
 
 ## Signing the release
 
@@ -1179,59 +1183,8 @@ Do the one-time setup first. Then:
    the start check refuses that version now. The next rehearsal uses the
    next pre-release, for example `0.1.0-beta.4`. Follow
    [Cutting a release](#cutting-a-release) with that version, including the
-   signing step. Publishing the draft creates the tag.
-
-   Check that:
-   - the gate passes and leaves a draft, and [`sign-release.sh`](../../../.github/scripts/sign-release.sh) publishes it
-     and creates the tag `v0.1.0-beta.4`;
-   - the GitHub Release is marked as a pre-release and has the tarballs, the
-     checksums, the installer and a `.minisig` file for each of them, and
-     they verify as in [Verify a download](../how-to/verify-a-download.md);
-   - its notes end with `## What's changed`;
-   - the install script with `--alpha` installs it, and without `--alpha`
-     says there is no stable release yet;
-   - after that install, `man irsync` shows the released version in its
-     footer, and `man fileset` and `man irsync.toml` work;
-   - `--uninstall` (with `--alpha`) removes the programs and the three
-     pages;
-   - from the first pre-release after #523 on: after you approve `release`,
-     it is in the `beta` and `alpha` channels (an alpha only in `alpha`) of
-     apt and dnf at `dist.irsync.org`, and in the tap as `irsync-beta` and
-     `irsync-alpha`; `stable` and the `irsync` formula stay empty. Install
-     it from one channel on a Debian or Ubuntu machine, a Fedora machine and
-     a Mac with the commands on `dist.irsync.org` and `brew install
-     irsync-dev/tap/irsync-beta`, check `irsync --version` and `man irsync`,
-     and remove it again.
-
-   If a Mac with Rosetta is at hand, also run the install script once in a
-   Rosetta shell (`arch -x86_64 sh`). It should say it runs under Rosetta
-   and install the Apple Silicon build. The tests only fake this, with a
-   stand-in `sysctl`.
-
-   Then install the pre-release's formula with real Homebrew, with the man
-   page lines added the way [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) adds them. It goes
-   into a throwaway local tap, since Homebrew may refuse a formula file
-   that is not in a tap. On a Mac with Homebrew, from a clone of this
-   repository:
-
-   ```sh
-   gh release download v0.1.0-beta.4 --repo irsync-dev/irsync --pattern irsync.rb
-   .github/scripts/formula-man-pages.sh irsync.rb
-   brew tap-new --no-git local/rehearsal
-   cp irsync.rb "$(brew --repository local/rehearsal)/Formula/"
-   brew install local/rehearsal/irsync
-   man -w irsync fileset irsync.toml
-   ls "$(brew --prefix)/share/doc/irsync/book/man"
-   brew uninstall irsync
-   brew untap local/rehearsal
-   rm irsync.rb
-   ```
-
-   `man -w` should print a path under Homebrew's `share/man` for each of
-   the three pages, and `ls` should list their three HTML copies
-   (`irsync.1.html`, `fileset.1.html`, `irsync.toml.5.html`). Use a
-   release that ships the offline book (ADR-0051): older ones have
-   `doc/*.html` instead.
+   signing step, and test it as in [Testing a release](release-testing.md),
+   before and after you publish. Publishing the draft creates the tag.
 4. **Dry-run the packages on the pre-release.** Only needed for a
    pre-release from before #523, which skipped Homebrew, apt and dnf. Once
    the rehearsal release from step 3 is published, run them without
@@ -1260,9 +1213,8 @@ Do the one-time setup first. Then:
    ```
 
 6. **Cut v0.1.0.** Follow [Cutting a release](#cutting-a-release) with the
-   version `0.1.0`. Then check the Homebrew formula,
-   the apt and dnf repo at `dist.irsync.org`, and the signed `.rpm` files on
-   the release.
+   version `0.1.0`, and test it as in
+   [Testing a release](release-testing.md).
 
 ## The packages repo grows
 
