@@ -909,12 +909,17 @@ async fn more_plans_than_the_window_fail_the_session() {
     within60(async {
         let flow = Flow::Push;
         let h = Harness::new().await;
+        // The same files on both sides, with the same time, so the
+        // receiver skips them; a first sync to put them there takes
+        // most of the test's time, and on a loaded machine over 60 s.
+        let when = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
         for i in 0..5000 {
-            fs::write(h.src(flow).join(format!("s{i:04}")), b"s").unwrap();
+            for side in [h.src(flow), h.dst(flow)] {
+                let f = side.join(format!("s{i:04}"));
+                fs::write(&f, b"s").unwrap();
+                common::set_modified(&f, when).unwrap();
+            }
         }
-        h.run(&archive_opts(), flow)
-            .await
-            .unwrap_or_else(|e| panic!("{e:#}"));
         fs::write(h.src(flow).join("z"), data(4096, 1)).unwrap();
         let first = AtomicBool::new(true);
         let local = h.local_side();
