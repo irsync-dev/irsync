@@ -822,6 +822,35 @@ fn recheck_does_not_revive_a_leftover_grant() {
     }
 }
 
+/// A client the server does not know has lost nothing: a recheck grants it
+/// as a first pairing does (#866).
+#[test]
+fn recheck_grants_an_unknown_client() {
+    let home = Home::new("");
+    let client = client_id();
+    let r = home.setup_with(&client, &["--recheck"]);
+    assert_eq!(r.grant, GrantOutcome::Added);
+    let doc = read_config(&home);
+    assert_eq!(doc["clients"]["myclient"]["all_paths"].as_str(), Some("rw"));
+    assert_eq!(doc["clients"]["myclient"]["admin"].as_str(), Some("rw"));
+}
+
+/// A client granted by its bare id is known, though `[clients]` has no
+/// entry for it: a recheck does not raise it to full power.
+#[test]
+fn recheck_does_not_raise_a_client_granted_by_id() {
+    let home = Home::new("");
+    let mut text = std::fs::read_to_string(home.config()).unwrap();
+    text.push_str(&format!(
+        "[exports.photos]\npath = \"/p\"\nro = [\"{}\"]\n",
+        id(2)
+    ));
+    irsync_engine::fs::private::write(home.config(), &text).unwrap();
+    let r = home.setup_with(&id(2), &["--recheck"]);
+    assert_eq!(r.grant, GrantOutcome::Missing);
+    assert_eq!(std::fs::read_to_string(home.config()).unwrap(), text);
+}
+
 #[test]
 fn setup_sets_admin_with_all_paths() {
     let home = Home::new("");

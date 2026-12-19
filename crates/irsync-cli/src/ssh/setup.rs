@@ -45,8 +45,9 @@ pub enum GrantOutcome {
     Already,
     /// `daemon.allow_all_paths` is off: nothing was granted.
     AllPathsOff,
-    /// A recheck found no `all_paths = "rw"` or no `admin = "rw"` for the
-    /// client and did not set it: the owner lowered or removed it.
+    /// A recheck found no `all_paths = "rw"` or no `admin = "rw"` for a
+    /// client the server knows and did not set it: the owner lowered or
+    /// removed it.
     Missing,
     /// The client now holds exactly the [`Limited`] access asked for.
     /// `lowered`: the rights it held before that are lower or gone now,
@@ -415,6 +416,15 @@ pub fn grant_client(
     Ok(true)
 }
 
+/// Whether the server config `msg` (the file at `path`) says anything about
+/// `client`: an entry in `[clients]`, or a grant that names its id. A new
+/// key, or one whose client was removed, is not known.
+fn knows_client(msg: &pb::Config, path: &Path, client: EndpointId) -> anyhow::Result<bool> {
+    let clients = Config::from_message(msg, path)?.clients;
+    Ok(clients.name_of(&client).is_some()
+        || !manage::grants::lists_naming(msg, &client.to_string()).is_empty())
+}
+
 /// The name `client` has in `[clients]`; when it has none, it is saved
 /// there as `name` first.
 fn save_client(
@@ -517,7 +527,9 @@ pub fn grant_limited(
 /// here or belongs to another client.
 /// With `recheck` (a client checking a saved host whose daemon it knows) a
 /// missing `all_paths` right is not set: the owner removed it, and it is
-/// reported as [`GrantOutcome::Missing`] instead.
+/// reported as [`GrantOutcome::Missing`] instead. A client the server does
+/// not know ([`knows_client`]) is granted all the same, as on a first
+/// pairing.
 /// With `no_dht`, `[daemon] dht` is set to `false` when it is on;
 /// without it the setting is left as it is.
 /// With `limited`, the client gets exactly that access instead
@@ -595,7 +607,8 @@ pub fn run(
         // Checked again on the locked message: it may have changed.
         let added = grant_client(&mut msg, &paths.config, client, client_name)
             .with_context(|| format!("in {}", paths.config.display()))?;
-        match (added, recheck) {
+        let keep = recheck && knows_client(&before, &paths.config, client)?;
+        match (added, keep) {
             (false, _) => {
                 // The client already had `all_paths = "rw"` and `admin = "rw"`:
                 // nothing changed.

@@ -296,8 +296,10 @@ names:
 irsync grant add photos <client-id>
 ```
 
-`irsync pair` does not fix this. Pairing again never changes the grants a client has lost. The refusal
-is on purpose, and irsync never adds back an `all_paths` you removed. See
+`irsync pair` does not fix this for a client the server still knows. The
+refusal is on purpose, and pairing again never adds back an `all_paths` you
+took from it. Only a client the server does not know, such as one with a new
+key, gets full access from `irsync pair`. See
 [Identity and trust](../explanation/identity-and-trust.md).
 
 ## No direct path

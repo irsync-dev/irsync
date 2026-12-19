@@ -177,7 +177,11 @@ a service but has stopped is started again, with `irsync setup
 --daemon=yes` there, without a question. A daemon that ran in the
 background, with no service, and has stopped counts as not set up, so
 `pair` asks before it sets it up again. `pair` never adds back an
-`all_paths` you removed on the server. With `--export`, `--all-exports`
+`all_paths` you took from a client the server still knows. A client the
+server does not know gets full access, as on a first pairing: one with a new
+key, or one you removed with `irsync client remove`. Whoever can log in to the
+server's account over ssh has that power anyway. To keep a removed client out,
+take away its ssh access too. With `--export`, `--all-exports`
 or `--admin`, it sets the client's access to exactly what you ask for
 instead.
 

@@ -611,6 +611,30 @@ fn pair_again_does_not_regrant() {
     assert!(!all_paths_granted(&w, &id), "{}", w.server_toml());
 }
 
+/// A client that lost its key and made a new one is new to the server,
+/// though it still has the server saved: pairing again grants the new key
+/// (#866).
+#[test]
+fn pair_again_grants_a_new_client_key() {
+    let w = World::new();
+    w.pair("myserver");
+    let old = client_id(w.client.path());
+    let o = common::irsync_bin(w.server.path(), &["client", "remove", "myclient", "-f"]);
+    assert!(o.status.success(), "{o:?}");
+    let key = w.client.path().join(".config/irsync/id_ed25519");
+    std::fs::remove_file(&key).unwrap();
+    std::fs::remove_file(key.with_extension("pub")).unwrap();
+    let o = common::irsync_bin(w.client.path(), &["id", "add"]);
+    assert!(o.status.success(), "{o:?}");
+    let err = w.pair("myserver");
+    let new = client_id(w.client.path());
+    assert_ne!(old, new);
+    assert!(err.contains("granted this client"), "{err}");
+    assert!(!err.contains("lowered or removed"), "{err}");
+    assert!(err.contains("paired with myserver"), "{err}");
+    assert!(all_paths_granted(&w, &new), "{}", w.server_toml());
+}
+
 /// A server whose daemon is gone (stopped, or a reboot without a user
 /// service) has no daemon role. Without a terminal and without --yes,
 /// `pair` does not set one up: it stops, says how to go on, and changes

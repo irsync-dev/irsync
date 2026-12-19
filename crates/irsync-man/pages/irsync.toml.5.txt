@@ -363,7 +363,7 @@ ssh
   myserver or me@myserver. irsync pair writes it. It is what irsync pair logs
   in to. A sync never uses it, except to find the server when you type that
   address. irsync pair for a saved server checks it again, and never adds back
-  all_paths that was removed on the server.
+  all_paths that was taken from a client the server still knows.
 
 ssh_aliases
 

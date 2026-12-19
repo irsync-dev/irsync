@@ -161,7 +161,8 @@ pub struct Onboarded {
 #[derive(Debug, Clone, Default)]
 pub struct SetupFlags {
     /// `name` is a saved host being checked: when its daemon is the one
-    /// saved, `ssh-setup` must not add back a removed grant.
+    /// saved, `ssh-setup` must not add back a right removed from a client
+    /// the server still knows.
     pub recheck: bool,
     /// Turn the daemon's DHT publishing off.
     pub no_dht: bool,
@@ -250,7 +251,8 @@ pub fn onboard(
     let role_added = matches!(step, Step::AddDaemonRole { .. });
     // A saved host is rechecked (a grant its owner removed is not put
     // back) only when its daemon is the one saved: a rebuilt server, with a
-    // new daemon key, is granted again.
+    // new daemon key, is granted again. `ssh-setup` also grants a client key
+    // the server does not know, recheck or not.
     let saved = match name {
         Some(n) => saved_id(&manage::lock_config(&paths.config)?.load()?, n),
         None => None,

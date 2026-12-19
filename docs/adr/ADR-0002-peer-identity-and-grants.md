@@ -395,6 +395,14 @@ On the server:
   a name for keeps that name.
 - With immediate mode off, nothing is granted, named or refused.
 - A recheck follows the same rules and never adds back a removed grant.
+  Changed on 2026-12-19
+  ([#866](https://github.com/irsync-dev/irsync/issues/866)): this holds for
+  a client the server still knows, by an entry in `[clients]` or a grant on
+  its id. A key the server does not know is granted as on a first pairing.
+  The server cannot tell a new key from one removed with `irsync client
+  remove`, so a removed client that pairs again is granted too. That gives
+  away nothing: pairing needs an ssh login to the server's account, which
+  can change the config anyway.
 
 Non-goals: no migration of bare-id grants (they keep working, and the
 next save rewrites them); no protocol change (the name travels over ssh

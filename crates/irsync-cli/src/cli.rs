@@ -883,8 +883,8 @@ pub enum Command {
         #[arg(long)]
         client_name_hex: String,
         /// A client pairing a server it already has: do not add back an
-        /// `all_paths` right the owner removed (only a freshly generated daemon
-        /// identity gets one).
+        /// `all_paths` right the owner removed from a client this server still
+        /// knows. A client it does not know is granted as on a first pairing.
         #[arg(long)]
         recheck: bool,
         /// Turn the daemon's DHT publishing off (`[daemon] dht`).
