@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-platform`, `irsync-engine`, `area:platform`, `area:protocol`
 - **Issues:** [#873](https://github.com/irsync-dev/irsync/issues/873)
-- **Pull requests:** none yet
+- **Pull requests:** [#888](https://github.com/irsync-dev/irsync/pull/888)
 - **Supersedes:** none
 
 ## Summary
