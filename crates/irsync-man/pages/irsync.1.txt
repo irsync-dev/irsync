@@ -1999,6 +1999,13 @@ LIMITATIONS
   Windows has limits of its own; see Windows.
 - No extended attributes or ACLs. irsync copies neither; see
   rsync options irsync does not have.
+- Some volumes keep times only to the second. ext4 made with 128-byte inodes
+  (older systems, small partitions), ext3 and HFS+ drop the part of a second
+  from a file's time. irsync notices this when a sync starts, from the
+  destination folder's own times. It then compares times to the second, so the
+  next run sends nothing again. The check is a guess: on a volume that keeps
+  finer times, it is wrong about once in a billion syncs, and that sync
+  compares times to the second too, as rsync does by default.
 
 rsync options irsync does not have
 

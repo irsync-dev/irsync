@@ -119,17 +119,39 @@ pub fn is_datagram_too_large(_e: &io::Error) -> bool {
 }
 
 /// Whether a tree may lie at `root`, and on what kind of volume: on Unix
-/// always, with no call made, and nothing to note. See the Windows
-/// version, which refuses a network share and a file system it does not
-/// know.
-pub fn check_root(_root: &Path) -> io::Result<crate::Volume> {
-    Ok(crate::Volume::default())
+/// always. What it notes is whether the volume keeps whole seconds only
+/// ([`check_root_dir`]), read from `root`, or from the nearest directory
+/// above it that exists when `root` does not yet. A root that cannot be
+/// read is taken to keep finer times: nothing is refused here. See the
+/// Windows version, which refuses a network share and a file system it
+/// does not know.
+pub fn check_root(root: &Path) -> io::Result<crate::Volume> {
+    let Ok(full) = std::path::absolute(root) else {
+        return Ok(crate::Volume::default());
+    };
+    let mut at: &Path = &full;
+    loop {
+        match Dir::open_root(at) {
+            Ok(d) => return check_root_dir(&d, root),
+            Err(e) if cause(&e) == Cause::NotThere => match at.parent() {
+                Some(p) => at = p,
+                None => return Ok(crate::Volume::default()),
+            },
+            Err(_) => return Ok(crate::Volume::default()),
+        }
+    }
 }
 
-/// [`check_root`] for a root already open as `_dir`: on Unix always Ok,
-/// with no call made.
-pub fn check_root_dir(_dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
-    Ok(crate::Volume::default())
+/// [`check_root`] for a root already open as `dir`: on Unix always Ok.
+/// Its one stat says whether the volume keeps whole seconds only
+/// ([`crate::keeps_whole_seconds`]); a stat that fails says it does not.
+pub fn check_root_dir(dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
+    Ok(crate::Volume {
+        whole_seconds: dir
+            .stat_self()
+            .is_ok_and(|st| crate::keeps_whole_seconds(&st)),
+        ..crate::Volume::default()
+    })
 }
 
 /// Whether `name` at the top of a volume is one the system keeps there for

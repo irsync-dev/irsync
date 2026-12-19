@@ -643,3 +643,32 @@ fn os_info_is_filled() {
 fn host_name_is_some() {
     assert!(host_name().is_ok());
 }
+
+/// Only a directory whose change and modification times both have no part
+/// of a second marks its volume as keeping whole seconds.
+#[test]
+fn whole_seconds_need_both_times_whole() {
+    let t = tempfile::tempdir().unwrap();
+    let mut st = Dir::open_root(t.path()).unwrap().stat_self().unwrap();
+    for (m, c, whole) in [(0, 0, true), (5, 0, false), (0, 5, false), (5, 5, false)] {
+        (st.mtime.1, st.ctime.1) = (m, c);
+        assert_eq!(
+            keeps_whole_seconds(&st),
+            whole,
+            "mtime {m} ns, ctime {c} ns"
+        );
+    }
+}
+
+/// The temporary directory keeps times finer than a second on every
+/// system CI runs on; so does a root still to be made, judged where it
+/// would be.
+#[test]
+fn the_temporary_directory_keeps_finer_times() {
+    let t = tempfile::tempdir().unwrap();
+    assert!(!check_root(t.path()).unwrap().whole_seconds);
+    let later = t.path().join("not").join("yet");
+    assert!(!check_root(&later).unwrap().whole_seconds);
+    let d = Dir::open_root(t.path()).unwrap();
+    assert!(!check_root_dir(&d, t.path()).unwrap().whole_seconds);
+}

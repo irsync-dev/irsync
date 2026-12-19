@@ -1806,6 +1806,7 @@ pub fn local_volume(fs_name: &str, drive: DriveKind) -> Option<Volume> {
     (known && local).then_some(Volume {
         fat_times: fat,
         no_links: fat,
+        whole_seconds: false,
     })
 }
 
