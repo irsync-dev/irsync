@@ -45,7 +45,7 @@ start() {
         # flock takes the lock here; the sleep inherits it and keeps it.
         exec 9<"$FAKE_SERVICE_SLOW_LOCK"
         flock 9
-        sleep 0.5 </dev/null >/dev/null 2>&1 &
+        sleep 0.5 >/dev/null 2>&1 &
         exec 9<&-
     fi
     if command -v setsid >/dev/null 2>&1; then
