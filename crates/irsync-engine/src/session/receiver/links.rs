@@ -110,9 +110,12 @@ impl Receiver {
         match entry {
             Some(entry) if entry.kind() == Kind::Regular => {
                 let l = self.links.swap_remove(at);
-                if !self.replanned.insert(path.clone()) {
-                    anyhow::bail!("protocol error: LinkChanged for a path already sent again");
-                }
+                // Cannot be planned again already: a second LinkChanged for
+                // this name stops above, as it is no longer in `links`, and
+                // the final re-check plans only paths that were regular
+                // files, never a link.
+                let fresh = self.replanned.insert(path.clone());
+                debug_assert!(fresh, "{path:?} planned again twice");
                 tracing::info!(?path, target = ?l.target, "no longer a hard link; sending it as a file");
                 // Its stored plan entry is a link: done with, so a resumed
                 // session does not link it after all.
