@@ -34,6 +34,9 @@ local run and CI run the same commands.
                  dist's global build, and our installer run on the result;
                  on Windows, the zip for this machine's Windows target
   freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only
+  freebsd-cross  the arm64 FreeBSD tarball, cross-built on Linux with clang
+                 and lld against FreeBSD's own base system; its binary
+                 never runs here; only when named
   fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
                  seeds (fuzz/seeds), with the nightly in
                  fuzz/rust-toolchain.toml
@@ -52,8 +55,8 @@ local run and CI run the same commands.
 With no job it runs all of them but fuzz, miri, typecheck and coverage, the
 quick ones first.
 fuzz-build runs on Linux only, release-build on Linux and Windows (by
-name only), freebsd-build on FreeBSD only; a run of everything leaves each
-out elsewhere.
+name only), freebsd-build on FreeBSD only, freebsd-cross on Linux (by name
+only); a run of everything leaves each out elsewhere.
 
 tools/dev-setup.sh installs or names the tools this needs. Two things only
 GitHub does: the macOS and arm64 runs, and the dependency review of a pull
@@ -68,6 +71,7 @@ Environment:
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import filecmp
+import hashlib
 import os
 import platform
 import re
@@ -85,7 +89,7 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
             "release-build"]
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
-JOBS = [*ALL_JOBS, "freebsd-build", "fuzz", "miri", "typecheck", "coverage"]
+JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "fuzz", "miri", "typecheck", "coverage"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -391,6 +395,34 @@ def needs_freebsd_build():
         missing = True
         return
     need("pandoc", ["pandoc", "--version"])
+
+
+def lld_of_clang():
+    """The ld.lld clang links with, or nothing. clang looks for it on PATH and
+    in its own folder, where Ubuntu's lld-NN puts it without a plain ld.lld
+    on PATH; when it finds none it prints the bare name."""
+    try:
+        r = subprocess.run(["clang", "--print-prog-name=ld.lld"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return ""
+    path = r.stdout.strip()
+    return path if r.returncode == 0 and os.path.isabs(path) and os.path.isfile(path) else ""
+
+
+def needs_freebsd_cross():
+    global missing
+    if os_name != "Linux":
+        err("ci.sh: freebsd-cross runs on Linux only")
+        missing = True
+        return
+    need("clang", ["clang", "--version"])
+    if shutil.which("clang") and not lld_of_clang():
+        err("ci.sh: ld.lld not found for clang; tools/dev-setup.sh installs it or says how")
+        missing = True
+    need("curl", ["curl", "--version"])
+    need("pandoc", ["pandoc", "--version"])
+    need("mandoc", ["mandoc", "-T", "ascii", "/dev/null"])
 
 
 class Smoke:
@@ -1276,6 +1308,97 @@ def job_freebsd_build():
     target = FREEBSD_TARGETS[uname("-m")]
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
+    check_tarball(target)
+
+
+# The arm64 FreeBSD tarball, cross-built on Linux (#718). Its system root,
+# the headers and libraries irsync links against, is FreeBSD's own base
+# system for arm64, pinned by its SHA-256 (from the release's MANIFEST). It
+# is the newest FreeBSD 14: the binaries ask for no libc function newer than
+# FBSD_1.7, which every FreeBSD 14 has. When the release reaches its end of
+# life, FreeBSD moves it to the archive, the second address; it serves the
+# same file, over plain http, which the hash makes safe.
+FREEBSD_CROSS_TARGET = "aarch64-unknown-freebsd"
+FREEBSD_BASE_RELEASE = "14.5-RELEASE"
+FREEBSD_BASE_SHA256 = "4b7a61ed4ddbd598b5048d5800898ba0d43dcba4cdb12ba58302e0202eaa26aa"
+FREEBSD_BASE_URLS = [
+    "https://download.freebsd.org/releases/arm64/{release}/base.txz",
+    "http://ftp-archive.freebsd.org/pub/FreeBSD-Archive/old-releases/arm64/{release}/base.txz",
+]
+# What the build needs of base.txz: libc and the other libraries, the C
+# start-up files and the headers.
+FREEBSD_BASE_PARTS = ["./lib", "./usr/lib", "./usr/include"]
+
+
+def freebsd_sysroot():
+    """The system root for FREEBSD_CROSS_TARGET, in the target directory,
+    downloaded and unpacked on the first run. A root that is there was
+    unpacked from the pinned base.txz: it is moved into place only once it
+    is whole."""
+    base = os.path.join(os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"),
+                        "freebsd-sysroot")
+    root = os.path.join(base, f"{FREEBSD_BASE_RELEASE}-arm64-{FREEBSD_BASE_SHA256[:12]}")
+    if os.path.isdir(root):
+        print(f"\n== the FreeBSD {FREEBSD_BASE_RELEASE} arm64 system root is in {root}", flush=True)
+        return root
+    os.makedirs(base, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="sysroot-", dir=base)
+    try:
+        txz = os.path.join(tmp, "base.txz")
+        for url in FREEBSD_BASE_URLS:
+            if run(["curl", "-fsSL", "--retry", "3", "-o", txz, url.format(release=FREEBSD_BASE_RELEASE)],
+                   check=False) == 0:
+                break
+        else:
+            err(f"ci.sh: could not download FreeBSD {FREEBSD_BASE_RELEASE}'s base.txz for arm64")
+            raise Failed(1)
+        h = hashlib.sha256()
+        with open(txz, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        if h.hexdigest() != FREEBSD_BASE_SHA256:
+            err(f"ci.sh: base.txz has SHA-256 {h.hexdigest()}, not the pinned {FREEBSD_BASE_SHA256}")
+            raise Failed(1)
+        unpacked = os.path.join(tmp, "root")
+        os.mkdir(unpacked)
+        # FreeBSD's tar records file flags, which GNU tar does not know.
+        run(["tar", "--warning=no-unknown-keyword", "-xJf", txz, "-C", unpacked, *FREEBSD_BASE_PARTS])
+        os.rename(unpacked, root)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return root
+
+
+def freebsd_cross_env(root):
+    """The environment that builds FREEBSD_CROSS_TARGET with clang and lld
+    against root. cc-rs compiles the C code (aws-lc, the bundled SQLite,
+    blake3) with CC_* and CFLAGS_*, and rustc links through clang, which
+    then calls ld.lld."""
+    if " " in root:
+        # RUSTFLAGS splits at spaces.
+        err(f"ci.sh: freebsd-cross needs a checkout path without spaces, not {root}")
+        raise Failed(1)
+    t = FREEBSD_CROSS_TARGET.replace("-", "_")
+    # clang's target names the FreeBSD release, 14 for 14.5-RELEASE.
+    clang_target = FREEBSD_CROSS_TARGET + FREEBSD_BASE_RELEASE.split(".")[0]
+    flags = f"--target={clang_target} --sysroot={root}"
+    link = [f"--target={clang_target}", f"--sysroot={root}", "-fuse-ld=lld"]
+    return {
+        **os.environ,
+        f"CC_{t}": "clang",
+        f"CXX_{t}": "clang++",
+        f"CFLAGS_{t}": flags,
+        f"CXXFLAGS_{t}": flags,
+        f"CARGO_TARGET_{t.upper()}_LINKER": "clang",
+        f"CARGO_TARGET_{t.upper()}_RUSTFLAGS": " ".join(f"-C link-arg={a}" for a in link),
+        # packaging/dist/build.py checks the binaries instead of running them.
+        "IRSYNC_CROSS_BUILD": "1",
+    }
+
+
+def check_tarball(target):
+    """The release tarball of target holds both binaries, the man pages and
+    the book."""
     print("\n== the tarball holds both binaries, the man pages and the book", flush=True)
     contents = tar_list(target)
     for name in ("irsync", "fileset", "man/man1/irsync.1", "man/man1/fileset.1",
@@ -1283,6 +1406,19 @@ def job_freebsd_build():
         if f"irsync-{target}/{name}" not in contents:
             err(f"ci.sh: irsync-{target}/{name} is not in the tarball")
             raise Failed(1)
+
+
+def job_freebsd_cross():
+    """The arm64 FreeBSD tarball, built on Linux: no GitHub runner can run an
+    arm64 FreeBSD VM at full speed (#718). The same build script and packing
+    as freebsd-build, so the tarballs cannot be told apart. The binaries never
+    run here: build.py checks that they are arm64 FreeBSD programs of this
+    version instead. prerelease-extra.yml runs it (Tier 3, ADR-0043)."""
+    target = FREEBSD_CROSS_TARGET
+    env = freebsd_cross_env(freebsd_sysroot())
+    run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"], env=env)
+    run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
+    check_tarball(target)
 
 
 def main(argv):
@@ -1305,7 +1441,7 @@ def main(argv):
         if arg in JOBS:
             jobs += f" {arg}"
         else:
-            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build fuzz miri typecheck coverage)")
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross fuzz miri typecheck coverage)")
             return 2
     if not jobs:
         jobs = " ".join(ALL_JOBS)

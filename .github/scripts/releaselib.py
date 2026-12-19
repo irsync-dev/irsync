@@ -19,6 +19,7 @@ import tomllib
 EXTRA_TARGETS = {
     "x86_64-apple-darwin": "macOS on Intel",
     "x86_64-unknown-freebsd": "FreeBSD on x86_64",
+    "aarch64-unknown-freebsd": "FreeBSD on arm64",
 }
 
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?")

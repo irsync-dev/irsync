@@ -4,7 +4,7 @@
 - **Date:** 2026-12-13
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`, `os:windows`
-- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696)
+- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696), [#718](https://github.com/irsync-dev/irsync/issues/718)
 - **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689)
 - **Supersedes:** none
 
@@ -39,16 +39,14 @@ where there is a choice, the C library.
 | `aarch64-unknown-linux-gnu` | 2 | Not shipped, but what `cargo install` builds on ARM Linux | `ubuntu-26.04-arm` |
 | `x86_64-apple-darwin` | 3 | Intel Macs are no longer sold | `macos-26-intel` |
 | `x86_64-unknown-freebsd` | 3 | Few users; GitHub has no FreeBSD runner, so it runs in a VM from a third-party action | FreeBSD VM on `ubuntu-26.04` |
+| `aarch64-unknown-freebsd` | 3 | Few users; no GitHub runner can run its VM at full speed, so it is cross-built on Linux and its binary never runs | `ubuntu-26.04`, cross-built |
 
 | Run | Started by | Tiers |
 | --- | --- | --- |
 | `ci.yml` | each pull request and push to `main` | Tier 1, plus `typecheck` for every tier |
 | `prerelease.yml` | nightly for `main` and each `release-X.Y` branch with a commit in the last 90 days (`nightly.yml`), or by hand | Tier 1 and 2, and every release file, built by `release.yml` as a dry run |
-| `prerelease-extra.yml` | by hand only | Tier 3, built only: the release build script, and the FreeBSD tarballs |
+| `prerelease-extra.yml` | by hand only | Tier 3, built only: the release build script, the x86_64 FreeBSD tarball in a VM and the arm64 one cross-built |
 | Release gate | by hand | Tier 1 and 2 |
-
-`aarch64-unknown-freebsd` has no tier: no run builds or tests it
-(decision 7). `typecheck` still compiles it.
 
 ## Context
 
@@ -104,14 +102,26 @@ were picked by runner rather than by what ships:
    to grant what that job asks for. Releasing from such a run is
    [#692](https://github.com/irsync-dev/irsync/issues/692), which also adds
    the Intel Mac release files and `release-extra.yml` for Tier 3.
-7. **No arm64 FreeBSD build** (#696). GitHub has no FreeBSD runners, and
-   none of its runners can run an arm64 FreeBSD VM on its own CPU: the
-   x86_64 ones can only emulate arm64, and the arm64 ones have no KVM, so
-   the VM is emulated there too. Emulated, the build took over two hours,
-   and its final link was killed for want of memory. It gets a tier back
-   when GitHub has arm64 FreeBSD runners, or arm64 Linux runners with
-   KVM. Until then, `tools/ci.sh freebsd-build` builds it on an arm64
-   FreeBSD machine, and `typecheck` compiles it on every pull request.
+7. **arm64 FreeBSD is cross-built on Linux** (#696; amended 2026-12-19,
+   #718). GitHub has no FreeBSD runners, and none of its runners can run
+   an arm64 FreeBSD VM on its own CPU: the x86_64 ones can only emulate
+   arm64, and the arm64 ones have no KVM, so the VM is emulated there
+   too. Emulated, the build took over two hours, and its final link was
+   killed for want of memory. So this decision first left the target
+   without a tier.
+
+   Since #718 it is Tier 3 again, built another way: `tools/ci.sh
+   freebsd-cross` builds it on an `ubuntu-26.04` runner in minutes, in
+   `prerelease-extra.yml`. Ubuntu's clang and lld compile and link it
+   against FreeBSD's own base system for arm64 (`base.txz` of the newest
+   FreeBSD 14, pinned by SHA-256), with the same release build script
+   and packing as `freebsd-build`, so the tarball looks like the x86_64
+   one. Unlike every other target, its binary never runs: QEMU's user mode
+   runs FreeBSD programs only on a BSD host. The build script checks
+   instead that each binary is an arm64 FreeBSD program and that irsync
+   holds its version. Nor does it build with FreeBSD's own compiler, as
+   `cargo install` on FreeBSD does; `tools/ci.sh freebsd-build` on an
+   arm64 FreeBSD machine still covers that.
 
 ## Approaches considered
 
@@ -147,12 +157,13 @@ were picked by runner rather than by what ships:
   `D:` drive, as a CI run showed in December 2026. The `windows` job
   runs the ReFS tests only if a later image has a ReFS volume with room
   ([#694](https://github.com/irsync-dev/irsync/issues/694)).
-- arm64 FreeBSD is never built by CI. A break there that `typecheck`
-  does not catch, such as in linking or in C code, is found by whoever
-  builds it.
+- arm64 FreeBSD is built by CI but never started. A binary that links
+  but cannot start there, for want of a library or a system call, is
+  found by a user.
 - No test runs on an Intel Mac or on FreeBSD. A bug that shows only
   there, at run time, is found by a user. The release build script does
-  run `irsync --version`, so a binary that cannot start is still caught.
+  run `irsync --version`, so a binary that cannot start is still caught,
+  except on arm64 FreeBSD.
 - The FreeBSD runs depend on `vmactions/freebsd-vm` and the images it
   downloads, and can fail for reasons outside irsync. Tier 3 keeps that
   from holding anything up.

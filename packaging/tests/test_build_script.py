@@ -70,10 +70,12 @@ class BuildScriptTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(BUILD), "dist.toml")) as f:
             self.assertIn('build-command = ["uv", "run", "--script", "build.py"]', f.read())
 
-    def fake_checkout(self, target):
+    def fake_checkout(self, target, binaries=None):
         """A copy of build.sh in a fake checkout, with a fake cargo that
         succeeds and fake tools/build-man.sh and tools/build-book.sh that
-        record their arguments. Returns the package dir and the logs."""
+        record their arguments. Returns the package dir and the logs. With
+        binaries, {"irsync": bytes, "fileset": bytes}, cargo leaves those
+        files instead of scripts that run."""
         repo = os.path.realpath(os.path.join(self.tmp, "repo"))
         pkg = os.path.join(repo, "packaging", "dist")
         os.makedirs(pkg)
@@ -87,11 +89,19 @@ class BuildScriptTests(unittest.TestCase):
         out = os.path.join(repo, "target", target, "dist")
         logs = {k: os.path.join(self.tmp, k + ".log") for k in ("man", "book")}
         write = lambda path, body: (open(path, "w").write(body), os.chmod(path, 0o755))
+        if binaries:
+            for name, data in binaries.items():
+                with open(os.path.join(self.tmp, "built-" + name), "wb") as f:
+                    f.write(data)
+            make = "\n".join(f'cp "{self.tmp}/built-{n}" "{out}/{n}"' for n in ("irsync", "fileset"))
+        else:
+            make = f"""printf '#!/bin/sh\\necho "irsync {self.version} (fake)"\\n' > "{out}/irsync"
+printf '#!/bin/sh\\n' > "{out}/fileset"
+"""
         write(os.path.join(self.tmp, "bin", "cargo"), f"""#!/bin/sh
 echo "$*" >> "{self.log}"
 mkdir -p "{out}"
-printf '#!/bin/sh\\necho "irsync {self.version} (fake)"\\n' > "{out}/irsync"
-printf '#!/bin/sh\\n' > "{out}/fileset"
+{make}
 chmod +x "{out}/irsync" "{out}/fileset"
 """)
         write(os.path.join(repo, "tools", "build-man.sh"), f"""#!/bin/sh
@@ -171,6 +181,56 @@ printf '{{"version": "{self.version}", "platform": "%s", "commit": "%s"}}\\n' "$
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("0.0.1", r.stderr)
         self.assertIn(self.version, r.stderr)
+        self.assertFalse(os.path.exists(self.log))
+
+    @staticmethod
+    def elf(osabi, machine, rest=b""):
+        """The start of a 64-bit little-endian ELF program, then rest."""
+        return (b"\x7fELF" + bytes([2, 1, 1, osabi]) + bytes(8)
+                + (2).to_bytes(2, "little") + machine.to_bytes(2, "little") + rest)
+
+    def cross_build(self, target, irsync, fileset):
+        # A fresh checkout and book on each call.
+        for d in ("repo", "given-unix"):
+            shutil.rmtree(os.path.join(self.tmp, d), ignore_errors=True)
+        pkg, _ = self.fake_checkout(target, {"irsync": irsync, "fileset": fileset})
+        return subprocess.run([os.path.join(pkg, "build.sh")], capture_output=True, text=True,
+                              env=dict(self.env, CARGO_DIST_TARGET=target, IRSYNC_CROSS_BUILD="1",
+                                       IRSYNC_BOOK_DIR=self.given_book("unix")))
+
+    def test_a_cross_build_checks_the_binaries_instead_of_running_them(self):
+        # tools/ci.sh freebsd-cross (#718): arm64 FreeBSD programs (EI_OSABI
+        # 9, e_machine 183) that cannot run here. Neither file is a script,
+        # so running one would fail.
+        version = f" irsync {self.version} ".encode()
+        r = self.cross_build("aarch64-unknown-freebsd", self.elf(9, 183, version), self.elf(9, 183))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"cross-built irsync {self.version} for aarch64-unknown-freebsd; it was not run",
+                      r.stdout)
+
+    def test_a_cross_build_refuses_a_binary_for_another_system(self):
+        version = f" irsync {self.version} ".encode()
+        # x86_64 Linux (EI_OSABI 0, e_machine 62), and arm64 Linux.
+        for irsync in (self.elf(0, 62, version), self.elf(0, 183, version)):
+            r = self.cross_build("aarch64-unknown-freebsd", irsync, self.elf(9, 183))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("irsync is for OS ABI 0", r.stderr)
+        r = self.cross_build("aarch64-unknown-freebsd", self.elf(9, 183, version), b"#!/bin/sh\n")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("fileset is not a 64-bit little-endian ELF file", r.stderr)
+
+    def test_a_cross_build_refuses_a_binary_without_its_version(self):
+        r = self.cross_build("aarch64-unknown-freebsd", self.elf(9, 183, b" irsync 0.0.1 "),
+                             self.elf(9, 183))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"irsync does not contain its version {self.version}", r.stderr)
+
+    def test_only_freebsd_arm64_is_cross_built(self):
+        version = f" irsync {self.version} ".encode()
+        r = self.cross_build("x86_64-unknown-linux-musl", self.elf(0, 62, version), self.elf(0, 62))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("x86_64-unknown-linux-musl is not a cross build target", r.stderr)
+        # Before the build: nothing was compiled.
         self.assertFalse(os.path.exists(self.log))
 
     def test_signing_is_only_for_mac_targets(self):

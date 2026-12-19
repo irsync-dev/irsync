@@ -273,6 +273,10 @@ too and sends `lcov.info` to Codecov. See "Coverage" in
 Every `unsafe` block needs a `// SAFETY:` comment saying why that call is
 sound; clippy refuses one without.
 
+`tools/ci.sh freebsd-cross` cross-builds the arm64 FreeBSD tarball on Linux,
+with clang and lld against FreeBSD's pinned base system; its binary never
+runs. `prerelease-extra.yml` runs it (#718).
+
 `tools/ci.sh freebsd-build` builds the FreeBSD tarball, on FreeBSD x86_64
 or arm64. CI does not run it; `freebsd.yml` does, started by hand or from
 `prerelease-extra.yml` (see `book/src/contributing/releasing.md`).
@@ -303,7 +307,7 @@ cargo test -p irsync-netstress -- --include-ignored
   request tests Tier 1 (the musl, MSVC and `aarch64-apple-darwin`
   targets) and compiles every tier (`typecheck`). Tier 2 (the two
   `-linux-gnu` targets) runs in `prerelease.yml`, nightly or by hand,
-  and in the release gate. Tier 3 (`x86_64-apple-darwin`, x86_64 FreeBSD) is only built, never
+  and in the release gate. Tier 3 (`x86_64-apple-darwin`, x86_64 and arm64 FreeBSD) is only built, never
   tested, in `prerelease-extra.yml`, by hand, where a red job leaves the run
   green: look at the jobs themselves, and tell the user about such a
   failure rather than call the run passing.

@@ -1,5 +1,5 @@
 # The Tier 3 targets (docs/adr/ADR-0043-target-tiers.md): Intel Macs and
-# FreeBSD on x86_64. They are built, not tested (#696): the release build of
+# FreeBSD on x86_64 and arm64. They are built, not tested (#696): the release build of
 # each, packed as a tarball laid out like the release ones and kept on the
 # run as irsync-TARGET. A target that fails shows as a red job, but the run
 # passes, and nothing waits for it. Only by hand:
@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The offline book, built once on Linux (ADR-0051); the Mac build takes the
-  # Unix one. freebsd.yml builds its own.
+  # The offline book, built once on Linux (ADR-0051); the Mac and arm64
+  # FreeBSD builds take the Unix one. freebsd.yml builds its own.
   book:
     uses: ./.github/workflows/book.yml
     with:
@@ -112,6 +112,65 @@ jobs:
           path: |
             target/distrib/irsync-x86_64-apple-darwin.tar.xz
             target/distrib/irsync-x86_64-apple-darwin.tar.xz.sha256
+          if-no-files-found: error
+
+  # Cross-built on Linux (#718): no GitHub runner can run an arm64 FreeBSD
+  # VM at full speed. tools/ci.sh freebsd-cross links against FreeBSD's own
+  # base system with clang and lld, and runs the release build script and
+  # packing as freebsd-build does. The binary never runs: the script checks
+  # that it is an arm64 FreeBSD program of this version instead.
+  aarch64-unknown-freebsd:
+    needs: book
+    runs-on: ubuntu-26.04
+    continue-on-error: true
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so the build can bake in the commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: |
+          # rustup's own folder, new and empty (#498), as in check.yml.
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustc --version
+      # clang and lld compile and link for FreeBSD; pandoc and mandoc make
+      # the man pages.
+      - name: Install clang, lld, pandoc and mandoc
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld pandoc mandoc
+          clang --version | head -1
+          clang --print-prog-name=ld.lld
+      # uv runs tools/ci.sh and packaging/dist/build.py.
+      - name: Install uv
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - name: Fetch the book
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: book
+          path: ${{ runner.temp }}/book
+      # Builds, packs the tarball and checks what it holds.
+      - name: Build
+        env:
+          IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/unix
+        run: tools/ci.sh freebsd-cross
+      # Only after a passing build: a failed step skips the rest, so a
+      # broken build leaves no tarball for release-extra.yml.
+      - name: Upload the tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: irsync-aarch64-unknown-freebsd
+          path: |
+            target/distrib/irsync-aarch64-unknown-freebsd.tar.xz
+            target/distrib/irsync-aarch64-unknown-freebsd.tar.xz.sha256
           if-no-files-found: error
 
   freebsd:

@@ -6,9 +6,9 @@
 #
 # Not arm64 (#696): no GitHub runner can run an arm64 VM on its own CPU
 # (the arm64 runners have no KVM), and emulated it took over two hours.
-# It comes back when GitHub has arm64 FreeBSD runners, or arm64 Linux
-# ones with KVM. Until then, build it on FreeBSD with tools/ci.sh
-# freebsd-build.
+# prerelease-extra.yml cross-builds it on Linux instead (tools/ci.sh
+# freebsd-cross, #718); on an arm64 FreeBSD machine, tools/ci.sh
+# freebsd-build builds it natively.
 #
 # It also starts by hand, to check FreeBSD alone:
 #

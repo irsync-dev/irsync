@@ -1,4 +1,4 @@
-"""Tests for tools/ci.sh: the freebsd-build, fuzz, workflows, miri, coverage, check and typecheck jobs."""
+"""Tests for tools/ci.sh: the freebsd-build, freebsd-cross, fuzz, workflows, miri, coverage, check and typecheck jobs."""
 import ast
 import os
 import platform
@@ -110,6 +110,64 @@ class CiScriptTests(unittest.TestCase):
         r = subprocess.run([CI, "freebsd-build"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertIn("ci.sh: freebsd-build runs on FreeBSD x86_64 and arm64 only", r.stderr)
+
+    def test_help_lists_freebsd_cross(self):
+        r = subprocess.run([CI, "--help"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertRegex(r.stdout, r"(?m)^  freebsd-cross ")
+
+    def test_freebsd_cross_runs_on_linux_only(self):
+        r = self.run_with(["freebsd-cross"], "exit 0", uname="echo FreeBSD")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ci.sh: freebsd-cross runs on Linux only", r.stderr)
+
+    # A clang that finds an ld.lld (any file will do), and pandoc and mandoc.
+    CROSS_TOOLS = {"clang": '[ "$1" = --print-prog-name=ld.lld ] && echo /bin/sh; exit 0',
+                   "curl": "exit 0", "pandoc": "exit 0", "mandoc": "exit 0"}
+
+    def test_freebsd_cross_needs_clang_and_lld(self):
+        r = self.run_with(["freebsd-cross"], "exit 0", uname="echo Linux",
+                          fakes={**self.CROSS_TOOLS, "clang": None})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ci.sh: clang not found; tools/dev-setup.sh", r.stderr)
+        # clang prints the bare name when it finds no ld.lld.
+        r = self.run_with(["freebsd-cross"], "exit 0", uname="echo Linux",
+                          fakes={**self.CROSS_TOOLS, "clang": 'echo "$1" | sed s/--print-prog-name=//'})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ci.sh: ld.lld not found for clang; tools/dev-setup.sh", r.stderr)
+
+    def test_freebsd_cross_refuses_a_base_that_is_not_the_pinned_one(self):
+        # The first address fails, as after the release's end of life; the
+        # archive serves a file of another hash. Nothing is unpacked or built.
+        target = tempfile.mkdtemp(prefix="ci-cross-target-")
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        log = os.path.join(target, "curl.log")
+        curl = f"""[ "$1" = --version ] && exit 0
+echo "$*" >> "{log}"
+case "$*" in *download.freebsd.org*) exit 22 ;; esac
+while [ "$1" != -o ]; do shift; done; echo not-base > "$2"
+"""
+        r = self.run_with(["freebsd-cross"], 'echo "cargo called" >&2; exit 0', uname="echo Linux",
+                          fakes={**self.CROSS_TOOLS, "curl": curl}, env={"CARGO_TARGET_DIR": target})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"not the pinned {ci_constant('FREEBSD_BASE_SHA256')}", r.stderr)
+        self.assertNotIn("cargo called", r.stderr)
+        with open(log) as f:
+            urls = [l.split()[-1] for l in f]
+        release = ci_constant("FREEBSD_BASE_RELEASE")
+        self.assertEqual(urls, [u.format(release=release) for u in ci_constant("FREEBSD_BASE_URLS")])
+        # No system root is left, whole or half.
+        self.assertEqual(os.listdir(os.path.join(target, "freebsd-sysroot")), [])
+
+    def test_freebsd_cross_builds_then_packs(self):
+        runs = ci_job_runs("freebsd-cross")
+        build = runs.index(["env", "f'CARGO_DIST_TARGET={target}'", "packaging/dist/build.sh"])
+        pack = runs.index(["packaging/tarball.sh", "target", "packaging/dist", "target/distrib"])
+        self.assertLess(build, pack)
+        self.assertEqual(ci_constant("FREEBSD_CROSS_TARGET"), "aarch64-unknown-freebsd")
+        # FreeBSD 14, whose binaries run on every later 14 (ci.py says why).
+        self.assertRegex(ci_constant("FREEBSD_BASE_RELEASE"), r"^14\.[0-9]+-RELEASE$")
+        self.assertRegex(ci_constant("FREEBSD_BASE_SHA256"), r"^[0-9a-f]{64}$")
 
     def run_with(self, args, cargo, env=None, rustup=RUSTUP, uname=None, fakes=None):
         """Runs tools/ci.sh on a PATH of the real UTILS, a fake rustup and

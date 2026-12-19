@@ -225,7 +225,7 @@ system:
 | FreeBSD | the macOS list, then `freebsd-build` |
 | Windows (Git Bash) | `check` |
 
-`fuzz`, `miri` and `typecheck` run only when named. Every job is one
+`fuzz`, `miri`, `typecheck` and `freebsd-cross` run only when named. Every job is one
 function, `job_NAME`, in `tools/ci.py`; the rest of this section goes
 through them.
 
@@ -411,6 +411,7 @@ fb: "fuzz-build (Linux)" {
 | `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
 | `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |
 | `freebsd-build` | a broken FreeBSD tarball | no: by hand, `freebsd.yml` |
+| `freebsd-cross` | an arm64 FreeBSD tarball that does not build or link | no: by hand, `prerelease-extra.yml` |
 
 ### `tools/ci.sh release-build`
 

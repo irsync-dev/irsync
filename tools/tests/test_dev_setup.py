@@ -304,6 +304,20 @@ class DevSetupCheckTests(unittest.TestCase):
                      "actionlint", "zizmor"]:
             self.assertRegex(out, rf"missing +{tool}.*tools/ci\.sh.*\(optional\)")
 
+    def test_clang_and_lld_are_optional_on_linux(self):
+        # For tools/ci.sh freebsd-cross; clang prints the bare name when it
+        # finds no ld.lld.
+        for clang in (None, 'echo ld.lld'):
+            r, out = self.check(uname=LINUX, clang=clang)
+            self.assertEqual(r.returncode, 0, out)
+            self.assertRegex(out, r"missing  clang and lld, for tools/ci.sh freebsd-cross \(optional\)\n"
+                                  r" {15}sudo apt install clang lld\n")
+        r, out = self.check(uname=LINUX, clang="echo /usr/lib/llvm-21/bin/ld.lld")
+        self.assertRegex(out, r"ok +clang and lld\n")
+        # Not asked for elsewhere.
+        r, out = self.check(uname=FREEBSD, clang=None)
+        self.assertNotIn("clang and lld", out)
+
     def test_ci_tools_found(self):
         r, out = self.check(actionlint=f"echo {self.actionlint_pin()}; echo 'installed by building from source'",
                             cargo='[ "$1" = deny ] && echo "cargo-deny 0.1.0"',

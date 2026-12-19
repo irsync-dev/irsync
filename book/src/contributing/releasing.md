@@ -878,10 +878,12 @@ Without `-f ref=...` it builds the branch the run starts on, `main` by
 default. The download holds `irsync-x86_64-unknown-freebsd.tar.xz`, laid out
 like the release tarballs, and its `.sha256` file.
 
-There is no arm64 FreeBSD build: GitHub has no runner that can run an
-arm64 FreeBSD VM without emulating it, and emulated it took over two
-hours. On an arm64 FreeBSD machine, `tools/ci.sh freebsd-build` builds the
-tarball.
+The arm64 FreeBSD tarball is not built in a VM: GitHub has no runner that
+can run an arm64 FreeBSD VM without emulating it, and emulated it took over
+two hours. A prerelease-extra run cross-builds it on Linux instead, with
+`tools/ci.sh freebsd-cross`, which you can also run on your own Linux
+machine. That binary never runs before it ships. On an arm64 FreeBSD
+machine, `tools/ci.sh freebsd-build` builds the tarball natively.
 
 The run builds on FreeBSD 14: a binary built on 14 also runs on newer
 releases, and not the other way round. `-f freebsd=15` picks another
@@ -906,7 +908,7 @@ The limits:
 ## Tier 3 files on a release
 
 A release can carry tarballs for the Tier 3 targets as well: Intel Macs
-(`x86_64-apple-darwin`) and FreeBSD on x86_64
+(`x86_64-apple-darwin`) and FreeBSD on x86_64 and arm64
 ([ADR-0045](../../../docs/adr/ADR-0045-release-from-a-prerelease-run.md)).
 They are never needed: a release without them is complete, and nothing
 waits for them. The installers, `irsync pair`, Homebrew and winget don't
@@ -925,8 +927,9 @@ gate and before you sign it:
    Each target that built leaves its tarball on the run, as
    `irsync-TARGET`. These targets are built, not tested. The Intel Mac's
    comes from the release build script (`packaging/dist/build.sh`) and
-   `packaging/tarball.sh`, FreeBSD's from `tools/ci.sh freebsd-build`,
-   since dist builds only its own targets.
+   `packaging/tarball.sh`, FreeBSD's from `tools/ci.sh freebsd-build` (x86_64,
+   in a VM) and `tools/ci.sh freebsd-cross` (arm64, cross-built on Linux, and
+   never run), since dist builds only its own targets.
 2. Add them to the draft:
 
    ```sh
