@@ -291,9 +291,29 @@ async fn planning_a_used_file_id_fails_the_session() {
     planning_fails_the_session(&[(1, "a"), (1, "b")], "duplicate file id 1").await;
 }
 
+/// Planning: a path that is no path inside a tree → protocol error; one
+/// with a name this system cannot hold (on Windows, `a:b`) → protocol
+/// error, naming why.
 #[tokio::test(start_paused = true)]
 async fn planning_an_invalid_path_fails_the_session() {
     planning_fails_the_session(&[(1, "../a")], "invalid path").await;
+    if matches!(
+        crate::platform::Platform::CURRENT,
+        crate::platform::Platform::Windows
+    ) {
+        planning_fails_the_session(&[(1, "a:b")], "invalid path: ").await;
+    }
+}
+
+/// Any state: a control frame with no message in it → protocol error.
+#[tokio::test(start_paused = true)]
+async fn a_frame_with_no_message_fails_the_session() {
+    let (mut rig, mut peer) = sender_seeded(&[("a", b"a")], archive, SideHooks::default()).await;
+    peer.send_empty().await;
+    let (e, err) = peer.failed(&mut rig).await;
+    let why = "a frame with no message for this role";
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -823,6 +823,15 @@ impl FakeReceiver {
         }
     }
 
+    /// Writes a control frame with no message in it, which no role may
+    /// receive.
+    pub async fn send_empty(&mut self) {
+        let f = ReceiverFrame { msg: None };
+        within("writing a control frame", write_msg(&mut self.ctl, &f))
+            .await
+            .expect("write a control frame");
+    }
+
     /// The sender's next frame other than a heartbeat.
     pub async fn recv(&mut self) -> sender_frame::Msg {
         let m = within("a frame from the sender", async {
