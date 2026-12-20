@@ -1,4 +1,4 @@
-# ADR-0056: Manage a server from a web page served by a separate web admin, built with Dioxus
+# ADR-0059: Manage a server from a web page served by a separate web admin, built with Dioxus
 
 - **Status:** Proposed
 - **Date:** 2026-12-20

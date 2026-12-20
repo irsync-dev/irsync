@@ -21,7 +21,7 @@ flag, `--delete-system-files`, deletes them as before.
   attributes of files that were still there were lost.
 - macOS makes the ones of folders again, so a second run with nothing to do
   still deleted some: about one run per folder level until it was quiet
-  ([ADR-0054](ADR-0054-fat-volumes-on-unix.md)).
+  ([ADR-0057](ADR-0057-fat-volumes-on-unix.md)).
 
 ### Requirements
 

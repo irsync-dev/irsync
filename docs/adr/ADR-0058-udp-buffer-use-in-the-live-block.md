@@ -1,4 +1,4 @@
-# ADR-0055: Show how full the UDP buffers are, on both sides
+# ADR-0058: Show how full the UDP buffers are, on both sides
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
