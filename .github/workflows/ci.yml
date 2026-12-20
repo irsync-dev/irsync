@@ -644,10 +644,12 @@ jobs:
     uses: ./.github/workflows/site.yml
 
   # The one check the main branch ruleset requires: passes when every job
-  # above succeeded or was skipped.
+  # above succeeded or was skipped. It runs when a job it needs failed, but
+  # not when the whole run was cancelled: with always() it then waited for a
+  # runner, and the run that replaced the cancelled one waited for it.
   ci-result:
     name: CI result
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, check, windows, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
