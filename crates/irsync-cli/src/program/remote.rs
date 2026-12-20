@@ -59,6 +59,7 @@ pub enum Shape {
     InviteMade,
     InviteList,
     InviteCancelled,
+    Folders,
 }
 
 pub struct Plan {
@@ -148,6 +149,10 @@ pub fn plan(server: &str, cmd: &RemoteCmd, home: Option<&Path>) -> anyhow::Resul
                 request: RemoteRequest::Config(String::new()),
                 shape: Shape::ConfigList,
             },
+        },
+        RemoteCmd::Folders { path } => Plan {
+            request: RemoteRequest::Folders(path.clone().unwrap_or_default()),
+            shape: Shape::Folders,
         },
         RemoteCmd::Invite(i) => match i.cmd.as_ref().unwrap_or(&RemoteInviteCmd::List) {
             RemoteInviteCmd::Add { grants, expires } => {
@@ -466,6 +471,23 @@ pub fn print(
         RemoteOutcome::Invites(list) => {
             for i in &list {
                 println!("{}", escape_text(&invite_line(i)));
+            }
+        }
+        RemoteOutcome::Folders(f) => {
+            let lines = if f.path.is_empty() {
+                &f.roots
+            } else {
+                &f.names
+            };
+            for line in lines {
+                println!("{}", escape_text(line));
+            }
+            if f.more && !quiet {
+                eprintln!(
+                    "irsync: {} holds more folders than these {}",
+                    escape_text(&f.path),
+                    f.names.len()
+                );
             }
         }
         RemoteOutcome::InviteCancelled => {

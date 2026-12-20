@@ -195,6 +195,7 @@ Examples:
   irsync remote nas client list
   irsync remote nas show
   irsync remote nas index photos
+  irsync remote nas folders '~/'
   irsync remote nas                 # a prompt for nas: begin ... commit";
 
     pub const REMOTE_EXPORT: &str = "\
@@ -1001,6 +1002,13 @@ pub enum RemoteCmd {
     /// Read the server's config file.
     #[command(after_help = examples::REMOTE_CONFIG)]
     Config(RemoteConfigArgs),
+    /// List the folders directly inside PATH on the server, those an
+    /// export could use: only under `[daemon] browse_roots`. With no PATH,
+    /// list the roots. Needs `admin = "rw"`.
+    Folders {
+        /// A path on the server: absolute, or starting with `~` (quote it).
+        path: Option<String>,
+    },
     /// Make, list and cancel invites: one-time codes that let a new
     /// device pair with `irsync pair --code`.
     #[command(after_help = examples::REMOTE_INVITE)]

@@ -181,13 +181,30 @@ This skips five slow network-fault (netstress) tests, marked `#[ignore]`.
 They take a few minutes, and the first run builds the fault binaries into
 `target/netsim/debug`.
 
-Full regression, before you push:
+Before you push:
+
+```sh
+tools/ci.sh quick
+```
+
+It takes about half a minute in a worktree that is already built:
+formatting, clippy on the workspace, the unit tests of the crates the
+change touches, and the integration test files it touches, stopped after
+30 seconds. In a stack, add `--base BRANCH` with the branch below. It ends
+with what it left to CI, which runs everything on every pull request. Do not
+wait for CI before you go on, and do not report `quick` as the full run. If
+the change is not Rust, run the job for what you changed, such as
+`tools/ci.sh workflows` after a change under `.github/` or
+`python3 -m unittest tools/tests/test_NAME.py` after one in `tools/`.
+
+Full regression, when a change is risky or to look into a failure in CI:
 
 ```sh
 tools/ci.sh check
 ```
 
-After a change to Rust code or its tests, also run, before you push:
+For the other platforms, worth a run after a change to `irsync-platform` or
+to code behind a `#[cfg]`:
 
 ```sh
 tools/ci.sh typecheck
@@ -196,11 +213,11 @@ tools/ci.sh typecheck
 It runs clippy for every platform in `tools/typecheck-targets` (Linux
 musl, macOS, FreeBSD and Windows, x86_64 and arm64 each) from this
 machine, and takes a few minutes. It is not part of `check` or of a bare
-`tools/ci.sh`, so run it by name. It checks the whole workspace; each
+`tools/ci.sh`, so run it by name. CI runs it on every pull request. It checks the whole workspace; each
 line names a platform, then the crates to leave out there. Add a platform
 there; `tools/dev-setup.sh` installs its Rust target.
 
-This is the script CI runs: formatting, the tests of `tools/dev-setup.sh`
+`check` is the script CI runs: formatting, the tests of `tools/dev-setup.sh`
 and of the man page build (it builds the pages and checks them), clippy
 with and without OpenTelemetry, every test including those five slow ones
 (no other test is ignored), the doc tests, and the check that every flag the
