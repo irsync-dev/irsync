@@ -888,6 +888,67 @@ async fn a_file_in_one_write_drops_a_longer_old_part() {
     }
 }
 
+/// Runs `f` as far as it gets without waiting. A step handed to another
+/// thread is not ready yet then.
+fn ready_at_once<T>(f: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(f).poll(&mut cx) {
+        std::task::Poll::Ready(v) => Some(v),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// A small file is handed to a blocking thread twice: to be written and to
+/// be placed. Checking it needs no thread of its own (#451). With
+/// `--fsync` the verify step does.
+#[tokio::test]
+async fn a_file_in_one_piece_is_checked_without_another_thread() {
+    for sync in [false, true] {
+        let e = env();
+        let data = content(5)[..5000].to_vec();
+        let cl = chunk_list(&data);
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        w.set_sync(sync);
+        w.write_piece(0, 0, bytes(&data)).await.unwrap();
+        ready_at_once(w.complete_held(0))
+            .expect("the chunk was checked by the write")
+            .unwrap();
+        if sync {
+            assert!(ready_at_once(w.verify()).is_none(), "flushed off-thread");
+            continue;
+        }
+        let v = ready_at_once(w.verify())
+            .expect("nothing to do on the disk")
+            .unwrap();
+        v.commit(&entry(data.len() as u64), &OPTS).await.unwrap();
+        assert!(fs::read(final_path(&e.root)).unwrap() == data);
+    }
+}
+
+/// A chunk that came in one piece and does not match its hash is refused
+/// and asked for again; the right bytes are then taken. With and without
+/// memory to keep the piece in.
+#[tokio::test]
+async fn a_wrong_chunk_in_one_piece_is_refused_and_sent_again() {
+    for budget in [1 << 20, 0] {
+        let e = env();
+        let data = content(5)[..5000].to_vec();
+        let cl = chunk_list(&data);
+        let mut wrong = data.clone();
+        wrong[4000] ^= 1;
+        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+        w.set_piece_budget(PieceBudget::new(budget));
+        w.write_piece(0, 0, bytes(&wrong)).await.unwrap();
+        let err = w.complete_held(0).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(w.missing_chunks(), [0]);
+        w.write_piece(0, 0, bytes(&data)).await.unwrap();
+        w.complete_held(0).await.unwrap();
+        w.finalize(&entry(data.len() as u64), &OPTS).await.unwrap();
+        assert!(fs::read(final_path(&e.root)).unwrap() == data);
+    }
+}
+
 /// A sparse file of zeros only, in one piece: nothing is written, so the
 /// `.part` must get its size some other way.
 #[tokio::test]
