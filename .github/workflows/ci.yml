@@ -24,17 +24,19 @@ on:
         required: false
 
 # A new push to a pull request cancels the run of the push before it, which
-# frees its runners (the macOS ones are scarce). So does a new push to main:
-# after a burst of merges, one full run per merge held the runners and every
-# pull request waited behind them, while the newest run tests all the merges
-# at once (#927). Nothing needs a green run on each commit of main:
+# frees its runners (the macOS ones are scarce). Pushes to main share a group
+# too, but there the running one finishes, and only the newest push waits
+# behind it: one full run per merge held the runners and every pull request
+# waited behind them (#927), and cancelling the running one left main without
+# a finished run for hours when merges came fast (#988). The newest run tests
+# all the merges at once. Nothing needs a green run on each commit of main:
 # already-tested.sh and code-changed.sh look at pull request runs, and a
 # release is made from a prerelease run. Every other run gets a group of its
 # own and runs to the end: a push to a release branch, and a prerelease
 # run's call, whose event is its caller's (workflow_dispatch), not a push.
 concurrency:
   group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Read-only by default; a job that needs more says so itself. The release
 # gate grants its call of this workflow contents: read.
@@ -212,10 +214,6 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151,uv@0.13.8
           fallback: none
-      # check runs the workflow and release script tests here too (#720),
-      # whose tests with the real minisign fail without it when CI is set.
-      - name: Install minisign
-        run: .github/scripts/install-minisign.sh
       # The ReFS tests run only when IRSYNC_TEST_REFS names a folder on a
       # ReFS volume. The runner images have none so far (D: is NTFS), so
       # look for one with room, use it if there is, and else let those
@@ -237,7 +235,9 @@ jobs:
           } else {
             "No ReFS volume with 2 GB free: the ReFS tests skip"
           }
-      - name: Format, clippy, tests and the smoke run
+      # Without clippy, which typecheck runs for both targets, and without the
+      # script tests, which windows-scripts runs (#988).
+      - name: Format, tests and the smoke run
         env:
           # A netstress test that fails keeps its run folder here (#678).
           IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
@@ -258,6 +258,40 @@ jobs:
             ${{ runner.temp }}/netstress-failed/*/run/DST/config/state/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The tests in .github/scripts/tests on Windows (#720), which the workflows
+  # job runs on Linux and check on macOS. In a job of their own, next to the
+  # slow Windows ones, where they took 6 to 7 minutes (#988). On x86_64 only:
+  # they are Python, the same on both processors.
+  windows-scripts:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Newer Windows runner images have no unzip, which install-action needs
+      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
+      - name: Put an unzip on PATH
+        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
+      # uv runs the tests and the Python programs they run (#389).
+      - name: Install uv
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      # The tests with the real minisign fail without it when CI is set.
+      - name: Install minisign
+        run: .github/scripts/install-minisign.sh
+      - name: Workflow rule and release script tests
+        run: tools/ci.sh script-tests
 
   # Every target of every tier (tools/typecheck-targets) compiles, with
   # clippy and warnings as errors, on every change: Rust's Tier 2 promise
@@ -650,7 +684,7 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [changes, check, windows, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
+    needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

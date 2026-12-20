@@ -122,7 +122,8 @@ gh pr merge N --auto --merge
   with it when it merges. So turn auto-merge on from the bottom up, and only
   when every PR below has it or has merged. When a hold comes later, turn it
   off on every PR above too.
-- **When the newest finished run of `main` failed,** do not turn on
+- **When the newest finished run of `main` failed** (skip the cancelled
+  ones: a newer push took their place), do not turn on
   auto-merge until you know why. If no issue covers the failure, file one, or
   fix it when your change is the cause.
 - **Keep watching your PRs.** A failed run comes before new work on the
@@ -295,7 +296,9 @@ it, and `irsync` pulls it from a daemon on loopback into a copy that
 `filegen` changes the tree. `tools/ci.sh release-build` runs the same
 smoke run with the release archive's `irsync` and `fileset`. On Windows
 and macOS, `check` also runs the tests in `.github/scripts/tests`, which
-on Linux only the `workflows` job runs (#720). It needs
+on Linux only the `workflows` job runs (#720). On GitHub's Windows runners
+`check` leaves them to the `windows-scripts` job (`tools/ci.sh script-tests`)
+and clippy to `typecheck` (#988). It needs
 cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;

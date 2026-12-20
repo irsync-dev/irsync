@@ -21,7 +21,9 @@ local run and CI run the same commands.
                  fileset and irsync together. It needs only
                  cargo-nextest; the Python tests and the fuzz target
                  formatting are left out; the fuzz lock check runs, but
-                 not on GitHub, where Linux checks it. With no job,
+                 not on GitHub, where Linux checks it. On GitHub it
+                 leaves clippy to typecheck and the workflow rule tests
+                 to script-tests. With no job,
                  only check runs on Windows.
   deny           the dependency check (cargo deny, see deny.toml), for
                  the platforms irsync is built for
@@ -30,6 +32,9 @@ local run and CI run the same commands.
                  (deny-license-check.toml); on GitHub it blocks a
                  release, not a pull request
   workflows      the workflow rule tests, actionlint and zizmor
+  script-tests   only the tests of workflows, which check runs on macOS and
+                 Windows; CI runs them beside check on Windows; only when
+                 named
   shell-scripts  shellcheck on every shell script in the repository
   release-build  the release build for this machine's Linux musl target,
                  dist's global build, and our installer run on the result;
@@ -59,8 +64,8 @@ local run and CI run the same commands.
                  target/coverage and fails only when a test does; only
                  when named
 
-With no job it runs all of them but fuzz, miri, typecheck, quick and coverage,
-the short ones first.
+With no job it runs all of them but script-tests, fuzz, miri, typecheck, quick
+and coverage, the short ones first.
 fuzz-build runs on Linux only, release-build on Linux and Windows (by
 name only), freebsd-build on FreeBSD only, freebsd-cross on Linux (by name
 only); a run of everything leaves each out elsewhere.
@@ -101,8 +106,8 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
             "release-build"]
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
-JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "fuzz", "miri", "typecheck", "quick",
-        "coverage"]
+JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "script-tests", "fuzz", "miri", "typecheck",
+        "quick", "coverage"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -339,6 +344,10 @@ def needs_workflows():
     need("uv", ["uv", "--version"])
     need("actionlint", ["actionlint", "-version"])
     need("zizmor", ["zizmor", "--version"])
+
+
+def needs_script_tests():
+    need("uv", ["uv", "--version"])
 
 
 def needs_shell_scripts():
@@ -772,11 +781,15 @@ def job_check():
     # job runs on Linux. Here on macOS and Windows too, so CI runs them on
     # every system a developer may run them on, in jobs that run anyway
     # (#720), the Intel Mac's Tier 3 run included since minisign 2 has a
-    # build for it (#767).
-    if os_name in ("Windows", "Darwin"):
+    # build for it (#767). GitHub's Windows runners are the slowest, so there
+    # the windows-scripts job runs them beside this one, and typecheck runs
+    # this clippy for both Windows targets (#988).
+    githubs_windows = on_github and os_name == "Windows"
+    if os_name in ("Windows", "Darwin") and not githubs_windows:
         run(SCRIPT_TESTS)
-    run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
-         "--", "-D", "warnings"])
+    if not githubs_windows:
+        run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
+             "--", "-D", "warnings"])
     show_free_space()
     # Keeps the build without the otel feature compiling. Not on Windows,
     # whose runners are slow: what the feature turns off is the same code on
@@ -848,6 +861,12 @@ def job_deny_license_check():
 # a lock out of date fails the run; it is never resolved afresh.
 SCRIPT_TESTS = ["uv", "run", "--locked", "--project", ".github/scripts/tests",
                 "python", "-m", "unittest", "discover", "-s", ".github/scripts/tests"]
+
+
+def job_script_tests():
+    """The tests alone, for CI's windows-scripts job: its runner needs no
+    actionlint and no zizmor, which find the same on every system."""
+    run(SCRIPT_TESTS)
 
 
 def job_workflows():
@@ -1704,7 +1723,7 @@ def main(argv):
         elif arg in JOBS:
             jobs += f" {arg}"
         else:
-            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross fuzz miri typecheck quick coverage)")
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross script-tests fuzz miri typecheck quick coverage)")
             return 2
     if base is None:
         base = "origin/main"
