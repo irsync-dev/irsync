@@ -71,7 +71,9 @@ impl std::fmt::Display for ProfileName {
 /// other; only the fault build can change them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Acks {
-    /// irsync's setting: every packet, within 1 ms.
+    /// What irsync's client asks: every tenth packet, within 1 ms.
+    Batched,
+    /// What irsync's daemon asks: every packet, within 1 ms.
     Immediate,
     /// Every second packet, within 1 ms.
     Gentle,
@@ -85,10 +87,11 @@ impl FromStr for Acks {
 
     fn from_str(s: &str) -> anyhow::Result<Self> {
         match s {
+            "batched" => Ok(Self::Batched),
             "immediate" => Ok(Self::Immediate),
             "gentle" => Ok(Self::Gentle),
             "peer-default" => Ok(Self::PeerDefault),
-            _ => bail!("acks must be immediate, gentle or peer-default, got {s:?}"),
+            _ => bail!("acks must be batched, immediate, gentle or peer-default, got {s:?}"),
         }
     }
 }
@@ -96,6 +99,7 @@ impl FromStr for Acks {
 impl std::fmt::Display for Acks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Batched => "batched",
             Self::Immediate => "immediate",
             Self::Gentle => "gentle",
             Self::PeerDefault => "peer-default",
@@ -116,7 +120,7 @@ pub struct Spec {
 
 impl Spec {
     /// Parses `profile=<name>,side=<client|daemon>,seed=<u64>,stream=<u64>`
-    /// and an optional `acks=<immediate|gentle|peer-default>`; keys in any
+    /// and an optional `acks=<batched|immediate|gentle|peer-default>`; keys in any
     /// order, the first four required.
     pub fn parse(s: &str) -> anyhow::Result<Spec> {
         let (mut profile, mut side, mut seed, mut stream) = (None, None, None, None);
@@ -276,6 +280,7 @@ mod tests {
         assert_eq!(s.profile, ProfileName::LongRtt);
         assert_eq!(s.acks, None);
         for (v, want) in [
+            ("batched", Acks::Batched),
             ("immediate", Acks::Immediate),
             ("gentle", Acks::Gentle),
             ("peer-default", Acks::PeerDefault),

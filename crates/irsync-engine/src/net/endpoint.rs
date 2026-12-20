@@ -43,6 +43,10 @@ pub struct EndpointOpts {
     pub congestion: Congestion,
     /// The ciphers on offer.
     pub ciphers: Ciphers,
+    /// Ask the peer for one ACK per this many packets. The client's is its
+    /// `ack_every` setting; the daemon asks for every packet (ADR-0024,
+    /// decision 11).
+    pub ack_every: u32,
 }
 
 impl EndpointOpts {
@@ -60,6 +64,7 @@ impl EndpointOpts {
             portmap: false,
             congestion: Congestion::default(),
             ciphers: Ciphers::default(),
+            ack_every: 1,
         }
     }
 
@@ -77,6 +82,7 @@ impl EndpointOpts {
             portmap,
             congestion,
             ciphers,
+            ack_every,
         } = self;
         secret.public() == other.secret.public()
             && *relay == other.relay
@@ -85,6 +91,7 @@ impl EndpointOpts {
             && *portmap == other.portmap
             && *congestion == other.congestion
             && *ciphers == other.ciphers
+            && *ack_every == other.ack_every
     }
 }
 
@@ -190,41 +197,54 @@ pub const DIRECT_REQUIRED_CLOSE: (u32, &[u8]) = (
     b"this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own",
 );
 
-/// Ask the peer to ACK every packet, within 1 ms. A data stream holds one
-/// of the sender's send permits until `stopped()` resolves, which is when
-/// the peer has ACKed every byte (see `data_stream.rs`, where the permit is held
-/// across `stopped()`). With the default delayed ACKs (every second packet
-/// or 25 ms) all permits go idle together and the sender stalls for the
-/// delay.
-fn immediate_acks() -> AckFrequencyConfig {
+/// The client's `ack_every` when nothing sets it.
+pub const DEFAULT_ACK_EVERY: u32 = 10;
+
+/// Ask the peer for one ACK per `every` packets, and for every packet
+/// within 1 ms.
+///
+/// The 1 ms matters for speed. A data stream holds one of the sender's send
+/// permits until `stopped()` resolves, which is when the peer has ACKed
+/// every byte (see `data_stream.rs`, where the permit is held across
+/// `stopped()`). With the default delay of 25 ms all permits go idle
+/// together and the sender stalls for the delay.
+///
+/// `every` matters for CPU: each ACK costs both sides work, and a peer
+/// asked to ACK every packet may send one for every few it gets. A gap in
+/// the packets is still reported at once when it is large enough for the
+/// sender to treat the missing one as lost (`reordering_threshold`), so
+/// waiting for more packets does not delay resending.
+fn acks(every: u32) -> AckFrequencyConfig {
     let mut ack = AckFrequencyConfig::default();
-    ack.ack_eliciting_threshold(VarInt::from_u32(0));
+    // The threshold is how many packets may wait without an ACK.
+    ack.ack_eliciting_threshold(VarInt::from_u32(every.saturating_sub(1)));
     ack.max_ack_delay(Some(Duration::from_millis(1)));
     ack
 }
 
-/// The ACKs this endpoint asks of its peer: [`immediate_acks`], except
+/// The ACKs an endpoint asks of its peer: one per `every` packets, except
 /// that the fault build takes `acks=` from `IRSYNC_NETSIM` to measure the
 /// choices against each other.
-fn ack_frequency() -> Option<AckFrequencyConfig> {
+fn ack_frequency(every: u32) -> Option<AckFrequencyConfig> {
     #[cfg(feature = "netsim")]
     if let Ok(Some(spec)) = crate::net::netsim::active() {
-        return ack_frequency_for(spec.acks);
+        return ack_frequency_for(spec.acks, every);
     }
-    Some(immediate_acks())
+    Some(acks(every))
 }
 
-/// The ACK config for one fault-build choice; `None` is irsync's own.
+/// The ACK config for one fault-build choice; `None` is the endpoint's own.
 #[cfg(feature = "netsim")]
-fn ack_frequency_for(acks: Option<crate::net::netsim::Acks>) -> Option<AckFrequencyConfig> {
+fn ack_frequency_for(
+    choice: Option<crate::net::netsim::Acks>,
+    every: u32,
+) -> Option<AckFrequencyConfig> {
     use crate::net::netsim::Acks;
-    match acks {
-        None | Some(Acks::Immediate) => Some(immediate_acks()),
-        Some(Acks::Gentle) => {
-            let mut ack = AckFrequencyConfig::default();
-            ack.max_ack_delay(Some(Duration::from_millis(1)));
-            Some(ack)
-        }
+    match choice {
+        None => Some(acks(every)),
+        Some(Acks::Batched) => Some(acks(DEFAULT_ACK_EVERY)),
+        Some(Acks::Immediate) => Some(acks(1)),
+        Some(Acks::Gentle) => Some(acks(2)),
         Some(Acks::PeerDefault) => None,
     }
 }
@@ -233,10 +253,10 @@ fn ack_frequency_for(acks: Option<crate::net::netsim::Acks>) -> Option<AckFreque
 const STREAM_WINDOW: u32 = 8 * MIB;
 
 /// QUIC transport tuned for bulk transfer: 60 s idle, 5 s keep-alive, large
-/// windows, the congestion controller `congestion`, and immediate ACKs
-/// asked of the peer (see [`immediate_acks`]).
+/// windows, the congestion controller `congestion`, and an ACK for every
+/// packet asked of the peer (see [`acks`]).
 pub fn transport_config(congestion: Congestion) -> QuicTransportConfig {
-    transport_config_with(STREAM_WINDOW, congestion, ack_frequency())
+    transport_config_with(STREAM_WINDOW, congestion, ack_frequency(1))
 }
 
 /// [`transport_config`] with each stream's receive window `stream_window`
@@ -271,6 +291,7 @@ pub fn client_endpoint_opts(secret: SecretKey, dial: &Dial) -> EndpointOpts {
     if !dial.address.is_empty() {
         return EndpointOpts {
             congestion: dial.congestion,
+            ack_every: dial.ack_every,
             ..EndpointOpts::isolated(secret)
         };
     }
@@ -285,6 +306,7 @@ pub fn client_endpoint_opts(secret: SecretKey, dial: &Dial) -> EndpointOpts {
         portmap: true,
         congestion: dial.congestion,
         ciphers: Ciphers::default(),
+        ack_every: dial.ack_every,
     }
 }
 
@@ -306,6 +328,7 @@ pub fn daemon_endpoint_opts(
         portmap: cfg.portmap,
         congestion: cfg.congestion,
         ciphers: cfg.ciphers,
+        ack_every: 1,
     }
 }
 
@@ -326,7 +349,8 @@ pub async fn build_endpoint(opts: EndpointOpts) -> Result<Endpoint, NetError> {
         let wire = crate::net::netsim::WireChoice::Udp(bind);
         return build_netsim_endpoint(opts, spec, wire).await;
     }
-    let transport = transport_config(opts.congestion);
+    let acks = ack_frequency(opts.ack_every);
+    let transport = transport_config_with(STREAM_WINDOW, opts.congestion, acks);
     build(
         opts,
         transport,
@@ -345,7 +369,7 @@ pub async fn build_netsim_endpoint(
     spec: &crate::net::netsim::Spec,
     wire: crate::net::netsim::WireChoice,
 ) -> Result<Endpoint, NetError> {
-    let acks = ack_frequency_for(spec.acks);
+    let acks = ack_frequency_for(spec.acks, opts.ack_every);
     let transport = transport_config_with(STREAM_WINDOW, opts.congestion, acks);
     let custom = crate::net::netsim::transport(spec, wire);
     build(opts, transport, Some(custom)).await
@@ -359,7 +383,8 @@ pub async fn build_endpoint_with_stream_window(
     opts: EndpointOpts,
     stream_window: u32,
 ) -> Result<Endpoint, NetError> {
-    let transport = transport_config_with(stream_window, opts.congestion, ack_frequency());
+    let acks = ack_frequency(opts.ack_every);
+    let transport = transport_config_with(stream_window, opts.congestion, acks);
     build(
         opts,
         transport,
@@ -471,21 +496,20 @@ mod netsim_tests {
 
     #[test]
     fn each_ack_choice_asks_the_peer_for_its_setting() {
-        let show = |a| format!("{:?}", ack_frequency_for(a));
-        let immediate = format!("{:?}", Some(immediate_acks()));
-        assert!(
-            immediate.contains("ack_eliciting_threshold: 0"),
-            "{immediate}"
+        let show = |a| format!("{:?}", ack_frequency_for(a, 1));
+        for (acks, threshold) in [(Acks::Batched, 9), (Acks::Immediate, 0), (Acks::Gentle, 1)] {
+            let shown = show(Some(acks));
+            assert!(
+                shown.contains(&format!("ack_eliciting_threshold: {threshold},")),
+                "{shown}"
+            );
+            assert!(shown.contains("max_ack_delay: Some(1ms)"), "{shown}");
+        }
+        assert_eq!(show(None), show(Some(Acks::Immediate)));
+        assert_eq!(
+            format!("{:?}", ack_frequency_for(None, DEFAULT_ACK_EVERY)),
+            show(Some(Acks::Batched))
         );
-        assert!(
-            immediate.contains("max_ack_delay: Some(1ms)"),
-            "{immediate}"
-        );
-        assert_eq!(show(None), immediate);
-        assert_eq!(show(Some(Acks::Immediate)), immediate);
-        let gentle = show(Some(Acks::Gentle));
-        assert!(gentle.contains("ack_eliciting_threshold: 1"), "{gentle}");
-        assert!(gentle.contains("max_ack_delay: Some(1ms)"), "{gentle}");
         assert_eq!(show(Some(Acks::PeerDefault)), "None");
     }
 }

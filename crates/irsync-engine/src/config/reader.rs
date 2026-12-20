@@ -12,8 +12,8 @@ use super::exports::{name_problem, not_absolute};
 use super::names::{invalid_name, valid_name};
 use super::servers::beside_address;
 use super::settings::{
-    listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Ciphers, Congestion,
-    OtlpProtocol, PqKeyExchange, Relay, Spelled,
+    ack_every_problem, listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Ciphers,
+    Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled,
 };
 use super::{duration, expand_tilde, keys, line_of, ConfigError};
 use crate::identity::parse_endpoint_id;
@@ -62,6 +62,8 @@ struct RawDefaults {
     dns: Option<bool>,
     mdns: Option<bool>,
     congestion: Option<Text<Congestion>>,
+    #[serde(default, deserialize_with = "de_opt_ack_every")]
+    ack_every: Option<u32>,
     pq_key_exchange: Option<Text<PqKeyExchange>>,
     #[serde(default, deserialize_with = "de_opt_duration")]
     idle_timeout: Option<Duration>,
@@ -115,6 +117,8 @@ struct RawServer {
     dns: Option<bool>,
     mdns: Option<bool>,
     congestion: Option<Text<Congestion>>,
+    #[serde(default, deserialize_with = "de_opt_ack_every")]
+    ack_every: Option<u32>,
     pq_key_exchange: Option<Text<PqKeyExchange>>,
     #[serde(default, deserialize_with = "de_opt_parallel")]
     parallel: Option<u32>,
@@ -226,6 +230,15 @@ fn de_opt_duration<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Duration>, 
 fn de_opt_parallel<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     let n = u32::deserialize(d)?;
     if let Some(problem) = parallel_problem(n) {
+        return Err(serde::de::Error::custom(problem));
+    }
+    Ok(Some(n))
+}
+
+/// `ack_every`: one ACK per at least one packet.
+fn de_opt_ack_every<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let n = u32::deserialize(d)?;
+    if let Some(problem) = ack_every_problem(n) {
         return Err(serde::de::Error::custom(problem));
     }
     Ok(Some(n))
@@ -389,6 +402,7 @@ fn defaults(r: RawDefaults) -> pb::Defaults {
         dns: r.dns,
         mdns: r.mdns,
         congestion: r.congestion.map(number),
+        ack_every: r.ack_every,
         pq_key_exchange: r.pq_key_exchange.map(number),
         idle_timeout: r.idle_timeout.map(duration::to_proto),
         direct_timeout: r.direct_timeout.map(duration::to_proto),
@@ -481,6 +495,7 @@ fn servers(
             endpoint_id,
             relay: r.relay.map(|r| r.0),
             congestion: r.congestion.map(number),
+            ack_every: r.ack_every,
             pq_key_exchange: r.pq_key_exchange.map(number),
             address,
             address_set,

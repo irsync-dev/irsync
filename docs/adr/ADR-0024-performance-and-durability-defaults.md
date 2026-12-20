@@ -24,9 +24,10 @@ received file is not flushed to disk unless `--fsync` or an export's
 `fsync = true` asks for it, as in rsync. A sender hashes 128 files at
 once (large ones four at a time), walks with 16 threads and keeps 128 data
 streams open. The transport uses BBR, with `congestion = "cubic"` as a
-setting, and asks the peer to acknowledge every packet at once. When a
-kernel gives irsync's UDP sockets less buffer than they ask for, the
-client says so, for both machines. Several tries that measured no better,
+setting. The daemon asks its peer to acknowledge every packet at once, the
+client every tenth packet (`ack_every`), both within 1 ms. When a kernel gives irsync's
+UDP sockets less buffer than they ask for, the client says so, for both
+machines. Several tries that measured no better,
 or worse, were not merged, and are recorded here so nobody repeats them
 blind.
 
@@ -625,8 +626,9 @@ did not slow anything down here.
 
 **True today.** The three choices are still in the fault build:
 `ack_frequency_for` in `crates/irsync-engine/src/net/endpoint.rs` and
-`Acks` in `crates/irsync-engine/src/net/netsim.rs`. A normal build
-always asks for immediate ACKs; there is no user setting.
+`Acks` in `crates/irsync-engine/src/net/netsim.rs`. Since decision 11 only
+the daemon asks for immediate ACKs, and the client's number is a setting,
+`ack_every`.
 
 ### 7. BBR stays the default despite a stall after a quiet spell (2026-11-09)
 
@@ -967,6 +969,78 @@ limits), and which book page holds the section.
 - The section is in `book/src/how-to/troubleshooting.md`; the field is
   described in `book/src/reference/protocol.md`.
 
+### 11. The client asks for an ACK every tenth packet (2026-12-20)
+
+The client now asks the daemon to ACK every tenth packet, still within
+1 ms. The daemon keeps asking for every packet. This changes decisions 2
+and 6 for what the client sends: a push. Issue [#384](https://github.com/irsync-dev/irsync/issues/384).
+
+**Why.** Each ACK costs the sender CPU. In a profile of a push over a real
+link, handling ACKs took 17.6% of the client's CPU. The stall of decision
+2 comes from the 25 ms delay, and that stays at 1 ms.
+
+**Measured on a real link** (2.5 GB, 77,373 entries, about 150 ms round
+trip, one CPU on each machine, the builds' runs alternating). Only the
+client's setting changed. Medians:
+
+| aragorn to gimli | every packet (4 runs) | every 10th (3 runs) | every 32nd (4 runs) |
+| --- | --- | --- | --- |
+| Client CPU | 168.7 s | 151.1 s | 145.9 s |
+| Daemon CPU (one run fewer for the first and last) | 90.0 s | 85.2 s | 84.6 s |
+| Wall time | 215 s | 215 s | 219 s |
+| Packets the client received | 450,000 | 225,000 | 181,000 |
+
+In the other direction it made no difference (client CPU 62.5 s and
+60.1 s, 4 runs each): that daemon took packets in large batches and
+answered 1.8 million of them with about 24,000, whatever it was asked.
+What the setting saves depends on how the receiving machine gets its
+packets.
+
+Every 32nd packet saved little more than every tenth, so we took the
+smaller step.
+
+**Why not the daemon too.** With the setting on both sides, the rig showed
+pulls over `dsl-video` 8% slower on average over 39 seeds (95% interval:
+1% faster to 18% slower; median 3% slower). That does not prove harm, and
+we did not find a cause, but a pull gains nothing for #384, so it keeps
+its ACKs. Pushes over `dsl-video` took the same time (8 seeds, within 3%),
+and `long-rtt` showed no pattern in either direction (3 seeds).
+
+**Small files on loopback**, the workload of decision 2, were no slower:
+4475 ms against 4845 ms, medians of 10 runs on a busy machine. The
+peer's default of 25 ms was no slower there either (4625 ms), so this
+workload no longer shows the stall, and the test says little about it.
+
+**Measured on a fast link:** a Mac (M4 Max) to a Linux machine on the same
+network, about 930 Mbit/s by iperf3. CPU of sender / receiver, medians of 4
+runs each:
+
+| One ACK per | 8 files of 512 MiB | 2.5 GB in 37,629 files |
+| --- | --- | --- |
+| 1 packet | 28.8 / 77.8 s | 157 / 80.7 s |
+| 10 packets | 23.0 / 44.7 s | 159 / 67.9 s |
+| 32 packets | 27.6 / 44.2 s | 168 / 66.8 s |
+| 64 packets | 30.6 / 46.2 s | 172 / 65.9 s |
+| 1 ms, no count | 27.5 / 44.5 s | 169 / 67.6 s |
+
+Other work on the Linux machine disturbed some of the runs. The time taken
+showed no clear difference between the settings. Ten packets took most of
+what there was to save; more saved the receiver almost nothing and the
+sender nothing.
+
+**A fixed number, not an adaptive one.** The 1 ms already adapts to slow
+links: below about 115 Mbit/s fewer than ten full packets arrive in 1 ms, so
+the timer decides, and above it the count does. The table shows nothing left
+for a number that grows with the speed to save, at least up to 1 Gbit/s. noq
+also takes the number once, when the connection is set up, and has no call
+to change it later.
+
+**The setting.** `ack_every`, in `[defaults]` and `[servers.NAME]`, is the
+number of packets per ACK: 10 unless set, at least 1. It has no
+command-line flag, like `congestion`, and the daemon has none, since pulls
+keep an ACK for every packet. Not measured: links above 1 Gbit/s, and a
+Linux sender at this speed. The setting is there to try them.
+
 ## Consequences
 
 ### What gets better
@@ -986,6 +1060,8 @@ limits), and which book page holds the section.
   times with one setting.
 - A capped UDP buffer, which cost a factor of three on a long link, is
   now named with its fix.
+- A push costs the client about 10% less CPU when the daemon's machine
+  takes packets in small batches (decision 11).
 
 ### What gets worse, or harder
 
@@ -1004,8 +1080,9 @@ limits), and which book page holds the section.
   many as before, and its blocking pool can grow to 512 threads. The
   handoffs between those threads cost CPU: a cap of 8 would have saved
   25% of the daemon's CPU on a 32-core machine.
-- Immediate ACKs put more packets on the return path: 5% more on the
-  90 ms link, and 36% more than the peer's default on a 1 Mbit/s uplink.
+- On a pull, immediate ACKs put more packets on the return path: 5% more
+  on the 90 ms link, and 36% more than the peer's default on a 1 Mbit/s
+  uplink.
 - With BBR, a push up a line whose download is busy uses about half the
   uplink.
 
@@ -1096,7 +1173,9 @@ log named some builds by short hashes (`f80a77e`, `ffea8b1`, `ac13135`,
 `d89c63e`, `e9ce098`, `8ed0392`, `88a06c9`, `8cefd29`) that today's
 history no longer has; the commits named in this ADR are today's.
 
-- Immediate ACKs: `b0ae0174` (2026-11-07).
+- Immediate ACKs: `b0ae0174` (2026-11-07). Every tenth packet from the
+  client: `ack_every` in `crates/irsync-engine/src/net/endpoint.rs` and
+  `crates/irsync-engine/src/config/` (2026-12-20), for [#384](https://github.com/irsync-dev/irsync/issues/384).
 - `--fsync` and no flush by default: `490dc12e` (2026-11-08). The
   export flag `irsync export add --fsync`: [#303](https://github.com/irsync-dev/irsync/pull/303).
 - Walk and listing on threads of their own: `d560c928` (2026-11-08).

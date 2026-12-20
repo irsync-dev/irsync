@@ -249,7 +249,7 @@ IRSYNC_NETSIM=profile=<name>,side=<client|daemon>,seed=<n>,stream=<n>
 ```
 
 All four keys are required, in any order. A bad value is an error, not
-ignored. An optional fifth key, `acks=<immediate|gentle|peer-default>`,
+ignored. An optional fifth key, `acks=<batched|immediate|gentle|peer-default>`,
 changes the ACKs this side asks of the other; see `--acks` under
 [Command line](#command-line).
 
@@ -362,7 +362,7 @@ irsync-netstress [OPTIONS] --direction <DIRECTION> --profile <PROFILE> <ROOT> [-
 | `--max-file-size <SIZE>` | Passed to filegen: the largest single file. | the profile's |
 | `--filegen-set <KEY=VALUE>` | An extra filegen `--set` for every filegen run; repeatable. | none |
 | `--congestion <bbr\|cubic>` | Write `congestion = "<NAME>"` into both the daemon's and the client's config, so both directions use that congestion control. | irsync's (`bbr`) |
-| `--acks <immediate\|gentle\|peer-default>` | The ACKs each side asks of the other: `immediate` (every packet, within 1 ms), `gentle` (every second packet, within 1 ms) or `peer-default` (nothing asked: every second packet or after 25 ms). For measuring them against each other. | irsync's (`immediate`) |
+| `--acks <batched\|immediate\|gentle\|peer-default>` | The ACKs each side asks of the other: `batched` (every tenth packet, within 1 ms), `immediate` (every packet, within 1 ms), `gentle` (every second packet, within 1 ms) or `peer-default` (nothing asked: every second packet or after 25 ms). For measuring them against each other. | irsync's (the client asks for `batched`, the daemon for `immediate`) |
 | `--log-level <LEVEL>` | Log level for the daemon and the client. | `debug` |
 | `--keep-going` | Carry on after a failed iteration instead of stopping. | off |
 | `--irsync`, `--filegen`, `--fileset <PATH>` | Use this binary instead of looking one up. The tools are looked up next to `irsync-netstress` first, then on `PATH`. | lookup |

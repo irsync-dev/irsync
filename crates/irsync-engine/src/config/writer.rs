@@ -100,6 +100,7 @@ fn defaults(c: &pb::Defaults) -> Keys<'_> {
     k.bool("dns", c.dns);
     k.bool("mdns", c.mdns);
     k.string("congestion", c.congestion.and_then(spelled::<Congestion>));
+    k.int("ack_every", c.ack_every);
     k.string(
         "pq_key_exchange",
         c.pq_key_exchange.and_then(spelled::<PqKeyExchange>),
@@ -160,6 +161,7 @@ fn server(s: &pb::ServerEntry) -> Keys<'_> {
     k.bool("dns", s.dns);
     k.bool("mdns", s.mdns);
     k.string("congestion", s.congestion.and_then(spelled::<Congestion>));
+    k.int("ack_every", s.ack_every);
     k.string(
         "pq_key_exchange",
         s.pq_key_exchange.and_then(spelled::<PqKeyExchange>),

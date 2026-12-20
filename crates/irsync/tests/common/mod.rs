@@ -168,6 +168,7 @@ pub fn offline_opts() -> EndpointOpts {
         portmap: false,
         congestion: Default::default(),
         ciphers: Default::default(),
+        ack_every: 1,
     }
 }
 
