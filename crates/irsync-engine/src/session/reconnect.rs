@@ -29,7 +29,7 @@ use crate::telemetry::{phase, Phase, PhaseKind};
 
 mod machine;
 
-use machine::{ClientConn, Fail, Failure, Step};
+use machine::{ClientConn, Event, Fail, Failure, Step};
 
 /// How long to keep trying, and how long to wait between attempts.
 #[derive(Debug, Clone)]
@@ -76,17 +76,27 @@ impl Default for ReconnectOpts {
 }
 
 impl ReconnectOpts {
-    /// The wait before reconnect `attempt` (1-based): exponential, capped
-    /// at `backoff_max`, then up to a quarter of jitter on top (so clients
-    /// at the cap do not synchronise); never below `backoff_min`.
-    fn delay(&self, attempt: u32) -> Duration {
+    /// The wait before reconnect `attempt` (1-based), before jitter:
+    /// exponential, capped at `backoff_max`; never below `backoff_min`.
+    fn backoff(&self, attempt: u32) -> Duration {
         let exp = self
             .backoff_min
             .saturating_mul(1u32 << attempt.saturating_sub(1).min(16));
-        let base = exp.min(self.backoff_max).max(self.backoff_min);
-        let jitter = getrandom::u32().expect("the system's random source");
-        base + base.mul_f64(f64::from(jitter % 1000) / 4000.0)
+        exp.min(self.backoff_max).max(self.backoff_min)
     }
+
+    /// [`Self::backoff`] with up to a quarter of jitter on top (so clients
+    /// at the cap do not synchronise).
+    fn delay(&self, attempt: u32) -> Duration {
+        let base = self.backoff(attempt);
+        base + jitter(base / 4)
+    }
+}
+
+/// A random share of `max`, in thousandths.
+fn jitter(max: Duration) -> Duration {
+    let r = getrandom::u32().expect("the system's random source");
+    max.mul_f64(f64::from(r % 1000) / 1000.0)
 }
 
 /// One outage: from the first connection lost since the session last made
@@ -97,7 +107,7 @@ impl ReconnectOpts {
 /// moved no data and placed no file does not end it, so a daemon that
 /// accepts and then drops every connection cannot keep the client retrying
 /// past `max`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Outage {
     start: Instant,
     /// Failed connections since the last progress (sets the backoff).
@@ -159,7 +169,7 @@ pub enum ConnState {
 }
 
 /// What a failed attempt's error means.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Next {
     /// The connection failed underneath the session: dial again.
     Retry,
@@ -736,7 +746,7 @@ async fn attempts(
         *connecting.lock().unwrap() = Some(connect);
         let (res, conn) = match dialled {
             Ok(conn) => {
-                st.connected();
+                st.step(Event::Connected, Instant::now(), &opts);
                 key_exchange = crate::net::key_exchange(&conn);
                 tracing::info!(
                     key_exchange = key_exchange.as_deref().unwrap_or("unknown"),
@@ -792,13 +802,14 @@ async fn attempts(
             acked: tried.acked,
             progress: tried.progress.load(Ordering::Relaxed),
         };
-        let wait = match st.failed(failure, Instant::now(), &opts) {
+        let wait = match st.step(Event::Failed(failure), Instant::now(), &opts) {
             Step::Fresh => {
                 // Gone on the daemon (finished or expired): start over at once.
                 tracing::warn!(error = %format!("{err:#}"), "the daemon does not know the session; starting a new one");
                 continue;
             }
-            Step::Redial { wait } => wait,
+            Step::Redial { wait, jitter } => wait + self::jitter(jitter),
+            Step::RunSession => unreachable!("a failed attempt runs no session"),
             Step::Fail(Fail::ClosedByDaemon { code, reason }) => {
                 return Err(anyhow::anyhow!(describe_close(
                     code,

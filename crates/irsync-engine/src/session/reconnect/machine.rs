@@ -1,8 +1,9 @@
-//! The client's connection as a state machine: the rows of "The client's
-//! connection" in the book's protocol chapter that decide what happens after
-//! an attempt fails. [`ClientConn::failed`] makes that decision from what
-//! the attempt reported, reading no files and touching no network; the loop
-//! in [`super::attempts`] dials, runs the session, logs and waits.
+//! The client's connection as a state machine (ADR-0061): the rows of
+//! "The client's connection" in the book's protocol chapter that decide what
+//! happens after a dial goes through or an attempt fails. [`ClientConn::step`]
+//! makes each move from the event and the time it is given, reading no files,
+//! touching no network, reading no clock and drawing no random numbers; the
+//! loop in [`super::attempts`] dials, runs the session, logs and waits.
 
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use tokio::time::Instant;
 use super::{ConnState, Next, Outage, ReconnectOpts};
 
 /// What the client knows about its connection between attempts.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct ClientConn {
     /// The session to resume on the next `Hello` (`None`: a new one).
     pub(super) session: Option<[u8; 16]>,
@@ -21,14 +22,26 @@ pub(super) struct ClientConn {
     /// after `dial_retries`, and each dial is bounded by
     /// `first_dial_timeout`.
     pub(super) reached: bool,
-    /// The daemon has acknowledged a session in this run: a later close for
-    /// want of a direct path is then a lost connection, not final.
+    /// The daemon has acknowledged a session in this run (it got past both
+    /// sides' relay guards): a later close for want of a direct path is
+    /// then a lost connection, not final. A client's own wait passing is
+    /// not enough, or a daemon that never sees a direct path would be
+    /// redialled for the whole `max`.
     pub(super) acked: bool,
     outage: Outage,
 }
 
+/// What arrives or finishes, as the book's "When" column names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Event {
+    /// A dial went through.
+    Connected,
+    /// An attempt (a dial, or a session on a connection) failed.
+    Failed(Failure),
+}
+
 /// How an attempt that did not finish the session ended.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Failure {
     /// What its error means ([`super::classify`]).
     pub(super) next: Next,
@@ -38,20 +51,24 @@ pub(super) struct Failure {
     pub(super) progress: bool,
 }
 
-/// What to do after a failed attempt.
-#[derive(Debug, PartialEq, Eq)]
+/// What the loop must do next.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Step {
+    /// Run the session on the connection (Saying hello, then Connected).
+    RunSession,
     /// The daemon does not know the session: dial again at once, for a new
     /// one.
     Fresh,
-    /// Wait out the backoff, then dial again (Waiting to redial → Dialling).
-    Redial { wait: Duration },
+    /// Wait `wait` plus a random share of up to `jitter`, then dial again
+    /// (Waiting to redial, then Dialling). The two together never run past
+    /// the end of the outage budget.
+    Redial { wait: Duration, jitter: Duration },
     /// Give up (Failed).
     Fail(Fail),
 }
 
 /// Why the run gave up.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Fail {
     /// The daemon closed the connection with a final answer.
     ClosedByDaemon { code: u32, reason: String },
@@ -91,14 +108,19 @@ impl ClientConn {
         opts.first_dial_timeout.filter(|_| !self.reached)
     }
 
-    /// A dial went through.
-    pub(super) fn connected(&mut self) {
-        self.reached = true;
+    /// One move: `ev` happened at `now`. On [`Step::Redial`] the attempt
+    /// count has moved on to the coming dial.
+    pub(super) fn step(&mut self, ev: Event, now: Instant, opts: &ReconnectOpts) -> Step {
+        match ev {
+            Event::Connected => {
+                self.reached = true;
+                Step::RunSession
+            }
+            Event::Failed(f) => self.failed(f, now, opts),
+        }
     }
 
-    /// An attempt failed at `now`: what to do next. On [`Step::Redial`] the
-    /// attempt count has moved on to the coming dial.
-    pub(super) fn failed(&mut self, f: Failure, now: Instant, opts: &ReconnectOpts) -> Step {
+    fn failed(&mut self, f: Failure, now: Instant, opts: &ReconnectOpts) -> Step {
         if f.acked.is_some() {
             self.session = f.acked;
             self.acked = true;
@@ -128,11 +150,14 @@ impl ClientConn {
             });
         }
         self.attempt += 1;
-        // Never sleep past the end of the outage budget: one last try then.
-        let wait = opts
-            .delay(self.outage.failures)
-            .min(self.outage.remaining(now, opts.max));
-        Step::Redial { wait }
+        // Never wait past the end of the outage budget: one last try then.
+        let left = self.outage.remaining(now, opts.max);
+        let base = opts.backoff(self.outage.failures);
+        let wait = base.min(left);
+        Step::Redial {
+            wait,
+            jitter: (base / 4).min(left - wait),
+        }
     }
 }
 
@@ -148,6 +173,9 @@ fn after_daemon_close(code: u32, reason: String, acked: bool) -> Next {
         Next::ClosedByDaemon { code, reason }
     }
 }
+
+#[cfg(test)]
+mod model;
 
 /// The rows of "The client's connection" that follow a failed attempt, one
 /// test per row or two, on a clock that does not move unless a test moves
@@ -190,8 +218,19 @@ mod tests {
     /// A connection that was made, so the dial retries no longer count.
     fn reached(stored: Option<[u8; 16]>, t0: Instant) -> ClientConn {
         let mut c = ClientConn::new(stored, t0);
-        c.connected();
+        connect(&mut c);
         c
+    }
+
+    fn fail(c: &mut ClientConn, f: Failure, now: Instant, o: &ReconnectOpts) -> Step {
+        c.step(Event::Failed(f), now, o)
+    }
+
+    fn connect(c: &mut ClientConn) {
+        assert_eq!(
+            c.step(Event::Connected, Instant::now(), &opts()),
+            Step::RunSession
+        );
     }
 
     fn redials(step: &Step) -> bool {
@@ -214,7 +253,7 @@ mod tests {
         };
         let mut c = ClientConn::new(None, Instant::now());
         assert_eq!(c.dial_limit(&o), Some(Duration::from_secs(15)));
-        c.connected();
+        connect(&mut c);
         assert_eq!(c.dial_limit(&o), None);
     }
 
@@ -223,17 +262,18 @@ mod tests {
         let t0 = Instant::now();
         let mut c = reached(None, t0);
         let o = opts();
-        let mut last = Duration::ZERO;
-        for n in 1..=5 {
-            let Step::Redial { wait } = c.failed(lost(), t0, &o) else {
-                panic!("gave up at failure {n}");
-            };
+        for n in 1..=8u32 {
+            // 1 s doubling up to 60 s, plus up to a quarter of jitter.
+            let base = Duration::from_secs((1u64 << (n - 1)).min(60));
+            assert_eq!(
+                fail(&mut c, lost(), t0, &o),
+                Step::Redial {
+                    wait: base,
+                    jitter: base / 4
+                },
+                "failure {n}"
+            );
             assert_eq!(c.dialling(), ConnState::Reconnecting { attempt: n });
-            // 1 s doubling, plus up to a quarter of jitter.
-            let base = Duration::from_secs(1 << (n - 1));
-            assert!(wait >= base && wait <= base.mul_f64(1.25), "{n}: {wait:?}");
-            assert!(wait > last, "{n}: {wait:?} after {last:?}");
-            last = wait;
         }
     }
 
@@ -245,15 +285,25 @@ mod tests {
             max: Duration::from_secs(10),
             ..opts()
         };
-        assert!(redials(&c.failed(lost(), t0, &o)));
-        let near_end = t0 + Duration::from_millis(9_700);
-        for _ in 0..4 {
-            let step = c.failed(lost(), near_end, &o);
-            assert!(
-                matches!(step, Step::Redial { wait } if wait <= Duration::from_millis(300)),
-                "{step:?}"
-            );
-        }
+        assert!(redials(&fail(&mut c, lost(), t0, &o)));
+        // 8 s into the outage the next wait (2 s) and its jitter fit
+        // exactly; after that only the 2 s that are left.
+        let at8 = t0 + Duration::from_secs(8);
+        assert_eq!(
+            fail(&mut c, lost(), at8, &o),
+            Step::Redial {
+                wait: Duration::from_secs(2),
+                jitter: Duration::ZERO
+            }
+        );
+        let at9 = t0 + Duration::from_millis(9_700);
+        assert_eq!(
+            fail(&mut c, lost(), at9, &o),
+            Step::Redial {
+                wait: Duration::from_millis(300),
+                jitter: Duration::ZERO
+            }
+        );
     }
 
     #[test]
@@ -261,9 +311,9 @@ mod tests {
         let t0 = Instant::now();
         let mut c = reached(None, t0);
         let o = opts();
-        assert!(redials(&c.failed(lost(), t0, &o)));
+        assert!(redials(&fail(&mut c, lost(), t0, &o)));
         let late = t0 + o.max;
-        assert_eq!(c.failed(lost(), late, &o), Step::Fail(Fail::OutageOver));
+        assert_eq!(fail(&mut c, lost(), late, &o), Step::Fail(Fail::OutageOver));
     }
 
     #[test]
@@ -274,7 +324,7 @@ mod tests {
             max: Duration::ZERO,
             ..opts()
         };
-        assert_eq!(c.failed(lost(), t0, &o), Step::Fail(Fail::OutageOver));
+        assert_eq!(fail(&mut c, lost(), t0, &o), Step::Fail(Fail::OutageOver));
     }
 
     #[test]
@@ -282,18 +332,20 @@ mod tests {
         let t0 = Instant::now();
         let mut c = reached(None, t0);
         let o = opts();
-        assert!(redials(&c.failed(lost(), t0, &o)));
+        assert!(redials(&fail(&mut c, lost(), t0, &o)));
         // Past the outage budget, but this connection moved data.
         let later = t0 + o.max + Duration::from_secs(1);
         let moved = Failure {
             progress: true,
             ..lost()
         };
-        let step = c.failed(moved, later, &o);
         // The backoff starts over at 1 s too.
-        assert!(
-            matches!(step, Step::Redial { wait } if wait < Duration::from_millis(1300)),
-            "{step:?}"
+        assert_eq!(
+            fail(&mut c, moved, later, &o),
+            Step::Redial {
+                wait: Duration::from_secs(1),
+                jitter: Duration::from_millis(250)
+            }
         );
     }
 
@@ -303,10 +355,10 @@ mod tests {
         let mut c = ClientConn::new(None, t0);
         let o = opts();
         for n in 1..=o.dial_retries {
-            assert!(redials(&c.failed(lost(), t0, &o)), "retry {n}");
+            assert!(redials(&fail(&mut c, lost(), t0, &o)), "retry {n}");
         }
         assert_eq!(
-            c.failed(lost(), t0, &o),
+            fail(&mut c, lost(), t0, &o),
             Step::Fail(Fail::RetriesUsed {
                 tries: o.dial_retries + 1
             })
@@ -318,10 +370,10 @@ mod tests {
         let t0 = Instant::now();
         let mut c = ClientConn::new(None, t0);
         let o = opts();
-        assert!(redials(&c.failed(lost(), t0, &o)));
-        c.connected();
+        assert!(redials(&fail(&mut c, lost(), t0, &o)));
+        connect(&mut c);
         for n in 0..3 * o.dial_retries {
-            assert!(redials(&c.failed(lost(), t0, &o)), "redial {n}");
+            assert!(redials(&fail(&mut c, lost(), t0, &o)), "redial {n}");
         }
     }
 
@@ -330,13 +382,13 @@ mod tests {
         let t0 = Instant::now();
         let mut c = reached(Some(ID), t0);
         let o = opts();
-        assert_eq!(c.failed(because(Next::Fresh), t0, &o), Step::Fresh);
+        assert_eq!(fail(&mut c, because(Next::Fresh), t0, &o), Step::Fresh);
         assert_eq!(c.session, None);
         // No wait, and no redial counted.
         assert_eq!(c.attempt, 0);
         // A new session the daemon does not know is not retried again.
         assert_eq!(
-            c.failed(because(Next::Fresh), t0, &o),
+            fail(&mut c, because(Next::Fresh), t0, &o),
             Step::Fail(Fail::Error)
         );
     }
@@ -346,7 +398,7 @@ mod tests {
         let t0 = Instant::now();
         let mut c = reached(Some(ID), t0);
         assert_eq!(
-            c.failed(because(Next::Fatal), t0, &opts()),
+            fail(&mut c, because(Next::Fatal), t0, &opts()),
             Step::Fail(Fail::Error)
         );
     }
@@ -361,7 +413,7 @@ mod tests {
                 reason: "why".into(),
             };
             assert_eq!(
-                c.failed(because(next), t0, &opts()),
+                fail(&mut c, because(next), t0, &opts()),
                 Step::Fail(Fail::ClosedByDaemon {
                     code,
                     reason: "why".into()
@@ -374,7 +426,7 @@ mod tests {
     fn no_direct_path_before_any_hello_ack_fails() {
         let t0 = Instant::now();
         let mut c = reached(None, t0);
-        let step = c.failed(because(direct_required()), t0, &opts());
+        let step = fail(&mut c, because(direct_required()), t0, &opts());
         assert!(
             matches!(step, Step::Fail(Fail::ClosedByDaemon { code: 2, .. })),
             "{step:?}"
@@ -390,8 +442,13 @@ mod tests {
             acked: Some(ID),
             ..lost()
         };
-        assert!(redials(&c.failed(acked, t0, &opts())));
-        assert!(redials(&c.failed(because(direct_required()), t0, &opts())));
+        assert!(redials(&fail(&mut c, acked, t0, &opts())));
+        assert!(redials(&fail(
+            &mut c,
+            because(direct_required()),
+            t0,
+            &opts()
+        )));
         // Acknowledged on the very connection the daemon closed.
         let mut c = reached(None, t0);
         let both = Failure {
@@ -399,14 +456,14 @@ mod tests {
             acked: Some(ID),
             progress: false,
         };
-        assert!(redials(&c.failed(both, t0, &opts())));
+        assert!(redials(&fail(&mut c, both, t0, &opts())));
         // Any other final close stays final after an ack.
         let rejected = Next::ClosedByDaemon {
             code: 2,
             reason: "rejected".into(),
         };
         assert!(matches!(
-            c.failed(because(rejected), t0, &opts()),
+            fail(&mut c, because(rejected), t0, &opts()),
             Step::Fail(Fail::ClosedByDaemon { .. })
         ));
     }
@@ -419,11 +476,11 @@ mod tests {
             acked: Some(OTHER),
             ..lost()
         };
-        assert!(redials(&c.failed(acked, t0, &opts())));
+        assert!(redials(&fail(&mut c, acked, t0, &opts())));
         assert_eq!(c.session, Some(OTHER));
         assert!(c.acked);
         // A connection the daemon did not acknowledge keeps it.
-        assert!(redials(&c.failed(lost(), t0, &opts())));
+        assert!(redials(&fail(&mut c, lost(), t0, &opts())));
         assert_eq!(c.session, Some(OTHER));
     }
 }
