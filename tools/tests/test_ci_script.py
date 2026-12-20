@@ -1,5 +1,8 @@
 """Tests for tools/ci.sh: the freebsd-build, freebsd-cross, fuzz, workflows, miri, coverage, check and typecheck jobs."""
 import ast
+import contextlib
+import importlib.util
+import io
 import os
 import platform
 import shutil
@@ -7,6 +10,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -464,6 +468,9 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         prints = ('case "$*" in '
                   f'*" daemon "*) printf "endpoint id: {DAEMON_ID}\\nlistening on: {DAEMON_ADDR}\\n" ;; '
                   f'*" id show") echo {CLIENT_ID} ;; '
+                  # Where cargo unpacks the probe crate of remove_unpacked_crates.
+                  '*/tmp-registry*) echo "{\\"packages\\": [{\\"name\\": \\"unpack-probe\\", \\"manifest_path\\": '
+                  '\\"$HOME/.cargo/registry/src/-0123/unpack-probe-0.0.0/Cargo.toml\\"}]}" ;; '
                   'esac; ')
 
         def fake(name):
@@ -639,6 +646,11 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             # the flags the book shows, against the irsync the tests built:
             # no build of its own, which would compile again (#599)
             f"python3 site/tools/check.py --irsync {self.target}/debug/irsync",
+            # where cargo unpacked the crates of this worktree's last pack
+            "cargo metadata --quiet --offline --format-version 1 "
+            f"--manifest-path {self.target}/package/unpack-probe/Cargo.toml "
+            "--config source.crates-io.replace-with='packed' "
+            f"--config source.packed.local-registry='{self.target}/package/tmp-registry'",
             "cargo clean --locked " + " ".join(f"-p {c}" for c in workspace_crates()),
             "cargo package --locked --allow-dirty --workspace",
         ])
@@ -874,6 +886,104 @@ esac"""
         self.assertIn("ci.sh: Rust target aarch64-unknown-freebsd not installed; tools/dev-setup.sh installs it",
                       r.stderr)
         self.assertEqual(calls, [])
+
+
+@unittest.skipUnless(shutil.which("cargo"), "needs cargo")
+class RemoveUnpackedCratesTests(unittest.TestCase):
+    """remove_unpacked_crates in tools/ci.py, with the real cargo on small
+    workspaces and a CARGO_HOME of their own. No network."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="ci-unpacked-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET", "CARGO_BUILD_BUILD_DIR")}
+        self.env.update(CARGO_HOME=os.path.join(self.tmp, "home"), CARGO_NET_OFFLINE="true")
+        spec = importlib.util.spec_from_file_location("ci", CI_PY)
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+
+    def workspace(self, name, function):
+        """A workspace of two crates, the second calling FUNCTION of the first."""
+        top = os.path.join(self.tmp, name)
+        files = {
+            "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+            "crates/low/src/lib.rs": f"pub fn {function}() {{}}\n",
+            "crates/high/src/lib.rs": f"pub fn high() {{ low::{function}() }}\n",
+        }
+        for crate, deps in (("low", ""), ("high", '[dependencies]\nlow = { path = "../low", version = "0.1.0" }\n')):
+            files[f"crates/{crate}/Cargo.toml"] = (f'[package]\nname = "{crate}"\nversion = "0.1.0"\n'
+                                                   f'edition = "2021"\n{deps}')
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(top, path)), exist_ok=True)
+            with open(os.path.join(top, path), "w") as f:
+                f.write(text)
+        # The repository's Rust, not the machine's default one.
+        shutil.copy(os.path.join(ROOT, "rust-toolchain.toml"), top)
+        return top
+
+    def pack(self, top):
+        """cargo clean and cargo package, as job_check runs them."""
+        subprocess.run(["cargo", "clean", "-p", "low", "-p", "high"], cwd=top, env=self.env,
+                       capture_output=True)
+        return subprocess.run(["cargo", "package", "--allow-dirty", "--workspace"], cwd=top, env=self.env,
+                              capture_output=True, text=True)
+
+    def remove(self, top):
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(top)
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            self.ci.remove_unpacked_crates()
+        os.chdir(here)
+
+    def unpacked(self):
+        src = os.path.join(self.env["CARGO_HOME"], "registry", "src")
+        return {d: sorted(os.listdir(os.path.join(src, d))) for d in os.listdir(src)}
+
+    def test_a_pack_after_a_change_at_the_same_version_passes(self):
+        top = self.workspace("one", "old")
+        r = self.pack(top)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.workspace("one", "new")
+        # What this is for: cargo builds high against the low it unpacked
+        # before (#947). When this fails, cargo may have mended that, and
+        # remove_unpacked_crates can go.
+        r = self.pack(top)
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertIn("cannot find function `new` in crate `low`", r.stderr)
+        self.remove(top)
+        r = self.pack(top)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_other_worktrees_keep_their_unpacked_crates(self):
+        # Another worktree may be packing right now.
+        one, two = self.workspace("one", "old"), self.workspace("two", "old")
+        r = self.pack(one)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        before = self.unpacked()
+        r = self.pack(two)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.unpacked()), 2)
+        # Also when target/, which cargo clean empties, is gone.
+        shutil.rmtree(os.path.join(two, "target"))
+        self.remove(two)
+        self.assertEqual(self.unpacked(), before)
+
+    def test_before_the_first_pack_it_leaves_nothing_behind(self):
+        self.remove(self.workspace("one", "old"))
+        self.assertEqual(self.unpacked(), {})
+
+    def test_it_removes_nothing_when_cargo_names_another_folder(self):
+        top = self.workspace("one", "old")
+        keep = os.path.join(self.tmp, "keep", "unpack-probe-0.0.0")
+        os.makedirs(keep)
+        self.ci.output = lambda cmd, **kw: (
+            '{"packages": [{"name": "unpack-probe", "manifest_path": "%s/Cargo.toml"}]}' % keep)
+        with self.assertRaises(self.ci.Failed), contextlib.redirect_stderr(io.StringIO()) as e:
+            self.remove(top)
+        self.assertIn("unpacked", e.getvalue())
+        self.assertTrue(os.path.isdir(keep))
 
 
 if __name__ == "__main__":
