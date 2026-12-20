@@ -64,6 +64,7 @@ iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 fastcdc = "5"
 blake3 = "1"
+data-encoding = "2"
 # -z: the file data a sender compresses (data_stream.rs).
 zstd = { version = "0.13", default-features = false }
 # Only for the count of this process's open files (telemetry).

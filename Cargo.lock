@@ -2428,6 +2428,7 @@ name = "irsync-daemon"
 version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
+ "blake3",
  "iroh",
  "irsync-engine",
  "irsync-proto",
@@ -2447,6 +2448,7 @@ version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "blake3",
+ "data-encoding",
  "dirs",
  "esh-version",
  "futures-util",

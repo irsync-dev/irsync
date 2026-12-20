@@ -58,6 +58,7 @@ the how-to "Manage a server from your client". It needs
 | `client list`, `add`, `remove`, `rename`, `set` | `server` |
 | `show`, `config get`, `config list` | |
 | `index EXPORT`, `index` | |
+| `invite add`, `list`, `cancel` (remote only) | |
 
 A remote `export add` takes an absolute path or one that starts with `~`,
 quoted so that your shell leaves it alone. It has no `--fsync`. A client cannot remove or lower its
@@ -74,6 +75,17 @@ read are counted, not named: the server's log names them. Exit codes: 0, 23
 (files not read, or a directory not listed), 1 (the run failed) and 130
 (Ctrl-C: the wait stops, the run goes on). Run while another run of the same
 folder goes on, it waits for that one.
+
+`irsync remote SERVER invite add EXPORT=rw|ro... [--expires DURATION]`
+makes an invite and prints its code on stdout, once: `irsync pair --code`
+on a new device uses it. It needs `admin = "rw"`. Each export must exist.
+`--expires` takes `1m` to `7d`; the default is `1h`. The server keeps at
+most 100 open invites. `invite list` (`ls`, `admin = "ro"` is enough)
+prints one line each, such as
+`1: photos rw, music ro, by mylaptop, until 2026-12-20T11:15:00Z`;
+`invite cancel N` (`rm`) cancels one. There is no local `invite`
+command: on the server itself, use `irsync remote` from a client, or grant
+by hand.
 
 `irsync remote SERVER index` prints one line per folder the daemon has
 indexed since it started, the latest run of each:

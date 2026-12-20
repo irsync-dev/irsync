@@ -1,0 +1,20 @@
+// The daemon's open invites, in `<state_dir>/invites`. Never sent on
+// the wire.
+syntax = "proto3";
+package irsync.state.v1;
+
+import "irsync/v1/admin.proto";
+
+message InviteStore {
+  uint64 next = 1; // the number the next invite gets
+  repeated StoredInvite invites = 2;
+}
+
+message StoredInvite {
+  uint64 number = 1;
+  bytes secret_hash = 2; // BLAKE3 of the secret; the secret is never kept
+  repeated irsync.v1.InviteGrant grants = 3;
+  string created_by = 4;
+  uint64 created_at = 5;
+  uint64 expires_at = 6;
+}

@@ -52,6 +52,7 @@ use irsync_engine::session::{DaemonSessions, SyncHello, HASH_WORKERS};
 mod admin;
 mod indexing;
 mod inner;
+mod pair;
 pub use admin::{ADMIN_IDLE, ADMIN_MAX_CHANGES, ADMIN_MAX_PENDING, ADMIN_MAX_REQUEST};
 use indexing::StartedBy;
 
@@ -73,6 +74,14 @@ struct Shared {
     tasks: CancellationToken,
     /// The indexing runs since the daemon started, the latest per path.
     runs: indexing::Runs,
+    /// The open invites, in the state directory (ADR-0059).
+    invites: crate::invites::InviteBook,
+    /// Failed pairs, by key and by address (see [`pair::Backoff`]).
+    backoff: Mutex<pair::Backoff>,
+    /// The sockets the endpoint is bound to, as the last connection saw
+    /// them: an isolated daemon's invite codes carry them when
+    /// `daemon.addr` names none.
+    bound: Mutex<Vec<SocketAddr>>,
     /// Age (seconds) after which dormant sessions and abandoned partial
     /// files are collected; read at every collection, so a reload applies.
     dormant_secs: AtomicU64,
@@ -99,6 +108,28 @@ struct Shared {
 }
 
 impl Shared {
+    /// Where an isolated daemon can be dialled: its direct addresses from
+    /// `daemon.addr`, else the sockets it is bound to that name an
+    /// address, as `HOST:PORT`.
+    fn direct_addrs(&self) -> Vec<String> {
+        let from_file = crate::daemon_addr::read(&self.state_dir)
+            .map(|i| i.addrs)
+            .unwrap_or_default();
+        let addrs = if from_file.is_empty() {
+            self.bound
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        } else {
+            from_file
+        };
+        addrs
+            .into_iter()
+            .filter(|a| !a.ip().is_unspecified())
+            .map(|a| a.to_string())
+            .collect()
+    }
+
     fn hosting(&self) -> DaemonSessions {
         self.hosting
             .lock()
@@ -291,6 +322,9 @@ impl Daemon {
             indexes: Mutex::new(HashMap::new()),
             tasks: CancellationToken::new(),
             runs: indexing::Runs::default(),
+            invites: crate::invites::InviteBook::new(&settings.state_dir),
+            backoff: Mutex::new(pair::Backoff::default()),
+            bound: Mutex::new(Vec::new()),
             dormant_secs: AtomicU64::new(settings.daemon.dormant_session_timeout.as_secs()),
             hosting: Mutex::new(DaemonSessions {
                 idle_timeout: Some(settings.daemon.idle_timeout),
@@ -830,6 +864,10 @@ async fn handle(
     bound: Vec<SocketAddr>,
 ) -> Result<()> {
     let remote = incoming.remote_addr();
+    let remote_ip = match &remote {
+        iroh::endpoint::IncomingAddr::Ip(a) => Some(a.ip()),
+        _ => None,
+    };
     // Read before the handshake, which consumes `incoming`: a failed one
     // is logged with what the peer asked for, to tell who makes them (#407).
     let offered = offered_alpns(&incoming);
@@ -863,11 +901,19 @@ async fn handle(
         }
     };
     let grants = snap.permissions(&id);
-    if grants.is_empty() {
+    // A key with no grant and no right may only pair, and only while an
+    // invite is open (ADR-0059); else it is refused before anything is read.
+    let stranger = grants.is_empty();
+    if stranger && !shared.invites.any_open(admin::unix_now()) {
         tracing::info!(peer = %id.fmt_short(), "rejecting unauthorized key");
         conn.close(1u32.into(), b"unauthorized");
         return Ok(());
     }
+    shared
+        .bound
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone_from(&bound);
     let key_exchange = irsync_engine::net::key_exchange(&conn);
     let key_exchange = key_exchange.as_deref().unwrap_or("unknown");
     // After the grant check, so a stranger learns nothing about the setting.
@@ -902,7 +948,17 @@ async fn handle(
         tracing::info!(peer = %id.fmt_short(), ?code, %message, "rejecting connection");
         return reject(&conn, &mut send, &tap, code, message).await;
     }
+    let pairing = matches!(hello.request, Some(hello::Request::Pair(_)));
+    if stranger && !pairing {
+        tracing::info!(peer = %id.fmt_short(), "rejecting unauthorized key");
+        conn.close(1u32.into(), b"unauthorized");
+        return Ok(());
+    }
     match &hello.request {
+        Some(hello::Request::Pair(p)) => {
+            tracing::info!(peer = %id.fmt_short(), "pairing");
+            return pair::serve_pair(shared, conn, id, remote_ip, send, tap, p.clone()).await;
+        }
         None => {
             let message = "a Hello must hold a request".to_string();
             tracing::info!(peer = %id.fmt_short(), %message, "rejecting connection");

@@ -25,6 +25,14 @@ pub mod capture {
     }
 }
 
+/// What the daemon keeps in its state directory besides the index. Never
+/// sent on the wire.
+pub mod state {
+    pub mod v1 {
+        include!(concat!(env!("OUT_DIR"), "/irsync.state.v1.rs"));
+    }
+}
+
 /// The configuration of irsync, in memory. Never encoded.
 pub mod config {
     include!(concat!(env!("OUT_DIR"), "/irsync.config.rs"));
@@ -37,7 +45,7 @@ pub static FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), 
 /// ALPN identifier for the irsync protocol.
 pub const ALPN: &[u8] = b"irsync/1";
 /// Current protocol version.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 /// Every protocol version this build speaks, oldest first. One today; a
 /// binary may speak several, and `pair` compares these lists, not single
 /// numbers (ADR-0046). The handshake still checks [`PROTOCOL_VERSION`].
@@ -79,5 +87,6 @@ mod tests {
         assert!(pkgs.iter().any(|p| p == "irsync.index.v1"));
         assert!(pkgs.iter().any(|p| p == "irsync.capture.v1"));
         assert!(pkgs.iter().any(|p| p == "irsync.config"));
+        assert!(pkgs.iter().any(|p| p == "irsync.state.v1"));
     }
 }
