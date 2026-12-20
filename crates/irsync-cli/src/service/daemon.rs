@@ -107,8 +107,10 @@ pub fn installed(state: &Path) -> bool {
     }
     let home = usable_home(irsync_engine::config::paths::home_dir());
     match (irsync_engine::platform::service_manager(), home) {
-        (Some(m), Some(h)) => std::fs::read_to_string(service::unit_path(&h, m))
-            .is_ok_and(|t| t.contains(service::MARKER)),
+        (Some(m), Some(h)) => {
+            std::fs::read_to_string(service::unit_path(service::Which::Daemon, &h, m))
+                .is_ok_and(|t| t.contains(service::MARKER))
+        }
         _ => false,
     }
 }
@@ -142,9 +144,11 @@ pub fn run(
         match service::detect().zip(home.as_deref()) {
             None => (bg(lock)?, ServiceOutcome::Unavailable),
             Some((m, h)) => {
-                let file = service::unit_path(h, m);
+                let file = service::unit_path(service::Which::Daemon, h, m);
                 let text = std::fs::read_to_string(&file).ok();
-                if service::classify(text.as_deref(), m, &exe, h) == service::Existing::Foreign {
+                if service::classify(service::Which::Daemon, text.as_deref(), m, &exe, h)
+                    == service::Existing::Foreign
+                {
                     (bg(lock)?, ServiceOutcome::Foreign(file))
                 } else {
                     match as_service(m, h, lock, &exe, &config, state, &log, reload) {
@@ -185,9 +189,11 @@ pub fn remove(state: &Path) -> anyhow::Result<Removed> {
     let home = usable_home(irsync_engine::config::paths::home_dir());
     let exe = std::env::current_exe().context("finding this executable")?;
     if let (Some(m), Some(h)) = (irsync_engine::platform::service_manager(), home.as_deref()) {
-        let file = service::unit_path(h, m);
+        let file = service::unit_path(service::Which::Daemon, h, m);
         if let Ok(text) = std::fs::read_to_string(&file) {
-            if service::classify(Some(&text), m, &exe, h) != service::Existing::Ours {
+            if service::classify(service::Which::Daemon, Some(&text), m, &exe, h)
+                != service::Existing::Ours
+            {
                 r.left.push(format!(
                     "{} was not written by irsync; left it alone",
                     file.display()
@@ -199,8 +205,8 @@ pub fn remove(state: &Path) -> anyhow::Result<Removed> {
                     file.display()
                 ));
             } else {
-                r.stopped |= service::is_active(m);
-                service::deactivate(m).map_err(anyhow::Error::msg)?;
+                r.stopped |= service::is_active(service::Which::Daemon, m);
+                service::deactivate(service::Which::Daemon, m).map_err(anyhow::Error::msg)?;
                 std::fs::remove_file(&file)
                     .with_context(|| format!("removing {}", file.display()))?;
                 service::forget(m).map_err(anyhow::Error::msg)?;
@@ -278,7 +284,7 @@ fn as_service(
     log: &Path,
     reload: bool,
 ) -> Result<DaemonOutcome, String> {
-    let active = service::is_active(m);
+    let active = service::is_active(service::Which::Daemon, m);
     let current = |i: &LockInfo| i.exe == exe && i.version == *LONG_VERSION;
     if let Some(i) = lock.as_ref().filter(|i| active && current(i)) {
         if reload {
@@ -287,7 +293,7 @@ fn as_service(
         }
         return Ok(DaemonOutcome::Running);
     }
-    service::prepare(m, home, exe, config, log)?;
+    service::prepare(service::Which::Daemon, m, home, exe, config, log)?;
     let outcome = match lock {
         Some(i) => {
             if !active {
@@ -310,12 +316,12 @@ fn as_service(
     // Turned off again on a failure: `enable --now` may have enabled the
     // service before its start failed.
     let off = |mut e: String| {
-        if let Err(off) = service::deactivate(m) {
+        if let Err(off) = service::deactivate(service::Which::Daemon, m) {
             e.push_str(&format!(", and turning it off again failed: {off}"));
         }
         e
     };
-    service::activate(m, home, active).map_err(off)?;
+    service::activate(service::Which::Daemon, m, home, active).map_err(off)?;
     let deadline = Instant::now() + DAEMON_WAIT;
     while !probe(state).is_some_and(|i| i.pid != 0 && current(&i)) {
         if Instant::now() >= deadline {
@@ -332,7 +338,7 @@ fn as_service(
 /// The home directory for the user service: none unless it is absolute,
 /// so nothing is ever looked up or written relative to the current
 /// directory.
-fn usable_home(home: Option<PathBuf>) -> Option<PathBuf> {
+pub(super) fn usable_home(home: Option<PathBuf>) -> Option<PathBuf> {
     home.filter(|h| h.is_absolute())
 }
 

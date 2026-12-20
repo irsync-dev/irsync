@@ -34,8 +34,9 @@ pub enum Append {
     Verify,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DeleteMode {
+    #[default]
     Off,
     Before,
     During,
@@ -60,7 +61,7 @@ pub struct Preserve {
     pub sparse: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SyncOptions {
     pub preserve: Preserve,
     pub delete: DeleteMode,

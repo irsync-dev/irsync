@@ -50,6 +50,7 @@ irsync-cli = { workspace = true, default-features = false, features = ["test-hoo
 irsync-engine = { workspace = true, features = ["test-hooks"] }
 irsync-client = { workspace = true, features = ["test-hooks"] }
 irsync-daemon = { workspace = true, features = ["test-hooks"] }
+irsync-web = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # What the otel tests and examples name themselves; the code that uses them

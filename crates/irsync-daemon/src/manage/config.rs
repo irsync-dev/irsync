@@ -442,6 +442,10 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
             let w = table(&mut msg.web_admin, create)?;
             let f = match *key {
                 "identity" => Text(&mut w.identity),
+                "listen" => Text(&mut w.listen),
+                "tls" => Bool(&mut w.tls),
+                "cert" => Text(&mut w.cert),
+                "cert_key" => Text(&mut w.cert_key),
                 _ => return None,
             };
             (f, &mut w.key_comments)

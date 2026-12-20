@@ -400,12 +400,39 @@ pub struct WebAdminSettings {
     /// Its key, `identity`: `irsync id add web-admin` or `irsync setup
     /// --web-admin=yes` makes it, beside the config by default.
     pub identity: PathBuf,
+    /// Where it serves the page, `listen`.
+    pub listen: SocketAddr,
+    /// HTTPS, `tls`; plain HTTP only on a loopback address.
+    pub tls: bool,
+    /// Its certificate and the certificate's private key, in PEM:
+    /// `irsync setup --web-admin=yes` makes a self-signed one when they
+    /// are missing.
+    pub cert: PathBuf,
+    pub cert_key: PathBuf,
+}
+
+/// Where the web admin serves the page when `[web_admin] listen` is unset.
+pub const DEFAULT_WEB_LISTEN: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8443);
+
+/// The web admin's address: `IP:PORT`, or a bare port on every address.
+pub fn parse_web_listen(s: &str) -> Result<SocketAddr, String> {
+    if let Ok(port) = s.parse::<u16>() {
+        return Ok(SocketAddr::new(DEFAULT_WEB_LISTEN.ip(), port));
+    }
+    s.parse()
+        .map_err(|_| format!("bad web admin address {s:?}: expected PORT or IP:PORT"))
 }
 
 impl Default for WebAdminSettings {
     fn default() -> Self {
+        let dir = paths::config_dir();
         WebAdminSettings {
-            identity: paths::beside_config(&paths::config_dir(), "web_admin_ed25519"),
+            identity: paths::beside_config(&dir, "web_admin_ed25519"),
+            listen: DEFAULT_WEB_LISTEN,
+            tls: true,
+            cert: paths::beside_config(&dir, "web_admin_cert.pem"),
+            cert_key: paths::beside_config(&dir, "web_admin_cert_key.pem"),
         }
     }
 }
@@ -634,12 +661,22 @@ impl Settings {
                 .transpose()
                 .map_err(in_table("telemetry"))?
                 .unwrap_or_default(),
-            web_admin: WebAdminSettings {
-                identity: msg
-                    .web_admin
-                    .as_ref()
-                    .and_then(|w| w.identity.as_ref())
-                    .map_or(defaults.web_admin.identity, PathBuf::from),
+            web_admin: {
+                let w = msg.web_admin.clone().unwrap_or_default();
+                let d = defaults.web_admin;
+                WebAdminSettings {
+                    identity: w.identity.map_or(d.identity, PathBuf::from),
+                    listen: w
+                        .listen
+                        .as_deref()
+                        .map(parse_web_listen)
+                        .transpose()
+                        .map_err(in_table("web_admin"))?
+                        .unwrap_or(d.listen),
+                    tls: w.tls.unwrap_or(d.tls),
+                    cert: w.cert.map_or(d.cert, PathBuf::from),
+                    cert_key: w.cert_key.map_or(d.cert_key, PathBuf::from),
+                }
             },
         };
         let home = paths::home_dir();
@@ -648,6 +685,8 @@ impl Settings {
             ("state_dir", &mut settings.state_dir),
             ("[daemon] identity", &mut settings.daemon.identity),
             ("[web_admin] identity", &mut settings.web_admin.identity),
+            ("[web_admin] cert", &mut settings.web_admin.cert),
+            ("[web_admin] cert_key", &mut settings.web_admin.cert_key),
         ] {
             let written = p.to_string_lossy().into_owned();
             let expanded = expand_tilde_with(&written, home.as_deref())

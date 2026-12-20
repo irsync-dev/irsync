@@ -1,6 +1,8 @@
 #!/bin/sh
-# Stands in for `systemctl --user` in tests: runs the irsync unit's
-# ExecStart in the background under the (fake) server HOME.
+# Stands in for `systemctl --user` in tests: runs a unit's ExecStart in
+# the background under the (fake) server HOME. The unit is the last
+# argument (irsync when there is none); each has a pid file of its own,
+# .fake-service.pid for irsync, .fake-service-NAME.pid for the others.
 # Env: FAKE_SERVICE_LOG (each call is appended to it), FAKE_SYSTEMD_DOWN
 # (optional: 1 makes show-environment fail, as with no user session),
 # FAKE_SERVICE_NO_START (optional: 1 makes enable and restart succeed
@@ -14,8 +16,18 @@ if [ "$1" != --user ]; then
     exit 1
 fi
 shift
-unit="$HOME/.config/systemd/user/irsync.service"
-pidfile="$HOME/.fake-service.pid"
+name=irsync
+for a in "$@"; do last=$a; done
+case "$last" in
+    -* | "$1") ;;
+    *) name=$last ;;
+esac
+unit="$HOME/.config/systemd/user/$name.service"
+if [ "$name" = irsync ]; then
+    pidfile="$HOME/.fake-service.pid"
+else
+    pidfile="$HOME/.fake-service-$name.pid"
+fi
 
 alive() {
     [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null

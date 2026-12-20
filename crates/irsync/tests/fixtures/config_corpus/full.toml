@@ -45,6 +45,10 @@ otlp_protocol = "http"
 
 [web_admin]
 identity = "~/keys/web_admin"
+listen = "127.0.0.1:9443"
+tls = false
+cert = "~/keys/web.pem"
+cert_key = "~/keys/web_key.pem"
 
 [servers.far]
 endpoint_id = "069ffbb125300737c2767fed918cd5f4bc12b3102fdd9009a2a1320e2ebd3191"

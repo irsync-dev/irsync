@@ -534,7 +534,7 @@ impl<'a> Facts<'a> {
                     .with("log", log)
                     .with("error", "no home directory, so no service file");
             };
-            let path = service::unit_path(&home, m);
+            let path = service::unit_path(service::Which::Daemon, &home, m);
             let text = std::fs::read_to_string(&path);
             let mut error = match &text {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -547,7 +547,7 @@ impl<'a> Facts<'a> {
                 .as_deref()
                 .and_then(|t| service::service_binary(t, m, &home));
             let active = if reachable {
-                match service::query(m, SERVICE_DEADLINE) {
+                match service::query(service::Which::Daemon, m, SERVICE_DEADLINE) {
                     Ok(a) => Node::Bool(a),
                     Err(e) => {
                         error.get_or_insert(e);

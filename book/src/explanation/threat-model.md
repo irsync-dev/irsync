@@ -171,6 +171,17 @@ client's session, or exhaust the daemon.
   strong as the account, like any such key. It sits beside the daemon's key,
   never encrypted, so that a service can start with it; no export may hold
   its folder. `--web-admin=no` removes it and its entry.
+- **The web admin's login.** Whoever has its password has the daemon
+  account's files, as with any `admin = "rw"` key. Until a password is
+  set, a one-time code printed in the web admin's log stands in for it,
+  so someone else on the network cannot claim a fresh install first. The
+  password needs 12 characters, is kept only as an argon2 hash beside the
+  key, never in `irsync.toml`, and each wrong try from an address doubles
+  its wait. The page is HTTPS with a certificate irsync made itself, so
+  the browser warns once: compare the fingerprint in the log. The session
+  cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and a change
+  must come as JSON, which a page on another site cannot make a browser
+  send. Sessions live in memory and end when the web admin restarts.
 - **The folder picker.** `irsync remote SERVER folders` and the web
   admin's picker show folder names, never files, and only to a client with
   `admin = "rw"`, which could export any folder anyway. They look only under

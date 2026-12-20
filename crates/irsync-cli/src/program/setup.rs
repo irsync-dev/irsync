@@ -284,8 +284,15 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
             );
         }
         ids.push(("web-admin", id));
+        start_web_admin(&paths.config, &settings, a, log)?;
     } else if a.web_admin == Some(false) && a.daemon != Some(false) {
         remove_web_admin(&paths.config, &web_key, log)?;
+    }
+    if a.reset_web_password {
+        if !web_admin {
+            anyhow::bail!("--reset-web-password: no web admin is set up here");
+        }
+        reset_web_password(&settings, log)?;
     }
     for (role, id) in ids {
         println!("{role} {id}");
@@ -346,9 +353,156 @@ fn grant_web_admin(config: &Path, id: iroh::EndpointId) -> anyhow::Result<bool> 
     Ok(changed)
 }
 
-/// `--web-admin=no`: removes client [`WEB_ADMIN`] from the config file
-/// `config` and the web admin's key at `key`, and says what it did.
+/// Gets the web admin running: its certificate first, when it has none,
+/// then its service; and says where to finish the setup, when no password
+/// is set yet.
+fn start_web_admin(
+    config: &Path,
+    settings: &irsync_engine::config::settings::Settings,
+    a: &SetupArgs,
+    log: LogArgs,
+) -> anyhow::Result<()> {
+    use crate::service::web_admin::{self, WebOutcome};
+    let w = &settings.web_admin;
+    if w.tls && !exists(&w.cert) {
+        let fp = irsync_web::cert::make(&w.cert, &w.cert_key)?;
+        say!(
+            log,
+            "irsync: made the web admin's self-signed certificate {} (SHA-256 {fp})",
+            w.cert.display()
+        );
+    }
+    let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
+    // The lines of the web admin that starts now, not of an earlier one.
+    let _ = std::fs::remove_file(irsync_web::setup_file::path(state));
+    let outcome = web_admin::run(config, state, a.no_service)?;
+    let started = match &outcome {
+        WebOutcome::Started(_) => {
+            say!(log, "irsync: started the web admin as a user service");
+            true
+        }
+        WebOutcome::Restarted(_) => {
+            say!(log, "irsync: restarted the web admin on this build");
+            true
+        }
+        WebOutcome::Skipped | WebOutcome::Unavailable => {
+            say!(
+                log,
+                "irsync: the web admin is not started as a service here: `irsync web-admin` runs it"
+            );
+            false
+        }
+        WebOutcome::Foreign(file) => {
+            say!(
+                log,
+                "irsync: {} was not written by irsync; left it alone",
+                file.display()
+            );
+            false
+        }
+        WebOutcome::Failed(e) => {
+            say!(log, "irsync: warning: could not start the web admin: {e}");
+            false
+        }
+    };
+    if started {
+        print_setup_lines(settings, state, log);
+    }
+    Ok(())
+}
+
+/// The web admin's "Finish setup at" lines, once it has written them,
+/// while no password is set.
+fn print_setup_lines(
+    settings: &irsync_engine::config::settings::Settings,
+    state: &Path,
+    log: LogArgs,
+) {
+    let hash = irsync_web::password::path_for(&settings.web_admin.identity);
+    if exists(&hash) {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(lines) = irsync_web::read_setup_file(state) {
+            for l in lines.lines() {
+                // Said even with -q: the setup cannot go on without it.
+                eprintln!("{l}");
+            }
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            say!(
+                log,
+                "irsync: the web admin has not said where to finish the setup yet; its log has it"
+            );
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// `--reset-web-password`: forgets the password, and restarts a running
+/// web admin so it prints a new code.
+fn reset_web_password(
+    settings: &irsync_engine::config::settings::Settings,
+    log: LogArgs,
+) -> anyhow::Result<()> {
+    let hash = irsync_web::password::path_for(&settings.web_admin.identity);
+    match std::fs::remove_file(&hash) {
+        Ok(()) => say!(log, "irsync: removed the web admin's password"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            say!(log, "irsync: the web admin has no password yet");
+        }
+        Err(e) => return Err(e).with_context(|| format!("removing {}", hash.display())),
+    }
+    let state = &settings.state_dir;
+    let _ = std::fs::remove_file(irsync_web::setup_file::path(state));
+    if crate::service::web_admin::restart()? {
+        say!(log, "irsync: restarted the web admin");
+        print_setup_lines(settings, state, log);
+    } else {
+        say!(
+            log,
+            "irsync: the next start of the web admin prints a new one-time code"
+        );
+    }
+    Ok(())
+}
+
+/// `--web-admin=no`: stops and removes the web admin's service, removes
+/// client [`WEB_ADMIN`] from the config file `config`, the web admin's
+/// key at `key` and its password, and the certificate irsync made for
+/// it; says what it did.
 fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<()> {
+    let (file, left) = crate::service::web_admin::remove()?;
+    if let Some(file) = file {
+        say!(
+            log,
+            "irsync: stopped the web admin and removed its service {}",
+            file.display()
+        );
+    }
+    for line in left {
+        say!(log, "irsync: {line}");
+    }
+    let settings =
+        Config::load(&irsync_engine::config::paths::Paths::resolve(Some(config)))?.settings;
+    let w = &settings.web_admin;
+    let _ = std::fs::remove_file(irsync_web::password::path_for(key));
+    let _ = std::fs::remove_file(irsync_web::setup_file::path(&settings.state_dir));
+    let ours =
+        std::fs::read_to_string(&w.cert).is_ok_and(|t| t.starts_with(irsync_web::cert::MARKER));
+    if ours {
+        for p in [&w.cert, &w.cert_key] {
+            let _ = std::fs::remove_file(p);
+        }
+        say!(
+            log,
+            "irsync: removed the web admin's certificate {}",
+            w.cert.display()
+        );
+    }
     let (removed, _) = manage::edit(config, |msg| -> anyhow::Result<bool> {
         if !msg.clients.iter().any(|c| c.name == WEB_ADMIN) {
             return Ok(false);

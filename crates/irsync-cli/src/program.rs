@@ -89,6 +89,7 @@ pub fn main() {
             exit_after_capture(run_list(args, &opts));
         }
         Some(Command::Daemon(d)) => exit_after_capture(run_daemon(d, log, files)),
+        Some(Command::WebAdmin(w)) => std::process::exit(run_web_admin(w, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),
         Some(Command::Index(ix)) => std::process::exit(run_index(ix, log, files)),
         Some(Command::Server(s)) => std::process::exit(run_server(s, log, files)),
@@ -1193,6 +1194,39 @@ fn open_daemon_log(path: &Path, limit: u64) -> anyhow::Result<telemetry::rotatin
     }
     telemetry::rotating::RotatingFile::with_limit(path, limit)
         .with_context(|| format!("opening {}", path.display()))
+}
+
+/// `irsync web-admin`: the web admin of this machine's daemon (ADR-0059).
+fn run_web_admin(w: &crate::cli::WebAdminArgs, files: &FilesArgs) -> i32 {
+    if !Platform::CURRENT.sets_up_a_daemon() {
+        eprintln!(
+            "irsync web-admin: not on this system yet: the web admin manages a daemon \
+             on its own machine, and irsync cannot set one up here"
+        );
+        return 1;
+    }
+    if running_as_root() {
+        eprintln!("irsync web-admin: refusing to run as root: run it as the daemon's account");
+        return 1;
+    }
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("irsync web-admin: {e:#}");
+            return 1;
+        }
+    };
+    let opts = irsync_web::Options {
+        config: files.config.clone(),
+        listen: w.listen,
+    };
+    match rt.block_on(irsync_web::run(opts)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("irsync web-admin: {e:#}");
+            1
+        }
+    }
 }
 
 fn run_daemon(d: &DaemonArgs, log: LogArgs, files: &FilesArgs) -> i32 {

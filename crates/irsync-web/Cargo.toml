@@ -1,0 +1,39 @@
+[package]
+name = "irsync-web"
+description = "irsync's web admin: the HTTPS server, its certificate, the setup code and the login"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+irsync-engine = { workspace = true }
+irsync-client = { workspace = true }
+irsync-daemon = { workspace = true }
+irsync-proto = { workspace = true }
+iroh = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+rustls-pki-types = { workspace = true }
+rcgen = { workspace = true }
+time = { workspace = true }
+argon2 = { workspace = true }
+sha2 = { workspace = true }
+data-encoding = { workspace = true }
+getrandom = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

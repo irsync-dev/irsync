@@ -40,6 +40,10 @@ pub fn write(msg: &pb::Config) -> String {
     if let Some(w) = &msg.web_admin {
         let mut k = Keys::new(&w.key_comments);
         k.string("identity", w.identity.as_deref());
+        k.string("listen", w.listen.as_deref());
+        k.bool("tls", w.tls);
+        k.string("cert", w.cert.as_deref());
+        k.string("cert_key", w.cert_key.as_deref());
         sections.push(table(&["web_admin"], &w.comment, &w.tail, k));
     }
     for s in &msg.servers {
