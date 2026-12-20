@@ -88,9 +88,10 @@ cheap to reverse does not need one.
 To write one:
 
 1. Copy [`ADR-0000-template.md`](../../../docs/adr/ADR-0000-template.md) to
-   `docs/adr/ADR-XXXX-short-title.md`, where `XXXX` is the next free
-   four-digit number. A number is never reused, not even that of a
-   rejected ADR.
+   `docs/adr/DRAFT-N-short-title.md`, where `N` is the number of its issue
+   (leave `N-` out when there is none). It gets its ADR number only right
+   before it is merged, so that two branches do not take the same one.
+   Until then, refer to it by its full name, `DRAFT-N-short-title`.
 2. Write the title as the decision itself ("Resume sessions from the
    receiver's index"), not the topic ("Resuming").
 3. Fill in the header:
@@ -109,6 +110,19 @@ To write one:
    it belongs to. The discussion happens in the review. When it is merged,
    its status is Accepted, or Rejected if it was turned down; a rejected
    ADR is kept, so nobody proposes the same thing without knowing.
+6. Right before the merge, give it its number. Until you do, CI fails at
+   once and runs no builds or tests.
+   - Bring the branch up to date with `main`.
+   - Take the four-digit number in
+     [`NEXT-ADR-NUM`](../../../docs/adr/NEXT-ADR-NUM). A number is never
+     reused, not even that of a rejected ADR.
+   - Rename the file to `ADR-XXXX-short-title.md`, start its title with
+     `# ADR-XXXX: `, and replace the draft's name everywhere it is used.
+   - Write the next number and the name of your ADR into `NEXT-ADR-NUM`,
+     such as `0043 after ADR-0042-show-debug-report`.
+
+   If `NEXT-ADR-NUM` then has a merge conflict, another branch took the
+   number first. Keep the line from `main` and number your ADR again.
 
 An accepted ADR is not rewritten. To change course, write a new ADR that
 names the old one under Supersedes, and change only the old one's status

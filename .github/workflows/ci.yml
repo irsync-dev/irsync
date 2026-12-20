@@ -11,6 +11,7 @@ on:
       - '**/*.md'
       - book/**
       - site/**
+      - docs/adr/NEXT-ADR-NUM
   # No paths-ignore here: "CI result" is a required check on main, so it must
   # report on every pull request. The `changes` job skips the builds instead.
   pull_request:
@@ -78,6 +79,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # First, and with the runner's own Python: it takes a second, and when
+      # it fails, no other job of this file starts (they all need this one).
+      - name: Check the ADR numbers
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: python3 .github/scripts/tests/test_adr_numbers.py
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
@@ -430,8 +436,10 @@ jobs:
 
   # The workflow rules (.github/scripts/tests, including the supply chain
   # policy in test_workflow_policy.py), actionlint and zizmor, on every change: a
-  # workflow change is code too. Cheap, so it doesn't wait for `changes`.
+  # workflow change is code too. It needs `changes` only so that a wrong ADR
+  # number stops it.
   workflows:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -472,9 +480,10 @@ jobs:
         run: tools/ci.sh workflows
 
   # shellcheck on every shell script, on every change: site/install.sh is a
-  # site change, which skips the builds. Cheap, so it doesn't wait for
-  # `changes`.
+  # site change, which skips the builds. It needs `changes` only so that a
+  # wrong ADR number stops it.
   shellcheck:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -604,6 +613,7 @@ jobs:
   # Flags a pull request that adds or bumps a dependency with a known
   # vulnerability, in the pull request itself.
   dependency-review:
+    needs: changes
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
