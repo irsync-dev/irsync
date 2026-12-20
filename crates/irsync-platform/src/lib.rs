@@ -229,6 +229,13 @@ pub const fn tar_writes_xattrs() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// Whether this system may refuse a program the local network: macOS 15 and
+/// later do (Local Network privacy), and the send then fails with "No route
+/// to host".
+pub const fn may_block_local_network() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// How the count of this process's open descriptors that the `sysinfo`
 /// crate gives compares with the real count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2603,6 +2603,7 @@ version = "0.1.0-beta.11.dev"
 dependencies = [
  "anyhow",
  "irsync-engine",
+ "irsync-platform",
  "metrics",
  "metrics-exporter-prometheus",
  "metrics-util",
