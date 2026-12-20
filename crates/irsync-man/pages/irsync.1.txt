@@ -1297,14 +1297,24 @@ irsync export list
   when set, then its grant lines.
 
 export add joins a relative PATH onto the working directory, expands a leading
-~ (irsync export add home:~ exports the home directory), and requires an
-existing directory. The text before the first : is a name only when it has no
-/. --read-only sets read_only, which refuses pushes from everyone;
---index-at-start sets index_at_start, which hashes the export's files into its
-index whenever the daemon starts; --fsync sets fsync, which flushes every file
-pushed into the export to disk. A flag left out leaves the setting alone; to
-turn one off, use irsync export set NAME KEY=false. To hash the files once,
-now, run irsync index --export NAME. See “Seed the index” in the book.
+~ (irsync export add photos:~/Photos exports the folder Photos in the home
+directory), and requires an existing directory. The text before the first : is
+a name only when it has no /. --read-only sets read_only, which refuses pushes
+from everyone; --index-at-start sets index_at_start, which hashes the export's
+files into its index whenever the daemon starts; --fsync sets fsync, which
+flushes every file pushed into the export to disk. A flag left out leaves the
+setting alone; to turn one off, use irsync export set NAME KEY=false. To hash
+the files once, now, run irsync index --export NAME. See “Seed the index” in
+the book.
+
+An export never holds irsync's own files: the folder of the config file, the
+folders of the keys and the state directory. export add refuses a folder that
+holds one of them, and one inside the state directory, and names the folder in
+the way. Links are followed first, so a link to one of them is refused too.
+That rules out the home directory and /: export the folders inside them
+instead. The same goes for a path changed with irsync config set or sent by a
+remote admin. An export written into the file by hand that breaks the rule is
+not served; the daemon logs which one and serves the rest.
 
 grant
 
@@ -1620,18 +1630,13 @@ on the server:
     irsync client set myclient all_paths=rw
 
 irsync pair does this for the client it pairs. / itself is never exported
-automatically, nor is a drive's root (C:\) on Windows. To sync the whole root
-as one tree, export it by hand and grant it:
+automatically, nor is a drive's root (C:\) on Windows.
 
-    irsync export add root:/
-    irsync grant add root myclient
-
-On a Windows server, export a drive the same way:
-
-    irsync export add c:C:\
-    irsync grant add c myclient
-
-irsync export add home:~ exports the home directory.
+No export, automatic or not, may hold irsync's own files: the folder of its
+config file, the folders of its keys and its state directory. So /, a drive's
+root and the home directory cannot be exported at all, and a path whose
+automatic export would be one of them is refused. Use the folders inside them,
+such as myserver:Photos for ~/Photos. See export add.
 
 Trailing slashes
 

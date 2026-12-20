@@ -417,9 +417,13 @@ Protocol changes, with a `PROTOCOL_VERSION` bump:
 The web admin's key and password hash live in the daemon account's config
 folder. A device with read-only access to a folder that holds them could
 copy the key and become a full admin. So the daemon refuses an export
-whose folder contains, or lies inside, one of its own folders: the folder
-of `irsync.toml`, the folders of its keys and the web admin's files, and
-its state directory. Decided by the maintainer on 2026-12-20, over hiding
+whose folder contains one of its own folders: the folder of
+`irsync.toml`, the folders of its keys and the web admin's files, and its
+state directory. An export may not lie inside the state directory either,
+whose files the daemon reads back as it runs. (Builder's call: an export
+inside the config or a key folder exposes none of those files, and a
+config file kept beside the user's own folders, such as
+`/srv/irsync.toml`, must not stop `/srv/photos` from being shared.) Decided by the maintainer on 2026-12-20, over hiding
 those folders inside every export.
 
 - `irsync export add`, and a change of path by any route, local or
