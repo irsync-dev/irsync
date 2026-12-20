@@ -100,6 +100,15 @@ impl Cancel {
     }
 }
 
+/// How a request to the server ended.
+enum Dialled {
+    Answer(anyhow::Result<RemoteOutcome>),
+    /// Ctrl-C came before it was sent: nothing went out.
+    NotSent,
+    /// Ctrl-C came while it was out: the server may have it.
+    CutOff,
+}
+
 /// What the prompt runs: the `remote` commands and those of a group.
 #[derive(Subcommand)]
 enum ShellCmd {
@@ -141,9 +150,21 @@ pub struct Session {
     pub unfinished: Option<usize>,
     /// Ctrl-C stopped a command of piped input.
     pub interrupted: bool,
-    /// That command was a `commit`: whether the server applied the group
-    /// is not known.
-    pub commit_cut_off: bool,
+    /// What Ctrl-C cut off after it was sent, so whether the server
+    /// applied it is not known.
+    pub cut_off: Option<CutOff>,
+    /// The line saying the run was interrupted has been printed: by the
+    /// Ctrl-C listener or after the prompt, never both.
+    pub told: bool,
+}
+
+/// What a piped Ctrl-C cut off after it had gone to the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutOff {
+    /// A `commit` of the group.
+    Commit,
+    /// One change sent at once, outside a group.
+    Change,
 }
 
 impl Session {
@@ -155,13 +176,26 @@ impl Session {
     /// What piped input to `server` says when Ctrl-C ends it.
     pub fn interrupted_text(&self, server: &str) -> String {
         let n = changes_text(self.queued());
-        if self.commit_cut_off {
-            let server = escape_text(server);
-            return format!(
+        let server = escape_text(server);
+        match self.cut_off {
+            Some(CutOff::Commit) => format!(
                 "irsync remote: interrupted with {n} queued; not known whether {server} applied them"
-            );
+            ),
+            Some(CutOff::Change) => format!(
+                "irsync remote: interrupted; not known whether {server} applied the change"
+            ),
+            None => format!("irsync remote: interrupted with {n} not committed"),
         }
-        format!("irsync remote: interrupted with {n} not committed")
+    }
+
+    /// [`interrupted_text`](Self::interrupted_text) the first time, then
+    /// `None`: the Ctrl-C listener and the end of the prompt may both get
+    /// there, and only one may say it.
+    pub fn tell_interrupted(&mut self, server: &str) -> Option<String> {
+        if std::mem::replace(&mut self.told, true) {
+            return None;
+        }
+        Some(self.interrupted_text(server))
     }
 }
 
@@ -311,18 +345,17 @@ impl Ctx {
         }
     }
 
-    /// Sends `req` and waits for the answer; `None` when Ctrl-C
-    /// cancelled the wait.
-    fn dial(&self, req: RemoteRequest) -> Option<anyhow::Result<RemoteOutcome>> {
+    /// Sends `req` and waits for the answer, unless Ctrl-C stops it.
+    fn dial(&self, req: RemoteRequest) -> Dialled {
         let token = self.parts.cancel.start();
         if token.is_cancelled() {
             self.parts.cancel.done();
-            return None;
+            return Dialled::NotSent;
         }
         let answer = self.parts.handle.block_on(async {
             tokio::select! {
-                r = self.parts.remote.ask(req) => Some(r),
-                () = token.cancelled() => None,
+                r = self.parts.remote.ask(req) => Dialled::Answer(r),
+                () = token.cancelled() => Dialled::CutOff,
             }
         });
         self.parts.cancel.done();
@@ -407,14 +440,26 @@ impl Ctx {
 
     /// Sends `req` at once and prints the answer.
     fn send(&self, sh: &dyn Shell, req: RemoteRequest, shape: &Shape) -> anyhow::Result<ExitCode> {
+        let is_change = matches!(req, RemoteRequest::Change(_));
         match self.dial(req) {
-            Some(answer) => self.print(sh, shape, answer?),
-            None if matches!(shape, Shape::Indexed) => {
+            Dialled::Answer(answer) => self.print(sh, shape, answer?),
+            _ if matches!(shape, Shape::Indexed) => {
                 let s = self.server();
                 let text = format!("irsync: indexing goes on on {s}; see irsync remote {s} index");
                 self.interrupted(sh, &text)
             }
-            None => self.interrupted(sh, "interrupted"),
+            Dialled::CutOff if is_change => {
+                if !self.parts.interactive {
+                    // The caller says it, once.
+                    self.session().cut_off = Some(CutOff::Change);
+                }
+                let text = format!(
+                    "irsync remote: interrupted; not known whether {} applied the change",
+                    self.server()
+                );
+                self.interrupted(sh, &text)
+            }
+            _ => self.interrupted(sh, "interrupted"),
         }
     }
 
@@ -453,21 +498,23 @@ impl Ctx {
             )
         };
         let text = match self.dial(RemoteRequest::Change(changes)) {
-            Some(Ok(outcome)) => {
+            Dialled::Answer(Ok(outcome)) => {
                 self.close();
                 return self.print(sh, &Shape::Applied, outcome);
             }
-            Some(Err(e)) => match e.downcast_ref::<Nacked>() {
+            Dialled::Answer(Err(e)) => match e.downcast_ref::<Nacked>() {
                 Some(n) => match &self.session().group {
                     Some(g) => nack_text(n, g),
                     None => format!("irsync remote: {}", escape_text(&n.reason)),
                 },
                 None => unknown(&format!("{e:#}")),
             },
-            None if self.parts.interactive => unknown("interrupted"),
-            None => {
+            _ if self.parts.interactive => unknown("interrupted"),
+            // Stopped before it went out: nothing was sent.
+            Dialled::NotSent => return self.interrupted(sh, "interrupted"),
+            Dialled::CutOff => {
                 // The caller says it, once, with the count.
-                self.session().commit_cut_off = true;
+                self.session().cut_off = Some(CutOff::Commit);
                 return self.interrupted(sh, "interrupted");
             }
         };
@@ -606,7 +653,7 @@ mod tests {
                     )),
                     Reply::Nack(change) => Err(Nacked {
                         change,
-                        reason: "exists".into(),
+                        reason: "not found".into(),
                     }
                     .into()),
                     Reply::Hang => std::future::pending().await,
@@ -730,6 +777,8 @@ mod tests {
 
     const A: &str = "export add a:~/A";
     const B: &str = "export add b:~/B";
+    /// A change the server refuses when it has nothing to remove.
+    const GONE: &str = "export remove gone";
 
     fn sizes(asked: &[Option<Vec<Change>>]) -> Vec<Option<usize>> {
         asked.iter().map(|a| a.as_ref().map(Vec::len)).collect()
@@ -787,18 +836,18 @@ mod tests {
     #[test]
     fn a_nack_keeps_the_group_and_names_the_line() {
         let ran = run(
-            &["begin", A, B, "commit", "pending"],
+            &["begin", A, GONE, "commit", "pending"],
             true,
             vec![Reply::Nack(2)],
         );
         assert!(
             ran.error
-                .contains("irsync remote: change 2 (export add b:~/B): exists\n"),
+                .contains("irsync remote: change 2 (export remove gone): not found\n"),
             "{}",
             ran.error
         );
         assert!(
-            ran.normal.contains("2  export add b:~/B\n"),
+            ran.normal.contains("2  export remove gone\n"),
             "{}",
             ran.normal
         );
@@ -1006,7 +1055,7 @@ mod tests {
             s.interrupted_text("s"),
             "irsync remote: interrupted with 1 change not committed"
         );
-        s.commit_cut_off = true;
+        s.cut_off = Some(CutOff::Commit);
         let text = s.interrupted_text("a\x1bb");
         assert!(!text.contains('\x1b'), "{text:?}");
         assert!(
@@ -1035,7 +1084,7 @@ mod tests {
         );
         assert!(!ran.error.contains("not known"), "{}", ran.error);
         let s = ran.session.lock().unwrap();
-        assert!(s.interrupted && s.commit_cut_off);
+        assert!(s.interrupted && s.cut_off == Some(CutOff::Commit));
         assert_eq!(
             s.interrupted_text("s"),
             "irsync remote: interrupted with 2 changes queued; not known whether s applied them"
@@ -1047,7 +1096,7 @@ mod tests {
     fn a_retried_commit_gets_a_clear_answer() {
         let ran = run_on(
             "s",
-            &["begin", A, B, "commit", "commit", "pending"],
+            &["begin", GONE, B, "commit", "commit", "pending"],
             true,
             vec![Reply::Hang, Reply::Nack(1)],
             true,
@@ -1060,7 +1109,7 @@ mod tests {
         );
         assert!(
             ran.error
-                .contains("irsync remote: change 1 (export add a:~/A): exists\n"),
+                .contains("irsync remote: change 1 (export remove gone): not found\n"),
             "{}",
             ran.error
         );
@@ -1077,5 +1126,83 @@ mod tests {
     fn piped_end_of_input_with_an_empty_group_is_an_error() {
         let ran = run(&["begin"], false, vec![]);
         assert_eq!(ran.session.lock().unwrap().unfinished, Some(0));
+    }
+
+    #[test]
+    fn the_interrupted_line_is_told_once() {
+        let mut s = Session::default();
+        assert_eq!(
+            s.tell_interrupted("s").as_deref(),
+            Some("irsync remote: interrupted with 0 changes not committed")
+        );
+        assert_eq!(s.tell_interrupted("s"), None);
+    }
+
+    /// #981: a commit that Ctrl-C stopped before it went out sent nothing,
+    /// so it says "not committed", not "not known".
+    #[test]
+    fn a_commit_stopped_before_it_is_sent_is_not_cut_off() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let fake = Arc::new(Fake::default());
+        let cancel = Cancel::default();
+        let (shell, session) = build(Parts {
+            server: "s".into(),
+            quiet: false,
+            interactive: false,
+            handle: rt.handle().clone(),
+            remote: fake.clone(),
+            cancel: cancel.clone(),
+        });
+        let mut script = Script {
+            lines: ["begin", A].map(str::to_string).into(),
+            prompts: Vec::new(),
+        };
+        let pane = Arc::new(Pane::default());
+        let code = shell.run_prompt_with(&mut script, false, Some(pane.clone()));
+        assert!(code.is_ok(), "{code:?}");
+        // Ctrl-C between lines, then the script's commit.
+        assert!(!cancel.stop());
+        let mut script = Script {
+            lines: ["commit".to_string()].into(),
+            prompts: Vec::new(),
+        };
+        let code = shell.run_prompt_with(&mut script, false, Some(pane));
+        assert!(matches!(code, Err(ShellError::Fatal(_))), "{code:?}");
+        assert!(fake.asked.lock().unwrap().is_empty());
+        let s = session.lock().unwrap();
+        assert!(s.interrupted);
+        assert_eq!(s.cut_off, None);
+        assert_eq!(
+            s.interrupted_text("s"),
+            "irsync remote: interrupted with 1 change not committed"
+        );
+    }
+
+    /// #981: one change sent outside a group and cut off may have applied.
+    #[test]
+    fn a_cut_off_piped_change_may_have_applied() {
+        let ran = run_on("s", &[A], false, vec![Reply::Hang], true, false);
+        assert!(
+            matches!(ran.code, Err(ShellError::Fatal(_))),
+            "{:?}",
+            ran.code
+        );
+        let s = ran.session.lock().unwrap();
+        assert_eq!(s.cut_off, Some(CutOff::Change));
+        assert_eq!(
+            s.interrupted_text("s"),
+            "irsync remote: interrupted; not known whether s applied the change"
+        );
+    }
+
+    #[test]
+    fn a_cut_off_change_at_a_terminal_may_have_applied() {
+        let ran = run_on("s", &[A], true, vec![Reply::Hang], true, false);
+        assert!(
+            ran.error
+                .contains("irsync remote: interrupted; not known whether s applied the change\n"),
+            "{}",
+            ran.error
+        );
     }
 }
