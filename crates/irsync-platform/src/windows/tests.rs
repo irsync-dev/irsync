@@ -509,11 +509,7 @@ fn device_names_and_long_paths_are_ordinary_paths() {
 fn which_volumes_take_a_tree() {
     use super::{local_volume, DriveKind::*};
     let fine = Some(Volume::default());
-    let fat = Some(Volume {
-        fat_times: true,
-        no_links: true,
-        whole_seconds: false,
-    });
+    let fat = Some(Volume::fat(crate::Times::FatUp));
     for drive in [Fixed, Removable, RamDisk] {
         for (fs, v) in [
             ("NTFS", fine),

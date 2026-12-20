@@ -65,7 +65,7 @@ use windows_sys::Win32::System::SystemServices::{
     IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
 };
 
-use super::{Cause, Create, Kind, LinkKind, Open, Stat, Volume};
+use super::{Cause, Create, Kind, LinkKind, Open, Stat, Times, Volume};
 use crate::wtf8;
 
 #[allow(unsafe_code)]
@@ -1788,7 +1788,7 @@ pub enum DriveKind {
 /// names them. NTFS and ReFS have everything this module uses. FAT32 and
 /// exFAT lack some newer calls, for which an older one stands in (see
 /// [`class_missing`]); they have no links, and keep times coarsely
-/// ([`Volume::fat_times`]).
+/// ([`Times::FatUp`]).
 const FILE_SYSTEMS: [&str; 4] = ["NTFS", "ReFS", "exFAT", "FAT32"];
 
 /// Whether a tree may lie on a volume with the file system `fs_name` on a
@@ -1803,10 +1803,12 @@ pub fn local_volume(fs_name: &str, drive: DriveKind) -> Option<Volume> {
         DriveKind::Fixed | DriveKind::Removable | DriveKind::RamDisk
     );
     let fat = fs_name.eq_ignore_ascii_case("exFAT") || fs_name.eq_ignore_ascii_case("FAT32");
-    (known && local).then_some(Volume {
-        fat_times: fat,
-        no_links: fat,
-        whole_seconds: false,
+    (known && local).then(|| {
+        if fat {
+            Volume::fat(Times::FatUp)
+        } else {
+            Volume::default()
+        }
     })
 }
 

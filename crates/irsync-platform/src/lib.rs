@@ -364,16 +364,46 @@ pub struct OsInfo {
 /// [`check_root`] finds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Volume {
-    /// The volume keeps modification times in steps of 2 seconds, rounding
-    /// up, and only from 1980 to 2107 (FAT32 and exFAT on Windows).
-    pub fat_times: bool,
-    /// The volume holds no links of any kind, hard or symbolic (FAT32 and
-    /// exFAT on Windows).
+    /// How the volume keeps modification times.
+    pub times: Times,
+    /// The volume holds no hard links (FAT32 and exFAT), and no symlinks
+    /// either, except on macOS, which makes them there in a way of its own.
     pub no_links: bool,
-    /// The volume keeps modification times in whole seconds, and drops the
-    /// part of a second a time is set with: ext4 made with 128-byte inodes,
-    /// ext3, HFS+. Found on Unix by [`keeps_whole_seconds`].
-    pub whole_seconds: bool,
+    /// The volume holds no permission modes, owners or groups (FAT32 and
+    /// exFAT): on Unix every file there has those the volume was mounted
+    /// with, and setting others does nothing or fails.
+    pub no_perms: bool,
+}
+
+impl Volume {
+    /// A FAT32 or exFAT volume that keeps times as `times` says.
+    pub fn fat(times: Times) -> Volume {
+        Volume {
+            times,
+            no_links: true,
+            no_perms: true,
+        }
+    }
+}
+
+/// How a volume keeps modification times. FAT32 and exFAT also keep only
+/// those from 1980 to 2107 (irsync goes to 2099 on Unix); how they round depends on the system that
+/// writes them, not on the volume alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Times {
+    /// As finely as the system's own file systems do.
+    #[default]
+    Fine,
+    /// In whole seconds, without the part of a second a time is set with:
+    /// ext4 made with 128-byte inodes, ext3, HFS+. Found on Unix by
+    /// [`keeps_whole_seconds`].
+    Seconds,
+    /// In steps of 2 seconds, rounded up: FAT32 and exFAT on Windows.
+    FatUp,
+    /// In steps of 2 seconds, rounded down: FAT on Unix.
+    FatDown,
+    /// In steps of 10 ms, rounded down: exFAT on Unix.
+    FatHundredths,
 }
 
 /// Whether the stat of a directory says its volume keeps times in whole

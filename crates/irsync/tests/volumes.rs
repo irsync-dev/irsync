@@ -1,10 +1,10 @@
-//! irsync on the Windows file systems besides NTFS: ReFS (Dev Drive),
-//! exFAT and FAT32 (USB sticks, SD cards). Each test runs on every volume
-//! that `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32`
-//! name a directory on, and skips the others with a `skipping:` line;
-//! CI has none. The source of a push and of a pull is on the temp
-//! directory's volume (NTFS), so the times it sends are finer than FAT's.
-#![cfg(windows)]
+//! irsync on exFAT and FAT32 (USB sticks, SD cards), and on ReFS (Dev
+//! Drive) on Windows. Each test runs on every volume that
+//! `IRSYNC_TEST_REFS`, `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` name a
+//! directory on, and skips the others with a `skipping:` line. CI makes
+//! the last two on Linux and macOS. The source of a push and of a pull is
+//! on the temp directory's volume, so the times it sends are finer than
+//! FAT's.
 
 mod common;
 
@@ -15,7 +15,8 @@ use std::time::{Duration, SystemTime};
 use common::{Flow, Harness};
 use irsync_cli::cli::{Args, FromArgs};
 use irsync_engine::options::SyncOptions;
-use irsync_engine::session::family::fat_time;
+use irsync_engine::platform::Times;
+use irsync_engine::session::family::kept_time;
 use irsync_engine::session::Outcome;
 
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
@@ -88,13 +89,18 @@ fn fill(src: &Path) {
     fs::write(src.join("big"), &big).unwrap();
 }
 
-/// The files below `root`, with their bytes and times, by path.
+/// The files below `root`, with their bytes and times, by path. Left out
+/// are the `._NAME` files macOS makes next to a file or a folder on a
+/// volume without extended attributes, to keep them in.
 fn files(root: &Path) -> Vec<(String, Vec<u8>, (i64, u32))> {
     let mut v = Vec::new();
     let mut todo = vec![root.to_path_buf()];
     while let Some(d) = todo.pop() {
         for e in fs::read_dir(&d).unwrap() {
             let e = e.unwrap();
+            if cfg!(target_os = "macos") && e.file_name().to_string_lossy().starts_with("._") {
+                continue;
+            }
             let m = e.metadata().unwrap();
             if m.is_dir() {
                 todo.push(e.path());
@@ -120,9 +126,15 @@ fn files(root: &Path) -> Vec<(String, Vec<u8>, (i64, u32))> {
 /// `dst` holds `src`'s files, with their times as the volume `fs` keeps
 /// them.
 fn assert_copy(src: &Path, dst: &Path, fs: &str) {
+    let times = match fs {
+        "ReFS" => Times::Fine,
+        _ if cfg!(windows) => Times::FatUp,
+        "exFAT" => Times::FatHundredths,
+        _ => Times::FatDown,
+    };
     let want: Vec<_> = files(src)
         .into_iter()
-        .map(|(p, b, t)| (p, b, if fs == "ReFS" { t } else { fat_time(t) }))
+        .map(|(p, b, t)| (p, b, kept_time(t, times)))
         .collect();
     assert_eq!(files(dst), want, "{fs}");
 }
@@ -145,6 +157,28 @@ async fn changed(
     (out, itemized)
 }
 
+/// Runs again after a first sync with `--delete`, and finds nothing to do.
+/// On macOS that run may delete `._NAME` files the system made (see
+/// [`files`]), and nothing else.
+async fn nothing_to_do(
+    h: &Harness,
+    o: &SyncOptions,
+    flow: Flow,
+    side: irsync_engine::session::LocalSide,
+    fs: &str,
+) {
+    let (out, mut itemized) = changed(h, o, flow, side).await;
+    assert!(out.errors.is_empty(), "{fs}: {:?}", out.errors);
+    assert_eq!(out.files_transferred, 0, "{fs}");
+    if cfg!(target_os = "macos") {
+        itemized.retain(|i| {
+            let side_file = i.rsplit([' ', '/']).next().unwrap().starts_with("._");
+            !(i.starts_with("*deleting") && side_file)
+        });
+    }
+    assert!(itemized.is_empty(), "{fs} touched: {itemized:?}");
+}
+
 /// A push onto each volume (the daemon receives there): the tree arrives,
 /// a stale file goes and a read-only one is replaced; a second run has
 /// nothing to do and changes no time; a changed file is sent again.
@@ -165,10 +199,7 @@ async fn a_push_onto_refs_exfat_and_fat32() {
         let (first, _) = changed(&h, &o, Flow::Push, side()).await;
         assert!(first.errors.is_empty(), "{fs}: {:?}", first.errors);
         assert_copy(src.path(), dst, fs);
-        let (second, itemized) = changed(&h, &o, Flow::Push, side()).await;
-        assert!(second.errors.is_empty(), "{fs}: {:?}", second.errors);
-        assert_eq!(second.files_transferred, 0, "{fs}");
-        assert!(itemized.is_empty(), "{fs} touched: {itemized:?}");
+        nothing_to_do(&h, &o, Flow::Push, side(), fs).await;
         assert_copy(src.path(), dst, fs);
         // The same size and a new time: sent as a delta over the old file.
         let mut big = fs::read(src.path().join("big")).unwrap();
@@ -195,15 +226,12 @@ async fn a_pull_onto_refs_exfat_and_fat32() {
         let (first, _) = changed(&h, &o, Flow::Pull, side()).await;
         assert!(first.errors.is_empty(), "{fs}: {:?}", first.errors);
         assert_copy(h.export.path(), dst.path(), fs);
-        let (second, itemized) = changed(&h, &o, Flow::Pull, side()).await;
-        assert!(second.errors.is_empty(), "{fs}: {:?}", second.errors);
-        assert_eq!(second.files_transferred, 0, "{fs}");
-        assert!(itemized.is_empty(), "{fs} touched: {itemized:?}");
+        nothing_to_do(&h, &o, Flow::Pull, side(), fs).await;
     }
 }
 
 /// Links onto exFAT and FAT32, which hold none: a symlink fails by itself,
-/// saying so, and a hard-link pair (`-H`) arrives as two files; the second
+/// saying so (macOS makes it there in a way of its own), and a hard-link pair (`-H`) arrives as two files; the second
 /// run sends nothing again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn links_onto_exfat_and_fat32() {
@@ -217,17 +245,19 @@ async fn links_onto_exfat_and_fat32() {
         fs::hard_link(src.path().join("file"), src.path().join("twin")).unwrap();
         let symlinks = common::symlinks_available();
         if symlinks {
-            common::file_symlink(Path::new("file"), &src.path().join("link")).unwrap();
+            irsync_engine::platform::testutil::symlink(Path::new("file"), &src.path().join("link"))
+                .unwrap();
         } else {
             eprintln!("skipping: the symlink part, as this process may not make symlinks");
         }
         let side = || Harness::side_for(src.path(), h.client_state.path());
         let o = opts(&["-H"]);
         let refused = |out: &Outcome| {
-            let want: Vec<(String, String)> = if symlinks {
+            let want: Vec<(String, String)> = if symlinks && !cfg!(target_os = "macos") {
                 vec![(
                     "link".into(),
-                    "receiver: this volume cannot hold symlinks (exFAT and FAT32 have none)".into(),
+                    "receiver: this volume cannot hold symlinks (exFAT and FAT32 have none)"
+                        .to_string(),
                 )]
             } else {
                 vec![]
@@ -251,7 +281,11 @@ async fn links_onto_exfat_and_fat32() {
         let dst = h.export.path();
         assert_eq!(fs::read(dst.join("file")).unwrap(), b"file", "{fs}");
         assert_eq!(fs::read(dst.join("twin")).unwrap(), b"file", "{fs}");
-        assert!(!dst.join("link").exists(), "{fs}");
+        assert_eq!(
+            dst.join("link").is_symlink(),
+            cfg!(target_os = "macos"),
+            "{fs}"
+        );
         let second = within60(h.run_side(&o, Flow::Push, side()))
             .await
             .expect("session");

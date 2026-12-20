@@ -8,7 +8,7 @@
 use irsync_proto::v1::{file_entry::Kind, FileEntry, PlatformFamily, SourceStat};
 
 use crate::options::Preserve;
-use crate::platform::{Platform, Volume};
+use crate::platform::{Platform, Times, Volume};
 
 /// A peer that did not say what it runs on, or said something this build
 /// does not know.
@@ -42,13 +42,30 @@ pub const FAT_MIN: (i64, u32) = (315_619_200, 0);
 /// Windows refuses a time after 2107-12-31 in local time.
 pub const FAT_MAX: (i64, u32) = (4_354_646_400, 0);
 
-/// `mtime` as FAT32 and exFAT on Windows keep it: moved into the range
-/// they take, then rounded up to a whole even second, as Windows does
-/// when it stores a time there.
-pub fn fat_time(mtime: (i64, u32)) -> (i64, u32) {
-    let (sec, nsec) = mtime.clamp(FAT_MIN, FAT_MAX);
-    let sec = sec + i64::from(nsec > 0);
-    (sec + sec.rem_euclid(2), 0)
+/// The latest time irsync sets on FAT32 and exFAT on Unix: 2099-12-30. They
+/// hold more, but macOS 26 stores a time from 2100 on as another one, such
+/// as 2107 as 1980 (#892).
+pub const FAT_UNIX_MAX: (i64, u32) = (4_102_272_000, 0);
+
+/// `mtime` as a volume that keeps times as `times` says stores it: for
+/// FAT32 and exFAT moved into the range they take, then rounded as the
+/// system rounds it there.
+pub fn kept_time(mtime: (i64, u32), times: Times) -> (i64, u32) {
+    let max = match times {
+        Times::FatUp => FAT_MAX,
+        _ => FAT_UNIX_MAX,
+    };
+    let (sec, nsec) = mtime.clamp(FAT_MIN, max);
+    match times {
+        Times::Fine => mtime,
+        Times::Seconds => (mtime.0, 0),
+        Times::FatUp => {
+            let sec = sec + i64::from(nsec > 0);
+            (sec + sec.rem_euclid(2), 0)
+        }
+        Times::FatDown => (sec - sec.rem_euclid(2), 0),
+        Times::FatHundredths => (sec, nsec - nsec % 10_000_000),
+    }
 }
 
 /// The two sides of a session. Decisions about which metadata a session
@@ -93,10 +110,15 @@ impl Families {
 
     /// These families, with this side's tree on `volume`.
     pub fn on(self, volume: Volume) -> Families {
-        if volume.whole_seconds {
-            tracing::info!(
+        match volume.times {
+            Times::Fine => {}
+            Times::Seconds => tracing::info!(
                 "this side's volume keeps times in whole seconds: mtimes are compared to the second"
-            );
+            ),
+            Times::FatUp | Times::FatDown | Times::FatHundredths => tracing::info!(
+                times = ?volume.times,
+                "this side's volume is FAT or exFAT: mtimes are rounded as it keeps them, and it holds no links, modes or owners"
+            ),
         }
         Families { volume, ..self }
     }
@@ -151,10 +173,10 @@ impl Families {
 
     /// The grain at which this session compares and stores mtimes, in
     /// nanoseconds: a whole second on a volume that keeps no less
-    /// ([`Volume::whole_seconds`]); else NTFS keeps steps of 100 ns, so
+    /// ([`Times::Seconds`]); else NTFS keeps steps of 100 ns, so
     /// with a Windows side a time that differs below that is the same time.
     pub fn mtime_grain(self) -> u32 {
-        if self.volume.whole_seconds {
+        if self.volume.times == Times::Seconds {
             1_000_000_000
         } else if self.local == Platform::Windows || self.peer == Platform::Windows {
             100
@@ -187,19 +209,16 @@ impl Families {
         a.0 == b.0 && a.1 / g == b.1 / g
     }
 
-    /// A peer's mtime as this side keeps it: on Windows, as NTFS can hold
-    /// it ([`clamp_to_ntfs`]), or as FAT32 and exFAT do ([`fat_time`]) on
-    /// such a volume; on Unix without the part of a second on a volume that
-    /// keeps whole seconds ([`Volume::whole_seconds`]), as the kernel
-    /// stores it there; elsewhere as it came. So a time just set compares
-    /// equal to the peer's on the next run.
+    /// A peer's mtime as this side keeps it: on Windows as NTFS can hold it
+    /// ([`clamp_to_ntfs`]), then, on every system, as this side's volume
+    /// stores it ([`kept_time`]). So a time just set compares equal to the
+    /// peer's on the next run.
     pub fn mtime_in(self, mtime: (i64, u32)) -> (i64, u32) {
-        match self.local {
-            Platform::Windows if self.volume.fat_times => fat_time(clamp_to_ntfs(mtime)),
+        let mtime = match self.local {
             Platform::Windows => clamp_to_ntfs(mtime),
-            Platform::Unix if self.volume.whole_seconds => (mtime.0, 0),
             Platform::Unix => mtime,
-        }
+        };
+        kept_time(mtime, self.volume.times)
     }
 
     /// A symlink target as the local side must write it, from the peer's:
@@ -223,13 +242,14 @@ impl Families {
     }
 
     /// What of `p` this session can keep: modes, owners and special files
-    /// only where the rules above allow them. The receiver plans and
+    /// only where the rules above allow them, and modes and owners only on
+    /// a volume that holds them ([`Volume::no_perms`]). The receiver plans and
     /// applies with this, whatever `-p`, `-o`, `-g` and `-D` asked.
     pub fn preserve(self, p: Preserve) -> Preserve {
         Preserve {
-            perms: p.perms && self.modes(),
-            owner: p.owner && self.owners(),
-            group: p.group && self.owners(),
+            perms: p.perms && self.modes() && !self.volume.no_perms,
+            owner: p.owner && self.owners() && !self.volume.no_perms,
+            group: p.group && self.owners() && !self.volume.no_perms,
             devices: p.devices && self.specials(),
             specials: p.specials && self.specials(),
             ..p
@@ -418,10 +438,10 @@ mod tests {
     }
 
     /// FAT32 and exFAT keep a time rounded up to an even second, from 1980
-    /// to 2107: a receiver on such a volume takes in times so, and only a
-    /// Windows one.
+    /// to 2107, on Windows: a receiver on such a volume takes in times so.
     #[test]
-    fn fat_times() {
+    fn fat_times_on_windows() {
+        let fat_time = |t| kept_time(t, Times::FatUp);
         assert_eq!(fat_time((1_500_000_000, 0)), (1_500_000_000, 0));
         assert_eq!(fat_time((1_500_000_000, 1)), (1_500_000_002, 0));
         assert_eq!(fat_time((1_500_000_001, 0)), (1_500_000_002, 0));
@@ -429,11 +449,7 @@ mod tests {
         assert_eq!(fat_time((0, 0)), FAT_MIN);
         assert_eq!(fat_time((-20_000_000_000, 0)), FAT_MIN);
         assert_eq!(fat_time((i64::MAX, 0)), FAT_MAX);
-        let fat = Volume {
-            fat_times: true,
-            no_links: true,
-            ..Volume::default()
-        };
+        let fat = Volume::fat(Times::FatUp);
         assert_eq!(of(W, U).on(fat).mtime_in((1, 5)), FAT_MIN);
         // 100 ns steps first, as NTFS: 50 ns past a second is that second.
         assert_eq!(
@@ -445,7 +461,52 @@ mod tests {
             (1_500_000_002, 0)
         );
         assert_eq!(of(W, U).mtime_in((1, 5)), (1, 0));
-        assert_eq!(of(U, W).on(fat).mtime_in((1, 5)), (1, 5));
+    }
+
+    /// On Unix FAT keeps a time rounded down to an even second, and exFAT
+    /// to 10 ms, each from 1980 to 2099. A time taken in so is stored as it
+    /// is, so the next run finds it unchanged (#892).
+    #[test]
+    fn fat_times_on_unix() {
+        let s = 1_500_000_000;
+        for (times, sent, kept) in [
+            (Times::FatDown, (s, 0), (s, 0)),
+            (Times::FatDown, (s, 999_999_999), (s, 0)),
+            (Times::FatDown, (s + 1, 0), (s, 0)),
+            (Times::FatDown, (s + 1, 999_999_999), (s, 0)),
+            (Times::FatDown, (-5, 7), FAT_MIN),
+            (Times::FatDown, (i64::MAX, 7), FAT_UNIX_MAX),
+            (Times::FatHundredths, (s, 9_999_999), (s, 0)),
+            (Times::FatHundredths, (s, 123_456_789), (s, 120_000_000)),
+            (
+                Times::FatHundredths,
+                (s + 1, 999_999_999),
+                (s + 1, 990_000_000),
+            ),
+            (Times::FatHundredths, (-5, 7), FAT_MIN),
+            (Times::FatHundredths, (i64::MAX, 7), FAT_UNIX_MAX),
+        ] {
+            for f in [of(U, U), of(U, W)] {
+                let f = f.on(Volume::fat(times));
+                assert_eq!(f.mtime_in(sent), kept, "{times:?} {sent:?}");
+                assert_eq!(f.mtime_in(kept), kept, "{times:?} {kept:?}");
+            }
+        }
+    }
+
+    /// Modes and owners are neither compared nor set on FAT and exFAT,
+    /// which hold none; times are.
+    #[test]
+    fn fat_keeps_no_modes_or_owners() {
+        let all = Preserve {
+            perms: true,
+            owner: true,
+            group: true,
+            times: true,
+            ..Preserve::default()
+        };
+        let p = of(U, U).on(Volume::fat(Times::FatDown)).preserve(all);
+        assert!(!p.perms && !p.owner && !p.group && p.times);
     }
 
     /// A Unix receiver on a volume that keeps whole seconds (ext4 made
@@ -454,7 +515,7 @@ mod tests {
     #[test]
     fn whole_seconds() {
         let whole = Volume {
-            whole_seconds: true,
+            times: Times::Seconds,
             ..Volume::default()
         };
         for f in [of(U, U), of(U, W)] {
@@ -480,7 +541,7 @@ mod tests {
     #[test]
     fn a_time_set_on_a_whole_second_volume_matches_the_next_run() {
         let f = of(U, U).on(Volume {
-            whole_seconds: true,
+            times: Times::Seconds,
             ..Volume::default()
         });
         let sent = (1_700_000_000, 123_456_789);

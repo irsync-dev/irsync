@@ -184,9 +184,7 @@ pub struct FileWriter {
     /// there to adopt: a file waiting for its data holds no descriptor
     /// for it (only its directory's, in `part_at`).
     file: Option<Arc<File>>,
-    /// Which file `file` is, as read when it was opened.
-    held_id: FileId,
-    /// Its owner and group then (`(uid, gid)`), which only this writer,
+    /// Its owner and group when it was opened (`(uid, gid)`), which only this writer,
     /// holding the lock, changes.
     held_owner: (u32, u32),
     size: u64,
@@ -445,7 +443,7 @@ fn part_exists(part: &At) -> io::Result<bool> {
 }
 
 /// Which file a descriptor holds: what its path must still name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileId {
     dev: u64,
     ino: u64,
@@ -470,8 +468,11 @@ impl FileId {
 
 /// Fails unless the `.part` name still names the file we hold open (`held`)
 /// in the directory the writer holds, so the rename by that name can only
-/// move the file that was verified.
-fn still_same_file(held: FileId, part: &At) -> io::Result<()> {
+/// move the file that was verified. The open file is asked now, not when it
+/// was opened: on FAT32 and exFAT, macOS gives an empty file a stand-in
+/// inode number, and its real one at the first write (#892).
+fn still_same_file(held: &File, part: &At) -> io::Result<()> {
+    let held = FileId::of(&crate::platform::file_metadata(held)?);
     if FileId::of_regular(&part.lstat()?) != Some(held) {
         return Err(io::Error::other(format!(
             "{} was replaced while it was written; not placing it",
@@ -751,7 +752,6 @@ impl FileWriter {
             w.hold_part_dir(at)?;
         }
         w.hole_from = hole_from;
-        w.held_id = FileId::of(&meta);
         w.held_owner = (meta.uid, meta.gid);
         w.cloned = cloned;
         let adopted_from_record = w.adopt_recorded()?;
@@ -808,7 +808,6 @@ impl FileWriter {
             meter,
         );
         w.hole_from = hole_from;
-        w.held_id = FileId::of(&now);
         w.held_owner = (now.uid, now.gid);
         w.inplace = true;
         let adopted_from_record = w.adopt_recorded()?;
@@ -825,7 +824,7 @@ impl FileWriter {
     }
 
     /// A writer over `chunks` with nothing verified yet; `hole_from`,
-    /// `held_id`, `held_owner`, `cloned` and `inplace` are set by the caller.
+    /// `held_owner`, `cloned` and `inplace` are set by the caller.
     #[allow(clippy::too_many_arguments)]
     fn new(
         rel: &RelPath,
@@ -847,7 +846,6 @@ impl FileWriter {
             dest_at,
             part_at,
             file,
-            held_id: FileId::default(),
             held_owner: (0, 0),
             size: expected.size,
             whole_hash: expected.hash,
@@ -931,7 +929,6 @@ impl FileWriter {
             self.hold_part_dir(at)?;
         }
         self.hole_from = meta.size;
-        self.held_id = FileId::of(&meta);
         self.held_owner = (meta.uid, meta.gid);
         let file = Arc::new(file);
         self.file = Some(file.clone());
@@ -1649,12 +1646,11 @@ impl Verified {
         } = self;
         let meter = w.meter.clone();
         let _timed = meter.as_deref().map(|m| m.start(Activity::Place));
-        let (part, dest, inplace, rel, held_id, held_owner) = (
+        let (part, dest, inplace, rel, held_owner) = (
             w.part_at.clone(),
             w.dest_at.clone(),
             w.inplace,
             w.rel.clone(),
-            w.held_id,
             w.held_owner,
         );
         let (entry, opts) = (entry.clone(), *opts);
@@ -1674,7 +1670,7 @@ impl Verified {
             };
             let placed = mode
                 .and_then(|()| apply_metadata_fd_owned(&file, &entry, &opts, held_owner))
-                .and_then(|()| still_same_file(held_id, &part))
+                .and_then(|()| still_same_file(&file, &part))
                 .and_then(|()| {
                     if inplace {
                         return Ok(());
@@ -1748,9 +1744,8 @@ impl Verified {
             return;
         }
         w.done = true;
-        let (part, held_id, index, rel, recorded) = (
+        let (part, index, rel, recorded) = (
             w.part_at.clone(),
-            w.held_id,
             w.index.clone(),
             w.rel.clone(),
             w.recorded,
@@ -1758,7 +1753,7 @@ impl Verified {
         let removed = tokio::task::spawn_blocking(move || {
             // Removed only while it is still the file this writer holds
             // (and has locked); the lock goes with the descriptor after.
-            still_same_file(held_id, &part)?;
+            still_same_file(&file, &part)?;
             part.unlink()?;
             drop(file);
             if recorded {
