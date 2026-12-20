@@ -56,18 +56,27 @@ impl ReferenceStateMachine for Gen {
             .boxed()
     }
 
-    fn transitions(_: &Plan) -> BoxedStrategy<Tr> {
-        prop_oneof![
-            2 => Just(Tr::ListingEnd),
-            2 => Just(Tr::PlannerFinished),
-            1 => Just(Tr::DeleteBeforeReady),
-            4 => Just(Tr::Idle),
-            1 => Just(Tr::Check(CheckEvent::RecheckChanged)),
-            2 => Just(Tr::Check(CheckEvent::RecheckDone)),
-            1 => Just(Tr::Check(CheckEvent::LinkChanged)),
-            2 => Just(Tr::Check(CheckEvent::LinksChecked)),
-        ]
-        .boxed()
+    /// Only what can still happen (see `preconditions`), so that few
+    /// draws are thrown away.
+    fn transitions(p: &Plan) -> BoxedStrategy<Tr> {
+        let mut arms: Vec<(u32, BoxedStrategy<Tr>)> = vec![
+            (4, Just(Tr::Idle).boxed()),
+            (1, Just(Tr::Check(CheckEvent::RecheckChanged)).boxed()),
+            (2, Just(Tr::Check(CheckEvent::RecheckDone)).boxed()),
+            (1, Just(Tr::Check(CheckEvent::LinkChanged)).boxed()),
+            (2, Just(Tr::Check(CheckEvent::LinksChecked)).boxed()),
+        ];
+        let can = |t: Tr| Self::preconditions(p, &t).then_some(t);
+        for (w, t) in [
+            (2, Tr::ListingEnd),
+            (2, Tr::PlannerFinished),
+            (1, Tr::DeleteBeforeReady),
+        ] {
+            if let Some(t) = can(t) {
+                arms.push((w, Just(t).boxed()));
+            }
+        }
+        proptest::strategy::Union::new_weighted(arms).boxed()
     }
 
     /// Each happens at most once, as the listing reader and the planner
