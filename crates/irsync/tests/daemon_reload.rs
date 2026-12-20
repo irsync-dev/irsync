@@ -249,7 +249,12 @@ impl Fixed {
     fn signal(&self, from: &str, to: &str) {
         assert!(self.text.contains(from));
         let text = self.text.replace(from, to);
-        irsync_engine::fs::private::write(&self.paths.config, &text).unwrap();
+        // Renamed over the config, as irsync saves it. The daemon may be
+        // reading it right now, for a connection whose client is already
+        // through the handshake; half a file would grant that client nothing.
+        let new = self.paths.config.with_extension("new");
+        irsync_engine::fs::private::write(&new, &text).unwrap();
+        std::fs::rename(&new, &self.paths.config).unwrap();
         self.notify.notify_one();
     }
 
