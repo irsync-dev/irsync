@@ -139,7 +139,8 @@ fn assert_copy(src: &Path, dst: &Path, fs: &str) {
     assert_eq!(files(dst), want, "{fs}");
 }
 
-/// The entries a run changed in any way, metadata only included.
+/// The entries a run changed in any way, metadata only included, and the
+/// names it made as hard links (or as copies in their place).
 async fn changed(
     h: &Harness,
     o: &SyncOptions,
@@ -150,9 +151,12 @@ async fn changed(
     let out = within60(h.run_side(o, flow, side)).await.expect("session");
     let mut itemized = Vec::new();
     while let Ok(e) = bus.try_recv() {
-        if let irsync_engine::session::Event::Itemized(p, code) = e {
-            itemized.push(format!("{code} {}", String::from_utf8_lossy(p.as_bytes())));
-        }
+        let (p, code) = match e {
+            irsync_engine::session::Event::Itemized(p, code) => (p, code),
+            irsync_engine::session::Event::Hardlinked(p, _) => (p, "linked".to_string()),
+            _ => continue,
+        };
+        itemized.push(format!("{code} {}", String::from_utf8_lossy(p.as_bytes())));
     }
     (out, itemized)
 }
@@ -231,8 +235,10 @@ async fn a_pull_onto_refs_exfat_and_fat32() {
 }
 
 /// Links onto exFAT and FAT32, which hold none: a symlink fails by itself,
-/// saying so (macOS makes it there in a way of its own), and a hard-link pair (`-H`) arrives as two files; the second
-/// run sends nothing again.
+/// saying so (macOS makes it there in a way of its own), and a hard-link
+/// pair (`-H`) arrives as two files. The second run sends nothing again and
+/// leaves both files alone (#939); once the source's file changes, both
+/// change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn links_onto_exfat_and_fat32() {
     for (fs, base) in test_volumes() {
@@ -242,6 +248,7 @@ async fn links_onto_exfat_and_fat32() {
         let h = Harness::new_in(&base).await;
         let src = tempfile::tempdir().unwrap();
         fs::write(src.path().join("file"), b"file").unwrap();
+        common::set_modified(&src.path().join("file"), at(1_500_000_001, 123_456_700)).unwrap();
         fs::hard_link(src.path().join("file"), src.path().join("twin")).unwrap();
         let symlinks = common::symlinks_available();
         if symlinks {
@@ -251,7 +258,7 @@ async fn links_onto_exfat_and_fat32() {
             eprintln!("skipping: the symlink part, as this process may not make symlinks");
         }
         let side = || Harness::side_for(src.path(), h.client_state.path());
-        let o = opts(&["-H"]);
+        let o = opts(&["-H", "-i"]);
         let refused = |out: &Outcome| {
             let want: Vec<(String, String)> = if symlinks && !cfg!(target_os = "macos") {
                 vec![(
@@ -286,10 +293,18 @@ async fn links_onto_exfat_and_fat32() {
             cfg!(target_os = "macos"),
             "{fs}"
         );
-        let second = within60(h.run_side(&o, Flow::Push, side()))
-            .await
-            .expect("session");
+        let (second, itemized) = changed(&h, &o, Flow::Push, side()).await;
         refused(&second);
         assert_eq!(second.files_transferred, 0, "{fs}");
+        let touched = |name: &str| itemized.iter().any(|i| i.ends_with(&format!(" {name}")));
+        assert!(!touched("file") && !touched("twin"), "{fs}: {itemized:?}");
+        // The same size and a new time, under both names.
+        fs::write(src.path().join("file"), b"FILE").unwrap();
+        common::set_modified(&src.path().join("file"), at(1_600_000_001, 0)).unwrap();
+        let (third, _) = changed(&h, &o, Flow::Push, side()).await;
+        refused(&third);
+        assert_eq!(third.files_transferred, 1, "{fs}");
+        assert_eq!(fs::read(dst.join("file")).unwrap(), b"FILE", "{fs}");
+        assert_eq!(fs::read(dst.join("twin")).unwrap(), b"FILE", "{fs}");
     }
 }
