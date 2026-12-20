@@ -68,7 +68,10 @@ use file_io::{
     settle_identical, verify, Fill, Opened, Route, Routes,
 };
 use machine::file::{Event as FileEvent, Open, OpenEnd, RecvFile, St, Step as FileStep, VerifyEnd};
-use machine::{EndChecks, Event as EndEvent, Step as EndStep};
+use machine::session::{
+    begin, Begin, Event as SessionEvent, RecvSession, St as SessionSt, Step as SessionStep,
+};
+use machine::Event as EndEvent;
 use planner::{apply_metadata_beneath, link_kind, place_via_temp};
 use planner::{
     inflight_cap, parent_of, plan, replan, Deferred, Itemize, Linked, Planned, PlannerReport, Prior,
@@ -226,7 +229,6 @@ struct Receiver {
     /// placed or has failed, so no chunk list outlives its file.
     active: usize,
     report: Option<PlannerReport>,
-    peer_listing_done: bool,
     peer_listing_incomplete: bool,
     /// The paths the sender's walk could not list, and why
     /// (`Ev::PeerListingEnd`): named in this side's errors at the end.
@@ -247,8 +249,6 @@ struct Receiver {
     deleted: Vec<RelPath>,
     would_delete: Vec<RelPath>,
     max_delete_reached: bool,
-    /// The stored plan says every path is planned.
-    plan_complete: bool,
     files_placed: u64,
     /// Summed size of the files placed.
     placed_size: u64,
@@ -282,9 +282,8 @@ struct Receiver {
     /// Records of list room freed and not yet granted back: sent as one
     /// `ListRoom` after each main-loop event (see `grant_room`).
     freed: u64,
-    /// The end-of-session checks: `--paranoid`'s re-check and `-H`'s link
-    /// check.
-    checks: EndChecks,
+    /// Where the session stands, the end-of-session checks included.
+    session: RecvSession,
     /// The highest file id the session has used: re-planned files take
     /// new ones above it.
     max_id: u64,
@@ -321,32 +320,41 @@ struct Receiver {
 }
 
 impl Receiver {
-    fn complete(&self) -> bool {
-        self.report.is_some()
-            && self.peer_listing_done
-            && self.active == 0
-            && self.queued.is_empty()
-    }
-
-    /// Whether the session is over: complete, and the sender's final
-    /// re-check (if any) settled. Asks for the re-check, once, the first
-    /// time the session is complete.
+    /// Whether the session is over: every path planned, nothing in flight
+    /// or waiting, and the end-of-session checks done. Asks for each check,
+    /// once, when it is due.
     fn finished(&mut self) -> bool {
-        if !self.complete() {
+        if self.active != 0 || !self.queued.is_empty() {
             return false;
         }
-        match self.checks.step(EndEvent::Idle) {
-            EndStep::SendRecheck => {
+        match self.session.step(SessionEvent::Idle) {
+            SessionStep::SendRecheck => {
                 tracing::debug!("asking the sender for its final re-check");
                 self.out.send(Msg::Recheck(Recheck {}));
                 false
             }
-            EndStep::AskLinks => {
+            SessionStep::AskLinks => {
                 self.ask_link_check();
                 false
             }
-            EndStep::Finish => true,
-            EndStep::Wait | EndStep::Take | EndStep::ProtocolError(_) => false,
+            SessionStep::Finish => true,
+            _ => false,
+        }
+    }
+
+    /// Acts on a session step for the listings and the planner.
+    async fn act(&mut self, step: SessionStep) {
+        if let SessionStep::Run {
+            delete_before,
+            mark_complete,
+        } = step
+        {
+            if delete_before {
+                self.delete_before().await;
+            }
+            if mark_complete {
+                self.mark_complete().await;
+            }
         }
     }
 
@@ -355,7 +363,7 @@ impl Receiver {
     /// regular file (refused, failed, or of another kind here) is left
     /// alone; the file placed earlier, if any, stays placed.
     async fn on_replan(&mut self, r: RecheckChanged) -> anyhow::Result<()> {
-        self.checks.take(EndEvent::RecheckChanged)?;
+        self.session.take(EndEvent::RecheckChanged)?;
         let Some(entry) = r.entry.filter(|e| e.kind() == Kind::Regular) else {
             anyhow::bail!("protocol error: RecheckChanged without a regular file's entry");
         };
@@ -401,7 +409,7 @@ impl Receiver {
         };
         if let Some(report) = &mut self.report {
             report.created += u64::from(again.created && again.request.is_some());
-            if self.plan_complete {
+            if self.session.st() != SessionSt::Planning {
                 self.persist.created(report.created);
             }
             // Its directory's mtime moves: applied again in the directory pass.
@@ -464,7 +472,7 @@ impl Receiver {
 
     /// The sender's final re-check is over.
     fn on_settled(&mut self, s: RecheckDone) -> anyhow::Result<()> {
-        self.checks.take(EndEvent::RecheckDone)?;
+        self.session.take(EndEvent::RecheckDone)?;
         self.vanished = s
             .vanished
             .iter()
@@ -484,15 +492,9 @@ impl Receiver {
         Ok(())
     }
 
-    /// Once the sender's listing has ended and every path is planned, the
-    /// plan is stored as complete: a resumed session then needs no listings.
-    async fn maybe_mark_complete(&mut self) {
-        if self.plan_complete || !self.peer_listing_done {
-            return;
-        }
-        if self.report.is_none() {
-            return;
-        }
+    /// The sender's listing has ended and every path is planned: the plan
+    /// is stored as complete, so a resumed session needs no listings.
+    async fn mark_complete(&mut self) {
         self.await_own_walk().await;
         let Some(report) = &mut self.report else {
             return;
@@ -530,7 +532,6 @@ impl Receiver {
             &report.listed,
             report.created,
         );
-        self.plan_complete = true;
         // Saved now, not with the next round: a connection lost before
         // then would plan again rather than resume this plan.
         self.persist.flush().await;
@@ -1039,11 +1040,13 @@ impl Receiver {
                 self.regular = std::mem::take(&mut r.regular);
                 self.kept_links = Some(std::mem::take(&mut r.kept_links));
                 self.report = Some(*r);
-                self.maybe_mark_complete().await;
+                let step = self.session.step(SessionEvent::PlannerFinished);
+                self.act(step).await;
             }
             Done::DeleteBefore(pass, reply) => {
                 self.pending_before = Some((*pass, reply));
-                self.maybe_delete_before().await;
+                let step = self.session.step(SessionEvent::DeleteBeforeReady);
+                self.act(step).await;
             }
             Done::DeleteDuring {
                 pass,
@@ -1530,9 +1533,8 @@ impl Receiver {
                 self.peer_listing_incomplete = e.incomplete;
                 self.peer_gaps = gaps;
                 self.peer_foreign_links = e.foreign_links;
-                self.peer_listing_done = true;
-                self.maybe_delete_before().await;
-                self.maybe_mark_complete().await;
+                let step = self.session.step(SessionEvent::ListingEnd);
+                self.act(step).await;
             }
             Ev::Ctrl(In::Error(e)) => return Err(PeerError(e.message).into()),
             Ev::Ctrl(In::Heartbeat(_)) => {
@@ -1745,7 +1747,6 @@ pub(super) async fn run(
         files: HashMap::new(),
         active: 0,
         report: None,
-        peer_listing_done: false,
         peer_listing_incomplete: false,
         peer_gaps: Vec::new(),
         peer_foreign_links: 0,
@@ -1757,7 +1758,6 @@ pub(super) async fn run(
         deleted: Vec::new(),
         would_delete: Vec::new(),
         max_delete_reached: false,
-        plan_complete: false,
         files_placed: 0,
         placed_size: 0,
         errors: Vec::new(),
@@ -1772,7 +1772,7 @@ pub(super) async fn run(
         lists: ListBudget::new(list_budget(&ctx.hooks)),
         planned: HashMap::new(),
         freed: 0,
-        checks: EndChecks::new(ctx.opts.settle, ctx.opts.check_links),
+        session: RecvSession::new(ctx.opts.settle, ctx.opts.check_links),
         max_id: stored.entries.iter().map(|e| e.file_id).max().unwrap_or(0),
         regular: HashSet::new(),
         replanned: HashSet::new(),
@@ -1786,10 +1786,9 @@ pub(super) async fn run(
         ids: (!ctx.opts.numeric_ids).then(crate::fs::ids::IdMap::new),
     };
     let mut planner_abort = None;
-    // A stored plan holds no deletion candidates, and a dry run stores
-    // nothing worth resuming: both list afresh.
-    let reuse_plan = ctx.opts.delete == DeleteMode::Off && !ctx.opts.dry_run;
-    if ctx.resumed && stored.plan_complete && reuse_plan {
+    let delete = ctx.opts.delete != DeleteMode::Off;
+    let start = begin(ctx.resumed, stored.plan_complete, delete, ctx.opts.dry_run);
+    if start == Begin::ResumePlan {
         // No listing: this side's half of the listing stream ends empty.
         listing_out.finish();
         // Nor one from the sender: it ends its half empty once our first

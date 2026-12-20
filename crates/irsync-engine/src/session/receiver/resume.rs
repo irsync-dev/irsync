@@ -126,9 +126,8 @@ impl Receiver {
             relink: Vec::new(),
         });
         self.regular = regular;
-        self.peer_listing_done = true;
         self.peer_listing_incomplete = plan.peer_listing_incomplete;
-        self.plan_complete = true;
+        self.session.step(super::SessionEvent::Resumed);
     }
 
     /// Requests queued files of a resumed plan while fewer than the
