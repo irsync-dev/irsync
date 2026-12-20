@@ -25,7 +25,9 @@ impl Congestion {
 /// The ACKs each side asks of the other; fault build only, for measuring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Acks {
-    /// irsync's own: every packet, within 1 ms.
+    /// What irsync's client asks: every tenth packet, within 1 ms.
+    Batched,
+    /// What irsync's daemon asks: every packet, within 1 ms.
     Immediate,
     /// Every second packet, within 1 ms.
     Gentle,
@@ -37,6 +39,7 @@ impl Acks {
     /// The name the fault layer's `acks=` takes.
     pub fn name(self) -> &'static str {
         match self {
+            Acks::Batched => "batched",
             Acks::Immediate => "immediate",
             Acks::Gentle => "gentle",
             Acks::PeerDefault => "peer-default",

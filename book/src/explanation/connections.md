@@ -156,3 +156,17 @@ The numbers come from irsync's network test rig, in early November 2026;
 the transfer has changed since, so read them as the size of the difference,
 not as exact speeds. [Network stress with netstress](../contributing/netstress.md)
 describes the rig and how to repeat the runs.
+
+## Acknowledgements
+
+The side that receives tells the sender which packets have arrived. Each of
+these acknowledgements costs both sides some CPU. On a push, the client asks
+the daemon for one per ten packets, and for one after 1 ms at the latest. On a
+pull, the daemon asks the client for one per packet.
+
+The setting is `ack_every`, in `[defaults]` or in a server's table, and it
+applies to pushes. Below about 115 Mbit/s fewer than ten packets arrive in
+1 ms, so there the 1 ms decides and a higher number changes nothing. Above
+that the number decides. On a 1 Gbit/s link, 10 used clearly less CPU than 1
+for large files, and 32 or 64 were no better, so there is seldom a reason to
+change it.

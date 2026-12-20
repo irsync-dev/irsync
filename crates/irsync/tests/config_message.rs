@@ -787,6 +787,30 @@ fn parallel_must_be_at_least_one() {
     );
 }
 
+/// `ack_every = 0` means nothing: refused as `parallel = 0` is.
+#[test]
+fn ack_every_must_be_at_least_one() {
+    let e = read("[defaults]\nreconnect = 1\nack_every = 0\n", Path::new("f")).unwrap_err();
+    assert_eq!(e.to_string(), "f:3: ack_every must be at least 1");
+    let text = format!(
+        "[servers.nas]\nendpoint_id = \"{}\"\nack_every = 0\n",
+        id(1)
+    );
+    let e = read(&text, Path::new("f")).unwrap_err();
+    assert_eq!(e.to_string(), "f:3: ack_every must be at least 1");
+    let mut m = values("[defaults]\nack_every = 1\n");
+    m.defaults.as_mut().unwrap().ack_every = Some(0);
+    let e = Config::from_message(&m, Path::new("f")).unwrap_err();
+    assert_eq!(e.to_string(), "f: [defaults]: ack_every must be at least 1");
+    let mut m = values(&text.replace("ack_every = 0", "ack_every = 2"));
+    m.servers[0].ack_every = Some(0);
+    let e = Config::from_message(&m, Path::new("f")).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "f: server \"nas\": ack_every must be at least 1"
+    );
+}
+
 /// A server's `address` dials it directly: `relay` and the lookups
 /// beside it are refused, at the line of `address`.
 #[test]

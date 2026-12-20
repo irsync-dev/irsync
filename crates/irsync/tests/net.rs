@@ -228,6 +228,27 @@ async fn a_chacha20_daemon_takes_a_default_client() {
     connect_pair(&client, &daemon).await;
 }
 
+/// The client asks for an ACK every `ack_every` packets, ten unless set: a
+/// push then costs both sides less CPU. The daemon asks for every packet.
+#[test]
+fn only_the_client_asks_for_fewer_acks() {
+    use irsync_engine::config::dial::Dial;
+    use irsync_engine::config::settings::DaemonSettings;
+    use irsync_engine::net::{client_endpoint_opts, daemon_endpoint_opts};
+    let client = |d: &Dial| client_endpoint_opts(SecretKey::generate(), d).ack_every;
+    assert_eq!(client(&Dial::default()), 10);
+    for address in [vec![], vec!["127.0.0.1:1".parse().unwrap()]] {
+        let dial = Dial {
+            address,
+            ack_every: 32,
+            ..Dial::default()
+        };
+        assert_eq!(client(&dial), 32, "{:?}", dial.address);
+    }
+    let daemon = daemon_endpoint_opts(&DaemonSettings::default(), SecretKey::generate(), vec![]);
+    assert_eq!(daemon.ack_every, 1);
+}
+
 /// Endpoints on Cubic carry data like the default ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn endpoints_on_cubic_carry_data() {

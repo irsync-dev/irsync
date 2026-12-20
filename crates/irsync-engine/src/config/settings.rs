@@ -201,6 +201,12 @@ pub(crate) fn parallel_problem(n: u32) -> Option<&'static str> {
     (n == 0).then_some("parallel must be at least 1")
 }
 
+/// The message for an `ack_every` of 0, which means nothing; `None` for
+/// any other.
+pub(crate) fn ack_every_problem(n: u32) -> Option<&'static str> {
+    (n == 0).then_some("ack_every must be at least 1")
+}
+
 /// The message for a `listen` with two addresses of one family, or
 /// `None` when it has at most one of each.
 pub(crate) fn listen_problem(listen: &[HostPort]) -> Option<&'static str> {
@@ -323,6 +329,8 @@ pub struct Defaults {
     pub mdns: Option<bool>,
     /// For pushes.
     pub congestion: Option<Congestion>,
+    /// Packets per acknowledgement asked of the daemon.
+    pub ack_every: Option<u32>,
     pub pq_key_exchange: Option<PqKeyExchange>,
     /// Drop a connection idle this long; zero: never.
     pub idle_timeout: Option<Duration>,
@@ -466,6 +474,9 @@ impl Defaults {
         if let Some(problem) = c.parallel.and_then(parallel_problem) {
             return Err(problem.to_string());
         }
+        if let Some(problem) = c.ack_every.and_then(ack_every_problem) {
+            return Err(problem.to_string());
+        }
         Ok(Defaults {
             parallel: c.parallel,
             reconnect: duration_from(c.reconnect.as_ref())?,
@@ -476,6 +487,7 @@ impl Defaults {
             mdns: c.mdns,
             relay: relay_from(c.relay.as_deref())?,
             congestion: Congestion::from_optional(c.congestion)?,
+            ack_every: c.ack_every,
             pq_key_exchange: PqKeyExchange::from_optional(c.pq_key_exchange)?,
             idle_timeout: duration_from(c.idle_timeout.as_ref())?,
             direct_timeout: duration_from(c.direct_timeout.as_ref())?,

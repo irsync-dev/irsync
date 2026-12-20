@@ -1,7 +1,7 @@
 //! The `[servers]` table of `irsync.toml`: names for daemons to dial.
 
 use super::names::{invalid_name, valid_name};
-use super::settings::{addresses_from, duration_from, parallel_problem};
+use super::settings::{ack_every_problem, addresses_from, duration_from, parallel_problem};
 use super::{endpoint_id_from, file_error, ConfigError};
 use crate::config::settings::{relay_from, Congestion, PqKeyExchange, Relay, Spelled};
 use crate::net::addr::HostPort;
@@ -18,6 +18,9 @@ pub struct ServerEntry {
     pub relay: Option<Relay>,
     /// For pushes to this server; unset: `[defaults]`'s.
     pub congestion: Option<Congestion>,
+    /// Packets per acknowledgement asked of this server; unset:
+    /// `[defaults]`'s.
+    pub ack_every: Option<u32>,
     /// For connections to this server; unset: `[defaults]`'s.
     pub pq_key_exchange: Option<PqKeyExchange>,
     pub address: Vec<HostPort>,
@@ -68,6 +71,9 @@ impl ServerEntry {
         if let Some(problem) = s.parallel.and_then(parallel_problem) {
             return Err(field(problem.to_string()));
         }
+        if let Some(problem) = s.ack_every.and_then(ack_every_problem) {
+            return Err(field(problem.to_string()));
+        }
         if !s.address.is_empty() {
             let keys = [
                 ("relay", s.relay.is_some()),
@@ -83,6 +89,7 @@ impl ServerEntry {
             endpoint_id: endpoint_id_from(&s.endpoint_id).map_err(|e| field(e.to_string()))?,
             relay: relay_from(s.relay.as_deref()).map_err(field)?,
             congestion: Congestion::from_optional(s.congestion).map_err(field)?,
+            ack_every: s.ack_every,
             pq_key_exchange: PqKeyExchange::from_optional(s.pq_key_exchange).map_err(field)?,
             address: addresses_from(&s.address).map_err(field)?,
             parallel: s.parallel,

@@ -14,6 +14,7 @@ fn server() -> ServerEntry {
         endpoint_id: SecretKey::from_bytes(&[1; 32]).public(),
         relay: None,
         congestion: None,
+        ack_every: None,
         pq_key_exchange: None,
         address: Vec::new(),
         parallel: None,
@@ -46,6 +47,7 @@ fn nothing_set_is_the_built_in_default() {
     assert!(d.ssh_install && d.dht && d.dns && d.mdns);
     assert_eq!(d.relay, Relay::Connect);
     assert_eq!(d.congestion, Congestion::Bbr);
+    assert_eq!(d.ack_every, 10);
     assert_eq!(d.pq_key_exchange, PqKeyExchange::Prefer);
     assert_eq!(d.idle_timeout, Duration::ZERO);
     assert_eq!(d.direct_timeout, DEFAULT_DIRECT_TIMEOUT);
@@ -117,6 +119,7 @@ fn the_flag_then_the_server_then_the_defaults_decide() {
         dns: Some(false),
         mdns: Some(false),
         congestion: Some(Congestion::Cubic),
+        ack_every: Some(20),
         pq_key_exchange: Some(PqKeyExchange::Require),
         ..Defaults::default()
     };
@@ -127,6 +130,7 @@ fn the_flag_then_the_server_then_the_defaults_decide() {
     );
     assert!(!d.dht && !d.dns && !d.mdns);
     assert_eq!(d.congestion, Congestion::Cubic);
+    assert_eq!(d.ack_every, 20);
     assert_eq!(d.pq_key_exchange, PqKeyExchange::Require);
 
     let s = ServerEntry {
@@ -137,6 +141,7 @@ fn the_flag_then_the_server_then_the_defaults_decide() {
         dns: Some(true),
         mdns: Some(true),
         congestion: Some(Congestion::Bbr),
+        ack_every: Some(1),
         pq_key_exchange: Some(PqKeyExchange::Prefer),
         ..server()
     };

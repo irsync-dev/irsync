@@ -174,6 +174,7 @@ const NO_DEFAULT: &[&str] = &[
     "servers.*.endpoint_id",
     "servers.*.relay",
     "servers.*.congestion",
+    "servers.*.ack_every",
     "servers.*.pq_key_exchange",
     "servers.*.ssh",
     "servers.*.address",
@@ -337,6 +338,10 @@ fn defaults_for_settings_keys() {
     assert_eq!(
         default_of(&p("defaults.congestion")),
         Some(vec!["bbr".into()])
+    );
+    assert_eq!(
+        default_of(&p("defaults.ack_every")),
+        Some(vec!["10".into()])
     );
     assert_eq!(
         default_of(&p("daemon.congestion")),
@@ -614,6 +619,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("defaults.mdns", &["false"]),
     ("defaults.relay", &["https://r/"]),
     ("defaults.congestion", &["cubic"]),
+    ("defaults.ack_every", &["20"]),
     ("defaults.pq_key_exchange", &["require"]),
     ("defaults.idle_timeout", &["45s"]),
     ("defaults.direct_timeout", &["20s"]),
@@ -640,6 +646,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("servers.nas.endpoint_id", &[ID5]),
     ("servers.nas.relay", &["transfer"]),
     ("servers.nas.congestion", &["cubic"]),
+    ("servers.nas.ack_every", &["20"]),
     ("servers.nas.pq_key_exchange", &["require"]),
     ("servers.nas.address", &["10.0.0.1:4000"]),
     ("servers.nas.parallel", &["4"]),
