@@ -38,3 +38,25 @@ inherits = "ci"
 default-filter = """
 not (binary(backpressure) | binary(blocking_pool))
 """
+
+[profile.quick]
+# The integration test files a change touches, in `tools/ci.sh quick` (#988).
+# Run every test, so one failure does not hide the others.
+fail-fast = false
+# The whole run stops here, the build not counted. quick counts the tests this
+# stops as left to CI, not as failed.
+global-timeout = "30s"
+# A stopped test gets a second to end before it is killed.
+slow-timeout = { period = "60s", grace-period = "1s" }
+failure-output = "immediate"
+# These files take most of that time, or more, on their own: several copy the
+# irsync binary, and macOS scans each new copy on its first run. CI runs them.
+# tools/ci.py reads this list.
+default-filter = """
+not (binary(onboard_e2e) | binary(ssh_client) | binary(ssh_release)
+  | binary(show_debug_e2e) | binary(backpressure) | binary(blocking_pool))
+"""
+
+[profile.quick.junit]
+# Under the build folder, in nextest/quick. quick reads it.
+path = "junit.xml"

@@ -6,6 +6,7 @@
 """Runs the CI checks, on GitHub and on your machine.
 
 usage: tools/ci.sh [JOB...]
+       tools/ci.sh quick [--base REF]
 
 .github/workflows/ci.yml runs this script, one job per name below, so a
 local run and CI run the same commands.
@@ -47,13 +48,19 @@ local run and CI run the same commands.
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
                  does not compile there before CI does; only when named
+  quick          what a change needs before work goes on: formatting, clippy,
+                 the unit tests of the crates it touches and the integration
+                 test files it touches, stopped after 30 s. CI runs the rest
+                 (#988). --base REF says what the change is compared with,
+                 origin/main if not given: in a stack, the branch below.
+                 Only when named
   coverage       every test under cargo-llvm-cov, which counts the lines
                  the tests run; writes summary.md and lcov.info into
                  target/coverage and fails only when a test does; only
                  when named
 
-With no job it runs all of them but fuzz, miri, typecheck and coverage, the
-quick ones first.
+With no job it runs all of them but fuzz, miri, typecheck, quick and coverage,
+the short ones first.
 fuzz-build runs on Linux only, release-build on Linux and Windows (by
 name only), freebsd-build on FreeBSD only, freebsd-cross on Linux (by name
 only); a run of everything leaves each out elsewhere.
@@ -70,6 +77,7 @@ Environment:
                       this machine's ARCH-pc-windows-msvc
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
+import datetime
 import filecmp
 import hashlib
 import io
@@ -85,6 +93,7 @@ import tempfile
 import time
 import tomllib
 import zipfile
+from xml.etree import ElementTree
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -92,7 +101,8 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
             "release-build"]
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
-JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "fuzz", "miri", "typecheck", "coverage"]
+JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "fuzz", "miri", "typecheck", "quick",
+        "coverage"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -137,6 +147,10 @@ MIRI_PACKAGES = [
 # nightly the fuzz targets and Miri use.
 os_name = ""
 nightly = ""
+# Set in main: what the job quick compares the change with. And what is printed
+# after "passed", such as what quick left to CI.
+base = "origin/main"
+closing = []
 # Whether a tool a job needs is missing.
 missing = False
 # What runs when the script ends, however it ends: the smoke run's clean-up.
@@ -365,6 +379,11 @@ def needs_typecheck():
         if t not in installed:
             err(f"ci.sh: Rust target {t} not installed; tools/dev-setup.sh installs it")
             missing = True
+
+
+def needs_quick():
+    need("git", ["git", "--version"])
+    need("cargo-nextest", ["cargo", "nextest", "--version"])
 
 
 def needs_release_build():
@@ -1106,6 +1125,120 @@ def job_typecheck():
         raise Failed(1)
 
 
+# A change to one of these, or to a crate's Cargo.toml, can change every crate.
+EVERY_CRATE = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+
+
+def quick_profile():
+    """What the quick profile in .config/nextest.toml says: the test files
+    it leaves to CI, and how many seconds the others get."""
+    with open(".config/nextest.toml", "rb") as f:
+        profile = tomllib.load(f)["profile"]["quick"]
+    return re.findall(r"\bbinary\((\w+)\)", profile["default-filter"]), int(profile["global-timeout"].rstrip("s"))
+
+
+def changed_files():
+    """The files that differ between the working tree and the commit where
+    this branch left `base`, new ones included."""
+    start = output(["git", "merge-base", base, "HEAD"])
+    paths = output(["git", "diff", "--no-renames", "--name-only", "-z", start])
+    paths += output(["git", "ls-files", "--others", "--exclude-standard", "-z"])
+    return sorted(set(paths.split("\0")) - {""})
+
+
+def quick_plan(paths):
+    """What a change to PATHS needs: (whether to run clippy, the crates whose
+    unit tests run, the integration tests that run as (crate, file), and
+    whether the tests' shared helpers changed)."""
+    names = {}
+    for d in os.listdir("crates"):
+        manifest = os.path.join("crates", d, "Cargo.toml")
+        if os.path.isfile(manifest):
+            with open(manifest, "rb") as f:
+                names[d] = tomllib.load(f)["package"]["name"]
+    rust, helpers, units, tests = False, False, set(), set()
+    for path in paths:
+        parts = path.split("/")
+        if path in EVERY_CRATE or (parts[0] == "crates" and parts[2:] == ["Cargo.toml"]):
+            rust = True
+            units |= set(names.values())
+        elif parts[0] != "crates" or path.endswith(".md") or parts[1] not in names:
+            continue
+        elif parts[2] == "tests":
+            rust = True
+            if parts[3] == "common":
+                helpers = True
+            elif len(parts) == 4 and path.endswith(".rs") and os.path.isfile(path):
+                tests.add((names[parts[1]], parts[3][:-3]))
+        else:
+            rust = True
+            units.add(names[parts[1]])
+    return rust, sorted(units), sorted(tests), helpers
+
+
+def stopped_by_the_limit(report, limit):
+    """The tests nextest stopped at its time limit, by its JUnit report, or
+    None when the run failed for another reason: a test that failed, or no
+    report. A stopped test is an abort that ended at the limit or later; one
+    that ended before it crashed."""
+    try:
+        suites = ElementTree.parse(report).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+    start = datetime.datetime.fromisoformat(suites.get("timestamp"))
+    stopped = []
+    for case in suites.iter("testcase"):
+        failure = case.find("failure")
+        if failure is None:
+            continue
+        ended = (datetime.datetime.fromisoformat(case.get("timestamp")) - start).total_seconds() \
+            + float(case.get("time"))
+        # The report rounds to milliseconds.
+        if failure.get("type", "").startswith("test failure") or ended < limit - 0.1:
+            return None
+        stopped.append(f"{case.get('classname')} {case.get('name')}")
+    return stopped or None
+
+
+def job_quick():
+    """What a change needs before work goes on (#988). It proves less than
+    check does, and says at the end what is left to CI."""
+    began = time.monotonic()
+    rust, units, tests, helpers = quick_plan(changed_files())
+    slow, limit = quick_profile()
+    left = [f"the test file {name}, which is slow" for _, name in tests if name in slow]
+    tests = [t for t in tests if t[1] not in slow]
+    if helpers:
+        left.append("the tests that use the changed tests/common")
+    # Always the whole workspace with all features, and a filter: with -p the
+    # dependencies get other features, and cargo builds them again.
+    scope = ["--locked", "--workspace", "--all-features"]
+    run(["cargo", "fmt", "--all", "--check"])
+    if rust:
+        run(["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features",
+             "--", "-D", "warnings"])
+    if units:
+        run(["cargo", "nextest", "run", *scope, "--no-fail-fast", "--no-tests", "pass", "--lib",
+             "-E", " | ".join(f"package(={c})" for c in units)])
+    if tests:
+        report = os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "nextest", "quick", "junit.xml")
+        if os.path.exists(report):
+            os.remove(report)
+        rc = run(["cargo", "nextest", "run", *scope, "--profile", "quick", "--no-tests", "pass",
+                  *(w for name in sorted({name for _, name in tests}) for w in ("--test", name)),
+                  "-E", " | ".join(f"binary_id(={c}::{name})" for c, name in tests)], check=False)
+        if rc:
+            stopped = stopped_by_the_limit(report, limit)
+            if stopped is None:
+                raise Failed(rc)
+            left.append(f"the tests not done after {limit} s (stopped: {', '.join(stopped)}; "
+                        "nextest says above how many never started)")
+    left.append("every other test" if rust else "everything but the formatting")
+    if rust:
+        left.append("the other systems")
+    closing.append(f"ci.sh: quick took {time.monotonic() - began:.0f} s. Left to CI: {'; '.join(left)}.")
+
+
 def tar_list(target):
     """The names in a release tarball, printed, as a set of lines."""
     contents = output(["tar", "-tJf", f"target/distrib/irsync-{target}.tar.xz"])
@@ -1500,7 +1633,7 @@ def job_freebsd_cross():
 
 
 def main(argv):
-    global os_name, nightly
+    global os_name, nightly, base
     outside_uv()
     os.chdir(ROOT)
     os_name = uname("-s")
@@ -1512,15 +1645,27 @@ def main(argv):
     # The jobs as one string, as the shell script kept them: named ones each
     # after a space.
     jobs = ""
-    for arg in argv:
+    base = None
+    args = iter(argv)
+    for arg in args:
         if arg in ("-h", "--help"):
             print(__doc__.strip("\n"))
             return 0
-        if arg in JOBS:
+        if arg == "--base":
+            base = next(args, None)
+            if not base:
+                err("ci.sh: --base needs a branch or a commit")
+                return 2
+        elif arg in JOBS:
             jobs += f" {arg}"
         else:
-            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross fuzz miri typecheck coverage)")
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross fuzz miri typecheck quick coverage)")
             return 2
+    if base is None:
+        base = "origin/main"
+    elif jobs.split() != ["quick"]:
+        err("ci.sh: --base goes with the job quick, and only with it")
+        return 2
     if not jobs:
         jobs = " ".join(ALL_JOBS)
         if os_name == "Windows":
@@ -1548,6 +1693,8 @@ def main(argv):
         print(f"\n==== {job}", flush=True)
         globals()["job_" + job.replace("-", "_")]()
     print(f"\nci.sh: passed:{jobs}", flush=True)
+    for line in closing:
+        print(line, flush=True)
     return 0
 
 

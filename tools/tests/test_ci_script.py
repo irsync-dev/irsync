@@ -1,4 +1,4 @@
-"""Tests for tools/ci.sh: the freebsd-build, freebsd-cross, fuzz, workflows, miri, coverage, check and typecheck jobs."""
+"""Tests for tools/ci.sh: the freebsd-build, freebsd-cross, fuzz, workflows, miri, coverage, check, typecheck and quick jobs."""
 import ast
 import contextlib
 import importlib.util
@@ -886,6 +886,234 @@ esac"""
         self.assertIn("ci.sh: Rust target aarch64-unknown-freebsd not installed; tools/dev-setup.sh installs it",
                       r.stderr)
         self.assertEqual(calls, [])
+
+
+class QuickTests(unittest.TestCase):
+    """The quick job in tools/ci.py (#988), on a small git repository of its
+    own. cargo does not run: run() is a stand-in that keeps the commands."""
+
+    CLIPPY = ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features",
+              "--", "-D", "warnings"]
+    FMT = ["cargo", "fmt", "--all", "--check"]
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="ci-quick-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        spec = importlib.util.spec_from_file_location("ci", CI_PY)
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp)
+        env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "CARGO_TARGET_DIR": "",
+               **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+                  for what, value in (("NAME", "t"), ("EMAIL", "t@example.com"))}}
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):  # set inside a git hook
+            os.environ.pop(var, None)
+        self.put("Cargo.toml", "[workspace]\n")
+        self.put("README.md")
+        self.put(".gitignore", "target/\n")
+        for crate in ("low", "high"):
+            self.put(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n')
+            self.put(f"crates/{crate}/src/lib.rs")
+        for test in ("resume", "cli", "slow_one"):
+            self.put(f"crates/high/tests/{test}.rs")
+        self.put("crates/high/tests/common/mod.rs")
+        self.put(".config/nextest.toml", '[profile.quick]\nglobal-timeout = "30s"\n'
+                 'default-filter = "not (binary(slow_one) | binary(slow_two))"\n')
+        self.git("init", "-q", "-b", "main")
+        self.commit()
+        self.git("checkout", "-q", "-b", "work")
+
+    def put(self, path, text="// text\n"):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a") as f:
+            f.write(text)
+
+    def git(self, *args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+
+    def quick(self, base="main", fail=None, junit=None):
+        """Runs the job. The commands it ran, what it printed at the end, and
+        whether it failed. fail: a word of the command that fails. junit: the
+        report of the integration tests, which then exit with 100."""
+        ran = []
+
+        def run(cmd, check=True, **kw):
+            ran.append(cmd)
+            rc = 1 if fail and fail in cmd else 0
+            if junit is not None and "--test" in cmd:
+                self.put("target/nextest/quick/junit.xml", junit)
+                rc = 100
+            if rc and check:
+                raise self.ci.Failed(rc)
+            return rc
+
+        self.ci.base = base
+        failed = False
+        with mock.patch.object(self.ci, "run", run), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                self.ci.job_quick()
+            except self.ci.Failed:
+                failed = True
+        return ran, "\n".join(self.ci.closing), failed
+
+    def units(self, *crates):
+        return ["cargo", "nextest", "run", "--locked", "--workspace", "--all-features", "--no-fail-fast",
+                "--no-tests", "pass", "--lib", "-E", " | ".join(f"package(={c})" for c in crates)]
+
+    def files(self, *files):
+        return ["cargo", "nextest", "run", "--locked", "--workspace", "--all-features", "--profile", "quick",
+                "--no-tests", "pass", *(w for f in files for w in ("--test", f)),
+                "-E", " | ".join(f"binary_id(=high::{f})" for f in files)]
+
+    def test_a_changed_crate_gets_clippy_and_its_unit_tests(self):
+        self.put("crates/low/src/lib.rs")
+        self.commit()
+        ran, _, failed = self.quick()
+        self.assertFalse(failed)
+        self.assertEqual(ran, [self.FMT, self.CLIPPY, self.units("low")])
+
+    def test_uncommitted_staged_and_new_files_count(self):
+        self.put("crates/low/src/lib.rs")
+        self.git("add", "-A")
+        self.put("crates/high/src/new.rs")
+        ran, _, _ = self.quick()
+        self.assertEqual(ran[2:], [self.units("high", "low")])
+
+    def test_a_changed_test_file_runs_without_the_crates_unit_tests(self):
+        self.put("crates/high/tests/resume.rs")
+        self.put("crates/high/tests/cli.rs")
+        ran, _, _ = self.quick()
+        self.assertEqual(ran, [self.FMT, self.CLIPPY, self.files("cli", "resume")])
+
+    def test_a_slow_test_file_is_left_to_ci_and_named(self):
+        self.put("crates/high/tests/slow_one.rs")
+        ran, end, _ = self.quick()
+        self.assertEqual(ran, [self.FMT, self.CLIPPY])
+        self.assertIn("slow_one", end)
+        self.assertNotIn("slow_two", end)
+
+    def test_shared_helpers_are_only_compiled(self):
+        self.put("crates/high/tests/common/mod.rs")
+        ran, end, _ = self.quick()
+        self.assertEqual(ran, [self.FMT, self.CLIPPY])
+        self.assertIn("tests/common", end)
+
+    def test_a_removed_test_file_is_not_asked_for(self):
+        os.remove("crates/high/tests/resume.rs")
+        ran, _, _ = self.quick()
+        self.assertEqual(ran, [self.FMT, self.CLIPPY])
+
+    def test_dependencies_run_every_unit_test(self):
+        for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "crates/low/Cargo.toml"):
+            with self.subTest(path=path):
+                self.put(path, "# text\n")
+                ran, _, _ = self.quick()
+                self.assertEqual(ran[2:], [self.units("high", "low")])
+                self.git("reset", "-q", "--hard")
+                self.git("clean", "-qfd")
+
+    def test_a_change_without_rust_runs_only_the_formatting(self):
+        self.put("README.md")
+        self.put("book/src/page.md")
+        self.put("crates/low/README.md")
+        ran, _, _ = self.quick()
+        self.assertEqual(ran, [self.FMT])
+
+    def test_base_is_the_branch_below_in_a_stack(self):
+        self.put("crates/low/src/lib.rs")
+        self.commit()
+        self.git("checkout", "-q", "-b", "upper")
+        self.put("crates/high/src/lib.rs")
+        self.commit()
+        self.assertEqual(self.quick()[0][2:], [self.units("high", "low")])
+        self.assertEqual(self.quick(base="work")[0][2:], [self.units("high")])
+
+    def test_what_main_gained_since_does_not_count(self):
+        self.put("crates/low/src/lib.rs")
+        self.commit()
+        self.git("checkout", "-q", "main")
+        self.put("crates/high/src/lib.rs")
+        self.commit()
+        self.git("checkout", "-q", "work")
+        self.assertEqual(self.quick()[0][2:], [self.units("low")])
+
+    def test_an_unknown_base_fails(self):
+        ran, _, failed = self.quick(base="nowhere")
+        self.assertTrue(failed)
+        self.assertEqual(ran, [])
+
+    def test_the_first_failure_stops_it(self):
+        self.put("crates/low/src/lib.rs")
+        ran, _, failed = self.quick(fail="clippy")
+        self.assertTrue(failed)
+        self.assertEqual(ran, [self.FMT, self.CLIPPY])
+
+    @staticmethod
+    def junit(*cases):
+        """A nextest report of (test, seconds it ran, failure type or None)."""
+        body = "".join(f'<testcase name="{n}" classname="high::cli" timestamp="2026-12-20T13:00:00.000+01:00" '
+                       f'time="{s}">' + (f'<failure message="m" type="{f}">m</failure>' if f else "")
+                       + "</testcase>" for n, s, f in cases)
+        return (f'<?xml version="1.0" encoding="UTF-8"?><testsuites name="nextest-run" '
+                f'timestamp="2026-12-20T13:00:00.000+01:00" time="30.0"><testsuite name="high::cli">'
+                f"{body}</testsuite></testsuites>")
+
+    def test_tests_stopped_by_the_limit_are_left_to_ci(self):
+        self.put("crates/high/tests/cli.rs")
+        _, end, failed = self.quick(junit=self.junit(("fine", 1, None), ("long", 30.004, "test abort")))
+        self.assertFalse(failed)
+        self.assertIn("30 s", end)
+        self.assertIn("high::cli long", end)
+        self.assertNotIn("fine", end)
+
+    def test_a_real_failure_fails_also_when_the_limit_stopped_others(self):
+        self.put("crates/high/tests/cli.rs")
+        for case in (("bad", 1, "test failure with exit code 101"), ("crash", 2, "test abort")):
+            with self.subTest(case=case):
+                _, _, failed = self.quick(junit=self.junit(case, ("long", 30.004, "test abort")))
+                self.assertTrue(failed)
+                os.remove("target/nextest/quick/junit.xml")
+
+    def test_a_report_of_an_earlier_run_does_not_count(self):
+        # The build failed, so nextest wrote no report.
+        self.put("target/nextest/quick/junit.xml", self.junit(("long", 30.004, "test abort")))
+        self.put("crates/high/tests/cli.rs")
+        _, _, failed = self.quick(fail="--test")
+        self.assertTrue(failed)
+
+    def test_it_says_how_long_it_took_and_what_ci_still_has_to_do(self):
+        self.put("crates/low/src/lib.rs")
+        _, end, _ = self.quick()
+        self.assertRegex(end, r"quick took \d+ s")
+        self.assertIn("Left to CI:", end)
+
+    def test_only_when_named(self):
+        self.assertIn("quick", ci_constant("ALL_JOBS") + self.ci.JOBS)
+        self.assertNotIn("quick", ci_constant("ALL_JOBS"))
+
+    def test_base_needs_quick_and_a_value(self):
+        for argv in (["--base", "main"], ["check", "--base", "main"], ["quick", "--base"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as e:
+                self.assertEqual(self.ci.main(argv), 2)
+                self.assertIn("--base", e.getvalue())
+
+    def test_the_slow_files_of_the_profile_exist(self):
+        os.chdir(ROOT)
+        slow, limit = self.ci.quick_profile()
+        self.assertEqual(limit, 30)
+        self.assertIn("onboard_e2e", slow)
+        for name in slow:
+            self.assertTrue(os.path.isfile(f"crates/irsync/tests/{name}.rs"), name)
 
 
 @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
