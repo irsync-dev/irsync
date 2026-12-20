@@ -37,6 +37,7 @@ debug_addr = "127.0.0.1:9000"
 allow_all_paths = false
 allow_root = true
 log_size = "5MiB"
+browse_roots = ["~/shares", "~/more"]
 
 [telemetry]
 otlp_endpoint = "http://collector.lan:4317/"
