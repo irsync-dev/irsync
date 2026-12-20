@@ -492,7 +492,7 @@ GitHub can do: the macOS and arm64 machines and the dependency review.
 ```d2
 direction: down
 
-changes: "changes (< 1 min)\ncode-changed.sh (PR) or\nalready-tested.sh (push),\nrelease notes check"
+changes: "changes (< 1 min)\nADR numbers check,\ncode-changed.sh (PR) or\nalready-tested.sh (push),\nrelease notes check"
 gate: "code=true?" {shape: diamond}
 sitegate: "site=true?" {shape: diamond}
 site: "site\nsite.yml's build job\n3-4 min"
@@ -526,6 +526,7 @@ always: "Always" {
 result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {class: aqua-soft; style.stroke-width: 3}
 
 changes -> gate
+changes -> always
 gate -> builds: "yes"
 gate -> result: "no: skipped\ncounts as passed" {style.stroke-dash: 3}
 builds -> result
@@ -545,7 +546,13 @@ only built there; the
 setup page lists the targets of each tier
 ([Continuous integration](setup.md#continuous-integration)).
 
-The `changes` job decides whether the builds run. It runs
+The `changes` job comes first, and every other job of `ci.yml` waits for it.
+Its first step checks the ADR numbers
+([Architecture decision records](design-records.md#architecture-decision-records)).
+When one is wrong, or an ADR is still a draft, the run fails there and none
+of the other jobs start.
+
+The job then decides whether the builds run. It runs
 [`code-changed.sh`](../../../.github/scripts/code-changed.py) on the pull
 request's diff:
 
@@ -556,7 +563,7 @@ diff: "git diff --name-only BASE...HEAD"
 known: "BASE known and\nthe diff worked?" {shape: diamond}
 each: "for each changed file"
 man: "a man page source?\n(the reference chapters named\nin build-man, packaging/man/*)" {shape: diamond}
-docs: "*.md, book/* or site/*?" {shape: diamond}
+docs: "*.md, book/*, site/* or\nNEXT-ADR-NUM?" {shape: diamond}
 yes: "code=true\nrun the builds" {class: warn-soft}
 no: "code=false\nskip the builds" {class: aqua-soft}
 

@@ -18,6 +18,7 @@ on:
       - '**/*.md'
       - book/**
       - site/**
+      - docs/adr/NEXT-ADR-NUM
   push:
     branches: [main]
   # Weekly as well: a new CodeQL release can find something in code that

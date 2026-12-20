@@ -1,11 +1,12 @@
-# ADR-XXXX: Short title, in the form of the decision
+# DRAFT: Short title, in the form of the decision
 
 <!--
 How to use this template
 
-1. Copy this file to `docs/adr/ADR-XXXX-short-title.md`, where XXXX is the next
-   free four-digit number in `docs/adr/` (0001, 0002, ...). Never reuse a
-   number, even of a rejected ADR.
+1. Copy this file to `docs/adr/DRAFT-N-short-title.md`, where N is the number
+   of its issue. It gets its ADR number right before it is merged: see
+   "Architecture decision records" in
+   `book/src/contributing/design-records.md`.
 2. Write the title as the decision itself, not the topic:
    "Resume sessions from the receiver's index", not "Resuming".
 3. Fill in every section. If a section does not apply, write "None" and say
