@@ -4,7 +4,7 @@
 - **Date:** 2026-11-05
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-cli`, `area:perf`, `area:network`
-- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#538](https://github.com/irsync-dev/irsync/issues/538)
+- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538)
 - **Pull requests:** none for the decisions of 2026-11-05 to 2026-11-09, which predate the project's pull requests. Later: [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#266](https://github.com/irsync-dev/irsync/pull/266), [#303](https://github.com/irsync-dev/irsync/pull/303), [#348](https://github.com/irsync-dev/irsync/pull/348), [#378](https://github.com/irsync-dev/irsync/pull/378), [#379](https://github.com/irsync-dev/irsync/pull/379), [#390](https://github.com/irsync-dev/irsync/pull/390)
 - **Supersedes:** none
 
@@ -1190,6 +1190,43 @@ What it costs:
   tried (loopback, 4,000 files of 1,000 contents, the copies about 100 MB
   apart), that sent 444.5 MB instead of 432 to 441 MB.
 
+### 16. The index's writer thread is woken once per batch (2026-12-20)
+
+During a push of the 2.5 GB tree, at least a tenth of the daemon's CPU
+went to threads waking each other up. Issue [#735](https://github.com/irsync-dev/irsync/issues/735). A profile of
+a build with frame pointers on glibc (musl's `syscall` hides who calls
+`futex`) showed four wake-ups per small file: three handoffs to the
+threads that do the disk work, and one to the index's writer thread.
+
+The writer gathers entries for 500 ms (decision 15), yet each entry
+came through a channel that woke the thread, only for it to add the entry
+to a batch that was not due. The queue is now a list under a lock: the
+thread is woken for the first entry of a batch, a full batch, a flush and
+shutdown, and sleeps through the rest.
+
+Pushes from gimli to aragorn, a fresh index each, medians of 4 rounds in
+turn:
+
+| | Daemon CPU | Thread switches | Push time |
+| --- | --- | --- | --- |
+| Before | 95.5 s | 711,000 | 160 s |
+| **After** | **89.1 s** | **525,000** | 156 s |
+
+Over loopback (30,000 small files, the daemon on one CPU, 6 rounds),
+thread switches fell from 281,000 to 187,000 and daemon CPU from 4.87 s
+to 4.40 s.
+
+What was looked at and left:
+
+- **The disk handoffs** stay as they are. Joining a file's steps into one
+  handoff made a push slower (decision 1, #451).
+- **tokio wakes a disk thread while it still holds the lock** that thread
+  needs, so on one CPU the woken thread runs, finds the lock taken and
+  sleeps again. tokio 1.54's sharded queue
+  (`TOKIO_UNSTABLE_SHARDED_BLOCKING_QUEUE`) wakes after unlocking. On the
+  link it cut thread switches by another 7% but no CPU (89.9 s), so it is
+  not used.
+
 ## Consequences
 
 ### What gets better
@@ -1238,6 +1275,8 @@ What it costs:
   uplink.
 - A crash loses up to 500 ms of index entries, and a repeated file is
   found in the index up to 500 ms later (decision 15).
+- A push of many small files makes the daemon switch threads about a
+  quarter less often, for about 7% less CPU (decision 16).
 - A daemon on Linux spends about a tenth of its CPU in a large push on
   musl's handling of large blocks (decision 14).
 

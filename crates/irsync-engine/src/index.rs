@@ -9,9 +9,10 @@ use irsync_proto::index::v1::{PartialRanges, Range, RangeSet};
 use irsync_proto::v1::{FileEntry, Hash};
 use prost::Message;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, LockResult, Mutex, MutexGuard, TryLockError, TryLockResult};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: i64 = 2;
 
@@ -478,20 +479,25 @@ pub struct IndexHandle {
     meter: Option<Arc<Meter>>,
     // The fields drop in this order. The read connections close first:
     // SQLite removes the WAL only when the last connection to close is the
-    // writer's, which the thread closes once the last sender is gone.
+    // writer's, which the thread closes once the last handle is gone.
     readers: Arc<Readers>,
-    /// To the thread that writes queued entries.
-    writer: mpsc::Sender<Job>,
-    writer_thread: Arc<WriterThread>,
+    /// The thread that writes queued entries.
+    writer: Arc<WriterThread>,
 }
 
-/// The writer thread, waited for once every handle is dropped, so its
-/// connection is closed (and the WAL removed) before the process can exit.
-struct WriterThread(Option<std::thread::JoinHandle<()>>);
+/// The writer thread and its queue. Told to finish and waited for once every
+/// handle is dropped, so its connection is closed (and the WAL removed)
+/// before the process can exit.
+struct WriterThread {
+    queue: Arc<Queue>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
 impl Drop for WriterThread {
     fn drop(&mut self) {
-        if let Some(t) = self.0.take() {
+        self.queue.lock().closed = true;
+        self.queue.work.notify_one();
+        if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
     }
@@ -510,14 +516,90 @@ enum Write {
     Forget(RelPath),
 }
 
-/// Work for the writer thread, in the order it was queued.
-enum Job {
-    Write(Write),
-    /// Answered once every entry queued before it is written.
-    Flush(mpsc::Sender<()>),
+/// Work for the writer thread. Not a channel: that wakes the thread for
+/// every write, only to add it to a batch that is not due yet, and on a push
+/// of small files those wake-ups cost more than the queue itself.
+#[derive(Default)]
+struct Queue {
+    waiting: Mutex<Waiting>,
+    work: Condvar,
 }
 
-/// At most this many jobs per transaction, so the writer thread never holds
+/// What waits for the writer thread.
+#[derive(Default)]
+struct Waiting {
+    /// In the order they were queued.
+    writes: VecDeque<Write>,
+    /// Each answered once the writes queued before it are made: how many of
+    /// those still wait.
+    flushes: Vec<(usize, mpsc::Sender<()>)>,
+    /// Every handle is gone: write what is left and end.
+    closed: bool,
+    /// The writer thread is gone (it panicked).
+    dead: bool,
+}
+
+impl Waiting {
+    /// Queues `w`. Whether the writer thread has to be woken for it: it
+    /// sleeps until a first write, and then until its batch is due or full.
+    fn push(&mut self, w: Write) -> bool {
+        self.writes.push_back(w);
+        matches!(self.writes.len(), 1 | BATCH)
+    }
+
+    /// Whether the batch is written now rather than at the end of [`LINGER`].
+    fn due(&self) -> bool {
+        self.writes.len() >= BATCH || !self.flushes.is_empty() || self.closed
+    }
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The next batch, once it is due: what queued up within [`LINGER`] of
+    /// its first write, with the flushes to answer once it is written. None
+    /// once every handle is gone and the queue is empty.
+    fn next_batch(&self) -> Option<(Vec<Write>, Vec<mpsc::Sender<()>>)> {
+        let idle = |q: &mut Waiting| q.writes.is_empty() && !q.due();
+        let q = self
+            .work
+            .wait_while(self.lock(), idle)
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut q, _) = self
+            .work
+            .wait_timeout_while(q, LINGER, |q| !q.due())
+            .unwrap_or_else(|e| e.into_inner());
+        if q.writes.is_empty() && q.flushes.is_empty() {
+            return None;
+        }
+        let n = q.writes.len().min(BATCH);
+        let batch = q.writes.drain(..n).collect();
+        let mut written = Vec::new();
+        for (before, done) in std::mem::take(&mut q.flushes) {
+            match before.checked_sub(n) {
+                None | Some(0) => written.push(done),
+                Some(left) => q.flushes.push((left, done)),
+            }
+        }
+        Some((batch, written))
+    }
+}
+
+/// Marks the queue's writer thread as gone when it ends, also by a panic, so
+/// no one queues for it or waits for it any more.
+struct Gone<'a>(&'a Queue);
+
+impl Drop for Gone<'_> {
+    fn drop(&mut self) {
+        let mut q = self.0.lock();
+        q.dead = true;
+        q.flushes.clear();
+    }
+}
+
+/// At most this many writes per transaction, so the writer thread never holds
 /// the index lock for long.
 const BATCH: usize = 1024;
 
@@ -538,31 +620,13 @@ const CHECKPOINT_PAGES: i64 = 4000;
 /// up within [`LINGER`] of the first, one transaction each, at once when a
 /// flush waits for them. Ends once every handle is gone and the queue is
 /// empty.
-fn write_queued(index: Arc<Mutex<Index>>, jobs: mpsc::Receiver<Job>) {
-    while let Ok(first) = jobs.recv() {
-        let deadline = Instant::now() + LINGER;
-        let (mut batch, mut flushed) = (Vec::new(), Vec::new());
-        let mut next = Some(first);
-        while let Some(job) = next.take() {
-            match job {
-                Job::Write(w) => batch.push(w),
-                Job::Flush(done) => flushed.push(done),
-            }
-            if batch.len() >= BATCH {
-                break;
-            }
-            next = match jobs.try_recv() {
-                Ok(job) => Some(job),
-                Err(_) if !flushed.is_empty() => None,
-                Err(_) => jobs
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .ok(),
-            };
-        }
+fn write_queued(index: Arc<Mutex<Index>>, queue: Arc<Queue>) {
+    let _gone = Gone(&queue);
+    while let Some((batch, flushes)) = queue.next_batch() {
         if !batch.is_empty() {
             write_batch(&index, &batch);
         }
-        for done in flushed {
+        for done in flushes {
             let _ = done.send(());
         }
     }
@@ -732,18 +796,20 @@ impl IndexHandle {
             freed: Condvar::new(),
         });
         let inner = Arc::new(Mutex::new(index));
-        let (writer, jobs) = mpsc::channel();
-        let queued = inner.clone();
+        let queue = Arc::new(Queue::default());
+        let (index, jobs) = (inner.clone(), queue.clone());
         let thread = std::thread::Builder::new()
             .name("irsync-index".into())
-            .spawn(move || write_queued(queued, jobs))
+            .spawn(move || write_queued(index, jobs))
             .expect("spawn the index writer thread");
         IndexHandle {
             inner,
             meter: None,
-            writer,
             readers,
-            writer_thread: Arc::new(WriterThread(Some(thread))),
+            writer: Arc::new(WriterThread {
+                queue,
+                thread: Some(thread),
+            }),
         }
     }
 
@@ -752,9 +818,8 @@ impl IndexHandle {
         IndexHandle {
             inner: self.inner.clone(),
             meter: Some(meter),
-            writer: self.writer.clone(),
             readers: self.readers.clone(),
-            writer_thread: self.writer_thread.clone(),
+            writer: self.writer.clone(),
         }
     }
 
@@ -790,9 +855,18 @@ impl IndexHandle {
     }
 
     fn queue(&self, w: Write) {
-        if let Err(mpsc::SendError(Job::Write(w))) = self.writer.send(Job::Write(w)) {
-            // The writer thread is gone (it panicked): write it here.
+        let queue = &self.writer.queue;
+        let mut q = queue.lock();
+        if q.dead {
+            // Written here instead.
+            drop(q);
             write_batch(&self.inner, &[w]);
+            return;
+        }
+        let wake = q.push(w);
+        drop(q);
+        if wake {
+            queue.work.notify_one();
         }
     }
 
@@ -800,10 +874,17 @@ impl IndexHandle {
     /// write failed and was logged). Blocking.
     pub fn flush(&self) {
         let (done, written) = mpsc::channel();
-        if self.writer.send(Job::Flush(done)).is_ok() {
-            let _waiting = self.meter.as_deref().map(|m| m.start(Activity::IndexWait));
-            let _ = written.recv();
+        let queue = &self.writer.queue;
+        let mut q = queue.lock();
+        if q.dead {
+            return;
         }
+        let before = q.writes.len();
+        q.flushes.push((before, done));
+        drop(q);
+        queue.work.notify_one();
+        let _waiting = self.meter.as_deref().map(|m| m.start(Activity::IndexWait));
+        let _ = written.recv();
     }
 
     pub fn try_lock(&self) -> TryLockResult<MutexGuard<'_, Index>> {
@@ -1558,9 +1639,74 @@ impl Index {
 }
 
 #[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    fn write() -> Write {
+        Write::Forget(RelPath::new(b"f").unwrap())
+    }
+
+    #[test]
+    fn the_writer_is_woken_once_per_batch_not_per_write() {
+        let mut q = Waiting::default();
+        let woken: Vec<usize> = (1..=BATCH + 10).filter(|_| q.push(write())).collect();
+        assert_eq!(woken, [1, BATCH]);
+    }
+
+    #[test]
+    fn a_flush_waits_for_the_writes_before_it_and_no_others() {
+        let q = Queue::default();
+        let (done, _written) = mpsc::channel();
+        {
+            let mut w = q.lock();
+            (0..BATCH + 1).for_each(|_| {
+                w.push(write());
+            });
+            w.flushes.push((BATCH + 1, done));
+            (0..2 * BATCH).for_each(|_| {
+                w.push(write());
+            });
+        }
+        let (batch, flushes) = q.next_batch().unwrap();
+        assert_eq!((batch.len(), flushes.len()), (BATCH, 0));
+        let (batch, flushes) = q.next_batch().unwrap();
+        assert_eq!((batch.len(), flushes.len()), (BATCH, 1));
+        assert!(q.lock().flushes.is_empty());
+    }
+
+    #[test]
+    fn a_closed_queue_hands_out_what_is_left_then_ends() {
+        let q = Queue::default();
+        q.lock().push(write());
+        q.lock().closed = true;
+        assert_eq!(q.next_batch().unwrap().0.len(), 1);
+        assert!(q.next_batch().is_none());
+    }
+
+    #[test]
+    fn writes_and_flushes_still_work_once_the_writer_thread_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("f"), b"x").unwrap();
+        let h = IndexHandle::new(Index::open(state.path(), root.path()).unwrap());
+        drop(Gone(&h.writer.queue));
+        let path = RelPath::new(b"f").unwrap();
+        let (entry, ctime) = crate::fs::meta::lstat_entry_with_ctime(root.path(), &path).unwrap();
+        h.queue_entry(NewEntry {
+            path: path.clone(),
+            entry,
+            ctime,
+            digest: None,
+        });
+        h.flush();
+        assert!(h.read(|r| r.get_entry(&path)).unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
 mod inspect_tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn index_file(state: &Path) -> PathBuf {
         std::fs::read_dir(state.join("index"))
