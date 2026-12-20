@@ -98,8 +98,11 @@ pub fn main() {
         Some(Command::Id(i)) => std::process::exit(run_id(i, log, files)),
         Some(Command::Config(c)) => std::process::exit(run_config(c, log, files)),
         Some(Command::Pair(a)) => {
-            refuse_unless(Platform::CURRENT.onboards_over_ssh(), "ssh onboarding");
             let opts = SyncOptions::for_pair(&args, &a.conn);
+            if let Some(code) = &a.code {
+                std::process::exit(run_pair_code(a, code, &opts, log, files))
+            }
+            refuse_unless(Platform::CURRENT.onboards_over_ssh(), "ssh onboarding");
             std::process::exit(run_pair(a, &opts, log, files))
         }
         Some(Command::Show(s)) => std::process::exit(show::run(s, log, files)),
@@ -578,6 +581,124 @@ fn report_onboarded(log: &LogWriter, o: &crate::ssh::onboard::Onboarded) {
     }
 }
 
+/// `irsync pair --code CODE [NAME]`: pairs with an invite (ADR-0059) and
+/// saves the server as NAME, else by the name its daemon gives.
+fn run_pair_code(
+    a: &PairArgs,
+    code: &str,
+    opts: &SyncOptions,
+    quiet: LogArgs,
+    files: &FilesArgs,
+) -> i32 {
+    let log = LogWriter::new();
+    let say = |line: &str| {
+        if !quiet.quiet {
+            log.eprintln(line);
+        }
+    };
+    finish(
+        "pair",
+        (|| {
+            let code = irsync_engine::invite_code::Code::decode(code)?;
+            let paths = file_paths(files);
+            let config = Config::load(&paths)?;
+            // A name given must be free for this server before the invite
+            // is used up.
+            let saved_as = config
+                .servers
+                .entries
+                .iter()
+                .find(|(_, s)| s.endpoint_id == code.daemon)
+                .map(|(n, _)| n.clone());
+            if let Some(name) = &a.host {
+                if !irsync_engine::config::names::valid_name(name) {
+                    bail!(manage::ManageError::BadName(name.clone()));
+                }
+                if config
+                    .servers
+                    .get(name)
+                    .is_some_and(|s| s.endpoint_id != code.daemon)
+                {
+                    bail!(
+                        "a server named {name} is saved already, with another id; \
+                         give this one another name: irsync pair --code CODE NAME"
+                    );
+                }
+            }
+            let key = &config.settings.identity;
+            if files.identity.is_none() && key.symlink_metadata().is_err() {
+                bail!(
+                    "this machine has no client key at {} yet; make it with: \
+                     irsync setup --client=yes",
+                    key.display()
+                );
+            }
+            let client_name = crate::ssh::client::client_host_name()
+                .unwrap_or_else(|_| irsync_daemon::manage::pairing::DEFAULT_NAME.to_string());
+            say(&format!(
+                "irsync: pairing with {} by invite code",
+                code.daemon.fmt_short()
+            ));
+            let rt = tokio::runtime::Runtime::new()?;
+            let paired = rt.block_on(irsync_client::pair_with_code(
+                &code,
+                &client_name,
+                opts,
+                &|line| log.eprintln(line),
+            ))?;
+            let name = match (&a.host, saved_as) {
+                (Some(name), _) => name.clone(),
+                (None, Some(saved)) => saved,
+                (None, None) => {
+                    let base = irsync_engine::config::names::short_host_name(&paired.server_name)
+                        .unwrap_or_else(|| "server".to_string());
+                    std::iter::once(base.clone())
+                        .chain((2..).map(|i| format!("{base}-{i}")))
+                        .find(|n| {
+                            config.servers.get(n).is_none() && config.clients.get(n).is_none()
+                        })
+                        .expect("a free name")
+                }
+            };
+            let address = (!code.addresses.is_empty())
+                .then(|| {
+                    code.addresses
+                        .iter()
+                        .map(|a| a.parse())
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("an address in the invite code: {e}"))?;
+            let flags = manage::servers::ServerFlags {
+                address,
+                ..Default::default()
+            };
+            manage::edit(&paths.config, |msg| {
+                manage::servers::server_add(msg, &name, code.daemon, &flags)
+            })?;
+            say(&format!(
+                "irsync: paired with {name}, which knows this machine as {}",
+                escape_text(&paired.client_name)
+            ));
+            if paired.exports.is_empty() {
+                say("irsync: no export is granted to this machine yet");
+            }
+            for e in &paired.exports {
+                let access = if e.access == irsync_proto::v1::export_entry::Access::Rw as i32 {
+                    "rw"
+                } else {
+                    "ro"
+                };
+                say(&format!(
+                    "irsync:   {name}:{} ({access})",
+                    escape_text(&e.name)
+                ));
+            }
+            Ok(())
+        })(),
+    )
+}
+
 /// `irsync pair HOST`: sets the server up over ssh and saves it.
 fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs) -> i32 {
     let log = LogWriter::new();
@@ -596,7 +717,8 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 files.passphrase_file.clone(),
                 config.settings.unsafe_config_allowed,
             );
-            let t = crate::ssh::pair::target(&config.servers, &config.clients, &a.host)?;
+            let host = a.host.as_deref().context("pair needs a HOST")?;
+            let t = crate::ssh::pair::target(&config.servers, &config.clients, host)?;
             if let Some(typed) = &t.found_as {
                 say(&format!("irsync: {typed} is saved as {}", t.host));
             }
@@ -863,11 +985,12 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     use remote::shell::{self, Cancel, Parts, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    fn queued_text(session: &Mutex<Session>, server: &str) -> String {
+    /// The interrupted line, the first time either side asks for it.
+    fn tell(session: &Mutex<Session>, server: &str) -> Option<String> {
         session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .interrupted_text(server)
+            .tell_interrupted(server)
     }
 
     let log = LogWriter::new();
@@ -915,7 +1038,9 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
                 }
                 // esh's shell can't be sent to this task; stderr is where it
                 // would write.
-                eprintln!("{}", queued_text(&session, &server));
+                if let Some(text) = tell(&session, &server) {
+                    eprintln!("{text}");
+                }
                 endpoint.close().await;
                 std::process::exit(130);
             }
@@ -929,9 +1054,12 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         // Nowhere left to say it; the exit code still tells.
         let _ = sh.write_output(esh::OutputKind::Error, format!("{text}\n").as_bytes());
     };
-    let s = session.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut s = session.lock().unwrap_or_else(PoisonError::into_inner);
     if s.interrupted {
-        say(&s.interrupted_text(&r.server));
+        // The listener may have said it already.
+        if let Some(text) = s.tell_interrupted(&r.server) {
+            say(&text);
+        }
         return 130;
     }
     match ran {

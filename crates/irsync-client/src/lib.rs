@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Context};
 use iroh::EndpointAddr;
-use irsync_proto::v1::{hello, ExportEntry, ListExports, SyncRequest};
+use irsync_proto::v1::{hello, ExportEntry, ListExports, PairRequest, SyncRequest};
 
 use connect::client_state_dir;
 pub use connect::{
@@ -436,6 +436,59 @@ pub async fn list_exports(
     let listed = list_exports_over(&c, operand).await;
     c.endpoint.close().await;
     listed
+}
+
+/// What a refused `irsync pair --code` says: the daemon tells no more.
+pub const CODE_REFUSED: &str = "the server refused this invite code: it is wrong, used, \
+     expired or cancelled; ask for a new one";
+
+/// `irsync pair --code`: dials the daemon `code` names (only at the
+/// addresses it carries, when it carries any) and pairs with its secret,
+/// proposing `client_name` for this machine. What the daemon made of it.
+pub async fn pair_with_code(
+    code: &irsync_engine::invite_code::Code,
+    client_name: &str,
+    opts: &SyncOptions,
+    say: &dyn Fn(&str),
+) -> anyhow::Result<irsync_proto::v1::Paired> {
+    let mut opts = opts.clone();
+    if !code.addresses.is_empty() {
+        opts.addresses = code
+            .addresses
+            .iter()
+            .map(|a| a.parse())
+            .collect::<Result<_, _>>()
+            .map_err(|e| anyhow::anyhow!("an address in the invite code: {e}"))?;
+    }
+    let c = connect(&code.daemon.to_string(), &opts, say).await?;
+    let hello = irsync_engine::session::hello(hello::Request::Pair(PairRequest {
+        secret: code.secret.to_vec(),
+        name: client_name.to_string(),
+    }));
+    let paired = async {
+        let conn = dial(&c).await.map_err(|e| (e, false))?;
+        let paired = irsync_engine::session::engine::pair(&conn, hello).await;
+        // With no invite open, the daemon closes before it reads anything,
+        // as it does for any key it does not know (code 1).
+        let closed_unknown = matches!(
+            conn.close_reason(),
+            Some(iroh::endpoint::ConnectionError::ApplicationClosed(c)) if c.error_code == 1u32.into()
+        );
+        conn.close(0u32.into(), b"done");
+        paired.map_err(|e| (e, closed_unknown))
+    }
+    .await;
+    c.endpoint.close().await;
+    paired.map_err(|(e, closed_unknown)| {
+        let refused = closed_unknown
+            || e.downcast_ref::<irsync_engine::session::engine::SessionRefused>()
+                .is_some_and(|r| r.code == irsync_proto::v1::error::Code::Unauthorized);
+        if refused {
+            anyhow::anyhow!(CODE_REFUSED)
+        } else {
+            e
+        }
+    })
 }
 
 /// The last step of `irsync pair`: dials the saved server `host` as a sync

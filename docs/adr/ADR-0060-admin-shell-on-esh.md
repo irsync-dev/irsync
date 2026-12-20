@@ -262,7 +262,8 @@ this ADR.)
   no answer. During `index EXPORT` the run goes on on the server, as with
   `irsync remote`. In piped input, Ctrl-C ends the run with exit code 130,
   saying how many changes were queued and not committed, or, when it cut
-  off a `commit`, that it is not known whether the server applied them;
+  off a `commit` or a change sent on its own after it went out, that it
+  is not known whether the server applied it (#981);
   a command that starts after that Ctrl-C sends nothing. The TUI console
   cancels with a key of its own. (Calls made while writing this ADR.)
 

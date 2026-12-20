@@ -16,6 +16,7 @@ pub mod gc;
 pub mod hasher;
 pub mod identity;
 pub mod index;
+pub mod invite_code;
 pub mod location;
 pub mod manage;
 pub mod net;

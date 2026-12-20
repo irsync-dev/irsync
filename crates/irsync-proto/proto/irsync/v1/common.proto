@@ -28,6 +28,9 @@ message Hello {
     ListExports list_exports = 7;
     Probe probe = 8;
     OpenAdmin admin = 9;
+    // Pair with an invite's secret: the only request the daemon reads from
+    // a key it does not know, and only while an invite is open.
+    PairRequest pair = 11;
   }
   // What the client runs on, so the daemon knows which kind of system is
   // on the other end. Every Hello states it; one without is refused.
@@ -173,7 +176,20 @@ message HelloReply {
     ExportList exports = 3; // list_exports
     PathInfo path_info = 4; // probe
     AdminReady admin_ready = 5; // admin
+    Paired paired = 6; // pair
   }
+}
+// `irsync pair --code`: the invite's secret and the name the client
+// proposes for itself.
+message PairRequest {
+  bytes secret = 1; // 16 bytes, from the code
+  string name = 2;  // the client's short host name
+}
+// The reply to a pair whose secret matched an open invite.
+message Paired {
+  string client_name = 1; // the name the daemon gave the client
+  string server_name = 2; // the daemon's machine, by its short host name
+  repeated ExportEntry exports = 3; // what the client may use now, by name
 }
 // One export the asking key may use.
 message ExportEntry {

@@ -10,7 +10,9 @@ use std::sync::OnceLock;
 fn key_pair(name: &str) -> &'static minisign::KeyPair {
     static KEYS: OnceLock<[minisign::KeyPair; 2]> = OnceLock::new();
     let [a, b] = KEYS.get_or_init(|| {
-        let make = || minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        // Ed25519, as the real release keys are.
+        let alg = minisign::KeyAlgorithm::Ed25519;
+        let make = || minisign::KeyPair::generate_unencrypted_keypair(alg).unwrap();
         [make(), make()]
     });
     match name {

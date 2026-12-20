@@ -18,7 +18,45 @@ message AdminRequest {
     // Start hashing an export's folder into its index, outside the
     // transaction; answered at once with IndexStarted.
     StartIndex start_index = 4;
+    // Invites, outside the transaction, for `admin = "rw"` only: answered
+    // at once with InviteCreated or InviteCancelled.
+    CreateInvite create_invite = 5;
+    CancelInvite cancel_invite = 6;
   }
+}
+
+// An invite: a one-time code that lets a new device pair, getting these
+// grants. Never admin, never all_exports or all_paths.
+message CreateInvite {
+  repeated InviteGrant grants = 1; // at least one
+  uint32 lifetime_secs = 2;        // 0: one hour
+}
+
+message CancelInvite {
+  uint64 number = 1;
+}
+
+message InviteGrant {
+  string export = 1; // by name, as in the saved config
+  bool ro = 2;
+}
+
+// An open invite, as an admin sees it: never its secret.
+message Invite {
+  uint64 number = 1;     // from 1, never reused on this daemon
+  repeated InviteGrant grants = 2;
+  string created_by = 3; // the admin client, as the audit log names it
+  uint64 created_at = 4; // Unix seconds
+  uint64 expires_at = 5; // Unix seconds
+}
+
+// What an invite's code carries, after its version byte (see
+// `irsync_engine::invite_code`). Pasted by hand, never sent as a frame.
+message InviteCode {
+  bytes daemon_id = 1;
+  bytes secret = 2;              // 16 random bytes
+  repeated string addresses = 3; // direct addresses, only when the daemon
+                                 // runs without relays and discovery
 }
 
 message StartIndex {
@@ -104,8 +142,12 @@ message Read {
     ReadConfig config = 2;
     // the indexing runs since the daemon started
     ReadIndexing indexing = 3;
+    // the open invites
+    ReadInvites invites = 4;
   }
 }
+
+message ReadInvites {}
 
 message ReadIndexing {}
 
@@ -124,8 +166,22 @@ message AdminReply {
     Error refused = 5;
     IndexStarted index_started = 6;
     Indexing indexing = 7;
+    InviteCreated invite_created = 8;
+    Invites invites = 9;
+    InviteCancelled invite_cancelled = 10;
   }
 }
+
+message InviteCreated {
+  string code = 1; // shown once: the daemon keeps only a hash of the secret
+  Invite invite = 2;
+}
+
+message Invites {
+  repeated Invite invites = 1; // open ones, by number
+}
+
+message InviteCancelled {}
 
 message IndexStarted {
   bool already_running = 1; // run is the one that was going already
