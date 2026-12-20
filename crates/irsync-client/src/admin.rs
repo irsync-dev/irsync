@@ -9,8 +9,9 @@ use std::time::Duration;
 use anyhow::{bail, Context};
 use irsync_proto::v1::{
     admin_reply, admin_request, error::Code, hello, hello_reply, read, AdminReply, AdminRequest,
-    CancelInvite, Change, Commit, CreateInvite, IndexRun, Invite, InviteCreated, OpenAdmin, Read,
-    ReadConfig, ReadIndexing, ReadInvites, ReadView, StartIndex, View,
+    CancelInvite, Change, Commit, CreateInvite, Folders, IndexRun, Invite, InviteCreated,
+    OpenAdmin, Read, ReadConfig, ReadFolders, ReadIndexing, ReadInvites, ReadView, StartIndex,
+    View,
 };
 use irsync_proto::PROTOCOL_VERSION;
 use prost::Message;
@@ -51,6 +52,8 @@ pub enum RemoteRequest {
     Invites,
     /// Cancel an invite by its number.
     CancelInvite(u64),
+    /// The folders directly inside a path (empty: only the browse roots).
+    Folders(String),
 }
 
 /// The server refused the change numbered `change` in the request, for
@@ -81,6 +84,7 @@ pub enum RemoteOutcome {
     InviteCreated(InviteCreated),
     Invites(Vec<Invite>),
     InviteCancelled,
+    Folders(Folders),
 }
 
 /// Sends `req` to the server of `c` and returns its answer. A refusal, a
@@ -138,6 +142,10 @@ pub async fn converse(
             Expect::Invites,
             vec![read_of(read::What::Invites(ReadInvites {}))],
         ),
+        RemoteRequest::Folders(path) => (
+            Expect::Folders,
+            vec![read_of(read::What::Folders(ReadFolders { path }))],
+        ),
         RemoteRequest::CancelInvite(number) => (
             Expect::InviteCancelled,
             vec![admin_request::Msg::CancelInvite(CancelInvite { number })],
@@ -167,6 +175,7 @@ pub async fn converse(
             admin_reply::Msg::InviteCreated(c) => RemoteOutcome::InviteCreated(c),
             admin_reply::Msg::Invites(i) => RemoteOutcome::Invites(i.invites),
             admin_reply::Msg::InviteCancelled(_) => RemoteOutcome::InviteCancelled,
+            admin_reply::Msg::Folders(f) => RemoteOutcome::Folders(f),
             admin_reply::Msg::IndexStarted(s) => {
                 let mine = s
                     .run
@@ -329,6 +338,7 @@ enum Expect {
     InviteCreated,
     Invites,
     InviteCancelled,
+    Folders,
 }
 
 /// The answer to the request: the daemon's reply to Hello, which must open
@@ -389,7 +399,8 @@ fn decode_reply(
         | (m @ M::Indexing(_), Expect::Indexing)
         | (m @ M::InviteCreated(_), Expect::InviteCreated)
         | (m @ M::Invites(_), Expect::Invites)
-        | (m @ M::InviteCancelled(_), Expect::InviteCancelled) => Ok(m),
+        | (m @ M::InviteCancelled(_), Expect::InviteCancelled)
+        | (m @ M::Folders(_), Expect::Folders) => Ok(m),
         _ => bail!("{server} sent an answer that does not fit the request"),
     }
 }

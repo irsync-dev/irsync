@@ -1,4 +1,4 @@
-//! The receiver's end-of-session checks as a state machine (ADR-0061): the
+//! The receiver's end-of-session checks as a state machine (ADR-0062): the
 //! rows of "The session on the receiver" in the book's protocol chapter that
 //! run once nothing is in flight: `--paranoid`'s final re-check, then `-H`'s
 //! link check, then Finishing. [`EndChecks::step`] decides which comes next

@@ -1,4 +1,4 @@
-//! The session on the receiver as a state machine (ADR-0061): the rows of
+//! The session on the receiver as a state machine (ADR-0062): the rows of
 //! "The session on the receiver" in the book's protocol chapter that decide
 //! where the session stands. [`begin`] makes the Starting decision;
 //! [`RecvSession::step`] moves from Planning to Transferring, runs a waiting

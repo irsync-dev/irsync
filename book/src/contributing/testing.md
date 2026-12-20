@@ -59,8 +59,10 @@ cargo test -q --workspace --all-features --no-fail-fast
 This skips five slow network-fault tests (marked `#[ignore]`) in
 [`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs). They run the real fault binaries on real
 time, take a few minutes together, and the first run also builds those
-binaries. The full regression, which
-CI and [Before pushing](setup.md#before-pushing) use, runs them too:
+binaries. The check to run
+[before pushing](setup.md#before-pushing) is `tools/ci.sh quick`, which runs
+only the tests closest to the change. The full regression, which CI uses,
+runs the five too:
 
 ```sh
 tools/ci.sh check

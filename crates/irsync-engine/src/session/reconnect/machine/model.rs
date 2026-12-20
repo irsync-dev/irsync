@@ -1,4 +1,4 @@
-//! A property test of [`ClientConn`] (ADR-0061): random sequences of dials,
+//! A property test of [`ClientConn`] (ADR-0062): random sequences of dials,
 //! failures and passing time go through the machine and through a reference
 //! model written from the book's table ("The client's connection" in
 //! `book/src/reference/protocol.md`). After every event the two must give the

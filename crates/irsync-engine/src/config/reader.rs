@@ -98,6 +98,7 @@ struct RawDaemon {
     direct_timeout: Option<Duration>,
     #[serde(default, deserialize_with = "de_opt_log_size")]
     log_size: Option<String>,
+    browse_roots: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -412,6 +413,7 @@ fn defaults(r: RawDefaults) -> pb::Defaults {
 
 fn daemon(r: RawDaemon) -> pb::Daemon {
     let (listen, listen_set) = addresses(r.listen);
+    let (browse_roots, browse_roots_set) = entries(r.browse_roots);
     pb::Daemon {
         identity: r.identity.map(path_text),
         idle_timeout: r.idle_timeout.map(duration::to_proto),
@@ -432,6 +434,8 @@ fn daemon(r: RawDaemon) -> pb::Daemon {
         allow_root: r.allow_root,
         direct_timeout: r.direct_timeout.map(duration::to_proto),
         log_size: r.log_size,
+        browse_roots,
+        browse_roots_set,
         ..Default::default()
     }
 }
