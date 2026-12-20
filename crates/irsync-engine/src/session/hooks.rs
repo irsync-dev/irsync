@@ -162,6 +162,10 @@ pub enum Step {
     Send,
     /// Sender: the checks before it lets the receiver place the file.
     Check,
+    /// Receiver: shutting down after the session failed, once the main
+    /// loop has stopped and before the file tasks still running are
+    /// waited for. Reached once, with the root as the path.
+    ShutDown,
 }
 
 /// Test hook: runs at the start of a step's task (see [`SideHooks::hold`]).
