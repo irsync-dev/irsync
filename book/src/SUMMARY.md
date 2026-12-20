@@ -10,6 +10,7 @@
 
 - [Troubleshoot a first sync](how-to/troubleshooting.md)
 - [Run the daemon](how-to/run-the-daemon.md)
+- [Run the daemon in a container](how-to/run-in-a-container.md)
 - [Pair with a server over ssh](how-to/pair.md)
 - [Change exports and settings](how-to/change-exports.md)
 - [Manage a server from your client](how-to/remote-admin.md)

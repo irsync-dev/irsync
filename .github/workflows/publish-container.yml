@@ -1,0 +1,170 @@
+# Publishes the container image of a release (ADR-0055) to the GitHub
+# Container Registry, ghcr.io/irsync-dev/irsync. release-distribute.yml calls this for every release tag, in the run
+# sign-release.sh starts after it published the release, or in a run
+# started by hand to finish a release. It is never started on its own.
+#
+# The image holds the irsync and fileset of the release's two Linux
+# tarballs (x86_64 and aarch64 musl), each checked against its attestation
+# first; nothing is compiled here. Both platforms go into one multi-arch
+# index. It is pushed by digest, without a tag, then pulled and checked
+# (packaging/container/image.sh smoke), and only then tagged
+# (container-tags.sh), signed with cosign (keyless, with this run's
+# identity) and given a build provenance attestation in the registry. Check
+# either with
+#   gh attestation verify oci://ghcr.io/irsync-dev/irsync:VERSION --repo irsync-dev/irsync
+#   cosign verify ghcr.io/irsync-dev/irsync:VERSION \
+#     --certificate-identity-regexp '^https://github.com/irsync-dev/irsync/\.github/workflows/publish-container\.yml@refs/tags/v' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+#
+# Safe to run again: the same release files build the same image, with the
+# same digest, so a second run only signs and attests it again.
+#
+# A dry run builds the image for linux/amd64, checks it and pushes nothing.
+
+name: Publish container image
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      dry-run:
+        type: boolean
+        default: false
+    # No secrets: the job's own token pushes to ghcr.io. It still runs in
+    # the `release` environment, so it waits for the same approval as the
+    # other channels and runs only on a v* tag.
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      # To push to ghcr.io/irsync-dev/irsync.
+      packages: write
+      # For cosign's keyless signature and the attestation.
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      DRY_RUN: ${{ inputs.dry-run }}
+      IMAGE: ghcr.io/irsync-dev/irsync
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv and cosign
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: uv@0.13.8,cosign@3.1.6
+          fallback: none
+
+      # The check fails for anything that is not a release tag. The run is
+      # on the tag (distribute-check.sh), so HEAD is the tagged commit.
+      - name: Work out the version and the tags
+        id: tags
+        run: |
+          set -euo pipefail
+          .github/scripts/check-release-tag.sh "$TAG"
+          {
+            echo "VERSION=${TAG#v}"
+            echo "REVISION=$(git log -1 --format=%H)"
+            echo "EPOCH=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_ENV"
+          # shellcheck disable=SC2046 # one word per release tag
+          .github/scripts/container-tags.sh "$TAG" \
+            $(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName') \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Download the Linux tarballs and check their attestations
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/archives"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/archives" \
+            --pattern 'irsync-x86_64-unknown-linux-musl.tar.xz*' \
+            --pattern 'irsync-aarch64-unknown-linux-musl.tar.xz*'
+          for f in "$RUNNER_TEMP"/archives/*.tar.xz; do
+            gh attestation verify "$f" --repo "$GH_REPO" > /dev/null
+          done
+          packaging/container/image.sh context "$RUNNER_TEMP/archives" "$RUNNER_TEMP/context"
+
+      # A builder of our own: the runner's default one cannot build an
+      # image for two platforms. Its BuildKit is pinned; update it with the
+      # other pins.
+      - name: Start a builder
+        run: |
+          docker buildx create --name irsync --driver docker-container --bootstrap \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Build and check the image (dry run)
+        if: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          packaging/container/image.sh build "$RUNNER_TEMP/context" "$VERSION" "$REVISION" "$EPOCH" \
+            --load irsync:dry-run --builder irsync
+          packaging/container/image.sh smoke irsync:dry-run "$VERSION"
+
+      - name: Log in to ghcr.io
+        if: ${{ !inputs.dry-run }}
+        run: printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # By digest only: no tag points at the image before it passed the check.
+      - name: Build and push by digest, then check what was pushed
+        if: ${{ !inputs.dry-run }}
+        id: build
+        run: |
+          set -euo pipefail
+          digest=$(packaging/container/image.sh build "$RUNNER_TEMP/context" "$VERSION" "$REVISION" "$EPOCH" \
+            --push "$IMAGE" --builder irsync)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker pull --platform linux/amd64 "$IMAGE@$digest"
+          packaging/container/image.sh smoke "$IMAGE@$digest" "$VERSION"
+
+      # imagetools copies the index as it is, so every tag names the same
+      # digest; the loop checks that.
+      - name: Tag it
+        if: ${{ !inputs.dry-run }}
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          set -euo pipefail
+          args=()
+          for t in $TAGS; do args+=(--tag "$IMAGE:$t"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          for t in $TAGS; do
+            got=$(docker buildx imagetools inspect "$IMAGE:$t" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [ "$got" != "$DIGEST" ]; then
+              echo "::error::$IMAGE:$t is $got, not $DIGEST."
+              exit 1
+            fi
+          done
+          echo "$IMAGE: $TAGS -> $DIGEST"
+
+      - name: Sign the image
+        if: ${{ !inputs.dry-run }}
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Attest the image
+        if: ${{ !inputs.dry-run }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io || true

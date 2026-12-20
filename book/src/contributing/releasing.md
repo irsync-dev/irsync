@@ -11,9 +11,9 @@ Only three kinds of version release anything:
 
 | Version | What it is | Where it goes |
 | --- | --- | --- |
-| `X.Y.Z` | A stable release | GitHub Release, Homebrew (`irsync`, `irsync-beta` and `irsync-alpha`), apt and dnf (channels `stable`, `beta` and `alpha`), winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
-| `X.Y.Z-beta.N` | A beta | GitHub Release, Homebrew (`irsync-beta` and `irsync-alpha`), apt and dnf (`beta` and `alpha`), winget (`irsync.irsync.beta` and `.alpha`), crates.io |
-| `X.Y.Z-alpha.N` | An alpha | GitHub Release, Homebrew (`irsync-alpha`), apt and dnf (`alpha`), winget (`irsync.irsync.alpha`), crates.io |
+| `X.Y.Z` | A stable release | GitHub Release, container image (`latest`, `X.Y`, `X`, `beta` and `alpha` when newest), Homebrew (`irsync`, `irsync-beta` and `irsync-alpha`), apt and dnf (channels `stable`, `beta` and `alpha`), winget (`irsync.irsync`, `.beta` and `.alpha`), crates.io |
+| `X.Y.Z-beta.N` | A beta | GitHub Release, container image (`beta` and `alpha` when newest), Homebrew (`irsync-beta` and `irsync-alpha`), apt and dnf (`beta` and `alpha`), winget (`irsync.irsync.beta` and `.alpha`), crates.io |
+| `X.Y.Z-alpha.N` | An alpha | GitHub Release, container image (`alpha` when newest), Homebrew (`irsync-alpha`), apt and dnf (`alpha`), winget (`irsync.irsync.alpha`), crates.io |
 
 A channel serves its own releases and those above it, the way
 `install.sh --beta` and `--alpha` pick releases: `beta` has betas and
@@ -402,6 +402,27 @@ on a `v*` tag:
     `irsync-beta` for a beta, `irsync-alpha` for an alpha, each with
     `conflicts_with` lines for the other two, since all three install the
     same programs. Only that formula changes in the tap.
+- **Container image** (every release). This job waits for the same
+  approval of `release`.
+  [`publish-container.yml`](../../../.github/workflows/publish-container.yml)
+  builds the image from the release's two Linux tarballs, after checking
+  their attestations, for `linux/amd64` and `linux/arm64`
+  ([ADR-0055](../../../docs/adr/ADR-0055-container-image.md)). It pushes it
+  to `ghcr.io/irsync-dev/irsync` by digest, pulls it and checks it with
+  [`image.sh smoke`](../../../packaging/container/image.py), then gives it
+  the tags [`container-tags.sh`](../../../.github/scripts/container-tags.py)
+  prints: the version, and the moving tags (`latest`, `X.Y`, `X`,
+  `beta`, `alpha`) the release is the newest for. It signs it with
+  cosign (keyless, with the run's identity) and attests it. It needs no
+  secret: the job's own token pushes. To try a build on your own computer, with the
+  release's tarballs in `ARCHIVES`:
+
+  ```sh
+  packaging/container/image.sh context ARCHIVES target/container
+  packaging/container/image.sh build target/container 1.2.3 "$(git rev-parse v1.2.3)" \
+    "$(git log -1 --format=%ct v1.2.3)" --load irsync:test
+  packaging/container/image.sh smoke irsync:test 1.2.3
+  ```
 - **winget** (every release). This job waits for the same approval of
   `release`; the one click starts it with the others.
   [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) runs
@@ -587,7 +608,8 @@ One trap:
 [`release-distribute.yml`](../../../.github/workflows/release-distribute.yml) is the second half of every release:
 [`sign-release.sh`](../../../.github/scripts/sign-release.sh) starts it on the new tag. You start it yourself to
 finish a release that already exists but whose distribute run failed or never
-ran. It runs the same packages, Homebrew, winget, crates.io and notes steps. It never
+ran. It runs the same packages, container image, Homebrew, winget, crates.io
+and notes steps. It never
 builds or publishes a release. Start it **on the tag**, so the `release`
 environment opens. In the browser, go to Actions, Distribute release, Run
 workflow, and pick the tag under "Use workflow from". Or run:
@@ -598,9 +620,9 @@ gh workflow run release-distribute.yml --ref v1.2.3 -f tag=v1.2.3
 
 It stops with an error if it runs on anything but that tag. It checks that
 the tag is a release tag and that its GitHub Release exists and is
-published. For every release it runs the packages, Homebrew, winget and
-crates.io steps (after you approve `release`) and the notes; the first
-three in the release's channels. A stable tag whose release is marked as a
+published. For every release it runs the packages, container image,
+Homebrew, winget and crates.io steps (after you approve `release`) and the
+notes; the first four in the release's channels. A stable tag whose release is marked as a
 pre-release gets only the notes. It runs the scripts as they were at the tag. A fix to a release
 script on `main` reaches the next release, not this one. Tags up to
 `v0.1.0-beta.9` hold this workflow under its old name: finish one of
@@ -608,8 +630,9 @@ those with `release-resume.yml` instead.
 
 With `-f dry-run=true` it builds and signs the packages, for any release,
 pre-releases too. It checks that the token may push to the packages repo,
-and packs the crates that crates.io does not have yet, but publishes
-nothing: no push, no Homebrew, no winget, no crates, no notes. The packages and the
+builds the container image for `linux/amd64` and checks it, and packs the
+crates that crates.io does not have yet, but publishes nothing: no push,
+no image, no Homebrew, no winget, no crates, no notes. The packages and the
 updated repo are kept as artifacts of the run, for you to look at. Use it
 on a release to look at the packages and the repo tree before they go
 out.
@@ -1036,6 +1059,14 @@ in [Supply chain security](supply-chain.md#maintainer-steps), steps 2 to 5:
 | `PACKAGES_REPO_TOKEN` | A token that can push to `irsync-dev/packages` and nothing else |
 | `HOMEBREW_TAP_TOKEN` | A token that can push to `irsync-dev/homebrew-tap` and nothing else |
 | `WINGET_TOKEN` | A classic token (`public_repo`) of a separate account that owns a fork of `microsoft/winget-pkgs` |
+
+**Container image.** GitHub's own token pushes to ghcr.io, so the image
+needs no secret, but the first push makes the package
+`ghcr.io/irsync-dev/irsync` private. After the first release that has an
+image, open the package under the organisation's Packages, and in its
+settings make it public and check that it is linked to
+`irsync-dev/irsync` (the image's `org.opencontainers.image.source` label
+links it).
 
 **winget.** [`publish-winget.yml`](../../../.github/workflows/publish-winget.yml) opens pull requests on
 `microsoft/winget-pkgs` from a fork, which needs a classic token with the

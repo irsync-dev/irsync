@@ -172,11 +172,13 @@ class DependabotTests(unittest.TestCase):
             cfg = yaml.safe_load(f)
         self.assertEqual(cfg["version"], 2)
         # Cargo twice: the workspace, and the fuzz targets with their own
-        # Cargo.lock. uv for the PyYAML of these tests (#658).
+        # Cargo.lock. uv for the PyYAML of these tests (#658). docker for the
+        # base of the container image (ADR-0055).
         by_dir = {(u["package-ecosystem"], u["directory"]): u for u in cfg["updates"]}
         self.assertEqual(len(by_dir), len(cfg["updates"]), "an ecosystem and directory twice")
         self.assertEqual(set(by_dir), {("cargo", "/"), ("cargo", "/fuzz"), ("github-actions", "/"),
-                                        ("uv", "/.github/scripts/tests")})
+                                        ("uv", "/.github/scripts/tests"),
+                                        ("docker", "/packaging/container")})
         for key, u in by_dir.items():
             self.assertEqual(u["schedule"]["interval"], "weekly", key)
             self.assertEqual(u["cooldown"]["default-days"], 7, key)
@@ -882,6 +884,32 @@ class AttestationTests(unittest.TestCase):
         self.assertEqual(steps[0]["if"], "${{ !inputs.dry-run }}")
         for k, v in self.WRITE.items():
             self.assertEqual(job["permissions"].get(k), v)
+
+    def test_container_image_signed_and_attested(self):
+        # ADR-0055: pushed by digest, checked, then tagged, signed and
+        # attested; a dry run pushes, signs and attests nothing.
+        job = jobs(load_workflows()["publish-container.yml"])["container"]
+        self.assertEqual(env_name(job), "release")
+        self.assertEqual(job["permissions"],
+                         {"contents": "read", "packages": "write", **self.WRITE})
+        steps = job["steps"]
+        attest = [s for s in steps if step_uses(s, self.ATTEST)]
+        self.assertEqual(len(attest), 1)
+        for s in attest:
+            self.assertEqual(s["if"], "${{ !inputs.dry-run }}")
+            self.assertEqual(s["with"]["subject-digest"], "${{ steps.build.outputs.digest }}")
+            self.assertEqual(s["with"]["push-to-registry"], True)
+        runs = [s.get("run", "") for s in steps]
+        build = next(i for i, r in enumerate(runs) if "--push" in r)
+        self.assertIn("image.sh smoke", runs[build])
+        tag = next(i for i, r in enumerate(runs) if "imagetools create" in r)
+        sign = next(i for i, r in enumerate(runs) if "cosign sign" in r)
+        self.assertLess(build, tag)
+        self.assertLess(tag, sign)
+        self.assertIn('"$IMAGE@$DIGEST"', runs[sign])
+        self.assertNotIn("secrets.", read("publish-container.yml"))
+        for i in (build, tag, sign):
+            self.assertEqual(steps[i]["if"], "${{ !inputs.dry-run }}")
 
     def test_package_callers_grant_attest_permissions(self):
         perms = jobs(load_workflows()["release-distribute.yml"])["packages"]["permissions"]

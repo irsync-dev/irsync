@@ -32,6 +32,7 @@ FORMULA_MAN = os.path.join(SCRIPTS, "formula-man-pages.sh")
 FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 MACOS_SIGNATURE = os.path.join(SCRIPTS, "macos-signature.sh")
+CONTAINER_TAGS = os.path.join(SCRIPTS, "container-tags.sh")
 HEADING = "## What's changed"
 # What GitHub's generate-notes returns: its own heading, then the list.
 CHANGES = "* a change by @someone\n\n**Full Changelog**: https://example.com/compare"
@@ -598,7 +599,7 @@ class DistributeCheckTests(FakeGh):
 
     def test_stable(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PUBLISHED)),
-                         {"packages": "true", "homebrew": "true", "winget": "true",
+                         {"packages": "true", "container": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
     def test_prerelease_tag_gets_everything_in_its_channel(self):
@@ -607,22 +608,22 @@ class DistributeCheckTests(FakeGh):
         for tag in ("v1.2.3-beta.1", "v1.2.3-alpha.1"):
             with self.subTest(tag=tag):
                 self.assertEqual(self.out(self.distribute(tag, False, self.PRE)),
-                                 {"packages": "true", "homebrew": "true", "winget": "true",
+                                 {"packages": "true", "container": "true", "homebrew": "true", "winget": "true",
                                   "crates": "true", "notes": "true"})
 
     def test_stable_tag_marked_prerelease_gets_no_packages(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PRE)),
-                         {"packages": "false", "homebrew": "false", "winget": "false",
+                         {"packages": "false", "container": "false", "homebrew": "false", "winget": "false",
                           "crates": "false", "notes": "true"})
 
     def test_dry_run_on_alpha(self):
         self.assertEqual(self.out(self.distribute("v0.1.0-alpha.1", True, self.PRE)),
-                         {"packages": "true", "homebrew": "false", "winget": "false",
+                         {"packages": "true", "container": "true", "homebrew": "false", "winget": "false",
                           "crates": "true", "notes": "false"})
 
     def test_dry_run_on_stable(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", True, self.PUBLISHED)),
-                         {"packages": "true", "homebrew": "false", "winget": "false",
+                         {"packages": "true", "container": "true", "homebrew": "false", "winget": "false",
                           "crates": "true", "notes": "false"})
 
     def test_no_branch_output(self):
@@ -657,7 +658,7 @@ class DistributeCheckTests(FakeGh):
     def test_distribute_accepts_matching_tag_ref(self):
         self.assertEqual(self.out(self.distribute("v1.2.3", False, self.PUBLISHED,
                                               ref="refs/tags/v1.2.3")),
-                         {"packages": "true", "homebrew": "true", "winget": "true",
+                         {"packages": "true", "container": "true", "homebrew": "true", "winget": "true",
                           "crates": "true", "notes": "true"})
 
     def test_bad_tag_fails_before_gh(self):
@@ -665,6 +666,64 @@ class DistributeCheckTests(FakeGh):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.state().get("calls", []), [])
+
+
+class ContainerTagsTests(unittest.TestCase):
+    """The tags of a release's container image (ADR-0055)."""
+
+    def tags(self, tag, *released):
+        r = run_program([CONTAINER_TAGS, tag, *released], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith("tags="), r.stdout)
+        return r.stdout.strip().removeprefix("tags=").split(" ")
+
+    def test_first_stable_release_gets_every_tag(self):
+        self.assertEqual(self.tags("v1.2.3"), ["1.2.3", "1.2", "1", "latest", "beta", "alpha"])
+
+    def test_stable_release_is_newer_than_its_betas(self):
+        # sort -V would put 1.2.3 before 1.2.3-beta.2; SemVer puts it after.
+        self.assertEqual(self.tags("v1.2.3", "v1.2.3-beta.2", "v1.2.3-alpha.1", "v1.2.2"),
+                         ["1.2.3", "1.2", "1", "latest", "beta", "alpha"])
+
+    def test_patch_to_an_older_line_moves_only_its_line(self):
+        self.assertEqual(self.tags("v1.2.4", "v1.2.3", "v1.3.0"), ["1.2.4", "1.2"])
+        self.assertEqual(self.tags("v1.9.1", "v1.9.0", "v2.0.0"), ["1.9.1", "1.9", "1"])
+
+    def test_no_major_tag_before_1_0(self):
+        self.assertEqual(self.tags("v0.1.0", "v0.1.0-beta.11"),
+                         ["0.1.0", "0.1", "latest", "beta", "alpha"])
+
+    def test_stable_release_behind_a_newer_beta(self):
+        self.assertEqual(self.tags("v1.2.3", "v1.3.0-beta.1"), ["1.2.3", "1.2", "1", "latest"])
+
+    def test_beta(self):
+        self.assertEqual(self.tags("v0.1.0-beta.12", "v0.1.0-beta.11"),
+                         ["0.1.0-beta.12", "beta", "alpha"])
+        # beta.10 is newer than beta.9, which a string sort gets wrong.
+        self.assertEqual(self.tags("v0.1.0-beta.10", "v0.1.0-beta.9"),
+                         ["0.1.0-beta.10", "beta", "alpha"])
+        self.assertEqual(self.tags("v1.2.3-beta.2", "v1.2.3"), ["1.2.3-beta.2"])
+        self.assertEqual(self.tags("v1.3.0-beta.1", "v1.3.0-alpha.2", "v1.2.0"),
+                         ["1.3.0-beta.1", "beta", "alpha"])
+
+    def test_alpha(self):
+        self.assertEqual(self.tags("v1.3.0-alpha.2", "v1.2.0"), ["1.3.0-alpha.2", "alpha"])
+        self.assertEqual(self.tags("v1.3.0-alpha.2", "v1.3.0-beta.1"), ["1.3.0-alpha.2"])
+
+    def test_other_names_among_the_releases_are_ignored(self):
+        self.assertEqual(self.tags("v1.2.3", "nightly", "v9.9.9-rc.1"),
+                         ["1.2.3", "1.2", "1", "latest", "beta", "alpha"])
+
+    def test_refuses_a_tag_that_is_no_release(self):
+        for tag in ("latest", "1.2.3", "v1.2.3;id", "v1.2.3-rc.1"):
+            with self.subTest(tag=tag):
+                r = run_program([CONTAINER_TAGS, tag], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(r.stdout, "")
+
+    def test_usage(self):
+        r = run_program([CONTAINER_TAGS], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
 
 
 class FormulaChannelTests(unittest.TestCase):
