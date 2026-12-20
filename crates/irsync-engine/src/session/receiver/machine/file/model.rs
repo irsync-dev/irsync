@@ -1,4 +1,4 @@
-//! A property test of [`RecvFile`] (ADR-0061): random sequences of what can
+//! A property test of [`RecvFile`] (ADR-0062): random sequences of what can
 //! happen to one file go through the machine and through a model written
 //! from the book's table ("A file on the receiver" in
 //! `book/src/reference/protocol.md`). Task results come for the current

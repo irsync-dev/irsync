@@ -1,4 +1,4 @@
-//! A file on the receiver as a state machine (ADR-0061): the rows of "A file
+//! A file on the receiver as a state machine (ADR-0062): the rows of "A file
 //! on the receiver" in the book's protocol chapter, from Requested to the
 //! end states. [`RecvFile::step`] makes each move from the event it is
 //! given, reading no files, touching no network and reading no clock; the

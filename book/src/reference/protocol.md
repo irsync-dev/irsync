@@ -779,7 +779,7 @@ decides the rows from Requested on; the planner decides those of Planning,
 and the receiver checks the per-session limits on chunk lists. Its tests go
 through the rows one by one, and a property test runs random sequences of
 events, late ones included, through it and through a model of this table
-(ADR-0061).
+(ADR-0062).
 
 ### A file on the sender
 
