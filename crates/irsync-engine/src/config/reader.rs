@@ -12,8 +12,8 @@ use super::exports::{name_problem, not_absolute};
 use super::names::{invalid_name, valid_name};
 use super::servers::beside_address;
 use super::settings::{
-    listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Congestion, OtlpProtocol,
-    PqKeyExchange, Relay, Spelled,
+    listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Ciphers, Congestion,
+    OtlpProtocol, PqKeyExchange, Relay, Spelled,
 };
 use super::{duration, expand_tilde, keys, line_of, ConfigError};
 use crate::identity::parse_endpoint_id;
@@ -87,6 +87,7 @@ struct RawDaemon {
     mdns: Option<bool>,
     congestion: Option<Text<Congestion>>,
     pq_key_exchange: Option<Text<PqKeyExchange>>,
+    ciphers: Option<Text<Ciphers>>,
     #[serde(default, deserialize_with = "de_opt_debug_addr")]
     debug_addr: Option<String>,
     allow_all_paths: Option<bool>,
@@ -411,6 +412,7 @@ fn daemon(r: RawDaemon) -> pb::Daemon {
         mdns: r.mdns,
         congestion: r.congestion.map(number),
         pq_key_exchange: r.pq_key_exchange.map(number),
+        ciphers: r.ciphers.map(number),
         debug_addr: r.debug_addr,
         allow_all_paths: r.allow_all_paths,
         allow_root: r.allow_root,

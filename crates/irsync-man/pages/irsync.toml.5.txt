@@ -66,6 +66,7 @@ Every table, with the defaults except where marked:
     mdns = true
     congestion = "bbr"           # or "cubic", for pulls
     pq_key_exchange = "prefer"   # or "require"
+    ciphers = "all"              # or "chacha20", for slow CPUs
     debug_addr = "127.0.0.1:9464"            # no default: off
     allow_all_paths = true       # false: ignore all_paths
     allow_root = false           # true: let the daemon run as root
@@ -503,6 +504,13 @@ pq_key_exchange
   offer the post-quantum key exchange, for every export. The client is told to
   upgrade. See Post-quantum key exchange.
 
+ciphers
+
+  Default: all. Which ciphers encrypt connections from clients. chacha20:
+  ChaCha20-Poly1305 only, about twice as fast on a CPU without AES
+  instructions, such as a Raspberry Pi 4. irsync setup sets it on such a
+  machine. See Ciphers.
+
 debug_addr
 
   Default: off. Serve metrics and span timings over HTTP at IP:PORT; a bare
@@ -530,6 +538,32 @@ log_size
 
 Do not run it as root:
 https://irsync.org/book/how-to/run-the-daemon#do-not-run-it-as-root
+
+Ciphers
+
+A connection is encrypted with AES-256-GCM or ChaCha20-Poly1305. Both are
+strong. AES is the faster one on a CPU with instructions for it, as nearly
+every desktop and server has, and the much slower one on a CPU without.
+
+A client picks the one that suits its own CPU, and needs no setting. The
+daemon follows the client, so a slow daemon would get AES from a fast client.
+ciphers in [daemon] changes that:
+
+- all, the default: the client's choice.
+- chacha20: the daemon no longer takes AES-256, and clients use ChaCha20.
+
+irsync setup (irsync(1)) writes ciphers = "chacha20" when it sets up a daemon
+on a CPU without AES instructions and the file does not set ciphers yet. To
+turn that off, set "all": setup keeps a value that is there, but sets a
+missing one again.
+
+A daemon with a fixed port in listen takes a change of ciphers only when it is
+restarted: a reload cannot bind the port a second time.
+
+AES-128-GCM cannot be turned off, because QUIC uses it for the first packets
+of every connection. Every irsync from this version on prefers ChaCha20 to it.
+An older client gets AES-128 from a daemon set to chacha20: still secure, but
+not faster.
 
 TELEMETRY
 

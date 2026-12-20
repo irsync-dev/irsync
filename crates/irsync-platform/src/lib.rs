@@ -185,6 +185,21 @@ pub const fn service_manager() -> Option<ServiceManager> {
     }
 }
 
+/// Whether this CPU has instructions for AES-GCM: AES itself and the
+/// carry-less multiply its checksum needs. Without them AES-GCM runs in
+/// plain code and ChaCha20-Poly1305 is much faster. False on a kind of CPU
+/// this does not know.
+pub fn has_aes_instructions() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    return std::arch::is_x86_feature_detected!("aes")
+        && std::arch::is_x86_feature_detected!("pclmulqdq");
+    // "aes" covers both here (FEAT_AES and FEAT_PMULL).
+    #[cfg(target_arch = "aarch64")]
+    return std::arch::is_aarch64_feature_detected!("aes");
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    return false;
+}
+
 /// The directory the daemon's own log goes in: `~/Library/Logs/irsync` on
 /// macOS, where the Console app shows it, when there is a home; else the
 /// state directory `state_dir`.

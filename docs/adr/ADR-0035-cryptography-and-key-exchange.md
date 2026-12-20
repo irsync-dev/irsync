@@ -4,7 +4,7 @@
 - **Date:** 2026-11-20
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
-- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576)
+- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576), [#933](https://github.com/irsync-dev/irsync/issues/933)
 - **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577), [#903](https://github.com/irsync-dev/irsync/pull/903)
 - **Supersedes:** none
 
@@ -15,7 +15,7 @@ exchange
 (`docs/superpowers/specs/2026-11-22-post-quantum-key-exchange-design.md`).
 Those files no longer exist. It covers irsync's cryptography crates (the TLS
 crypto library and the crate that reads and writes identity keys), the hybrid
-post-quantum key exchange, and the `pq_key_exchange` setting.
+post-quantum key exchange, and the settings `pq_key_exchange` and `ciphers`.
 
 ## Summary
 
@@ -24,7 +24,8 @@ TLS on aws-lc-rs in place of ring. Every endpoint offers the hybrid key
 exchange `X25519MLKEM768` first, so a recording of a connection between two
 current irsyncs stays safe from a future quantum computer. A side that sets
 `pq_key_exchange = "require"` refuses any connection that did not get the
-hybrid; the default, `prefer`, still lets an older peer connect.
+hybrid; the default, `prefer`, still lets an older peer connect. A machine
+whose CPU has no AES instructions uses ChaCha20-Poly1305 instead of AES.
 
 ## Context
 
@@ -350,9 +351,53 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   was considered there and left out, because no command has one.
 - Tests for a resumed connection, which the first version lacked.
 
+### 6. ChaCha20-Poly1305 on CPUs without AES instructions (2026-12-20)
+
+[#933](https://github.com/irsync-dev/irsync/issues/933). rustls puts
+AES-256-GCM first on every CPU. Without AES instructions that halves the speed
+(see the measurements). The maintainer chose the setting and that
+`irsync setup` fills it in.
+
+**The client orders its list by its CPU.** With AES instructions: AES-256-GCM,
+ChaCha20-Poly1305, AES-128-GCM. Without: ChaCha20-Poly1305 first. All three
+stay on offer. `has_aes_instructions` in `irsync-platform` asks the CPU.
+
+**The daemon has a setting.** A rustls server follows the client's order, so a
+slow daemon would get AES from a fast client. rustls can let the server decide
+(`ignore_client_order`), but iroh 1.7 does not expose that. So `[daemon]
+ciphers = "chacha20"` takes AES-256-GCM off the daemon's list, and the fast
+client's second choice, ChaCha20, wins. The default is `all`.
+
+**`irsync setup` sets it** when it sets up a daemon on a CPU without AES
+instructions and the file has no `ciphers` yet. A value in the file is the
+admin's and stays. We chose a setting over a silent rule so that the admin can
+see it and change it.
+
+**AES-128-GCM stays on the list.** QUIC encrypts the first packets of every
+connection with it, and noq takes it from the same list. So `chacha20` is not
+strictly "ChaCha20 only": a client that lists AES-128 before ChaCha20, as
+every irsync before this change does, gets AES-128 from such a daemon.
+
+**Security.**
+
+- Both ciphers are standard in TLS 1.3, have 256-bit keys and no known
+  practical attack. AES-128, which only an older client gets, is secure too,
+  with a smaller margin against a quantum computer.
+- Nobody on the path can force another cipher: TLS signs the whole handshake.
+- ChaCha20 runs in constant time by design, which AES without instructions
+  reaches only with care.
+- The list is readable on the path. ChaCha20 first hints that the client has a
+  small CPU. We accept that.
+- noq enforces the limits of RFC 9001 per key, with rustls's numbers: for
+  ChaCha20 at most 2^36 packets that fail the check, and no limit on packets
+  sent; for AES-GCM 2^52 and 2^23, after which it changes the key.
+
 ## Consequences
 
 ### What gets better
+
+- A machine without AES instructions syncs about twice as fast, as the client
+  always, as the daemon with `ciphers = "chacha20"`.
 
 - A recording of a connection between two current irsyncs stays safe as long
   as X25519 or ML-KEM holds. With `require`, a user can rely on it instead of
@@ -401,8 +446,8 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   measured and tuned.
 - aws-lc's slower start, and the aborts reported upstream: whether to build
   with `AWS_LC_SYS_NO_JITTER_ENTROPY=1`.
-- AES-256-GCM is first in the list of ciphers on every CPU, also on one without
-  AES instructions, where ChaCha20-Poly1305 is much faster.
+- iroh does not expose rustls's `ignore_client_order`. With it, a slow daemon
+  could keep AES-256 on its list and still choose ChaCha20 (decision 6).
 - [#576](https://github.com/irsync-dev/irsync/issues/576): make the tests
   require the daemon's close reason again once irsync is on a noq release with
   noq#924.
@@ -423,12 +468,14 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   flag `--pq-key-exchange`, also on `irsync server add`. With `require`, a
   connection without the hybrid is refused where it worked before. `-vv` shows
   the group a connection got.
+  New since [#933](https://github.com/irsync-dev/irsync/issues/933): `ciphers`
+  in `[daemon]`, which `irsync setup` may write.
 - **Wire protocol:** no change to the irsync messages. The TLS handshake
   offers one more group. An older client and a newer daemon still talk, with
   X25519, unless one side requires the hybrid.
 - **Stored state:** identity key files keep the OpenSSH format. Keys written
   by either `ssh-key` version are read by the other. `irsync.toml` gains the
-  optional `pq_key_exchange` keys.
+  optional `pq_key_exchange` keys and `[daemon] ciphers`.
 - **Security:** recorded traffic between two current irsyncs is covered by the
   threat model's "data on the way"; with `require` it is a guarantee. Identity
   is still Ed25519, which a quantum computer could forge; that stays under
@@ -488,6 +535,11 @@ Done. The steps, in order:
 9. [#577](https://github.com/irsync-dev/irsync/pull/577) (2026-12-09): the
    tests accept a reset where the close reason can be lost
    ([#506](https://github.com/irsync-dev/irsync/issues/506)).
+10. [#933](https://github.com/irsync-dev/irsync/issues/933) (2026-12-20): the
+    order of the ciphers, in `crypto_provider_for` in
+    `crates/irsync-engine/src/net/endpoint.rs`; the setting `Ciphers` in
+    `crates/irsync-engine/src/config/settings.rs`; `prefer_chacha20` in
+    `crates/irsync-cli/src/program/setup.rs`.
 
 No migration was needed. Both steps went straight in, with `prefer` as the
 default.
@@ -736,6 +788,22 @@ A trap for whoever repeats this: `zig cc` adds its own runtime checks to code
 built without optimization, which made this start-up take 2.5 s.
 `-fno-sanitize=all` turns them off.
 
+**Measured with [#933](https://github.com/irsync-dev/irsync/issues/933)** on
+2026-12-20: the same 632 MB between the Pi and an x86_64 desktop over a gigabit
+LAN, in memory on both sides, five interleaved runs each, medians:
+
+| Who dials | Sync | AES-256-GCM | ChaCha20-Poly1305 |
+| --- | --- | --- | --- |
+| The Pi | Pull | 26.5 s (26.4 to 28.1) | 13.3 s (13.0 to 13.7) |
+| The Pi | Push | 31.6 s (31.1 to 34.0) | 16.7 s (16.3 to 16.8) |
+| The desktop | Pull | 31.7 s (31.0 to 32.3) | 16.8 s (16.6 to 19.4) |
+| The desktop | Push | 26.9 s (26.7 to 27.3) | 13.4 s (13.4 to 15.5) |
+
+The Pi's client was `main` (`a8b5264a`) for AES and the new build for ChaCha20.
+When the desktop dialled, only the daemon's `ciphers` changed, and
+`irsync setup` had written `chacha20` there itself. Tests in `endpoint.rs`
+check which cipher each pair of sides agrees on.
+
 **Tests.** `crates/irsync/tests/pq_key_exchange.rs` holds the tests of the
 setting: a requiring daemon closes a classical-only client before it reads a
 `Hello` and tells a stranger nothing; `prefer` serves everyone; a requiring
@@ -769,6 +837,8 @@ puts the strict check back.
   default.
 - iroh offers a post-quantum identity key type.
 - Someone needs `require` for one export or one grant only.
+- iroh exposes `ignore_client_order`: `ciphers = "chacha20"` can then keep
+  AES-256 on the list.
 - The `ml-kem` crate that iroh's `tls-ring-ml-kem` uses is audited, or
   aws-lc-rs stops building on a platform irsync ships for.
 
@@ -786,6 +856,8 @@ puts the strict check back.
   [#441](https://github.com/irsync-dev/irsync/issues/441) and
   [#442](https://github.com/irsync-dev/irsync/issues/442): what is left to
   measure and tune.
+- [#933](https://github.com/irsync-dev/irsync/issues/933): ChaCha20 on CPUs
+  without AES instructions.
 - [#154](https://github.com/irsync-dev/irsync/issues/154),
   [#211](https://github.com/irsync-dev/irsync/issues/211): the advisories
   behind the move to `ssh-key` 0.7, and the wait for its release.

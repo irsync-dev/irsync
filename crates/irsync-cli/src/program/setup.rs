@@ -8,7 +8,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use irsync_engine::config::file::Config;
+use irsync_engine::config::settings::{Ciphers, Spelled};
+use irsync_engine::manage;
 use irsync_engine::platform::Platform;
+use irsync_proto::config as pb;
 
 use super::{file_paths, finish, id_path, write_key, IdRole};
 use crate::cli::{FilesArgs, LogArgs, SetupArgs};
@@ -188,10 +191,41 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
                 daemon_key.display()
             );
         }
+        let tuned = match prefer_chacha20(
+            &paths.config,
+            irsync_engine::platform::has_aes_instructions(),
+        ) {
+            Ok(tuned) => tuned,
+            // The daemon works without it, only slower: a config file that
+            // cannot be written does not stop the setup.
+            Err(e) => {
+                say!(
+                    log,
+                    "irsync: warning: could not set ciphers = \"chacha20\" for this CPU: {e:#}"
+                );
+                false
+            }
+        };
+        if tuned {
+            say!(
+                log,
+                "irsync: this CPU has no AES instructions: set ciphers = \"chacha20\" in [daemon]"
+            );
+        }
         let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
-        let (outcome, service) = daemon::run(&paths, state, a.no_service, false)?;
+        // A daemon that keeps running is told of the new setting.
+        let (outcome, service) = daemon::run(&paths, state, a.no_service, tuned)?;
         for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
             say!(log, "irsync: {line}");
+        }
+        // Its old endpoint still holds the port, so the reload cannot bind.
+        if outcome == DaemonOutcome::Reloaded
+            && settings.daemon.listen.iter().any(|l| l.port() != 0)
+        {
+            say!(
+                log,
+                "irsync: warning: the daemon listens on a fixed port: restart it to apply ciphers"
+            );
         }
         // Raw, so the unit file and commands can be pasted.
         let os = Some(std::env::consts::OS);
@@ -226,6 +260,35 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Sets `[daemon] ciphers = "chacha20"` in the config file when this CPU has
+/// no AES instructions (`has_aes`) and the file does not set `ciphers`
+/// yet: a value already there is the admin's. Returns whether it did.
+fn prefer_chacha20(config: &Path, has_aes: bool) -> anyhow::Result<bool> {
+    let set = |msg: &pb::Config| msg.daemon.as_ref().is_some_and(|d| d.ciphers.is_some());
+    if has_aes || set(&manage::load_message(config)?) {
+        return Ok(false);
+    }
+    let (tuned, _) = manage::edit_as_is(config, |msg| {
+        // Read again under the lock.
+        if set(msg) {
+            return Ok(false);
+        }
+        let d = msg.daemon.get_or_insert_default();
+        d.ciphers = Some(Ciphers::Chacha20.to_message());
+        let comment = pb::Comment {
+            above: vec![CIPHERS_COMMENT.into()],
+            ..Default::default()
+        };
+        d.key_comments.insert("ciphers".into(), comment);
+        Ok(true)
+    })?;
+    Ok(tuned)
+}
+
+/// What setup writes above the `ciphers` it sets.
+const CIPHERS_COMMENT: &str =
+    "# Set by irsync setup: this CPU has no AES instructions. \"all\" turns it off.";
 
 /// This machine has the daemon role: a daemon key, and its daemon set up
 /// (a service irsync wrote, or a daemon running). Never on Windows yet.
@@ -381,6 +444,44 @@ mod tests {
         };
         let c = choose(w, p, daemon_here, Some(&mut ask));
         (c, asked)
+    }
+
+    /// `prefer_chacha20` on a config file with `text` (none: no file): what
+    /// it returned, and the file after it.
+    fn tuned(text: Option<&str>, has_aes: bool) -> (bool, Option<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("irsync.toml");
+        if let Some(t) = text {
+            irsync_engine::fs::private::write(&file, t).unwrap();
+        }
+        let did = prefer_chacha20(&file, has_aes).unwrap();
+        (did, std::fs::read_to_string(&file).ok())
+    }
+
+    #[test]
+    fn a_cpu_without_aes_gets_chacha20_in_the_config() {
+        let (did, text) = tuned(None, false);
+        assert!(did);
+        let text = text.unwrap();
+        assert!(
+            text.contains(&format!("{CIPHERS_COMMENT}\nciphers = \"chacha20\"\n")),
+            "{text}"
+        );
+        // What the file had stays.
+        let (did, text) = tuned(Some("[daemon]\n# why\nportmap = false\n"), false);
+        assert!(did);
+        let text = text.unwrap();
+        assert!(text.contains("# why\nportmap = false\n"), "{text}");
+        assert!(text.contains("ciphers = \"chacha20\"\n"), "{text}");
+    }
+
+    #[test]
+    fn a_cpu_with_aes_and_a_set_value_leave_the_config_alone() {
+        assert_eq!(tuned(None, true), (false, None));
+        for value in ["all", "chacha20"] {
+            let text = format!("[daemon]\nciphers = \"{value}\"   # mine\n");
+            assert_eq!(tuned(Some(&text), false), (false, Some(text.clone())));
+        }
     }
 
     fn c(client: bool, daemon: bool, defaulted: bool) -> Choice {

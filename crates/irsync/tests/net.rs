@@ -207,6 +207,27 @@ fn daemon_opts_carry_the_congestion_controller() {
     );
 }
 
+/// A daemon with `ciphers = "chacha20"` and a client with the defaults
+/// connect: QUIC's first packets still find the cipher they need.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chacha20_daemon_takes_a_default_client() {
+    use irsync_engine::config::settings::{Ciphers, DaemonSettings};
+    use irsync_engine::net::daemon_endpoint_opts;
+    let ds = DaemonSettings {
+        ciphers: Ciphers::Chacha20,
+        ..DaemonSettings::default()
+    };
+    let o = daemon_endpoint_opts(&ds, SecretKey::generate(), vec![]);
+    assert_eq!(o.ciphers, Ciphers::Chacha20);
+    let mut daemon = common::offline_opts();
+    daemon.ciphers = o.ciphers;
+    let daemon = irsync_engine::net::build_endpoint(daemon).await.unwrap();
+    let client = irsync_engine::net::build_endpoint(common::offline_opts())
+        .await
+        .unwrap();
+    connect_pair(&client, &daemon).await;
+}
+
 /// Endpoints on Cubic carry data like the default ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn endpoints_on_cubic_carry_data() {

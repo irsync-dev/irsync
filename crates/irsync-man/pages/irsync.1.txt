@@ -863,7 +863,9 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   daemon as a user service: a systemd service on Linux, a launchd agent on
   macOS. irsync pair runs it on a server it sets up (see “Run the daemon as a
   user service” in the book). With no service manager, or with --no-service,
-  it starts the daemon in the background, until the machine reboots.
+  it starts the daemon in the background, until the machine reboots. On a CPU
+  without AES instructions it also sets ciphers = "chacha20" (irsync.toml(5))
+  in the config file, unless ciphers is there already.
 
 It asks what the flags leave open: "Use this machine as a client?" (Enter
 means yes) and "Run a daemon on this machine?" (no default; answer y or n).

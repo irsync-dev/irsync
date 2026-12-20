@@ -60,6 +60,7 @@ dns = true
 mdns = true
 congestion = "bbr"           # or "cubic", for pulls
 pq_key_exchange = "prefer"   # or "require"
+ciphers = "all"              # or "chacha20", for slow CPUs
 debug_addr = "127.0.0.1:9464"            # no default: off
 allow_all_paths = true       # false: ignore all_paths
 allow_root = false           # true: let the daemon run as root
@@ -299,10 +300,37 @@ the daemon is restarted.
 | `mdns` | `true` | Announce the daemon with mDNS on the local network. |
 | `congestion` | `bbr` | The congestion controller when the daemon sends, that is for a pull. |
 | `pq_key_exchange` | `prefer` | `require`: close the connection of a client that does not offer the post-quantum key exchange, for every export. The client is told to upgrade. See [Post-quantum key exchange](#post-quantum-key-exchange). |
+| `ciphers` | `all` | Which ciphers encrypt connections from clients. `chacha20`: ChaCha20-Poly1305 only, about twice as fast on a CPU without AES instructions, such as a Raspberry Pi 4. `irsync setup` sets it on such a machine. See [Ciphers](#ciphers). |
 | `debug_addr` | off | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. |
 | `allow_all_paths` | `true` | Honour every client's `all_paths`. `false`: the daemon ignores `all_paths` and makes no automatic exports, so clients reach only the exports granted to them. |
 | `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). Not checked on Windows, where an elevated daemon starts like any other. |
 | `log_size` | `10MiB` | When the daemon writes its own log (`--log-file`, as under `irsync setup` outside systemd), the size at which the log moves to `FILE.1` and a new one begins. A number of bytes, or with `KiB`, `MiB`, `GiB` (also `K`, `M`, `G`) or `KB`, `MB`, `GB`; at least `64KiB`. Flag: `--log-size`. |
+
+### Ciphers
+
+A connection is encrypted with AES-256-GCM or ChaCha20-Poly1305. Both are
+strong. AES is the faster one on a CPU with instructions for it, as nearly
+every desktop and server has, and the much slower one on a CPU without.
+
+A client picks the one that suits its own CPU, and needs no setting. The
+daemon follows the client, so a slow daemon would get AES from a fast client.
+`ciphers` in `[daemon]` changes that:
+
+- `all`, the default: the client's choice.
+- `chacha20`: the daemon no longer takes AES-256, and clients use ChaCha20.
+
+[`irsync setup`](command-line.md#irsync-setup) writes `ciphers = "chacha20"`
+when it sets up a daemon on a CPU without AES instructions and the file does
+not set `ciphers` yet. To turn that off, set `"all"`: `setup` keeps a value
+that is there, but sets a missing one again.
+
+A daemon with a fixed port in `listen` takes a change of `ciphers` only when it
+is restarted: a reload cannot bind the port a second time.
+
+AES-128-GCM cannot be turned off, because QUIC uses it for the first packets of
+every connection. Every irsync from this version on prefers ChaCha20 to it. An
+older client gets AES-128 from a daemon set to `chacha20`: still secure, but
+not faster.
 
 ## Telemetry
 
