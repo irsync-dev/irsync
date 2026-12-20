@@ -564,14 +564,14 @@ whether any file is still in flight or waiting to be asked for.
   Files that need data are asked for as the planner meets them.
 - **Transferring**: every path is planned (the stored plan is marked
   complete), and files are still in flight or waiting.
-- **Re-checking** (`Settling::Asked`): `--paranoid` only. `Recheck`
-  is sent; the sender's answers are to come.
-- **Re-checked** (`Settling::Settled`): `RecheckDone` is in; the files
-  the re-check sent again finish.
-- **Checking links** (`LinkCheck::Asked`): `-H` only. The `CheckLink`s
-  are on their way; the sender's answers are to come.
-- **Links checked** (`LinkCheck::Done`): `LinksChecked` is in; names sent
-  as files of their own finish.
+- **Re-checking**: `--paranoid` only. `Recheck` is sent; the sender's
+  answers are to come.
+- **Re-checked**: `RecheckDone` is in; the files the re-check sent again
+  finish.
+- **Checking links**: `-H` only. The `CheckLink`s are on their way; the
+  sender's answers are to come.
+- **Links checked**: `LinksChecked` is in; names sent as files of their own
+  finish.
 - **Finishing**: nothing is in flight. The receiver makes the hard links,
   runs the last deletion pass and sets the directories' metadata.
 - **Done**: `SessionDone` is sent and the stored session deleted.
@@ -611,6 +611,13 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 | Any state but Done | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
+
+In the code, `EndChecks::step` (in `session/receiver/machine.rs`) decides
+the rows that run once nothing is in flight: which check comes next, and
+whether a `RecheckChanged`, `RecheckDone`, `LinkChanged` or `LinksChecked`
+may arrive now. Its tests go through those rows one by one, and a property
+test runs random sequences of these events through it and through a model
+of the rows (ADR-0062).
 
 At Done the client's exit code is 25 if `--max-delete` stopped deletions,
 else 23 if any path failed (a refused deletion and an incomplete listing
