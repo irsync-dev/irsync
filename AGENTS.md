@@ -195,7 +195,7 @@ with what it left to CI, which runs everything on every pull request. Do not
 wait for CI before you go on, and do not report `quick` as the full run. If
 the change is not Rust, run the job for what you changed, such as
 `tools/ci.sh workflows` after a change under `.github/` or
-`python3 -m unittest discover -s tools/tests` after one in `tools/`.
+`python3 -m unittest tools/tests/test_NAME.py` after one in `tools/`.
 
 Full regression, when a change is risky or to look into a failure in CI:
 

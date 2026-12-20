@@ -237,21 +237,27 @@ committed, and runs:
 
 1. `cargo fmt --all --check`.
 2. Clippy, as `check` does. This also compiles every crate that uses the
-   changed one, and every test.
-3. The unit tests of each crate with a changed file. After a change to
-   `Cargo.toml` or `Cargo.lock`, those of every crate.
+   changed one, and every test. It runs beside the next steps, and its
+   output comes at the end.
+3. The unit tests of each crate with a changed file, without the few that
+   take over 4 seconds. After a change to a `Cargo.toml` or `Cargo.lock`,
+   those of every crate.
 4. The integration test files that changed. They get 30 seconds. What is not
    done by then is stopped and left to CI, not counted as failed. The
-   slowest files never run here. The `quick` profile in
-   [`.config/nextest.toml`](../../../.config/nextest.toml) holds the limit
-   and the list.
+   slowest files never run here.
+
+The `quick` and `quick-units` profiles in
+[`.config/nextest.toml`](../../../.config/nextest.toml) hold the limit and
+the lists of what is too slow.
 
 A change with no Rust in it runs only the first step. The last line says how
 long it took and what it left to CI.
 
 The tests are always built for the whole workspace with all features, and
 then filtered. With `cargo test -p CRATE`, the dependencies get other
-features, and cargo builds them again.
+features, and cargo builds them again. Clippy has a build folder of its own,
+`target/quick-clippy` (1.7 GB), because cargo lets only one command at a time
+use a folder.
 
 ### `tools/ci.sh check`
 

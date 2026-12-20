@@ -39,6 +39,25 @@ default-filter = """
 not (binary(backpressure) | binary(blocking_pool))
 """
 
+[profile.quick-units]
+# The unit tests of the crates a change touches, in `tools/ci.sh quick`
+# (#988), without those that take over 4 s on an M4 Max: they set how long
+# the rest takes. CI runs them.
+fail-fast = false
+failure-output = "immediate"
+default-filter = """
+not (test(=session::script::receiver_file::the_rig_fails_fast_when_the_receiver_is_silent)
+  | test(=replay::tests::replay_rejects_old_times_after_a_move)
+  | test(=replay::tests::replay_accepts_real_mid_step_states)
+  | test(=run::tests::run_caps_hold_every_step)
+  | test(=run::tests::run_every_default_kind_appears)
+  | test(=run::tests::run_resume_matches_uninterrupted)
+  | test(=run::tests::run_two_seeds_same_tree_and_log)
+  | test(=store::redb::tests::compaction_leaves_nothing_to_compact_and_a_manifest_the_size_of_a_new_one)
+  | test(=store::redb::tests::a_damaged_manifest_gives_an_error_or_what_was_stored)
+  | test(=store::sqlite::tests::close_notes_a_reader_that_keeps_the_wal_from_being_folded_in))
+"""
+
 [profile.quick]
 # The integration test files a change touches, in `tools/ci.sh quick` (#988).
 # Run every test, so one failure does not hide the others.

@@ -5,8 +5,10 @@ import importlib.util
 import io
 import os
 import platform
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -956,9 +958,23 @@ class QuickTests(unittest.TestCase):
                 raise self.ci.Failed(rc)
             return rc
 
+        class Clippy:
+            def __init__(self, cmd, env):
+                ran.append(cmd)
+                envs.append(env)
+
+            def finish(self):
+                if fail and fail in ran[1]:
+                    raise failure(1)
+
+            def stop(self):
+                stopped.append(True)
+
+        failure, envs, stopped = self.ci.Failed, [], []
+        self.clippy_envs, self.clippy_stopped = envs, stopped
         self.ci.base = base
         failed = False
-        with mock.patch.object(self.ci, "run", run), contextlib.redirect_stdout(io.StringIO()), \
+        with mock.patch.object(self.ci, "run", run), mock.patch.object(self.ci, "Beside", Clippy), contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             try:
                 self.ci.job_quick()
@@ -967,8 +983,9 @@ class QuickTests(unittest.TestCase):
         return ran, "\n".join(self.ci.closing), failed
 
     def units(self, *crates):
-        return ["cargo", "nextest", "run", "--locked", "--workspace", "--all-features", "--no-fail-fast",
-                "--no-tests", "pass", "--lib", "-E", " | ".join(f"package(={c})" for c in crates)]
+        return ["cargo", "nextest", "run", "--locked", "--workspace", "--all-features",
+                "--profile", "quick-units", "--no-tests", "pass", "--lib",
+                "-E", " | ".join(f"package(={c})" for c in crates)]
 
     def files(self, *files):
         return ["cargo", "nextest", "run", "--locked", "--workspace", "--all-features", "--profile", "quick",
@@ -1052,11 +1069,53 @@ class QuickTests(unittest.TestCase):
         self.assertTrue(failed)
         self.assertEqual(ran, [])
 
-    def test_the_first_failure_stops_it(self):
+    def test_a_formatting_failure_stops_it(self):
         self.put("crates/low/src/lib.rs")
-        ran, _, failed = self.quick(fail="clippy")
+        ran, _, failed = self.quick(fail="fmt")
         self.assertTrue(failed)
-        self.assertEqual(ran, [self.FMT, self.CLIPPY])
+        self.assertEqual(ran, [self.FMT])
+
+    def test_a_clippy_failure_fails_it(self):
+        self.put("crates/low/src/lib.rs")
+        _, _, failed = self.quick(fail="clippy")
+        self.assertTrue(failed)
+
+    def test_clippy_runs_beside_the_tests_in_a_build_folder_of_its_own(self):
+        # cargo locks a build folder, so in the same one they would wait for
+        # each other.
+        self.put("crates/low/src/lib.rs")
+        self.quick()
+        self.assertEqual(self.clippy_envs[0]["CARGO_TARGET_DIR"], os.path.join("target", "quick-clippy"))
+        self.assertEqual(self.clippy_stopped, [])
+
+    def test_a_failing_test_stops_clippy(self):
+        self.put("crates/low/src/lib.rs")
+        _, _, failed = self.quick(fail="--lib")
+        self.assertTrue(failed)
+        self.assertEqual(self.clippy_stopped, [True])
+
+    def test_beside_shows_the_output_at_the_end_and_fails_as_the_command(self):
+        code = "import os, sys; print(os.environ['WORD']); sys.exit(int(os.environ['RC']))"
+        for rc in (0, 3):
+            with self.subTest(rc=rc), contextlib.redirect_stdout(io.StringIO()) as out:
+                env = dict(os.environ, WORD="hello", RC=str(rc))
+                beside = self.ci.Beside([sys.executable, "-c", code], env)
+                if rc:
+                    with self.assertRaises(self.ci.Failed) as e:
+                        beside.finish()
+                    self.assertEqual(e.exception.code, rc)
+                else:
+                    beside.finish()
+                self.assertIn("hello", out.getvalue())
+
+    def test_the_slow_unit_tests_of_the_profile_exist(self):
+        with open(os.path.join(ROOT, ".config", "nextest.toml"), "rb") as f:
+            names = re.findall(r"test\(=([\w:]+)\)", tomllib.load(f)["profile"]["quick-units"]["default-filter"])
+        self.assertTrue(names)
+        code = subprocess.run(["grep", "-rhoE", r"fn \w+\(", os.path.join(ROOT, "crates"), "--include=*.rs"],
+                              capture_output=True, text=True).stdout
+        for name in names:
+            self.assertTrue(f"fn {name.split('::')[-1]}(" in code, f"no test {name}")
 
     @staticmethod
     def junit(*cases):

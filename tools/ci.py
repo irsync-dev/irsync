@@ -1200,6 +1200,33 @@ def stopped_by_the_limit(report, limit):
     return stopped or None
 
 
+class Beside:
+    """A command that runs beside the next ones. Its output would mix with
+    theirs, so it comes at the end."""
+
+    def __init__(self, cmd, env):
+        self.cmd = cmd
+        print("\n== " + " ".join(cmd) + "  (beside the next ones; its output comes at the end)", flush=True)
+        self.out = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+        self.process = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=self.out,
+                                        stderr=subprocess.STDOUT)
+
+    def finish(self):
+        """Waits for it and prints what it wrote. A failure stops the run."""
+        rc = code_of(self.process.wait())
+        show(self.cmd)
+        self.out.seek(0)
+        print(self.out.read(), end="", flush=True)
+        self.out.close()
+        if rc:
+            raise Failed(rc)
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait()
+        self.out.close()
+
+
 def job_quick():
     """What a change needs before work goes on (#988). It proves less than
     check does, and says at the end what is left to CI."""
@@ -1213,15 +1240,37 @@ def job_quick():
     # Always the whole workspace with all features, and a filter: with -p the
     # dependencies get other features, and cargo builds them again.
     scope = ["--locked", "--workspace", "--all-features"]
+    target = os.environ.get("CARGO_TARGET_DIR") or "target"
     run(["cargo", "fmt", "--all", "--check"])
+    clippy = None
     if rust:
-        run(["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features",
-             "--", "-D", "warnings"])
+        # In a build folder of its own: cargo locks the folder, so in the
+        # same one clippy and the test build would wait for each other.
+        clippy = Beside(["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features",
+                         "--", "-D", "warnings"],
+                        dict(os.environ, CARGO_TARGET_DIR=os.path.join(target, "quick-clippy")))
+    try:
+        quick_tests(scope, units, tests, os.path.join(target, "nextest", "quick", "junit.xml"), limit, left)
+    except BaseException:
+        if clippy:
+            clippy.stop()
+        raise
+    if clippy:
+        clippy.finish()
     if units:
-        run(["cargo", "nextest", "run", *scope, "--no-fail-fast", "--no-tests", "pass", "--lib",
+        left.append("the slow unit tests")
+    left.append("every other test" if rust else "everything but the formatting")
+    if rust:
+        left.append("the other systems")
+    closing.append(f"ci.sh: quick took {time.monotonic() - began:.0f} s. Left to CI: {'; '.join(left)}.")
+
+
+def quick_tests(scope, units, tests, report, limit, left):
+    """The tests of job_quick. Adds to LEFT what the time limit stopped."""
+    if units:
+        run(["cargo", "nextest", "run", *scope, "--profile", "quick-units", "--no-tests", "pass", "--lib",
              "-E", " | ".join(f"package(={c})" for c in units)])
     if tests:
-        report = os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "nextest", "quick", "junit.xml")
         if os.path.exists(report):
             os.remove(report)
         rc = run(["cargo", "nextest", "run", *scope, "--profile", "quick", "--no-tests", "pass",
@@ -1233,10 +1282,6 @@ def job_quick():
                 raise Failed(rc)
             left.append(f"the tests not done after {limit} s (stopped: {', '.join(stopped)}; "
                         "nextest says above how many never started)")
-    left.append("every other test" if rust else "everything but the formatting")
-    if rust:
-        left.append("the other systems")
-    closing.append(f"ci.sh: quick took {time.monotonic() - began:.0f} s. Left to CI: {'; '.join(left)}.")
 
 
 def tar_list(target):

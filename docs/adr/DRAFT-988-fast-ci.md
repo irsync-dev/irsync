@@ -115,13 +115,15 @@ care than the wait it saves.
 ### 1. `tools/ci.sh quick`
 
 A new job in `tools/ci.py`. It runs only when named, on every system, and
-CI does not run it. In order, stopping at the first failure:
+CI does not run it. It runs:
 
 1. `cargo fmt --all --check`.
 2. Clippy as `check` runs it first: the whole workspace, all targets, all
    features. This also proves that every crate using the changed one still
-   compiles.
-3. The unit tests of each crate the change touches.
+   compiles. It runs beside the tests, in a build folder of its own
+   (`target/quick-clippy`, 1.7 GB), because cargo locks the folder it uses.
+3. The unit tests of each crate the change touches, without ten that take
+   over 4 seconds each (the nextest profile `quick-units`).
 4. The integration test files the change touches.
 
 Rules:
@@ -248,6 +250,16 @@ Each step is a pull request of its own, and useful without the next:
   less on average. If it misses that, the time left for integration tests
   shrinks first, then the slowest unit tests join the list left to CI, then
   step 5 moves up.
+
+  Timed on 2026-12-20 on an M4 Max, while other sessions were building. The
+  first version took 40 seconds on average. Leaving out the slowest unit tests
+  and running clippy beside the tests brought that to 27 (median 26, at
+  most 47; 13 of 20 took 30 or less). Two of the 20 were timed a second time,
+  because the tests of `tools/` ran beside them. With the first times of
+  those two the average is 31, and one of them failed: three tests of
+  `irsync-stress` start a script they have just written, and waited more
+  than 15 seconds for macOS to scan it. On a very busy Mac that can happen
+  again.
 - The first real stack of three or more lands by itself. It also has to show
   that GitHub marks a lower pull request as merged, and closes its issue,
   when an upper one brings it in.
@@ -273,7 +285,6 @@ nothing stops it from merging unchecked.
 - How `quick` maps files to crates and test files, and its exact output.
 - Whether a script makes a new worktree with a copy of an existing build
   folder, which halves the first build.
-- Whether `quick` runs its steps side by side.
 - The name and the details of the new Windows job. The tests in
   `.github/scripts/tests/test_workflow_policy.py` must follow it.
 
