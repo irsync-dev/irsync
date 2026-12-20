@@ -1041,6 +1041,23 @@ command-line flag, like `congestion`, and the daemon has none, since pulls
 keep an ACK for every packet. Not measured: links above 1 Gbit/s, and a
 Linux sender at this speed. The setting is there to try them.
 
+### 12. The size of a send batch stays as it is (2026-12-20)
+
+The client hands the kernel only about four packets per call, although noq
+allows ten. We tried two changes, in noq itself, on the link of decision 11
+(aragorn to gimli, 2.5 GB, 77,373 entries), and took neither:
+
+| | Runs | Wall time | Client CPU |
+| --- | --- | --- | --- |
+| As it is | 2 | 217 s | 163 s |
+| BBR allows ten packets per batch, not 1 ms of data | 2 | 219 and 232 s | 159 and 166 s |
+| The pacer waits until ten packets may be sent | 2 | 563 and 745 s | 214 and 233 s |
+| Both | 2 | 690 and 757 s | 210 and 228 s |
+
+A larger limit alone changed nothing: batches stayed at about the same
+size. Making the pacer wait made the push about three times slower and used
+more CPU. We did not look for the reason.
+
 ## Consequences
 
 ### What gets better
