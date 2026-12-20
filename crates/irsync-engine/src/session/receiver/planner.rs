@@ -1236,7 +1236,8 @@ impl Planner {
 
     /// A hard link in the sender's listing. With `-H`, a destination that
     /// already shares the (unchanged) target's inode is kept. Without `-H`
-    /// on this side it is an independent file, compared like one.
+    /// on this side, or on a volume without links (FAT32, exFAT), it is an
+    /// independent file, compared like one.
     fn link_decision(&self, target: &RelPath, src: &PathView, dst: Option<&PathView>) -> Decision {
         let linked = Decision::Hardlink {
             target: target.clone(),
@@ -1244,7 +1245,7 @@ impl Planner {
         let Some(d) = dst.filter(|d| d.entry.kind() == Kind::Regular) else {
             return linked;
         };
-        if self.popts.preserve.hard_links {
+        if self.popts.preserve.hard_links && !self.ctx.families.volume.no_links {
             let same = self.kept_inodes.get(target) == Some(&(d.entry.dev, d.entry.inode));
             return if same { Decision::Skip } else { linked };
         }
