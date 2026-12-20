@@ -136,22 +136,15 @@ impl Model {
                     self.state = Confirming;
                     Step::Confirm
                 }
+                VerifyEnd::HashMismatch if self.newer() => self.drop_held(),
                 VerifyEnd::HashMismatch => {
                     self.mismatches += 1;
                     self.state = Requested;
-                    if self.mismatches >= MAX_MISMATCHES {
+                    let give_up = self.mismatches >= MAX_MISMATCHES;
+                    if give_up {
                         self.state = Ended;
-                        Step::Mismatch {
-                            give_up: true,
-                            then: None,
-                        }
-                    } else {
-                        let then = self.waiting.take().map(|(l, n)| self.open(l, n));
-                        Step::Mismatch {
-                            give_up: false,
-                            then,
-                        }
                     }
+                    Step::Mismatch { give_up }
                 }
                 VerifyEnd::Failed => self.end(Step::Fail),
             },
@@ -309,7 +302,7 @@ impl StateMachineTest for Book {
         );
         let opened = match &step {
             Step::Open(o) => Some(o),
-            Step::Discard { then } | Step::Mismatch { then, .. } => then.as_ref(),
+            Step::Discard { then } => then.as_ref(),
             _ => None,
         };
         if let Some(o) = opened {

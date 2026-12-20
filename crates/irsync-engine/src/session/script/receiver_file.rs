@@ -1252,7 +1252,8 @@ async fn a_late_drain_for_an_older_list_is_ignored() {
 }
 
 /// Verifying, a whole-file hash mismatch, and a newer list came while the
-/// check ran: `HASH_MISMATCH`, then the newer list is received and placed.
+/// check ran: no `HASH_MISMATCH`, which the sender would take as one of the
+/// newer list (#811); the newer list is received and placed.
 #[tokio::test(start_paused = true)]
 async fn a_mismatch_with_a_newer_list_waiting_goes_on_with_it() {
     let (gate, hold) = Gate::hold(Step::Verify);
@@ -1275,8 +1276,7 @@ async fn a_mismatch_with_a_newer_list_waiting_goes_on_with_it() {
     // Taken while the check runs, and kept for after it.
     seen(&log, "part:a", 2).await;
     gate.open();
-    let (ack, _) = expect_after_room!(peer, Ack);
-    assert_eq!(ack.status, Status::HashMismatch as i32);
+    // An `Ack` before the newer list's `NeedChunks` fails here.
     newer_list_placed(rig, peer, a, &newer, 2, &latest, b).await;
 }
 

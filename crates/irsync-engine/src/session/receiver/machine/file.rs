@@ -157,15 +157,15 @@ pub(in super::super) enum Step<L> {
     /// Hold what is verified and send `MayPlace` (Confirming).
     Confirm,
     /// Drop what is held or verified: the source changed, or a newer list
-    /// started. Then open `then`, if a newer list is complete.
+    /// started. After a hash mismatch, nothing is held and the `.part`
+    /// stays. Then open `then`, if a newer list is complete.
     Discard {
         then: Option<Open<L>>,
     },
-    /// Send `FileAck` `HASH_MISMATCH`, keeping the `.part`. Then fail the
-    /// file (`give_up`), or open `then` if a newer list is complete.
+    /// Send `FileAck` `HASH_MISMATCH`, keeping the `.part` for the next
+    /// list to adopt. Then fail the file (`give_up`), or wait for that list.
     Mismatch {
         give_up: bool,
-        then: Option<Open<L>>,
     },
     /// Rename the `.part` into place, or settle the destination (Placing).
     Place,
@@ -301,16 +301,16 @@ impl<L> RecvFile<L> {
                         self.st = St::Confirming;
                         Step::Confirm
                     }
+                    // The same for a mismatch: the sender has retried the
+                    // file already, and `FileAck` names no list, so it would
+                    // take this as a mismatch of the newer one (#811). Not
+                    // counted; the newer list adopts the `.part`.
+                    VerifyEnd::HashMismatch if self.newer() => self.discard(),
                     VerifyEnd::HashMismatch => {
                         self.mismatches += 1;
                         self.st = St::Requested;
                         let give_up = self.mismatches >= MAX_MISMATCHES;
-                        // The `.part` stays: the newer list adopts it.
-                        let then = match self.pending.take() {
-                            Some((list, n)) if !give_up => Some(self.open(list, n)),
-                            _ => None,
-                        };
-                        Step::Mismatch { give_up, then }
+                        Step::Mismatch { give_up }
                     }
                     VerifyEnd::Failed => Step::Fail,
                 }
@@ -546,29 +546,46 @@ mod tests {
         let end = VerifyEnd::HashMismatch;
         let mut f = verifying();
         let step = f.step(Event::Verified { gen: 1, end });
-        assert_eq!(
-            step,
-            Step::Mismatch {
-                give_up: false,
-                then: None
-            }
-        );
+        assert_eq!(step, Step::Mismatch { give_up: false });
         assert_eq!(f.st(), St::Requested);
-        // Or opens the one already waiting.
+    }
+
+    /// #811: a newer list has started, so the sender has retried already.
+    /// The mismatch is dropped like a stale verified `.part`: no
+    /// `HASH_MISMATCH`, not counted, and the newer list goes on.
+    #[test]
+    fn a_hash_mismatch_with_a_newer_list_is_not_sent() {
+        let end = VerifyEnd::HashMismatch;
         let mut f = verifying();
         newer_list(&mut f);
         let step = f.step(Event::Verified { gen: 1, end });
-        let then = Some(Open {
-            list: 20,
-            n: 2,
-            gen: 2,
-        });
         assert_eq!(
             step,
-            Step::Mismatch {
-                give_up: false,
-                then
+            Step::Discard {
+                then: Some(Open {
+                    list: 20,
+                    n: 2,
+                    gen: 2
+                })
             }
+        );
+        // Still being assembled: wait for it.
+        let mut f = verifying();
+        f.step(Event::ListStarted);
+        assert_eq!(
+            f.step(Event::Verified { gen: 1, end }),
+            Step::Discard { then: None }
+        );
+        assert_eq!(f.st(), St::Requested);
+        assert_eq!(f.step(Event::ListComplete(20)), open(20, 2, 2));
+        // The newer list's own mismatch is the first one.
+        f.step(Event::Opened {
+            gen: 2,
+            end: OpenEnd::Complete,
+        });
+        assert_eq!(
+            f.step(Event::Verified { gen: 2, end }),
+            Step::Mismatch { give_up: false }
         );
     }
 
@@ -584,13 +601,7 @@ mod tests {
         });
         f.step(Event::Ready { gen: 2 });
         let step = f.step(Event::Verified { gen: 2, end });
-        assert_eq!(
-            step,
-            Step::Mismatch {
-                give_up: true,
-                then: None
-            }
-        );
+        assert_eq!(step, Step::Mismatch { give_up: true });
     }
 
     #[test]
