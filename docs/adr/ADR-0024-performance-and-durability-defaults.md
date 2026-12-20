@@ -1145,6 +1145,51 @@ alternating:
   new allocator, but noq would have to take the change. It is what is left
   to try.
 
+### 15. The index is written every 500 ms, not every 10 (2026-12-20)
+
+A push of the 2.5 GB tree made the daemon write about 730 MB more to disk
+than the files hold, and its index ends at about 50 MB. Issue [#455](https://github.com/irsync-dev/irsync/issues/455).
+A trace of one push (`strace`, writes by file) showed where it goes:
+
+- **The index's WAL**, the log SQLite writes changes to first: 484 MB.
+- **The database file**, copied there from the WAL in 113 checkpoints:
+  194 MB.
+- **Rounding**, about 150 MB: the file system stores each of the 63,372
+  files in whole 4 KiB blocks. Nothing in irsync can change that.
+
+A commit writes every page it touches in full. The writer thread gathered
+entries for 10 ms, on this link a handful of files, and the hash of each
+chunk lands on a random page of its index. So the same pages were written
+many times over.
+
+The writer now gathers for 500 ms (`LINGER`), or 1,024 entries as before,
+and a checkpoint waits for 4,000 pages instead of SQLite's 1,000
+(`CHECKPOINT_PAGES`). Pushes from gimli to aragorn, a fresh index each;
+`write_bytes` of the daemon less the files in whole blocks (2,672 MB):
+
+| Gathering | Checkpoint at | Runs | Index writes |
+| --- | --- | --- | --- |
+| 10 ms | 1,000 pages | 2 | 582 and 585 MB |
+| 10 ms | 4,000 pages | 1 | 561 MB |
+| 100 ms | 1,000 pages | 1 | 462 MB |
+| 500 ms | 1,000 pages | 2 | 355 and 367 MB |
+| **500 ms** | **4,000 pages** | 3 | 299, 316 and 318 MB |
+| 1 s | 4,000 pages | 1 | 261 MB |
+| 2 s | 4,000 pages | 1 | 230 MB |
+
+Daemon CPU and push time did not change beyond what varies from run to
+run. A flush still commits at once, so whatever waits for the index does
+not wait longer.
+
+What it costs:
+
+- **A crash loses up to 500 ms of entries** instead of 10. The files are
+  there; they are hashed again. That is why it is not 2 s.
+- **A repeat of a file is found a little later.** The receiver copies a
+  chunk it already has only once the index knows it. In the worst case
+  tried (loopback, 4,000 files of 1,000 contents, the copies about 100 MB
+  apart), that sent 444.5 MB instead of 432 to 441 MB.
+
 ## Consequences
 
 ### What gets better
@@ -1166,6 +1211,8 @@ alternating:
   now named with its fix.
 - A push costs the client about 10% less CPU when the daemon's machine
   takes packets in small batches (decision 11).
+- The index writes about 46% less to disk during a large push
+  (decision 15).
 
 ### What gets worse, or harder
 
@@ -1189,6 +1236,8 @@ alternating:
   uplink.
 - With BBR, a push up a line whose download is busy uses about half the
   uplink.
+- A crash loses up to 500 ms of index entries, and a repeated file is
+  found in the index up to 500 ms later (decision 15).
 - A daemon on Linux spends about a tenth of its CPU in a large push on
   musl's handling of large blocks (decision 14).
 
@@ -1350,6 +1399,7 @@ history no longer has; the commits named in this ADR are today's.
 - [#391](https://github.com/irsync-dev/irsync/issues/391): a full tuning run on Linux, macOS and Windows.
 - [#434](https://github.com/irsync-dev/irsync/issues/434): Cubic delayed the first flight of a hybrid handshake, until noq 1.7.
 - [#451](https://github.com/irsync-dev/irsync/issues/451): fewer disk handoffs per small file (decision 13).
+- [#455](https://github.com/irsync-dev/irsync/issues/455): what the daemon writes to disk beyond the files (decision 15).
 - [#505](https://github.com/irsync-dev/irsync/issues/505): slow timers and BBR on macOS.
 - [#737](https://github.com/irsync-dev/irsync/issues/737): what receiving costs the daemon (decision 14).
 - [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#378](https://github.com/irsync-dev/irsync/pull/378): upkeep of the blocking-pool test.
