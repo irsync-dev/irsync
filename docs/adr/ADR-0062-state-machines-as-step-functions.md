@@ -1,4 +1,4 @@
-# ADR-0061: Write each transfer state machine as a plain step function, and test it against a model
+# ADR-0062: Write each transfer state machine as a plain step function, and test it against a model
 
 - **Status:** Accepted
 - **Date:** 2026-12-20

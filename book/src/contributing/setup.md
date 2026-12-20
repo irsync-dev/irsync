@@ -435,15 +435,29 @@ refuses without it; `tools/dev-setup.sh` installs it.
 Clippy and the tests are not part of the hook. Run them yourself:
 
 ```sh
+tools/ci.sh quick
+```
+
+This takes about half a minute in a checkout that is already built. It runs
+the formatting check, clippy, the unit tests of the crates you changed, and
+the integration test files you changed, which it stops after 30 seconds. It
+looks at everything since your branch left `origin/main`, also what is not
+committed. For a branch on top of another branch, name that one:
+`tools/ci.sh quick --base BRANCH`. At the end it says what it left to CI.
+
+After a change that is not Rust, run the job for it: `tools/ci.sh workflows`
+for [`.github/`](../../../.github), or `tools/ci.sh deny` for the dependencies. CI runs all of
+them on the pull request.
+
+The full regression is the script CI's `check` job runs. It takes many
+minutes. Run it when a change is risky, or to look into a failure in CI:
+
+```sh
 tools/ci.sh check
 ```
 
-This is the full regression, the same script CI's `check` job runs. After
-a change under [`.github/`](../../../.github), to the dependencies or to the release build, run
-[`ci.sh`](../../../tools/ci.sh) with no job, which runs CI's other jobs too.
-
-After a change to Rust code or its tests, also check that it still compiles
-on the other platforms:
+To check that a change still compiles on the other platforms, most useful
+after one to `irsync-platform` or behind a `#[cfg]`:
 
 ```sh
 tools/ci.sh typecheck

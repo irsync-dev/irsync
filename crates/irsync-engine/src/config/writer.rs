@@ -139,6 +139,7 @@ fn daemon(d: &pb::Daemon) -> Keys<'_> {
     k.bool("allow_all_paths", d.allow_all_paths);
     k.bool("allow_root", d.allow_root);
     k.string("log_size", d.log_size.as_deref());
+    k.array("browse_roots", &d.browse_roots, d.browse_roots_set);
     k
 }
 

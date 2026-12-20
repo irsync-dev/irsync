@@ -82,7 +82,7 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # The trace context tests (telemetry/trace_context.rs) record spans.
 tracing-subscriber = { workspace = true }
 # Property tests of the state machines against a model of the book's tables
-# (ADR-0061).
+# (ADR-0062).
 proptest = "1.12.0"
 proptest-state-machine = "0.9.0"
 

@@ -189,6 +189,7 @@ pub static KEYS: &[Key] = &[
             Settings::default().daemon.log_size,
         ))
     }),
+    with("daemon.browse_roots", StrArray, || one("~")),
     key("telemetry", Table),
     // No export unless set.
     key("telemetry.otlp_endpoint", Url),

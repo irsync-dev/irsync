@@ -466,8 +466,8 @@ server like a sync does. It never sets one up: use `irsync pair` for that.
 
 `COMMAND` is one of `export list|add|set|rename|remove`,
 `grant list|add|remove`, `client list|add|remove|rename|set`, `show`,
-`config get KEY`, `config list`, `index [EXPORT]` and
-`invite add|list|cancel`. Each takes the arguments it takes on the server; see
+`config get KEY`, `config list`, `index [EXPORT]`,
+`invite add|list|cancel` and `folders [PATH]`. Each takes the arguments it takes on the server; see
 [Management commands](management.md#remote-use). Each call sends one change,
 which the server applies all or not at all. Quote a path that starts with
 `~`: `irsync remote myserver export add 'photos:~/Photos'`.

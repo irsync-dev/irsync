@@ -1,4 +1,4 @@
-//! A property test of [`EndChecks`] (ADR-0061): random sequences of the
+//! A property test of [`EndChecks`] (ADR-0062): random sequences of the
 //! events at the end of a session go through the machine and through a model
 //! written from the book's rows ("The session on the receiver" in
 //! `book/src/reference/protocol.md`, from Transferring on). After every event

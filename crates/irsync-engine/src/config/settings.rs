@@ -374,6 +374,9 @@ pub struct DaemonSettings {
     pub allow_root: bool,
     /// The size at which `--log-file` moves to `FILE.1`; read at start.
     pub log_size: u64,
+    /// The folders the admin folder picker may look into, as written:
+    /// absolute, or under `~`, the daemon's home (ADR-0059). Empty: none.
+    pub browse_roots: Vec<PathBuf>,
 }
 
 /// How OTLP export talks to the collector.
@@ -417,6 +420,7 @@ impl Default for DaemonSettings {
             allow_all_paths: true,
             allow_root: false,
             log_size: DEFAULT_LOG_SIZE,
+            browse_roots: vec![PathBuf::from("~")],
         }
     }
 }
@@ -495,6 +499,22 @@ impl Defaults {
     }
 }
 
+/// One `browse_roots` entry: absolute, or `~` and what follows it.
+fn browse_root(value: &str) -> Result<PathBuf, String> {
+    let home = value == "~"
+        || value
+            .strip_prefix('~')
+            .and_then(|r| r.bytes().next())
+            .is_some_and(|b| crate::platform::Platform::CURRENT.is_separator(b));
+    if home || Path::new(value).is_absolute() {
+        Ok(PathBuf::from(value))
+    } else {
+        Err(format!(
+            "browse_roots: {value:?} must be an absolute path or start with ~"
+        ))
+    }
+}
+
 impl DaemonSettings {
     fn from_message(d: &pb::Daemon) -> Result<DaemonSettings, String> {
         let defaults = DaemonSettings::default();
@@ -528,6 +548,14 @@ impl DaemonSettings {
             debug_addr: d.debug_addr.as_deref().map(parse_debug_addr).transpose()?,
             allow_all_paths: d.allow_all_paths.unwrap_or(defaults.allow_all_paths),
             allow_root: d.allow_root.unwrap_or(defaults.allow_root),
+            browse_roots: if d.browse_roots_set {
+                d.browse_roots
+                    .iter()
+                    .map(|e| browse_root(&e.value))
+                    .collect::<Result<_, _>>()?
+            } else {
+                defaults.browse_roots
+            },
             log_size: d
                 .log_size
                 .as_deref()

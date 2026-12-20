@@ -165,6 +165,11 @@ client's session, or exhaust the daemon.
   through `config get` and `config list`, every other setting in the file,
   such as `state_dir`, the ids and addresses of the saved `[servers.*]` and
   the `[defaults]` settings. None of it is a secret.
+- **The folder picker.** `irsync remote SERVER folders` and the web
+  admin's picker show folder names, never files, and only to a client with
+  `admin = "rw"`, which could export any folder anyway. They look only under
+  `[daemon] browse_roots`, links followed, and never inside the state
+  directory.
 - **Who can reach the admin service.** Only a named client with `admin` set.
   A key without it gets the plain answer `not allowed` (a key with no rights
   at all is cut off before that, with no answer), which says nothing about

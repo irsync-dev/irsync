@@ -474,6 +474,66 @@ fn admin_traffic_is_captured_on_both_sides() {
     )));
 }
 
+/// The folder picker's read: the folders inside a path on the server,
+/// under its home by default; `admin = "rw"` only.
+#[test]
+fn remote_folders_lists_the_servers_folders() {
+    let s = setup(Some(Access::ReadWrite));
+    std::fs::create_dir_all(s.server.join("Photos/2024")).unwrap();
+    std::fs::write(s.server.join("Photos/a.jpg"), b"a").unwrap();
+    let roots = ok(&s.client, &["remote", "myserver", "folders"]);
+    // One root, the daemon's home: the same folder as the server's home,
+    // however the system spells it.
+    assert_eq!(roots.lines().count(), 1, "{roots}");
+    assert_eq!(
+        std::path::Path::new(roots.trim()).canonicalize().unwrap(),
+        s.server.canonicalize().unwrap()
+    );
+    let by_root = ok(&s.client, &["remote", "myserver", "folders", roots.trim()]);
+    assert!(by_root.lines().any(|l| l == "Photos"), "{by_root}");
+    let top = ok(&s.client, &["remote", "myserver", "folders", "~"]);
+    assert!(top.lines().any(|l| l == "Photos"), "{top}");
+    // The config and the state are in the home: what holds them is not offered.
+    assert!(!top.lines().any(|l| l == ".config"), "{top}");
+    assert_eq!(
+        ok(&s.client, &["remote", "myserver", "folders", "~/Photos"]),
+        "2024\n"
+    );
+    let o = irsync(&s.client, &["remote", "myserver", "folders", "/"]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("no folder / to look into"),
+        "{}",
+        stderr(&o)
+    );
+    ok(
+        &s.server,
+        &["config", "set", "daemon.browse_roots", "~/Photos"],
+    );
+    let o = irsync(&s.client, &["remote", "myserver", "folders", "~"]);
+    assert!(
+        stderr(&o).contains("no folder ~ to look into"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(
+        ok(&s.client, &["remote", "myserver", "folders", "~/Photos"]),
+        "2024\n"
+    );
+}
+
+#[test]
+fn read_only_admin_cannot_list_folders() {
+    let s = setup(Some(Access::ReadOnly));
+    let o = irsync(&s.client, &["remote", "myserver", "folders", "~"]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("not allowed") || stderr(&o).contains("does not let"),
+        "{}",
+        stderr(&o)
+    );
+}
+
 #[test]
 fn remote_export_set_and_rename() {
     let s = setup(Some(Access::ReadWrite));

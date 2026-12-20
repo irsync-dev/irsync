@@ -381,8 +381,12 @@ async fn a_fixed_port_reload_that_fails_restores_the_old_endpoint() {
     let mut d = Fixed::start(&[client.id()]).await;
     let early = d.connect(&client).await;
     // Someone else has the port on another address, so every address fails.
+    // That address (127.64.0.0 and up) is this process's own, as a process
+    // id has at most 22 bits: another run of this test at the same time may
+    // have the same port.
     let port = d.addr.port();
-    let _other = std::net::UdpSocket::bind(("127.0.0.2", port)).unwrap();
+    let other = std::net::Ipv4Addr::from_bits(0x7f40_0000 | std::process::id());
+    let _other = std::net::UdpSocket::bind((other, port)).unwrap();
     let addrs = d
         .reload(
             &format!("[\"{}\"]", d.addr),

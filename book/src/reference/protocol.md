@@ -478,7 +478,7 @@ it.
 In the code, `ClientConn::step` (in `session/reconnect/machine.rs`)
 decides the rows that follow a dial or a failed attempt. Its tests go
 through them one by one, and a property test runs random sequences of
-events through it and through a model of this table (ADR-0061).
+events through it and through a model of this table (ADR-0062).
 
 ### A connection on the daemon
 
@@ -617,7 +617,7 @@ the rows that run once nothing is in flight: which check comes next, and
 whether a `RecheckChanged`, `RecheckDone`, `LinkChanged` or `LinksChecked`
 may arrive now. Its tests go through those rows one by one, and a property
 test runs random sequences of these events through it and through a model
-of the rows (ADR-0061).
+of the rows (ADR-0062).
 
 At Done the client's exit code is 25 if `--max-delete` stopped deletions,
 else 23 if any path failed (a refused deletion and an incomplete listing

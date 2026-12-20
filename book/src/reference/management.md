@@ -59,6 +59,7 @@ the how-to "Manage a server from your client". It needs
 | `show`, `config get`, `config list` | |
 | `index EXPORT`, `index` | |
 | `invite add`, `list`, `cancel` (remote only) | |
+| `folders [PATH]` (remote only) | |
 
 A remote `export add` takes an absolute path or one that starts with `~`,
 quoted so that your shell leaves it alone. It has no `--fsync`. A client cannot remove or lower its
@@ -86,6 +87,17 @@ prints one line each, such as
 `invite cancel N` (`rm`) cancels one. There is no local `invite`
 command: on the server itself, use `irsync remote` from a client, or grant
 by hand.
+
+`irsync remote SERVER folders PATH` prints the folders directly inside
+`PATH` on the server, one per line, for picking the path of an
+`export add`. `PATH` is absolute, or starts with `~`, the daemon
+account's home; quote it. With no `PATH` it prints the roots it may look
+under, `[daemon] browse_roots` (default: the home). It shows only folders
+that an export may use: no files, nothing outside the roots (links
+followed), not irsync's own config, key and state folders, and no folder
+that holds one of them. Any path it will not look into, or that does not
+exist, gets the same answer: `no folder PATH to look into`. It needs
+`admin = "rw"`.
 
 `irsync remote SERVER index` prints one line per folder the daemon has
 indexed since it started, the latest run of each:
