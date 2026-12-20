@@ -27,6 +27,9 @@ irsync-platform = { workspace = true }
 irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { workspace = true }
+
 [dev-dependencies]
 # What the tests and examples name themselves; the code that uses them is
 # in irsync-cli.

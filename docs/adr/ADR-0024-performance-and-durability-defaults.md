@@ -1080,6 +1080,50 @@ slower in [#381](https://github.com/irsync-dev/irsync/issues/381). Placing stays
 
 The push times vary too much to call the push faster; it is not slower.
 
+### 14. The Linux build uses the mimalloc allocator (2026-12-20)
+
+The released Linux programs are static musl builds ([ADR-0027](ADR-0027-release-flow-and-branches.md)), and
+musl's allocator gets every large block from the kernel and gives it back
+when it is freed. noq takes one new block for every batch of packets it
+receives, so a daemon paid for that all the time. In a profile of a plain
+receive, about 16% of the CPU went there. Issue [#737](https://github.com/irsync-dev/irsync/issues/737).
+
+`irsync` built for musl now uses mimalloc. Other builds, and `fileset`,
+keep their system's allocator: they were not measured.
+
+Receiving alone, with no files: 2 GB from gimli to aragorn (one CPU), CPU
+of the whole machine per GB. From `crates/irsync/examples/stream_probe.rs`;
+medians of 3, builds alternating:
+
+| | CPU per GB |
+| --- | --- |
+| Plain TCP, not encrypted | 1.1 s |
+| irsync's QUIC, musl's allocator | 11.6 s |
+| The same, built with `opt-level = 3` | 10.9 s |
+| The same, mimalloc | 9.6 s |
+| Both | 9.2 s |
+
+About a third of the QUIC cost is the kernel's work per packet. aragorn's
+network card merges TCP packets, but not UDP ones. How many packets the
+receiver acknowledges made no difference to it.
+
+Full pushes of the 2.5 GB tree of 77,373 entries; medians of 4, builds
+alternating:
+
+| Daemon build | Daemon CPU | Push time | Peak memory |
+| --- | --- | --- | --- |
+| musl's allocator | 104.0 s | 201 s | 188 MiB |
+| mimalloc | 92.9 s | 185 s | 281 MiB |
+| musl's allocator, `opt-level = 3` | 97.4 s | 196 s | 196 MiB |
+| mimalloc, `opt-level = 3` | 92.6 s | 181 s | 273 MiB |
+
+- **`opt-level` stays `"s"`.** With mimalloc, `3` gained nothing that
+  could be measured, and the program would be 49% larger (34.0 MB against
+  22.8 MB).
+- **Smaller blocks in noq** were tried instead: 8% less CPU in the
+  receive test, against 15% for mimalloc in the same round. It needs no
+  new dependency, but noq would have to take the change.
+
 ## Consequences
 
 ### What gets better
@@ -1101,6 +1145,8 @@ The push times vary too much to call the push faster; it is not slower.
   now named with its fix.
 - A push costs the client about 10% less CPU when the daemon's machine
   takes packets in small batches (decision 11).
+- A daemon on Linux uses about 11% less CPU for a large push
+  (decision 14).
 
 ### What gets worse, or harder
 
@@ -1124,6 +1170,11 @@ The push times vary too much to call the push faster; it is not slower.
   uplink.
 - With BBR, a push up a line whose download is busy uses about half the
   uplink.
+- A daemon on Linux takes about 90 MiB more memory at its peak in a large
+  push (decision 14).
+- musl's allocator has checks against memory corruption that mimalloc, as
+  built here, has fewer of. irsync is written in Rust, so this matters
+  mainly for the C code in it.
 
 ### Risks
 
@@ -1194,7 +1245,8 @@ The push times vary too much to call the push faster; it is not slower.
   On macOS `--fsync` does not flush the drive's write
   cache. All measurements are from Linux.
 - **Dependencies:** `socket2` is named directly for the probe; netwatch
-  already used it. The BBR bug is in noq-proto.
+  already used it. The BBR bug is in noq-proto. `mimalloc` (C code, MIT)
+  is in the musl builds only.
 - **Performance:** see the tables above.
 - **Documentation:** `book/src/reference/command-line.md` (`--fsync`,
   `--parallel`), `book/src/reference/configuration.md` (`fsync`,
@@ -1264,6 +1316,8 @@ history no longer has; the commits named in this ADR are today's.
   cut them, and the cap was not measured again.
 - A real link shows that immediate ACKs cost upload capacity: measure
   the gentle setting there.
+- noq stops taking a new block per batch: measure musl's allocator
+  against mimalloc again.
 - netwatch changes `SOCKET_BUFFER_SIZE`: update `REQUESTED`.
 - Small-file pushes over a real link are held by the client's control
   stream: build the buffered reader of decision 9.
@@ -1282,6 +1336,7 @@ history no longer has; the commits named in this ADR are today's.
 - [#434](https://github.com/irsync-dev/irsync/issues/434): Cubic delayed the first flight of a hybrid handshake, until noq 1.7.
 - [#451](https://github.com/irsync-dev/irsync/issues/451): fewer disk handoffs per small file (decision 13).
 - [#505](https://github.com/irsync-dev/irsync/issues/505): slow timers and BBR on macOS.
+- [#737](https://github.com/irsync-dev/irsync/issues/737): what receiving costs the daemon (decision 14).
 - [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#378](https://github.com/irsync-dev/irsync/pull/378): upkeep of the blocking-pool test.
   [#266](https://github.com/irsync-dev/irsync/pull/266): the paused test clock and the walk threads of decision 4.
 - [#388](https://github.com/irsync-dev/irsync/issues/388) and [#390](https://github.com/irsync-dev/irsync/pull/390): `tools/bench-link.sh`, the repeatable
