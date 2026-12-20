@@ -721,6 +721,50 @@ All three merge methods are allowed; this repository uses merge commits
 behind `main`, check whether `main` already has the fix before you fix it
 on the branch (see `AGENTS.md`).
 
+With `gh pr merge N --auto --merge`, GitHub merges the pull request by itself
+once `CI result` is green. Before turning that on, check that the newest
+finished CI run of `main` is green. Leave it off when someone still wants to
+read the change.
+
+### Stacks
+
+A stack is a chain of pull requests where each one builds on the one before.
+You do not have to wait for CI between them
+([ADR-0061](../../../docs/adr/ADR-0061-fast-ci.md)):
+
+```sh
+git switch -c second first               # start on top of the first branch
+tools/ci.sh quick --base first           # checks only what the second one changes
+git push -u origin second
+gh pr create --base main                 # main, not the branch below
+```
+
+- **Every pull request in a stack has `main` as its base.** `CI result` is
+  required only there. A pull request into another branch could merge with no
+  check at all.
+- **Its page shows the changes below it too**, until those are on `main`. So
+  the description says `Stacked on #N` and links to the change alone:
+  `https://github.com/irsync-dev/irsync/compare/first...second`.
+- **They can land in any order.** The CI run of an upper one tests everything
+  below it as well. If it merges first, it brings the lower ones with it.
+- **So a hold covers everything above it.** To keep one back, leave
+  auto-merge off on that one and on every one above it.
+
+When a lower one needs a fix, commit it there and carry it up:
+
+```sh
+gh pr merge 102 --disable-auto           # every pull request above, first
+git switch first                         # commit the fix here
+git switch second
+git merge first                          # then third, and so on
+git push origin first second
+```
+
+Then turn auto-merge on again, from the bottom up. Do not rebase or squash a
+branch of a stack: that makes new commits, and the branches above then
+conflict. A draft design record stops CI for every pull request above it too,
+so give it its number as soon as the design is accepted.
+
 ## 3. On main
 
 The merge is a push to `main`, and that starts its own set of workflows:
