@@ -670,3 +670,177 @@ fn ctrl_c_leaves_the_run_going() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// `irsync remote SERVER` with `input` piped in as its lines.
+fn irsync_stdin(home: &Path, args: &[&str], input: &str) -> std::process::Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = common::bin::irsync_command(home)
+        .args(args)
+        // An unknown host is tried as an ssh destination; never reach out.
+        .env("IRSYNC_RSH", "false")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    // End of input.
+    drop(stdin);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("irsync {args:?} did not finish within 30 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// [`setup`] with admin rights and the folders `A` and `B` on the server.
+fn setup_prompt() -> Setup {
+    let s = setup(Some(Access::ReadWrite));
+    for d in ["A", "B"] {
+        std::fs::create_dir_all(s.server.join(d)).unwrap();
+    }
+    s
+}
+
+/// The export names `irsync export list` prints on the server.
+fn exports(s: &Setup) -> Vec<String> {
+    ok(&s.server, &["export", "list"])
+        .lines()
+        .filter_map(|l| l.split(':').next())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_prompt_applies_a_change_at_once() {
+    let s = setup_prompt();
+    let o = irsync_stdin(
+        &s.client,
+        &["remote", "myserver"],
+        "export add photos:~/Photos\nexport list\n",
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("photos: "), "{}", stdout(&o));
+    assert_eq!(exports(&s), ["photos"]);
+}
+
+#[test]
+fn a_group_is_one_transaction() {
+    let s = setup_prompt();
+    let o = irsync_stdin(
+        &s.client,
+        &["remote", "myserver"],
+        "begin\nexport add a:~/A\nexport add b:~/B\npending\ncommit\n",
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("1  export add a:~/A\n2  export add b:~/B\n"),
+        "{}",
+        stdout(&o)
+    );
+    let err = stderr(&o);
+    for line in [
+        "queued (1)",
+        "queued (2)",
+        "added export a",
+        "added export b",
+    ] {
+        assert!(err.contains(line), "{line:?} in {err}");
+    }
+    assert_eq!(exports(&s), ["a", "b"]);
+}
+
+/// A refused change stops the whole group. (A second `export add` of a
+/// name updates it, so the refusal here is removing an export not there.)
+#[test]
+fn a_nack_applies_nothing() {
+    let s = setup_prompt();
+    let o = irsync_stdin(
+        &s.client,
+        &["remote", "myserver"],
+        "begin\nexport add a:~/A\nexport remove nope\ncommit\n",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("irsync remote: change 2 (export remove nope): "),
+        "{}",
+        stderr(&o)
+    );
+    assert!(exports(&s).is_empty(), "{:?}", exports(&s));
+}
+
+#[test]
+fn a_typo_in_a_script_blocks_commit() {
+    let s = setup_prompt();
+    let o = irsync_stdin(
+        &s.client,
+        &["remote", "myserver"],
+        "begin\nexport add a:~/A\nexprot list\ncommit\n",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("a line in this group failed; discard it and start again"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(exports(&s).is_empty(), "{:?}", exports(&s));
+}
+
+#[test]
+fn input_ending_in_a_group_is_an_error() {
+    let s = setup_prompt();
+    let o = irsync_stdin(
+        &s.client,
+        &["remote", "myserver"],
+        "begin\nexport add a:~/A\n",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("irsync remote: input ended with 1 change not committed"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(exports(&s).is_empty(), "{:?}", exports(&s));
+}
+
+/// A stray `begin` at the end of a script fails it too.
+#[test]
+fn input_ending_in_an_empty_group_is_an_error() {
+    let s = setup_prompt();
+    let o = irsync_stdin(&s.client, &["remote", "myserver"], "begin\n");
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("irsync remote: input ended with 0 changes not committed"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// `remote` alone, `remote --help` and a remote noun alone print help
+/// and open no prompt.
+#[test]
+fn bare_remote_still_prints_help() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for (args, usage) in [
+        (&["remote"][..], "Usage: irsync remote"),
+        (&["remote", "--help"], "Usage: irsync remote"),
+        (
+            &["remote", "myserver", "export"],
+            "Usage: irsync remote <SERVER> export",
+        ),
+    ] {
+        // Input that would change something if a prompt read it.
+        let o = irsync_stdin(home, args, "export add a:~/A\n");
+        let text = format!("{}{}", stdout(&o), stderr(&o));
+        assert!(text.contains(usage), "{args:?}: {text}");
+        assert!(!text.contains("myserver> "), "{args:?}: {text}");
+    }
+}

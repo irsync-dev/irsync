@@ -62,7 +62,6 @@ impl Cancel {
     }
 
     /// Cancels the running command; false when none runs.
-    #[allow(dead_code)] // the Ctrl-C of `irsync remote SERVER` (next commit)
     pub fn cancel(&self) -> bool {
         match self.slot().as_ref() {
             Some(t) => {
@@ -110,16 +109,31 @@ pub struct Session {
     pub group: Option<Group>,
     /// The user was warned that leaving drops the group.
     pub warned: bool,
-    /// Changes left in a group when piped input ended.
-    pub unfinished: usize,
+    /// The changes in a group still open when piped input ended, even
+    /// none: the run failed.
+    pub unfinished: Option<usize>,
     /// Ctrl-C stopped a command of piped input.
     pub interrupted: bool,
+}
+
+impl Session {
+    /// The changes queued in the open group; 0 with none open.
+    pub fn queued(&self) -> usize {
+        self.group.as_ref().map_or(0, Group::len)
+    }
+
+    /// What piped input says when Ctrl-C ends it.
+    pub fn interrupted_text(&self) -> String {
+        format!(
+            "irsync: interrupted with {} not committed",
+            changes_text(self.queued())
+        )
+    }
 }
 
 /// Builds the prompt for `parts.server`, and the session it keeps. Call it
 /// on the thread that runs the prompt, never on one of the runtime's
 /// workers: each command waits on the runtime.
-#[allow(dead_code)] // `irsync remote SERVER` runs it from the next commit
 pub fn build(parts: Parts) -> (Arc<dyn Shell>, Arc<Mutex<Session>>) {
     let session = Arc::new(Mutex::new(Session::default()));
     let ctx = Arc::new(Ctx {
@@ -227,7 +241,7 @@ impl Ctx {
             return EndAction::End;
         };
         if !self.parts.interactive {
-            s.unfinished = n;
+            s.unfinished = Some(n);
             drop(s);
             let text = format!(
                 "irsync remote: input ended with {} not committed",
@@ -341,7 +355,7 @@ impl Ctx {
             return Ok(ExitCode::SUCCESS);
         }
         let code = self.send(sh, request, &shape)?;
-        let queued = self.session().group.as_ref().map_or(0, Group::len);
+        let queued = self.session().queued();
         if is_read && queued > 0 {
             let note = format!(
                 "note: {} queued, not on {} yet",
@@ -584,6 +598,7 @@ mod tests {
         interactive: bool,
         replies: Vec<Reply>,
         ctrl_c: bool,
+        quiet: bool,
     ) -> Ran {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let fake = Arc::new(Fake {
@@ -603,7 +618,7 @@ mod tests {
         });
         let (shell, session) = build(Parts {
             server: server.into(),
-            quiet: false,
+            quiet,
             interactive,
             handle: rt.handle().clone(),
             remote: fake.clone(),
@@ -632,7 +647,7 @@ mod tests {
     }
 
     fn run(lines: &[&str], interactive: bool, replies: Vec<Reply>) -> Ran {
-        run_on("s", lines, interactive, replies, false)
+        run_on("s", lines, interactive, replies, false, false)
     }
 
     const A: &str = "export add a:~/A";
@@ -712,7 +727,7 @@ mod tests {
     #[test]
     fn piped_end_of_input_with_a_group_is_an_error() {
         let ran = run(&["begin", A], false, vec![]);
-        assert_eq!(ran.session.lock().unwrap().unfinished, 1);
+        assert_eq!(ran.session.lock().unwrap().unfinished, Some(1));
         assert!(
             ran.error
                 .contains("irsync remote: input ended with 1 change not committed\n"),
@@ -760,6 +775,7 @@ mod tests {
             true,
             vec![Reply::Hang],
             true,
+            false,
         );
         assert!(
             ran.error.contains(
@@ -786,6 +802,7 @@ mod tests {
             true,
             vec![Reply::Hang],
             true,
+            false,
         );
         assert!(
             ran.error
@@ -806,6 +823,7 @@ mod tests {
             false,
             vec![Reply::Hang],
             true,
+            false,
         );
         assert!(
             matches!(ran.code, Err(ShellError::Fatal(_))),
@@ -855,12 +873,46 @@ mod tests {
 
     #[test]
     fn the_prompt_shows_the_server_escaped() {
-        let ran = run_on("a\x1bb", &["begin"], true, vec![], false);
+        let ran = run_on("a\x1bb", &["begin"], true, vec![], false, false);
         assert!(
             ran.prompts.iter().all(|p| !p.contains('\x1b')),
             "{:?}",
             ran.prompts
         );
         assert!(ran.prompts.last().unwrap().ends_with(" (begin, 0)> "));
+    }
+
+    #[test]
+    fn quiet_leaves_out_the_status_lines() {
+        let ran = run_on("s", &["begin", A, "commit"], true, vec![], false, true);
+        assert_eq!(ran.error, "");
+        assert_eq!(sizes(&ran.asked), [Some(1)]);
+        assert!(ran.ok());
+    }
+
+    #[test]
+    fn interrupted_text_counts_the_queued_changes() {
+        let mut s = Session::default();
+        assert_eq!(
+            s.interrupted_text(),
+            "irsync: interrupted with 0 changes not committed"
+        );
+        s.group = Some(Group::new());
+        let change = Change::default();
+        s.group
+            .as_mut()
+            .unwrap()
+            .push("s", change, "x".into())
+            .unwrap();
+        assert_eq!(
+            s.interrupted_text(),
+            "irsync: interrupted with 1 change not committed"
+        );
+    }
+
+    #[test]
+    fn piped_end_of_input_with_an_empty_group_is_an_error() {
+        let ran = run(&["begin"], false, vec![]);
+        assert_eq!(ran.session.lock().unwrap().unfinished, Some(0));
     }
 }
