@@ -828,7 +828,16 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         c.endpoint.close().await;
         done
     });
-    match done.and_then(|outcome| remote::print(&plan.shape, &r.server, outcome, opts.quiet)) {
+    match done.and_then(|outcome| {
+        remote::print(
+            &plan.shape,
+            &r.server,
+            outcome,
+            opts.quiet,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )
+    }) {
         Ok(code) => code,
         Err(e) if e.is::<remote::Interrupted>() => {
             let server = escape_text(&r.server);
