@@ -67,6 +67,7 @@ use file_io::{
     accept_streams, commit, copy_local_chunks, offer_bases, open_writer, sender_idx,
     settle_identical, verify, Fill, Opened, Route, Routes,
 };
+use machine::{EndChecks, Event as EndEvent, Step as EndStep};
 use planner::{apply_metadata_beneath, link_kind, place_via_temp};
 use planner::{
     inflight_cap, parent_of, plan, replan, Deferred, Itemize, Linked, Planned, PlannerReport, Prior,
@@ -75,6 +76,7 @@ use planner::{
 mod delete;
 pub(super) mod file_io;
 mod links;
+mod machine;
 pub(super) mod planner;
 mod resume;
 
@@ -166,34 +168,6 @@ enum St {
     /// The sender said to place it: placing the `.part`, or settling the
     /// destination in place. The sender may no longer give it up.
     Placing,
-}
-
-/// Where the receiver stands with the sender's final re-check
-/// (`--paranoid`, see `Recheck`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Settling {
-    /// No re-check this session.
-    Off,
-    /// Asked for once every path is planned and nothing is in flight.
-    Due,
-    /// `Recheck` sent; the sender's `RecheckChanged` frames and `RecheckDone` are to come.
-    Asked,
-    /// `RecheckDone` received: the session ends once the re-planned files are done.
-    Settled,
-}
-
-/// Where the receiver stands with `-H`'s link check (see `CheckLink`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LinkCheck {
-    /// No check this session.
-    Off,
-    /// Asked for once the session is complete and settled.
-    Due,
-    /// `CheckLink`s on their way; the sender's `LinkChanged` frames and
-    /// `LinksChecked` are to come.
-    Asked,
-    /// `LinksChecked` received.
-    Done,
 }
 
 /// What a file in [`St::Confirming`] holds until the sender's verdict.
@@ -337,8 +311,9 @@ struct Receiver {
     /// Records of list room freed and not yet granted back: sent as one
     /// `ListRoom` after each main-loop event (see `grant_room`).
     freed: u64,
-    /// The sender's final re-check (`--paranoid`).
-    settling: Settling,
+    /// The end-of-session checks: `--paranoid`'s re-check and `-H`'s link
+    /// check.
+    checks: EndChecks,
     /// The highest file id the session has used: re-planned files take
     /// new ones above it.
     max_id: u64,
@@ -358,7 +333,6 @@ struct Receiver {
     /// made on this connection (resumed from the stored plan): unknown.
     kept_links: Option<HashMap<RelPath, Vec<(RelPath, FileEntry)>>>,
     /// `-H`: where the link check stands.
-    link_check: LinkCheck,
     /// `-H`: the files placed in this session (on any connection) that had
     /// more than one name when listed, with the stat each was hashed under.
     placed_from: HashMap<RelPath, SourceStat>,
@@ -390,25 +364,18 @@ impl Receiver {
         if !self.complete() {
             return false;
         }
-        match self.settling {
-            Settling::Off | Settling::Settled => {}
-            Settling::Due => {
+        match self.checks.step(EndEvent::Idle) {
+            EndStep::SendRecheck => {
                 tracing::debug!("asking the sender for its final re-check");
                 self.out.send(Msg::Recheck(Recheck {}));
-                self.settling = Settling::Asked;
-                return false;
-            }
-            Settling::Asked => return false,
-        }
-        // After the re-check: a file it sent again may be a link target.
-        match self.link_check {
-            LinkCheck::Off | LinkCheck::Done => true,
-            LinkCheck::Due => {
-                self.ask_link_check();
-                self.link_check = LinkCheck::Asked;
                 false
             }
-            LinkCheck::Asked => false,
+            EndStep::AskLinks => {
+                self.ask_link_check();
+                false
+            }
+            EndStep::Finish => true,
+            EndStep::Wait | EndStep::Take | EndStep::ProtocolError(_) => false,
         }
     }
 
@@ -417,9 +384,7 @@ impl Receiver {
     /// regular file (refused, failed, or of another kind here) is left
     /// alone; the file placed earlier, if any, stays placed.
     async fn on_replan(&mut self, r: RecheckChanged) -> anyhow::Result<()> {
-        if self.settling != Settling::Asked {
-            anyhow::bail!("protocol error: RecheckChanged outside the final re-check");
-        }
+        self.checks.take(EndEvent::RecheckChanged)?;
         let Some(entry) = r.entry.filter(|e| e.kind() == Kind::Regular) else {
             anyhow::bail!("protocol error: RecheckChanged without a regular file's entry");
         };
@@ -528,10 +493,7 @@ impl Receiver {
 
     /// The sender's final re-check is over.
     fn on_settled(&mut self, s: RecheckDone) -> anyhow::Result<()> {
-        if self.settling != Settling::Asked {
-            anyhow::bail!("protocol error: RecheckDone outside the final re-check");
-        }
-        self.settling = Settling::Settled;
+        self.checks.take(EndEvent::RecheckDone)?;
         self.vanished = s
             .vanished
             .iter()
@@ -1810,22 +1772,13 @@ pub(super) async fn run(
         lists: ListBudget::new(list_budget(&ctx.hooks)),
         planned: HashMap::new(),
         freed: 0,
-        settling: if ctx.opts.settle {
-            Settling::Due
-        } else {
-            Settling::Off
-        },
+        checks: EndChecks::new(ctx.opts.settle, ctx.opts.check_links),
         max_id: stored.entries.iter().map(|e| e.file_id).max().unwrap_or(0),
         regular: HashSet::new(),
         replanned: HashSet::new(),
         vanished: Vec::new(),
         vanished_omitted: 0,
         kept_links: None,
-        link_check: if ctx.opts.check_links {
-            LinkCheck::Due
-        } else {
-            LinkCheck::Off
-        },
         placed_from,
         unlinked: HashSet::new(),
         link_asker: None,
