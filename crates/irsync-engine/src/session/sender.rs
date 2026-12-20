@@ -58,6 +58,12 @@ use crate::telemetry::meter::Counter;
 use crate::telemetry::PhaseKind;
 use irsync_proto::v1::plan_item::Action;
 
+mod machine;
+
+use machine::{
+    AckEnd, Event as FileEvent, HashEnd, Retry, SendEnd, SendFile, St as FileSt, Step as FileStep,
+};
+
 /// Re-offers per file after a change or a hash mismatch.
 pub(super) const MAX_RETRIES: u32 = 1;
 
@@ -178,9 +184,8 @@ struct Pending {
 
 struct SFile {
     path: RelPath,
-    /// Bumped on every re-offer; older task results are ignored.
-    gen: u32,
-    retries: u32,
+    /// Where the file stands: its generation, its retry, the lists sent.
+    m: SendFile,
     /// `APPEND`: only the tail from here is digested and sent.
     append_from: Option<u64>,
     /// The digest behind the chunk list last sent (none while re-digesting).
@@ -192,14 +197,6 @@ struct SFile {
     /// it needs no checks before placing. Removed with the file, or when a
     /// retry hashes again.
     cloned: Option<Arc<Cloned>>,
-    /// The receiver was told it may place the file (`PlaceVerdict`): it
-    /// has verified every chunk, and only its ack is left.
-    placing: bool,
-    /// Chunk lists sent for the file on this connection (counted as the
-    /// receiver counts them, see `MayPlace.gen`): the number of the last.
-    lists_sent: u32,
-    /// The generation (`gen`) whose list went out last.
-    listed_gen: Option<u32>,
     /// Bases the receiver offered for chunks it is about to request, by
     /// chunk index, with their size against the basis budget; each is used
     /// for one request and dropped.
@@ -223,11 +220,6 @@ struct SFile {
     /// receiver asked about. Its `MayPlace` is answered exactly once: by
     /// the checks, or (they are aborted) by a retry or the file's removal.
     verdicting: Option<(tokio::task::AbortHandle, u32)>,
-    /// The last chunk list whose `MayPlace` was taken up for checks (and so
-    /// answered, or about to be). The receiver asks once per list: a repeat
-    /// is a protocol error, not a second check (a re-hash under
-    /// `--paranoid`) or a retry of a file being placed.
-    answered: Option<u32>,
     /// Chunks requested while the send task runs, sent once it is done.
     pending: Option<Pending>,
     /// When the receiver first asked for data; for the transfer histogram.
@@ -583,40 +575,42 @@ impl SenderRole {
     }
 
     /// Offers the file again with a fresh stat and a forced re-read, or gives
-    /// up once the retry is spent.
-    fn retry(&mut self, file_id: u64, why: String) {
+    /// up once the retry is spent, as its machine decided (`why`: what
+    /// changed).
+    fn retried(&mut self, file_id: u64, r: Retry, why: String) {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
         // A verdict still being worked out is moot now.
         let checks = f.verdicting.take();
         self.cancel_verdict(file_id, checks);
+        let listed = match r {
+            Retry::Rehash { listed } => listed,
+            Retry::GiveUp => {
+                self.source_error(file_id, format!("{why} (after retry)"));
+                return;
+            }
+        };
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.retries >= MAX_RETRIES {
-            self.source_error(file_id, format!("{why} (after retry)"));
-            return;
-        }
         tracing::info!(path = ?f.path, reason = %why, "re-sending file");
         self.ctx.hooks.report(
             super::super::file_report::ReportEvent::Retried,
             &f.path,
             &why,
         );
-        f.retries += 1;
-        f.gen += 1;
-        let listed = f.digest.take().is_some();
+        debug_assert_eq!(listed, f.digest.is_some());
+        f.digest = None;
         f.hash_stat = None;
         f.cloned = None;
-        f.placing = false;
         drop_bases(&mut self.basis_held, f);
         f.requested.clear();
         f.streams = 0;
         // Requested under the old digest. (A task still running for it
         // stays the file's one task until it ends.)
         f.pending = None;
-        let (gen, path) = (f.gen, f.path.clone());
+        let (gen, path) = (f.m.gen(), f.path.clone());
         if listed && !self.lists.cancel(file_id) {
             // The old list went out, and the receiver holds it until a new
             // one replaces it. The new one may have to wait for room, which
@@ -713,15 +707,11 @@ impl SenderRole {
             file_id,
             SFile {
                 path: path.clone(),
-                gen: 0,
-                retries: if again { MAX_RETRIES } else { 0 },
+                m: SendFile::new(again),
                 append_from,
                 digest: None,
                 hash_stat: None,
                 cloned: None,
-                placing: false,
-                lists_sent: 0,
-                listed_gen: None,
                 bases: HashMap::new(),
                 bases_held: 0,
                 requested: HashSet::new(),
@@ -729,7 +719,6 @@ impl SenderRole {
                 task: None,
                 digesting: None,
                 verdicting: None,
-                answered: None,
                 pending: None,
                 started: None,
                 #[cfg(feature = "test-hooks")]
@@ -793,12 +782,20 @@ impl SenderRole {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.gen != gen {
-            return;
+        let end = match &result {
+            Ok((h, _, _)) if h.digest.chunks.len() as u64 > self.list_budget => HashEnd::TooLong,
+            Ok(_) => HashEnd::Hashed,
+            // A write during the hash pass: the digest may be torn.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => HashEnd::Changed,
+            Err(_) => HashEnd::Failed,
+        };
+        let step = f.m.step(FileEvent::Hashed { gen, end });
+        if step == FileStep::Nothing {
+            return; // Of an older generation.
         }
         f.digesting = None;
-        match result {
-            Ok((h, _, _)) if h.digest.chunks.len() as u64 > self.list_budget => {
+        match (step, result) {
+            (FileStep::GiveUp, Ok((h, _, _))) => {
                 let msg = format!(
                     "chunk list of {} chunks, beyond the session's room of {}",
                     h.digest.chunks.len(),
@@ -806,7 +803,7 @@ impl SenderRole {
                 );
                 self.source_error(file_id, msg);
             }
-            Ok((Hashed { digest: d, stat }, held, cloned)) => {
+            (FileStep::Queue, Ok((Hashed { digest: d, stat }, held, cloned))) => {
                 f.hash_stat = Some(stat);
                 if self.ctx.opts.settle {
                     self.final_stats.insert(f.path.clone(), stat);
@@ -853,11 +850,11 @@ impl SenderRole {
                 f.span.record("size", d.size);
                 f.digest = Some(Arc::new(d));
             }
-            // A write during the hash pass: the digest may be torn.
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                self.retry(file_id, "changed while it was hashed".into());
+            (FileStep::Retry(r), _) => {
+                self.retried(file_id, r, "changed while it was hashed".into())
             }
-            Err(e) => self.source_error(file_id, e.to_string()),
+            (FileStep::GiveUp, Err(e)) => self.source_error(file_id, e.to_string()),
+            (step, _) => unreachable!("{step:?} after a hash"),
         }
     }
 
@@ -870,8 +867,7 @@ impl SenderRole {
             // A list's start: counted as the receiver does.
             if let Msg::ChunkListStart(s) = &p {
                 if let Some(f) = self.files.get_mut(&s.file_id) {
-                    f.lists_sent += 1;
-                    f.listed_gen = Some(f.gen);
+                    f.m.step(FileEvent::ListSent);
                 }
             }
             self.out.send(p);
@@ -957,27 +953,29 @@ impl SenderRole {
         // the receiver counts them free once it has sent the request.
         let mut held = std::mem::take(&mut f.bases);
         self.basis_held -= std::mem::take(&mut f.bases_held);
-        if n.list > f.lists_sent {
-            bail!(
+        match f.m.step(FileEvent::Need { list: n.list }) {
+            FileStep::Unsent => bail!(
                 "protocol error: NeedChunks for chunk list {} of file id {file_id}, which has had {} lists",
                 n.list,
-                f.lists_sent
-            );
-        }
-        // A request about another list than the latest names that list's
-        // chunks, which are not ours: an older list, or the latest while a
-        // retry is under way (its new list not sent yet). The receiver asks
-        // anew once it has the newer list; answering with ours would send
-        // chunks it did not ask for, against a route it may still hold for
-        // the old list, which refuses the stream (#620).
-        if n.list != f.lists_sent || f.listed_gen != Some(f.gen) {
-            tracing::debug!(
-                file_id,
-                list = n.list,
-                latest = f.lists_sent,
-                "NeedChunks about an older chunk list"
-            );
-            return Ok(());
+                f.m.lists_sent()
+            ),
+            FileStep::Serve => {}
+            // A request about another list than the latest names that
+            // list's chunks, which are not ours: an older list, or the
+            // latest while a retry is under way (its new list not sent
+            // yet). The receiver asks anew once it has the newer list;
+            // answering with ours would send chunks it did not ask for,
+            // against a route it may still hold for the old list, which
+            // refuses the stream (#620).
+            _ => {
+                tracing::debug!(
+                    file_id,
+                    list = n.list,
+                    latest = f.m.lists_sent(),
+                    "NeedChunks about an older chunk list"
+                );
+                return Ok(());
+            }
         }
         // The receiver may ask again for chunks its streams did not deliver.
         // Without a digest a fresh chunk list is on its way and will be
@@ -1076,7 +1074,7 @@ impl SenderRole {
             self.ctx.hooks.on_first_chunk_sent.clone()
         };
         let (gen, key, sender, events, clone) = (
-            f.gen,
+            f.m.gen(),
             self.ctx.key(&f.path),
             self.sender.clone(),
             self.events.clone(),
@@ -1169,7 +1167,7 @@ impl SenderRole {
             }
             // The last send of the current generation: only the ack is left.
             // (A superseded send must not mark the re-offered file sent.)
-            if f.gen == gen {
+            if f.m.gen() == gen {
                 f.streams = f.streams.saturating_sub(1);
                 if f.streams == 0 && f.pending.is_none() && result.is_ok() {
                     self.ctx.bus.emit(super::Event::FileSent(f.path.clone()));
@@ -1184,22 +1182,26 @@ impl SenderRole {
                     .progress
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            // Once the receiver may place the file it has every chunk
-            // verified: a late duplicate send's error changes nothing.
-            Err(e)
-                if self
-                    .files
-                    .get(&file_id)
-                    .is_some_and(|f| f.gen == gen && !f.placing) =>
-            {
-                if e.kind() == io::ErrorKind::InvalidData {
-                    // The file changed under us; never send stale data.
-                    self.retry(file_id, e.to_string());
+            // A late send's error (of an older generation, or once the
+            // receiver may place the file and has every chunk verified)
+            // changes nothing.
+            Err(e) => {
+                // The file changed under us: never send stale data.
+                let end = if e.kind() == io::ErrorKind::InvalidData {
+                    SendEnd::Changed
                 } else {
-                    self.source_error(file_id, e.to_string());
+                    SendEnd::Failed
+                };
+                let step = self
+                    .files
+                    .get_mut(&file_id)
+                    .map(|f| f.m.step(FileEvent::SendFailed { gen, end }));
+                match step {
+                    Some(FileStep::Retry(r)) => self.retried(file_id, r, e.to_string()),
+                    Some(FileStep::GiveUp) => self.source_error(file_id, e.to_string()),
+                    _ => {}
                 }
             }
-            Err(_) => {}
         }
         // What was requested while the task ran (a retry dropped it).
         if let Some(p) = self.files.get_mut(&file_id).and_then(|f| f.pending.take()) {
@@ -1229,20 +1231,22 @@ impl SenderRole {
                 gen,
             })
         };
-        match self.files.get(&file_id) {
-            // Given up: our SOURCE_ERROR is on its way, or there already.
-            None => {
-                self.out.send(answer(true));
-                return Ok(());
-            }
-            Some(f) if gen > f.lists_sent => bail!(
+        // Given up: our SOURCE_ERROR is on its way, or there already.
+        let Some(f) = self.files.get_mut(&file_id) else {
+            self.out.send(answer(true));
+            return Ok(());
+        };
+        match f.m.step(FileEvent::MayPlace { list: gen }) {
+            FileStep::Unsent => bail!(
                 "protocol error: MayPlace for chunk list {gen} of file id {file_id}, \
                  which has had {} lists",
-                f.lists_sent
+                f.m.lists_sent()
             ),
             // The receiver asks once per list, whether the verdict was
-            // given already or the checks still run.
-            Some(f) if f.answered == Some(gen) => {
+            // given already or the checks still run: a repeat is not a
+            // second check (a re-hash under `--paranoid`) or a retry of a
+            // file being placed.
+            FileStep::Repeated => {
                 bail!("protocol error: a second MayPlace for chunk list {gen} of file id {file_id}")
             }
             // Not about the latest digest: a list older than the last sent,
@@ -1250,16 +1254,15 @@ impl SenderRole {
             // its new list waiting for room). The receiver holds a stale
             // file; `changed` makes it drop it (it would otherwise wait for
             // a verdict), and the retry already under way needs no other.
-            Some(f) if !is_current(f, gen) => {
+            FileStep::Stale => {
                 self.out.send(answer(true));
                 return Ok(());
             }
-            // No checks run: those for this list set `answered` first, and
-            // the retry before a newer list cancels those for an older one.
-            Some(f) => debug_assert!(f.verdicting.is_none(), "checks run unanswered"),
-        }
-        if let Some(f) = self.files.get_mut(&file_id) {
-            f.answered = Some(gen);
+            // No checks run: the machine takes a list up for checks once,
+            // and the retry before a newer list cancels those for an older
+            // one.
+            FileStep::Check => debug_assert!(f.verdicting.is_none(), "checks run unanswered"),
+            step => unreachable!("{step:?} for a MayPlace"),
         }
         let verdict = self.verdict(file_id, gen);
         self.give_verdict(file_id, gen, verdict);
@@ -1277,20 +1280,26 @@ impl SenderRole {
                 gen: list,
             })
         };
-        match verdict {
-            Verdict::Place => {
-                if let Some(f) = self.files.get_mut(&file_id) {
-                    f.placing = true;
-                }
-                self.out.send(answer(false));
-            }
-            Verdict::Changed(why) => {
+        let unchanged = match verdict {
+            Verdict::Later => return,
+            Verdict::Place => true,
+            Verdict::Changed(_) => false,
+        };
+        let Some(f) = self.files.get_mut(&file_id) else {
+            return;
+        };
+        match f.m.step(FileEvent::Checked { list, unchanged }) {
+            FileStep::Place => self.out.send(answer(false)),
+            FileStep::Changed(r) => {
                 // The verdict first: the receiver drops what it verified,
                 // then takes the new list (or our give-up).
                 self.out.send(answer(true));
-                self.retry(file_id, why);
+                let Verdict::Changed(why) = verdict else {
+                    unreachable!("changed")
+                };
+                self.retried(file_id, r, why);
             }
-            Verdict::Later => {}
+            _ => {}
         }
     }
 
@@ -1306,7 +1315,10 @@ impl SenderRole {
         }
         // Still about the latest digest: only a retry makes a newer one, and
         // it takes `verdicting` first.
-        debug_assert!(f.gen == gen && is_current(f, list), "a stale verdict");
+        debug_assert!(
+            f.m.gen() == gen && f.m.st() == FileSt::Checking { list },
+            "a stale verdict"
+        );
         self.give_verdict(file_id, list, verdict);
     }
 
@@ -1351,7 +1363,7 @@ impl SenderRole {
             compare_stat,
             rehash: self.ctx.opts.paranoid,
         };
-        let (ctx, events, gen) = (self.ctx.clone(), self.events.clone(), f.gen);
+        let (ctx, events, gen) = (self.ctx.clone(), self.events.clone(), f.m.gen());
         let span = tracing::debug_span!(parent: &f.span, "verdict");
         let task = tokio::spawn(
             async move {
@@ -1384,14 +1396,20 @@ impl SenderRole {
             }
             Ok(s) => s,
         };
-        if !self.files.contains_key(&file_id) {
+        let Some(f) = self.files.get_mut(&file_id) else {
             // Late: a file given up is never placed (the receiver places
             // only on our verdict), so this ack changes nothing.
             tracing::debug!(file_id, "FileAck for a file no longer in flight");
             return Ok(());
-        }
-        match status {
-            Status::Done => {
+        };
+        let end = match status {
+            Status::Done => AckEnd::Done,
+            Status::HashMismatch => AckEnd::HashMismatch,
+            Status::WriteError => AckEnd::WriteError,
+            Status::Unspecified => unreachable!("refused above"),
+        };
+        match f.m.step(FileEvent::Ack(end)) {
+            FileStep::Placed => {
                 self.ctx
                     .progress
                     .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1409,8 +1427,8 @@ impl SenderRole {
                     f.observe_placed(self.files_placed, &self.ctx.conn);
                 }
             }
-            Status::HashMismatch => self.retry(file_id, "whole-file hash mismatch".into()),
-            Status::WriteError => {
+            FileStep::Retry(r) => self.retried(file_id, r, "whole-file hash mismatch".into()),
+            FileStep::Failed => {
                 if let Some(f) = self.remove_file(file_id) {
                     self.final_stats.remove(&f.path);
                     let msg = format!("receiver: {}", a.message);
@@ -1421,7 +1439,7 @@ impl SenderRole {
                     self.errors.push((f.path, msg));
                 }
             }
-            Status::Unspecified => unreachable!("refused above"),
+            step => unreachable!("{step:?} for an ack"),
         }
         Ok(())
     }
@@ -1606,13 +1624,6 @@ impl SenderRole {
 fn drop_bases(basis_held: &mut usize, f: &mut SFile) {
     f.bases.clear();
     *basis_held -= std::mem::take(&mut f.bases_held);
-}
-
-/// Whether a `MayPlace` about chunk list `list` is about the file's
-/// latest digest: the list is the last sent, it went out for the current
-/// generation, and that generation is hashed (no retry under way).
-fn is_current(f: &SFile, list: u32) -> bool {
-    list == f.lists_sent && f.listed_gen == Some(f.gen) && f.hash_stat.is_some()
 }
 
 /// The checks before the receiver may place a file (see
@@ -2613,20 +2624,52 @@ mod tests {
         }
     }
 
+    /// The machine `m`, hashing, once its hash is done and its list sent.
+    fn hashed_and_listed(mut m: SendFile) -> SendFile {
+        let gen = m.gen();
+        assert_eq!(
+            m.step(FileEvent::Hashed {
+                gen,
+                end: HashEnd::Hashed
+            }),
+            FileStep::Queue
+        );
+        m.step(FileEvent::ListSent);
+        m
+    }
+
+    /// Retries file `file_id` as a send that found it changed does.
+    fn retry(s: &mut SenderRole, file_id: u64) {
+        let f = s.files.get_mut(&file_id).unwrap();
+        let gen = f.m.gen();
+        let step = f.m.step(FileEvent::SendFailed {
+            gen,
+            end: SendEnd::Changed,
+        });
+        let FileStep::Retry(r) = step else {
+            panic!("{step:?}");
+        };
+        s.retried(file_id, r, "changed".into());
+    }
+
+    fn placing(s: &SenderRole, file_id: u64) -> bool {
+        s.files[&file_id].m.st() == FileSt::Placing
+    }
+
     /// A file in flight at `path`, with `digest` as its chunk list sent.
     fn in_flight(path: &str, digest: Option<FileDigest>) -> SFile {
         SFile {
             path: RelPath::new(path.as_bytes()).unwrap(),
-            gen: 0,
-            retries: 0,
-            append_from: None,
             // A file with a digest has had its list sent: number 1.
-            lists_sent: u32::from(digest.is_some()),
-            listed_gen: digest.is_some().then_some(0),
+            m: if digest.is_some() {
+                hashed_and_listed(SendFile::new(false))
+            } else {
+                SendFile::new(false)
+            },
+            append_from: None,
             digest: digest.map(Arc::new),
             hash_stat: None,
             cloned: None,
-            placing: false,
             bases: HashMap::new(),
             bases_held: 0,
             requested: HashSet::new(),
@@ -2634,7 +2677,6 @@ mod tests {
             task: None,
             digesting: None,
             verdicting: None,
-            answered: None,
             pending: None,
             started: None,
             #[cfg(feature = "test-hooks")]
@@ -2782,12 +2824,18 @@ mod tests {
             hash: [0; 32],
             chunks,
         };
-        let mut f = in_flight("a", Some(digest));
-        // Retried once: list 2 (generation 1) went out.
-        f.gen = 1;
-        f.lists_sent = 2;
-        f.listed_gen = Some(1);
-        s.files.insert(1, f);
+        s.files.insert(1, in_flight("a", Some(digest.clone())));
+        // Retried once: generation 1 is hashed, its list (2) waits for room.
+        retry(&mut s, 1);
+        let f = s.files.get_mut(&1).unwrap();
+        if let Some(task) = f.digesting.take() {
+            task.abort();
+        }
+        f.digest = Some(Arc::new(digest));
+        f.m.step(FileEvent::Hashed {
+            gen: 1,
+            end: HashEnd::Hashed,
+        });
         let need = |list| NeedChunks {
             file_id: 1,
             chunk_idx: vec![0, 1],
@@ -2800,17 +2848,14 @@ mod tests {
         assert_eq!(s.tasks.len(), 0, "a request about list 1 was served");
         assert!(s.files[&1].bases.is_empty(), "its basis was kept");
         assert_eq!(s.basis_held, 0);
+        let e = s.on_need(need(2)).unwrap_err();
+        assert!(e.to_string().starts_with("protocol error"), "{e:#}");
+        // List 2 goes out: list 1 is older, and list 3 never sent.
+        s.files.get_mut(&1).unwrap().m.step(FileEvent::ListSent);
+        s.on_need(need(1)).unwrap();
+        assert_eq!(s.tasks.len(), 0, "a request about list 1 was served");
         let e = s.on_need(need(3)).unwrap_err();
         assert!(e.to_string().starts_with("protocol error"), "{e:#}");
-        // Generation 2 is digested, its list not sent yet: list 2 is stale.
-        s.files.get_mut(&1).unwrap().gen = 2;
-        s.on_need(need(2)).unwrap();
-        assert_eq!(
-            s.tasks.len(),
-            0,
-            "a request about a superseded list was served"
-        );
-        s.files.get_mut(&1).unwrap().gen = 1;
         s.on_need(need(2)).unwrap();
         assert_eq!(
             s.tasks.len(),
@@ -2830,31 +2875,34 @@ mod tests {
         let key = s.ctx.key(&rel);
         std::fs::write(s.ctx.full_key(&key), b"content").unwrap();
         let (entry, ctime) = lstat_entry_with_ctime(&s.ctx.base, &key).unwrap();
-        let mut f = in_flight("a", Some(empty_digest()));
+        s.seen.insert(1);
+        s.files.insert(1, in_flight("a", Some(empty_digest())));
         // Retried once: generation 1 is digested (its stat is the source's
         // now), and its list waits for room; list 1 (generation 0) went out.
-        f.gen = 1;
-        f.retries = 1;
-        f.hash_stat = Some(freshness_of_entry(&entry, ctime));
-        f.lists_sent = 1;
-        f.listed_gen = Some(0);
-        s.seen.insert(1);
-        s.files.insert(1, f);
-        s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
-        assert!(!s.files[&1].placing, "placed on a verdict for an old list");
-        assert_eq!(s.files[&1].gen, 1, "a stale MayPlace started a retry");
-        // Generation 1's list goes out as list 2: list 1 is stale still.
+        retry(&mut s, 1);
         let f = s.files.get_mut(&1).unwrap();
-        f.lists_sent = 2;
-        f.listed_gen = Some(1);
+        if let Some(task) = f.digesting.take() {
+            task.abort();
+        }
+        f.digest = Some(Arc::new(empty_digest()));
+        f.hash_stat = Some(freshness_of_entry(&entry, ctime));
+        f.m.step(FileEvent::Hashed {
+            gen: 1,
+            end: HashEnd::Hashed,
+        });
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
-        assert!(!s.files[&1].placing, "placed on a verdict for an old list");
+        assert!(!placing(&s, 1), "placed on a verdict for an old list");
+        assert_eq!(s.files[&1].m.gen(), 1, "a stale MayPlace started a retry");
+        // Generation 1's list goes out as list 2: list 1 is stale still.
+        s.files.get_mut(&1).unwrap().m.step(FileEvent::ListSent);
+        s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
+        assert!(!placing(&s, 1), "placed on a verdict for an old list");
         // List 2 is the latest: unchanged source, placed (once the stat,
         // off the main loop, is done).
         s.on_may_place(MayPlace { file_id: 1, gen: 2 }).unwrap();
-        assert!(!s.files[&1].placing, "placed before the source was checked");
+        assert!(!placing(&s, 1), "placed before the source was checked");
         settle(&mut s, &mut done).await;
-        assert!(s.files[&1].placing);
+        assert!(placing(&s, 1));
         // A list never sent is a protocol error.
         assert!(s.on_may_place(MayPlace { file_id: 1, gen: 3 }).is_err());
     }
@@ -2870,11 +2918,11 @@ mod tests {
         s.files.insert(1, f);
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
         settle(&mut s, &mut done).await;
-        assert!(s.files[&1].placing);
+        assert!(placing(&s, 1));
         assert!(s.on_may_place(MayPlace { file_id: 1, gen: 1 }).is_err());
         assert!(s.files[&1].verdicting.is_none(), "a repeat started checks");
-        assert_eq!(s.files[&1].gen, 0, "a repeat started a retry");
-        assert!(s.files[&1].placing);
+        assert_eq!(s.files[&1].m.gen(), 0, "a repeat started a retry");
+        assert!(placing(&s, 1));
     }
 
     /// The digest of an empty file.
@@ -2895,8 +2943,6 @@ mod tests {
         let (entry, ctime) = lstat_entry_with_ctime(&s.ctx.base, &key).unwrap();
         let mut f = in_flight(path, Some(empty_digest()));
         f.hash_stat = Some(freshness_of_entry(&entry, ctime));
-        f.lists_sent = 1;
-        f.listed_gen = Some(0);
         f
     }
 
@@ -2912,9 +2958,9 @@ mod tests {
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
         assert!(s.files[&1].verdicting.is_some());
         // A retry meanwhile (e.g. a send task saw the file change).
-        s.retry(1, "changed".into());
+        retry(&mut s, 1);
         assert!(s.files[&1].verdicting.is_none(), "the checks still run");
-        assert_eq!(s.files[&1].gen, 1);
+        assert_eq!(s.files[&1].m.gen(), 1);
         // Generation 1 is digested (its own digest task is not under test)
         // and its list goes out; the old checks' result arrives late.
         let stat = listed(&s, "a").hash_stat;
@@ -2924,16 +2970,15 @@ mod tests {
         }
         f.digest = Some(Arc::new(empty_digest()));
         f.hash_stat = stat;
-        f.lists_sent = 2;
-        f.listed_gen = Some(1);
+        f.m = hashed_and_listed(f.m.clone());
         s.on_verdict(1, 0, 1, Verdict::Place);
-        assert!(!s.files[&1].placing, "placed on an old list's verdict");
+        assert!(!placing(&s, 1), "placed on an old list's verdict");
         s.on_verdict(1, 0, 1, Verdict::Changed("changed".into()));
-        assert_eq!(s.files[&1].retries, 1, "a late verdict retried again");
+        assert_eq!(s.files[&1].m.gen(), 1, "a late verdict retried again");
         // The new list's own checks still place it.
         s.on_may_place(MayPlace { file_id: 1, gen: 2 }).unwrap();
         settle(&mut s, &mut done).await;
-        assert!(s.files[&1].placing);
+        assert!(placing(&s, 1));
     }
 
     /// A file given up while its checks before placing run takes them with
