@@ -9,6 +9,7 @@ SYNOPSIS
     fileset check  [OPTIONS] PATH
     fileset list   [-v] [--manifest MPATH] PATH [PATTERN]
     fileset man    [--html] [fileset | irsync | irsync.toml]
+    fileset completions bash | zsh | fish | powershell
 
 DESCRIPTION
 
@@ -100,6 +101,13 @@ in the default browser, from the book that comes with irsync.
 Windows has no man. There fileset man opens the page in the offline book
 beside fileset.exe in the default browser, and prints the page as text over
 SSH, when the output is not a terminal, or when the book is missing.
+
+completions
+
+completions prints a tab completion script for bash, zsh, fish or PowerShell:
+the commands, their flags and file names. The install scripts load it from
+your shell's startup file or PowerShell profile; irsync completions in
+irsync's page says how to load it by hand.
 
 OPTIONS
 

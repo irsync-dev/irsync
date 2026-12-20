@@ -756,6 +756,11 @@ irsync man
   Show this page, or the page of the config file or of fileset. See
   irsync man.
 
+irsync completions
+
+  Print a tab completion script for bash, zsh, fish or PowerShell. See
+  irsync completions.
+
 irsync server, client, export, grant, id, config, show
 
   Manage servers, clients, exports, grants, identities and settings. See
@@ -1030,6 +1035,34 @@ the installer puts in the doc\book folder beside irsync.exe, in the default
 browser. Over SSH, when the output is not a terminal, or when the book is
 missing, it prints the page as text instead, through more on a terminal.
 irsync man > irsync.txt saves it.
+
+irsync completions
+
+    irsync completions bash | zsh | fish | powershell
+
+Prints a tab completion script for that shell. It completes commands, flags,
+the values of flags that take a fixed list, and file names where a path goes.
+It does not complete server names, exports or paths on a server.
+fileset completions does the same for fileset.
+
+The install script writes these scripts into ~/.local/share/irsync/shell and
+loads them from your shell's startup file. On Windows, install.ps1 writes the
+PowerShell one into the shell folder beside irsync.exe and loads it from your
+PowerShell profile. To load one by hand, in bash (in ~/.bashrc):
+
+    source <(irsync completions bash)
+
+In zsh, into a folder on fpath, before compinit runs:
+
+    irsync completions zsh > ~/.zfunc/_irsync
+
+In fish:
+
+    irsync completions fish > ~/.config/fish/completions/irsync.fish
+
+In PowerShell, in your profile:
+
+    irsync completions powershell | Out-String | Invoke-Expression
 
 MANAGEMENT COMMANDS
 
@@ -2006,6 +2039,12 @@ LIMITATIONS
   irsync --delete a.iso photos/ myserver:T/, the photos/ session deletes the
   T/a.iso that was just copied. rsync merges the sources into one list and
   does not. The same happens with a/ b/.
+- Tab completes nothing on a server. irsync completions completes commands,
+  flags and the files on this machine. It never asks a server, so
+  myserver:/srv/pho<Tab> completes nothing: type the path in full, or look it
+  up with irsync ls myserver:/srv/. This is on purpose: completing there would
+  connect to the server on every Tab, and hang while it is out of reach. Saved
+  server names are not completed either.
 - Linux, macOS and Windows, on x86_64 and aarch64, as client and as daemon.
   Windows has limits of its own; see Windows.
 - No extended attributes or ACLs. irsync copies neither; see

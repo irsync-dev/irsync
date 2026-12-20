@@ -11,9 +11,9 @@ use crate::cli::progress::render::Geometry;
 use crate::cli::progress::screen::{LogWriter, Screen, WriterTerm};
 use crate::cli::progress::Reporter;
 use crate::cli::{
-    Args, ClientArgs, ClientCmd, Command, ConfigArgs, ConfigCmd, DaemonArgs, ExportArgs, ExportCmd,
-    FilesArgs, GrantArgs, GrantCmd, IdArgs, IdCmd, IdName, IndexArgs, LogArgs, PairArgs,
-    RemoteArgs, ServerAddArgs, ServerArgs, ServerCmd,
+    Args, ClientArgs, ClientCmd, Command, CompletionShell, ConfigArgs, ConfigCmd, DaemonArgs,
+    ExportArgs, ExportCmd, FilesArgs, GrantArgs, GrantCmd, IdArgs, IdCmd, IdName, IndexArgs,
+    LogArgs, PairArgs, RemoteArgs, ServerAddArgs, ServerArgs, ServerCmd,
 };
 use crate::ssh::onboard::SetupFlags;
 use anyhow::{bail, Context};
@@ -111,6 +111,7 @@ pub fn main() {
             let opts = SyncOptions::for_command(&args);
             exit_after_capture(run_remote(r, &opts));
         }
+        Some(Command::Completions { shell }) => std::process::exit(run_completions(*shell)),
         Some(Command::SshInfo) => std::process::exit(setup::run_ssh_info(files)),
         Some(Command::SshSetup {
             client,
@@ -420,6 +421,19 @@ fn combine_exit_codes(outcomes: &[Outcome], failed: usize, total: usize) -> i32 
         24
     } else {
         0
+    }
+}
+
+/// Prints the completion script; a reader that stops early (`| head`) is
+/// not an error.
+fn run_completions(shell: CompletionShell) -> i32 {
+    use std::io::Write;
+    match std::io::stdout().lock().write_all(&shell.script()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("irsync: completions: {e}");
+            1
+        }
+        _ => 0,
     }
 }
 

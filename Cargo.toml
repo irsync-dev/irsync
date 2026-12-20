@@ -84,7 +84,10 @@ ssh-key = { version = "0.7", features = ["ed25519", "encryption", "getrandom", "
 rusqlite = { version = "0.43", features = ["bundled"] }
 jwalk = "0.9"
 nix = "0.32"
-clap = { version = "4", features = ["derive"] }
+# `string`: the completion scripts copy commands by name (cli.rs, without_hidden).
+clap = { version = "4", features = ["derive", "string"] }
+# `irsync completions` and `fileset completions` (ADR-0054).
+clap_complete = "4"
 toml = "1"
 toml_edit = "0.25"
 url = { version = "2", features = ["serde"] }

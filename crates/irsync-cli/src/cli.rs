@@ -865,6 +865,16 @@ pub enum Command {
     /// same command does on the server itself.
     #[command(after_help = examples::REMOTE, arg_required_else_help = true)]
     Remote(RemoteArgs),
+    /// Print a tab completion script for bash, zsh, fish or PowerShell.
+    ///
+    /// The installer writes it into the shell files it keeps in
+    /// ~/.local/share/irsync/shell (on Windows, in the shell folder beside
+    /// irsync.exe), which the shell's startup file loads. By hand, in bash:
+    /// `source <(irsync completions bash)`.
+    Completions {
+        /// The shell the script is for.
+        shell: CompletionShell,
+    },
     /// What `pair` reads first on a server: this irsync's version, the
     /// protocols and pair command versions it speaks, and whether this
     /// machine has the daemon role, one `key=value` line each. Reads only.
@@ -2101,6 +2111,70 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         verbose: args.log.verbose,
         quiet: args.log.quiet,
     }
+}
+
+/// A shell that `irsync completions` writes a script for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    #[value(name = "powershell")]
+    PowerShell,
+}
+
+impl CompletionShell {
+    /// The completion script for irsync's whole command line.
+    pub fn script(self) -> Vec<u8> {
+        let shell = match self {
+            CompletionShell::Bash => clap_complete::Shell::Bash,
+            CompletionShell::Zsh => clap_complete::Shell::Zsh,
+            CompletionShell::Fish => clap_complete::Shell::Fish,
+            CompletionShell::PowerShell => clap_complete::Shell::PowerShell,
+        };
+        let mut out = Vec::new();
+        let mut cmd = without_hidden(&Args::command_tree());
+        clap_complete::generate(shell, &mut cmd, "irsync", &mut out);
+        out
+    }
+}
+
+/// A copy of `c` without its hidden commands and flags, at every level, for
+/// the completion scripts: clap_complete offers hidden ones too. It keeps
+/// what completing needs: the name, the help line, the visible aliases, the
+/// arguments and their groups. No other argument names a hidden one.
+fn without_hidden(c: &clap::Command) -> clap::Command {
+    let args: Vec<clap::Arg> = c
+        .get_arguments()
+        .filter(|a| !a.is_hide_set())
+        .cloned()
+        .collect();
+    let kept = |id: &&clap::Id| args.iter().any(|a| a.get_id() == *id);
+    // The group clap derives for each struct of flags names every flag in
+    // it, hidden ones too.
+    let groups = c.get_groups().map(|g| {
+        clap::ArgGroup::new(g.get_id().clone())
+            .args(g.get_args().filter(kept).cloned())
+            .multiple(g.clone().is_multiple())
+    });
+    let mut out = clap::Command::new(c.get_name().to_string())
+        .visible_aliases(
+            c.get_visible_aliases()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+        .args(args.clone())
+        .groups(groups.collect::<Vec<_>>())
+        .disable_help_subcommand(c.is_disable_help_subcommand_set())
+        .disable_help_flag(true)
+        .disable_version_flag(true);
+    if let Some(about) = c.get_about() {
+        out = out.about(about.clone());
+    }
+    for sub in c.get_subcommands().filter(|s| !s.is_hide_set()) {
+        out = out.subcommand(without_hidden(sub));
+    }
+    out
 }
 
 #[cfg(test)]

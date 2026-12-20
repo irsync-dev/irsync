@@ -28,6 +28,37 @@ pub enum Command {
     List(ListArgs),
     /// Show the manual: fileset(1), or the page named (--man, help --man and help --full do the same)
     Man(irsync_man::ManArgs),
+    /// Print a tab completion script for bash, zsh, fish or PowerShell
+    Completions {
+        /// The shell the script is for
+        shell: CompletionShell,
+    },
+}
+
+/// A shell that `fileset completions` writes a script for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    #[value(name = "powershell")]
+    PowerShell,
+}
+
+impl CompletionShell {
+    /// The completion script for fileset's whole command line.
+    pub fn script(self) -> Vec<u8> {
+        use clap::CommandFactory;
+        let shell = match self {
+            CompletionShell::Bash => clap_complete::Shell::Bash,
+            CompletionShell::Zsh => clap_complete::Shell::Zsh,
+            CompletionShell::Fish => clap_complete::Shell::Fish,
+            CompletionShell::PowerShell => clap_complete::Shell::PowerShell,
+        };
+        let mut out = Vec::new();
+        clap_complete::generate(shell, &mut Cli::command(), "fileset", &mut out);
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

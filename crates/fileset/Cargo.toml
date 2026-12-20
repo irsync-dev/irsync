@@ -19,6 +19,7 @@ esh-version = { workspace = true }
 irsync-glob = { workspace = true }
 irsync-man = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 blake3 = { workspace = true }
 rusqlite = { workspace = true }
 fjall = { workspace = true }

@@ -31,6 +31,7 @@ minisign-verify = { workspace = true }
 tracing = { workspace = true }
 tempfile = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 url = { workspace = true }
 # Only to check a downloaded release tarball against sha256.sum.
 sha2 = { workspace = true }
