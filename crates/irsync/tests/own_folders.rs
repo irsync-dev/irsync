@@ -51,8 +51,11 @@ fn layout(dir: &Path) -> (PathBuf, OwnFolders) {
 fn a_folder_that_holds_an_own_folder_or_lies_inside_the_state_conflicts() {
     let dir = tempfile::tempdir().unwrap();
     let (home, own) = layout(dir.path());
+    // The root of the drive the test folder is on: on Windows, `/` may be
+    // another drive's.
+    let root = home.ancestors().last().unwrap().to_path_buf();
     for p in [
-        PathBuf::from("/"),
+        root,
         home.clone(),
         home.join(".config"),
         home.join(".config/irsync"),
