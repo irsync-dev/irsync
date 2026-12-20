@@ -928,9 +928,14 @@ Facts from the measurements above, each a place where time goes:
   cache deleted before it saved. Unpacking the same files with the cache
   takes 11 to 13 s. Since #610 the Windows job's cache keeps them
   (`cache-all-crates`), and clippy starts compiling within 2 s.
-- **The `aarch64-pc-windows-msvc` release build takes 11 minutes**, against
-  2 to 6 for the others: dist has no arm64 Windows build, so its x86_64
-  build runs emulated.
+- **The `aarch64-pc-windows-msvc` release build took 26 to 34 minutes**,
+  against 3 to 15 for the others. Its build took 3 of them. The installer's
+  own tests took the rest: each of their 60 or so starts of Windows
+  PowerShell 5.1 took about 22 s on `windows-11-arm` while Defender
+  scanned it. Since #988 the job first asks Defender to stop real-time
+  scanning, and those tests take 2 to 4 minutes. Tamper Protection on that
+  runner keeps the scanning on, yet the starts take under a second after
+  the request: measured, not explained.
 - **Every code change ran CI twice**: on the pull request and again on
   `main` after the merge, about 90 runner-minutes each time (88 and 92
   for #591). In 43 of 80 merges, `main` had not moved since the pull

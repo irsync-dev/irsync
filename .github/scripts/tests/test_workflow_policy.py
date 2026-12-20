@@ -641,6 +641,18 @@ class CiWorkflowTests(unittest.TestCase):
             check(yaml.safe_load(f), ".github/build-setup.yml")
         self.assertTrue(os.access(os.path.join(ROOT, ".github", "unzip", "unzip"), os.X_OK))
 
+    def test_release_build_quiets_defender_before_it_builds(self):
+        # Windows PowerShell 5.1 starts about 22 s each time on windows-11-arm
+        # unless this step runs early; the installer tests start it about 60
+        # times (#988).
+        steps = jobs(self.ci)["release-build"]["steps"]
+        names = [s.get("name") for s in steps]
+        quiet = names.index("Quiet Defender for the PowerShell tests")
+        self.assertEqual(steps[quiet]["if"], "runner.os == 'Windows'")
+        self.assertEqual(steps[quiet]["shell"], "pwsh")
+        self.assertIn("Set-MpPreference -DisableRealtimeMonitoring $true", steps[quiet]["run"])
+        self.assertLess(quiet, names.index("Build the release artifacts"))
+
     def test_jobs_install_uv_before_its_programs(self):
         # A stand-in foo.sh needs uv for its foo.py (#389). Every job that
         # runs one installs uv in an earlier step. release.yml is dist's;

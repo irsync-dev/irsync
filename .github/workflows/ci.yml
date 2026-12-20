@@ -388,6 +388,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # On windows-11-arm every start of Windows PowerShell 5.1 took about
+      # 22 s while Defender scanned it, and the installer tests start it
+      # about 60 times: 15 to 25 minutes of the job. After this step a start
+      # takes under a second, and the tests 2 to 4 minutes, although Tamper
+      # Protection there keeps real-time scanning on (measured, not
+      # explained; #988). On windows-2025 it turns the scanning off. Early
+      # in the job, because the first start after it is still slow. A
+      # failure only warns: it makes the job slower, not wrong.
+      - name: Quiet Defender for the PowerShell tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop }
+          catch { Write-Warning "Set-MpPreference failed, so the installer tests run slowly: $_" }
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
           # rustup's own folder, new and empty, for this and every later step:
