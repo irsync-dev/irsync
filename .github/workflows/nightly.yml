@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: uv@0.13.8
           fallback: none
@@ -86,7 +86,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: fuzz
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-fuzz@0.13.2
           fallback: cargo-install
@@ -125,7 +125,7 @@ jobs:
           persist-credentials: false
       # uv runs the Python programs (foo.py behind foo.sh, #389).
       - name: Install uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: uv@0.13.8
           fallback: none
@@ -158,7 +158,7 @@ jobs:
           rustc --version
       # tools/dev-setup.sh reads cargo-llvm-cov's version from here.
       - name: Install cargo-nextest, cargo-llvm-cov and uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.151,cargo-llvm-cov@0.9.4,uv@0.13.8
           fallback: none

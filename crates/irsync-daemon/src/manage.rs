@@ -8,3 +8,4 @@ pub mod clients;
 pub mod config;
 pub mod exports;
 pub mod grants;
+pub mod pairing;

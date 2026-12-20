@@ -12,6 +12,7 @@ fn main() {
         "irsync/v1",
         "irsync/index/v1",
         "irsync/capture/v1",
+        "irsync/state/v1",
         "irsync/config",
     ]
     .iter()
