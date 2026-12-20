@@ -463,8 +463,7 @@ class InstallTest(unittest.TestCase):
         # The old copy, once free, goes at the next run.
         self.assertEqual(self.run_installer(shell).returncode, 0)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
-                         ["doc", "fileset.exe", "irsync.exe"])
-
+                         ["doc", "fileset.exe", "irsync.exe", "shell"])
 
     # Tab completion: shell\irsync.ps1 and the line in each profile.
 
