@@ -82,6 +82,8 @@ pub(crate) struct AddrFile {
     /// Set by `remove`; held while writing, so no writer brings the file
     /// back once it is gone.
     stopped: Arc<Mutex<bool>>,
+    /// The writer for the endpoint the daemon accepts on.
+    writer: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
 impl AddrFile {
@@ -95,6 +97,7 @@ impl AddrFile {
             state,
             pid,
             stopped: Arc::default(),
+            writer: Arc::default(),
         }
     }
 
@@ -111,10 +114,11 @@ impl AddrFile {
         true
     }
 
-    /// Keeps the file current for `ep` until it closes or the daemon stops.
+    /// Keeps the file current for `ep` until it closes or the daemon stops,
+    /// or until this is called again, as after a reload.
     pub(crate) fn spawn_writer(&self, ep: Endpoint) {
         let file = self.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let mut watch = ep.watch_addr();
             while file.publish(&watch.get()) {
                 tokio::select! {
@@ -123,6 +127,10 @@ impl AddrFile {
                 }
             }
         });
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(before) = writer.replace(task.abort_handle()) {
+            before.abort();
+        }
     }
 
     /// Removes the file, if it still holds this daemon's pid, and stops

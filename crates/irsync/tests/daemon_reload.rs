@@ -168,6 +168,231 @@ async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
     }
 }
 
+/// A daemon on a fixed port, and what a test needs to reload it.
+struct Fixed {
+    _dir: tempfile::TempDir,
+    paths: Paths,
+    /// The config, `listen` on the fixed port included.
+    text: String,
+    id: EndpointId,
+    addr: SocketAddr,
+    notify: Arc<tokio::sync::Notify>,
+    bound: tokio::sync::mpsc::UnboundedReceiver<Vec<SocketAddr>>,
+    max_dormant: Arc<std::sync::atomic::AtomicU32>,
+    shutdown: tokio_util::sync::CancellationToken,
+    run: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Fixed {
+    async fn start(clients: &[EndpointId]) -> Fixed {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_dir = dir.path().join("cfg");
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = Paths::resolve(Some(&cfg_dir.join("irsync.toml")));
+        let identity = cfg_dir.join("daemon_ed25519");
+        let secret = irsync_engine::identity::generate_openssh(&identity, "irsync-daemon").unwrap();
+        // Port 0 picks a free port; the config then names it.
+        let mut opts = irsync_engine::net::EndpointOpts {
+            secret,
+            publish: true,
+            ..offline_opts()
+        };
+        let first = build_endpoint(opts.clone()).await.unwrap();
+        let (id, addr) = (first.id(), first.bound_sockets()[0]);
+        opts.bind_addrs = vec![addr];
+        let text = config_text(&identity, &dir.path().join("state"), &data, clients)
+            .replace("127.0.0.1:0", &addr.to_string());
+        irsync_engine::fs::private::write(&paths.config, &text).unwrap();
+        let settings = Config::load(&paths).unwrap().settings;
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let (tx, bound) = tokio::sync::mpsc::unbounded_channel();
+        let authz = Arc::new(FileAuthorizer::new(paths.clone()));
+        let daemon = Daemon::with_home(&settings, authz, first, None)
+            .unwrap()
+            .bound_with(opts)
+            .with_reload(Reloader {
+                paths: paths.clone(),
+                pass: PassphraseSource::default(),
+                listen: vec![],
+                notify: notify.clone(),
+                announce: Arc::new(move |ep: &Endpoint| {
+                    let _ = tx.send(ep.bound_sockets());
+                }),
+            });
+        let max_dormant = daemon.max_dormant_sessions();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let run = tokio::spawn(daemon.run(shutdown.clone()));
+        Fixed {
+            _dir: dir,
+            paths,
+            text,
+            id,
+            addr,
+            notify,
+            bound,
+            max_dormant,
+            shutdown,
+            run,
+        }
+    }
+
+    /// Reloads with `from` replaced by `to` in the config; returns the
+    /// sockets the daemon announces then.
+    async fn reload(&mut self, from: &str, to: &str) -> Vec<SocketAddr> {
+        self.signal(from, to);
+        within(self.bound.recv()).await.expect("an announcement")
+    }
+
+    /// The first half of [`Fixed::reload`]: waits for nothing.
+    fn signal(&self, from: &str, to: &str) {
+        assert!(self.text.contains(from));
+        let text = self.text.replace(from, to);
+        irsync_engine::fs::private::write(&self.paths.config, &text).unwrap();
+        self.notify.notify_one();
+    }
+
+    async fn connect(&self, client: &Endpoint) -> iroh::endpoint::Connection {
+        within(client.connect(dial(self.id, self.addr), irsync_proto::ALPN))
+            .await
+            .unwrap()
+    }
+
+    async fn stop(self) {
+        self.shutdown.cancel();
+        within(self.run).await.unwrap().unwrap();
+    }
+}
+
+/// On a fixed port, a setting that needs no new endpoint applies without
+/// one: connections go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_port_reload_keeps_the_endpoint_when_it_can() {
+    let client = loopback_endpoint().await;
+    let mut d = Fixed::start(&[client.id()]).await;
+    let early = d.connect(&client).await;
+    let addrs = d
+        .reload(
+            "idle_timeout = \"5m\"",
+            "idle_timeout = \"6m\"\nmax_dormant_sessions_per_key = 3",
+        )
+        .await;
+    assert_eq!(addrs, [d.addr]);
+    let max = d.max_dormant.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(max, 3, "the setting applies");
+    assert_eq!(within(list_exports(&early)).await, ["data"]);
+    assert!(early.close_reason().is_none());
+    d.stop().await;
+}
+
+/// On a fixed port, a setting of the endpoint applies through a new one on
+/// the same port. The connections of the old one are closed, in a way
+/// that makes a sync reconnect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_port_reload_takes_the_port_over() {
+    let client = loopback_endpoint().await;
+    let mut d = Fixed::start(&[client.id()]).await;
+    let early = d.connect(&client).await;
+    let addrs = d
+        .reload("portmap = false", "portmap = false\ncongestion = \"cubic\"")
+        .await;
+    assert_eq!(addrs, [d.addr]);
+    let reason = within(early.closed()).await;
+    if let iroh::endpoint::ConnectionError::ApplicationClosed(c) = &reason {
+        assert_eq!(c.error_code, 0u32.into(), "no final close: {reason}");
+    }
+    let again = d.connect(&client).await;
+    assert_eq!(within(list_exports(&again)).await, ["data"]);
+    d.stop().await;
+}
+
+/// An endpoint retired by an earlier reload may still hold a port that the
+/// config goes back to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reload_back_to_a_port_still_in_retirement_takes_it() {
+    let (client, client2) = (loopback_endpoint().await, loopback_endpoint().await);
+    let mut d = Fixed::start(&[client.id(), client2.id()]).await;
+    // Keeps the first endpoint open once it is retired.
+    let early = d.connect(&client).await;
+    let fixed = d.addr.to_string();
+    let addrs = d.reload(&fixed, "127.0.0.1:0").await;
+    assert_ne!(addrs, [d.addr]);
+    assert!(early.close_reason().is_none());
+    let addrs = d.reload(&fixed, &fixed).await;
+    assert_eq!(addrs, [d.addr]);
+    let again = d.connect(&client2).await;
+    assert_eq!(within(list_exports(&again)).await, ["data"]);
+    d.stop().await;
+}
+
+/// A new address that cannot be bound fails the reload before the old
+/// endpoint is touched: its connections go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_port_reload_with_a_bad_new_address_costs_nothing() {
+    let client = loopback_endpoint().await;
+    let mut d = Fixed::start(&[client.id()]).await;
+    let early = d.connect(&client).await;
+    // An address this machine does not have (RFC 3849), beside its own.
+    let fixed = format!("\"{}\"", d.addr);
+    d.signal(
+        &format!("[{fixed}]"),
+        &format!("[{fixed}, \"[2001:db8::1]:47999\"]\nmax_dormant_sessions_per_key = 3"),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(d.bound.try_recv().is_err(), "nothing to announce");
+    let max = d.max_dormant.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(max, 25, "a failed reload changes no setting");
+    assert_eq!(within(list_exports(&early)).await, ["data"]);
+    d.stop().await;
+}
+
+/// Every IPv6 address joins the port the daemon has on IPv4: its own IPv4
+/// socket is not taken for someone else's.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_port_reload_adds_the_other_family() {
+    if std::net::UdpSocket::bind("[::1]:0").is_err() {
+        eprintln!("skipping: no IPv6 here");
+        return;
+    }
+    let client = loopback_endpoint().await;
+    let mut d = Fixed::start(&[client.id()]).await;
+    let fixed = format!("\"{}\"", d.addr);
+    let both = format!("[{fixed}, \"[::]:{}\"]", d.addr.port());
+    let addrs = d.reload(&format!("[{fixed}]"), &both).await;
+    assert_eq!(addrs.len(), 2, "{addrs:?}");
+    assert!(addrs.iter().all(|a| a.port() == d.addr.port()), "{addrs:?}");
+    d.stop().await;
+}
+
+/// A reload that gave the port up and then cannot bind goes back to the
+/// endpoint it had. Linux only: the second loopback address is there
+/// without setting it up.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_port_reload_that_fails_restores_the_old_endpoint() {
+    let client = loopback_endpoint().await;
+    let mut d = Fixed::start(&[client.id()]).await;
+    let early = d.connect(&client).await;
+    // Someone else has the port on another address, so every address fails.
+    let port = d.addr.port();
+    let _other = std::net::UdpSocket::bind(("127.0.0.2", port)).unwrap();
+    let addrs = d
+        .reload(
+            &format!("[\"{}\"]", d.addr),
+            &format!("[\"0.0.0.0:{port}\"]\nmax_dormant_sessions_per_key = 3"),
+        )
+        .await;
+    assert_eq!(addrs, [d.addr], "the old sockets");
+    let max = d.max_dormant.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(max, 25, "a failed reload changes no setting");
+    within(early.closed()).await;
+    let again = d.connect(&client).await;
+    assert_eq!(within(list_exports(&again)).await, ["data"]);
+    d.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_applies_relay_guard() {
     let dir = tempfile::tempdir().unwrap();

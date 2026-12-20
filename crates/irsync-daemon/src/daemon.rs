@@ -40,7 +40,7 @@ use irsync_engine::net::frame::{read_msg_tapped, write_msg_tapped};
 use irsync_engine::net::relay_guard::PublicRelays;
 use irsync_engine::net::relay_guard::{guard_for, selected_classes, wait_allowed, RelayGuard};
 use irsync_engine::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
-use irsync_engine::net::{build_endpoint, daemon_endpoint_opts, finish_answer};
+use irsync_engine::net::{build_endpoint, daemon_endpoint_opts, finish_answer, EndpointOpts};
 use irsync_engine::options::Direction;
 use irsync_engine::session::engine::{serve_daemon, Place, HELLO_TIMEOUT};
 use irsync_engine::session::reconnect::close_on_public;
@@ -170,13 +170,27 @@ pub struct Reloader {
 }
 
 pub struct Daemon {
-    endpoint: Endpoint,
+    /// `None` only while a reload binds its port anew, or after that failed.
+    endpoint: Option<Endpoint>,
     shared: Arc<Shared>,
     /// Indexes opened by `new` whose background tasks `run` starts.
     startup: Vec<(String, Export, IndexHandle)>,
     reload: Option<Reloader>,
     /// The settings read once at start, which a reload cannot change.
     started: StartOnly,
+    /// What `endpoint` was built from, when known (see [`Daemon::bound_with`]).
+    bound: Option<EndpointOpts>,
+    /// Endpoints that reloads replaced and that may still be open.
+    retired: Vec<Retired>,
+}
+
+/// An endpoint in retirement. It holds no copy of the endpoint: a port is
+/// free only once every copy is gone.
+struct Retired {
+    sockets: Vec<SocketAddr>,
+    /// Ends the retirement early.
+    stop: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
 }
 
 /// The settings a daemon reads once, at start: a reload that finds them
@@ -310,12 +324,21 @@ impl Daemon {
             }
         }
         Ok(Daemon {
-            endpoint,
+            endpoint: Some(endpoint),
             shared,
             startup,
             reload: None,
             started: StartOnly::of(settings),
+            bound: None,
+            retired: Vec::new(),
         })
+    }
+
+    /// Tells the daemon what its endpoint was built from, so a reload on the
+    /// same port can keep the endpoint, or go back to it.
+    pub fn bound_with(mut self, opts: EndpointOpts) -> Daemon {
+        self.bound = Some(opts);
+        self
     }
 
     /// Makes the daemon re-read its settings when `reload.notify` is signalled.
@@ -325,7 +348,9 @@ impl Daemon {
     }
 
     pub fn endpoint(&self) -> &Endpoint {
-        &self.endpoint
+        self.endpoint
+            .as_ref()
+            .expect("only a running reload takes the endpoint")
     }
 
     /// Counter of successfully decoded Hello messages.
@@ -427,8 +452,12 @@ impl Daemon {
         }
         let mut live = Arc::new(AtomicUsize::new(0));
         // Each session's span carries it; a reload may change it.
-        let mut local_id: Arc<str> = self.endpoint.id().to_string().into();
+        let mut local_id: Arc<str> = self.endpoint().id().to_string().into();
         loop {
+            let Some(endpoint) = &self.endpoint else {
+                anyhow::bail!("no endpoint to accept on");
+            };
+            let local = endpoint.id();
             let reload = async {
                 match &self.reload {
                     Some(r) => r.notify.notified().await,
@@ -437,14 +466,13 @@ impl Daemon {
             };
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                inc = self.endpoint.accept() => {
+                inc = endpoint.accept() => {
                     let Some(inc) = inc else { break };
                     let shared = self.shared.clone();
                     let local_id = local_id.clone();
                     // This endpoint's, which a reload may replace before the
                     // session starts.
-                    let bound = self.endpoint.bound_sockets();
-                    let local = self.endpoint.id();
+                    let bound = endpoint.bound_sockets();
                     let live = Live::enter(&live);
                     tokio::spawn(async move {
                         let _live = live;
@@ -454,23 +482,41 @@ impl Daemon {
                     });
                 }
                 _ = reload => match self.rebind().await {
-                    Ok(endpoint) => {
-                        let old = std::mem::replace(&mut self.endpoint, endpoint);
-                        local_id = self.endpoint.id().to_string().into();
+                    Ok(Some(new)) => {
+                        local_id = new.id().to_string().into();
                         let old_live = std::mem::replace(&mut live, Arc::new(AtomicUsize::new(0)));
-                        tokio::spawn(retire(old, old_live, self.shared.tasks.clone()));
+                        if let Some(old) = self.endpoint.replace(new) {
+                            let stop = self.shared.tasks.child_token();
+                            self.retired.push(Retired {
+                                sockets: old.bound_sockets(),
+                                stop: stop.clone(),
+                                task: tokio::spawn(retire(old, old_live, stop)),
+                            });
+                        }
+                    }
+                    Ok(None) => {}
+                    // Nothing left to accept on: better gone, so that a
+                    // service manager starts it again.
+                    Err(e) if self.endpoint.is_none() => {
+                        return Err(e.context("a reload left the daemon without an endpoint"));
                     }
                     Err(e) => tracing::warn!("reload failed, keeping the current settings: {e:#}"),
                 },
             }
         }
-        self.endpoint.close().await;
+        if let Some(endpoint) = self.endpoint.take() {
+            endpoint.close().await;
+        }
         Ok(())
     }
 
     /// Re-reads the config and binds a new endpoint from its `[daemon]`
     /// table, applying the settings that need no endpoint on the way.
-    async fn rebind(&self) -> Result<Endpoint> {
+    /// `None`: the endpoint stays. It does when the config keeps it on a
+    /// fixed port it holds and nothing else about it changed. When something
+    /// else did, the old endpoint is closed first, since two cannot
+    /// share a port; its syncs reconnect and resume.
+    async fn rebind(&mut self) -> Result<Option<Endpoint>> {
         let r = self.reload.as_ref().context("no reload source")?;
         tracing::info!(config = %r.paths.config.display(), "reloading settings");
         let mut settings = Config::load(&r.paths)?.settings;
@@ -481,19 +527,37 @@ impl Daemon {
             allow_open: settings.unsafe_config_allowed,
             ..r.pass.clone()
         };
-        let endpoint = endpoint_from_settings(&settings, &pass).await?;
-        // The new endpoint's sockets took their size now, from today's limits.
-        self.shared
-            .hosting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .socket_buffers = probe_socket_buffers();
-        if endpoint.id() != self.endpoint.id() {
-            tracing::warn!(
-                old = %self.endpoint.id(),
-                new = %endpoint.id(),
-                "the daemon identity changed: clients must use the new id"
-            );
+        let opts = opts_from_settings(&settings, &pass).await?;
+        let announce = r.announce.clone();
+        let old_id = self.endpoint().id();
+        let held = self.endpoint().bound_sockets();
+        let current = holds_any(&held, &opts.bind_addrs);
+        // Sockets take their size from the kernel's limits when they are made:
+        // a changed limit needs new ones.
+        let buffers = irsync_engine::net::udp_buffers::probe();
+        let keep = current
+            && self.shared.hosting().socket_buffers == buffers
+            && self.bound.as_ref().is_some_and(|b| b.same_endpoint(&opts));
+        let new = if keep {
+            None
+        } else {
+            Some(self.take_over(&opts, current).await?)
+        };
+        self.bound = Some(opts);
+        if let Some(new) = &new {
+            // Its sockets took their size now, from today's limits.
+            self.shared
+                .hosting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .socket_buffers = probe_socket_buffers();
+            if new.id() != old_id {
+                tracing::warn!(
+                    old = %old_id,
+                    new = %new.id(),
+                    "the daemon identity changed: clients must use the new id"
+                );
+            }
         }
         for warning in self.started.changed_in(&settings) {
             tracing::warn!("{warning}");
@@ -502,8 +566,100 @@ impl Daemon {
         // Log first, announce last: the `listening on:` line tells a watcher
         // the reload is done, so everything the reload logs must precede it.
         tracing::info!("settings reloaded");
-        (r.announce)(&endpoint);
-        Ok(endpoint)
+        announce(new.as_ref().unwrap_or_else(|| self.endpoint()));
+        Ok(new)
+    }
+
+    /// Binds an endpoint from `opts`, first closing whichever of the
+    /// daemon's own endpoints holds a port it needs; `current` says whether
+    /// the one it accepts on does. When the bind fails then, that one is
+    /// bound again as it was.
+    async fn take_over(&mut self, opts: &EndpointOpts, current: bool) -> Result<Endpoint> {
+        self.retired.retain(|r| !r.task.is_finished());
+        let mut ours = self.endpoint().bound_sockets();
+        ours.extend(self.retired.iter().flat_map(|r| &r.sockets));
+        // A mistake in `listen` must not cost the running syncs: try the
+        // addresses that are not ours before anything is closed.
+        for addr in &opts.bind_addrs {
+            // A plain socket on every IPv6 address covers IPv4 too, so it would
+            // run into our own IPv4 socket on that port.
+            let clashes = addr.is_ipv6()
+                && addr.ip().is_unspecified()
+                && ours.iter().any(|o| o.port() == addr.port());
+            if !clashes && !holds_any(&ours, &[*addr]) {
+                std::net::UdpSocket::bind(addr).with_context(|| format!("listen on {addr}"))?;
+            }
+        }
+        let mut wait = Duration::ZERO;
+        for old in &mut self.retired {
+            if holds_any(&old.sockets, &opts.bind_addrs) {
+                tracing::info!("closing a retired endpoint: its port is needed again");
+                old.stop.cancel();
+                let _ = (&mut old.task).await;
+                wait = FREED_PORT_WAIT;
+            }
+        }
+        self.retired.retain(|r| !r.task.is_finished());
+        if !current {
+            return bind_freed(opts, wait).await;
+        }
+        tracing::info!("closing the endpoint to bind its port anew; running syncs reconnect");
+        if let Some(old) = self.endpoint.take() {
+            old.close().await;
+        }
+        let e = match bind_freed(opts, FREED_PORT_WAIT).await {
+            Ok(endpoint) => return Ok(endpoint),
+            Err(e) => e,
+        };
+        if let Some(before) = &self.bound {
+            match bind_freed(before, 4 * FREED_PORT_WAIT).await {
+                Ok(endpoint) => {
+                    if let Some(r) = &self.reload {
+                        (r.announce)(&endpoint);
+                    }
+                    self.endpoint = Some(endpoint);
+                }
+                Err(again) => tracing::error!("binding the old endpoint again: {again:#}"),
+            }
+        }
+        Err(e)
+    }
+}
+
+/// How long a reload waits for the port of an endpoint it closed: the
+/// connection handlers may hold the socket a moment longer.
+const FREED_PORT_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether one of the sockets `bound` stands in the way of binding `wanted`:
+/// the same fixed port of the same family, on the same address or with
+/// either side on every address.
+fn holds_any(bound: &[SocketAddr], wanted: &[SocketAddr]) -> bool {
+    wanted.iter().any(|w| {
+        bound.iter().any(|b| {
+            w.port() != 0
+                && w.port() == b.port()
+                && w.is_ipv4() == b.is_ipv4()
+                && (w.ip() == b.ip() || w.ip().is_unspecified() || b.ip().is_unspecified())
+        })
+    })
+}
+
+/// Binds an endpoint, trying again for up to `wait` while an address is in use.
+async fn bind_freed(opts: &EndpointOpts, wait: Duration) -> Result<Endpoint> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let e = match build_endpoint(opts.clone()).await {
+            Ok(endpoint) => return Ok(endpoint),
+            Err(e) => anyhow::Error::from(e),
+        };
+        let in_use = e.chain().any(|c| {
+            c.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+        });
+        if !in_use || tokio::time::Instant::now() >= deadline {
+            return Err(e);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -1623,9 +1779,9 @@ fn load_identity(path: &Path, pass: &PassphraseSource) -> Result<SecretKey> {
     }
 }
 
-/// The daemon's endpoint for `settings`: its identity, listen sockets,
-/// relay, discovery and port mapping.
-async fn endpoint_from_settings(settings: &Settings, pass: &PassphraseSource) -> Result<Endpoint> {
+/// What the daemon's endpoint for `settings` is built from: its identity,
+/// listen sockets, relay, discovery and port mapping.
+async fn opts_from_settings(settings: &Settings, pass: &PassphraseSource) -> Result<EndpointOpts> {
     let secret = load_identity(&settings.daemon.identity, pass)?;
     let bind_addrs = listen_sockets(&settings.daemon.listen).await?;
     let opts = daemon_endpoint_opts(&settings.daemon, secret, bind_addrs);
@@ -1634,7 +1790,7 @@ async fn endpoint_from_settings(settings: &Settings, pass: &PassphraseSource) ->
             "dht is enabled but relays are disabled: DHT records will carry no addresses"
         );
     }
-    Ok(build_endpoint(opts).await?)
+    Ok(opts)
 }
 
 /// Runs the daemon: clients, exports and grants are re-read from the config
@@ -1689,7 +1845,8 @@ pub async fn run_from_settings(
             );
         }
     }
-    let endpoint = endpoint_from_settings(&settings, pass).await?;
+    let opts = opts_from_settings(&settings, pass).await?;
+    let endpoint = build_endpoint(opts.clone()).await?;
     // Printed only once startup can no longer fail (and again after every
     // reload): a parent process that reads these lines may dial at once.
     // `daemon.addr` follows each endpoint's address for `ssh-setup`.
@@ -1712,13 +1869,15 @@ pub async fn run_from_settings(
             println!("debug port: {addr}");
         }
     });
-    let daemon = Daemon::new(&settings, authz, endpoint)?.with_reload(Reloader {
-        paths: paths.clone(),
-        pass: pass.clone(),
-        listen,
-        notify: reload,
-        announce: announce.clone(),
-    });
+    let daemon = Daemon::new(&settings, authz, endpoint)?
+        .bound_with(opts)
+        .with_reload(Reloader {
+            paths: paths.clone(),
+            pass: pass.clone(),
+            listen,
+            notify: reload,
+            announce: announce.clone(),
+        });
     #[cfg(feature = "test-hooks")]
     {
         daemon.daemon_hooks().lock().unwrap().no_change_checks =

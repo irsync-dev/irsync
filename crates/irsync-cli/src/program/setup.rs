@@ -218,15 +218,6 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
             say!(log, "irsync: {line}");
         }
-        // Its old endpoint still holds the port, so the reload cannot bind.
-        if outcome == DaemonOutcome::Reloaded
-            && settings.daemon.listen.iter().any(|l| l.port() != 0)
-        {
-            say!(
-                log,
-                "irsync: warning: the daemon listens on a fixed port: restart it to apply ciphers"
-            );
-        }
         // Raw, so the unit file and commands can be pasted.
         let os = Some(std::env::consts::OS);
         for line in crate::ssh::onboard::howto(os, &outcome, &service, state) {

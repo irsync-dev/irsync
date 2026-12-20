@@ -102,6 +102,13 @@ The daemon re-reads the config file and applies `listen`, `relay`,
   `endpoint id:` and `listening on:` again.
 - Sessions in progress finish on the connection they started on. A client
   that dials an address the daemon has given up is refused.
+- With a fixed port in `listen`, the old and the new endpoint cannot have the
+  port at the same time. When a network setting changed (`listen`, `relay`,
+  `dht`, `dns`, `mdns`, `congestion`, `ciphers`, `portmap` or `identity`), the
+  daemon closes the old endpoint first. Running syncs lose their connection,
+  reconnect after a few seconds and go on where they were; one started with
+  `--reconnect 0` fails. When only the other settings changed, the endpoint
+  stays and nothing is interrupted.
 - `idle_timeout` applies to the sessions accepted from then on.
 - A `--listen` given on the command line stays in force over the file's
   `listen`.
@@ -110,7 +117,10 @@ The daemon re-reads the config file and applies `listen`, `relay`,
 
 A reload that cannot be applied, because the file does not parse, a port
 cannot be bound or the key cannot be read, is logged at `warn`, and the daemon
-keeps running as it was.
+keeps running as it was. If it had already closed its endpoint to take over a
+fixed port, it binds the old one again, and running syncs reconnect to that. If
+even that fails, the daemon stops with an error, so that its service manager can
+start it again.
 
 ## What waits for a restart
 

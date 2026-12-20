@@ -62,6 +62,30 @@ impl EndpointOpts {
             ciphers: Ciphers::default(),
         }
     }
+
+    /// Whether `other` builds the same endpoint. Names every field, so a
+    /// new one is not forgotten here.
+    pub fn same_endpoint(&self, other: &EndpointOpts) -> bool {
+        let EndpointOpts {
+            secret,
+            relay,
+            dht,
+            dns,
+            mdns,
+            publish,
+            bind_addrs,
+            portmap,
+            congestion,
+            ciphers,
+        } = self;
+        secret.public() == other.secret.public()
+            && *relay == other.relay
+            && (*dht, *dns, *mdns, *publish) == (other.dht, other.dns, other.mdns, other.publish)
+            && *bind_addrs == other.bind_addrs
+            && *portmap == other.portmap
+            && *congestion == other.congestion
+            && *ciphers == other.ciphers
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
