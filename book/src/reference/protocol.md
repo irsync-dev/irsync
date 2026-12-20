@@ -722,7 +722,7 @@ States:
 - **Requested** (`St::Requested`): `PlanItem` sent, or the file is waiting for a new chunk list; no chunk list yet.
 - **Opening** (`St::Opening`): a complete chunk list is in. The receiver opens the `.part`, adopts earlier progress and sorts out which chunks it lacks.
 - **Receiving** (`St::Receiving`): chunks come from data streams and local copies. Each is written and checked against its hash.
-- **Verifying** (`St::Finalizing`): every chunk is in; the receiver checks the whole-file hash.
+- **Verifying** (`St::Verifying`): every chunk is in; the receiver checks the whole-file hash.
 - **Confirming** (`St::Confirming`): `MayPlace` sent. The receiver holds either the verified `.part` or the destination, which already has the content. It waits for `PlaceVerdict`.
 - **Placing** (`St::Placing`): the sender has said to place the file. The `.part` is renamed over the destination, or the destination gets its new metadata (settled in place). The sender may no longer give the file up.
 - **Placed** (end): placed or settled in place, and `FileAck` `DONE` sent.
@@ -773,6 +773,13 @@ second offer.
 | any state | the connection drops | Each writer records its progress. A verified file waiting for its verdict is dropped; its `.part` stays. Placing gets up to 10 s to finish and is then recorded as done | Planning on the next connection (same file id), or Placed |
 | Placed | `RecheckChanged` (`--paranoid`) or `LinkChanged` (`-H`) names the file | Plans it again under a new file id, with no re-offer left | Planning |
 | Failed, Given up | the session ends | The error goes into `SessionDone`; the client exits with 23, unless deletions stopped at `--max-delete` (25) | (end) |
+
+In the code, `RecvFile::step` (in `session/receiver/machine/file.rs`)
+decides the rows from Requested on; the planner decides those of Planning,
+and the receiver checks the per-session limits on chunk lists. Its tests go
+through the rows one by one, and a property test runs random sequences of
+events, late ones included, through it and through a model of this table
+(ADR-0062).
 
 ### A file on the sender
 

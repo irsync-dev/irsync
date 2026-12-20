@@ -67,6 +67,7 @@ use file_io::{
     accept_streams, commit, copy_local_chunks, offer_bases, open_writer, sender_idx,
     settle_identical, verify, Fill, Opened, Route, Routes,
 };
+use machine::file::{Event as FileEvent, Open, OpenEnd, RecvFile, St, Step as FileStep, VerifyEnd};
 use machine::{EndChecks, Event as EndEvent, Step as EndStep};
 use planner::{apply_metadata_beneath, link_kind, place_via_temp};
 use planner::{
@@ -154,22 +155,6 @@ pub(super) enum Done {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum St {
-    /// `PlanItem` sent (or a retry requested); waiting for a chunk list.
-    Requested,
-    Opening,
-    Receiving,
-    /// Verifying the `.part`.
-    Finalizing,
-    /// Verified (or found identical); `MayPlace` sent, waiting for the
-    /// sender's `PlaceVerdict`.
-    Confirming,
-    /// The sender said to place it: placing the `.part`, or settling the
-    /// destination in place. The sender may no longer give it up.
-    Placing,
-}
-
 /// What a file in [`St::Confirming`] holds until the sender's verdict.
 enum Held {
     /// The verified `.part`, with the bytes its writer took from the sender.
@@ -192,28 +177,14 @@ struct RFile {
     deferred: Deferred,
     /// The destination already held the content: settled in place, not placed.
     identical: bool,
-    /// Bumped for every new chunk list and on failure; stale task results
-    /// and data streams carry an older value and are ignored.
-    gen: u32,
-    mismatches: u32,
+    /// Where the file stands, and what decides its next move.
+    m: RecvFile<Arc<FileDigest>>,
     /// Bytes the sender delivered to this file's earlier writers in this
     /// session (retired, or failing the whole-file hash): not matched,
     /// though the writer that places the file did not receive them.
     received_before: u64,
-    /// `NeedChunks` re-sent for chunks the data streams did not deliver.
-    rerequests: u32,
-    st: St,
     /// When the file was requested; for the transfer histogram.
     started: Option<std::time::Instant>,
-    /// A chunk list that arrived while the `.part` was busy (opening or finalizing).
-    pending: Option<(Arc<FileDigest>, u32)>,
-    /// Chunk lists the sender has started for this file on this connection
-    /// (`ChunkListStart`s): the number of the latest. The sender counts the
-    /// same.
-    lists: u32,
-    /// The number (see `lists`) of the list the current writer was opened
-    /// for; `MayPlace` and `PlaceVerdict` carry it.
-    list: u32,
     /// A chunk list arriving in parts, until its last part.
     assembly: Option<Assembly>,
     /// The sender's stat behind the latest complete chunk list, as sent
@@ -617,15 +588,9 @@ impl Receiver {
                 },
                 deferred,
                 identical: false,
-                gen: 0,
-                mismatches: 0,
+                m: RecvFile::new(),
                 received_before: 0,
-                rerequests: 0,
-                st: St::Requested,
                 started: super::wait_start(&self.ctx.meter),
-                pending: None,
-                lists: 0,
-                list: 0,
                 assembly: None,
                 hashed: None,
                 held: None,
@@ -643,7 +608,7 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.gen != gen || f.st != St::Receiving {
+        if !f.m.at(gen, St::Receiving) {
             return;
         }
         let route = self
@@ -670,18 +635,21 @@ impl Receiver {
         if missing.is_empty() || route.pending.load(Ordering::SeqCst) != 0 {
             return;
         }
-        if f.rerequests >= MAX_REREQUESTS {
-            let msg = "incomplete after retries".to_string();
-            self.fail(file_id, Some(Status::WriteError), msg).await;
-            return;
+        match f.m.step(FileEvent::Drained { gen }) {
+            FileStep::Rerequest => {}
+            FileStep::Fail => {
+                let msg = "incomplete after retries".to_string();
+                self.fail(file_id, Some(Status::WriteError), msg).await;
+                return;
+            }
+            _ => unreachable!("checked above: the file is being received"),
         }
-        f.rerequests += 1;
         #[cfg(feature = "test-hooks")]
         if let Some(c) = &self.ctx.rerequests {
             c.fetch_add(1, Ordering::SeqCst);
         }
         tracing::info!(path = ?f.path, missing = missing.len(), "re-requesting chunks");
-        let list = f.list;
+        let list = f.m.list();
         #[cfg(feature = "test-hooks")]
         if let Some(h) = &self.ctx.hooks.before_rerequest {
             let path = f.path.clone();
@@ -850,7 +818,7 @@ impl Receiver {
             return Ok(());
         };
         self.ctx.hooks.event("part", &f.path);
-        f.lists += 1;
+        f.m.step(FileEvent::ListStarted);
         let assembled = parts::start(&mut f.assembly, s, f.append_from);
         self.on_assembled(file_id, assembled).await;
         Ok(())
@@ -880,6 +848,7 @@ impl Receiver {
         self.restart_list(w.file_id, 0)?;
         if let Some(f) = self.files.get_mut(&w.file_id) {
             f.assembly = None;
+            f.m.step(FileEvent::ListWithdrawn);
         }
         Ok(())
     }
@@ -890,7 +859,6 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        let n = f.lists;
         match assembled {
             Ok(Some((d, hashed))) => {
                 // The file is placed with the size, mtime, mode and ids its
@@ -908,34 +876,42 @@ impl Receiver {
                 }
                 // The mtime as this side can hold it (see `Families::entry_in`).
                 self.ctx.families.entry_in(&mut f.entry);
-                self.on_chunk_list(file_id, Arc::new(d), n).await
+                self.on_chunk_list(file_id, Arc::new(d)).await
             }
             Ok(None) => {}
             Err(e) => {
+                f.m.step(FileEvent::ListMalformed);
                 let msg = format!("chunk list in parts: {e}");
                 self.fail(file_id, Some(Status::WriteError), msg).await;
             }
         }
     }
 
-    /// The complete chunk list number `n` (see `RFile::lists`).
-    async fn on_chunk_list(&mut self, file_id: u64, digest: Arc<FileDigest>, n: u32) {
+    /// The file's latest chunk list is complete: open it now, or keep it
+    /// until the current step ends.
+    async fn on_chunk_list(&mut self, file_id: u64, digest: Arc<FileDigest>) {
         let Some(f) = self.files.get_mut(&file_id) else {
             unreachable!("the caller just looked the file up")
         };
         f.assembly = None;
-        match f.st {
-            St::Opening | St::Finalizing | St::Confirming | St::Placing => {
-                f.pending = Some((digest, n));
-                return;
-            }
-            St::Requested | St::Receiving => {}
+        match f.m.step(FileEvent::ListComplete(digest)) {
+            FileStep::Open(o) => self.open(file_id, o).await,
+            FileStep::Wait => {}
+            _ => unreachable!("a complete list is opened or kept"),
         }
-        f.gen += 1;
-        f.list = n;
-        f.st = St::Opening;
+    }
+
+    /// Opens the `.part` for chunk list `o.n`, once the current writer is
+    /// retired.
+    async fn open(&mut self, file_id: u64, o: Open<Arc<FileDigest>>) {
+        let Some(f) = self.files.get_mut(&file_id) else {
+            unreachable!("the caller just looked the file up")
+        };
+        let Open {
+            list: digest, gen, ..
+        } = o;
         self.ctx.hooks.event("chunklist", &f.path);
-        let (gen, path, action) = (f.gen, f.path.clone(), f.action);
+        let (path, action) = (f.path.clone(), f.action);
         #[cfg(feature = "test-hooks")]
         if let Some(h) = &self.ctx.hooks.before_open {
             h(&path).await;
@@ -1091,10 +1067,9 @@ impl Receiver {
                 let Some(f) = self.files.get_mut(&file_id) else {
                     return;
                 };
-                if f.gen != gen || f.st != St::Receiving {
+                if !matches!(f.m.step(FileEvent::Ready { gen }), FileStep::Verify) {
                     return;
                 }
-                f.st = St::Finalizing;
                 f.recv = None;
                 self.routes
                     .lock()
@@ -1115,10 +1090,9 @@ impl Receiver {
                 result,
             } => self.on_finalized(file_id, gen, received, result).await,
             Done::StreamFailed { file_id, gen, msg } => {
-                let current = self
-                    .files
-                    .get(&file_id)
-                    .is_some_and(|f| f.gen == gen && f.st == St::Receiving);
+                let current = self.files.get_mut(&file_id).is_some_and(|f| {
+                    matches!(f.m.step(FileEvent::StreamFailed { gen }), FileStep::Fail)
+                });
                 if current {
                     self.fail(file_id, Some(Status::WriteError), msg).await;
                 }
@@ -1130,19 +1104,27 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        // A list that comes meanwhile waits in `pending`, so only this result
-        // ends `Opening`, and the generation cannot move before it.
-        debug_assert!(f.gen == gen && f.st == St::Opening, "a stale open");
-        if let Some((cl, n)) = f.pending.take() {
-            // Superseded while opening: drop this writer, open the newer list.
-            drop(result);
-            f.st = St::Requested;
-            self.on_chunk_list(file_id, cl, n).await;
-            return;
-        }
-        let o = match result {
-            Ok(o) => o,
-            Err(e) => {
+        // A list that comes meanwhile waits in the machine, so only this
+        // result ends Opening, and the generation cannot move before it.
+        debug_assert!(f.m.at(gen, St::Opening), "a stale open");
+        let end = match &result {
+            Ok(Opened::Identical { .. }) => OpenEnd::Identical,
+            Ok(Opened::Writer(fill)) if fill.remote.is_empty() && fill.local.is_empty() => {
+                OpenEnd::Complete
+            }
+            Ok(Opened::Writer(_)) => OpenEnd::Missing,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => OpenEnd::Busy,
+            Err(_) => OpenEnd::Failed,
+        };
+        let step = f.m.step(FileEvent::Opened { gen, end });
+        let o = match (step, result) {
+            (FileStep::Open(newer), result) => {
+                // Superseded while opening: drop this writer, open the newer list.
+                drop(result);
+                self.open(file_id, newer).await;
+                return;
+            }
+            (FileStep::Fail, Err(e)) => {
                 let msg = if e.kind() == io::ErrorKind::WouldBlock {
                     // Another session writes the same destination; a later
                     // run (or this session's resume) retries it.
@@ -1153,6 +1135,8 @@ impl Receiver {
                 self.fail(file_id, Some(Status::WriteError), msg).await;
                 return;
             }
+            (FileStep::ConfirmIdentical | FileStep::VerifyAdopted | FileStep::Receive, Ok(o)) => o,
+            _ => unreachable!("opening ends as its result says"),
         };
         let fill = match o {
             Opened::Identical { file, digest } => {
@@ -1175,7 +1159,7 @@ impl Receiver {
                     file_id,
                     chunk_idx: Vec::new(),
                     held: Default::default(),
-                    list: f.list,
+                    list: f.m.list(),
                 }));
                 self.confirm(file_id, Held::Identical(file));
                 return;
@@ -1215,19 +1199,17 @@ impl Receiver {
             digest.size.saturating_sub(needed),
         ));
         self.ctx.hooks.event("need", &f.path);
-        if remote.is_empty() && local.is_empty() {
-            f.st = St::Finalizing;
+        if f.m.st() == St::Verifying {
             // Nothing needed: every chunk was adopted from earlier progress.
             self.out.send(Msg::Need(NeedChunks {
                 file_id,
                 chunk_idx: Vec::new(),
                 held: Default::default(),
-                list: f.list,
+                list: f.m.list(),
             }));
             self.spawn_verify(file_id, gen, writer);
             return;
         }
-        f.st = St::Receiving;
         f.recv = Some(tracing::debug_span!(parent: &f.span, "recv"));
         // Chunks an earlier connection left partly written: requested from
         // where they stopped. They have no basis (see `open_writer`), so
@@ -1249,7 +1231,7 @@ impl Receiver {
             offered: Arc::default(),
             gate,
             idx_base,
-            list: f.list,
+            list: f.m.list(),
         };
         // Routed before the request goes out, so no data stream can miss it.
         self.routes
@@ -1315,18 +1297,22 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             unreachable!("the caller just looked the file up")
         };
-        f.st = St::Confirming;
         f.held = Some(held);
         self.ctx.hooks.event("mayplace", &f.path);
         self.out.send(Msg::MayPlace(MayPlace {
             file_id,
-            gen: f.list,
+            gen: f.m.list(),
         }));
     }
 
     /// Drops what a file held for placing (its source changed, or a newer
     /// chunk list replaces it) and goes on with the newer list, if one came.
-    async fn drop_held(&mut self, file_id: u64, held: Option<Held>) {
+    async fn drop_held(
+        &mut self,
+        file_id: u64,
+        held: Option<Held>,
+        then: Option<Open<Arc<FileDigest>>>,
+    ) {
         let Some(f) = self.files.get_mut(&file_id) else {
             unreachable!("the caller just looked the file up")
         };
@@ -1334,9 +1320,8 @@ impl Receiver {
             v.discard().await;
             f.received_before += received;
         }
-        f.st = St::Requested;
-        if let Some((cl, n)) = f.pending.take() {
-            self.on_chunk_list(file_id, cl, n).await;
+        if let Some(o) = then {
+            self.open(file_id, o).await;
         }
     }
 
@@ -1351,39 +1336,42 @@ impl Receiver {
             return;
         };
         // As in `on_opened`: only this result ends the verification.
-        debug_assert!(f.gen == gen && f.st == St::Finalizing, "a stale verify");
-        match result {
+        debug_assert!(f.m.at(gen, St::Verifying), "a stale verify");
+        debug_assert_eq!(f.m.assembling(), f.assembly.is_some());
+        let end = match &result {
+            Ok(_) => VerifyEnd::Verified,
+            Err(FinalizeError::HashMismatch { .. }) => VerifyEnd::HashMismatch,
+            Err(_) => VerifyEnd::Failed,
+        };
+        match (f.m.step(FileEvent::Verified { gen, end }), result) {
             // The sender has started a newer list meanwhile (it retried
             // the file): this one is stale, not worth asking about.
-            Ok(v) if f.pending.is_some() || f.assembly.is_some() => {
-                self.drop_held(file_id, Some(Held::Writer(v, received)))
+            (FileStep::Discard { then }, Ok(v)) => {
+                self.drop_held(file_id, Some(Held::Writer(v, received)), then)
                     .await;
             }
-            Ok(v) => self.confirm(file_id, Held::Writer(v, received)),
-            Err(FinalizeError::HashMismatch { .. }) => {
-                f.mismatches += 1;
+            (FileStep::Confirm, Ok(v)) => self.confirm(file_id, Held::Writer(v, received)),
+            (FileStep::Mismatch { give_up, then }, Err(_)) => {
                 f.received_before += received;
-                f.st = St::Requested;
-                let (mismatches, path, pending) = (f.mismatches, f.path.clone(), f.pending.take());
-                tracing::info!(?path, mismatches, "whole-file hash mismatch");
+                tracing::info!(path = ?f.path, give_up, "whole-file hash mismatch");
                 self.ack(
                     file_id,
                     Status::HashMismatch,
                     "whole-file hash mismatch".into(),
                 );
-                if mismatches >= MAX_MISMATCHES {
+                if give_up {
                     let msg = "whole-file hash mismatch after retry".to_string();
                     self.fail(file_id, None, msg).await;
-                } else if let Some((cl, n)) = pending {
+                } else if let Some(o) = then {
                     // The partial stays; the fresh chunk list adopts it.
-                    self.on_chunk_list(file_id, cl, n).await;
+                    self.open(file_id, o).await;
                 }
             }
-            Err(e) => {
-                f.st = St::Requested;
+            (FileStep::Fail, Err(e)) => {
                 self.fail(file_id, Some(Status::WriteError), e.to_string())
                     .await;
             }
+            _ => unreachable!("verifying ends as its result says"),
         }
     }
 
@@ -1397,26 +1385,33 @@ impl Receiver {
             tracing::debug!(file_id, "place verdict for a file not in flight");
             return;
         };
-        if f.st != St::Confirming || v.gen != f.list {
-            tracing::debug!(file_id, "place verdict for a file not waiting for one");
-            return;
+        let gen = f.m.gen();
+        debug_assert_eq!(f.m.assembling(), f.assembly.is_some());
+        match f.m.step(FileEvent::Verdict {
+            list: v.gen,
+            changed: v.changed,
+        }) {
+            FileStep::Ignore => {
+                tracing::debug!(file_id, "place verdict for a file not waiting for one");
+            }
+            // The source changed, or a newer list started before the
+            // verdict (the sender sent it first): what we hold is stale,
+            // whatever the verdict says.
+            FileStep::Discard { then } => {
+                tracing::info!(path = ?f.path, "the source changed; not placing it");
+                let held = f.held.take();
+                self.drop_held(file_id, held, then).await;
+            }
+            FileStep::Place => {
+                let (Some(held), Some(digest)) = (f.held.take(), f.digest.clone()) else {
+                    // `confirm` holds what to place as the file becomes
+                    // Confirming, and the digest is known since it opened.
+                    unreachable!("a file waiting for its verdict holds what to place")
+                };
+                self.spawn_commit(file_id, gen, held, digest);
+            }
+            _ => unreachable!("a verdict is ignored, discards or places"),
         }
-        let held = f.held.take();
-        // A newer list started before the verdict (the sender sent it
-        // first): what we hold is stale, whatever the verdict says.
-        if v.changed || f.pending.is_some() || f.assembly.is_some() {
-            tracing::info!(path = ?f.path, "the source changed; not placing it");
-            self.drop_held(file_id, held).await;
-            return;
-        }
-        let (Some(held), Some(digest)) = (held, f.digest.clone()) else {
-            // `confirm` sets `Confirming` together with `held`, and the
-            // digest is known since the file was opened.
-            unreachable!("a file waiting for its verdict holds what to place")
-        };
-        f.st = St::Placing;
-        let gen = f.gen;
-        self.spawn_commit(file_id, gen, held, digest);
     }
 
     async fn on_finalized(
@@ -1431,9 +1426,14 @@ impl Receiver {
             return;
         };
         // As in `on_opened`: only this result ends the placing.
-        debug_assert!(f.gen == gen && f.st == St::Placing, "a stale commit");
+        debug_assert!(f.m.at(gen, St::Placing), "a stale commit");
+        let step = f.m.step(FileEvent::Placed {
+            gen,
+            ok: result.is_ok(),
+        });
         match result {
             Ok(()) => {
+                debug_assert!(matches!(step, FileStep::Placed), "{step:?}");
                 let (path, size) = (f.path.clone(), f.entry.size);
                 // Settled in place is a metadata-only update, not a transfer.
                 if !f.identical {
@@ -1470,7 +1470,7 @@ impl Receiver {
                 drop(placed);
             }
             Err(e) => {
-                f.st = St::Requested;
+                debug_assert!(matches!(step, FileStep::Fail), "{step:?}");
                 self.fail(file_id, Some(Status::WriteError), e.to_string())
                     .await;
             }
@@ -1481,11 +1481,11 @@ impl Receiver {
     /// placed only on the sender's word that its source is unchanged, and
     /// once it has given that word it may not give the file up.
     async fn on_source_error(&mut self, file_id: u64, msg: String) -> anyhow::Result<()> {
-        if self
+        let step = self
             .files
-            .get(&file_id)
-            .is_some_and(|f| f.st == St::Placing)
-        {
+            .get_mut(&file_id)
+            .map(|f| f.m.step(FileEvent::SourceError));
+        if let Some(FileStep::ProtocolError(_)) = step {
             anyhow::bail!(
                 "protocol error: SourceError for file id {file_id}, which is being placed"
             );
@@ -1604,7 +1604,7 @@ impl Receiver {
                 let placed = self
                     .files
                     .get(&file_id)
-                    .filter(|f| f.gen == gen && f.st == St::Placing)
+                    .filter(|f| f.m.at(gen, St::Placing))
                     .map(|f| (f.path.clone(), f.entry.nlink, f.hashed));
                 if let Some((path, nlink, hashed)) = placed {
                     // As in `on_finalized`: the next connection does not

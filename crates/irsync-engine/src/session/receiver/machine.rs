@@ -6,6 +6,10 @@
 //! the frames, plans files again and makes the links.
 //!
 //! The machine needs no time: nothing in these rows waits on a clock.
+//!
+//! A file on the receiver is a machine of its own, in [`file`].
+
+pub(super) mod file;
 
 /// Where one check stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
