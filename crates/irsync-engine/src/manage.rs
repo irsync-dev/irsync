@@ -4,6 +4,7 @@
 //! "who" argument.
 
 pub mod canonical;
+pub mod own_folders;
 pub mod servers;
 pub mod show;
 
@@ -73,6 +74,21 @@ pub enum ManageError {
     UnknownKey(String),
     #[error("{0}")]
     BadValue(String),
+    /// An export that would hold irsync's own files (see [`own_folders`]).
+    #[error(
+        "cannot export {}: {}",
+        folder.display(),
+        if *inside {
+            format!("it lies inside {}, where irsync keeps its state; export a folder outside it", own.display())
+        } else {
+            format!("it holds {}, where irsync keeps its own files; export a folder that does not hold it", own.display())
+        }
+    )]
+    OwnFolder {
+        folder: PathBuf,
+        own: PathBuf,
+        inside: bool,
+    },
 }
 
 /// A comment kept in a config file must be one line of printable text.
@@ -176,6 +192,9 @@ pub struct ConfigLock {
     path: PathBuf,
     lock: PathBuf,
     file: Option<std::fs::File>,
+    /// The file as [`ConfigLock::load`] read it: an export that already
+    /// broke the own-folders rule there may stay (see [`ConfigLock::save`]).
+    loaded: Option<pb::Config>,
 }
 
 /// Takes the lock of `path`, creating its directory if needed.
@@ -209,6 +228,7 @@ pub fn lock_config(path: &Path) -> Result<ConfigLock, ManageError> {
             path: path.to_path_buf(),
             lock,
             file: Some(file),
+            loaded: None,
         }),
         // In use: a lock file that another editor is just releasing, on
         // Windows, where it can keep its name for a moment while it is
@@ -265,7 +285,9 @@ pub fn load_first(paths: &Paths) -> Result<(), ConfigError> {
 impl ConfigLock {
     /// The file as it is now (empty when missing); see [`load_message`].
     pub fn load(&mut self) -> Result<pb::Config, ManageError> {
-        read_file(&self.path)
+        let msg = read_file(&self.path)?;
+        self.loaded = Some(msg.clone());
+        Ok(msg)
     }
 
     /// Writes `msg` over the file, in the writer's form and the current
@@ -273,13 +295,17 @@ impl ConfigLock {
     /// lock. Clients that have a name are written by it
     /// first (see [`canonicalize_doc`]), so every save leaves the file in
     /// one form. A message that would not load is refused and the file
-    /// left as it was.
+    /// left as it was, and so is one with an export that holds irsync's
+    /// own files ([`own_folders`]) unless the file loaded had that export
+    /// at that path already (a hand edit the daemon skips; other edits
+    /// still save).
     pub fn save(mut self, msg: &mut pb::Config) -> Result<(), ManageError> {
         msg.config_version = Some(CONFIG_VERSION);
         if canonicalize_doc(msg, &self.path)? {
             // The rewrite only renames and drops entries; checked all the same.
             typed(msg, &self.path)?;
         }
+        self.check_own_folders(msg)?;
         let io = |source| ManageError::Io {
             path: self.lock.clone(),
             source,
@@ -295,6 +321,32 @@ impl ConfigLock {
         // Renamed away: nothing to remove on drop.
         self.file = None;
         Ok(())
+    }
+}
+
+impl ConfigLock {
+    /// The first export of `msg` that breaks the own-folders rule and
+    /// did not, at the same path, in the file as loaded.
+    fn check_own_folders(&self, msg: &pb::Config) -> Result<(), ManageError> {
+        let before: Vec<(String, PathBuf)> = self
+            .loaded
+            .as_ref()
+            .and_then(|m| Config::from_message(m, &self.path).ok())
+            .map(|c| {
+                own_folders::breaking(&c, &self.path)
+                    .into_iter()
+                    .map(|(name, path, _)| (name, path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let after = typed(msg, &self.path)?;
+        match own_folders::breaking(&after, &self.path)
+            .into_iter()
+            .find(|(name, path, _)| !before.iter().any(|(n, p)| n == name && p == path))
+        {
+            Some((_, _, err)) => Err(err),
+            None => Ok(()),
+        }
     }
 }
 

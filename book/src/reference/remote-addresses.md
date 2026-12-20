@@ -121,22 +121,14 @@ irsync client set myclient all_paths=rw
 ```
 
 `irsync pair` does this for the client it pairs. `/` itself is never
-exported automatically, nor is a drive's root (`C:\`) on Windows. To sync
-the whole root as one tree, export it by hand and grant it:
+exported automatically, nor is a drive's root (`C:\`) on Windows.
 
-```sh
-irsync export add root:/
-irsync grant add root myclient
-```
-
-On a Windows server, export a drive the same way:
-
-```powershell
-irsync export add c:C:\
-irsync grant add c myclient
-```
-
-`irsync export add home:~` exports the home directory.
+No export, automatic or not, may hold irsync's own files: the folder of
+its config file, the folders of its keys and its state directory. So `/`,
+a drive's root and the home directory cannot be exported at all, and a
+path whose automatic export would be one of them is refused. Use the
+folders inside them, such as `myserver:Photos` for `~/Photos`. See
+[`export add`](management.md#export).
 
 ## Trailing slashes
 
