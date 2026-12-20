@@ -1,6 +1,6 @@
 # ADR-0061: Write each transfer state machine as a plain step function, and test it against a model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `area:protocol`, `area:tests`
