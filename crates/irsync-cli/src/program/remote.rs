@@ -60,7 +60,7 @@ pub struct Plan {
 /// dials. `server` is the name as typed, for messages.
 pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
     let change = |op| Plan {
-        request: RemoteRequest::Change(Change { op: Some(op) }),
+        request: RemoteRequest::Change(vec![Change { op: Some(op) }]),
         shape: Shape::Applied,
     };
     let view = |shape| Plan {

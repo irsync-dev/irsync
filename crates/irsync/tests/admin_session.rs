@@ -439,9 +439,9 @@ async fn a_change_larger_than_the_window_is_told_too_large() {
         let before = std::fs::read(&path).unwrap();
         let conn = within(client.connect(d.addr.clone(), ALPN)).await.unwrap();
         let long = dir.join("x".repeat(4 * ADMIN_MAX_REQUEST));
-        let req = RemoteRequest::Change(Change {
+        let req = RemoteRequest::Change(vec![Change {
             op: Some(export_add("big", &long)),
-        });
+        }]);
         let Err(e) = within(converse(&conn, "myserver", req)).await else {
             panic!("an oversized change was applied");
         };
@@ -472,13 +472,13 @@ async fn a_server_that_reads_nothing_times_out() {
         let conn = within(client.connect(addr, ALPN)).await.unwrap();
         // Over the 8 MiB the stream may carry unread.
         let long = format!("big:/{}", "x".repeat(9 * 1024 * 1024));
-        let req = RemoteRequest::Change(Change {
+        let req = RemoteRequest::Change(vec![Change {
             op: Some(Op::ExportAdd(ExportAdd {
                 target: long,
                 read_only: false,
                 index_at_start: false,
             })),
-        });
+        }]);
         let start = tokio::time::Instant::now();
         let r = tokio::time::timeout(REPLY_WAIT * 3, converse(&conn, "myserver", req))
             .await
