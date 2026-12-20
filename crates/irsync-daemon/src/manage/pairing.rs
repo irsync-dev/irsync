@@ -91,7 +91,7 @@ mod tests {
     fn a_known_key_keeps_its_name_and_its_rw_grant() {
         let path = Path::new("/srv/irsync.toml");
         let text = format!(
-            "[clients.laptop]\nclient_id = \"{}\"\n[exports.photos]\npath = \"/srv/p\"\nrw = [\"laptop\"]\n[exports.music]\npath = \"/srv/m\"\n",
+            "[clients.laptop]\nclient_id = \"{}\"\n[exports.photos]\npath = \"~/p\"\nrw = [\"laptop\"]\n[exports.music]\npath = \"~/m\"\n",
             id(1)
         );
         let mut msg = irsync_engine::config::reader::read(&text, path).unwrap();
@@ -115,7 +115,7 @@ mod tests {
     fn a_bad_proposed_name_becomes_device_and_a_gone_export_refuses() {
         let path = Path::new("/srv/irsync.toml");
         let mut msg =
-            irsync_engine::config::reader::read("[exports.p]\npath = \"/srv/p\"\n", path).unwrap();
+            irsync_engine::config::reader::read("[exports.p]\npath = \"~/p\"\n", path).unwrap();
         let name = pair_client(&mut msg, path, id(2), "all", &[grant("p", false)]).unwrap();
         assert_eq!(name, DEFAULT_NAME);
         let name = pair_client(&mut msg, path, id(3), "", &[grant("p", false)]).unwrap();
