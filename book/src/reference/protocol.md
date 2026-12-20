@@ -859,7 +859,7 @@ what to do next. The sender keeps a file only until it reaches an end, so a
 frame about a file it no longer holds is answered as the "Any end" rows say.
 The machine's tests go through the rows one by one, and a property test runs
 random sequences of these events through it and through a model of the rows
-(ADR-0061).
+(ADR-0062).
 
 ## Persisted state
 

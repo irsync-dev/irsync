@@ -1,4 +1,4 @@
-//! A property test of [`SendFile`] (ADR-0061): random sequences of what can
+//! A property test of [`SendFile`] (ADR-0062): random sequences of what can
 //! arrive or finish for a file on the sender go through the machine and
 //! through a model of the rows of "A file on the sender" in
 //! `book/src/reference/protocol.md`, written from the table rather than from

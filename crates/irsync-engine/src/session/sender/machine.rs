@@ -1,4 +1,4 @@
-//! A file on the sender as a state machine (ADR-0061): the table "A file on
+//! A file on the sender as a state machine (ADR-0062): the table "A file on
 //! the sender" in the book's protocol chapter. [`SendFile::step`] takes what
 //! arrived or finished for the file and says what to do; the sender hashes,
 //! queues and sends lists, sends chunks, runs the checks before placing and
