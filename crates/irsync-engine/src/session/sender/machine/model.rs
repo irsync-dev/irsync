@@ -21,8 +21,11 @@ struct Book {
     /// Lists sent; the generation of the last.
     sent: u32,
     sent_gen: Option<u32>,
-    /// Lists whose `MayPlace` was taken up.
-    asked: Vec<u32>,
+    /// The last list whose `MayPlace` was taken up for checks. A second
+    /// `MayPlace` for it is refused; one for an older list is answered as
+    /// any older list's (the two rows overlap there, and the sender keeps
+    /// only the last).
+    asked: Option<u32>,
     /// What the model says the machine must answer to the last event.
     expect: Step,
 }
@@ -93,13 +96,13 @@ impl Book {
                 Step::Nothing
             }
             // "Checking, Placing: a second MayPlace for the same list".
-            (_, E::MayPlace { list }) if self.asked.contains(&list) => Step::Repeated,
+            (_, E::MayPlace { list }) if self.asked == Some(list) => Step::Repeated,
             // "Any but an end": about an older list, or during a retry.
             (_, E::Need { list }) if !self.latest(list) => Step::Drop,
             (_, E::MayPlace { list }) if !self.latest(list) => Step::Stale,
             (_, E::Need { .. }) => Step::Serve,
             (_, E::MayPlace { list }) => {
-                self.asked.push(list);
+                self.asked = Some(list);
                 self.st = St::Checking { list };
                 Step::Check
             }
@@ -167,7 +170,7 @@ impl ReferenceStateMachine for Book {
                 left: if spent { 0 } else { MAX_RETRIES },
                 sent: 0,
                 sent_gen: None,
-                asked: Vec::new(),
+                asked: None,
                 expect: Step::Nothing,
             })
             .boxed()
