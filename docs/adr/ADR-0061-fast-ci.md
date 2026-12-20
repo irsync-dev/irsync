@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:tests`
 - **Issues:** [#988](https://github.com/irsync-dev/irsync/issues/988); earlier work in [#492](https://github.com/irsync-dev/irsync/issues/492)
-- **Pull requests:** [#995](https://github.com/irsync-dev/irsync/pull/995) (step 1)
+- **Pull requests:** [#995](https://github.com/irsync-dev/irsync/pull/995) (step 1), [#997](https://github.com/irsync-dev/irsync/pull/997) (step 2)
 - **Supersedes:** none. ADR-0043 (which target is tested when) stays as it is.
 
 ## Summary
