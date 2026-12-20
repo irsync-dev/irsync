@@ -38,8 +38,8 @@ use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 
 use super::control::{
-    capped_errors, sender_msg_name, spawn_listing, walk_errors, Listed, ListingSpec, Persister,
-    ReceiverEv as Ev, ReceiverOut as Out,
+    capped_errors, spawn_listing, walk_errors, Listed, ListingSpec, Persister, ReceiverEv as Ev,
+    ReceiverOut as Out,
 };
 use super::engine::{blocking, Ctx, PeerError, TransferPhase, TransportError};
 
@@ -687,9 +687,12 @@ impl Receiver {
             .unwrap_or_else(|e| e.into_inner())
             .get(&file_id)
             .cloned();
-        let Some(route) = route.filter(|r| r.gen == gen) else {
-            return;
+        // Routed since it became `Receiving`: the route goes only with that
+        // state, a new generation or the file itself.
+        let Some(route) = route else {
+            unreachable!("a file being received has a route")
         };
+        debug_assert_eq!(route.gen, gen, "a route of another generation");
         // Held by others only for local disk work (see `Slot`).
         let (missing, held) = match route.slot.lock().await.as_ref() {
             Some(w) => {
@@ -953,8 +956,7 @@ impl Receiver {
     /// The complete chunk list number `n` (see `RFile::lists`).
     async fn on_chunk_list(&mut self, file_id: u64, digest: Arc<FileDigest>, n: u32) {
         let Some(f) = self.files.get_mut(&file_id) else {
-            tracing::debug!(file_id, "chunk list for a file not in flight");
-            return;
+            unreachable!("the caller just looked the file up")
         };
         f.assembly = None;
         match f.st {
@@ -1163,9 +1165,9 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.gen != gen || f.st != St::Opening {
-            return;
-        }
+        // A list that comes meanwhile waits in `pending`, so only this result
+        // ends `Opening`, and the generation cannot move before it.
+        debug_assert!(f.gen == gen && f.st == St::Opening, "a stale open");
         if let Some((cl, n)) = f.pending.take() {
             // Superseded while opening: drop this writer, open the newer list.
             drop(result);
@@ -1346,7 +1348,7 @@ impl Receiver {
     /// is unchanged; [`Receiver::on_verdict`] goes on.
     fn confirm(&mut self, file_id: u64, held: Held) {
         let Some(f) = self.files.get_mut(&file_id) else {
-            return;
+            unreachable!("the caller just looked the file up")
         };
         f.st = St::Confirming;
         f.held = Some(held);
@@ -1360,15 +1362,13 @@ impl Receiver {
     /// Drops what a file held for placing (its source changed, or a newer
     /// chunk list replaces it) and goes on with the newer list, if one came.
     async fn drop_held(&mut self, file_id: u64, held: Option<Held>) {
+        let Some(f) = self.files.get_mut(&file_id) else {
+            unreachable!("the caller just looked the file up")
+        };
         if let Some(Held::Writer(v, received)) = held {
             v.discard().await;
-            if let Some(f) = self.files.get_mut(&file_id) {
-                f.received_before += received;
-            }
+            f.received_before += received;
         }
-        let Some(f) = self.files.get_mut(&file_id) else {
-            return;
-        };
         f.st = St::Requested;
         if let Some((cl, n)) = f.pending.take() {
             self.on_chunk_list(file_id, cl, n).await;
@@ -1385,9 +1385,8 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.gen != gen || f.st != St::Finalizing {
-            return;
-        }
+        // As in `on_opened`: only this result ends the verification.
+        debug_assert!(f.gen == gen && f.st == St::Finalizing, "a stale verify");
         match result {
             // The sender has started a newer list meanwhile (it retried
             // the file): this one is stale, not worth asking about.
@@ -1446,9 +1445,9 @@ impl Receiver {
             return;
         }
         let (Some(held), Some(digest)) = (held, f.digest.clone()) else {
-            let msg = "internal: nothing held to place".to_string();
-            self.fail(file_id, Some(Status::WriteError), msg).await;
-            return;
+            // `confirm` sets `Confirming` together with `held`, and the
+            // digest is known since the file was opened.
+            unreachable!("a file waiting for its verdict holds what to place")
         };
         f.st = St::Finalizing;
         let gen = f.gen;
@@ -1466,9 +1465,8 @@ impl Receiver {
         let Some(f) = self.files.get_mut(&file_id) else {
             return;
         };
-        if f.gen != gen || f.st != St::Finalizing {
-            return;
-        }
+        // As in `on_opened`: only this result ends the placing.
+        debug_assert!(f.gen == gen && f.st == St::Finalizing, "a stale commit");
         match result {
             Ok(()) => {
                 let (path, size) = (f.path.clone(), f.entry.size);
@@ -1561,10 +1559,9 @@ impl Receiver {
                 self.maybe_mark_complete().await;
             }
             Ev::Ctrl(In::Error(e)) => return Err(PeerError(e.message).into()),
-            Ev::Ctrl(m) => anyhow::bail!(
-                "protocol error: unexpected {} from the sender",
-                sender_msg_name(&m)
-            ),
+            Ev::Ctrl(In::Heartbeat(_)) => {
+                unreachable!("the control reader takes it (`side_info`)")
+            }
             Ev::PeerEof => {
                 return Err(TransportError(
                     "the sender closed the control stream before the session ended".into(),

@@ -29,7 +29,6 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use super::control::receiver_msg_name;
 use super::control::{
     capped_errors, is_own_temp, spawn_listing, walk_errors, wire_entry, ListedFiles, ListingSpec,
     Persister, SenderEv as Ev, SenderOut as Out,
@@ -1255,10 +1254,9 @@ impl SenderRole {
                 self.out.send(answer(true));
                 return Ok(());
             }
-            Some(f) if f.verdicting.is_some() => {
-                bail!("protocol error: a second MayPlace for chunk list {gen} of file id {file_id}")
-            }
-            Some(_) => {}
+            // No checks run: those for this list set `answered` first, and
+            // the retry before a newer list cancels those for an older one.
+            Some(f) => debug_assert!(f.verdicting.is_none(), "checks run unanswered"),
         }
         if let Some(f) = self.files.get_mut(&file_id) {
             f.answered = Some(gen);
@@ -1306,16 +1304,9 @@ impl SenderRole {
             // Answered already, by a retry.
             _ => return,
         }
-        // Checked for an older digest than the latest: answered as a stale
-        // `MayPlace` is, with no retry (one is under way already).
-        if f.gen != gen || !is_current(f, list) {
-            self.out.send(Msg::PlaceVerdict(PlaceVerdict {
-                file_id,
-                changed: true,
-                gen: list,
-            }));
-            return;
-        }
+        // Still about the latest digest: only a retry makes a newer one, and
+        // it takes `verdicting` first.
+        debug_assert!(f.gen == gen && is_current(f, list), "a stale verdict");
         self.give_verdict(file_id, list, verdict);
     }
 
@@ -2343,10 +2334,9 @@ pub(super) async fn run(
                 break Ok(());
             }
             Ev::Ctrl(In::Error(e)) => Err(PeerError(e.message).into()),
-            Ev::Ctrl(m) => Err(anyhow::anyhow!(
-                "protocol error: unexpected {} from the receiver",
-                receiver_msg_name(&m)
-            )),
+            Ev::Ctrl(In::Heartbeat(_) | In::ResumeTotals(_)) => {
+                unreachable!("the control reader takes them (`side_info`)")
+            }
             Ev::PeerEof => Err(TransportError(
                 "the receiver closed the control stream before the session ended".into(),
             )

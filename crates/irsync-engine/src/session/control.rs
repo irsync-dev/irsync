@@ -1369,43 +1369,6 @@ pub(super) fn wire_entry(mut e: FileEntry) -> FileEntry {
     e
 }
 
-pub(super) fn sender_msg_name(m: &sender_frame::Msg) -> &'static str {
-    use sender_frame::Msg;
-    match m {
-        Msg::ChunkListStart(_) => "ChunkListStart",
-        Msg::ChunkListMore(_) => "ChunkListMore",
-        Msg::WithdrawChunkList(_) => "WithdrawChunkList",
-        Msg::PlaceVerdict(_) => "PlaceVerdict",
-        Msg::SourceError(_) => "SourceError",
-        Msg::RecheckChanged(_) => "RecheckChanged",
-        Msg::RecheckDone(_) => "RecheckDone",
-        Msg::LinkChanged(_) => "LinkChanged",
-        Msg::LinksChecked(_) => "LinksChecked",
-        Msg::Heartbeat(_) => "Heartbeat",
-        Msg::Error(_) => "Error",
-    }
-}
-
-pub(super) fn receiver_msg_name(m: &receiver_frame::Msg) -> &'static str {
-    use receiver_frame::Msg;
-    match m {
-        Msg::Plan(_) => "PlanItem",
-        Msg::ListRoom(_) => "ListRoom",
-        Msg::ChunkBasis(_) => "ChunkBasis",
-        Msg::Need(_) => "NeedChunks",
-        Msg::MayPlace(_) => "MayPlace",
-        Msg::Ack(_) => "FileAck",
-        Msg::Itemized(_) => "Itemized",
-        Msg::Recheck(_) => "Recheck",
-        Msg::CheckLink(_) => "CheckLink",
-        Msg::CheckLinksEnd(_) => "CheckLinksEnd",
-        Msg::Done(_) => "SessionDone",
-        Msg::Heartbeat(_) => "Heartbeat",
-        Msg::ResumeTotals(_) => "ResumeTotals",
-        Msg::Error(_) => "Error",
-    }
-}
-
 pub(super) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -1540,11 +1503,14 @@ mod tests {
         out.clone().send_paced(heartbeat()).await;
         out.finish();
 
-        let mut names = Vec::new();
+        let mut msgs = Vec::new();
         while let Some(Some(q)) = rx.recv().await {
-            names.push(receiver_msg_name(q.frame.msg.as_ref().unwrap()));
+            msgs.push(q.frame.msg.clone().unwrap());
         }
-        assert_eq!(names, ["Heartbeat", "SessionDone"]);
+        assert!(
+            matches!(msgs[..], [Msg::Heartbeat(_), Msg::Done(_)]),
+            "{msgs:?}"
+        );
         assert_eq!(
             out.backlog.bytes(),
             queued,
