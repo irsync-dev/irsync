@@ -149,7 +149,7 @@ tools/ci.sh check
 
 On Windows it runs `cargo fmt --all --check`, the fuzz lock check (not on
 GitHub, where Linux checks it), one clippy
-run, nextest and the doc tests for those crates, and then a smoke run:
+run (not on GitHub, where `typecheck` runs it), nextest and the doc tests for those crates, and then a smoke run:
 `filegen` fills and changes a tree, and `fileset` records it and checks it.
 Then an `irsync` daemon on loopback exports the tree, `irsync` pulls it into
 a copy, and `fileset` checks the copy against the tree's manifest. Then
@@ -158,7 +158,8 @@ pulls again into the same copy, which `fileset` checks once more. The
 daemon and the client keep their config, state and keys in the smoke run's
 temporary directory. Last, it runs each Python program's `.cmd` stand-in
 with `--help`. After the format checks, it also runs the workflow rule and
-release script tests in `.github/scripts/tests`, as on macOS
+release script tests in `.github/scripts/tests`, as on macOS, but not on
+GitHub, where a job of their own does
 ([Continuous integration](#continuous-integration)). A bare [`ci.sh`](../../../tools/ci.sh) runs `check` only, and prints that
 on Windows only `check` runs. `tools/ci.sh workflows` runs by name, as
 elsewhere; it needs actionlint and zizmor.
@@ -275,7 +276,9 @@ The `windows` job runs `tools/ci.sh check` on `windows-latest` (x86_64) and
 `windows-11-arm` (ARM64), in Git Bash, with `CARGO_TARGET_DIR` set to `D:\t`,
 on the checkout's drive so that the cache can hold it.
 It covers the workspace without `stress` and `netstress`, as above. A release
-runs it too, since it ships Windows builds.
+runs it too, since it ships Windows builds. The `windows-scripts` job runs
+the tests in `.github/scripts/tests` beside it, with `tools/ci.sh
+script-tests`, on x86_64 only.
 
 Each target irsync is built for has a tier, which says when it is tested
 or built and what a failure stops
@@ -368,10 +371,10 @@ every platform's dependencies; on GitHub its failure blocks a release, not
 a pull request. The `workflows` job runs the workflow rule tests, the
 release script tests, actionlint and zizmor, which needs uv, actionlint and zizmor
 ([Supply chain](supply-chain.md),
-[Static analysis](testing.md#static-analysis)). It runs on Linux. On macOS
-and Windows, `check` runs the workflow rule and release script tests too,
-so CI runs them on every system you may run them on, in jobs that run
-anyway. The exception is the Intel Mac of a Tier 3 run, which minisign has
+[Static analysis](testing.md#static-analysis)). It runs on Linux. On macOS,
+`check` runs the workflow rule and release script tests too, and on Windows
+the `windows-scripts` job does, so CI runs them on every system you may run
+them on. The exception is the Intel Mac of a Tier 3 run, which minisign has
 no build for; the arm64 Mac covers macOS. On your own machine:
 
 | Command | Linux | macOS | Windows (Git Bash) |
@@ -380,7 +383,8 @@ no build for; the arm64 Mac covers macOS. On your own machine:
 | `tools/ci.sh check` | Rust, Python tools tests | Rust, Python tools tests, workflow rule and release script tests | Rust, smoke run, workflow rule and release script tests |
 
 In CI, the `workflows` job runs the first row on Linux, and the `check`
-jobs of the arm64 Mac and of both Windows targets run the second.
+jobs of the arm64 Mac and of both Windows targets run the second, on Windows
+without the workflow rule and release script tests.
 
 The `shell-scripts` job runs shellcheck on every shell script, on every pull
 request. A warning that is wrong for one line is turned off on that line,

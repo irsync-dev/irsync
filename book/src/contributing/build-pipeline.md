@@ -282,7 +282,7 @@ py: "2. The Python tests" {
 lint: "3. Lint" {
   grid-rows: 1
   grid-gap: 16
-  a: "cargo clippy --workspace\n--all-targets --all-features\n-- -D warnings"
+  a: "cargo clippy --workspace\n--all-targets --all-features\n-- -D warnings" {style.stroke-dash: 3}
   b: "the same with\n--no-default-features\n(no OpenTelemetry)" {style.stroke-dash: 3}
 }
 test: "4. Test (more than half the time)" {
@@ -311,6 +311,8 @@ The dashed steps do not run everywhere:
 | --- | --- | --- | --- |
 | fuzz target formatting, `tools/tests` | yes | yes | no |
 | fuzz lock check | yes | yes | your machine yes, GitHub's no |
+| `.github/scripts/tests` | no: the `workflows` job | yes | your machine yes, GitHub's no: the `windows-scripts` job |
+| clippy, all features | yes | yes | your machine yes, GitHub's no: the `typecheck` job |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
 | `cargo package` | yes | your Mac yes, GitHub's no | no |
@@ -327,7 +329,8 @@ netstress end-to-end tests do not run on Windows yet.
 
 The time of each step inside `tools/ci.sh check` on the four pull request
 runners, from the run's log. Cargo had restored a warm build cache, so the
-clippy runs only built the workspace's own crates.
+clippy runs only built the workspace's own crates. This was before #988, which
+took clippy out of the Windows runs.
 
 | Step | ubuntu | macOS | windows x86_64 | windows arm64 |
 | --- | ---: | ---: | ---: | ---: |
@@ -435,6 +438,7 @@ fb: "fuzz-build (Linux)" {
 | `deny` | a vulnerable, yanked or unmaintained crate; a banned license or source; a stale exception in `deny.toml` | when code changed |
 | `deny-license-check` | a crate for any platform with a license we do not take | when code changed; failure shows, does not block |
 | `workflows` | a workflow that breaks our rules (pins, permissions, supply chain), actionlint and zizmor findings | always |
+| `script-tests` | the tests of `workflows` alone, for Windows | when code changed, as `windows-scripts` |
 | `shell-scripts` | shellcheck findings in any shell script | always |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
 | `release-build` | a broken release build or archive | when code changed |
@@ -543,6 +547,7 @@ builds: "Only when code changed" {
   fuzz: "fuzz-build\n2-7 min"
   w1: "release build\nx86_64 windows\n4-6 min"
   w2: "release build\naarch64 windows\n11-12 min"
+  ws: "windows-scripts\n.github/scripts/tests\nwindows-2025"
 }
 
 always: "Always" {
@@ -838,6 +843,10 @@ Two things on this push are new compared with the pull request:
   to dev.irsync.org. Together they take 2 to 6 minutes. irsync.org only
   changes when someone runs the `promote` job by hand, which takes the
   newest green staging build. [This website](website.md) has the details.
+
+When merges come fast, the CI run in progress on `main` finishes, and only the
+newest push waits behind it. GitHub shows the pushes in between as cancelled;
+the newest run tests them too.
 
 A failure here does not undo the merge. It shows as a red mark on the
 commit in GitHub, and the fix is a new pull request.

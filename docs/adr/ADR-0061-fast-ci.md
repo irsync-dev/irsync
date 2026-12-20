@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:tests`
 - **Issues:** [#988](https://github.com/irsync-dev/irsync/issues/988); earlier work in [#492](https://github.com/irsync-dev/irsync/issues/492)
-- **Pull requests:** [#995](https://github.com/irsync-dev/irsync/pull/995) (step 1), [#997](https://github.com/irsync-dev/irsync/pull/997) (step 2)
+- **Pull requests:** [#995](https://github.com/irsync-dev/irsync/pull/995) (step 1), [#997](https://github.com/irsync-dev/irsync/pull/997) (step 2), [#1005](https://github.com/irsync-dev/irsync/pull/1005) (step 3)
 - **Supersedes:** none. ADR-0043 (which target is tested when) stays as it is.
 
 ## Summary
@@ -224,6 +224,12 @@ after a merge deletes the branch, also when GitHub did the merge.
 
 That brings the longest job from about 35 to about 24 minutes. The new job
 is one more that `CI result` waits for.
+
+**A CI run on `main` finishes** (added with step 3). Every push to `main` used
+to cancel the run before it ([#927](https://github.com/irsync-dev/irsync/issues/927)), so `main` went hours without a finished
+run when merges came fast, and auto-merge makes them come faster. The rule
+about a red `main` needs a recent result. So the running one finishes, and
+only the newest push waits behind it. That is still one run at a time.
 
 ### 5. Tests that suit the scanner
 

@@ -732,16 +732,34 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
 
+    def test_check_on_githubs_windows_leaves_clippy_to_typecheck(self):
+        # typecheck runs the same clippy for both Windows targets on every
+        # pull request, and here it took 4 to 5 minutes of CI's slowest jobs
+        # (#988). A Windows machine of your own runs it.
+        for env, want in (({"GITHUB_ACTIONS": "true"}, 0), (None, 1)):
+            with self.subTest(env=env):
+                r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), want, calls)
+
+    def test_script_tests_run_by_name_only(self):
+        # CI's windows-scripts job. workflows and check run them otherwise.
+        self.assertNotIn("script-tests", ci_constant("ALL_JOBS"))
+        r, calls = self.run_check(["script-tests"], WINDOWS, WINDOWS_FAKES)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(calls, [" ".join(ci_constant("SCRIPT_TESTS"))])
+
     def test_check_runs_the_script_tests_on_macos_and_windows(self):
         # The workflows job runs them on Linux; check runs them on macOS and
-        # Windows, on GitHub too, so every system runs them in CI (#720),
+        # Windows, so every system runs them in CI (#720). Not on GitHub's
+        # Windows: there the windows-scripts job does, next to it (#988).
         # GitHub's Intel Mac included since minisign 2 has a build for it (#767).
         script_tests = " ".join(ci_constant("SCRIPT_TESTS"))
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         github = {"GITHUB_ACTIONS": "true"}
         for uname, fake, env, want in [
             (WINDOWS, WINDOWS_FAKES, None, True),
-            (WINDOWS, WINDOWS_FAKES, github, True),
+            (WINDOWS, WINDOWS_FAKES, github, False),
             ("echo Darwin", fakes, None, True),
             ("echo Darwin", fakes, github, True),
             ("echo Linux", fakes, None, False),

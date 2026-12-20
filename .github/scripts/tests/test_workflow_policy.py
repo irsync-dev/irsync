@@ -267,9 +267,10 @@ class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
 
-    def test_a_newer_run_cancels_an_older_one_on_a_pull_request_or_main(self):
+    def test_a_newer_run_cancels_an_older_one_on_a_pull_request_only(self):
         # A pull request's runs share a group by its number, pushes to main
-        # share one (#927), and every other run (a push to a release branch,
+        # share one (#927), in which the running one finishes and only the
+        # newest push waits behind it (#988), and every other run (a push to a release branch,
         # a prerelease run's call) has a group of its own and runs to the
         # end. A called workflow sees its caller's event, workflow_dispatch
         # for prerelease.yml, so a push to main never cancels a prerelease run.
@@ -277,7 +278,7 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(self.ci["concurrency"], {
             "group": "ci-${{ github.event.pull_request.number || "
                      + main + " && 'main' || github.run_id }}",
-            "cancel-in-progress": "${{ github.event_name == 'pull_request' || " + main + " }}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
         })
 
     def test_ci_result_needs_every_job(self):
@@ -376,6 +377,21 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(nextest), 1)
         self.assertEqual(nextest[0]["with"]["fallback"], "none")
         self.assertIn("windows", j["ci-result"]["needs"])
+
+    def test_windows_script_tests_job(self):
+        # The script tests on Windows have a job of their own next to the
+        # others, as they took 6 to 7 minutes of the longest job (#988).
+        # On x86_64 only: they are Python, the same on both processors.
+        self.ci_script_runs("script-tests", repr(SCRIPT_TESTS.split()).replace("'", '"'))
+        j = jobs(self.ci)
+        job = j["windows-scripts"]
+        self.assertEqual(job["runs-on"], "windows-2025")
+        self.assertEqual(job["defaults"]["run"]["shell"], "bash")
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "needs.changes.outputs.code == 'true'")
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("tools/ci.sh script-tests", [s.get("run", "").strip() for s in job["steps"]])
+        self.assertIn("windows-scripts", j["ci-result"]["needs"])
 
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)
@@ -482,8 +498,9 @@ class CiWorkflowTests(unittest.TestCase):
         # The sign-release.sh tests with the real minisign fail without it
         # when CI is set, as on GitHub. Every job that runs
         # .github/scripts/tests must install it first, and so must the
-        # check jobs, whose tools/ci.sh check runs them on macOS and
-        # Windows (#720): with
+        # check job, whose tools/ci.sh check runs them on macOS (#720), but
+        # not ci.yml's windows job, whose check leaves them to
+        # windows-scripts (#988): with
         # install-minisign.sh, or through install-packaging-tools.sh (its
         # program is the .py), which runs install-minisign.py. Not with apt:
         # the Ubuntu 26.04 runners can't find the package.
@@ -505,14 +522,16 @@ class CiWorkflowTests(unittest.TestCase):
                 for i, run in enumerate(runs):
                     if run.strip() == ADR_CHECK:
                         continue
+                    if (name, job_id) == ("ci.yml", "windows"):
+                        continue
                     if (".github/scripts/tests" in run or "tools/ci.sh workflows" in run
-                            or "tools/ci.sh check" in run):
+                            or "tools/ci.sh script-tests" in run or "tools/ci.sh check" in run):
                         found.append((name, job_id))
                         self.assertTrue(any(installs(r) for r in runs[:i]),
                                         f"{name} job {job_id} runs the script tests "
                                         "without installing minisign first")
         self.assertIn(("ci.yml", "workflows"), found)
-        self.assertIn(("ci.yml", "windows"), found)
+        self.assertIn(("ci.yml", "windows-scripts"), found)
         self.assertIn(("check.yml", "check"), found)
         self.assertIn(("release-tooling.yml", "scripts"), found)
 
@@ -616,6 +635,7 @@ class CiWorkflowTests(unittest.TestCase):
 
         j = jobs(self.ci)
         check(j["windows"]["steps"], "ci.yml windows")
+        check(j["windows-scripts"]["steps"], "ci.yml windows-scripts")
         check(j["release-build"]["steps"], "ci.yml release-build")
         with open(os.path.join(ROOT, ".github", "build-setup.yml")) as f:
             check(yaml.safe_load(f), ".github/build-setup.yml")
