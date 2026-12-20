@@ -348,6 +348,25 @@ pub struct Usage {
     pub minor_faults: u64,
 }
 
+/// The receive queue of one UDP socket of this process, as
+/// [`udp_socket_use`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UdpSocketUse {
+    /// The address the socket is bound to.
+    pub addr: std::net::SocketAddr,
+    /// Tells this socket from a later one bound to the same address.
+    pub id: u64,
+    /// What waits to be read, in the unit of `limit`.
+    pub queued: u64,
+    /// The most that can wait. `None` on Linux, whose report leaves it
+    /// out: there it is the `SO_RCVBUF` the kernel reads back, which is
+    /// twice what it granted.
+    pub limit: Option<u64>,
+    /// Packets dropped because the queue was full, since the socket was
+    /// made; `None` where the system does not count them per socket.
+    pub drops: Option<u64>,
+}
+
 /// What the operating system calls itself, for a report. Each field is
 /// empty when it cannot be found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

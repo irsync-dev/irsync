@@ -377,6 +377,11 @@ slows down to make up for them. On one link from California to Europe, a
 2.5 GB push took 9 minutes 47 seconds with the default limit and 3 minutes
 12 seconds with the limit raised.
 
+To see whether the buffer fills up during a sync, add `-P` and watch the
+`udp` line, or read the `network` lines `-vv` prints at the end. Drops on
+one machine mean its buffer is too small, or that the machine is too busy to
+empty it.
+
 **Fix.** Raise the limit on the machine the warning names. On Linux:
 
 ```sh

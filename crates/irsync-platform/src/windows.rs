@@ -1759,6 +1759,11 @@ pub use private::*;
 mod process;
 pub use process::*;
 
+/// `None`: Windows does not report how full a socket's buffer is.
+pub fn udp_socket_use(_addrs: &[std::net::SocketAddr]) -> Option<Vec<crate::UdpSocketUse>> {
+    None
+}
+
 pub mod clone;
 
 pub mod daemonize;

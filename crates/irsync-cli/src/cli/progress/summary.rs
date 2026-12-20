@@ -8,11 +8,13 @@
 //!   hashing   2,107 files  15.30G  412.00M/s
 //!   disk      read 15.40G  write 0  fsync 0.0s
 //!   network   sent 3.52G  recv 41.00M  rtt 12ms (max 40ms)  lost 0.02%
+//!             udp here peak 31%  udp server peak 100%, 1,204 dropped
 //!   process   cpu 1:12 user, 0:31 sys  peak rss 312.00M  peak fds 214
 //! ```
 
 use std::time::Duration;
 
+use super::state::UdpSide;
 use super::{commas, human};
 use irsync_engine::session::reconnect::ConnState;
 use irsync_engine::session::SessionSummary;
@@ -82,8 +84,19 @@ fn rows(label: &str, items: &[String], width: usize, out: &mut Vec<String>) {
     out.push(line);
 }
 
-/// The summary block, every line at most `width` characters.
-pub fn render(s: &SessionSummary, width: usize) -> Vec<String> {
+/// One side's UDP receive buffer over the session: `udp server peak 100%,
+/// 1,204 dropped`.
+fn udp_item(name: &str, side: &UdpSide) -> String {
+    let mut text = format!("udp {name} peak {}%", side.used.peak);
+    if let Some(n) = side.used.dropped {
+        text.push_str(&format!(", {} dropped", commas(n)));
+    }
+    text
+}
+
+/// The summary block, every line at most `width` characters. `udp`: the
+/// UDP receive buffers of this machine and the server, where known.
+pub fn render(s: &SessionSummary, udp: [Option<UdpSide>; 2], width: usize) -> Vec<String> {
     let u = &s.usage;
     let mut out = Vec::new();
 
@@ -197,17 +210,16 @@ pub fn render(s: &SessionSummary, width: usize) -> Vec<String> {
         } else {
             0.0
         };
-        rows(
-            "network",
-            &[
-                format!("sent {}", human(s.wire_sent)),
-                format!("recv {}", human(s.wire_received)),
-                format!("rtt {} (max {})", ms(n.rtt_avg), ms(n.rtt_max)),
-                format!("lost {lost:.2}%"),
-            ],
-            width,
-            &mut out,
-        );
+        let mut items = vec![
+            format!("sent {}", human(s.wire_sent)),
+            format!("recv {}", human(s.wire_received)),
+            format!("rtt {} (max {})", ms(n.rtt_avg), ms(n.rtt_max)),
+            format!("lost {lost:.2}%"),
+        ];
+        for (name, side) in ["here", "server"].into_iter().zip(&udp) {
+            items.extend(side.as_ref().map(|u| udp_item(name, u)));
+        }
+        rows("network", &items, width, &mut out);
     }
 
     let p = &u.process;
@@ -233,6 +245,8 @@ pub fn render(s: &SessionSummary, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NO_UDP: [Option<UdpSide>; 2] = [None; 2];
 
     fn secs(s: f64) -> Duration {
         Duration::from_secs_f64(s)
@@ -301,7 +315,7 @@ mod tests {
         let mut s = fixture();
         // The documented rates: literal over wall, hashed over hash busy.
         s.usage.wall = secs(192.0);
-        let got = render(&s, 80);
+        let got = render(&s, NO_UDP, 80);
         // Worked out by hand, not with the code's formula: 3.41 GiB over
         // 192 s, and 15.30 GiB hashed over 37.1 s of hash busy time.
         let want = vec![
@@ -324,11 +338,11 @@ mod tests {
         s.reconnects = 0;
         s.key_exchange = Some("X25519MLKEM768".into());
         assert_eq!(
-            render(&s, 80)[0],
+            render(&s, NO_UDP, 80)[0],
             "session 1/2  push  ./photos -> nas:/backup  wall 3:12  direct, X25519MLKEM768"
         );
         s.conn = None;
-        assert!(render(&s, 80)[0].ends_with("wall 3:12  X25519MLKEM768"));
+        assert!(render(&s, NO_UDP, 80)[0].ends_with("wall 3:12  X25519MLKEM768"));
     }
 
     #[test]
@@ -349,11 +363,39 @@ mod tests {
     fn receiver_hashing_has_no_file_count() {
         let mut s = fixture();
         s.files_hashed = 0;
-        let got = render(&s, 80);
+        let got = render(&s, NO_UDP, 80);
         let hrate = human((s.usage.count(Counter::BytesHashed) as f64 / 37.1) as u64);
         assert!(
             got.contains(&format!("  hashing   15.30G  {hrate}/s")),
             "{got:#?}"
+        );
+    }
+
+    #[test]
+    fn the_network_line_tells_the_udp_peaks_and_drops() {
+        use crate::cli::progress::state::Live;
+        use irsync_engine::net::udp_watch::UdpUse;
+        use irsync_engine::options::DeleteMode;
+        use irsync_engine::session::{Event, Party};
+        let now = std::time::Instant::now();
+        let mut live = Live::new(Party::Local, DeleteMode::Off, now);
+        for (party, peak, dropped) in [(Party::Local, 31, None), (Party::Peer, 100, Some(1204))] {
+            let used = UdpUse {
+                size: 7 << 20,
+                percent: 0,
+                peak,
+                dropped,
+            };
+            live.apply(&Event::UdpBuffers { party, used }, now);
+        }
+        let got = render(&fixture(), [live.udp_local, live.udp_peer], 80);
+        let at = got.iter().position(|l| l.starts_with("  network")).unwrap();
+        assert_eq!(
+            got[at..at + 2],
+            [
+                "  network   sent 3.52G  recv 41.00M  rtt 12ms (max 40ms)  lost 0.02%",
+                "            udp here peak 31%  udp server peak 100%, 1,204 dropped",
+            ]
         );
     }
 
@@ -384,11 +426,13 @@ mod tests {
         s.wire_sent = u64::MAX;
         s.wire_received = u64::MAX;
         for width in [60, 80] {
-            for l in render(&s, width) {
+            for l in render(&s, NO_UDP, width) {
                 assert!(l.chars().count() <= width, "{width}: {l:?}");
             }
         }
         // Wrapping keeps every activity.
-        assert!(render(&s, 60).join("\n").contains("delete 5:33:20 ×4.0"));
+        assert!(render(&s, NO_UDP, 60)
+            .join("\n")
+            .contains("delete 5:33:20 ×4.0"));
     }
 }

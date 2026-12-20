@@ -573,6 +573,12 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     if h.received_bytes > 0 {
                         progress.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
+                    if let Some(udp) = &h.udp {
+                        bus.emit(Event::UdpBuffers {
+                            party: Party::Peer,
+                            used: crate::net::udp_watch::UdpUse::from_wire(udp),
+                        });
+                    }
                     if h.skipped_bytes > 0 {
                         bus.emit(Event::PeerSkipped(h.skipped_bytes));
                     }

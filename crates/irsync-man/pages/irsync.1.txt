@@ -577,6 +577,24 @@ While the block is drawn, failed files show in its errors section instead of
 scrolling, and the full list goes to stderr once the block is cleared at the
 end.
 
+The udp line shows how full the UDP receive buffer is on each machine:
+
+    udp       here 2% of 7M (peak 31%)  server 96% of 7M (peak 100%)
+
+This is where packets wait until irsync reads them. 7M is the size the kernel
+gave, and peak the fullest it was in this session. Once the kernel has thrown
+packets away because the buffer was full, their number follows, as in
+1,204 dropped; those have to be sent again. While the server is idle or out of
+reach, and once the transfer is done, only the peak is shown. A buffer that
+stays near 100%, or a growing number of drops, means that machine cannot keep
+up: see "Tune the kernel for long-distance links" in the manual's
+troubleshooting page. Linux shows all of it. macOS does not count the drops
+per program, so none are shown for a Mac. A machine that runs Windows or
+FreeBSD, or an irsync too old to report its buffer, is left out. The figures
+are taken ten times a second, so a very short peak can be missed. All syncs of
+one daemon share its buffer: when several run at once, each shows their fill
+and drops together.
+
 A push of several sources draws the block once per source, one after the
 other. Each one starts with a line that names it, such as
 session 2/3  ~/Photos -> myserver:backup: the source's place in the run and

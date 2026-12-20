@@ -9,6 +9,7 @@ pub mod netsim;
 pub mod relay_guard;
 pub mod tap;
 pub mod udp_buffers;
+pub mod udp_watch;
 
 pub use answer::{finish_answer, ANSWER_WAIT};
 #[cfg(feature = "test-hooks")]

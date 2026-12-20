@@ -1,5 +1,6 @@
-// Part of the normative irsync wire protocol. Any change to these messages
-// bumps PROTOCOL_VERSION (irsync-proto). FileEntry and SourceStat are also
+// Part of the normative irsync wire protocol. A change to these
+// messages bumps PROTOCOL_VERSION (irsync-proto), except a new optional
+// field that a peer which does not know it can safely ignore (ADR-0055). FileEntry and SourceStat are also
 // stored in each side's index (irsync/index/v1/session.proto).
 syntax = "proto3";
 package irsync.v1;

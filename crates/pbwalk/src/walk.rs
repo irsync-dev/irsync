@@ -401,6 +401,12 @@ mod tests {
                 deleted_count: 2,
                 delete_total: 3,
                 received_bytes: 5,
+                udp: Some(v1::UdpBufferUse {
+                    size: 7 << 20,
+                    percent: 12,
+                    peak: 96,
+                    dropped: Some(0),
+                }),
             }),
             sender_frame::Msg::ChunkListStart(v1::ChunkListStart {
                 file_id: 4,
@@ -500,6 +506,12 @@ mod tests {
                 deleted_count: 2,
                 delete_total: 3,
                 received_bytes: 5,
+                udp: Some(v1::UdpBufferUse {
+                    size: 7 << 20,
+                    percent: 12,
+                    peak: 96,
+                    dropped: Some(0),
+                }),
             }),
             receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
                 file_id: 5,

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use console::Style;
 
-use super::state::{DeletePhase, Live, Row, RowState, Walk};
+use super::state::{DeletePhase, Live, Row, RowState, UdpSide, Walk};
 use super::{commas, conn_label, human, shown};
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::session::reconnect::ConnState;
@@ -235,6 +235,9 @@ pub fn render(live: &Live, g: &Geometry, now: Instant) -> Vec<String> {
     lines.extend(heading.clone());
     lines.push(list_line(live, g));
     lines.push(transfer_line(live, g, now));
+    let udp = udp_line(live, g);
+    let has_udp = udp.is_some();
+    lines.extend(udp);
     let ended_failed = live.transfer_done && live.session_failed;
     let delete = live
         .delete
@@ -242,8 +245,13 @@ pub fn render(live: &Live, g: &Geometry, now: Instant) -> Vec<String> {
         .map(|d| delete_line(d, ended_failed, g));
     let errors = error_lines(live, g);
 
-    let fixed =
-        1 + usize::from(heading.is_some()) + 2 + usize::from(delete.is_some()) + 1 + errors.len();
+    let fixed = 1
+        + usize::from(heading.is_some())
+        + 2
+        + usize::from(has_udp)
+        + usize::from(delete.is_some())
+        + 1
+        + errors.len();
     let cap = (g.height / 2).saturating_sub(fixed).max(3);
     let mut rows: Vec<(&RelPath, &Row)> = live.rows.iter().filter(|(_, r)| r.shown()).collect();
     order_rows(&mut rows, cap, now);
@@ -497,6 +505,63 @@ fn transfer_line(live: &Live, g: &Geometry, now: Instant) -> String {
         }
     }
     cut(line, g)
+}
+
+/// A buffer size in whole units: `208K`, `7M`.
+fn buffer_size(n: u64) -> String {
+    if n < 1 << 20 {
+        format!("{}K", n >> 10)
+    } else {
+        format!("{}M", n >> 20)
+    }
+}
+
+/// `udp  here 2% of 7M (peak 31%)  server 96% of 7M (peak 100%), 1,204
+/// dropped`: how full each side's UDP receive buffer is. A side that does
+/// not report it is left out, and with neither there is no line. Once the
+/// transfer is done, or the server has gone quiet, only the peak is left. A narrow terminal loses the
+/// peaks first.
+fn udp_line(live: &Live, g: &Geometry) -> Option<String> {
+    let sides: Vec<(&str, &UdpSide)> = [("here", &live.udp_local), ("server", &live.udp_peer)]
+        .into_iter()
+        .filter_map(|(name, side)| Some((name, side.as_ref()?)))
+        .collect();
+    if sides.is_empty() {
+        return None;
+    }
+    let build = |peaks: bool| {
+        let mut line = Line::default();
+        line.push(&phase("udp"), None, g);
+        for (i, (name, side)) in sides.iter().enumerate() {
+            let u = &side.used;
+            let sep = if i > 0 { "  " } else { "" };
+            let text = match (live.transfer_done || !side.current, peaks) {
+                (true, _) => format!("{sep}{name} peak {}% of {}", u.peak, buffer_size(u.size)),
+                (false, true) => format!(
+                    "{sep}{name} {}% of {} (peak {}%)",
+                    u.percent,
+                    buffer_size(u.size),
+                    u.peak
+                ),
+                (false, false) => {
+                    format!("{sep}{name} {}% of {}", u.percent, buffer_size(u.size))
+                }
+            };
+            line.push(&text, None, g);
+            if let Some(n) = u.dropped.filter(|n| *n > 0) {
+                line.push(", ", None, g);
+                line.push(&format!("{} dropped", commas(n)), Some(&yellow()), g);
+            }
+        }
+        line
+    };
+    let full = build(true);
+    let line = if full.width() <= g.width {
+        full
+    } else {
+        build(false)
+    };
+    Some(cut(line, g))
 }
 
 fn row_line(path: &RelPath, row: &Row, g: &Geometry, now: Instant) -> String {
