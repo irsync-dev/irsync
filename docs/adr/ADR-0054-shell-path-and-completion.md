@@ -1,11 +1,11 @@
 # ADR-0054: Hook irsync into the user's shell: PATH and tab completion
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `fileset`, `area:client`, `area:packaging`
 - **Issues:** [#367](https://github.com/irsync-dev/irsync/issues/367)
-- **Pull requests:** none yet
+- **Pull requests:** [#945](https://github.com/irsync-dev/irsync/pull/945)
 - **Supersedes:** in [ADR-0032](ADR-0032-man-pages.md), "Never edits shell
   startup files" (decision 3) and `--no-modify-path` being ignored; in
   [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the requirement
