@@ -530,6 +530,13 @@ could not be examined, deletions stop from that point on: --delete-before and
 where the gap was found. --ignore-errors deletes anyway. Combine --delete with
 -n first to see what it would remove.
 
+FAT32 and exFAT cannot hold extended attributes, extra data that macOS
+attaches to files. macOS keeps those of NAME in a file ._NAME next to it. When
+the receiving side is a Mac and the destination is on such a volume, deletions
+leave ._NAME alone as long as NAME is there, and remove it once NAME is gone.
+--delete-system-files deletes it in both cases, unless the source has a ._NAME
+too. macOS can make it again, so a later run may have some to delete again.
+
 Output
 
 As in rsync, a sync prints nothing on stdout by default. Errors and warnings
@@ -698,6 +705,13 @@ These have no rsync counterpart.
   Read the passphrase of an encrypted key from the first line of this file.
   Without it, IRSYNC_PASSPHRASE is used, else a prompt when stdin is a
   terminal.
+
+--delete-system-files
+
+  Only matters on FAT32 and exFAT volumes on macOS: also delete the ._NAME
+  files macOS keeps there, though NAME is still there. See Deletions. Implies
+  --delete, so the deletions run after the transfer unless another flag says
+  when.
 
 --no-resume
 
@@ -1646,7 +1660,8 @@ irsync myserver:dir/f.iso L/
   transfer, .part files, --inplace, --append, -c, -u, -n, -i and the metadata
   flags all apply, and a dropped connection resumes.
 - Nothing else in the destination directory is touched. --delete,
-  --delete-excluded and --max-delete are accepted and do nothing.
+  --delete-excluded, --delete-system-files and --max-delete are accepted and
+  do nothing.
 - --include and --exclude are matched against the file's name. An excluded
   file is not copied, and the run exits 0.
 - A symlink or special file as the source is treated as it would be inside a
@@ -2052,8 +2067,10 @@ LIMITATIONS
   times up to 2 seconds on both, so the first sync after a stick moves between
   Windows and another system can set times again; --modify-window=2 prevents
   that. macOS keeps extended attributes there in files of its own, named
-  ._NAME. irsync treats them as any other file, so --delete removes those the
-  source does not have. See Windows for the rest of what differs there.
+  ._NAME. On a Mac, --delete leaves one alone as long as NAME is there, unless
+  you add --delete-system-files. On Linux and Windows they are files like any
+  other, so a sync there with --delete removes those the source does not have.
+  See Windows for the rest of what differs there.
 
 rsync options irsync does not have
 

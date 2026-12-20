@@ -117,6 +117,8 @@ pub(super) struct RoleOpts {
     /// Receiver only: when (and whether) to delete extraneous paths.
     pub delete: DeleteMode,
     pub delete_excluded: bool,
+    /// Receiver only: `--delete-system-files`, see [`SyncOptions`].
+    pub delete_system_files: bool,
     pub max_delete: Option<u64>,
     /// Receiver only: decide and report, change nothing.
     pub dry_run: bool,
@@ -159,6 +161,7 @@ impl RoleOpts {
             compress: o.compress.then_some(Compression::Zstd),
             delete: o.delete,
             delete_excluded: o.delete_excluded,
+            delete_system_files: o.delete_system_files,
             max_delete: o.max_delete,
             dry_run: o.dry_run,
             ignore_errors: o.ignore_errors,
@@ -180,6 +183,7 @@ impl RoleOpts {
         RoleOpts {
             delete: DeleteMode::Off,
             delete_excluded: false,
+            delete_system_files: false,
             max_delete: None,
             ..self
         }
@@ -241,6 +245,7 @@ impl RoleOpts {
                 .filter(|_| !receives),
             delete,
             delete_excluded: receives && req.delete_excluded,
+            delete_system_files: receives && req.delete_system_files,
             max_delete: req.max_delete,
             dry_run: receives && req.dry_run,
             ignore_errors: req.ignore_errors,
@@ -305,6 +310,7 @@ pub(crate) fn set_sync_options(req: &mut SyncRequest, o: &SyncOptions, filters: 
         DeleteMode::After => WireDeleteMode::DeleteAfter,
     } as i32;
     req.delete_excluded = o.delete_excluded;
+    req.delete_system_files = o.delete_system_files;
     req.max_delete = o.max_delete;
     req.dry_run = o.dry_run;
     req.ignore_errors = o.ignore_errors;
@@ -2299,6 +2305,7 @@ pub(super) async fn test_ctx_with(
                 compress: None,
                 delete: DeleteMode::Off,
                 delete_excluded: false,
+                delete_system_files: false,
                 max_delete: None,
                 dry_run: false,
                 ignore_errors: false,

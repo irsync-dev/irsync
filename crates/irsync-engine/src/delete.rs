@@ -15,6 +15,9 @@
 //!   directory that still holds something is an error for that path, never
 //!   a recursive removal, except irsync's own leftover
 //!   temporaries when they are all it holds (see `clear_temporaries`);
+//! - where macOS keeps a file's extended attributes in a file beside it
+//!   (`._NAME`), that one stays as long as `NAME` does, unless asked
+//!   otherwise (see [`DeletePass::keep_side_files`]);
 //! - it stops at `max_delete` (rsync exit code 25);
 //! - on a dry run it only lists what it would delete.
 
@@ -81,6 +84,8 @@ pub struct DeletePass {
     /// bytes, so that [`Self::in_kept_tree`] can look up each parent of a
     /// path without building a `RelPath` for it.
     trees: HashSet<Vec<u8>>,
+    /// See [`DeletePass::keep_side_files`].
+    keep_side_files: bool,
     /// Bumped per path handled (the session's inactivity watchdogs read it).
     activity: Arc<AtomicU64>,
     /// Told (handled, total) before the first candidate and after each one.
@@ -121,6 +126,7 @@ impl DeletePass {
             candidates: Vec::new(),
             kept: HashSet::new(),
             trees: HashSet::new(),
+            keep_side_files: false,
             activity: Arc::default(),
             progress: None,
             meter: None,
@@ -202,6 +208,15 @@ impl DeletePass {
                 .any(|(i, &c)| c == b'/' && self.trees.contains(&b[..i]))
     }
 
+    /// Keep each `._NAME` whose `NAME` is still there: the tree lies on a
+    /// volume where macOS keeps extended attributes in such files
+    /// ([`Volume::side_files`](crate::platform::Volume::side_files)), and
+    /// `--delete-system-files` was not given. Off: they are deleted like any
+    /// other file.
+    pub fn keep_side_files(&mut self) {
+        self.keep_side_files = true;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.candidates.is_empty()
     }
@@ -214,17 +229,21 @@ impl DeletePass {
     /// `--delete-during`: a pass over the candidates that are ready now that
     /// the merged listing has reached `current`: every candidate that is
     /// neither `current` nor an ancestor of it, since listings are in path
-    /// order and nothing below those candidates can still come. The rest
-    /// stay here. The new pass shares this one's settings and protected
+    /// order and nothing below those candidates can still come. A `._NAME`
+    /// to be kept with its `NAME` also waits until the merge is past that,
+    /// and it is known whether `NAME` goes. The rest stay here. The new pass shares this one's settings and protected
     /// directories; `None` when nothing is ready.
     pub(crate) fn split_ready(&mut self, current: &RelPath) -> Option<DeletePass> {
         let under = |p: &RelPath| {
             let (c, p) = (current.as_bytes(), p.as_bytes());
             c.starts_with(p) && (c.len() == p.len() || p.is_empty() || c[p.len()] == b'/')
         };
+        let keep = self.keep_side_files;
+        let waits =
+            |p: &RelPath| keep && side_file_of(p).is_some_and(|of| of >= *current || under(&of));
         let (ready, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.candidates)
             .into_iter()
-            .partition(|(p, _)| !under(p));
+            .partition(|(p, _)| !under(p) && !waits(p));
         self.candidates = pending;
         if ready.is_empty() {
             return None;
@@ -239,6 +258,7 @@ impl DeletePass {
             candidates: ready,
             kept: self.kept.clone(),
             trees: self.trees.clone(),
+            keep_side_files: self.keep_side_files,
             activity: self.activity.clone(),
             progress: self.progress.clone(),
             meter: self.meter.clone(),
@@ -283,11 +303,20 @@ impl DeletePass {
 
     fn run(mut self, root: &Path, prefix: &RelPath) -> DeleteReport {
         // Deepest first; among equals, reverse path order (children before
-        // their directory however the names sort).
+        // their directory however the names sort). A `._NAME` to be kept
+        // with its `NAME` comes after its siblings: by then `NAME` is gone
+        // if it was to go.
+        let keep = self.keep_side_files;
         self.candidates.sort_by(|(a, _), (b, _)| {
             let depth = |p: &RelPath| p.components().count();
-            depth(b).cmp(&depth(a)).then_with(|| b.cmp(a))
+            let side = |p: &RelPath| keep && side_file_of(p).is_some();
+            depth(b)
+                .cmp(&depth(a))
+                .then_with(|| side(a).cmp(&side(b)))
+                .then_with(|| b.cmp(a))
         });
+        // What a dry run would have removed, for the same question.
+        let mut gone: HashSet<RelPath> = HashSet::new();
         let meter = self.meter.clone();
         let _timed = meter.as_deref().map(|m| m.start(Activity::Delete));
         let mut rep = DeleteReport::default();
@@ -316,11 +345,23 @@ impl DeletePass {
                     );
                     break 'one;
                 }
+                if let Some(of) = side_file_of(&path).filter(|_| keep) {
+                    if !gone.contains(&of) && still_there(root, &below(prefix, &of), &mut parent) {
+                        tracing::debug!(
+                            ?path,
+                            "not deleting: macOS keeps attributes of a file here"
+                        );
+                        break 'one;
+                    }
+                }
                 if self.max_delete.is_some_and(|max| count >= max) {
                     rep.stopped_at_max = true;
                     break 'all;
                 }
                 if self.dry_run {
+                    if keep {
+                        gone.insert(path.clone());
+                    }
                     rep.would_delete.push(path);
                     count += 1;
                     break 'one;
@@ -359,6 +400,58 @@ impl DeletePass {
 /// The parent directory last opened by [`remove_one`]: candidates come
 /// deepest first in reverse path order, so siblings share it.
 type ParentCache = Option<(RelPath, Dir)>;
+
+/// The path whose extended attributes macOS would keep in `path`, by its
+/// name: `a/NAME` for `a/._NAME`, and the root for `._.` in it (a volume's
+/// top directory has no parent to hold its own). `None` for any other name.
+fn side_file_of(path: &RelPath) -> Option<RelPath> {
+    let b = path.as_bytes();
+    let at = b.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
+    match b[at..].strip_prefix(b"._")? {
+        b"" => None,
+        b"." => (at == 0).then(RelPath::root),
+        name => RelPath::new(&[&b[..at], name].concat()).ok(),
+    }
+}
+
+/// Whether something is at `path` below `root`, reached without following a
+/// symlink. A question the system does not answer counts as yes: what
+/// depends on it is then not deleted.
+fn still_there(root: &Path, path: &RelPath, parent: &mut ParentCache) -> bool {
+    let mut there = || -> io::Result<bool> {
+        if path.as_bytes().is_empty() {
+            return Ok(true);
+        }
+        let (dir, name) = split_last(path)?;
+        let Some(fd) = parent_dir(root, dir, parent)? else {
+            return Ok(false);
+        };
+        match fd.stat(&name) {
+            Ok(_) => Ok(true),
+            Err(e) if cause(&e) == Cause::NotThere => Ok(false),
+            Err(e) => Err(e),
+        }
+    };
+    there().unwrap_or(true)
+}
+
+/// The directory `dir` below `root`, opened without following a symlink
+/// unless `parent` holds it already. `None` when it is gone.
+fn parent_dir<'a>(
+    root: &Path,
+    dir: RelPath,
+    parent: &'a mut ParentCache,
+) -> io::Result<Option<&'a Dir>> {
+    if parent.as_ref().is_none_or(|(p, _)| *p != dir) {
+        *parent = None;
+        match open_dir_beneath(root, &dir) {
+            Ok(fd) => *parent = Some((dir, fd)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(parent.as_ref().map(|(_, fd)| fd))
+}
 
 /// Clears irsync's own temporaries (`.irsync.<name>.part` / `.tmp`, see
 /// [`is_temp_name`]) from the directory `name` in `parent`, so that what an
@@ -441,16 +534,8 @@ fn below(prefix: &RelPath, path: &RelPath) -> RelPath {
 /// directory is an error.
 fn remove_one(root: &Path, path: &RelPath, parent: &mut ParentCache) -> io::Result<bool> {
     let (dir, name) = split_last(path)?;
-    if parent.as_ref().is_none_or(|(p, _)| *p != dir) {
-        *parent = None;
-        match open_dir_beneath(root, &dir) {
-            Ok(fd) => *parent = Some((dir, fd)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e),
-        }
-    }
-    let Some((_, fd)) = parent.as_ref() else {
-        unreachable!("the parent was just opened")
+    let Some(fd) = parent_dir(root, dir, parent)? else {
+        return Ok(false);
     };
     let st = match fd.stat(&name) {
         Ok(st) => st,
@@ -717,6 +802,88 @@ mod tests {
         p.plan(rel("z"), Kind::Directory);
         assert!(p.split_ready(&rel("z/x")).is_none());
         assert_eq!(names(&p.split_ready(&rel("zz")).unwrap()), ["z"]);
+    }
+
+    #[test]
+    fn a_side_file_belongs_to_the_name_after_its_prefix() {
+        let of = |s: &str| side_file_of(&rel(s)).map(|p| p.as_bytes().to_vec());
+        assert_eq!(of("._x"), Some(b"x".to_vec()));
+        assert_eq!(of("a/._x.y"), Some(b"a/x.y".to_vec()));
+        // The root's own; below it a directory's lies beside it instead.
+        assert_eq!(of("._."), Some(Vec::new()));
+        assert_eq!(of("a/._."), None);
+        for other in ["._", "a/._", ".x", "x", "x._y", "._a/x", "._.."] {
+            assert_eq!(of(other), None, "{other}");
+        }
+    }
+
+    /// On a volume where macOS keeps attributes in `._NAME`, one whose
+    /// `NAME` stays is kept, and one whose `NAME` is gone or goes is not.
+    /// A dry run says the same. Without `keep_side_files` all go.
+    #[tokio::test]
+    async fn side_files_stay_with_their_file() {
+        let mut names = vec![
+            "._dir", "._gone", "._keep", "._orphan", "dir/._in", "old/._x", "old/x", "gone",
+        ];
+        // Windows drops the dot at the end of such a name.
+        if cfg!(unix) {
+            names.push("._.");
+        }
+        let names = &names[..];
+        let run = |keep: bool, dry_run: bool| async move {
+            let t = tempfile::tempdir().unwrap();
+            for d in ["dir", "old"] {
+                std::fs::create_dir(t.path().join(d)).unwrap();
+            }
+            for f in names.iter().chain(&["keep", "dir/in"]) {
+                std::fs::write(t.path().join(f), b"x").unwrap();
+            }
+            let mut p = pass(None, dry_run, false);
+            if keep {
+                p.keep_side_files();
+            }
+            for f in names {
+                p.plan(rel(f), Kind::Regular);
+            }
+            p.plan(rel("old"), Kind::Directory);
+            let rep = p.execute(t.path().to_path_buf(), false).await.unwrap();
+            assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+            let listed = if dry_run {
+                rep.would_delete
+            } else {
+                rep.deleted
+            };
+            let mut v: Vec<String> = listed
+                .iter()
+                .map(|p| String::from_utf8_lossy(p.as_bytes()).into_owned())
+                .collect();
+            v.sort();
+            assert_eq!(t.path().join("._keep").exists(), keep || dry_run);
+            v
+        };
+        for dry_run in [false, true] {
+            assert_eq!(
+                run(true, dry_run).await,
+                ["._gone", "._orphan", "gone", "old", "old/._x", "old/x"],
+                "dry run: {dry_run}"
+            );
+            assert_eq!(run(false, dry_run).await.len(), names.len() + 1);
+        }
+    }
+
+    /// `--delete-during`: a `._NAME` to be kept with its `NAME` waits until
+    /// the merge has passed `NAME`, so both are in the same pass or `NAME`
+    /// is known to stay.
+    #[test]
+    fn a_side_file_waits_for_its_file() {
+        let mut p = pass(None, false, false);
+        p.keep_side_files();
+        p.plan(rel("._m"), Kind::Regular);
+        assert!(p.split_ready(&rel("a/b")).is_none());
+        // At `m` itself and below it, `m` may still turn out to go.
+        assert!(p.split_ready(&rel("m")).is_none());
+        assert!(p.split_ready(&rel("m/x")).is_none());
+        assert_eq!(p.split_ready(&rel("n")).unwrap().candidates.len(), 1);
     }
 
     #[tokio::test]

@@ -407,6 +407,10 @@ pub struct Volume {
     /// exFAT): on Unix every file there has those the volume was mounted
     /// with, and setting others does nothing or fails.
     pub no_perms: bool,
+    /// The system keeps extended attributes, which the volume cannot hold,
+    /// in a file `._NAME` next to each file or directory `NAME` that has
+    /// some (the AppleDouble format): macOS on FAT32 and exFAT.
+    pub side_files: bool,
 }
 
 impl Volume {
@@ -416,6 +420,7 @@ impl Volume {
             times,
             no_links: true,
             no_perms: true,
+            side_files: false,
         }
     }
 }

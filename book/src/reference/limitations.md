@@ -52,8 +52,10 @@
   rounds times up to 2 seconds on both, so the first sync after a stick
   moves between Windows and another system can set times again;
   `--modify-window=2` prevents that. macOS keeps extended attributes there
-  in files of its own, named `._NAME`. irsync treats them as any other
-  file, so `--delete` removes those the source does not have. See
+  in files of its own, named `._NAME`. On a Mac, `--delete` leaves one alone
+  as long as `NAME` is there, unless you add `--delete-system-files`. On
+  Linux and Windows they are files like any other, so a sync there with
+  `--delete` removes those the source does not have. See
   [Windows](#windows) for the rest of what differs there.
 
 ## rsync options irsync does not have

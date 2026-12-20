@@ -307,6 +307,17 @@ fn modify_window_golden_bytes() {
 }
 
 #[test]
+fn delete_system_files_golden_bytes() {
+    use irsync_proto::v1::SyncRequest;
+    // SyncRequest.delete_system_files = 31 (two-byte tag)
+    let r = SyncRequest {
+        delete_system_files: true,
+        ..Default::default()
+    };
+    assert_eq!(r.encode_to_vec(), [0xF8, 0x01, 0x01]);
+}
+
+#[test]
 fn hello_ack_platform_golden_bytes() {
     use irsync_proto::v1::{HelloAck, PlatformFamily};
     // platform = 5

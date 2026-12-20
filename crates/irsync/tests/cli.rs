@@ -336,6 +336,10 @@ fn delete_alone_means_after() {
     let o = opts(&["--delete-excluded", "a", "h:m"]);
     assert!(o.delete_excluded);
     assert_eq!(o.delete, DeleteMode::After);
+    assert!(!o.delete_system_files);
+    let o = opts(&["--delete-system-files", "a", "h:m"]);
+    assert!(o.delete_system_files && !o.delete_excluded);
+    assert_eq!(o.delete, DeleteMode::After);
     // `--delete` names no time, so it goes with any one of them.
     assert_eq!(
         opts(&["--delete", "--delete-during", "a", "h:m"]).delete,

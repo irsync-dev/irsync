@@ -173,7 +173,8 @@ pull:
   transfer, `.part` files, `--inplace`, `--append`, `-c`, `-u`, `-n`, `-i`
   and the metadata flags all apply, and a dropped connection resumes.
 - Nothing else in the destination directory is touched. `--delete`,
-  `--delete-excluded` and `--max-delete` are accepted and do nothing.
+  `--delete-excluded`, `--delete-system-files` and `--max-delete` are accepted
+  and do nothing.
 - `--include` and `--exclude` are matched against the file's name. An
   excluded file is not copied, and the run exits 0.
 - A symlink or special file as the source is treated as it would be inside a

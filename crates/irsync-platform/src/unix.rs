@@ -188,11 +188,15 @@ fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
 fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
     let fs = nix::sys::statfs::fstatfs(fd).ok()?;
-    match fs.filesystem_type_name() {
-        "msdos" | "msdosfs" => Some(crate::Volume::fat(crate::Times::FatDown)),
-        "exfat" => Some(crate::Volume::fat(crate::Times::FatHundredths)),
-        _ => None,
-    }
+    let times = match fs.filesystem_type_name() {
+        "msdos" | "msdosfs" => crate::Times::FatDown,
+        "exfat" => crate::Times::FatHundredths,
+        _ => return None,
+    };
+    Some(crate::Volume {
+        side_files: cfg!(not(target_os = "freebsd")),
+        ..crate::Volume::fat(times)
+    })
 }
 
 /// No other system's names for them are known.

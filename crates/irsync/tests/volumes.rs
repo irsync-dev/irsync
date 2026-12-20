@@ -161,9 +161,8 @@ async fn changed(
     (out, itemized)
 }
 
-/// Runs again after a first sync with `--delete`, and finds nothing to do.
-/// On macOS that run may delete `._NAME` files the system made (see
-/// [`files`]), and nothing else.
+/// Runs again after a first sync with `--delete`, and finds nothing to do:
+/// the `._NAME` files macOS makes (see [`files`]) are left alone too.
 async fn nothing_to_do(
     h: &Harness,
     o: &SyncOptions,
@@ -171,15 +170,9 @@ async fn nothing_to_do(
     side: irsync_engine::session::LocalSide,
     fs: &str,
 ) {
-    let (out, mut itemized) = changed(h, o, flow, side).await;
+    let (out, itemized) = changed(h, o, flow, side).await;
     assert!(out.errors.is_empty(), "{fs}: {:?}", out.errors);
     assert_eq!(out.files_transferred, 0, "{fs}");
-    if cfg!(target_os = "macos") {
-        itemized.retain(|i| {
-            let side_file = i.rsplit([' ', '/']).next().unwrap().starts_with("._");
-            !(i.starts_with("*deleting") && side_file)
-        });
-    }
     assert!(itemized.is_empty(), "{fs} touched: {itemized:?}");
 }
 
@@ -306,5 +299,76 @@ async fn links_onto_exfat_and_fat32() {
         assert_eq!(third.files_transferred, 1, "{fs}");
         assert_eq!(fs::read(dst.join("file")).unwrap(), b"FILE", "{fs}");
         assert_eq!(fs::read(dst.join("twin")).unwrap(), b"FILE", "{fs}");
+    }
+}
+
+/// Deletion onto exFAT and FAT32 on macOS, which keeps the extended
+/// attributes of `NAME` in `._NAME` there (#938). In every mode, and both
+/// ways, they stay while `NAME` does and go with it; a stray one goes; with
+/// `--delete-system-files` all go.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attributes_on_exfat_and_fat32_outlive_a_deletion() {
+    let xattr = |args: &[&str], p: &Path| {
+        let out = std::process::Command::new("/usr/bin/xattr")
+            .args(args)
+            .arg(p)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
+    };
+    const ATTR: &str = "irsync.test";
+    for (fs, base) in test_volumes() {
+        for flow in [Flow::Push, Flow::Pull] {
+            for mode in ["--delete-before", "--delete-during", "--delete-after"] {
+                let what = format!("{fs} {flow:?} {mode}");
+                let (h, other) = match flow {
+                    Flow::Push => (Harness::new_in(&base).await, tempfile::tempdir().unwrap()),
+                    Flow::Pull => (Harness::new().await, tempfile::tempdir_in(&base).unwrap()),
+                };
+                let (src, dst) = match flow {
+                    Flow::Push => (other.path(), h.export.path()),
+                    Flow::Pull => (h.export.path(), other.path()),
+                };
+                let side = || Harness::side_for(other.path(), h.client_state.path());
+                fs::create_dir(src.join("dir")).unwrap();
+                for f in ["keep", "gone", "dir/in"] {
+                    fs::write(src.join(f), b"x").unwrap();
+                }
+                let o = opts(&[mode, "-i"]);
+                let (first, _) = changed(&h, &o, flow, side()).await;
+                assert!(first.errors.is_empty(), "{what}: {:?}", first.errors);
+                for f in ["keep", "gone", "dir", "dir/in"] {
+                    assert!(xattr(&["-w", ATTR, "v"], &dst.join(f)).0, "{what}: {f}");
+                }
+                let held = |f: &str| xattr(&["-p", ATTR], &dst.join(f)) == (true, "v".into());
+                for f in ["._keep", "._gone", "._dir", "dir/._in"] {
+                    assert!(dst.join(f).exists(), "{what}: macOS made no {f}");
+                }
+                fs::write(dst.join("._stray"), b"x").unwrap();
+                fs::remove_file(src.join("gone")).unwrap();
+
+                let (second, _) = changed(&h, &o, flow, side()).await;
+                assert!(second.errors.is_empty(), "{what}: {:?}", second.errors);
+                for f in ["keep", "dir", "dir/in"] {
+                    assert!(held(f), "{what}: {f} lost its attribute");
+                }
+                for f in ["gone", "._gone", "._stray"] {
+                    assert!(!dst.join(f).exists(), "{what}: {f} is still there");
+                }
+                nothing_to_do(&h, &o, flow, side(), fs).await;
+
+                let all = opts(&[mode, "--delete-system-files", "-i"]);
+                let (last, _) = changed(&h, &all, flow, side()).await;
+                assert!(last.errors.is_empty(), "{what}: {:?}", last.errors);
+                for f in ["keep", "dir/in"] {
+                    assert!(dst.join(f).exists(), "{what}: {f}");
+                    assert!(!held(f), "{what}: {f} kept its attribute");
+                }
+            }
+        }
     }
 }
