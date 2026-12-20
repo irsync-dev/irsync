@@ -209,6 +209,9 @@ pub struct FileWriter {
     /// Of the chunks in `held`, those whose pieces all arrived in this
     /// writer, kept to be checked in memory (see `complete_held`).
     gathered: std::collections::HashMap<u32, Gathered>,
+    /// Of the chunks in `held`, those that came in one piece: whether the
+    /// piece matches the chunk's hash, as the call that wrote it found.
+    checked: std::collections::HashMap<u32, bool>,
     /// Where `gathered` takes its memory from.
     piece_budget: Arc<PieceBudget>,
     /// Whether the index holds a partial record for this file (this writer
@@ -860,6 +863,7 @@ impl FileWriter {
             held: Default::default(),
             held_dirty: false,
             gathered: Default::default(),
+            checked: Default::default(),
             piece_budget: PieceBudget::process(),
             recorded: false,
             sparse: false,
@@ -1287,8 +1291,10 @@ impl FileWriter {
     /// starts afresh) or the bytes already held. [`FileWriter::complete_held`]
     /// verifies the chunk once all of it is written. A chunk started afresh
     /// here is also kept in memory, while the process's budget for that
-    /// lasts, to be verified there. Not in place, where only verified bytes
-    /// may reach the file.
+    /// lasts, to be verified there. A piece that is the whole chunk is
+    /// hashed by the blocking call that writes it, so that a small file
+    /// needs no second one. Not in place, where only verified bytes may
+    /// reach the file.
     pub async fn write_piece(&mut self, idx: u32, at: u32, data: Bytes) -> io::Result<()> {
         let c = *self.chunks.get(idx as usize).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "chunk index out of range")
@@ -1307,6 +1313,8 @@ impl FileWriter {
             )));
         }
         let offset = c.offset + u64::from(at);
+        let whole = at == 0 && data.len() as u64 == u64::from(c.len);
+        self.checked.remove(&idx);
         // Zeros where the open `.part` has a hole need no blocking call.
         let mut hole = self.file.is_some()
             && self.sparse
@@ -1317,11 +1325,19 @@ impl FileWriter {
             let target = self.target();
             let fail_after = self.take_failure(idx);
             let wrote = tokio::task::spawn_blocking(move || {
-                let _timed = meter.as_deref().map(|m| m.start(Activity::Write));
-                target.write(&bytes, offset, fail_after)
+                let timed = meter.as_deref().map(|m| m.start(Activity::Write));
+                let wrote = target.write(&bytes, offset, fail_after)?;
+                drop(timed);
+                let matches =
+                    (whole && wrote.res.is_ok()).then(|| verify(meter.as_deref(), &c, &bytes));
+                Ok::<_, io::Error>((wrote, matches))
             })
             .await
-            .map_err(io::Error::other)??;
+            .map_err(io::Error::other)?;
+            let (wrote, matches) = wrote?;
+            if let Some(matches) = matches {
+                self.checked.insert(idx, matches);
+            }
             if let Some(opened) = wrote.opened {
                 self.opened(opened)?;
             }
@@ -1375,7 +1391,8 @@ impl FileWriter {
     }
 
     /// Verifies chunk `idx`, all of whose bytes [`FileWriter::write_piece`]
-    /// wrote: in memory when all its pieces arrived in this writer and were
+    /// wrote: as found when it was written, if it came in one piece. Else
+    /// in memory when all its pieces arrived in this writer and were
     /// kept, like a whole chunk, otherwise by reading it back from the
     /// `.part` (a chunk continued from an earlier writer, or one there was
     /// no memory for). A chunk that does not match is no longer held: it is
@@ -1394,24 +1411,30 @@ impl FileWriter {
             .gathered
             .remove(&idx)
             .filter(|g| g.len == c.len as usize);
-        let source = match kept {
-            Some(g) => Ok(g),
-            None => Err(self.held()?),
+        let (bytes, ok) = match (kept, self.checked.remove(&idx)) {
+            // Hashed when it was written: nothing left to do off this thread.
+            (Some(g), Some(ok)) => (Held::Kept(g), ok),
+            (kept, _) => {
+                let source = match kept {
+                    Some(g) => Ok(g),
+                    None => Err(self.held()?),
+                };
+                let meter = self.meter.clone();
+                tokio::task::spawn_blocking(move || {
+                    let bytes = match source {
+                        Ok(g) => Held::Kept(g),
+                        Err(file) => {
+                            let _timed = meter.as_deref().map(|m| m.start(Activity::Read));
+                            Held::Read(read_chunk(&file, &c)?)
+                        }
+                    };
+                    let ok = verify_parts(meter.as_deref(), &c, &bytes.parts());
+                    Ok::<_, io::Error>((bytes, ok))
+                })
+                .await
+                .map_err(io::Error::other)??
+            }
         };
-        let meter = self.meter.clone();
-        let (bytes, ok) = tokio::task::spawn_blocking(move || {
-            let bytes = match source {
-                Ok(g) => Held::Kept(g),
-                Err(file) => {
-                    let _timed = meter.as_deref().map(|m| m.start(Activity::Read));
-                    Held::Read(read_chunk(&file, &c)?)
-                }
-            };
-            let ok = verify_parts(meter.as_deref(), &c, &bytes.parts());
-            Ok::<_, io::Error>((bytes, ok))
-        })
-        .await
-        .map_err(io::Error::other)??;
         self.held.remove(&idx);
         self.held_dirty = true;
         if !ok {
@@ -1572,7 +1595,14 @@ impl FileWriter {
         let held = file.clone();
         #[cfg(feature = "test-hooks")]
         let delay = self.finalize_delay;
-        tokio::task::spawn_blocking(move || {
+        // Most files have no work on the disk here: no blocking call then.
+        #[allow(unused_mut)]
+        let mut disk = inplace || sync;
+        #[cfg(feature = "test-hooks")]
+        {
+            disk |= !delay.is_zero();
+        }
+        let work = move || {
             // Simulated slow storage: local work that reports progress.
             #[cfg(feature = "test-hooks")]
             {
@@ -1606,13 +1636,16 @@ impl FileWriter {
                 }
                 activity.fetch_add(1, Ordering::Relaxed);
             }
-            if let Some(expected) = expected.filter(|e| *e != actual) {
-                return Err(FinalizeError::HashMismatch { expected, actual });
-            }
-            Ok(())
-        })
-        .await
-        .map_err(io::Error::other)??;
+            Ok::<_, io::Error>(())
+        };
+        if disk {
+            tokio::task::spawn_blocking(work)
+                .await
+                .map_err(io::Error::other)??;
+        }
+        if let Some(expected) = expected.filter(|e| *e != actual) {
+            return Err(FinalizeError::HashMismatch { expected, actual });
+        }
         Ok(Verified {
             w: self,
             file,

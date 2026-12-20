@@ -240,11 +240,10 @@ window of files in flight (up to 4096) is not the limit. An off-CPU
 profile of both builds would settle it before anyone tries again.
 
 Today `place` is `FileWriter::place` in
-`crates/irsync-engine/src/part_file.rs`, which `finalize` calls. It is
-no longer one blocking call but two: `verify` (size, flush if asked,
-hash check) and `commit` (metadata and rename). [#451](https://github.com/irsync-dev/irsync/issues/451) takes the
-question up again from the other end: one handoff for all disk steps of
-a small file.
+`crates/irsync-engine/src/part_file.rs`, which `finalize` calls. It has
+two halves: `verify` (size, flush if asked, hash check) and `commit`
+(metadata and rename). Only `commit` is always a blocking call; see
+decision 13.
 
 ### 2. Ask the peer for immediate ACKs (2026-11-07)
 
@@ -1058,6 +1057,29 @@ A larger limit alone changed nothing: batches stayed at about the same
 size. Making the pacer wait made the push about three times slower and used
 more CPU. We did not look for the reason.
 
+### 13. A small file takes two blocking calls, not four (2026-12-20)
+
+A received file that arrives in one piece is handed to a blocking thread
+twice: to be opened and written, and to be placed. Issue [#451](https://github.com/irsync-dev/irsync/issues/451). Two more
+handoffs went, neither of which had to touch the disk:
+
+- **Checking the chunk's hash.** The call that writes the piece now hashes
+  it too.
+- **`verify`.** It only compares two hashes, unless `--fsync` or
+  `--inplace` gives it work on the disk. Then it is still a blocking call.
+
+No disk work moved to the network threads, which had made a push 15%
+slower in [#381](https://github.com/irsync-dev/irsync/issues/381). Placing stays a call of its own (decision 1).
+
+| Medians, builds alternating | Runs each | Before | After |
+| --- | --- | --- | --- |
+| 30,000 small files over loopback, daemon on one CPU: thread switches | 6 | 387,000 | 268,000 |
+| The same: daemon CPU | 6 | 6.2 s | 5.9 s |
+| gimli to aragorn, 2.5 GB, 77,373 entries: daemon CPU | 6 | 100.5 s | 96.9 s |
+| The same: push time | 6 | 196 s (193-199) | 183 s (178-208) |
+
+The push times vary too much to call the push faster; it is not slower.
+
 ## Consequences
 
 ### What gets better
@@ -1135,7 +1157,7 @@ more CPU. We did not look for the reason.
   as within the noise, not adopted.
 - **ext4 and XFS** with and without the fsync: unmeasured.
 - **Why folding `place` into the last write was slower** (R42):
-  unconfirmed. [#451](https://github.com/irsync-dev/irsync/issues/451) continues the work on handoffs.
+  unconfirmed.
 - **The CPU cost of the blocking pool's handoffs** stays. [#384](https://github.com/irsync-dev/irsync/issues/384) and
   [#538](https://github.com/irsync-dev/irsync/issues/538) hold the wider goal.
 - **The buffered control-stream reader** (decision 9): parked, 32% on a
@@ -1237,8 +1259,9 @@ history no longer has; the commits named in this ADR are today's.
   the per-file fsync: reconsider (C1), `sync_data` and the default.
 - A measurement on macOS, Windows or an SSD ([#391](https://github.com/irsync-dev/irsync/issues/391)) shows that 128
   hash workers, 16 walk threads or 128 streams hurt there.
-- An off-CPU profile explains R42, or [#451](https://github.com/irsync-dev/irsync/issues/451) lands: reconsider the cap
-  on the blocking pool, since fewer handoffs change what a cap saves.
+- An off-CPU profile explains R42: reconsider the cap on the blocking
+  pool, since fewer handoffs change what a cap saves. Decision 13 already
+  cut them, and the cap was not measured again.
 - A real link shows that immediate ACKs cost upload capacity: measure
   the gentle setting there.
 - netwatch changes `SOCKET_BUFFER_SIZE`: update `REQUESTED`.
@@ -1257,7 +1280,7 @@ history no longer has; the commits named in this ADR are today's.
   a large push as fast as rsync.
 - [#391](https://github.com/irsync-dev/irsync/issues/391): a full tuning run on Linux, macOS and Windows.
 - [#434](https://github.com/irsync-dev/irsync/issues/434): Cubic delayed the first flight of a hybrid handshake, until noq 1.7.
-- [#451](https://github.com/irsync-dev/irsync/issues/451): one disk handoff per small file.
+- [#451](https://github.com/irsync-dev/irsync/issues/451): fewer disk handoffs per small file (decision 13).
 - [#505](https://github.com/irsync-dev/irsync/issues/505): slow timers and BBR on macOS.
 - [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#378](https://github.com/irsync-dev/irsync/pull/378): upkeep of the blocking-pool test.
   [#266](https://github.com/irsync-dev/irsync/pull/266): the paused test clock and the walk threads of decision 4.

@@ -174,9 +174,15 @@ client's session, or exhaust the daemon.
 - **`all_paths = "rw"` is the whole account.** Such a key can reach any
   path the daemon's account can. Give it only to machines you would give
   ssh access to. `all_paths = "ro"` is smaller, but it still reads the whole
-  account: `~/.ssh`, irsync's own config and, if the daemon's key file is
-  readable, the daemon's identity key. Give it with the same care. See
+  account, `~/.ssh` included. Give it with the same care. See
   [Rights on a client](../reference/configuration.md#rights-on-a-client).
+- **No export holds irsync's own files.** The folder of the config file,
+  the folders of the keys and the state directory never lie inside an
+  export, and no export lies inside the state directory. The daemon
+  refuses such an export by every route, automatic ones included, and does
+  not serve one written by hand. So even a client with `all_paths` cannot
+  copy the daemon's key through irsync, and with it the right to manage
+  the server.
 
 ## The daemon you connect to
 

@@ -136,7 +136,8 @@ Non-goals of the admin service:
   stream kind, never the admin stream itself. Not built;
   [#362](https://github.com/irsync-dev/irsync/issues/362) holds it.
 - An interactive shell, or several changes in one CLI call. The server
-  supports transactions; the CLI sends one change per transaction. Decided
+  supports transactions; the CLI sends one change per transaction. The
+  shell came later: see [ADR-0060](ADR-0060-admin-shell-on-esh.md). Decided
   in [#203](https://github.com/irsync-dev/irsync/issues/203): wait for the shell rather
   than add a multi-command CLI syntax
   ([#300](https://github.com/irsync-dev/irsync/issues/300), part 1).

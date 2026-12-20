@@ -11,7 +11,8 @@ use irsync_engine::config::exports::{Export, Exports};
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::config::ConfigError;
-use std::collections::{BTreeMap, HashMap};
+use irsync_engine::manage::own_folders::{self, OwnFolders};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -228,6 +229,12 @@ pub trait Authorizer: Send + Sync {
     fn config_path(&self) -> Option<&Path> {
         None
     }
+
+    /// The folders no export may hold (see [`own_folders`]); none when
+    /// the grants are not from a file.
+    fn own_folders(&self) -> Result<Option<OwnFolders>, AuthzError> {
+        Ok(None)
+    }
 }
 
 /// How long [`FileAuthorizer::add_auto_export`] waits for a config lock
@@ -260,22 +267,47 @@ fn covered(snap: &Snapshot, root: &Path, client: &EndpointId) -> bool {
 /// [`Authorizer::snapshot`].
 pub struct FileAuthorizer {
     paths: Paths,
+    /// The exports skipped for holding irsync's own files and already
+    /// logged, by name and path: each is logged once.
+    skipped: Mutex<BTreeSet<(String, std::path::PathBuf)>>,
 }
 
 impl FileAuthorizer {
     pub fn new(paths: Paths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            skipped: Mutex::new(BTreeSet::new()),
+        }
     }
 }
 
 impl Authorizer for FileAuthorizer {
+    /// An export that holds irsync's own files, written into the file by
+    /// hand (every command refuses to), is left out, with a warning the
+    /// first time; the others are served.
     fn snapshot(&self) -> Result<Snapshot, AuthzError> {
         let config = Config::load(&self.paths)?;
+        let breaking = own_folders::breaking(&config, &self.paths.config);
+        let mut exports = config.exports.clone();
+        if !breaking.is_empty() {
+            let mut skipped = self.skipped.lock().unwrap_or_else(PoisonError::into_inner);
+            for (name, path, why) in breaking {
+                exports.exports.remove(&name);
+                if skipped.insert((name.clone(), path)) {
+                    tracing::warn!(export = %name, "not serving export {name}: {why}");
+                }
+            }
+        }
         Ok(Snapshot::from_files(
             &config.clients,
-            &config.exports,
+            &exports,
             config.settings.daemon.allow_all_paths,
         ))
+    }
+
+    fn own_folders(&self) -> Result<Option<OwnFolders>, AuthzError> {
+        let config = Config::load(&self.paths)?;
+        Ok(Some(OwnFolders::of(&self.paths.config, &config.settings)))
     }
 
     /// Edits the config file under its lock, so that two connections (or

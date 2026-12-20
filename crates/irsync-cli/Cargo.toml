@@ -26,6 +26,7 @@ irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 irsync-proto = { workspace = true }
 iroh = { workspace = true }
+prost = { workspace = true }
 ssh-key = { workspace = true }
 minisign-verify = { workspace = true }
 tracing = { workspace = true }
@@ -41,6 +42,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 anyhow = { workspace = true }
 indicatif = { workspace = true }
 console = { workspace = true }
+esh = { workspace = true }
 # `show --debug`: the report as JSON, the config file as written, and times.
 serde = { workspace = true }
 serde_json = { workspace = true }
