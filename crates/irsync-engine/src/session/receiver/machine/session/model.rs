@@ -1,4 +1,4 @@
-//! A property test of [`RecvSession`] (ADR-0061): random orders of the
+//! A property test of [`RecvSession`] (ADR-0062): random orders of the
 //! listing's end, the planner's, a `--delete-before` pass, idle moments and
 //! the end-of-session checks' frames go through the machine. Its answers are
 //! checked against rules stated from the book's table ("The session on the

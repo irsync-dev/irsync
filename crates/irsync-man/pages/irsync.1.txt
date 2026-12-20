@@ -844,9 +844,9 @@ a sync does. It never sets one up: use irsync pair for that.
 
 COMMAND is one of export list|add|set|rename|remove, grant list|add|remove,
 client list|add|remove|rename|set, show, config get KEY, config list,
-index [EXPORT] and invite add|list|cancel. Each takes the arguments it takes
-on the server; see Remote use. Each call sends one change, which the server
-applies all or not at all. Quote a path that starts with ~:
+index [EXPORT], invite add|list|cancel and folders [PATH]. Each takes the
+arguments it takes on the server; see Remote use. Each call sends one change,
+which the server applies all or not at all. Quote a path that starts with ~:
 irsync remote myserver export add 'photos:~/Photos'.
 
 irsync remote SERVER index EXPORT hashes an export's files on the server, in
@@ -1188,6 +1188,8 @@ admin on the server.
   index EXPORT, index                       
 
   invite add, list, cancel (remote only)    
+
+  folders [PATH] (remote only)              
   ---------------------------------------------------------------------
 
 A remote export add takes an absolute path or one that starts with ~, quoted
@@ -1214,6 +1216,16 @@ uses it. It needs admin = "rw". Each export must exist. --expires takes 1m to
 1: photos rw, music ro, by mylaptop, until 2026-12-20T11:15:00Z;
 invite cancel N (rm) cancels one. There is no local invite command: on the
 server itself, use irsync remote from a client, or grant by hand.
+
+irsync remote SERVER folders PATH prints the folders directly inside PATH on
+the server, one per line, for picking the path of an export add. PATH is
+absolute, or starts with ~, the daemon account's home; quote it. With no PATH
+it prints the roots it may look under, [daemon] browse_roots (default: the
+home). It shows only folders that an export may use: no files, nothing outside
+the roots (links followed), not irsync's own config, key and state folders,
+and no folder that holds one of them. Any path it will not look into, or that
+does not exist, gets the same answer: no folder PATH to look into. It needs
+admin = "rw".
 
 irsync remote SERVER index prints one line per folder the daemon has indexed
 since it started, the latest run of each:

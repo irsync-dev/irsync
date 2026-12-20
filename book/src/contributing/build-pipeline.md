@@ -26,14 +26,14 @@ before, and runs on more kinds of machine.
 grid-columns: 1
 grid-gap: 70
 
-machine: "1. On your machine: minutes, as often as you like" {
+machine: "1. On your machine: seconds to minutes, as often as you like" {
   grid-rows: 1
   grid-gap: 40
   test: "edit, then\ncargo test"
   commit: "git commit\n(pre-commit hook)" {shape: hexagon}
-  full: "tools/ci.sh check\n(+ typecheck)"
+  quick: "tools/ci.sh quick"
   push: "git push\n(pre-push hook)" {shape: hexagon}
-  test -> commit -> full -> push
+  test -> commit -> quick -> push
 }
 
 pr: "2. The pull request: ~20 min per push" {
@@ -64,7 +64,7 @@ pr.merge -> main.ci2
 
 | Stage | What gates it | Typical time |
 | --- | --- | --- |
-| Your machine | Two git hooks, and what you choose to run | seconds (hooks) to many minutes (`tools/ci.sh check`) |
+| Your machine | Two git hooks, and what you choose to run | seconds (hooks), about half a minute (`tools/ci.sh quick`), many minutes (`tools/ci.sh check`) |
 | Pull request | `CI result`, the one required check | ~20 min, set by the slowest job (Windows or macOS) |
 | `main` | Nothing blocks; failures show on the commit | ~20 min for CI, ~3 min for the site |
 
@@ -82,9 +82,9 @@ edit: "Edit code"
 everyday: "cargo test -q --workspace\n--all-features --no-fail-fast\n(skips 5 slow netstress tests)"
 commit: "git commit"
 precommit: "pre-commit hook\n(.githooks/pre-commit)" {shape: hexagon}
-check: "tools/ci.sh check\n(full regression)"
-rust: "Rust code changed?" {shape: diamond}
-typecheck: "tools/ci.sh typecheck\n(clippy for 8 platforms)"
+quick: "tools/ci.sh quick\n(clippy and the closest tests)"
+risky: "Risky change?" {shape: diamond}
+check: "tools/ci.sh check, typecheck\n(what CI runs, many minutes)" {style.stroke-dash: 3}
 others: "tools/ci.sh JOB\n(deny, workflows, ...)\nwhen you touched them" {style.stroke-dash: 3}
 push: "git push"
 prepush: "pre-push hook\n(.githooks/pre-push)" {shape: hexagon}
@@ -94,11 +94,11 @@ edit -> everyday: "while you work"
 everyday -> edit: "fix"
 everyday -> commit
 commit -> precommit: "always runs"
-precommit -> check
-check -> rust
-rust -> typecheck: "yes"
-rust -> push: "no"
-typecheck -> others
+precommit -> quick
+quick -> risky
+risky -> check: "yes"
+risky -> others: "no"
+check -> others
 others -> push
 push -> prepush: "always runs"
 prepush -> pr
@@ -106,10 +106,9 @@ prepush -> pr
 
 Only the two hexagons are enforced, and only once you have turned the
 hooks on (`git config core.hooksPath .githooks`, once per clone). The rest
-is a convention that `AGENTS.md` and [Testing](testing.md) ask for:
-`tools/ci.sh check` before you push, and `tools/ci.sh typecheck` after a
-change to Rust code. Skip them and CI finds the same problems, twenty
-minutes later.
+is a convention that `AGENTS.md` and [Before pushing](setup.md#before-pushing)
+ask for: `tools/ci.sh quick` before you push, then go on with the next
+change while CI runs the rest.
 
 ### The everyday run
 
@@ -225,9 +224,40 @@ system:
 | FreeBSD | the macOS list, then `freebsd-build` |
 | Windows (Git Bash) | `check` |
 
-`fuzz`, `miri`, `typecheck` and `freebsd-cross` run only when named. Every job is one
+`quick`, `fuzz`, `miri`, `typecheck` and `freebsd-cross` run only when named. Every job is one
 function, `job_NAME`, in `tools/ci.py`; the rest of this section goes
 through them.
+
+### `tools/ci.sh quick`
+
+What a change needs before you go on with the next one (#988). CI does not
+run it. It takes every file that differs from where the branch left
+`origin/main`, or the branch given with `--base`, also files that are not
+committed, and runs:
+
+1. `cargo fmt --all --check`.
+2. Clippy, as `check` does. This also compiles every crate that uses the
+   changed one, and every test. It runs beside the next steps, and its
+   output comes at the end.
+3. The unit tests of each crate with a changed file, without the few that
+   take over 4 seconds. After a change to a `Cargo.toml` or `Cargo.lock`,
+   those of every crate.
+4. The integration test files that changed. They get 30 seconds. What is not
+   done by then is stopped and left to CI, not counted as failed. The
+   slowest files never run here.
+
+The `quick` and `quick-units` profiles in
+[`.config/nextest.toml`](../../../.config/nextest.toml) hold the limit and
+the lists of what is too slow.
+
+A change with no Rust in it runs only the first step. The last line says how
+long it took and what it left to CI.
+
+The tests are always built for the whole workspace with all features, and
+then filtered. With `cargo test -p CRATE`, the dependencies get other
+features, and cargo builds them again. Clippy has a build folder of its own,
+`target/quick-clippy` (1.7 GB), because cargo lets only one command at a time
+use a folder.
 
 ### `tools/ci.sh check`
 

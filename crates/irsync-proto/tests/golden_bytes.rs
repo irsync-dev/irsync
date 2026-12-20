@@ -313,6 +313,35 @@ fn invite_admin_golden_bytes() {
 }
 
 #[test]
+fn folders_admin_golden_bytes() {
+    use irsync_proto::v1::{
+        admin_reply, admin_request, read, AdminReply, AdminRequest, Folders, Read, ReadFolders,
+    };
+    // read = 3 { folders = 5 { path = 1 } }
+    let r = AdminRequest {
+        msg: Some(admin_request::Msg::Read(Read {
+            what: Some(read::What::Folders(ReadFolders { path: "~".into() })),
+        })),
+    };
+    assert_eq!(
+        r.encode_to_vec(),
+        [0x1A, 0x05, 0x2A, 0x03, 0x0A, 0x01, 0x7E]
+    );
+    // folders = 11 { names = 3, more = 4 }
+    let a = AdminReply {
+        msg: Some(admin_reply::Msg::Folders(Folders {
+            names: vec!["a".into()],
+            more: true,
+            ..Folders::default()
+        })),
+    };
+    assert_eq!(
+        a.encode_to_vec(),
+        [0x5A, 0x05, 0x1A, 0x01, 0x61, 0x20, 0x01]
+    );
+}
+
+#[test]
 fn compression_golden_bytes() {
     use irsync_proto::v1::{Compression, DataChunk, SyncRequest};
     // An optional enum set to its default value is still sent: zstd.
