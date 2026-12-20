@@ -70,20 +70,63 @@ explicitly asked to.
 If the work is for an issue, the PR must close it: put `Closes #N` in the
 PR description, where `N` is the issue number.
 
-When asked to merge a PR, clean up afterwards: delete the branch on the
-remote and locally, and switch back to an up-to-date `main`.
+When a PR has merged, clean up: delete its local branch, and the remote one
+if GitHub has not, and switch back to an up-to-date `main` unless the
+worktree still holds a stack.
 
 If CI fails on a PR whose branch is behind `main`, first check whether
 `main` already fixes the problem, before you try to fix it on the branch.
 If it does, pull `main` and bring the branch up to date, then push. That
 starts a fresh CI run that includes the fixes from `main`.
 
-- If nobody has reviewed the PR yet, rebase the branch onto `main` and
-  push with `git push --force-with-lease`.
-- If the PR already has review comments or approvals, merge `main` into
+- If nobody has reviewed the PR yet and it is not part of a stack, rebase
+  the branch onto `main` and push with `git push --force-with-lease`.
+- If the PR is part of a stack, or already has review comments or
+  approvals, merge `main` into
   the branch instead and push normally. A rebase and force-push would mark
   inline comments as outdated and break the reviewer's "changes since
   your last review" view.
+
+### Stacks
+
+Do not wait for CI before you start a change that builds on an open PR
+(ADR-0061). Start its branch from that PR's branch, in the same worktree:
+one worktree holds the whole stack. Independent changes keep a worktree each.
+
+- **The base is always `main`**, never the branch below: `CI result` is
+  required only for `main`.
+- **The description** says `Stacked on #N` and links to the change alone:
+  `https://github.com/irsync-dev/irsync/compare/LOWER...UPPER`.
+- **To fix a lower PR:** turn auto-merge off on every PR above it
+  (`gh pr merge N --disable-auto`), commit the fix on the lower branch, merge
+  that branch into the next one up, and so on to the top. Push them all, then
+  turn auto-merge on again from the bottom up.
+- **Never rebase, squash or force-push a stack.** It makes new commits, and
+  every branch above then conflicts.
+- **A draft ADR stops CI** for its own PR and every PR above it. Give it its
+  number as soon as the maintainer has accepted the design.
+
+### Auto-merge
+
+When you are done with a PR, turn on auto-merge and go on with the next
+change:
+
+```sh
+gh run list --workflow ci.yml --branch main --limit 5   # is main green?
+gh pr merge N --auto --merge
+```
+
+- **Leave it off** when the maintainer wants to read the PR first, and on a
+  release PR. Ask when you are unsure.
+- **A hold covers everything above it.** An upper PR brings the lower ones
+  with it when it merges. So turn auto-merge on from the bottom up, and only
+  when every PR below has it or has merged. When a hold comes later, turn it
+  off on every PR above too.
+- **When the newest finished run of `main` failed,** do not turn on
+  auto-merge until you know why. If no issue covers the failure, file one, or
+  fix it when your change is the cause.
+- **Keep watching your PRs.** A failed run comes before new work on the
+  stack. For a flaky test, file its issue and run the job again.
 
 ## Release notes
 
