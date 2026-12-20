@@ -5,6 +5,7 @@
 //! daemon loads and saves the message and holds the config lock around
 //! [`apply`].
 
+use super::own_folders::OwnFolders;
 use super::{clients, config, exports, grants, typed, ClientSpec, ManageError};
 use crate::authz::Access;
 use iroh::EndpointId;
@@ -123,6 +124,13 @@ fn apply_one(
                 index_at_start: a.index_at_start,
                 fsync: false,
             };
+            // Refused here, by its change, before the save would refuse
+            // the whole transaction. `~` is the daemon's home, as above.
+            let full = match (written.to_str().and_then(|w| w.strip_prefix('~')), home) {
+                (Some(rest), Some(h)) => h.join(rest.trim_start_matches(['/', '\\'])),
+                _ => written.to_path_buf(),
+            };
+            OwnFolders::of(path, &typed(msg, path)?.settings).check(&full)?;
             let old = exports::add_export(msg, &name, written, flags)?;
             Ok(exports::added_line(&name, written, old.as_deref(), path))
         }

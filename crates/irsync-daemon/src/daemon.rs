@@ -1537,11 +1537,25 @@ fn add_auto_export(
         ),
         e => (Code::BadPath, e.to_string()),
     };
+    // Before anything is made: an export never holds irsync's own files.
+    // The save checks the real root again.
+    let own = shared.authz.own_folders().map_err(|e| {
+        tracing::warn!(peer = %id.fmt_short(), "{e:#}");
+        (Code::Internal, format!("{e:#}"))
+    })?;
+    if let Some(e) = own.as_ref().and_then(|own| own.check(&abs).err()) {
+        return Err((Code::BadPath, e.to_string()));
+    }
     let root = auto_export_dir(&abs, push, file_dest, scratch.is_some()).map_err(refuse)?;
     // A symlink may lead to `/` or to a name that is not UTF-8.
     let canonical =
         canonical_root(&root, scratch.is_some()).map_err(|_| refuse(AutoExportError::NotFound))?;
     check_root(&canonical).map_err(refuse)?;
+    // The export is the directory of a single file pushed to a name: that
+    // directory may hold irsync's own files where the name did not.
+    if let Some(e) = own.as_ref().and_then(|own| own.check(&canonical).err()) {
+        return Err((Code::BadPath, e.to_string()));
+    }
     // The rule for the typed path, again for where it leads: a link on a
     // local drive may lead to a network share (on Unix every root may).
     let canonical_bytes = irsync_engine::platform::os_to_bytes(canonical.as_os_str());

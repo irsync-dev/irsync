@@ -114,7 +114,7 @@ const SHORT_TEMPLATE: &str = "{name} {version}\n{about-with-newline}\n\
                               {usage-heading} {usage}\n\nCommands:\n{subcommands}{after-help}";
 
 /// The examples each command's help ends with. A command that needs more
-/// words (`irsync server`, `irsync remote HOST`) prints its short help,
+/// words (`irsync server`, `irsync remote HOST export`) prints its short help,
 /// these included (#519).
 mod examples {
     pub const TOP: &str = "\
@@ -194,7 +194,8 @@ Examples:
   irsync remote nas grant add photos laptop
   irsync remote nas client list
   irsync remote nas show
-  irsync remote nas index photos";
+  irsync remote nas index photos
+  irsync remote nas                 # a prompt for nas: begin ... commit";
 
     pub const REMOTE_EXPORT: &str = "\
 Examples:
@@ -319,7 +320,6 @@ fn bare_command(cmd: &Option<Command>) -> Option<&'static [&'static str]> {
         Command::Grant(GrantArgs { cmd: None }) => &["grant"],
         Command::Id(IdArgs { cmd: None }) => &["id"],
         Command::Config(ConfigArgs { cmd: None }) => &["config"],
-        Command::Remote(RemoteArgs { cmd: None, .. }) => &["remote"],
         Command::Remote(RemoteArgs { cmd: Some(r), .. }) => match r {
             RemoteCmd::Export(RemoteExportArgs { cmd: None }) => &["remote", "export"],
             RemoteCmd::Grant(GrantArgs { cmd: None }) => &["remote", "grant"],
@@ -863,6 +863,10 @@ pub enum Command {
     ///
     /// Each command changes or reads the server's config file at once, as the
     /// same command does on the server itself.
+    ///
+    /// With no COMMAND, opens a prompt for SERVER: type the commands one
+    /// after another, and `begin` ... `commit` to apply several changes
+    /// together, all or none. Lines can be piped in too.
     #[command(after_help = examples::REMOTE, arg_required_else_help = true)]
     Remote(RemoteArgs),
     /// Print a tab completion script for bash, zsh, fish or PowerShell.

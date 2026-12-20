@@ -795,9 +795,13 @@ fn run_list(mut args: Args, opts: &SyncOptions) -> i32 {
 /// server's config, printed as the same command prints it locally.
 fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     let Some(cmd) = &r.cmd else {
-        unreachable!("parsing turns a bare `remote HOST` into its help")
+        return run_shell(r, opts);
     };
-    let plan = match remote::plan(&r.server, cmd) {
+    let plan = match remote::plan(
+        &r.server,
+        cmd,
+        irsync_engine::config::paths::home_dir().as_deref(),
+    ) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("irsync remote: {}", escape_text(&format!("{e:#}")));
@@ -828,7 +832,16 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         c.endpoint.close().await;
         done
     });
-    match done.and_then(|outcome| remote::print(&plan.shape, &r.server, outcome, opts.quiet)) {
+    match done.and_then(|outcome| {
+        remote::print(
+            &plan.shape,
+            &r.server,
+            outcome,
+            opts.quiet,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )
+    }) {
         Ok(code) => code,
         Err(e) if e.is::<remote::Interrupted>() => {
             let server = escape_text(&r.server);
@@ -839,6 +852,96 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
             eprintln!("irsync remote: {}", escape_text(&format!("{e:#}")));
             1
         }
+    }
+}
+
+/// `irsync remote SERVER`: the prompt (ADR-0060), on the main thread, with
+/// one endpoint for every command. Exit code 0 when every line went well,
+/// 1 when one failed or piped input ended inside a group, 130 when Ctrl-C
+/// ended piped input.
+fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
+    use remote::shell::{self, Cancel, Parts, Session};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    fn queued_text(session: &Mutex<Session>, server: &str) -> String {
+        session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .interrupted_text(server)
+    }
+
+    let log = LogWriter::new();
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("irsync remote: {e}");
+            return 1;
+        }
+    };
+    let c = match rt.block_on(irsync_client::connect(&r.server, opts, &|line| {
+        log.eprintln(line)
+    })) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            eprintln!("irsync remote: {}", escape_text(&format!("{e:#}")));
+            return 1;
+        }
+    };
+    let interactive = std::io::stdin().is_terminal();
+    let cancel = Cancel::default();
+    let (sh, session) = shell::build(Parts {
+        server: r.server.clone(),
+        quiet: opts.quiet,
+        interactive,
+        handle: rt.handle().clone(),
+        remote: c.clone(),
+        cancel: cancel.clone(),
+    });
+    // Ctrl-C stops the command that runs. At a terminal, with none
+    // running, the prompt has it (rustyline reads it as a key). Piped
+    // input stops: a command that runs ends it, and one about to start
+    // sends nothing; between commands it ends here.
+    let listener = {
+        let (session, endpoint) = (session.clone(), c.endpoint.clone());
+        let server = r.server.clone();
+        rt.spawn(async move {
+            while tokio::signal::ctrl_c().await.is_ok() {
+                if interactive {
+                    cancel.cancel();
+                    continue;
+                }
+                if cancel.stop() {
+                    continue;
+                }
+                // esh's shell can't be sent to this task; stderr is where it
+                // would write.
+                eprintln!("{}", queued_text(&session, &server));
+                endpoint.close().await;
+                std::process::exit(130);
+            }
+        })
+    };
+    let ran = sh.run_prompt();
+    listener.abort();
+    // Closed on every way out (#256).
+    rt.block_on(c.endpoint.close());
+    let say = |text: &str| {
+        // Nowhere left to say it; the exit code still tells.
+        let _ = sh.write_output(esh::OutputKind::Error, format!("{text}\n").as_bytes());
+    };
+    let s = session.lock().unwrap_or_else(PoisonError::into_inner);
+    if s.interrupted {
+        say(&s.interrupted_text(&r.server));
+        return 130;
+    }
+    match ran {
+        Err(e) => {
+            say(&format!("irsync remote: {}", escape_text(&e.to_string())));
+            1
+        }
+        Ok(_) if s.unfinished.is_some() => 1,
+        Ok(code) if code == std::process::ExitCode::SUCCESS => 0,
+        Ok(_) => 1,
     }
 }
 

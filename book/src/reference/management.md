@@ -127,8 +127,8 @@ entries.
 | `irsync export list` | One block per export: `NAME: PATH`, then `read_only`, `index_at_start` and `fsync` when set, then its grant lines. |
 
 `export add` joins a relative `PATH` onto the working directory, expands a
-leading `~` (`irsync export add home:~` exports the home directory), and
-requires an existing directory. The text before the first `:` is a name only
+leading `~` (`irsync export add photos:~/Photos` exports the folder
+`Photos` in the home directory), and requires an existing directory. The text before the first `:` is a name only
 when it has no `/`. `--read-only` sets `read_only`, which refuses pushes from
 everyone; `--index-at-start` sets `index_at_start`, which hashes the export's
 files into its index whenever the daemon starts; `--fsync` sets `fsync`, which
@@ -136,6 +136,16 @@ flushes every file pushed into the export to disk. A flag left out leaves the
 setting alone; to turn one off, use `irsync export set NAME KEY=false`. To
 hash the files once, now, run `irsync index --export NAME`. See
 [Seed the index](../how-to/seed-the-index.md).
+
+An export never holds irsync's own files: the folder of the config file,
+the folders of the keys and the state directory. `export add` refuses a
+folder that holds one of them, and one inside the state directory, and
+names the folder in the way. Links are followed first, so a link to one
+of them is refused too. That rules out the home directory and `/`:
+export the folders inside them instead. The same goes for a path changed
+with `irsync config set` or sent by a remote admin. An export written into
+the file by hand that breaks the rule is not served; the daemon logs
+which one and serves the rest.
 
 ## grant
 

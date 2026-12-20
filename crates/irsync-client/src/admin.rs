@@ -35,8 +35,8 @@ const END_WAIT: Duration = Duration::from_millis(500);
 
 /// What one call asks the server.
 pub enum RemoteRequest {
-    /// One change, then a commit.
-    Change(Change),
+    /// Every change, in order, then one commit, on one stream.
+    Change(Vec<Change>),
     /// The exports, the clients and the daemon's facts.
     View,
     /// `config get KEY`, or with an empty key `config list`.
@@ -46,6 +46,22 @@ pub enum RemoteRequest {
     /// The indexing runs.
     Indexing,
 }
+
+/// The server refused the change numbered `change` in the request, for
+/// `reason`. Shown, it is the reason alone.
+#[derive(Debug)]
+pub struct Nacked {
+    pub change: u32,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Nacked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for Nacked {}
 
 /// What the server answered.
 pub enum RemoteOutcome {
@@ -84,12 +100,13 @@ pub async fn converse(
 ) -> anyhow::Result<RemoteOutcome> {
     let read_of = |what| admin_request::Msg::Read(Read { what: Some(what) });
     let (expect, requests) = match req {
-        RemoteRequest::Change(change) => (
+        RemoteRequest::Change(changes) => (
             Expect::Ack,
-            vec![
-                admin_request::Msg::Change(change),
-                admin_request::Msg::Commit(Commit {}),
-            ],
+            changes
+                .into_iter()
+                .map(admin_request::Msg::Change)
+                .chain([admin_request::Msg::Commit(Commit {})])
+                .collect(),
         ),
         RemoteRequest::View => (Expect::View, vec![read_of(read::What::View(ReadView {}))]),
         RemoteRequest::Config(key) => (
@@ -326,7 +343,11 @@ fn decode_reply(
     };
     use admin_reply::Msg as M;
     match (msg, expect) {
-        (M::Nack(n), Expect::Ack) => bail!("{}", n.reason),
+        (M::Nack(n), Expect::Ack) => Err(Nacked {
+            change: n.change,
+            reason: n.reason,
+        }
+        .into()),
         (M::Refused(e), _) => Err(refusal(
             server,
             SessionRefused {
@@ -454,6 +475,23 @@ mod tests {
                 "{e:#}"
             );
         }
+    }
+
+    #[test]
+    fn a_nack_decodes_to_the_change_it_names() {
+        let body = AdminReply {
+            msg: Some(admin_reply::Msg::Nack(irsync_proto::v1::Nack {
+                change: 2,
+                reason: "exists".into(),
+            })),
+        }
+        .encode_to_vec();
+        let Err(e) = decode_reply("myserver", &body, &Expect::Ack, &StreamTap::off()) else {
+            panic!("a nack decoded as an answer");
+        };
+        let n = e.downcast_ref::<Nacked>().expect("a Nacked");
+        assert_eq!((n.change, n.reason.as_str()), (2, "exists"));
+        assert_eq!(e.to_string(), "exists");
     }
 
     #[test]
