@@ -638,6 +638,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("daemon.allow_all_paths", &["false"]),
     ("daemon.allow_root", &["true"]),
     ("daemon.log_size", &["20MiB"]),
+    ("daemon.browse_roots", &["~/shares", "~/more"]),
     ("daemon.dht", &["false"]),
     ("daemon.dns", &["false"]),
     ("daemon.mdns", &["false"]),

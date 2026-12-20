@@ -564,6 +564,20 @@ fn answer(
                 refused(Code::Internal, "cannot read the invites".to_string())
             }
         },
+        read::What::Folders(f) => {
+            if engine::admin_of(&msg, path, id) != Some(Access::ReadWrite) {
+                return Some(not_allowed());
+            }
+            let config = Config::from_message(&msg, path)
+                .map_err(|e| cannot_read(path, &e))
+                .ok()?;
+            let own = irsync_engine::manage::own_folders::OwnFolders::of(path, &config.settings);
+            let roots = &config.settings.daemon.browse_roots;
+            match crate::manage::folders::list(&f.path, roots, home, &own) {
+                Ok(folders) => admin_reply::Msg::Folders(folders),
+                Err(message) => refused(Code::BadPath, message),
+            }
+        }
         read::What::Config(c) => match engine::config_text(&msg, &c.key) {
             Ok(text) => admin_reply::Msg::Config(text),
             Err(message) => admin_reply::Msg::Refused(Error {

@@ -257,7 +257,7 @@ pub fn view(
 
 /// `p` with a leading `~` (`~`, `~/`; on Windows also `~\`) as `home`; as
 /// written when there is no home.
-fn under(p: &str, home: Option<&Path>) -> String {
+pub(crate) fn under(p: &str, home: Option<&Path>) -> String {
     let sep = |r: &&str| {
         r.bytes()
             .next()

@@ -72,6 +72,7 @@ Every table, with the defaults except where marked:
     allow_all_paths = true       # false: ignore all_paths
     allow_root = false           # true: let the daemon run as root
     log_size = "10MiB"           # when it writes its own log
+    browse_roots = ["~"]         # where the folder picker looks
 
     [telemetry]
     otlp_endpoint = "http://localhost:4318"  # no default: off
@@ -549,6 +550,14 @@ log_size
   irsync setup outside systemd), the size at which the log moves to FILE.1 and
   a new one begins. A number of bytes, or with KiB, MiB, GiB (also K, M, G) or
   KB, MB, GB; at least 64KiB. Flag: --log-size.
+
+browse_roots
+
+  Default: ["~"]. The folders that irsync remote SERVER folders, the folder
+  picker of the web admin, may look into: each absolute, or ~ and what follows
+  it, the daemon account's home. Folders under them, links followed, and
+  nothing else. An empty list turns the picker off. It never shows irsync's
+  own folders, a folder that holds them, or anything in the state directory.
 
 Do not run it as root:
 https://irsync.org/book/how-to/run-the-daemon#do-not-run-it-as-root
