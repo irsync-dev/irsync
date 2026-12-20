@@ -60,6 +60,7 @@ use irsync_proto::v1::plan_item::Action;
 
 mod machine;
 
+use machine::session::{Frame, Mode, SendSession, Step as SessionStep};
 use machine::{
     AckEnd, Event as FileEvent, HashEnd, Retry, SendEnd, SendFile, St as FileSt, Step as FileStep,
 };
@@ -304,8 +305,9 @@ struct SenderRole {
     replanned: Arc<std::sync::Mutex<HashSet<RelPath>>>,
     /// The final re-check, while it runs.
     rechecking: Option<JoinHandle<()>>,
-    /// The receiver asked for the final re-check.
-    settled: bool,
+    /// Where the session stands: listing or not, the re-check, the link
+    /// check.
+    session: SendSession,
     /// Listed files the final re-check found gone.
     vanished: Vec<RelPath>,
     /// `-H`'s link check (see `CheckLink`): the way to the checker task
@@ -317,8 +319,6 @@ struct SenderRole {
     link_backlog: usize,
     link_backlog_limit: usize,
     link_task: Option<JoinHandle<()>>,
-    /// The receiver sent `CheckLinksEnd`.
-    links_ended: bool,
 }
 
 /// Records per chunk list part (a test hook may shrink it).
@@ -671,11 +671,11 @@ impl SenderRole {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&path);
-        let walked = match self.listing {
+        let walked = match self.session.mode() {
             _ if path.as_bytes().is_empty() => None,
-            Listing::FromPlan => None,
+            Mode::FromPlan => None,
             _ if again => None,
-            Listing::Running(_) | Listing::Undecided(_) => {
+            Mode::Listing | Mode::Undecided => {
                 let walked = self
                     .listed
                     .lock()
@@ -1447,12 +1447,6 @@ impl SenderRole {
     /// The receiver has planned every path and has nothing in flight:
     /// `--paranoid`'s final re-check (see [`recheck`]) starts.
     fn on_settle(&mut self) -> anyhow::Result<()> {
-        if !self.ctx.opts.settle {
-            bail!("protocol error: Recheck without --paranoid");
-        }
-        if std::mem::replace(&mut self.settled, true) {
-            bail!("protocol error: a second Recheck");
-        }
         let mut stats = std::mem::take(&mut self.final_stats);
         // The walk is over (the receiver had our ListingEnd): what is left
         // in `listed` was never planned, and is checked against its walk stat.
@@ -1486,18 +1480,7 @@ impl SenderRole {
     /// One name the receiver is about to link (`-H`, see `CheckLink`):
     /// handed to the checker task.
     fn on_check_link(&mut self, c: CheckLink) -> anyhow::Result<()> {
-        if c.path.len() > MAX_PLAN_PATH {
-            bail!(
-                "protocol error: CheckLink with a path of {} bytes",
-                c.path.len()
-            );
-        }
-        if !self.ctx.opts.check_links {
-            bail!("protocol error: CheckLink without -H");
-        }
-        if self.links_ended {
-            bail!("protocol error: CheckLink after CheckLinksEnd");
-        }
+        refuse_long_link_path(&c)?;
         let path = match receiver_path(&c.path) {
             Err(Some(why)) => bail!("protocol error: CheckLink with an invalid path: {why}"),
             r => r.ok(),
@@ -1540,12 +1523,6 @@ impl SenderRole {
     /// The receiver has sent every `CheckLink`: the checker answers the
     /// last of them, then `LinksChecked`.
     fn on_check_links_end(&mut self) -> anyhow::Result<()> {
-        if !self.ctx.opts.check_links {
-            bail!("protocol error: CheckLinksEnd without -H");
-        }
-        if std::mem::replace(&mut self.links_ended, true) {
-            bail!("protocol error: a second CheckLinksEnd");
-        }
         self.link_checker();
         // Closing the way in ends the checker once it has drained it.
         self.link_tx = None;
@@ -1618,6 +1595,18 @@ impl SenderRole {
             );
         }
     }
+}
+
+/// A `CheckLink` whose path is longer than any `PlanItem` may name is a
+/// protocol error, before anything else about it is looked at.
+fn refuse_long_link_path(c: &CheckLink) -> anyhow::Result<()> {
+    if c.path.len() > MAX_PLAN_PATH {
+        bail!(
+            "protocol error: CheckLink with a path of {} bytes",
+            c.path.len()
+        );
+    }
+    Ok(())
 }
 
 /// Drops the file's bases, and their bytes from the session's count.
@@ -2224,8 +2213,7 @@ pub(super) async fn run(
         link_backlog: 0,
         link_backlog_limit: link_backlog(&ctx.hooks),
         link_task: None,
-        links_ended: false,
-        settled: false,
+        session: SendSession::new(ctx.resumed, ctx.opts.settle, ctx.opts.check_links),
         vanished: Vec::new(),
     };
     if !ctx.resumed {
@@ -2257,16 +2245,29 @@ pub(super) async fn run(
             }
             else => break Err(anyhow::anyhow!("event channel closed")),
         };
-        if let Listing::Undecided(_) = s.listing {
-            match &ev {
-                Ev::PeerListing | Ev::PeerListingEnd(..) => s.decide(true),
-                // A resumed plan with nothing left to request asks for the
-                // final re-check first.
-                Ev::Ctrl(
-                    In::Plan(_) | In::Recheck(_) | In::CheckLink(_) | In::CheckLinksEnd(_),
-                ) => s.decide(false),
-                _ => {}
+        let frame = match &ev {
+            Ev::PeerListing | Ev::PeerListingEnd(..) => Some(Frame::Listing),
+            Ev::Ctrl(In::Plan(_)) => Some(Frame::Plan),
+            Ev::Ctrl(In::Recheck(_)) => Some(Frame::Recheck),
+            Ev::Ctrl(In::CheckLink(_)) => Some(Frame::CheckLink),
+            Ev::Ctrl(In::CheckLinksEnd(_)) => Some(Frame::CheckLinksEnd),
+            Ev::Ctrl(In::Done(_)) => Some(Frame::SessionDone),
+            _ => None,
+        };
+        if let Ev::Ctrl(In::CheckLink(c)) = &ev {
+            if let Err(e) = refuse_long_link_path(c) {
+                break Err(e);
             }
+        }
+        match frame.map(|f| s.session.step(f)) {
+            Some(SessionStep::ProtocolError(why)) => {
+                break Err(anyhow::anyhow!("protocol error: {why}"))
+            }
+            Some(SessionStep::List) => s.decide(true),
+            // A resumed plan with nothing left to request asks for the
+            // final re-check first.
+            Some(SessionStep::Take { resume: true }) => s.decide(false),
+            _ => {}
         }
         #[cfg(feature = "test-hooks")]
         let counter = match &ev {
@@ -2334,12 +2335,6 @@ pub(super) async fn run(
                 }
                 Ok(())
             }
-            Ev::Ctrl(In::Done(_)) if s.ctx.opts.settle && !s.settled => Err(anyhow::anyhow!(
-                "protocol error: SessionDone without the final re-check (--paranoid)"
-            )),
-            Ev::Ctrl(In::Done(_)) if s.ctx.opts.check_links && !s.links_ended => Err(
-                anyhow::anyhow!("protocol error: SessionDone without the link check (-H)"),
-            ),
             Ev::Ctrl(In::Done(d)) => {
                 s.on_session_done(d);
                 break Ok(());
@@ -2600,8 +2595,12 @@ mod tests {
             link_backlog: 0,
             link_backlog_limit: crate::session::limits::LINK_BACKLOG,
             link_task: None,
-            links_ended: false,
-            settled: false,
+            session: {
+                // Resumed from the receiver's plan, as `listing` says.
+                let mut m = SendSession::new(true, false, false);
+                m.step(Frame::Plan);
+                m
+            },
             vanished: Vec::new(),
         };
         (s, t, done)
