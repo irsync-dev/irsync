@@ -210,8 +210,9 @@ esh so the TUI console can reuse the shell, apply-at-once with `begin` and
     `discard` it or retry. The server changed nothing.
   - No answer (network, timeout): says it is not known whether the server
     applied the group, and keeps the group open. A retried `commit` of a
-    group that did apply is refused by the server for most changes (adding
-    what exists), or applied again for the rest (`set` to the same value).
+    group that did apply either leaves things as they were (an `add` or
+    `set` writes the same values again) or is refused whole (a `remove`
+    or `rename` of what is gone, so the server applies none of it).
     That is the same as rerunning `irsync remote` after a timeout today.
 - The shell refuses a change that would make the group bigger than the
   server takes (100 changes, or 1 MiB encoded), before it queues it.
@@ -260,7 +261,9 @@ this ADR.)
   group as it was; a `commit` cancelled mid-way is reported like one with
   no answer. During `index EXPORT` the run goes on on the server, as with
   `irsync remote`. In piped input, Ctrl-C ends the run with exit code 130,
-  saying how many changes were queued and not committed. The TUI console
+  saying how many changes were queued and not committed, or, when it cut
+  off a `commit`, that it is not known whether the server applied them;
+  a command that starts after that Ctrl-C sends nothing. The TUI console
   cancels with a key of its own. (Calls made while writing this ADR.)
 
 ### Output and reuse
@@ -296,8 +299,8 @@ this ADR.)
 ### Risks
 
 - A `commit` that timed out may have applied. The shell says so and keeps
-  the group; most changes then fail harmlessly when retried. Watched by a
-  test that a retried group gets a clear answer.
+  the group; a retry then either fails harmlessly or leaves things as
+  they were. Watched by a test that a retried group gets a clear answer.
 - esh is young (0.2), and its embedding API is new. Its maintainer is
   irsync's, which keeps fixes close.
 - Clap's help inside the prompt shows the subcommand alone as the usage

@@ -122,8 +122,9 @@ Some details:
 - `begin` with a group open, and `commit` or `discard` with none, are errors.
 - If `commit` gets no answer, the prompt says it is not known whether the
   server applied the group, and keeps it open. Run `export list` or `show` to
-  look. Sending it again is safe for most changes: the server refuses what
-  already exists.
+  look. Sending it again does no harm: an add or a set that already
+  applied leaves things as they were, and a remove or rename that already
+  applied is refused, so the server applies none of the group.
 - Ctrl-C cancels the command that is running and returns to the prompt.
   The group stays as it was. Ctrl-C while you type drops the line.
 - `queued (N)` and `dropped N changes` go to standard error, so `-q` hides
@@ -150,12 +151,14 @@ group:
   the exit code is 1, with `input ended with N changes not committed`.
 
 Ctrl-C ends a piped run with exit code 130, and says how many changes were
-queued and not committed.
+queued and not committed. If it stopped a `commit`, it says instead that it
+is not known whether the server applied them: run `show` to look.
 
 ## What a change does
 
-Each call is one change, unless you group them at the prompt (see above). The server applies it all or not at all, while it
-holds the config lock. If it fails, the config file is as it was, and the
+Each call is one change, unless you group them at the prompt (see
+[Several changes at once](#several-changes-at-once)). The server applies it
+all or not at all, while it holds the config lock. If it fails, the config file is as it was, and the
 error says why. When another command is editing the file, the server waits up
 to 2 seconds and then answers `busy`. Run the command again.
 
