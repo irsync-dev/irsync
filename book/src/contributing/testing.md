@@ -70,7 +70,8 @@ tools/ci.sh check
 index, so it needs the network. Just before, it runs `cargo clean -p` on
 every workspace crate: cargo takes a packed crate of an unchanged version
 to be unchanged, and would otherwise build on what an earlier pack
-compiled. It does not run it on Windows, where the
+compiled. For the same reason it removes the crates an earlier pack of
+this worktree unpacked into `~/.cargo/registry/src`. It does not run it on Windows, where the
 second build fills the disk of GitHub's runner, nor on GitHub's slow macOS
 runner; Linux checks it there.
 

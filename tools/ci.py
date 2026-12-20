@@ -72,12 +72,15 @@ Environment:
 """
 import filecmp
 import hashlib
+import io
+import json
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -645,6 +648,65 @@ def workspace_crates():
     return names
 
 
+def remove_unpacked_crates():
+    """Removes the crates cargo package unpacked for this worktree before.
+
+    It puts the packed crates in a registry of its own,
+    target/package/tmp-registry, and unpacks them from there into
+    $CARGO_HOME/registry/src/-HASH/. A crate that is there already, at the
+    same version, it does not unpack again, though its code has changed
+    (#947). HASH comes from the registry's path, so each worktree has its
+    own folder, and another worktree may be packing from its own right now:
+    only ours may go. Cargo says which one that is: this puts an empty crate
+    in a registry at the same path and asks where cargo unpacked it."""
+    package = os.path.abspath(os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "package"))
+    registry, probe = os.path.join(package, "tmp-registry"), os.path.join(package, "unpack-probe")
+    name, version = "unpack-probe", "0.0.0"
+    try:
+        for d in (registry, probe):
+            shutil.rmtree(d, ignore_errors=True)
+        index = os.path.join(registry, "index", name[:2], name[2:4])
+        os.makedirs(index)
+        os.makedirs(os.path.join(probe, "src"))
+        crate = os.path.join(registry, f"{name}-{version}.crate")
+        with tarfile.open(crate, "w:gz") as tar:
+            for path, text in (("Cargo.toml", f'[package]\nname = "{name}"\nversion = "{version}"\n'),
+                               ("src/lib.rs", "")):
+                info = tarfile.TarInfo(f"{name}-{version}/{path}")
+                info.size = len(text)
+                tar.addfile(info, io.BytesIO(text.encode()))
+        with open(crate, "rb") as f:
+            checksum = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(index, name), "w") as f:
+            json.dump({"name": name, "vers": version, "deps": [], "cksum": checksum, "features": {},
+                       "yanked": False}, f)
+        # A package that needs the crate, outside our workspace.
+        with open(os.path.join(probe, "Cargo.toml"), "w") as f:
+            f.write(f'[workspace]\n[package]\nname = "probe"\nversion = "0.0.0"\n'
+                    f'[dependencies]\n{name} = "{version}"\n')
+        with open(os.path.join(probe, "src", "lib.rs"), "w"):
+            pass
+        cmd = ["cargo", "metadata", "--quiet", "--offline", "--format-version", "1",
+               "--manifest-path", os.path.join(probe, "Cargo.toml"),
+               "--config", "source.crates-io.replace-with='packed'",
+               "--config", f"source.packed.local-registry='{registry}'"]
+        show(cmd)
+        [manifest] = [p["manifest_path"] for p in json.loads(output(cmd))["packages"] if p["name"] == name]
+    finally:
+        for d in (registry, probe):
+            shutil.rmtree(d, ignore_errors=True)
+    unpacked = os.path.dirname(os.path.dirname(manifest))
+    # crates.io's own folder starts with its host name, a local registry's
+    # with the dash. Nothing else may be removed.
+    src, folder = os.path.split(unpacked)
+    if not folder.startswith("-") or not src.endswith(os.path.join("registry", "src")):
+        err(f"ci.sh: cargo unpacked a crate into {unpacked}, which is not the folder of a local registry")
+        raise Failed(1)
+    print(f"== removing {unpacked}", flush=True)
+    if os.path.isdir(unpacked):
+        shutil.rmtree(unpacked)
+
+
 def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -738,7 +800,8 @@ def job_check():
         # version is, so a second pack at the same version would build on
         # the copies an earlier pack compiled, and fail on code since
         # changed. Clean the workspace's crates first; the pack builds
-        # them anew anyway.
+        # them anew anyway. The sources it unpacked then go too.
+        remove_unpacked_crates()
         run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))])
         run(["cargo", "package", "--locked", "--allow-dirty", *scope])
     if os_name == "Windows":
