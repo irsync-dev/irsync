@@ -280,8 +280,8 @@ file without it is read as version 2. Any other version is an error.
 ## Daemon
 
 `[daemon]` configures `irsync daemon`. On SIGHUP the daemon re-reads this
-table and applies it; with a fixed port in `listen`, running syncs may have to
-reconnect (see "Reload the daemon settings" in the book). Changes to `debug_addr`, `log_size`, to `[telemetry]` and to
+table and applies it. With a fixed port in `listen`, a changed network setting
+makes running syncs reconnect. Changes to `debug_addr`, `log_size`, to `[telemetry]` and to
 the top-level `state_dir` take effect at the next start; the reload logs each at
 `warn`. Windows has no SIGHUP: there a change to this table takes effect when
 the daemon is restarted.
