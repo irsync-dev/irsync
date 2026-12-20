@@ -1334,6 +1334,55 @@ async fn a_source_error_while_placing_fails_the_session() {
     assert!(format!("{err:#}").contains(&why), "{err:#}");
 }
 
+/// Placing (`St::Placing`): a file whose placing ends while the session
+/// shuts down after a failure is placed and recorded as done, so the next
+/// connection does not plan it again.
+#[tokio::test(start_paused = true)]
+async fn a_file_placed_while_shutting_down_is_recorded_done() {
+    let (commit, hold_commit) = Gate::hold(Step::Commit);
+    let (shut, hold_shut) = Gate::hold(Step::ShutDown);
+    let hooks = SideHooks {
+        hold: Some(Gate::both(hold_commit, hold_shut)),
+        ..SideHooks::default()
+    };
+    let (mut rig, mut peer, a, list, _) = a_and_b(hooks, 86).await;
+    peer.send_list(&list).await;
+    let need = expect_msg!(peer, Need);
+    peer.data(a, &list.digest, &need.chunk_idx).await;
+    let may = expect_msg!(peer, MayPlace);
+    peer.send(verdict(a, may.gen, false)).await;
+    commit.reached().await;
+    // A `SourceError` while placing fails the session; the placing ends
+    // only once the main loop has stopped.
+    peer.send(gone(a)).await;
+    shut.reached().await;
+    commit.open();
+    shut.open();
+    peer.failed(&mut rig).await;
+    assert_eq!(
+        std::fs::read(rig.t.root().join("a")).unwrap(),
+        bytes(SEVERAL, 86),
+        "a is placed"
+    );
+    let progress = stored(&rig).progress;
+    assert!(progress.done_file_ids.contains(&a), "{progress:?}");
+}
+
+/// The session record the receiver stored.
+fn stored(rig: &super::Rig) -> crate::session::record::SessionRecord {
+    let id = rig.t.ctx.session_id;
+    let row = rig
+        .t
+        .ctx
+        .index()
+        .lock()
+        .unwrap()
+        .load_session_by_id(&id)
+        .unwrap()
+        .expect("a stored session");
+    crate::session::record::SessionRecord::from_row(&row).unwrap()
+}
+
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for
 /// (Receiving) or about another list (Confirming); after the file is
 /// placed, a chunk list for it (its room goes back) and a data stream for

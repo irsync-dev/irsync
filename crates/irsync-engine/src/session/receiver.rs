@@ -1595,6 +1595,11 @@ impl Receiver {
     /// waiting for its verdict is not done: it is dropped like any writer,
     /// and the next connection asks again.
     async fn shut_down(&mut self, events: &mut Events) {
+        #[cfg(feature = "test-hooks")]
+        self.ctx
+            .hooks
+            .held(super::Step::ShutDown, &RelPath::root())
+            .await;
         for f in self.files.values_mut() {
             drop(f.held.take());
         }
