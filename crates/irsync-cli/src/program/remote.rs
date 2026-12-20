@@ -24,6 +24,8 @@ use irsync_proto::v1::{
     ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, View,
 };
 
+mod group;
+
 pub use irsync_client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
 /// The wait of `remote index NAME` was interrupted (Ctrl-C); the run goes

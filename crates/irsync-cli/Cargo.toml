@@ -26,6 +26,7 @@ irsync-telemetry = { workspace = true }
 irsync-telemetry-sinks = { workspace = true }
 irsync-proto = { workspace = true }
 iroh = { workspace = true }
+prost = { workspace = true }
 ssh-key = { workspace = true }
 minisign-verify = { workspace = true }
 tracing = { workspace = true }
