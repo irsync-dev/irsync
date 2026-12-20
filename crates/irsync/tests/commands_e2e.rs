@@ -306,7 +306,9 @@ fn id_show_on_a_server_points_at_the_daemon_id() {
         err.contains("irsync: this machine also has a daemon identity"),
         "{err}"
     );
-    assert!(err.contains("irsync id show --daemon"), "{err}");
+    assert!(err.contains("irsync id list"), "{err}");
+    assert!(err.contains("daemon line"), "{err}");
+    assert!(!err.contains("id show --daemon"), "{err}");
     for flag in ["--daemon", "--all"] {
         let o = irsync(&home, &["id", "show", flag]);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
