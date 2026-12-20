@@ -13,7 +13,7 @@ The tools hold most of the style, so you rarely have to think about it:
   would change, and the pre-push hook catches it before that (see
   [The hooks](setup.md#the-hooks)).
 - **Lints:** clippy with warnings as errors, on every platform:
-  `tools/ci.sh check` for your own, `tools/ci.sh typecheck` for the others.
+  `tools/ci.sh quick` for your own, `tools/ci.sh typecheck` for the others.
   The workspace's own lints are in the root `Cargo.toml`.
 - **Unsafe code:** every `unsafe` block has a `// SAFETY:` comment that says
   why the call is sound. Clippy refuses one without.
@@ -44,12 +44,15 @@ A change comes with the tests that show it works:
 - **Don't weaken a test** to get CI green. A flaky test gets an issue of
   its own.
 
-Before you push, run the same checks as CI:
+Before you push, run the quick check. CI runs everything on the pull
+request:
 
 ```sh
-tools/ci.sh check       # formatting, clippy and every test
-tools/ci.sh typecheck   # after a change to Rust code: clippy for every platform
+tools/ci.sh quick       # formatting, clippy and the tests closest to the change
 ```
+
+When a change is risky, you can run what CI runs before you push (see
+[Before pushing](setup.md#before-pushing)).
 
 A change to Markdown alone, `book/` or `site/` needs no tests, except for the
 book chapters the man pages are built from (see [Testing](testing.md)).
