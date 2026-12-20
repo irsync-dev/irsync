@@ -670,6 +670,9 @@ async fn handle(
     local_id: Arc<str>,
 ) -> Result<()> {
     let remote = incoming.remote_addr();
+    // Read before the handshake, which consumes `incoming`: a failed one
+    // is logged with what the peer asked for, to tell who makes them (#407).
+    let offered = offered_alpns(&incoming);
     let conn = match incoming.await {
         Ok(conn) => conn,
         Err(e) => {
@@ -677,7 +680,12 @@ async fn handle(
             // port: scanners, or a client that gave up. A daemon open to
             // the internet sees these all day, and at WARN they would bury
             // the warnings that matter (#386).
-            tracing::debug!(from = %RemoteAddr(&remote), "handshake failed: {e}");
+            tracing::debug!(
+                from = %RemoteAddr(&remote),
+                path = %path_kind(&remote),
+                alpn = %offered,
+                "handshake failed: {e}"
+            );
             return Ok(());
         }
     };
@@ -1538,11 +1546,52 @@ impl std::fmt::Display for RemoteAddr<'_> {
         match self.0 {
             IncomingAddr::Ip(addr) => write!(f, "{addr}"),
             IncomingAddr::Relay { url, endpoint_id } => {
-                write!(f, "{} via {url}", endpoint_id.fmt_short())
+                // In full: the only case where the peer's ID is known before
+                // the handshake, and the short form cannot be looked up (#407).
+                write!(f, "{endpoint_id} via {url}")
             }
             other => write!(f, "{other:?}"),
         }
     }
+}
+
+/// How a connection reached the daemon: straight to its socket, or
+/// through a relay server.
+fn path_kind(addr: &iroh::endpoint::IncomingAddr) -> &'static str {
+    use iroh::endpoint::IncomingAddr;
+    match addr {
+        IncomingAddr::Ip(_) => "direct",
+        IncomingAddr::Relay { .. } => "relay",
+        _ => "other",
+    }
+}
+
+/// The protocol names a peer offered in its first packet, comma-separated,
+/// or `?` when they cannot be read from it. The names come from anyone who
+/// can reach the port, so bytes outside printable ASCII are escaped.
+///
+/// Best effort, and `?` for every iroh peer: their TLS hello carries a
+/// post-quantum key share of about 1.2 KB before the protocol names, so it
+/// spans two packets and the names are in the second, which the daemon
+/// only sees once it has accepted the connection. Only a peer whose hello
+/// fits one packet, such as a scanner on another TLS stack, shows its
+/// names here (#407). A peer that offered none of ours fails with "peer
+/// doesn't support any known protocol"; any other failure means it offered
+/// irsync's.
+fn offered_alpns(incoming: &Incoming) -> String {
+    let Some(alpns) = incoming.decrypt().and_then(|d| d.alpns()) else {
+        return "?".to_owned();
+    };
+    let names: Vec<String> = alpns
+        .map(|a| match a {
+            Ok(name) => name.escape_ascii().to_string(),
+            Err(_) => "?".to_owned(),
+        })
+        .collect();
+    if names.is_empty() {
+        return "?".to_owned();
+    }
+    names.join(",")
 }
 
 /// Probes what the kernel grants a UDP socket, as the endpoint's sockets

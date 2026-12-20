@@ -1,5 +1,7 @@
 //! A failed handshake from an unknown peer is logged quietly (#386): at
-//! DEBUG, once, with where it came from, and never at WARN.
+//! DEBUG, once, with where it came from, and never at WARN. The line also
+//! names the path, and the protocols the peer offered when its first packet
+//! holds them, to tell who makes them (#407).
 
 mod common;
 
@@ -41,6 +43,10 @@ async fn a_failed_handshake_is_logged_at_debug_with_its_address() {
         .unwrap_or_else(|| panic!("no 'handshake failed' line:\n{log}"));
     assert!(line.contains("DEBUG"), "{line}");
     assert!(line.contains("from=127.0.0.1:"), "{line}");
+    assert!(line.contains("path=direct"), "{line}");
+    // An iroh peer's protocol names are in its second packet, so the line
+    // can only say it could not read them (see `offered_alpns`).
+    assert!(line.contains("alpn=?"), "{line}");
     assert!(!log.contains("connection failed"), "{log}");
     assert!(
         !log.lines()
