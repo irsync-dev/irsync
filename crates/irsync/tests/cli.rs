@@ -2033,9 +2033,9 @@ fn stop(args: &[&str]) -> (String, i32, String) {
     (format!("{:?}", e.kind()), e.exit_code(), e.to_string())
 }
 
-/// A command that needs more words (a noun, `remote`, `remote HOST`,
-/// a remote noun, `index`, `pair`, irsync itself) does nothing: it
-/// prints a short help with examples and exits 2 (#519).
+/// A command that needs more words (a noun, `remote`, a remote noun,
+/// `index`, `pair`, irsync itself) does nothing: it prints a short help
+/// with examples and exits 2 (#519).
 #[test]
 fn a_bare_command_prints_a_short_help_with_examples() {
     for (args, usage) in [
@@ -2049,7 +2049,6 @@ fn a_bare_command_prints_a_short_help_with_examples() {
         (&["index"], "Usage: irsync index"),
         (&["pair"], "Usage: irsync pair"),
         (&["remote"], "Usage: irsync remote"),
-        (&["remote", "nas"], "Usage: irsync remote"),
         (
             &["remote", "nas", "export"],
             "Usage: irsync remote <SERVER> export",
@@ -2096,6 +2095,11 @@ fn a_bare_command_prints_a_short_help_with_examples() {
     assert!(matches!(parse(&["daemon"]).cmd, Some(Command::Daemon(_))));
     assert!(matches!(parse(&["gc"]).cmd, Some(Command::Gc { .. })));
     assert!(matches!(parse(&["show"]).cmd, Some(Command::Show(_))));
+    // `remote HOST` alone opens the prompt (ADR-0060).
+    assert!(matches!(
+        parse(&["remote", "nas"]).cmd,
+        Some(Command::Remote(r)) if r.cmd.is_none() && r.server == "nas"
+    ));
 }
 
 /// A first word that is no command and no path says so, with the short
