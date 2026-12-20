@@ -381,6 +381,7 @@ fn table<'a>(c: &'a mut pb::Config, path: &[String]) -> Option<Parts<'a>> {
             "browse_roots" => browse_roots
         ),
         ["telemetry"] => parts!(c.telemetry.as_mut()?),
+        ["web_admin"] => parts!(c.web_admin.as_mut()?),
         ["servers", name] => parts!(
             c.servers.iter_mut().find(|s| s.name == name)?,
             "address" => address,

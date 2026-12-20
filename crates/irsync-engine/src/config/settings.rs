@@ -394,6 +394,22 @@ impl OtlpProtocol {
 
 spelled!(OtlpProtocol, OtlpProtocol, "otlp_protocol", Grpc => "grpc", Http => "http");
 
+/// `[web_admin]`: the web admin of this machine's daemon (ADR-0059).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebAdminSettings {
+    /// Its key, `identity`: `irsync id add web-admin` or `irsync setup
+    /// --web-admin=yes` makes it, beside the config by default.
+    pub identity: PathBuf,
+}
+
+impl Default for WebAdminSettings {
+    fn default() -> Self {
+        WebAdminSettings {
+            identity: paths::beside_config(&paths::config_dir(), "web_admin_ed25519"),
+        }
+    }
+}
+
 /// `[telemetry]`: OTLP export, for either side.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TelemetrySettings {
@@ -438,6 +454,7 @@ pub struct Settings {
     pub defaults: Defaults,
     pub daemon: DaemonSettings,
     pub telemetry: TelemetrySettings,
+    pub web_admin: WebAdminSettings,
 }
 
 impl Default for Settings {
@@ -449,6 +466,7 @@ impl Default for Settings {
             defaults: Defaults::default(),
             daemon: DaemonSettings::default(),
             telemetry: TelemetrySettings::default(),
+            web_admin: WebAdminSettings::default(),
         }
     }
 }
@@ -616,12 +634,20 @@ impl Settings {
                 .transpose()
                 .map_err(in_table("telemetry"))?
                 .unwrap_or_default(),
+            web_admin: WebAdminSettings {
+                identity: msg
+                    .web_admin
+                    .as_ref()
+                    .and_then(|w| w.identity.as_ref())
+                    .map_or(defaults.web_admin.identity, PathBuf::from),
+            },
         };
         let home = paths::home_dir();
         for (key, p) in [
             ("[defaults] identity", &mut settings.identity),
             ("state_dir", &mut settings.state_dir),
             ("[daemon] identity", &mut settings.daemon.identity),
+            ("[web_admin] identity", &mut settings.web_admin.identity),
         ] {
             let written = p.to_string_lossy().into_owned();
             let expanded = expand_tilde_with(&written, home.as_deref())

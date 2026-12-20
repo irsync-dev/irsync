@@ -1118,8 +1118,8 @@ pub struct IdArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum IdCmd {
-    /// List the identities this machine has, one line each: `client` or
-    /// `daemon`, then its EndpointId. Makes none. -v adds the id in
+    /// List the identities this machine has, one line each: `client`,
+    /// `daemon` or `web-admin`, then its EndpointId. Makes none. -v adds the id in
     /// z-base-32, as the daemon's DNS record spells it.
     #[command(visible_alias = "ls")]
     List,
@@ -1127,8 +1127,7 @@ pub enum IdCmd {
     /// beside it. Prints its line as `list` does. Refuses to replace an
     /// identity that exists unless --force is given.
     Add {
-        /// `client` (the default) or `daemon`. Other names are refused
-        /// for now.
+        /// `client` (the default), `daemon` or `web-admin`.
         #[arg(value_enum, default_value_t = IdName::Client)]
         name: IdName,
         /// Replace an existing key. The old key is gone for good: every
@@ -1140,7 +1139,7 @@ pub enum IdCmd {
     /// the one there: to move an identity from another machine or a
     /// backup. The file is copied as it is, encrypted or not.
     Set {
-        /// `client` or `daemon`.
+        /// `client`, `daemon` or `web-admin`.
         #[arg(value_enum)]
         name: IdName,
         /// The OpenSSH Ed25519 private key to copy.
@@ -1151,7 +1150,7 @@ pub enum IdCmd {
     /// --force, as the key is gone for good.
     #[command(visible_alias = "rm")]
     Remove {
-        /// `client` or `daemon`.
+        /// `client`, `daemon` or `web-admin`.
         #[arg(value_enum)]
         name: IdName,
         /// Delete it: every grant made for it stops working.
@@ -1197,6 +1196,9 @@ pub enum IdName {
     Client,
     /// The key this machine's daemon serves with.
     Daemon,
+    /// The key the web admin manages this machine's daemon with
+    /// (`irsync setup --web-admin=yes` makes it).
+    WebAdmin,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1656,6 +1658,12 @@ pub struct SetupArgs {
     /// service irsync wrote; the keys stay. Asked when not given.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
     pub daemon: Option<bool>,
+    /// Set up the web admin of this machine's daemon: make its key and let
+    /// it manage the daemon (`[clients.web-admin]`, `admin = "rw"`).
+    /// Needs the daemon here. `no` removes that entry and the key. Never
+    /// asked; a machine that has it keeps it.
+    #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
+    pub web_admin: Option<bool>,
     /// Ask nothing: the defaults for what the flags leave (a client, no
     /// daemon).
     #[arg(long)]

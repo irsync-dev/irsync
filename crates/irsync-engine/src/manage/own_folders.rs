@@ -60,6 +60,7 @@ impl OwnFolders {
             (parent(config), false),
             (parent(&settings.identity), false),
             (parent(&settings.daemon.identity), false),
+            (parent(&settings.web_admin.identity), false),
             (
                 Some(settings.state_dir.clone()).filter(|p| !p.as_os_str().is_empty()),
                 true,

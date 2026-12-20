@@ -438,6 +438,14 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
             };
             (f, &mut d.key_comments)
         }
+        ["web_admin", key] => {
+            let w = table(&mut msg.web_admin, create)?;
+            let f = match *key {
+                "identity" => Text(&mut w.identity),
+                _ => return None,
+            };
+            (f, &mut w.key_comments)
+        }
         ["telemetry", key] => {
             let t = table(&mut msg.telemetry, create)?;
             let f = match *key {
@@ -556,6 +564,7 @@ fn has_table(msg: &pb::Config, path: &[String]) -> bool {
         ["defaults"] => msg.defaults.is_some(),
         ["daemon"] => msg.daemon.is_some(),
         ["telemetry"] => msg.telemetry.is_some(),
+        ["web_admin"] => msg.web_admin.is_some(),
         ["servers"] => !msg.servers.is_empty(),
         ["servers", name] => msg.servers.iter().any(|s| s.name == *name),
         ["clients"] => !msg.clients.is_empty(),
@@ -573,6 +582,7 @@ fn remove_table(msg: &mut pb::Config, path: &[String]) -> bool {
         ["defaults"] => msg.defaults.take().is_some(),
         ["daemon"] => msg.daemon.take().is_some(),
         ["telemetry"] => msg.telemetry.take().is_some(),
+        ["web_admin"] => msg.web_admin.take().is_some(),
         ["servers"] => !std::mem::take(&mut msg.servers).is_empty(),
         ["servers", name] => {
             let before = msg.servers.len();
@@ -624,6 +634,7 @@ fn prune(msg: &mut pb::Config, path: &[String]) {
         ["defaults", _] => drop_if(&mut msg.defaults, |c| keyless!(c, Defaults)),
         ["daemon", _] => drop_if(&mut msg.daemon, |d| keyless!(d, Daemon)),
         ["telemetry", _] => drop_if(&mut msg.telemetry, |t| keyless!(t, Telemetry)),
+        ["web_admin", _] => drop_if(&mut msg.web_admin, |w| keyless!(w, WebAdmin)),
         ["servers", name, _] => msg
             .servers
             .retain(|s| s.name != *name || !keyless!(s, ServerEntry, name)),

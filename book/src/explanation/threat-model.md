@@ -166,6 +166,11 @@ client's session, or exhaust the daemon.
   through `config get` and `config list`, every other setting in the file,
   such as `state_dir`, the ids and addresses of the saved `[servers.*]` and
   the `[defaults]` settings. None of it is a secret.
+- **The web admin's key** (`web_admin_ed25519`, made by `irsync setup
+  --web-admin=yes`) is the client `web-admin` with `admin = "rw"`: as
+  strong as the account, like any such key. It sits beside the daemon's key,
+  never encrypted, so that a service can start with it; no export may hold
+  its folder. `--web-admin=no` removes it and its entry.
 - **The folder picker.** `irsync remote SERVER folders` and the web
   admin's picker show folder names, never files, and only to a client with
   `admin = "rw"`, which could export any folder anyway. They look only under

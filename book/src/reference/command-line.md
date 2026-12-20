@@ -542,7 +542,8 @@ and `list` too: write `irsync sync -av …`, not `irsync -av sync …`.
 
 ```text
 irsync setup [--client=yes|no] [--daemon=yes|no]
-             [--yes] [--no-service] [--config PATH]
+             [--web-admin=yes|no] [--yes] [--no-service]
+             [--config PATH]
              [--identity FILE] [--passphrase-file PATH] [-q]
 ```
 
@@ -557,6 +558,12 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   the background, until the machine reboots. On a CPU without AES
   instructions it also sets [`ciphers = "chacha20"`](configuration.md#ciphers)
   in the config file, unless `ciphers` is there already.
+- **As the web admin's host** (`--web-admin=yes`, never asked) it makes the
+  web admin's key, `web_admin_ed25519` beside the config, when there is
+  none, and lets that key manage this daemon: a client `web-admin` with
+  `admin = "rw"` and no exports. It needs the daemon role too. A client
+  named `web-admin` with another key is left alone, and setup stops.
+  The web admin itself, `irsync web-admin`, is not there yet.
 
 It asks what the flags leave open: "Use this machine as a client?" (Enter
 means yes) and "Run a daemon on this machine?" (no default; answer y or n).
@@ -567,21 +574,25 @@ Run it again, after an upgrade say: a machine that has a role already keeps
 what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away:
 `--daemon=no` stops the daemon and removes the service file irsync wrote.
-`--client=no` and `--daemon=no` never remove a key. On Windows
+`--client=no` and `--daemon=no` never remove a key. `--web-admin=no`
+removes the `web-admin` client and the web admin's key; while the web
+admin stays, `--daemon=no` is refused. On Windows
 `--daemon=yes` is refused: the daemon runs there, but you start it
 yourself with `irsync daemon`, as irsync cannot set it up as a service
 yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
-`client` or `daemon`, a space, then the `EndpointId`. A new client key is
+`client`, `daemon` or `web-admin`, a space, then the `EndpointId`. A new client key is
 encrypted with `--passphrase-file` when that is given; the daemon's key never
-is, since a service starts it with no one to type a passphrase.
+is, nor is the web admin's, since a service starts them with no one to type
+a passphrase.
 
 | Flag | Meaning |
 | --- | --- |
 | `--client=yes\|no` | Set this machine up as a client, or not. Asked when not given. |
 | `--daemon=yes\|no` | Run a daemon here, or stop the one irsync set up. Asked when not given. |
+| `--web-admin=yes\|no` | Let a web admin manage this machine's daemon: its key and its `web-admin` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
 | `--no-service` | Start the daemon in the background, not as a user service. |
 

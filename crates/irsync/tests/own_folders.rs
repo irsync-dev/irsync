@@ -9,7 +9,7 @@ mod common;
 use common::irsync_bin as irsync;
 use irsync_daemon::authz::{Authorizer, FileAuthorizer};
 use irsync_engine::config::paths::Paths;
-use irsync_engine::config::settings::{DaemonSettings, Settings};
+use irsync_engine::config::settings::{DaemonSettings, Settings, WebAdminSettings};
 use irsync_engine::manage::own_folders::OwnFolders;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -100,10 +100,13 @@ fn a_key_kept_elsewhere_counts() {
             identity: tmp.join("keys/daemon_ed25519"),
             ..DaemonSettings::default()
         },
+        web_admin: WebAdminSettings {
+            identity: tmp.join("web/web_admin_ed25519"),
+        },
         ..Settings::default()
     };
     let own = OwnFolders::of(&tmp.join("c/irsync.toml"), &settings);
-    for p in ["keys", "a", "c", "s", "s/x"] {
+    for p in ["keys", "a", "c", "s", "s/x", "web"] {
         assert!(own.conflict(&tmp.join(p)).is_some(), "{p}");
     }
     assert_eq!(own.conflict(&tmp.join("b")), None);

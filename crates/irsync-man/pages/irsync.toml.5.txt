@@ -78,6 +78,9 @@ Every table, with the defaults except where marked:
     otlp_endpoint = "http://localhost:4318"  # no default: off
     otlp_protocol = "http"       # or "grpc"
 
+    [web_admin]
+    identity = "~/.config/irsync/web_admin_ed25519"
+
     # One [servers.NAME] table per machine this one connects to.
     [servers.myserver]
     endpoint_id = "4a29f16a4f80a3fd171ef5573c106dbda470ec24f5a97933752746b567ab9aff"
@@ -584,6 +587,18 @@ AES-128-GCM cannot be turned off, because QUIC uses it for the first packets
 of every connection. Every irsync from this version on prefers ChaCha20 to it.
 An older client gets AES-128 from a daemon set to chacha20: still secure, but
 not faster.
+
+WEB ADMIN
+
+[web_admin] is for the web admin of this machine's daemon, which
+irsync setup --web-admin=yes sets up.
+
+identity
+
+  Default: ~/.config/irsync/web_admin_ed25519. The web admin's private key.
+  irsync setup --web-admin=yes or irsync id add web-admin makes it. The daemon
+  knows it as the client web-admin, with admin = "rw". Its folder is one of
+  irsync's own: no export may hold it.
 
 TELEMETRY
 

@@ -40,6 +40,7 @@ message Config {
   repeated ServerEntry servers = 11;
   repeated ClientEntry clients = 12;
   repeated Export exports = 13;
+  WebAdmin web_admin = 14;
 }
 
 // This machine's defaults for dialling a server, and its client identity.
@@ -84,6 +85,12 @@ message Daemon {
   optional Ciphers ciphers = 22;
   repeated Entry browse_roots = 23;
   bool browse_roots_set = 24;  // the key is in the file, even when empty
+}
+
+// The web admin (ADR-0059), which `irsync setup --web-admin=yes` sets up.
+message WebAdmin {
+  Comment comment = 1; map<string, Comment> key_comments = 2; repeated string tail = 3;
+  optional string identity = 4;
 }
 
 message Telemetry {

@@ -196,6 +196,10 @@ pub static KEYS: &[Key] = &[
     with("telemetry.otlp_protocol", Str, || {
         one(OtlpProtocol::DEFAULT.as_str())
     }),
+    key("web_admin", Table),
+    with("web_admin.identity", Path, || {
+        as_written(&Settings::default().web_admin.identity)
+    }),
     // A server's keys fall back to [defaults]'s: none has a default of
     // its own.
     key("servers", Table),

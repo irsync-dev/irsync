@@ -43,6 +43,9 @@ browse_roots = ["~/shares", "~/more"]
 otlp_endpoint = "http://collector.lan:4317/"
 otlp_protocol = "http"
 
+[web_admin]
+identity = "~/keys/web_admin"
+
 [servers.far]
 endpoint_id = "069ffbb125300737c2767fed918cd5f4bc12b3102fdd9009a2a1320e2ebd3191"
 relay = "disabled"
