@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:ci`, `area:security`
 - **Issues:** [#359](https://github.com/irsync-dev/irsync/issues/359)
-- **Pull requests:** none yet
+- **Pull requests:** [#943](https://github.com/irsync-dev/irsync/pull/943)
 - **Supersedes:** none
 
 ## Summary
