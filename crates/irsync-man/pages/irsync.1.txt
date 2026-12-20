@@ -837,6 +837,11 @@ directory could not be listed, 1 when the run failed, and 130 on Ctrl-C, which
 stops the wait but not the run. With no EXPORT, it prints a line for each
 export the server has indexed since its daemon started.
 
+irsync remote SERVER with no command opens a prompt that takes these commands,
+and begin, commit, discard and pending to send several changes together. Piped
+input runs as a script: it exits 1 when a line fails or a group is left open,
+and 130 on Ctrl-C. irsync remote alone still prints the help.
+
 The book has a how-to, "Manage a server from your client".
 
 Flags every command takes

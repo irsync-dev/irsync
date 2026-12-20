@@ -70,9 +70,91 @@ They take the same arguments as on the server; see
 The server answers each command. The lines it prints may name the server's
 own config path.
 
+## Several changes at once
+
+`irsync remote myserver`, with no command, opens a prompt. Type the same
+commands as above, without `irsync remote myserver` in front:
+
+```text
+$ irsync remote myserver
+myserver> export add 'photos:~/Photos'
+myserver> grant add photos myclient
+myserver> exit
+```
+
+At the prompt a change applies at once, as it does from the command line.
+Reads, `index` and `help` work too. `exit` or `quit` leaves, and so does
+Ctrl-D. Flags such as `-q` and `-v`, given before `remote`, apply to the whole
+prompt.
+
+To apply several changes together, all or none, open a group:
+
+| Type | What it does |
+| --- | --- |
+| `begin` | Opens a group. The prompt becomes `myserver (begin, 0)> `. |
+| a change | Checks it and keeps it on your machine. It prints `queued (1)`. |
+| `pending` | Lists the queued changes, numbered from 1. |
+| `commit` | Sends the group to the server as one change. |
+| `discard` | Drops the group and says how many changes it held. |
+
+Nothing is sent before `commit`. A dropped connection or a long pause
+cannot lose a group. `commit` dials the server and sends all the changes
+together. If the server refuses one, it applies none of them. The message
+names the change, as `change 2 (grant add photos nobody): ...`, and the group
+stays open: fix it with `discard` and start again, or retry the `commit`.
+
+```text
+myserver> begin
+myserver (begin, 0)> export add 'photos:~/Photos'
+queued (1)
+myserver (begin, 1)> grant add photos myclient
+queued (2)
+myserver (begin, 2)> commit
+```
+
+Some details:
+
+- A group holds at most 100 changes, or 1 MiB. The prompt refuses a change
+  that would go over.
+- Reads show the saved config, not the queued changes. In a group, a read
+  adds a line saying how many changes are queued and not on the server yet.
+- `index` runs at once, even in a group. It is never part of one.
+- `begin` with a group open, and `commit` or `discard` with none, are errors.
+- If `commit` gets no answer, the prompt says it is not known whether the
+  server applied the group, and keeps it open. Run `export list` or `show` to
+  look. Sending it again is safe for most changes: the server refuses what
+  already exists.
+- Ctrl-C cancels the command that is running and returns to the prompt.
+  The group stays as it was. Ctrl-C while you type drops the line.
+- `queued (N)` and `dropped N changes` go to standard error, so `-q` hides
+  them.
+- With a group open, `exit` or Ctrl-D warns `N changes not committed; type exit
+  again to drop them`. A second one leaves.
+
+### Run a script
+
+Pipe the commands in, one per line:
+
+```sh
+irsync remote myserver < changes.txt
+```
+
+The prompt text is not printed. The exit code is 0 when every line worked and
+1 when any line failed. Two more rules keep a script from sending half a
+group:
+
+- If a line fails inside a group, `commit` refuses with `a line in this group
+  failed; discard it and start again`. Put a `discard` after it in the script
+  or fix the line.
+- If the input ends with a group open, even an empty one, nothing is sent and
+  the exit code is 1, with `input ended with N changes not committed`.
+
+Ctrl-C ends a piped run with exit code 130, and says how many changes were
+queued and not committed.
+
 ## What a change does
 
-Each call is one change. The server applies it all or not at all, while it
+Each call is one change, unless you group them at the prompt (see above). The server applies it all or not at all, while it
 holds the config lock. If it fails, the config file is as it was, and the
 error says why. When another command is editing the file, the server waits up
 to 2 seconds and then answers `busy`. Run the command again.
