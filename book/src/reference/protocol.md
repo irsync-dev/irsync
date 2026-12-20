@@ -788,9 +788,7 @@ events, late ones included, through it and through a model of this table
 
 The sender keeps one small machine per regular file the receiver asks for, from
 its `PlanItem` to its final `FileAck`, or until the sender gives up on it.
-It lives on the sending side only; the receiver keeps its own. The sender has
-no single state field for it: the state follows from what it holds for the
-file (see the notes).
+It lives on the sending side only; the receiver keeps its own.
 
 A file gets one retry. A change to the source, or a whole-file hash mismatch
 on the receiver, uses it; the next one makes the sender give up. A file
@@ -854,6 +852,14 @@ States:
 | Any but an end | the connection drops | Forgets the file and stops its work | On the next connection, a new `PlanItem` starts it again, with its retry back |
 | Given up | `MayPlace` | Sends `PlaceVerdict`, changed | Given up |
 | Any end | anything else about the file: `NeedChunks`, `ChunkBasis`, `FileAck`, a late hash, send or check | Ignored; bytes already sent still count | Same |
+
+In the code, `SendFile::step` (in `session/sender/machine.rs`) decides each
+move of this table: it takes what arrived or finished for the file and says
+what to do next. The sender keeps a file only until it reaches an end, so a
+frame about a file it no longer holds is answered as the "Any end" rows say.
+The machine's tests go through the rows one by one, and a property test runs
+random sequences of these events through it and through a model of the rows
+(ADR-0061).
 
 ## Persisted state
 

@@ -277,3 +277,315 @@ impl SendFile {
         Retry::Rehash { listed }
     }
 }
+
+#[cfg(test)]
+mod model;
+
+/// The rows of "A file on the sender", one test per row or two.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hashed(m: &mut SendFile) -> Step {
+        let gen = m.gen;
+        m.step(Event::Hashed {
+            gen,
+            end: HashEnd::Hashed,
+        })
+    }
+
+    /// List 1 sent, of generation 0.
+    fn listed() -> SendFile {
+        let mut m = SendFile::new(false);
+        hashed(&mut m);
+        m.step(Event::ListSent);
+        assert_eq!(m.st(), St::Listed);
+        m
+    }
+
+    fn checking() -> SendFile {
+        let mut m = listed();
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Check);
+        m
+    }
+
+    fn placing() -> SendFile {
+        let mut m = checking();
+        assert_eq!(
+            m.step(Event::Checked {
+                list: 1,
+                unchanged: true
+            }),
+            Step::Place
+        );
+        m
+    }
+
+    fn changed(gen: u32) -> Event {
+        Event::SendFailed {
+            gen,
+            end: SendEnd::Changed,
+        }
+    }
+
+    #[test]
+    fn a_plan_item_starts_hashing() {
+        let m = SendFile::new(false);
+        assert_eq!((m.st(), m.gen(), m.lists_sent()), (St::Hashing, 0, 0));
+    }
+
+    #[test]
+    fn a_file_planned_again_after_recheck_changed_has_no_retry_left() {
+        let mut m = SendFile::new(true);
+        let ev = Event::Hashed {
+            gen: 0,
+            end: HashEnd::Changed,
+        };
+        assert_eq!(m.step(ev), Step::Retry(Retry::GiveUp));
+        assert_eq!(m.st(), St::GivenUp);
+    }
+
+    #[test]
+    fn a_hash_done_queues_the_list_and_room_sends_it() {
+        let mut m = SendFile::new(false);
+        assert_eq!(hashed(&mut m), Step::Queue);
+        assert_eq!(m.st(), St::WaitingForRoom);
+        assert_eq!(m.step(Event::ListSent), Step::Nothing);
+        assert_eq!((m.st(), m.lists_sent()), (St::Listed, 1));
+    }
+
+    #[test]
+    fn a_list_beyond_all_the_room_or_a_failed_hash_gives_up() {
+        for end in [HashEnd::TooLong, HashEnd::Failed] {
+            let mut m = SendFile::new(false);
+            assert_eq!(m.step(Event::Hashed { gen: 0, end }), Step::GiveUp);
+            assert_eq!(m.st(), St::GivenUp);
+        }
+    }
+
+    #[test]
+    fn a_file_changed_while_hashed_is_hashed_again_once() {
+        let mut m = SendFile::new(false);
+        let ev = |gen| Event::Hashed {
+            gen,
+            end: HashEnd::Changed,
+        };
+        assert_eq!(m.step(ev(0)), Step::Retry(Retry::Rehash { listed: false }));
+        assert_eq!((m.st(), m.gen()), (St::Hashing, 1));
+        assert_eq!(m.step(ev(1)), Step::Retry(Retry::GiveUp));
+        assert_eq!(m.st(), St::GivenUp);
+    }
+
+    #[test]
+    fn a_need_about_the_latest_list_is_served() {
+        let mut m = listed();
+        assert_eq!(m.step(Event::Need { list: 1 }), Step::Serve);
+        assert_eq!(m.st(), St::Listed);
+    }
+
+    #[test]
+    fn a_send_that_finds_the_file_changed_or_a_hash_mismatch_retries_once() {
+        for ev in [changed(0), Event::Ack(AckEnd::HashMismatch)] {
+            let mut m = listed();
+            assert_eq!(m.step(ev), Step::Retry(Retry::Rehash { listed: true }));
+            assert_eq!((m.st(), m.gen()), (St::Hashing, 1));
+            hashed(&mut m);
+            m.step(Event::ListSent);
+            let again = match ev {
+                Event::SendFailed { end, .. } => Event::SendFailed { gen: 1, end },
+                ev => ev,
+            };
+            assert_eq!(m.step(again), Step::Retry(Retry::GiveUp));
+            assert_eq!(m.st(), St::GivenUp);
+        }
+    }
+
+    #[test]
+    fn a_send_that_fails_otherwise_gives_up() {
+        let mut m = listed();
+        let ev = Event::SendFailed {
+            gen: 0,
+            end: SendEnd::Failed,
+        };
+        assert_eq!(m.step(ev), Step::GiveUp);
+        assert_eq!(m.st(), St::GivenUp);
+    }
+
+    #[test]
+    fn may_place_about_the_latest_list_starts_the_checks() {
+        let m = checking();
+        assert_eq!(m.st(), St::Checking { list: 1 });
+    }
+
+    #[test]
+    fn the_checks_place_an_unchanged_source() {
+        assert_eq!(placing().st(), St::Placing);
+    }
+
+    #[test]
+    fn the_checks_find_the_source_changed_retry_left_or_spent() {
+        let mut m = checking();
+        let ev = |list| Event::Checked {
+            list,
+            unchanged: false,
+        };
+        assert_eq!(m.step(ev(1)), Step::Changed(Retry::Rehash { listed: true }));
+        assert_eq!(m.st(), St::Hashing);
+        hashed(&mut m);
+        m.step(Event::ListSent);
+        assert_eq!(m.step(Event::MayPlace { list: 2 }), Step::Check);
+        assert_eq!(m.step(ev(2)), Step::Changed(Retry::GiveUp));
+        assert_eq!(m.st(), St::GivenUp);
+    }
+
+    #[test]
+    fn a_send_that_finds_the_file_changed_while_checking_retries() {
+        let mut m = checking();
+        assert_eq!(
+            m.step(changed(0)),
+            Step::Retry(Retry::Rehash { listed: true })
+        );
+        // The checks' own result is late now.
+        let ev = Event::Checked {
+            list: 1,
+            unchanged: true,
+        };
+        assert_eq!(m.step(ev), Step::Nothing);
+        assert_eq!(m.st(), St::Hashing);
+    }
+
+    #[test]
+    fn a_second_may_place_for_the_same_list_is_a_protocol_error() {
+        for mut m in [checking(), placing()] {
+            let st = m.st();
+            assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Repeated);
+            assert_eq!(m.st(), st);
+        }
+    }
+
+    #[test]
+    fn placing_ends_at_file_ack_done() {
+        let mut m = placing();
+        assert_eq!(m.step(Event::Ack(AckEnd::Done)), Step::Placed);
+        assert_eq!(m.st(), St::Placed);
+    }
+
+    #[test]
+    fn a_send_failing_while_placing_changes_nothing() {
+        let mut m = placing();
+        for end in [SendEnd::Changed, SendEnd::Failed] {
+            assert_eq!(m.step(Event::SendFailed { gen: 0, end }), Step::Nothing);
+        }
+        assert_eq!(m.st(), St::Placing);
+    }
+
+    #[test]
+    fn need_or_may_place_about_an_older_list_or_during_a_retry_is_dropped() {
+        // During a retry: list 1 is the latest sent, of generation 0.
+        let mut m = listed();
+        m.step(changed(0));
+        assert_eq!(m.step(Event::Need { list: 1 }), Step::Drop);
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Stale);
+        hashed(&mut m);
+        assert_eq!(m.step(Event::Need { list: 1 }), Step::Drop);
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Stale);
+        // List 2 went out: list 1 is older.
+        m.step(Event::ListSent);
+        assert_eq!(m.step(Event::Need { list: 1 }), Step::Drop);
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Stale);
+        // No new retry.
+        assert_eq!((m.st(), m.gen()), (St::Listed, 1));
+    }
+
+    #[test]
+    fn a_write_error_fails_the_file_in_any_state() {
+        let hashing = SendFile::new(false);
+        let mut waiting = SendFile::new(false);
+        hashed(&mut waiting);
+        for mut m in [hashing, waiting, listed(), checking(), placing()] {
+            assert_eq!(m.step(Event::Ack(AckEnd::WriteError)), Step::Failed);
+            assert_eq!(m.st(), St::Failed);
+        }
+    }
+
+    #[test]
+    fn a_list_never_sent_is_a_protocol_error() {
+        let mut m = SendFile::new(false);
+        assert_eq!(m.step(Event::Need { list: 1 }), Step::Unsent);
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Unsent);
+        let mut m = listed();
+        assert_eq!(m.step(Event::Need { list: 2 }), Step::Unsent);
+        assert_eq!(m.step(Event::MayPlace { list: 2 }), Step::Unsent);
+    }
+
+    #[test]
+    fn may_place_for_a_file_at_an_end_is_answered_changed() {
+        let mut m = SendFile::new(false);
+        m.step(Event::Hashed {
+            gen: 0,
+            end: HashEnd::Failed,
+        });
+        assert_eq!(m.step(Event::MayPlace { list: 1 }), Step::Stale);
+    }
+
+    #[test]
+    fn anything_else_about_a_file_at_an_end_is_ignored() {
+        let mut ended = Vec::new();
+        let mut m = placing();
+        m.step(Event::Ack(AckEnd::Done));
+        ended.push(m);
+        let mut m = listed();
+        m.step(Event::Ack(AckEnd::WriteError));
+        ended.push(m);
+        let mut m = listed();
+        m.step(Event::SendFailed {
+            gen: 0,
+            end: SendEnd::Failed,
+        });
+        ended.push(m);
+        for mut m in ended {
+            let before = m.clone();
+            for ev in [
+                Event::Need { list: 1 },
+                Event::Ack(AckEnd::Done),
+                Event::Ack(AckEnd::HashMismatch),
+                Event::Ack(AckEnd::WriteError),
+                Event::Hashed {
+                    gen: 0,
+                    end: HashEnd::Hashed,
+                },
+                changed(0),
+                Event::Checked {
+                    list: 1,
+                    unchanged: true,
+                },
+            ] {
+                assert_eq!(m.step(ev), Step::Nothing, "{ev:?}");
+                assert_eq!(m, before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_task_of_an_older_generation_is_late() {
+        let mut m = listed();
+        m.step(changed(0));
+        let late_hash = Event::Hashed {
+            gen: 0,
+            end: HashEnd::Failed,
+        };
+        assert_eq!(m.step(late_hash), Step::Nothing);
+        assert_eq!(m.step(changed(0)), Step::Nothing);
+        assert_eq!((m.st(), m.gen()), (St::Hashing, 1));
+    }
+
+    #[test]
+    fn a_retry_while_the_list_waits_for_room_drops_it() {
+        let mut m = SendFile::new(false);
+        hashed(&mut m);
+        assert_eq!(
+            m.step(Event::Ack(AckEnd::HashMismatch)),
+            Step::Retry(Retry::Rehash { listed: true })
+        );
+    }
+}
