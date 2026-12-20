@@ -207,7 +207,9 @@ The session that opened a pull request keeps watching its run. When a run
 fails, that comes before new work on the stack. A flaky test gets its issue,
 as now, and the job is run again.
 
-The repository setting that deletes a branch after its merge is turned on.
+The repository setting that deletes a branch after its merge stays off: it
+would cover every pull request in the repository. The session that cleans up
+after a merge deletes the branch, also when GitHub did the merge.
 
 ### 4. A shorter full run
 
@@ -237,8 +239,8 @@ is one more that `CI result` waits for.
 Each step is a pull request of its own, and useful without the next:
 
 1. `quick`, with the new rules in `AGENTS.md` and the book.
-2. Stacks and auto-merge: the rules in `AGENTS.md` and the book, and the
-   repository setting. Try them on one real chain of child issues.
+2. Stacks and auto-merge: the rules in `AGENTS.md` and the book. Try them on
+   one real chain of child issues.
 3. The shorter Windows jobs.
 4. Hard links in the tests.
 5. If still needed: fewer test programs.

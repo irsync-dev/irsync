@@ -70,8 +70,8 @@ explicitly asked to.
 If the work is for an issue, the PR must close it: put `Closes #N` in the
 PR description, where `N` is the issue number.
 
-When a PR has merged, clean up: delete its local branch, and the remote one
-if GitHub has not, and switch back to an up-to-date `main` unless the
+When a PR has merged, also by auto-merge, clean up: delete its branch on the
+remote and locally, and switch back to an up-to-date `main` unless the
 worktree still holds a stack.
 
 If CI fails on a PR whose branch is behind `main`, first check whether
