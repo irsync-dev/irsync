@@ -94,7 +94,7 @@ exports inside it, is in
    stop the daemon and start it again instead.
 
 The daemon re-reads the config file and applies `listen`, `relay`,
-`dht`, `dns`, `mdns`, `congestion`, `pq_key_exchange`, `portmap`,
+`dht`, `dns`, `mdns`, `congestion`, `pq_key_exchange`, `ciphers`, `portmap`,
 `identity`, `idle_timeout`, `dormant_session_timeout` and
 `max_dormant_sessions_per_key`:
 

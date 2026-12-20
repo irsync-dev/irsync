@@ -9,7 +9,7 @@
 use super::access::Access;
 use super::clients::RIGHTS;
 use super::duration;
-use super::settings::{Congestion, OtlpProtocol, PqKeyExchange, Spelled};
+use super::settings::{Ciphers, Congestion, OtlpProtocol, PqKeyExchange, Spelled};
 use irsync_proto::config as pb;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -133,6 +133,7 @@ fn daemon(d: &pb::Daemon) -> Keys<'_> {
         "pq_key_exchange",
         d.pq_key_exchange.and_then(spelled::<PqKeyExchange>),
     );
+    k.string("ciphers", d.ciphers.and_then(spelled::<Ciphers>));
     k.string("debug_addr", d.debug_addr.as_deref());
     k.bool("allow_all_paths", d.allow_all_paths);
     k.bool("allow_root", d.allow_root);

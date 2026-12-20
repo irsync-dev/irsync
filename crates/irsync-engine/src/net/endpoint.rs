@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::dial::Dial;
-use crate::config::settings::{Congestion, DaemonSettings, Relay};
+use crate::config::settings::{Ciphers, Congestion, DaemonSettings, Relay};
 
 use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
 use iroh::endpoint::{
@@ -41,6 +41,8 @@ pub struct EndpointOpts {
     pub portmap: bool,
     /// The congestion controller for what this endpoint sends.
     pub congestion: Congestion,
+    /// The ciphers on offer.
+    pub ciphers: Ciphers,
 }
 
 impl EndpointOpts {
@@ -57,6 +59,7 @@ impl EndpointOpts {
             bind_addrs: Vec::new(),
             portmap: false,
             congestion: Congestion::default(),
+            ciphers: Ciphers::default(),
         }
     }
 }
@@ -81,17 +84,22 @@ pub enum NetError {
 /// The list is set here because rustls puts the hybrid first only when it
 /// is built with `prefer-post-quantum`.
 ///
-/// On a CPU without AES instructions, ChaCha20-Poly1305 is the first cipher:
-/// AES-GCM is slow there. Only the order changes, never what is on offer.
-/// A daemon follows its client's order, so this decides the cipher on the
-/// client only.
-pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(crypto_provider_for(irsync_platform::has_aes_instructions()))
+/// The ciphers: AES-256-GCM first, or ChaCha20-Poly1305 on a CPU without
+/// AES instructions, where AES-GCM is slow. A daemon follows its client's
+/// order, so this decides for the client only. A daemon with
+/// [`Ciphers::Chacha20`] gets its way by leaving AES-256-GCM out; that is
+/// why ChaCha20 always comes before AES-128-GCM.
+pub fn crypto_provider(ciphers: Ciphers) -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(crypto_provider_for(
+        irsync_platform::has_aes_instructions(),
+        ciphers,
+    ))
 }
 
 /// [`crypto_provider`] for a CPU with or without AES instructions.
-fn crypto_provider_for(has_aes: bool) -> rustls::crypto::CryptoProvider {
+fn crypto_provider_for(has_aes: bool, ciphers: Ciphers) -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::{self, kx_group};
+    use rustls::CipherSuite;
     let mut provider = aws_lc_rs::default_provider();
     provider.kx_groups = vec![
         kx_group::X25519MLKEM768,
@@ -99,12 +107,21 @@ fn crypto_provider_for(has_aes: bool) -> rustls::crypto::CryptoProvider {
         kx_group::SECP256R1,
         kx_group::SECP384R1,
     ];
-    if !has_aes {
-        // A stable sort: the others keep their order.
+    let chacha20_first = !has_aes || ciphers == Ciphers::Chacha20;
+    if ciphers == Ciphers::Chacha20 {
+        // AES-128-GCM has to stay: QUIC's first packets use it.
         provider
             .cipher_suites
-            .sort_by_key(|s| s.suite() != rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256);
+            .retain(|s| s.suite() != CipherSuite::TLS13_AES_256_GCM_SHA384);
     }
+    // A stable sort: the TLS 1.2 ciphers (for HTTPS) keep their order.
+    provider.cipher_suites.sort_by_key(|s| match s.suite() {
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 if chacha20_first => 0,
+        CipherSuite::TLS13_AES_256_GCM_SHA384 => 1,
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 => 2,
+        CipherSuite::TLS13_AES_128_GCM_SHA256 => 3,
+        _ => 4,
+    });
     provider
 }
 
@@ -243,6 +260,7 @@ pub fn client_endpoint_opts(secret: SecretKey, dial: &Dial) -> EndpointOpts {
         bind_addrs: Vec::new(),
         portmap: true,
         congestion: dial.congestion,
+        ciphers: Ciphers::default(),
     }
 }
 
@@ -263,6 +281,7 @@ pub fn daemon_endpoint_opts(
         bind_addrs,
         portmap: cfg.portmap,
         congestion: cfg.congestion,
+        ciphers: cfg.ciphers,
     }
 }
 
@@ -360,7 +379,7 @@ async fn build(
         .keylog(keylog)
         .clear_address_lookup()
         .secret_key(opts.secret.clone())
-        .crypto_provider(crypto_provider())
+        .crypto_provider(crypto_provider(opts.ciphers))
         .alpns(vec![irsync_proto::ALPN.to_vec()])
         .transport_config(transport);
 
@@ -450,45 +469,104 @@ mod netsim_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::CipherSuite;
+    use rustls::CipherSuite::{
+        self, TLS13_AES_128_GCM_SHA256 as AES_128, TLS13_AES_256_GCM_SHA384 as AES_256,
+        TLS13_CHACHA20_POLY1305_SHA256 as CHACHA20,
+    };
 
-    fn ciphers(has_aes: bool) -> Vec<CipherSuite> {
-        crypto_provider_for(has_aes)
+    /// The TLS 1.3 ciphers on offer, in order.
+    fn offered(has_aes: bool, ciphers: Ciphers) -> Vec<CipherSuite> {
+        crypto_provider_for(has_aes, ciphers)
             .cipher_suites
             .iter()
+            .filter(|s| s.tls13().is_some())
             .map(|s| s.suite())
             .collect()
     }
 
     #[test]
-    fn chacha20_is_the_first_cipher_without_aes_instructions() {
-        assert_eq!(
-            ciphers(false)[..3],
-            [
-                CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-                CipherSuite::TLS13_AES_256_GCM_SHA384,
-                CipherSuite::TLS13_AES_128_GCM_SHA256,
-            ]
-        );
+    fn the_cpu_decides_only_the_order_of_the_ciphers() {
+        assert_eq!(offered(true, Ciphers::All), [AES_256, CHACHA20, AES_128]);
+        assert_eq!(offered(false, Ciphers::All), [CHACHA20, AES_256, AES_128]);
     }
 
     #[test]
-    fn aes_256_is_the_first_cipher_with_aes_instructions() {
-        assert_eq!(
-            ciphers(true)[..3],
-            [
-                CipherSuite::TLS13_AES_256_GCM_SHA384,
-                CipherSuite::TLS13_AES_128_GCM_SHA256,
-                CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-            ]
-        );
+    fn chacha20_only_leaves_out_aes_256_on_any_cpu() {
+        for has_aes in [true, false] {
+            assert_eq!(offered(has_aes, Ciphers::Chacha20), [CHACHA20, AES_128]);
+        }
+    }
+
+    /// A server key that needs no certificate: the handshake here ends
+    /// before the client looks at one.
+    #[derive(Debug)]
+    struct Key(Arc<rustls::sign::CertifiedKey>);
+
+    impl rustls::server::ResolvesServerCert for Key {
+        fn resolve(
+            &self,
+            _: rustls::server::ClientHello<'_>,
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// The cipher a daemon with `daemon`'s provider picks for the first
+    /// message of a client with `client`'s.
+    fn picked(
+        client: rustls::crypto::CryptoProvider,
+        daemon: rustls::crypto::CryptoProvider,
+    ) -> CipherSuite {
+        use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+        // An Ed25519 key in PKCS #8 (RFC 8410): a fixed head, then its 32 bytes.
+        let mut der = vec![
+            0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20,
+        ];
+        der.extend([7; 32]);
+        let key = daemon
+            .key_provider
+            .load_private_key(PrivatePkcs8KeyDer::from(der).into())
+            .unwrap();
+        let key = rustls::sign::CertifiedKey::new(vec![CertificateDer::from(vec![0])], key);
+        let server = rustls::ServerConfig::builder_with_provider(Arc::new(daemon))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(Key(Arc::new(key))));
+        let client = rustls::ClientConfig::builder_with_provider(Arc::new(client))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let name = "daemon".try_into().unwrap();
+        let mut client = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(server)).unwrap();
+        let mut hello = Vec::new();
+        client.write_tls(&mut hello).unwrap();
+        server.read_tls(&mut hello.as_slice()).unwrap();
+        server.process_new_packets().unwrap();
+        server.negotiated_cipher_suite().unwrap().suite()
     }
 
     #[test]
-    fn the_cpu_changes_only_the_order_of_the_ciphers() {
-        let (mut with, mut without) = (ciphers(true), ciphers(false));
-        with.sort_by_key(|s| u16::from(*s));
-        without.sort_by_key(|s| u16::from(*s));
-        assert_eq!(with, without);
+    fn the_slow_side_gets_chacha20() {
+        let all = |has_aes| crypto_provider_for(has_aes, Ciphers::All);
+        let only = |has_aes| crypto_provider_for(has_aes, Ciphers::Chacha20);
+        // Two fast machines stay on AES-256.
+        assert_eq!(picked(all(true), all(true)), AES_256);
+        // A slow client decides by its order.
+        assert_eq!(picked(all(false), all(true)), CHACHA20);
+        // A slow daemon needs the setting to decide for a fast client.
+        assert_eq!(picked(all(true), all(false)), AES_256);
+        assert_eq!(picked(all(true), only(false)), CHACHA20);
+    }
+
+    /// A client with rustls's own order, as irsync had it before, still
+    /// connects to a daemon that wants ChaCha20, on AES-128.
+    #[test]
+    fn a_client_with_the_old_order_still_connects() {
+        let old = rustls::crypto::aws_lc_rs::default_provider();
+        let only = crypto_provider_for(false, Ciphers::Chacha20);
+        assert_eq!(picked(old, only), AES_128);
     }
 }

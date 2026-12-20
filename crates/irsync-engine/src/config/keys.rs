@@ -172,6 +172,9 @@ pub static KEYS: &[Key] = &[
     with("daemon.pq_key_exchange", Str, || {
         one(Settings::default().daemon.pq_key_exchange.as_str())
     }),
+    with("daemon.ciphers", Str, || {
+        one(Settings::default().daemon.ciphers.as_str())
+    }),
     // Off unless set.
     key("daemon.debug_addr", Str),
     with("daemon.allow_all_paths", Bool, || {

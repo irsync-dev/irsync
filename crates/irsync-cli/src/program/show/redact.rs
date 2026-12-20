@@ -30,6 +30,7 @@ const KEPT_KEYS: &[&str] = &[
     "all_paths",
     "congestion",
     "pq_key_exchange",
+    "ciphers",
     "otlp_protocol",
 ];
 

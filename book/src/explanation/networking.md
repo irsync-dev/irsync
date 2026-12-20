@@ -277,6 +277,13 @@ servers, which use the same list, do not know the hybrid yet. Nobody on the
 path can take the hybrid out of the offer unnoticed, since TLS signs the
 whole handshake.
 
+**The cipher.** The client lists the ciphers it can use, best first, and the
+daemon takes the first one it knows too. A client puts AES-256-GCM first, or
+ChaCha20-Poly1305 on a CPU without AES instructions, where AES is slow. A
+daemon on such a CPU is set to take ChaCha20 only; see
+[Ciphers](../reference/configuration.md#ciphers). The list is readable on the
+path, so ChaCha20 first tells an observer that the client has a small CPU.
+
 The group a connection got is in the logs at info level (`-vv`):
 `handshake done key_exchange=X25519MLKEM768` on the client and
 `connection accepted` with the same field on the daemon. The client's

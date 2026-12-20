@@ -31,6 +31,7 @@ dns = false
 mdns = false
 congestion = "cubic"
 pq_key_exchange = "require"
+ciphers = "chacha20"
 debug_addr = "127.0.0.1:9000"
 allow_all_paths = false
 allow_root = true

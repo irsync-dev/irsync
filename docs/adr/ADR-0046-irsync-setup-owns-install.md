@@ -190,6 +190,9 @@ A downgrade of a working server that may serve other clients. Rejected.
     write is never overwritten, and with no service manager, or with
     `--no-service`, the daemon is started in the background and setup
     says it will not survive a reboot;
+  - on a CPU without AES instructions, sets `ciphers = "chacha20"` in
+    `[daemon]` when the file has no `ciphers` yet
+    ([ADR-0035](ADR-0035-cryptography-and-key-exchange.md) decision 6);
   - decides where the daemon's log goes and how it is kept small. That is
     [#283](https://github.com/irsync-dev/irsync/issues/283), reopened as
     part of this work: `setup` is now the one place that knows how the

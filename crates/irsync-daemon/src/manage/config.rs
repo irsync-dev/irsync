@@ -9,7 +9,9 @@ use irsync_engine::config::clients::RIGHTS;
 use irsync_engine::config::file::Config;
 use irsync_engine::config::keys;
 use irsync_engine::config::paths::Paths;
-use irsync_engine::config::settings::{Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled};
+use irsync_engine::config::settings::{
+    Ciphers, Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled,
+};
 use irsync_engine::config::{duration, reader, writer};
 use irsync_engine::net::addr::HostPort;
 use irsync_proto::config as pb;
@@ -425,6 +427,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 "mdns" => Bool(&mut d.mdns),
                 "congestion" => Spelled(&mut d.congestion, spelling::<Congestion>()),
                 "pq_key_exchange" => Spelled(&mut d.pq_key_exchange, spelling::<PqKeyExchange>()),
+                "ciphers" => Spelled(&mut d.ciphers, spelling::<Ciphers>()),
                 "debug_addr" => Text(&mut d.debug_addr),
                 "allow_all_paths" => Bool(&mut d.allow_all_paths),
                 "allow_root" => Bool(&mut d.allow_root),

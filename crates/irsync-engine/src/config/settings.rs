@@ -161,6 +161,21 @@ pub enum PqKeyExchange {
 
 spelled!(PqKeyExchange, PqKeyExchange, "pq_key_exchange", Prefer => "prefer", Require => "require");
 
+/// Which ciphers the daemon accepts from clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ciphers {
+    /// Every TLS 1.3 cipher; the client's order decides.
+    #[default]
+    All,
+    /// ChaCha20-Poly1305, for a CPU without AES instructions, where AES is
+    /// slow. AES-128-GCM stays on the list, after it: QUIC needs it for the
+    /// first packets of every connection. Every irsync client lists
+    /// ChaCha20 before it.
+    Chacha20,
+}
+
+spelled!(Ciphers, Ciphers, "ciphers", All => "all", Chacha20 => "chacha20");
+
 /// How clients may find the daemon: `dht`, `dns` and `mdns` in
 /// `[daemon]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +355,7 @@ pub struct DaemonSettings {
     /// exchange. For the whole daemon; read at every connection, so a
     /// reload applies.
     pub pq_key_exchange: PqKeyExchange,
+    pub ciphers: Ciphers,
     pub discovery: Discovery,
     /// The debug HTTP port's address (see [`parse_debug_addr`]); off when unset.
     pub debug_addr: Option<SocketAddr>,
@@ -387,6 +403,7 @@ impl Default for DaemonSettings {
             relay: Relay::Connect,
             congestion: Congestion::Bbr,
             pq_key_exchange: PqKeyExchange::Prefer,
+            ciphers: Ciphers::All,
             discovery: Discovery::default(),
             debug_addr: None,
             allow_all_paths: true,
@@ -494,6 +511,7 @@ impl DaemonSettings {
             congestion: Congestion::from_optional(d.congestion)?.unwrap_or(defaults.congestion),
             pq_key_exchange: PqKeyExchange::from_optional(d.pq_key_exchange)?
                 .unwrap_or(defaults.pq_key_exchange),
+            ciphers: Ciphers::from_optional(d.ciphers)?.unwrap_or(defaults.ciphers),
             discovery,
             debug_addr: d.debug_addr.as_deref().map(parse_debug_addr).transpose()?,
             allow_all_paths: d.allow_all_paths.unwrap_or(defaults.allow_all_paths),

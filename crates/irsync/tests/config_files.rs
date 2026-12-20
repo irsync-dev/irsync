@@ -157,6 +157,17 @@ fn pq_key_exchange_is_prefer_unless_set_to_require() {
 }
 
 #[test]
+fn ciphers_are_all_unless_set_to_chacha20() {
+    use irsync_engine::config::settings::Ciphers;
+    let p = || std::path::Path::new("irsync.toml");
+    assert_eq!(Settings::default().daemon.ciphers, Ciphers::All);
+    let s = Settings::parse("[daemon]\nciphers = \"chacha20\"\n", p()).unwrap();
+    assert_eq!(s.daemon.ciphers, Ciphers::Chacha20);
+    let e = Settings::parse("[daemon]\nciphers = \"aes\"\n", p()).unwrap_err();
+    assert!(e.to_string().contains("expected all or chacha20"), "{e}");
+}
+
+#[test]
 fn pq_key_exchange_of_a_server() {
     use irsync_engine::config::settings::PqKeyExchange;
     let t = format!(

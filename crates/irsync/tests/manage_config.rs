@@ -627,6 +627,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("daemon.relay", &["disabled"]),
     ("daemon.congestion", &["cubic"]),
     ("daemon.pq_key_exchange", &["require"]),
+    ("daemon.ciphers", &["chacha20"]),
     ("daemon.debug_addr", &["127.0.0.1:9000"]),
     ("daemon.allow_all_paths", &["false"]),
     ("daemon.allow_root", &["true"]),
