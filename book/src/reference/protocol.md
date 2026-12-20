@@ -633,18 +633,18 @@ The sender follows. It serves the receiver's requests and answers the
 re-check and the link check when asked. It only ends at the receiver's
 `SessionDone`.
 
-- **Undecided** (`Listing::Undecided`): a resumed connection. The sender
+- **Undecided** (`Mode::Undecided`): a resumed connection. The sender
   waits for the receiver's first word to learn whether to list.
-- **Listing** (`Listing::Running`): its walk streams the listing. It sends
+- **Listing** (`Mode::Listing`): its walk streams the listing. It sends
   any listed regular file the receiver asks for.
-- **From the plan** (`Listing::FromPlan`): the receiver resumes its
+- **From the plan** (`Mode::FromPlan`): the receiver resumes its
   stored plan. There is no walk; each file asked for is checked as the
   walk would have listed it.
-- **Re-checking** (`settled`): `--paranoid`. The final re-check runs
+- **Re-checking** (`Recheck::Running`): `--paranoid`. The final re-check runs
   beside the transfers.
-- **Checking links**: `-H`. The names the receiver asks about are
+- **Checking links** (`Links::Checking`): `-H`. The names the receiver asks about are
   checked one by one.
-- **Links ended** (`links_ended`): `CheckLinksEnd` is in; the last
+- **Links ended** (`Links::Ended`): `CheckLinksEnd` is in; the last
   answers and `LinksChecked` go out.
 - **Done**: `SessionDone` is in.
 - **Failed**: as on the receiver.
@@ -676,6 +676,16 @@ the sender keeps serving files in all of them.
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Saves the session. | (end of the connection) |
+
+In the code, `SendSession::step` (in `session/sender/machine/session.rs`)
+decides these rows: it takes each frame that moves the session and says
+whether to start the walk, end the listing half empty and follow the
+stored plan, handle the frame, finish, or fail. What a frame carries (a
+path too long, a `CheckLink` without a stat) is checked where it is
+read, and a `CheckLink` whose path is too long is refused before
+anything else. The machine's tests go through the rows one by one, and a
+property test runs random sequences of frames through it and through a
+model of the rows (ADR-0062).
 
 ### A stored session
 

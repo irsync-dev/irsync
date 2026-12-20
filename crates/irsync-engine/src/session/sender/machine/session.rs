@@ -159,3 +159,154 @@ impl SendSession {
         Step::Take { resume }
     }
 }
+
+#[cfg(test)]
+mod model;
+
+/// The rows of "The session on the sender", one test per row or two.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_session_lists_and_a_resumed_one_waits() {
+        assert_eq!(SendSession::new(false, false, false).mode(), Mode::Listing);
+        assert_eq!(SendSession::new(true, false, false).mode(), Mode::Undecided);
+    }
+
+    #[test]
+    fn the_receivers_listing_first_starts_the_walk() {
+        let mut s = SendSession::new(true, false, false);
+        assert_eq!(s.step(Frame::Listing), Step::List);
+        assert_eq!(s.mode(), Mode::Listing);
+        // Once: its ListingEnd later changes nothing.
+        assert_eq!(s.step(Frame::Listing), Step::Nothing);
+    }
+
+    #[test]
+    fn a_plan_item_or_a_check_first_resumes_the_stored_plan() {
+        for frame in [
+            Frame::Plan,
+            Frame::Recheck,
+            Frame::CheckLink,
+            Frame::CheckLinksEnd,
+        ] {
+            let mut s = SendSession::new(true, true, true);
+            assert_eq!(s.step(frame), Step::Take { resume: true }, "{frame:?}");
+            assert_eq!(s.mode(), Mode::FromPlan);
+            assert_eq!(s.step(Frame::Plan), Step::Take { resume: false });
+            // A listing frame after that decides nothing.
+            assert_eq!(s.step(Frame::Listing), Step::Nothing);
+            assert_eq!(s.mode(), Mode::FromPlan);
+        }
+    }
+
+    #[test]
+    fn plan_items_are_taken_while_listing() {
+        let mut s = SendSession::new(false, false, false);
+        assert_eq!(s.step(Frame::Plan), Step::Take { resume: false });
+        assert_eq!(s.mode(), Mode::Listing);
+    }
+
+    #[test]
+    fn the_first_recheck_with_paranoid_starts_the_final_recheck() {
+        let mut s = SendSession::new(false, true, false);
+        assert_eq!(s.step(Frame::Recheck), Step::Take { resume: false });
+        assert_eq!(s.recheck, Recheck::Running);
+        // Files are still served.
+        assert_eq!(s.step(Frame::Plan), Step::Take { resume: false });
+    }
+
+    #[test]
+    fn check_link_with_h_checks_links_and_check_links_end_ends_them() {
+        let mut s = SendSession::new(false, false, true);
+        assert_eq!(s.step(Frame::CheckLink), Step::Take { resume: false });
+        assert_eq!(s.links, Links::Checking);
+        assert_eq!(s.step(Frame::CheckLink), Step::Take { resume: false });
+        assert_eq!(s.step(Frame::CheckLinksEnd), Step::Take { resume: false });
+        assert_eq!(s.links, Links::Ended);
+        // Links ended needs no CheckLink first.
+        let mut s = SendSession::new(false, false, true);
+        assert_eq!(s.step(Frame::CheckLinksEnd), Step::Take { resume: false });
+    }
+
+    #[test]
+    fn a_recheck_without_paranoid_or_a_second_is_a_protocol_error() {
+        let mut s = SendSession::new(false, false, false);
+        assert_eq!(
+            s.step(Frame::Recheck),
+            Step::ProtocolError("Recheck without --paranoid")
+        );
+        let mut s = SendSession::new(false, true, false);
+        s.step(Frame::Recheck);
+        let before = s.clone();
+        assert_eq!(
+            s.step(Frame::Recheck),
+            Step::ProtocolError("a second Recheck")
+        );
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn link_frames_without_h_after_the_end_or_twice_are_protocol_errors() {
+        let mut s = SendSession::new(false, false, false);
+        assert_eq!(
+            s.step(Frame::CheckLink),
+            Step::ProtocolError("CheckLink without -H")
+        );
+        assert_eq!(
+            s.step(Frame::CheckLinksEnd),
+            Step::ProtocolError("CheckLinksEnd without -H")
+        );
+        let mut s = SendSession::new(false, false, true);
+        s.step(Frame::CheckLinksEnd);
+        assert_eq!(
+            s.step(Frame::CheckLink),
+            Step::ProtocolError("CheckLink after CheckLinksEnd")
+        );
+        assert_eq!(
+            s.step(Frame::CheckLinksEnd),
+            Step::ProtocolError("a second CheckLinksEnd")
+        );
+    }
+
+    #[test]
+    fn a_protocol_error_while_undecided_decides_nothing() {
+        let mut s = SendSession::new(true, false, false);
+        assert!(matches!(s.step(Frame::Recheck), Step::ProtocolError(_)));
+        assert_eq!(s.mode(), Mode::Undecided);
+    }
+
+    #[test]
+    fn session_done_before_the_recheck_or_the_link_check_is_a_protocol_error() {
+        let mut s = SendSession::new(false, true, false);
+        assert_eq!(
+            s.step(Frame::SessionDone),
+            Step::ProtocolError("SessionDone without the final re-check (--paranoid)")
+        );
+        for checks in [&[][..], &[Frame::CheckLink][..]] {
+            let mut s = SendSession::new(false, false, true);
+            for f in checks {
+                s.step(*f);
+            }
+            assert_eq!(
+                s.step(Frame::SessionDone),
+                Step::ProtocolError("SessionDone without the link check (-H)")
+            );
+        }
+    }
+
+    #[test]
+    fn session_done_ends_the_session_in_any_state() {
+        for resumed in [false, true] {
+            let mut s = SendSession::new(resumed, false, false);
+            assert_eq!(s.step(Frame::SessionDone), Step::Finish);
+        }
+        let mut s = SendSession::new(false, true, true);
+        s.step(Frame::Recheck);
+        s.step(Frame::CheckLinksEnd);
+        assert_eq!(s.step(Frame::SessionDone), Step::Finish);
+        // Done: nothing more moves.
+        assert_eq!(s.step(Frame::Plan), Step::Nothing);
+    }
+}
