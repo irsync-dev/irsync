@@ -9,8 +9,8 @@ use std::time::Duration;
 use anyhow::{bail, Context};
 use irsync_proto::v1::{
     admin_reply, admin_request, error::Code, hello, hello_reply, read, AdminReply, AdminRequest,
-    Change, Commit, IndexRun, OpenAdmin, Read, ReadConfig, ReadIndexing, ReadView, StartIndex,
-    View,
+    CancelInvite, Change, Commit, CreateInvite, IndexRun, Invite, InviteCreated, OpenAdmin, Read,
+    ReadConfig, ReadIndexing, ReadInvites, ReadView, StartIndex, View,
 };
 use irsync_proto::PROTOCOL_VERSION;
 use prost::Message;
@@ -45,6 +45,12 @@ pub enum RemoteRequest {
     StartIndex(String),
     /// The indexing runs.
     Indexing,
+    /// Make an invite (ADR-0059).
+    CreateInvite(CreateInvite),
+    /// The open invites.
+    Invites,
+    /// Cancel an invite by its number.
+    CancelInvite(u64),
 }
 
 /// The server refused the change numbered `change` in the request, for
@@ -72,6 +78,9 @@ pub enum RemoteOutcome {
     /// The run asked for, as it ended.
     Indexed(IndexRun),
     Indexing(Vec<IndexRun>),
+    InviteCreated(InviteCreated),
+    Invites(Vec<Invite>),
+    InviteCancelled,
 }
 
 /// Sends `req` to the server of `c` and returns its answer. A refusal, a
@@ -121,6 +130,18 @@ pub async fn converse(
             Expect::Indexing,
             vec![read_of(read::What::Indexing(ReadIndexing {}))],
         ),
+        RemoteRequest::CreateInvite(c) => (
+            Expect::InviteCreated,
+            vec![admin_request::Msg::CreateInvite(c)],
+        ),
+        RemoteRequest::Invites => (
+            Expect::Invites,
+            vec![read_of(read::What::Invites(ReadInvites {}))],
+        ),
+        RemoteRequest::CancelInvite(number) => (
+            Expect::InviteCancelled,
+            vec![admin_request::Msg::CancelInvite(CancelInvite { number })],
+        ),
     };
     // A wait polls on the same stream: it stays open for writing.
     let keep_open = matches!(expect, Expect::IndexStarted);
@@ -143,6 +164,9 @@ pub async fn converse(
             admin_reply::Msg::View(v) => RemoteOutcome::View(v),
             admin_reply::Msg::Config(t) => RemoteOutcome::Config(t.lines),
             admin_reply::Msg::Indexing(i) => RemoteOutcome::Indexing(i.runs),
+            admin_reply::Msg::InviteCreated(c) => RemoteOutcome::InviteCreated(c),
+            admin_reply::Msg::Invites(i) => RemoteOutcome::Invites(i.invites),
+            admin_reply::Msg::InviteCancelled(_) => RemoteOutcome::InviteCancelled,
             admin_reply::Msg::IndexStarted(s) => {
                 let mine = s
                     .run
@@ -302,6 +326,9 @@ enum Expect {
     Config,
     IndexStarted,
     Indexing,
+    InviteCreated,
+    Invites,
+    InviteCancelled,
 }
 
 /// The answer to the request: the daemon's reply to Hello, which must open
@@ -359,7 +386,10 @@ fn decode_reply(
         | (m @ M::View(_), Expect::View)
         | (m @ M::Config(_), Expect::Config)
         | (m @ M::IndexStarted(_), Expect::IndexStarted)
-        | (m @ M::Indexing(_), Expect::Indexing) => Ok(m),
+        | (m @ M::Indexing(_), Expect::Indexing)
+        | (m @ M::InviteCreated(_), Expect::InviteCreated)
+        | (m @ M::Invites(_), Expect::Invites)
+        | (m @ M::InviteCancelled(_), Expect::InviteCancelled) => Ok(m),
         _ => bail!("{server} sent an answer that does not fit the request"),
     }
 }

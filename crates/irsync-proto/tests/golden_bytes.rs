@@ -10,7 +10,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 14);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 15);
 }
 
 fn sent(m: sender_frame::Msg) -> Vec<u8> {
@@ -262,7 +262,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_14() {
+fn hello_golden_bytes_carry_protocol_version_15() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -271,7 +271,45 @@ fn hello_golden_bytes_carry_protocol_version_14() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0E, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x0F, 0x4A, 0x00, 0x50, 0x02]);
+}
+
+#[test]
+fn pair_hello_golden_bytes() {
+    use irsync_proto::v1::{hello, Hello, PairRequest, PlatformFamily};
+    // pair = 11 { secret = 1, name = 2 }, platform = 10
+    let h = Hello {
+        protocol_version: irsync_proto::PROTOCOL_VERSION,
+        request: Some(hello::Request::Pair(PairRequest {
+            secret: vec![0xAB],
+            name: "a".into(),
+        })),
+        platform: PlatformFamily::Unix as i32,
+        ..Default::default()
+    };
+    assert_eq!(
+        h.encode_to_vec(),
+        [0x08, 0x0F, 0x5A, 0x06, 0x0A, 0x01, 0xAB, 0x12, 0x01, 0x61, 0x50, 0x01]
+    );
+}
+
+#[test]
+fn invite_admin_golden_bytes() {
+    use irsync_proto::v1::{admin_request, AdminRequest, CreateInvite, InviteGrant};
+    // create_invite = 5 { grants = 1 { export = 1, ro = 2 }, lifetime_secs = 2 }
+    let r = AdminRequest {
+        msg: Some(admin_request::Msg::CreateInvite(CreateInvite {
+            grants: vec![InviteGrant {
+                export: "p".into(),
+                ro: true,
+            }],
+            lifetime_secs: 60,
+        })),
+    };
+    assert_eq!(
+        r.encode_to_vec(),
+        [0x2A, 0x09, 0x0A, 0x05, 0x0A, 0x01, 0x70, 0x10, 0x01, 0x10, 0x3C]
+    );
 }
 
 #[test]

@@ -1692,6 +1692,11 @@ class CodeChangedTests(unittest.TestCase):
         self.write("book/src/x.md", "hi\n")
         self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
 
+    def test_numbering_an_adr_is_not_code(self):
+        self.write("docs/adr/ADR-0001-x.md", "hi\n")
+        self.write("docs/adr/NEXT-ADR-NUM", "0002 after ADR-0001-x\n")
+        self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
+
     def test_site_only_change_is_not_code(self):
         self.write("site/index.html", "<p>hi</p>\n")
         self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
