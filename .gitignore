@@ -1,6 +1,8 @@
 /.claude/
 /.superpowers/
 /target
+# what a test built for coverage leaves behind when run outside `tools/ci.sh coverage`
+*.profraw
 # the environment uv makes for the script tests (.github/scripts/tests)
 /.github/scripts/tests/.venv
 # fileset manifests from manual runs of the tool, anywhere in the tree
