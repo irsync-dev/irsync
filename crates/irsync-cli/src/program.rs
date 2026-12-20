@@ -1816,7 +1816,7 @@ fn id_show(f: &FilesArgs, log: LogArgs, daemon: bool, all: bool) -> i32 {
                     say!(
                         log,
                         "irsync: this machine also has a daemon identity; clients connect \
-                         to the daemon, whose id irsync id show --daemon prints"
+                         to the daemon, whose id irsync id list prints on its daemon line"
                     );
                 }
             }
