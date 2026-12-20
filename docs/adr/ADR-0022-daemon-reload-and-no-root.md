@@ -4,8 +4,8 @@
 - **Date:** 2026-10-29
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-daemon`, `area:daemon`, `area:security`
-- **Issues:** [#34](https://github.com/irsync-dev/irsync/issues/34), [#356](https://github.com/irsync-dev/irsync/issues/356), [#433](https://github.com/irsync-dev/irsync/issues/433)
-- **Pull requests:** none for the reload itself, which predates the project's pull requests (commit `0a174082`). Later: [#5](https://github.com/irsync-dev/irsync/pull/5), [#41](https://github.com/irsync-dev/irsync/pull/41), [#217](https://github.com/irsync-dev/irsync/pull/217), [#248](https://github.com/irsync-dev/irsync/pull/248), [#270](https://github.com/irsync-dev/irsync/pull/270), [#273](https://github.com/irsync-dev/irsync/pull/273), [#282](https://github.com/irsync-dev/irsync/pull/282), [#309](https://github.com/irsync-dev/irsync/pull/309), [#376](https://github.com/irsync-dev/irsync/pull/376), [#436](https://github.com/irsync-dev/irsync/pull/436), [#474](https://github.com/irsync-dev/irsync/pull/474), [#477](https://github.com/irsync-dev/irsync/pull/477)
+- **Issues:** [#34](https://github.com/irsync-dev/irsync/issues/34), [#356](https://github.com/irsync-dev/irsync/issues/356), [#433](https://github.com/irsync-dev/irsync/issues/433), [#950](https://github.com/irsync-dev/irsync/issues/950)
+- **Pull requests:** none for the reload itself, which predates the project's pull requests (commit `0a174082`). Later: [#5](https://github.com/irsync-dev/irsync/pull/5), [#41](https://github.com/irsync-dev/irsync/pull/41), [#217](https://github.com/irsync-dev/irsync/pull/217), [#248](https://github.com/irsync-dev/irsync/pull/248), [#270](https://github.com/irsync-dev/irsync/pull/270), [#273](https://github.com/irsync-dev/irsync/pull/273), [#282](https://github.com/irsync-dev/irsync/pull/282), [#309](https://github.com/irsync-dev/irsync/pull/309), [#376](https://github.com/irsync-dev/irsync/pull/376), [#436](https://github.com/irsync-dev/irsync/pull/436), [#474](https://github.com/irsync-dev/irsync/pull/474), [#477](https://github.com/irsync-dev/irsync/pull/477), [#955](https://github.com/irsync-dev/irsync/pull/955)
 - **Supersedes:** none
 
 This ADR is written after the fact. It records two decisions about how the
@@ -338,6 +338,38 @@ Two smaller calls went with it:
   unchanged. They are never printed for root, so they do not mention the
   flag.
 
+### 4. On a fixed port, close the old endpoint first (2026-12-20)
+
+[#950](https://github.com/irsync-dev/irsync/issues/950). Decision 1 binds
+the new endpoint while the old one is still open. With a fixed port in
+`listen` that always failed with "Address already in use", so such a
+daemon applied no setting at all. The rule now, when the new config needs
+a port that one of the daemon's own endpoints holds:
+
+- When nothing about the endpoint changed, it stays, and only the settings
+  in shared state are applied. No connection is touched.
+  `EndpointOpts::same_endpoint` compares every option. A changed kernel
+  limit on UDP buffers counts as a change too, since a socket takes its
+  size when it is made.
+- Otherwise the daemon closes the old endpoint, then binds the new one.
+  Running syncs lose their connection, reconnect and resume
+  ([ADR-0012](ADR-0012-resume-reconnect-and-watchdogs.md)).
+- Addresses in `listen` that the daemon does not hold are tried before
+  anything is closed, so a mistake there costs no sync.
+- If the new endpoint still cannot be bound, the old one is bound again
+  with the options it had, and no setting changes. If that fails too, the
+  daemon exits with an error, so that a service manager starts it again.
+- An endpoint still in retirement from an earlier reload is closed early
+  when its port is needed again.
+
+We did not let the two endpoints share the port (`SO_REUSEPORT`): the
+kernel, not the daemon, would then choose which of them gets a packet, and
+running connections would lose theirs. Handing the open socket over has the
+same problem, as two endpoints would read from it.
+
+A daemon on port 0 reloads as before: the two endpoints have different
+ports, and no session is interrupted.
+
 ### What changed later, and what is true now
 
 - **The settings a reload applies.** The config keys were renamed after
@@ -408,7 +440,9 @@ Two smaller calls went with it:
 ### What gets better
 
 - A changed port, relay, discovery setting or timeout no longer costs the
-  sessions in progress.
+  sessions in progress. (On a fixed port that stays the same, a changed
+  timeout does not; a changed network setting makes them reconnect, see
+  decision 4.)
 - A typo in `irsync.toml` cannot take a running daemon down through a
   reload: the daemon keeps what it had.
 - Whoever watches the daemon's stdout learns the new address the same way
@@ -520,7 +554,10 @@ Where the code is today:
   address; a connection accepted before the reload still completes an
   exchange afterwards; once that connection ends the old address refuses;
   a reload with a broken config keeps the current endpoint serving. A
-  second test checks that a reload applies the relay guard.
+  second test checks that a reload applies the relay guard. Five more
+  hold decision 4: the endpoint stays when it can, the port is taken over
+  when it cannot, also from an endpoint in retirement, a bad new address
+  costs nothing, and a failed takeover goes back to the old endpoint.
 - The same file, with the binary (Unix only): `kill -HUP` makes
   `irsync daemon` print a new `listening on:` line, and a sync against
   the new address works.

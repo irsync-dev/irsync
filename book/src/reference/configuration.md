@@ -280,7 +280,8 @@ file without it is read as version 2. Any other version is an error.
 ## Daemon
 
 `[daemon]` configures `irsync daemon`. On SIGHUP the daemon re-reads this
-table and rebinds. Changes to `debug_addr`, `log_size`, to `[telemetry]` and to
+table and applies it. With a fixed port in `listen`, a changed network setting
+makes running syncs reconnect. Changes to `debug_addr`, `log_size`, to `[telemetry]` and to
 the top-level `state_dir` take effect at the next start; the reload logs each at
 `warn`. Windows has no SIGHUP: there a change to this table takes effect when
 the daemon is restarted.
@@ -323,9 +324,6 @@ daemon follows the client, so a slow daemon would get AES from a fast client.
 when it sets up a daemon on a CPU without AES instructions and the file does
 not set `ciphers` yet. To turn that off, set `"all"`: `setup` keeps a value
 that is there, but sets a missing one again.
-
-A daemon with a fixed port in `listen` takes a change of `ciphers` only when it
-is restarted: a reload cannot bind the port a second time.
 
 AES-128-GCM cannot be turned off, because QUIC uses it for the first packets of
 every connection. Every irsync from this version on prefers ChaCha20 to it. An
