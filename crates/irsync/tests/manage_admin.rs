@@ -213,6 +213,49 @@ fn the_committer_cannot_take_its_own_admin_away() {
     assert_eq!(nack.change, 0);
 }
 
+/// An export that would hold the daemon's key, or lie inside its state,
+/// is refused by its change (ADR-0059), and nothing is applied.
+#[test]
+fn a_remote_export_of_an_own_folder_nacks_its_change() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let state = home.join("state");
+    std::fs::create_dir_all(state.join("index")).unwrap();
+    std::fs::create_dir_all(home.join("Photos")).unwrap();
+    let keys = home.join("keys");
+    for (target, why) in [
+        ("all:~".to_string(), "where irsync keeps its own files"),
+        (
+            format!("k:{}", keys.display()),
+            "where irsync keeps its own files",
+        ),
+        (
+            format!("i:{}", state.join("index").display()),
+            "where irsync keeps its state",
+        ),
+    ] {
+        std::fs::create_dir_all(&keys).unwrap();
+        let mut m = msg(&format!(
+            "state_dir = {:?}\n[daemon]\nidentity = {:?}\n[clients.me]\nclient_id = \"{}\"\nadmin = \"rw\"\n",
+            state.display().to_string(),
+            keys.join("daemon_ed25519").display().to_string(),
+            id(1)
+        ));
+        let before = m.clone();
+        let nack = apply(
+            &mut m,
+            Path::new(FILE),
+            Some(&home),
+            &me(),
+            &[export_add("photos:~/Photos"), export_add(&target)],
+        )
+        .unwrap_err();
+        assert_eq!(nack.change, 2, "{target}");
+        assert!(nack.reason.contains(why), "{target}: {}", nack.reason);
+        assert_eq!(m, before, "{target}: something was applied");
+    }
+}
+
 #[test]
 fn export_add_needs_an_absolute_or_home_path() {
     let home = tempfile::tempdir().unwrap();

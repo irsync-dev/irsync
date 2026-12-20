@@ -114,4 +114,7 @@ skip = [
     { crate = "windows-sys@0.52", reason = "ring, from rcgen (iroh-relay's test server)" },
     { crate = "synstructure@0.13", reason = "asn1-rs-derive, from x509-parser (iroh-relay's test server)" },
     { crate = "syn@2", reason = "proc macros not yet on syn 3: derive_more (iroh), curve25519-dalek, enum_dispatch (fjall) and others" },
+    # rustyline 19 (esh's line editor) is on nix 0.31; its main branch is on
+    # 0.32 since kkawakam/rustyline#1000, so this goes with its next release.
+    { crate = "nix@0.31", reason = "rustyline 19, from esh" },
 ]

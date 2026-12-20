@@ -124,38 +124,45 @@ fn names(dir: &Path) -> Vec<std::ffi::OsString> {
 }
 
 /// The ssh quick-start path: a client with `all_paths = "rw"` pushes one
-/// file to `HOST:tmp` (the daemon's `<home>/tmp`). A missing `tmp` becomes
-/// the file and the home is exported; a directory `tmp` gets
-/// `tmp/f.iso` and is itself exported; a file `tmp` is updated. A missing
-/// parent is refused, and nothing is created or exported.
+/// file to `HOST:inbox/tmp` (the daemon's `<home>/inbox/tmp`). A missing
+/// `tmp` becomes the file and `inbox` is exported; a directory `tmp`
+/// gets `tmp/f.iso` and is itself exported; a file `tmp` is updated. A
+/// missing parent is refused, and nothing is created or exported. So is
+/// `HOST:tmp`, whose export would be the home, which holds irsync's own
+/// files (ADR-0059).
 #[test]
 fn all_paths_push_of_one_file() {
-    for case in ["missing", "dir", "file", "no_parent"] {
+    for case in ["missing", "dir", "file", "no_parent", "home"] {
         let s = setup();
         common::set_all_paths(&s.server, &s.client_id, Some(Access::ReadWrite));
         let home = s.server.canonicalize().unwrap();
-        let tmp = home.join("tmp");
+        let inbox = home.join("inbox");
+        fs::create_dir(&inbox).unwrap();
+        let tmp = inbox.join("tmp");
         fs::write(s.work.join("f.iso"), b"image").unwrap();
         match case {
             "dir" => fs::create_dir(&tmp).unwrap(),
             "file" => fs::write(&tmp, b"old").unwrap(),
             _ => {}
         }
-        let before = names(&home);
-        let dest = if case == "no_parent" {
-            "nope/tmp"
-        } else {
-            "tmp"
+        let before = names(&inbox);
+        let home_before = names(&home);
+        let dest = match case {
+            "no_parent" => "inbox/nope/tmp",
+            "home" => "tmp",
+            _ => "inbox/tmp",
         };
         let o = s.run(&s.work, &["f.iso", &s.remote(dest)]);
-        if case == "no_parent" {
+        if case == "no_parent" || case == "home" {
             assert!(!o.status.success(), "{case}");
-            assert!(
-                stderr(&o).contains("no such file or directory"),
-                "{}",
-                stderr(&o)
-            );
-            assert_eq!(names(&home), before, "{case}: something was created");
+            let want = if case == "home" {
+                "where irsync keeps its own files"
+            } else {
+                "no such file or directory"
+            };
+            assert!(stderr(&o).contains(want), "{case}: {}", stderr(&o));
+            assert_eq!(names(&inbox), before, "{case}: something was created");
+            assert_eq!(names(&home), home_before, "{case}: something was created");
             assert_eq!(auto_exports(&s), Vec::<PathBuf>::new(), "{case}");
             continue;
         }
@@ -166,19 +173,19 @@ fn all_paths_push_of_one_file() {
                 let mut want = before.clone();
                 want.push("tmp".into());
                 want.sort();
-                assert_eq!(names(&home), want, "{case}: something else was created");
-                assert_eq!(auto_exports(&s), std::slice::from_ref(&home), "{case}");
+                assert_eq!(names(&inbox), want, "{case}: something else was created");
+                assert_eq!(auto_exports(&s), std::slice::from_ref(&inbox), "{case}");
             }
             "dir" => {
                 assert_eq!(names(&tmp), ["f.iso"], "{case}");
                 assert_eq!(fs::read(tmp.join("f.iso")).unwrap(), b"image");
-                assert_eq!(names(&home), before, "{case}");
+                assert_eq!(names(&inbox), before, "{case}");
                 assert_eq!(auto_exports(&s), std::slice::from_ref(&tmp), "{case}");
             }
             _ => {
                 assert_eq!(fs::read(&tmp).unwrap(), b"image");
-                assert_eq!(names(&home), before, "{case}");
-                assert_eq!(auto_exports(&s), std::slice::from_ref(&home), "{case}");
+                assert_eq!(names(&inbox), before, "{case}");
+                assert_eq!(auto_exports(&s), std::slice::from_ref(&inbox), "{case}");
             }
         }
     }

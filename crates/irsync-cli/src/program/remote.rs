@@ -6,6 +6,7 @@
 //! server must be saved or named by its EndpointId, and its daemon must be
 //! running.
 
+use std::io::Write;
 use std::path::Path;
 
 use crate::cli::{ClientCmd, GrantCmd, RemoteCmd, RemoteConfigCmd, RemoteExportCmd};
@@ -22,6 +23,9 @@ use irsync_proto::v1::{
     change::Op, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, ExportAdd, ExportRemove,
     ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, View,
 };
+
+mod group;
+pub(crate) mod shell;
 
 pub use irsync_client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
@@ -57,10 +61,12 @@ pub struct Plan {
 }
 
 /// The request `cmd` stands for, checked as far as the client can before it
-/// dials. `server` is the name as typed, for messages.
-pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
+/// dials. `server` is the name as typed, for messages. `home` is this
+/// machine's home directory when a shell may have expanded `~` in the
+/// arguments; `None` at the prompt, which leaves `~` alone.
+pub fn plan(server: &str, cmd: &RemoteCmd, home: Option<&Path>) -> anyhow::Result<Plan> {
     let change = |op| Plan {
-        request: RemoteRequest::Change(Change { op: Some(op) }),
+        request: RemoteRequest::Change(vec![Change { op: Some(op) }]),
         shape: Shape::Applied,
     };
     let view = |shape| Plan {
@@ -70,11 +76,7 @@ pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
     Ok(match cmd {
         RemoteCmd::Export(e) => match e.cmd.as_ref().unwrap_or(&RemoteExportCmd::List) {
             RemoteExportCmd::Add(a) => {
-                refuse_expanded_home(
-                    server,
-                    &a.target,
-                    irsync_engine::config::paths::home_dir().as_deref(),
-                )?;
+                refuse_expanded_home(server, &a.target, home)?;
                 change(Op::ExportAdd(ExportAdd {
                     target: a.target.clone(),
                     read_only: a.read_only,
@@ -293,34 +295,46 @@ fn index_line(r: &IndexRun) -> String {
 /// prints it, without the files that failed: the server's log names them.
 /// The exit code: 1 when the run failed, 23 when files failed or the walk
 /// was incomplete.
-fn print_indexed(server: &str, r: &IndexRun, quiet: bool) -> i32 {
+fn print_indexed(
+    server: &str,
+    r: &IndexRun,
+    quiet: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> anyhow::Result<i32> {
     let path = escape_text(&r.path);
     if !r.error.is_empty() {
-        eprintln!(
+        writeln!(
+            err,
             "irsync: indexing {path} on {server} failed: {}",
             escape_text(&r.error)
-        );
-        return 1;
+        )?;
+        return Ok(1);
     }
     if !quiet {
-        println!(
+        writeln!(
+            out,
             "{path}: {} file(s), {} hashed ({} bytes)",
             r.examined, r.hashed, r.bytes
-        );
+        )?;
     }
     let mut code = 0;
     if r.failed > 0 {
-        eprintln!(
+        writeln!(
+            err,
             "irsync: {} file(s) could not be read; the log on {server} names them",
             r.failed
-        );
+        )?;
         code = 23;
     }
     if r.incomplete {
-        eprintln!("irsync: {server} could not list everything under {path}");
+        writeln!(
+            err,
+            "irsync: {server} could not list everything under {path}"
+        )?;
         code = 23;
     }
-    code
+    Ok(code)
 }
 
 /// The config the printers read from `msg`, the view of `server`
@@ -342,20 +356,22 @@ pub fn print(
     server: &str,
     outcome: RemoteOutcome,
     quiet: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> anyhow::Result<i32> {
     match outcome {
         // What a change did: a status line, which `-q` leaves out.
         RemoteOutcome::Applied(_) if quiet => {}
         RemoteOutcome::Applied(results) => {
             for line in results.iter().flat_map(|r| r.split('\n')) {
-                eprintln!("{}", escape_text(line));
+                writeln!(err, "{}", escape_text(line))?;
             }
         }
-        RemoteOutcome::Indexed(run) => return Ok(print_indexed(server, &run, quiet)),
+        RemoteOutcome::Indexed(run) => return print_indexed(server, &run, quiet, out, err),
         RemoteOutcome::Indexing(_) if quiet => {}
         RemoteOutcome::Indexing(runs) => {
             for run in &runs {
-                println!("{}", escape_text(&index_line(run)));
+                writeln!(out, "{}", escape_text(&index_line(run)))?;
             }
         }
         RemoteOutcome::Config(lines) => {
@@ -363,7 +379,7 @@ pub fn print(
                 return Ok(1);
             }
             for line in lines {
-                println!("{}", escape_text(&line));
+                writeln!(out, "{}", escape_text(&line))?;
             }
         }
         RemoteOutcome::View(v) => {
@@ -372,12 +388,14 @@ pub fn print(
                 view_config(&msg, server).with_context(|| format!("the answer of {server}"))?;
             match shape {
                 Shape::ExportList => {
-                    print!(
+                    write!(
+                        out,
                         "{}",
                         manage::show::export_blocks(&config.exports, &config.clients)
-                    );
+                    )?;
                 }
-                Shape::GrantList(target) => print!(
+                Shape::GrantList(target) => write!(
+                    out,
                     "{}",
                     super::grant_list_text(
                         &config.exports,
@@ -386,26 +404,27 @@ pub fn print(
                         target.as_deref(),
                         &format!("the config of {server}"),
                     )?
-                ),
+                )?,
                 Shape::ClientList => {
                     for line in manage::clients::client_list(&msg) {
-                        println!("{}", escape_text(&line));
+                        writeln!(out, "{}", escape_text(&line))?;
                     }
                 }
                 Shape::Show => {
                     match irsync_daemon::manage::id_of(&v.daemon_id) {
-                        Some(id) => println!("daemon identity: {id}"),
-                        None => println!("daemon identity: (unknown)"),
+                        Some(id) => writeln!(out, "daemon identity: {id}")?,
+                        None => writeln!(out, "daemon identity: (unknown)")?,
                     }
-                    println!("clients:");
+                    writeln!(out, "clients:")?;
                     for line in manage::clients::client_list(&msg) {
-                        println!("{}", escape_text(&line));
+                        writeln!(out, "{}", escape_text(&line))?;
                     }
-                    println!("exports:");
-                    print!(
+                    writeln!(out, "exports:")?;
+                    write!(
+                        out,
                         "{}",
                         manage::show::export_blocks(&config.exports, &config.clients)
-                    );
+                    )?;
                 }
                 _ => bail!("{server} sent an answer that does not fit the request"),
             }
@@ -467,6 +486,43 @@ mod tests {
             index_line(&at_start),
             "photos: /srv/photos: incomplete, 4 file(s), 3 hashed (30 bytes) (index_at_start)"
         );
+    }
+
+    fn printed(outcome: RemoteOutcome, quiet: bool) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = print(&Shape::Applied, "srv", outcome, quiet, &mut out, &mut err).unwrap();
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    #[test]
+    fn print_sends_results_to_err_and_listings_to_out() {
+        let applied = || RemoteOutcome::Applied(vec!["added photos".into()]);
+        assert_eq!(
+            printed(applied(), false),
+            (0, String::new(), "added photos\n".into())
+        );
+        assert_eq!(printed(applied(), true), (0, String::new(), String::new()));
+
+        let r = run("/srv/photos");
+        let listing = RemoteOutcome::Indexing(vec![r.clone()]);
+        assert_eq!(
+            printed(listing, false),
+            (0, format!("{}\n", index_line(&r)), String::new())
+        );
+
+        let failed = IndexRun {
+            ended_at: 200,
+            error: "gone".into(),
+            ..run("/srv/photos")
+        };
+        let (code, out, err) = printed(RemoteOutcome::Indexed(failed), false);
+        assert_eq!(code, 1);
+        assert!(out.is_empty(), "{out}");
+        assert!(err.contains("failed: gone"), "{err}");
     }
 
     #[test]
