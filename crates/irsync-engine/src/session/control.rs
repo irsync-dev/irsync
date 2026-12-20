@@ -59,6 +59,8 @@ pub(crate) trait CtrlFrame: prost::Message + Default + Clone + Send + 'static {
     fn side_info(msg: Self::Msg) -> Result<SideInfo, Self::Msg>;
     /// `SessionDone`, the last frame of the stream.
     fn is_last(msg: &Self::Msg) -> bool;
+    /// `PlanItem`: `ResumeTotals` may not come after the first.
+    fn is_request(msg: &Self::Msg) -> bool;
     /// The frames the test hooks send in place of `msg`.
     fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg>;
 }
@@ -130,6 +132,9 @@ impl CtrlFrame for SenderFrame {
     fn is_last(_: &Self::Msg) -> bool {
         false
     }
+    fn is_request(_: &Self::Msg) -> bool {
+        false
+    }
     fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg> {
         t.sender_frames(msg)
     }
@@ -161,6 +166,9 @@ impl CtrlFrame for ReceiverFrame {
     }
     fn is_last(msg: &Self::Msg) -> bool {
         matches!(msg, receiver_frame::Msg::Done(_))
+    }
+    fn is_request(msg: &Self::Msg) -> bool {
+        matches!(msg, receiver_frame::Msg::Plan(_))
     }
     fn tamper(t: &super::hooks::Tamper, msg: Self::Msg) -> Vec<Self::Msg> {
         t.receiver_frames(msg)
@@ -541,6 +549,8 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
         inner: recv,
         activity,
     };
+    // `ResumeTotals` comes once, before the first `PlanItem` (#823).
+    let mut totals_allowed = true;
     loop {
         // Activity is counted per read, in `Counted`.
         let frame = read_msg_tapped::<P, _>(&mut recv, &tap).await;
@@ -591,7 +601,16 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     }
                 }
                 // Only a receiver sends these, so this side is the source.
+                Ok(SideInfo::ResumeTotals(_)) if !totals_allowed => {
+                    events
+                        .send(Ev::ProtocolError(
+                            "ResumeTotals twice, or after a PlanItem".into(),
+                        ))
+                        .await;
+                    std::future::pending::<()>().await;
+                }
                 Ok(SideInfo::ResumeTotals(t)) => {
+                    totals_allowed = false;
                     use crate::session::{Event, Party};
                     if let Some(listed) = &t.listed {
                         bus.emit_listed(
@@ -605,6 +624,9 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     }
                 }
                 Err(m) => {
+                    if P::is_request(&m) {
+                        totals_allowed = false;
+                    }
                     events.send(Ev::Ctrl(m)).await;
                 }
             },

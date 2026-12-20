@@ -18,8 +18,12 @@ struct Book {
     /// Undecided, listing (the walk started), or from the plan.
     decided: Option<bool>,
     rechecked: bool,
+    /// Our `RecheckDone` went out.
+    recheck_done: bool,
     links_asked: bool,
     links_ended: bool,
+    /// Our `LinksChecked` went out.
+    links_checked: bool,
     done: bool,
     failed: bool,
     expect: Step,
@@ -37,14 +41,27 @@ impl Book {
             Frame::Recheck if self.rechecked => Some("a second Recheck"),
             Frame::CheckLink if !self.hard_links => Some("CheckLink without -H"),
             Frame::CheckLink if self.links_ended => Some("CheckLink after CheckLinksEnd"),
+            Frame::CheckLink if self.paranoid && !self.recheck_done => {
+                Some("CheckLink before RecheckDone")
+            }
             Frame::CheckLinksEnd if !self.hard_links => Some("CheckLinksEnd without -H"),
             Frame::CheckLinksEnd if self.links_ended => Some("a second CheckLinksEnd"),
-            Frame::SessionDone if self.paranoid && !self.rechecked => {
+            Frame::CheckLinksEnd if self.paranoid && !self.recheck_done => {
+                Some("CheckLinksEnd before RecheckDone")
+            }
+            Frame::SessionDone { .. } if self.paranoid && !self.rechecked => {
                 Some("SessionDone without the final re-check (--paranoid)")
             }
-            Frame::SessionDone if self.hard_links && !self.links_ended => {
+            Frame::SessionDone { .. } if self.paranoid && !self.recheck_done => {
+                Some("SessionDone before RecheckDone (--paranoid)")
+            }
+            Frame::SessionDone { .. } if self.hard_links && !self.links_ended => {
                 Some("SessionDone without the link check (-H)")
             }
+            Frame::SessionDone { .. } if self.hard_links && !self.links_checked => {
+                Some("SessionDone before LinksChecked (-H)")
+            }
+            Frame::SessionDone { idle: false } => Some("SessionDone with files in flight"),
             _ => None,
         };
         if let Some(why) = error {
@@ -58,7 +75,16 @@ impl Book {
                 Step::List
             }
             Frame::Listing => Step::Nothing,
-            Frame::SessionDone => {
+            // What this side sends: generated only once its check is over.
+            Frame::RecheckDone => {
+                self.recheck_done = true;
+                Step::Nothing
+            }
+            Frame::LinksChecked => {
+                self.links_checked = true;
+                Step::Nothing
+            }
+            Frame::SessionDone { .. } => {
                 self.done = true;
                 Step::Finish
             }
@@ -90,15 +116,30 @@ impl Book {
     }
 }
 
-fn frame() -> impl Strategy<Value = Frame> {
-    prop_oneof![
-        3 => Just(Frame::Listing),
-        4 => Just(Frame::Plan),
-        2 => Just(Frame::Recheck),
-        3 => Just(Frame::CheckLink),
-        2 => Just(Frame::CheckLinksEnd),
-        1 => Just(Frame::SessionDone),
-    ]
+/// The receiver's frames, and this side's `RecheckDone` and
+/// `LinksChecked` once the check they end runs.
+fn frame(b: &Book) -> BoxedStrategy<Frame> {
+    let mut arms: Vec<(u32, BoxedStrategy<Frame>)> = vec![
+        (3, Just(Frame::Listing).boxed()),
+        (4, Just(Frame::Plan).boxed()),
+        (2, Just(Frame::Recheck).boxed()),
+        (3, Just(Frame::CheckLink).boxed()),
+        (2, Just(Frame::CheckLinksEnd).boxed()),
+        (
+            2,
+            any::<bool>()
+                .prop_map(|idle| Frame::SessionDone { idle })
+                .boxed(),
+        ),
+    ];
+    let live = !b.done && !b.failed;
+    if live && b.rechecked && !b.recheck_done {
+        arms.push((3, Just(Frame::RecheckDone).boxed()));
+    }
+    if live && b.links_ended && !b.links_checked {
+        arms.push((3, Just(Frame::LinksChecked).boxed()));
+    }
+    proptest::strategy::Union::new_weighted(arms).boxed()
 }
 
 impl ReferenceStateMachine for Book {
@@ -113,8 +154,10 @@ impl ReferenceStateMachine for Book {
                 resumed,
                 decided: (!resumed).then_some(true),
                 rechecked: false,
+                recheck_done: false,
                 links_asked: false,
                 links_ended: false,
+                links_checked: false,
                 done: false,
                 failed: false,
                 expect: Step::Nothing,
@@ -122,8 +165,17 @@ impl ReferenceStateMachine for Book {
             .boxed()
     }
 
-    fn transitions(_: &Book) -> BoxedStrategy<Frame> {
-        frame().boxed()
+    fn transitions(b: &Book) -> BoxedStrategy<Frame> {
+        frame(b)
+    }
+
+    fn preconditions(b: &Book, f: &Frame) -> bool {
+        let live = !b.done && !b.failed;
+        match f {
+            Frame::RecheckDone => live && b.rechecked && !b.recheck_done,
+            Frame::LinksChecked => live && b.links_ended && !b.links_checked,
+            _ => true,
+        }
     }
 
     fn apply(mut b: Book, f: &Frame) -> Book {

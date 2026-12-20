@@ -124,10 +124,13 @@ impl Book {
                     Step::GiveUp
                 }
             },
-            (_, E::Ack(AckEnd::Done)) => {
+            // "Placing: FileAck DONE".
+            (St::Placing, E::Ack(AckEnd::Done)) => {
                 self.st = St::Placed;
                 Step::Placed
             }
+            // "Any but an end: FileAck DONE before PlaceVerdict said to place".
+            (_, E::Ack(AckEnd::Done)) => Step::Unplaced,
             (_, E::Ack(AckEnd::HashMismatch)) => Step::Retry(self.again()),
             (_, E::Ack(AckEnd::WriteError)) => {
                 self.st = St::Failed;
@@ -273,7 +276,7 @@ impl StateMachineTest for Book {
             Step::Serve => s.served += 1,
             Step::Place => s.places += 1,
             Step::Placed => s.placed = true,
-            Step::Unsent | Step::Repeated => {
+            Step::Unsent | Step::Repeated | Step::Unplaced => {
                 // A protocol error moves nothing; the session ends.
                 assert_eq!(s.m, before);
                 s.over = true;

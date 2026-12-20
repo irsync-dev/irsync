@@ -601,8 +601,8 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 | Re-checking | `RecheckChanged` for a path not planned as a regular file, or one that failed | Ignored. | Re-checking |
 | Re-checking | `RecheckChanged` a second time for one path, without a regular file's entry, or with an invalid path | Protocol error. | Failed |
 | Re-checking | `RecheckDone` | Notes the files that vanished (exit code 24 unless worse) and those the sender could not stat (errors). | Re-checked |
-| Checking links | `LinkChanged` with a regular file's entry, for a name being linked | Does not link the name. Marks its stored link done, plans it as a file of its own and sends its `PlanItem`. [#823] | Checking links |
-| Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. [#823] | Checking links |
+| Checking links | `LinkChanged` with a regular file's entry, for a name being linked | Does not link the name. Marks its stored link done, plans it as a file of its own and sends its `PlanItem`. | Checking links |
+| Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. | Checking links |
 | Checking links | `LinkChanged` for a name not being linked, a second time for one name, for a name already sent again, or with an entry of another kind | Protocol error. | Failed |
 | Checking links | `LinksChecked` | Nothing. | Links checked |
 | Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session, and waits up to 10 s for the sender to close. | Done |
@@ -644,8 +644,10 @@ re-check and the link check when asked. It only ends at the receiver's
   beside the transfers.
 - **Checking links** (`Links::Checking`): `-H`. The names the receiver asks about are
   checked one by one.
+- **Re-checked** (`Recheck::Done`): `RecheckDone` went out.
 - **Links ended** (`Links::Ended`): `CheckLinksEnd` is in; the last
   answers and `LinksChecked` go out.
+- **Links checked** (`Links::Checked`): `LinksChecked` went out.
 - **Done**: `SessionDone` is in.
 - **Failed**: as on the receiver.
 
@@ -659,19 +661,25 @@ the sender keeps serving files in all of them.
 | (start) | The source root is not a directory | Error. | Failed |
 | Undecided | The receiver's first listing frame | Starts its walk. | Listing |
 | Undecided | `PlanItem`, `Recheck`, `CheckLink` or `CheckLinksEnd` comes first | Ends its listing half empty, then handles the frame. | From the plan |
-| Undecided | `ResumeTotals` | Shows progress from it. Decides nothing. | Undecided |
+| Undecided | `ResumeTotals`, the first, before any `PlanItem` | Shows progress from it. Decides nothing. | Undecided |
 | Listing, From the plan | `PlanItem` for a listed regular file not yet planned (From the plan: one the walk would list) | Stores it, hashes it and sends its chunk list. | Same state |
 | Listing, From the plan | `PlanItem` with a file id already used, a path not listed or already planned, a path that is too long or invalid, or one file too many in flight | Protocol error. | Failed |
 | Listing | `ListingEnd` that says the receiver's listing is incomplete | Records an error (exit code 23). | Listing |
 | Listing, From the plan | `Recheck`, with `--paranoid`, the first | Stats every file again: those it listed or sent. Sends `RecheckChanged` for each changed regular file, then `RecheckDone` with those gone and those it could not stat. | Re-checking |
 | Re-checking | `PlanItem` for a path just sent as `RecheckChanged` | Sends it, with no retry left. | Re-checking |
-| Listing, From the plan, Re-checking | `CheckLink`, with `-H` | Checks the name: a stat equal to `want`, nothing; a regular file now, `LinkChanged` with its entry (a `PlanItem` for it is then admitted once); otherwise `LinkChanged` with `failed`. [#823] | Checking links |
-| Checking links | `CheckLinksEnd` | Answers the names still waiting, then sends `LinksChecked`. | Links ended |
+| Re-checking | The re-check is over | Sends `RecheckDone`. | Re-checked |
+| Listing, From the plan, Re-checked | `CheckLink`, with `-H` | Checks the name: a stat equal to `want`, nothing; a regular file now, `LinkChanged` with its entry (a `PlanItem` for it is then admitted once); otherwise `LinkChanged` with `failed`. | Checking links |
+| Checking links | `CheckLinksEnd` | Answers the names still waiting. | Links ended |
+| Links ended | The last answer is out | Sends `LinksChecked`. | Links checked |
 | Any state | `Recheck` without `--paranoid`, or a second one | Protocol error. | Failed |
-| Any state | `CheckLink` or `CheckLinksEnd` without `-H`; `CheckLink` after `CheckLinksEnd`, or without a path or a stat; a second `CheckLinksEnd` | Protocol error. | Failed |
+| Any state | `CheckLink` or `CheckLinksEnd` without `-H`; `CheckLink` after `CheckLinksEnd`, or without a path or a stat; a second `CheckLinksEnd`; either before `RecheckDone` went out, with `--paranoid` | Protocol error. | Failed |
+| Any state | `ResumeTotals` a second time, or after a `PlanItem` | Protocol error. | Failed |
 | Any state | `SessionDone`, with `--paranoid` but no `Recheck` yet | Protocol error. | Failed |
+| Any state | `SessionDone`, with `--paranoid`, before `RecheckDone` went out | Protocol error. | Failed |
 | Any state | `SessionDone`, with `-H` but no `CheckLinksEnd` yet | Protocol error. | Failed |
-| Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. [#823] | Done |
+| Any state | `SessionDone`, with `-H`, before `LinksChecked` went out | Protocol error. | Failed |
+| Any state | `SessionDone` while a file is in flight: asked for and not yet at an end | Protocol error. | Failed |
+| Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. | Done |
 | Any state | `Error` from the receiver | Ends the session; the client does not redial. | Failed |
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error. A client redials and resumes. | Failed |
@@ -854,6 +862,7 @@ States:
 | Checking | a send finds the file changed | Stops the checks; sends `PlaceVerdict`, changed; then as in Listed | Hashing or Given up |
 | Checking, Placing | a second `MayPlace` for the same list | Protocol error: sends `Error` | Session ends |
 | Placing | `FileAck` `DONE` | Counts the file placed; stores it as done | Placed |
+| Any but Placing or an end | `FileAck` `DONE`: the receiver places only once `PlaceVerdict` says so | Protocol error: sends `Error` | Session ends |
 | Placing | a send fails | Nothing: the receiver has every chunk | Placing |
 | Any but an end | `NeedChunks` about an older list, or about the latest while a retry is under way | Drops it, with the bases sent before it | Same |
 | Any but an end | `MayPlace` about an older list, or about the latest while a retry is under way | Sends `PlaceVerdict`, changed; no new retry | Same |

@@ -27,6 +27,8 @@ pub(in super::super) enum Recheck {
     Due,
     /// `Recheck` is in: Re-checking.
     Running,
+    /// `RecheckDone` went out: Re-checked.
+    Done,
 }
 
 /// `-H`'s link check.
@@ -40,9 +42,12 @@ pub(in super::super) enum Links {
     Checking,
     /// `CheckLinksEnd` is in: Links ended.
     Ended,
+    /// `LinksChecked` went out: Links checked.
+    Checked,
 }
 
-/// A frame from the receiver that moves the session.
+/// A frame from the receiver that moves the session, or one this side
+/// sends that does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(in super::super) enum Frame {
     /// Its listing: a first entry, or its `ListingEnd`.
@@ -51,7 +56,14 @@ pub(in super::super) enum Frame {
     Recheck,
     CheckLink,
     CheckLinksEnd,
-    SessionDone,
+    /// `idle`: no file is in flight on this side.
+    SessionDone {
+        idle: bool,
+    },
+    /// This side's `RecheckDone` goes out.
+    RecheckDone,
+    /// This side's `LinksChecked` goes out.
+    LinksChecked,
 }
 
 /// What the sender must do.
@@ -115,7 +127,7 @@ impl SendSession {
             Frame::Plan => self.take(),
             Frame::Recheck => match self.recheck {
                 Recheck::Off => Step::ProtocolError("Recheck without --paranoid"),
-                Recheck::Running => Step::ProtocolError("a second Recheck"),
+                Recheck::Running | Recheck::Done => Step::ProtocolError("a second Recheck"),
                 Recheck::Due => {
                     self.recheck = Recheck::Running;
                     self.take()
@@ -123,7 +135,12 @@ impl SendSession {
             },
             Frame::CheckLink => match self.links {
                 Links::Off => Step::ProtocolError("CheckLink without -H"),
-                Links::Ended => Step::ProtocolError("CheckLink after CheckLinksEnd"),
+                Links::Ended | Links::Checked => {
+                    Step::ProtocolError("CheckLink after CheckLinksEnd")
+                }
+                // The receiver checks links after the re-check: a file
+                // it sends again may be a link's target.
+                _ if self.rechecking() => Step::ProtocolError("CheckLink before RecheckDone"),
                 Links::Open | Links::Checking => {
                     self.links = Links::Checking;
                     self.take()
@@ -131,23 +148,48 @@ impl SendSession {
             },
             Frame::CheckLinksEnd => match self.links {
                 Links::Off => Step::ProtocolError("CheckLinksEnd without -H"),
-                Links::Ended => Step::ProtocolError("a second CheckLinksEnd"),
+                Links::Ended | Links::Checked => Step::ProtocolError("a second CheckLinksEnd"),
+                _ if self.rechecking() => Step::ProtocolError("CheckLinksEnd before RecheckDone"),
                 Links::Open | Links::Checking => {
                     self.links = Links::Ended;
                     self.take()
                 }
             },
-            Frame::SessionDone if self.recheck == Recheck::Due => {
+            Frame::SessionDone { .. } if self.recheck == Recheck::Due => {
                 Step::ProtocolError("SessionDone without the final re-check (--paranoid)")
             }
-            Frame::SessionDone if matches!(self.links, Links::Open | Links::Checking) => {
+            Frame::SessionDone { .. } if self.recheck == Recheck::Running => {
+                Step::ProtocolError("SessionDone before RecheckDone (--paranoid)")
+            }
+            Frame::SessionDone { .. } if matches!(self.links, Links::Open | Links::Checking) => {
                 Step::ProtocolError("SessionDone without the link check (-H)")
             }
-            Frame::SessionDone => {
+            Frame::SessionDone { .. } if self.links == Links::Ended => {
+                Step::ProtocolError("SessionDone before LinksChecked (-H)")
+            }
+            Frame::SessionDone { idle: false } => {
+                Step::ProtocolError("SessionDone with files in flight")
+            }
+            Frame::SessionDone { idle: true } => {
                 self.done = true;
                 Step::Finish
             }
+            Frame::RecheckDone => {
+                debug_assert_eq!(self.recheck, Recheck::Running);
+                self.recheck = Recheck::Done;
+                Step::Nothing
+            }
+            Frame::LinksChecked => {
+                debug_assert_eq!(self.links, Links::Ended);
+                self.links = Links::Checked;
+                Step::Nothing
+            }
         }
+    }
+
+    /// `Recheck` is due or running: its `RecheckDone` has not gone out.
+    fn rechecking(&self) -> bool {
+        matches!(self.recheck, Recheck::Due | Recheck::Running)
     }
 
     /// Handle the frame; undecided, the receiver resumes its stored plan.
@@ -167,6 +209,8 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DONE: Frame = Frame::SessionDone { idle: true };
 
     #[test]
     fn a_new_session_lists_and_a_resumed_one_waits() {
@@ -191,7 +235,9 @@ mod tests {
             Frame::CheckLink,
             Frame::CheckLinksEnd,
         ] {
-            let mut s = SendSession::new(true, true, true);
+            // With --paranoid, links come after the re-check.
+            let paranoid = frame == Frame::Recheck;
+            let mut s = SendSession::new(true, paranoid, true);
             assert_eq!(s.step(frame), Step::Take { resume: true }, "{frame:?}");
             assert_eq!(s.mode(), Mode::FromPlan);
             assert_eq!(s.step(Frame::Plan), Step::Take { resume: false });
@@ -281,7 +327,7 @@ mod tests {
     fn session_done_before_the_recheck_or_the_link_check_is_a_protocol_error() {
         let mut s = SendSession::new(false, true, false);
         assert_eq!(
-            s.step(Frame::SessionDone),
+            s.step(DONE),
             Step::ProtocolError("SessionDone without the final re-check (--paranoid)")
         );
         for checks in [&[][..], &[Frame::CheckLink][..]] {
@@ -290,7 +336,7 @@ mod tests {
                 s.step(*f);
             }
             assert_eq!(
-                s.step(Frame::SessionDone),
+                s.step(DONE),
                 Step::ProtocolError("SessionDone without the link check (-H)")
             );
         }
@@ -300,13 +346,67 @@ mod tests {
     fn session_done_ends_the_session_in_any_state() {
         for resumed in [false, true] {
             let mut s = SendSession::new(resumed, false, false);
-            assert_eq!(s.step(Frame::SessionDone), Step::Finish);
+            assert_eq!(s.step(DONE), Step::Finish);
+        }
+        let mut s = SendSession::new(false, true, true);
+        for f in [
+            Frame::Recheck,
+            Frame::RecheckDone,
+            Frame::CheckLinksEnd,
+            Frame::LinksChecked,
+        ] {
+            s.step(f);
+        }
+        assert_eq!(s.step(DONE), Step::Finish);
+        // Done: nothing more moves.
+        assert_eq!(s.step(Frame::Plan), Step::Nothing);
+    }
+
+    /// #823: the receiver asks about links once `RecheckDone` is in.
+    #[test]
+    fn link_frames_before_recheck_done_are_protocol_errors() {
+        for checks in [&[][..], &[Frame::Recheck][..]] {
+            let mut s = SendSession::new(false, true, true);
+            for f in checks {
+                s.step(*f);
+            }
+            assert_eq!(
+                s.step(Frame::CheckLink),
+                Step::ProtocolError("CheckLink before RecheckDone")
+            );
+            assert_eq!(
+                s.step(Frame::CheckLinksEnd),
+                Step::ProtocolError("CheckLinksEnd before RecheckDone")
+            );
         }
         let mut s = SendSession::new(false, true, true);
         s.step(Frame::Recheck);
+        s.step(Frame::RecheckDone);
+        assert_eq!(s.step(Frame::CheckLink), Step::Take { resume: false });
+    }
+
+    /// #823: the receiver ends the session once it has every answer and
+    /// nothing is in flight.
+    #[test]
+    fn session_done_before_the_answers_or_with_files_in_flight_is_a_protocol_error() {
+        let mut s = SendSession::new(false, true, false);
+        s.step(Frame::Recheck);
+        assert_eq!(
+            s.step(DONE),
+            Step::ProtocolError("SessionDone before RecheckDone (--paranoid)")
+        );
+        let mut s = SendSession::new(false, false, true);
         s.step(Frame::CheckLinksEnd);
-        assert_eq!(s.step(Frame::SessionDone), Step::Finish);
-        // Done: nothing more moves.
-        assert_eq!(s.step(Frame::Plan), Step::Nothing);
+        assert_eq!(
+            s.step(DONE),
+            Step::ProtocolError("SessionDone before LinksChecked (-H)")
+        );
+        let mut s = SendSession::new(false, false, false);
+        let before = s.clone();
+        assert_eq!(
+            s.step(Frame::SessionDone { idle: false }),
+            Step::ProtocolError("SessionDone with files in flight")
+        );
+        assert_eq!(s, before);
     }
 }
