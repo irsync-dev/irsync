@@ -65,6 +65,10 @@ pub struct SyncOptions {
     pub preserve: Preserve,
     pub delete: DeleteMode,
     pub delete_excluded: bool,
+    /// `--delete-system-files`: also delete the `._NAME` files macOS keeps
+    /// extended attributes in on FAT32 and exFAT, though `NAME` is still
+    /// there.
+    pub delete_system_files: bool,
     pub max_delete: Option<u64>,
     pub dry_run: bool,
     pub checksum: bool,
@@ -128,6 +132,7 @@ impl SyncOptions {
         SyncOptions {
             delete: DeleteMode::Off,
             delete_excluded: false,
+            delete_system_files: false,
             max_delete: None,
             ..self.clone()
         }

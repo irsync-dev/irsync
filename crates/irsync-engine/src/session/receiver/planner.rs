@@ -1495,13 +1495,17 @@ async fn plan_listings(
     let inflight = Arc::new(Semaphore::new(inflight_cap(&ctx)));
     let o = &ctx.opts;
     let deletes = (o.delete != DeleteMode::Off).then(|| {
-        DeletePass::new(
+        let mut pass = DeletePass::new(
             o.delete,
             o.max_delete,
             o.delete_excluded,
             o.dry_run,
             o.ignore_errors,
-        )
+        );
+        if ctx.families.volume.side_files && !o.delete_system_files {
+            pass.keep_side_files();
+        }
+        pass
     });
     let popts = PlanOpts {
         checksum: ctx.opts.checksum,

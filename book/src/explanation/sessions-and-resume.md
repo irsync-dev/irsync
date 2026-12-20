@@ -98,7 +98,8 @@ not how it was typed: the daemon's `EndpointId` (so a server name and the raw id
 are the same), both locations (a local one by its canonical path, a remote one
 as typed, each with its trailing-slash rule),
 the preserve flags, `-c`, `-u`, `--inplace`, `--append` or `--append-verify`,
-the deletion mode with `--delete-excluded`, `-n`, and the filter rules in order.
+the deletion mode with `--delete-excluded` and `--delete-system-files`, `-n`, and
+the filter rules in order.
 Flags that do not change the result, such as `--parallel`, `--bwlimit` or
 `-v`, are not part of the key.
 

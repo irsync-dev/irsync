@@ -290,6 +290,14 @@ and `--delete-after` then delete nothing, and `--delete-during` stops at the
 directory where the gap was found. `--ignore-errors` deletes anyway. Combine
 `--delete` with `-n` first to see what it would remove.
 
+FAT32 and exFAT cannot hold extended attributes, extra data that macOS
+attaches to files. macOS keeps those of `NAME` in a file `._NAME` next to it.
+When the receiving side is a Mac and the destination is on such a volume,
+deletions leave `._NAME` alone as long as `NAME` is there, and remove it once
+`NAME` is gone. `--delete-system-files` deletes it in both cases, unless the
+source has a `._NAME` too. macOS can make it again, so a later run may have
+some to delete again.
+
 ### Output
 
 As in rsync, a sync prints nothing on stdout by default. Errors and warnings
@@ -387,6 +395,7 @@ These have no rsync counterpart.
 | `--config PATH` | The config file. Default: `~/.config/irsync/irsync.toml`; on Windows `%APPDATA%\irsync\irsync.toml`. |
 | `--identity FILE` | The private key to connect with. Every command that uses the client's key takes it; see [Flags every command takes](#flags-every-command-takes). Default: `[defaults] identity` in the config file, else `~/.config/irsync/id_ed25519`; on Windows `%USERPROFILE%\.irsync\id_ed25519`. `.ssh` is never used. No key is made on the way: when the file is missing, the command stops and says to run `irsync id add`. |
 | `--passphrase-file PATH` | Read the passphrase of an encrypted key from the first line of this file. Without it, `IRSYNC_PASSPHRASE` is used, else a prompt when stdin is a terminal. |
+| `--delete-system-files` | Only matters on FAT32 and exFAT volumes on macOS: also delete the `._NAME` files macOS keeps there, though `NAME` is still there. See [Deletions](#deletions). Implies `--delete`, so the deletions run after the transfer unless another flag says when. |
 | `--no-resume` | Start a fresh plan instead of resuming a dormant session. Partial files are still picked up. |
 | `--no-rename-detection` | Do not fill files from other files on the receiving side that hold the same content or parts of it, so a moved or copied file is transferred again. A changed file still reuses its own old version. |
 | `--debug-addr ADDR` | Serve metrics and span timings over HTTP at `IP:PORT`; a bare port means `127.0.0.1`. The port stays open after the sync until SIGINT or SIGHUP; on Windows until Ctrl-C or Ctrl-Break. |

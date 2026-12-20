@@ -1753,6 +1753,11 @@ pub struct SyncArgs {
     /// Also delete destination files the filters exclude (implies --delete).
     #[arg(long)]
     pub delete_excluded: bool,
+    /// Also delete the ._NAME files macOS makes on FAT and exFAT volumes to
+    /// keep extended attributes in, though NAME is still there (implies
+    /// --delete). Without it they stay as long as NAME does.
+    #[arg(long)]
+    pub delete_system_files: bool,
     /// Stop deleting after N files; exit code 25 when the cap stops a run.
     #[arg(long, value_name = "N")]
     pub max_delete: Option<u64>,
@@ -2053,7 +2058,7 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         DeleteMode::Before
     } else if a.delete_during {
         DeleteMode::During
-    } else if a.delete_after || a.delete || a.delete_excluded {
+    } else if a.delete_after || a.delete || a.delete_excluded || a.delete_system_files {
         DeleteMode::After
     } else {
         DeleteMode::Off
@@ -2062,6 +2067,7 @@ fn with(args: &Args, a: &SyncArgs) -> SyncOptions {
         preserve,
         delete,
         delete_excluded: a.delete_excluded,
+        delete_system_files: a.delete_system_files,
         max_delete: a.max_delete,
         dry_run: a.dry_run,
         checksum: a.checksum,

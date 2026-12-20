@@ -558,6 +558,7 @@ mod tests {
                 contents_only: true,
                 delete_mode: 2,
                 delete_excluded: true,
+                delete_system_files: true,
                 max_delete: Some(0),
                 dry_run: true,
                 ignore_errors: true,

@@ -142,6 +142,10 @@ message SyncRequest {
   // two mtimes whose whole seconds differ by no more than this are the
   // same time. 0: compared as finely as the session's grain.
   uint32 modify_window = 30;
+  // --delete-system-files, honoured by a receiving daemon (a push): deletion
+  // also takes the `._NAME` files macOS keeps extended attributes in on
+  // FAT32 and exFAT, though NAME is still there.
+  bool delete_system_files = 31;
 }
 // How a DataChunk's `data` is compressed. Zstandard is the default value,
 // so an optional field set to it means zstd; a later algorithm gets a new

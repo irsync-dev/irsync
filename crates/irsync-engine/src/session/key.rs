@@ -96,6 +96,9 @@ impl SessionKey {
             DeleteMode::After => 3,
         };
         field(&mut h, b"delete", &[delete, opts.delete_excluded as u8]);
+        if opts.delete_system_files {
+            field(&mut h, b"delete-system-files", &[1]);
+        }
         // A dry run's record must never be resumed by a real run (or back).
         field(&mut h, b"dry-run", &[opts.dry_run as u8]);
         for r in &opts.filters {
@@ -150,6 +153,9 @@ impl SessionKey {
         field(&mut h, b"sender", &[req.paranoid as u8]);
         if req.modify_window != 0 {
             field(&mut h, b"modify-window", &req.modify_window.to_le_bytes());
+        }
+        if req.delete_system_files {
+            field(&mut h, b"delete-system-files", &[1]);
         }
         if let Some(s) = single {
             field(&mut h, b"single", s.local.as_bytes());

@@ -12,6 +12,7 @@ fn hello_roundtrips() {
         contents_only: true,
         delete_mode: sync_request::DeleteMode::DeleteAfter as i32,
         delete_excluded: true,
+        delete_system_files: true,
         max_delete: Some(0),
         dry_run: true,
         ignore_errors: true,
