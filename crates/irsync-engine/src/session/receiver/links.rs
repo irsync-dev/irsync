@@ -93,7 +93,7 @@ impl Receiver {
     /// to: it is not linked. If it is a regular file now (`u.entry`), it is
     /// planned as a file of its own; otherwise it fails in the link pass.
     pub(super) async fn on_unlinked(&mut self, u: LinkChanged) -> anyhow::Result<()> {
-        self.checks.take(Event::LinkChanged)?;
+        self.session.take(Event::LinkChanged)?;
         let (name, entry) = match u.name {
             Some(link_changed::Name::Entry(e)) => (e.path.clone(), Some(e)),
             Some(link_changed::Name::Failed(p)) => (p, None),
@@ -132,7 +132,7 @@ impl Receiver {
     }
 
     pub(super) fn on_links_checked(&mut self) -> anyhow::Result<()> {
-        self.checks.take(Event::LinksChecked)?;
+        self.session.take(Event::LinksChecked)?;
         self.link_asker = None;
         Ok(())
     }

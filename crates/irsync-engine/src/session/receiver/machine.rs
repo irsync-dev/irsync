@@ -7,9 +7,11 @@
 //!
 //! The machine needs no time: nothing in these rows waits on a clock.
 //!
-//! A file on the receiver is a machine of its own, in [`file`].
+//! A file on the receiver is a machine of its own, in [`file`]; the session,
+//! which holds these checks, is one in [`session`].
 
 pub(super) mod file;
+pub(super) mod session;
 
 /// Where one check stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -94,15 +96,6 @@ impl EndChecks {
             }
             Event::LinkChanged => take(self.links, "LinkChanged outside the link check"),
             Event::LinksChecked => finish(&mut self.links, "LinksChecked outside the link check"),
-        }
-    }
-
-    /// [`Self::step`] for a frame of a check: `Ok` to handle it, or the
-    /// protocol error.
-    pub(super) fn take(&mut self, ev: Event) -> anyhow::Result<()> {
-        match self.step(ev) {
-            Step::ProtocolError(why) => anyhow::bail!("protocol error: {why}"),
-            _ => Ok(()),
         }
     }
 
@@ -246,18 +239,5 @@ mod tests {
         let before = c.clone();
         assert_eq!(c.step(Event::LinksChecked), LINKS_DONE_OUTSIDE);
         assert_eq!(c, before);
-    }
-
-    #[test]
-    fn take_turns_a_protocol_error_into_an_error() {
-        let mut c = EndChecks::new(false, false);
-        let e = c.take(Event::RecheckDone).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "protocol error: RecheckDone outside the final re-check"
-        );
-        let mut c = EndChecks::new(false, true);
-        c.step(Event::Idle);
-        assert!(c.take(Event::LinkChanged).is_ok());
     }
 }

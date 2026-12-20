@@ -88,11 +88,10 @@ impl Receiver {
         }
     }
 
-    /// Runs a waiting `--delete-before` pass once the sender's listing has ended.
-    pub(super) async fn maybe_delete_before(&mut self) {
-        if !self.peer_listing_done {
-            return;
-        }
+    /// Runs the waiting `--delete-before` pass: the sender's listing has
+    /// ended.
+    pub(super) async fn delete_before(&mut self) {
+        debug_assert!(self.session.listed());
         if let Some((pass, reply)) = self.pending_before.take() {
             self.await_own_walk().await;
             let incomplete = self.peer_listing_incomplete || self.local_listing_incomplete;
