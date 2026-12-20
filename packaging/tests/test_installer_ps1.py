@@ -26,6 +26,10 @@ PAGES = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.to
 # Where releases before the book put the HTML man pages.
 OLD_PAGES = ["irsync.1.html", "fileset.1.html", "irsync.toml.5.html"]
 WINDOWS = sys.platform == "win32"
+# What the installer adds to each PowerShell profile (ADR-0054).
+NOTE = "# Added by the irsync installer; 'install.ps1 -Uninstall' removes it."
+LOAD_LINE = ('if (Test-Path -LiteralPath "$env:LOCALAPPDATA\\Programs\\irsync\\shell\\irsync.ps1") '
+             '{ . "$env:LOCALAPPDATA\\Programs\\irsync\\shell\\irsync.ps1" }')
 PWSH = shutil.which("pwsh")
 
 
@@ -50,6 +54,20 @@ using System;
 using System.IO;
 public static class FakeIrsync {
     public static int Main(string[] args) {
+        // `completions powershell`: a completer that offers one word,
+        // "pair", for the program it is named as (irsync or fileset).
+        // FAKE_COMPLETIONS_FAIL makes it fail.
+        if (args.Length == 2 && args[0] == "completions") {
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("FAKE_COMPLETIONS_FAIL"))) {
+                return 1;
+            }
+            string name = Path.GetFileNameWithoutExtension(
+                System.Reflection.Assembly.GetEntryAssembly().Location);
+            Console.WriteLine("Register-ArgumentCompleter -Native -CommandName '" + name
+                + "' -ScriptBlock { param($w, $a, $c) "
+                + "[System.Management.Automation.CompletionResult]::new('pair', 'pair', 'ParameterValue', 'pair') }");
+            return 0;
+        }
         string log = Environment.GetEnvironmentVariable("FAKE_IRSYNC_LOG");
         if (!String.IsNullOrEmpty(log)) {
             File.AppendAllText(log, String.Join(" ", args) + "\n");
@@ -152,7 +170,7 @@ class InstallTest(unittest.TestCase):
             zpath = self.archives / f"irsync-{t}.zip"
             with zipfile.ZipFile(zpath, "w") as z:
                 z.writestr("irsync.exe", self.irsync_for(f"irsync for {t}"))
-                z.writestr("fileset.exe", f"fileset for {t}")
+                z.writestr("fileset.exe", self.irsync_for(f"fileset for {t}"))
                 for p in PAGES:
                     z.writestr(f"doc/book/{p}", f"<title>{p} for {t}</title>")
                 z.writestr("README.md", "readme")
@@ -163,12 +181,20 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.local = self.tmp / "local"
         self.local.mkdir()
+        # Stands for the Documents folder, which holds the PowerShell profiles.
+        self.docs = self.tmp / "docs"
+        self.docs.mkdir()
         self.dir = self.local / "Programs" / "irsync"
         import winreg
         self.winreg = winreg
         self.subkey = f"Software\\irsync-installer-test-{uuid.uuid4().hex}"
         self.set_user_path("%USERPROFILE%\\bin;C:\\other", winreg.REG_EXPAND_SZ)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.subkey)
+
+    def profiles(self):
+        """Both profiles: the CI runners have PowerShell 7 as well as 5.1."""
+        return [self.docs / "WindowsPowerShell" / "profile.ps1",
+                self.docs / "PowerShell" / "profile.ps1"]
 
     def irsync_for(self, marker):
         """The fake irsync.exe with `marker` at its end."""
@@ -200,7 +226,8 @@ class InstallTest(unittest.TestCase):
         env.update(FAKE_IRSYNC_LOG=str(self.irsync_log))
         env.update(LOCALAPPDATA=str(self.local),
                    IRSYNC_INSTALLER_ARCHIVE_DIR=str(archives or self.archives),
-                   IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{self.subkey}")
+                   IRSYNC_INSTALLER_ENVIRONMENT_KEY=f"HKCU:\\{self.subkey}",
+                   IRSYNC_INSTALLER_DOCUMENTS=str(self.docs))
         # Windows PowerShell must not inherit PowerShell 7's module path.
         if not shell.lower().endswith("pwsh.exe"):
             env.pop("PSModulePath", None)
@@ -214,6 +241,8 @@ class InstallTest(unittest.TestCase):
                 shutil.rmtree(self.dir, ignore_errors=True)
                 self.irsync_log.unlink(missing_ok=True)
                 self.set_user_path("%USERPROFILE%\\bin;C:\\other", self.winreg.REG_EXPAND_SZ)
+                shutil.rmtree(self.docs, ignore_errors=True)
+                self.docs.mkdir()
                 yield shell
 
     def test_installs_both_programs_and_adds_the_folder_to_path(self):
@@ -240,7 +269,9 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.user_path()[0].count(str(self.dir)), 1)
             self.assertNotIn("added", r.stderr)
             self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
-                             ["doc", "fileset.exe", "irsync.exe"])
+                             ["doc", "fileset.exe", "irsync.exe", "shell"])
+            for profile in self.profiles():
+                self.assertEqual(profile.read_text().count(LOAD_LINE), 1, profile)
 
     def test_zip_without_the_manual_changes_nothing(self):
         bare = self.tmp / "bare"
@@ -432,7 +463,76 @@ class InstallTest(unittest.TestCase):
         # The old copy, once free, goes at the next run.
         self.assertEqual(self.run_installer(shell).returncode, 0)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
-                         ["doc", "fileset.exe", "irsync.exe"])
+                         ["doc", "fileset.exe", "irsync.exe", "shell"])
+
+    # Tab completion: shell\irsync.ps1 and the line in each profile.
+
+    def test_writes_the_script_and_adds_the_line_to_each_profile(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            script = (self.dir / "shell" / "irsync.ps1").read_text(encoding="utf-8-sig")
+            self.assertIn("-CommandName 'irsync'", script)
+            self.assertIn("-CommandName 'fileset'", script)
+            for profile in self.profiles():
+                self.assertEqual(profile.read_bytes().decode(), f"{NOTE}\r\n{LOAD_LINE}\r\n")
+            self.assertIn("profile", r.stderr)
+            self.assertNotIn("completions", self.irsync_log.read_text() if self.irsync_log.exists() else "")
+
+    def test_appends_to_a_profile_and_uninstall_restores_it(self):
+        for shell in self.each_shell():
+            mine = self.docs / "WindowsPowerShell" / "profile.ps1"
+            mine.parent.mkdir(parents=True)
+            # UTF-8 with a byte order mark, LF line ends and no last newline.
+            body = "\N{ZERO WIDTH NO-BREAK SPACE}Set-Alias ll Get-ChildItem\n# caf\N{LATIN SMALL LETTER E WITH ACUTE}"
+            mine.write_bytes(body.encode("utf-8"))
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            self.assertEqual(mine.read_bytes().decode("utf-8"),
+                             body + f"\n\n{NOTE}\n{LOAD_LINE}\n")
+            r = self.run_installer(shell, "-Uninstall")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(mine.read_bytes().decode("utf-8"), body + "\n")
+            # The profile it made goes.
+            self.assertFalse((self.docs / "PowerShell" / "profile.ps1").exists())
+            self.assertFalse(self.dir.exists())
+
+    def test_no_modify_path_edits_no_profile(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, "-NoModifyPath")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((self.dir / "shell" / "irsync.ps1").is_file())
+            self.assertEqual(list(self.docs.iterdir()), [])
+            self.assertIn(LOAD_LINE, r.stderr)
+
+    def test_uninstall_leaves_a_line_without_its_note(self):
+        for shell in self.each_shell():
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            mine = self.profiles()[0]
+            mine.write_text(f"# mine\n{LOAD_LINE}\n")
+            r = self.run_installer(shell, "-Uninstall")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(mine.read_text(), f"# mine\n{LOAD_LINE}\n")
+            self.assertIn(str(mine), r.stderr)
+
+    def test_failed_completions_warn_and_add_no_line(self):
+        for shell in self.each_shell():
+            r = self.run_installer(shell, env={"FAKE_COMPLETIONS_FAIL": "1"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warning", r.stderr)
+            self.assertFalse((self.dir / "shell").exists())
+            self.assertEqual(list(self.docs.iterdir()), [])
+
+    def test_powershell_completes_irsync_from_the_profile(self):
+        for shell in self.each_shell():
+            self.assertEqual(self.run_installer(shell).returncode, 0)
+            for profile, ps in zip(self.profiles(), [shutil.which("powershell"), PWSH]):
+                if not ps:
+                    continue
+                env = dict(os.environ, LOCALAPPDATA=str(self.local))
+                ask = f". '{profile}'; (TabExpansion2 'irsync p' 8).CompletionMatches.CompletionText"
+                r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                    "-Command", ask], env=env, capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, "pair"), r.stderr)
 
 
 class NotWindowsTest(unittest.TestCase):

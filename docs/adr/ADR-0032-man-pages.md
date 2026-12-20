@@ -351,7 +351,11 @@ Since [#558](https://github.com/irsync-dev/irsync/issues/558) (2026-12-14) the s
 `doc.install Dir["doc/*.html"]`, which puts the HTML copies in
 `share/doc/irsync`, where `irsync man --html` looks.
 
-The tap's formula then differs by those three lines from the attested
+Since [#367](https://github.com/irsync-dev/irsync/issues/367) (2026-12-20) it inserts two more, which install
+tab completion for `irsync` and `fileset`
+([ADR-0054](ADR-0054-shell-path-and-completion.md)).
+
+The tap's formula then differs by those lines (five since #367) from the attested
 `irsync.rb` on the release. The design asked for this to be recorded with
 the supply-chain decisions; see
 [ADR-0031](ADR-0031-release-gate-and-verifiable-files.md).

@@ -20,6 +20,7 @@ fileset update [OPTIONS] PATH
 fileset check  [OPTIONS] PATH
 fileset list   [-v] [--manifest MPATH] PATH [PATTERN]
 fileset man    [--html] [fileset | irsync | irsync.toml]
+fileset completions bash | zsh | fish | powershell
 ```
 
 `PATH` is the root of the tree and must be a directory.
@@ -108,6 +109,13 @@ text over SSH, when the output is not a terminal, or when the book is
 missing.
 
 </div>
+
+### completions
+
+`completions` prints a tab completion script for bash, zsh, fish or
+PowerShell: the commands, their flags and file names. The install scripts
+load it from your shell's startup file or PowerShell profile;
+`irsync completions` in irsync's page says how to load it by hand.
 
 ## Options
 

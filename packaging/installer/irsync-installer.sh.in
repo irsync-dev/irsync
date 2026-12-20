@@ -18,8 +18,14 @@
 #
 # It downloads the release tarball for this platform over HTTPS, checks its
 # SHA-256 against the value written in below, and changes nothing under your
-# home directory until that check has passed. It never edits shell startup
-# files.
+# home directory until that check has passed.
+#
+# It hooks irsync into the login shell (ADR-0054): it writes the shell files
+# in ~/.local/share/irsync/shell, which put ~/.local/bin on PATH and turn on
+# tab completion, and adds one line that loads them to ~/.bashrc
+# (~/.bash_profile on macOS) or ~/.zshrc. For fish it writes files of its own
+# in ~/.config/fish. --no-modify-path (or IRSYNC_NO_MODIFY_PATH=1) leaves
+# every startup file alone, and --uninstall takes the line out again.
 #
 # --from DIR skips the download and the checksum and installs from DIR, which
 # holds irsync and, optionally, fileset, man/man1/irsync.1,
@@ -29,10 +35,10 @@
 # pages only if DIR has all three, and the book only if it has those four.
 #
 # dist's installer, which earlier releases shipped, took more. Its flags
-# --no-modify-path, --quiet (-q) and --verbose (-v), and IRSYNC_NO_MODIFY_PATH,
-# are accepted and ignored. Its install directory variables (IRSYNC_INSTALL_DIR,
-# CARGO_DIST_FORCE_INSTALL_DIR, IRSYNC_UNMANAGED_INSTALL) are refused, since
-# this installer always installs under ~/.local.
+# --quiet (-q) and --verbose (-v) are accepted and ignored. Its install
+# directory variables (IRSYNC_INSTALL_DIR, CARGO_DIST_FORCE_INSTALL_DIR,
+# IRSYNC_UNMANAGED_INSTALL) are refused, since this installer always installs
+# under ~/.local.
 #
 # For tests, and for install.sh --untrusted-release-testing, which installs a
 # draft release whose files are not at their public URL yet:
@@ -64,15 +70,18 @@ main() {
     case $1 in yes | no) ;; *) usage >&2; exit 2 ;; esac
   }
 
-  # --no-modify-path, --quiet and --verbose do nothing. Short flags may be
-  # grouped, as dist's installer allowed: -qv.
+  # --quiet and --verbose do nothing. Short flags may be grouped, as dist's
+  # installer allowed: -qv.
   mode=install
   from=
+  modify=yes
+  case ${IRSYNC_NO_MODIFY_PATH-} in "" | 0) ;; *) modify=no ;; esac
   # For irsync setup. Only fixed words go in, so it splits safely.
   setup_args=
   while [ $# -gt 0 ]; do
     case $1 in
-      --no-modify-path | --quiet | --verbose) ;;
+      --no-modify-path) modify=no ;;
+      --quiet | --verbose) ;;
       --client=* | --daemon=*)
         yes_no "${1#*=}"
         setup_args="$setup_args $1" ;;
@@ -105,11 +114,16 @@ main() {
     printf '\n%s\n' "Installs irsync $version into ~/.local/bin, its manual pages into
 ~/.local/share/man and the book, with the same pages as HTML inside it,
 into ~/.local/share/doc/irsync/book.
---uninstall removes them again; your config and state
-stay in place. --no-modify-path, --quiet and --verbose are accepted for
-compatibility with earlier installers and do nothing: this installer never
-edits shell startup files. --from DIR installs from an unpacked release
-directory instead of downloading.
+It also writes shell files into ~/.local/share/irsync/shell, which put
+~/.local/bin on your PATH and turn on tab completion, and adds a line that
+loads them to your login shell's startup file: ~/.bashrc (~/.bash_profile
+on macOS) or ~/.zshrc. fish gets files of its own in ~/.config/fish.
+--no-modify-path leaves every startup file alone.
+
+--uninstall removes all of it again; your config and state stay in place.
+--quiet and --verbose are accepted for compatibility with earlier installers
+and do nothing. --from DIR installs from an unpacked release directory
+instead of downloading.
 
 Then it runs irsync setup, which sets this machine up as a client, a
 daemon or both. --client=yes|no, --daemon=yes|no, --yes and --no-service
@@ -133,6 +147,91 @@ go to it; it asks on the terminal about what they leave open."
   man1=$home/.local/share/man/man1
   man5=$home/.local/share/man/man5
   doc=$home/.local/share/doc/irsync
+  # The shell files (ADR-0054): irsync's own, rewritten on each install and
+  # loaded by one line in the login shell's startup file.
+  shell_dir=$home/.local/share/irsync/shell
+  fish_dir=$home/.config/fish
+  # The first line of each file the installer writes for a shell, so
+  # --uninstall can tell them from the user's own.
+  written='# Written by the irsync installer, which rewrites it on each install.'
+  # What goes into a startup file, after a blank line, and what --uninstall
+  # takes out again.
+  note="# Added by the irsync installer; 'irsync-installer.sh --uninstall' removes it."
+  load_line() { # bash|zsh: the line that loads that shell's file
+    # The ~ is for the shell that reads the line.
+    # shellcheck disable=SC2088
+    printf '[ -f ~/.local/share/irsync/shell/irsync.%s ] && . ~/.local/share/irsync/shell/irsync.%s' "$1" "$1"
+  }
+  shown() { # PATH: as the user knows it, with ~ for the home directory
+    case $1 in
+      "$home"/*) printf '~%s' "${1#"$home"}" ;;
+      *) printf '%s' "$1" ;;
+    esac
+  }
+  # Missing, or a file the installer wrote.
+  ours() { # FILE
+    [ -e "$1" ] || return 0
+    first=
+    IFS= read -r first <"$1" 2>/dev/null || :
+    [ "$first" = "$written" ]
+  }
+  # Takes the note, the line after it and the blank line before them out of
+  # FILE. It writes the file in place, so a startup file that is a link stays
+  # one; one left empty was the installer's and goes. LINE without the note
+  # is the user's own: it stays, with a word about it.
+  unhook() { # FILE LINE
+    [ -f "$1" ] || return 0
+    grep -qxF -- "$2" "$1" || return 0
+    new=$1.irsync-installer.$$
+    found=no
+    if ! {
+      blank=no
+      after_note=no
+      while IFS= read -r l || [ -n "$l" ]; do
+        if [ "$after_note" = yes ]; then
+          after_note=no
+          if [ "$l" = "$2" ]; then
+            blank=no
+            found=yes
+            continue
+          fi
+          if [ "$blank" = yes ]; then printf '\n'; blank=no; fi
+          printf '%s\n' "$note"
+        fi
+        if [ "$l" = "$note" ]; then after_note=yes; continue; fi
+        if [ "$blank" = yes ]; then printf '\n'; blank=no; fi
+        if [ -z "$l" ]; then blank=yes; continue; fi
+        printf '%s\n' "$l"
+      done
+      if [ "$after_note" = yes ]; then
+        if [ "$blank" = yes ]; then printf '\n'; fi
+        printf '%s\n' "$note"
+      elif [ "$blank" = yes ]; then
+        printf '\n'
+      fi
+    } <"$1" >"$new"; then
+      rm -f "$new"
+      say "warning: could not read $(shown "$1"); take this line out of it yourself:
+  $2"
+      return 0
+    fi
+    if [ "$found" = no ]; then
+      rm -f "$new"
+      say "left this line in $(shown "$1"), which you added or changed; it does
+  nothing now, and you can take it out:
+  $2"
+      return 0
+    fi
+    if [ -s "$new" ]; then
+      cat "$new" >"$1" || say "warning: could not write $(shown "$1")"
+    elif [ -L "$1" ]; then
+      : >"$1"
+    else
+      rm -f "$1"
+    fi
+    rm -f "$new"
+    say "removed irsync's line from $(shown "$1")"
+  }
 
   if [ "$mode" = uninstall ]; then
     # First stop and remove a daemon service irsync set up, while its
@@ -163,6 +262,23 @@ go to it; it asks on the terminal about what they leave open."
     rm -rf "$doc"/.book.irsync-installer.* "$doc"/.book.irsync-installer-old.* 2>/dev/null || :
     # The HTML folder is irsync's own; it goes if nothing else is in it.
     rmdir "$doc" 2>/dev/null || :
+    # The lines in the startup files, wherever an install put them.
+    for f in "$home/.bashrc" "$home/.bash_profile" "$home/.zshrc" ${ZDOTDIR:+"$ZDOTDIR/.zshrc"}; do
+      unhook "$f" "$(load_line bash)"
+      unhook "$f" "$(load_line zsh)"
+    done
+    for f in "$fish_dir/conf.d/irsync.fish" "$fish_dir/completions/irsync.fish" \
+             "$fish_dir/completions/fileset.fish"; do
+      if [ -f "$f" ] && ours "$f"; then
+        rm -f "$f" || die "could not remove $f"
+        say "removed $f"
+      fi
+    done
+    if [ -e "$shell_dir" ]; then
+      rm -rf "$shell_dir" || die "could not remove $shell_dir"
+      say "removed $shell_dir"
+    fi
+    rmdir "$home/.local/share/irsync" 2>/dev/null || :
     say "left your config (~/.config/irsync) and state (~/.local/state/irsync by
   default) in place; to remove them too, see $cleanup"
     exit 0
@@ -398,6 +514,145 @@ go to it; it asks on the terminal about what they leave open."
   done
   [ "$old_pages" = no ] || rmdir "$doc" 2>/dev/null || :
 
+  # Write the shell files from the irsync and fileset just placed:
+  # irsync.bash and irsync.zsh put ~/.local/bin on PATH and turn on tab
+  # completion; zsh/ holds the completion functions; the fish scripts wait in
+  # $tmp/shell for write_fish. 1 when there are none.
+  progs=
+  write_shell_files() {
+    [ -n "$tmp" ] || tmp=$(mktemp -d "${TMPDIR:-/tmp}/irsync-installer.XXXXXX") || return 1
+    s=$tmp/shell
+    rm -rf "$s"
+    mkdir -p "$s/zsh" || return 1
+    for prog in irsync fileset; do
+      [ "$prog" = irsync ] || [ "$no_fileset" = no ] || continue
+      if "$bin/$prog" completions bash >"$s/$prog.bash" 2>/dev/null &&
+         "$bin/$prog" completions zsh >"$s/zsh/_$prog" 2>/dev/null &&
+         "$bin/$prog" completions fish >"$s/$prog.fish" 2>/dev/null; then
+        progs="$progs $prog"
+      else
+        rm -f "$s/$prog.bash" "$s/zsh/_$prog" "$s/$prog.fish"
+        say "warning: $prog completions failed, so Tab will not complete $prog"
+      fi
+    done
+    # Expanded by the shell that loads the file, not here.
+    # shellcheck disable=SC2016
+    path_step='case ":${PATH-}:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) PATH="$HOME/.local/bin${PATH:+:$PATH}"; export PATH ;;
+esac'
+    {
+      printf '%s\n' "$written"
+      printf '# Loaded from your bash startup file: puts ~/.local/bin on PATH and turns\n'
+      printf '# on tab completion for irsync and fileset.\n%s\n' "$path_step"
+      for prog in $progs; do cat "$s/$prog.bash"; done
+    } >"$s/out.bash" || return 1
+    {
+      printf '%s\n' "$written"
+      printf '# Loaded from your zsh startup file: puts ~/.local/bin on PATH and turns\n'
+      printf '# on tab completion for irsync and fileset, now if compinit has run, or\n'
+      printf '# else once it does.\n%s\n' "$path_step"
+      # shellcheck disable=SC2016
+      printf 'fpath=(~/.local/share/irsync/shell/zsh $fpath)\n'
+      if [ -n "$progs" ]; then
+        # shellcheck disable=SC2016
+        printf 'if (( $+functions[compdef] )); then\n'
+        for prog in $progs; do
+          printf '  autoload -Uz _%s\n  compdef _%s %s\n' "$prog" "$prog" "$prog"
+        done
+        printf 'fi\n'
+      fi
+    } >"$s/out.zsh" || return 1
+    mkdir "$s/dir" &&
+      mv "$s/out.bash" "$s/dir/irsync.bash" &&
+      mv "$s/out.zsh" "$s/dir/irsync.zsh" &&
+      mv "$s/zsh" "$s/dir/zsh" || return 1
+    if ! usable "$home/.local/share/irsync"; then
+      say "warning: cannot write to $home/.local/share/irsync, so no shell files"
+      return 1
+    fi
+    place_tree "$s/dir" "$home/.local/share/irsync" shell
+  }
+
+  # fish reads ~/.config/fish/conf.d and completions/ by itself, so no file
+  # of the user's changes. A file of the same name the user wrote stays.
+  # The conf.d file, which puts ~/.local/bin on PATH, only with $modify.
+  write_fish() {
+    usable "$fish_dir/completions" || return 1
+    for prog in $progs; do
+      f=$fish_dir/completions/$prog.fish
+      if ours "$f"; then
+        { printf '%s\n' "$written"; cat "$tmp/shell/$prog.fish"; } >"$tmp/shell/out.fish" &&
+          place "$tmp/shell/out.fish" "$fish_dir/completions" "$prog.fish" 0644
+      fi
+    done
+    [ "$modify" = yes ] || return 1
+    f=$fish_dir/conf.d/irsync.fish
+    ours "$f" || return 1
+    usable "$fish_dir/conf.d" || return 1
+    # Expanded by fish, not here.
+    # shellcheck disable=SC2016
+    {
+      printf '%s\n' "$written"
+      printf '# Puts ~/.local/bin on PATH.\n'
+      printf 'if not contains -- $HOME/.local/bin $PATH\n'
+      printf '    set -gx PATH $HOME/.local/bin $PATH\n'
+      printf 'end\n'
+    } >"$tmp/shell/conf.fish" || return 1
+    place "$tmp/shell/conf.fish" "$fish_dir/conf.d" irsync.fish 0644
+    say "added $(shown "$f"), which puts ~/.local/bin on your PATH, and fish's
+  completions for irsync. They take effect in a new terminal"
+  }
+
+  # Append the note and LINE to FILE, after a blank line, unless FILE has
+  # LINE already. 0: added; 3: there already; else it could not.
+  hook() { # FILE LINE
+    if [ -f "$1" ] && grep -qxF -- "$2" "$1"; then return 3; fi
+    sep=
+    if [ -s "$1" ]; then
+      # $(...) drops a last newline, so this is empty when the file ends in one.
+      if [ -n "$(tail -c 1 "$1")" ]; then sep='\n\n'; else sep='\n'; fi
+    fi
+    printf '%b%s\n%s\n' "$sep" "$note" "$2" 2>/dev/null >>"$1" || return 1
+  }
+
+  # Hook irsync into the login shell (ADR-0054). SHELL is the login shell,
+  # the best guess at the shell the next terminal starts.
+  login=${SHELL-}
+  login=${login##*/}
+  case $login in
+    bash)
+      case $os in
+        # Terminals on macOS start a login shell, which does not read ~/.bashrc.
+        Darwin) startup=$home/.bash_profile ;;
+        *) startup=$home/.bashrc ;;
+      esac ;;
+    zsh) startup=${ZDOTDIR:-$home}/.zshrc ;;
+    *) startup= ;;
+  esac
+  # yes when the next terminal finds irsync, or the user has been told how.
+  hooked=no
+  shell_files=no
+  if write_shell_files; then shell_files=yes; fi
+  if [ "$shell_files" = yes ] && [ "$login" = fish ]; then
+    if write_fish; then hooked=yes; fi
+  fi
+  if [ "$shell_files" = yes ] && [ -n "$startup" ] && [ "$modify" = yes ]; then
+    line=$(load_line "$login")
+    if hook "$startup" "$line"; then hook_result=0; else hook_result=$?; fi
+    case $hook_result in
+      0)
+        say "added a line to $(shown "$startup") that puts ~/.local/bin on your PATH and
+  turns on tab completion for irsync. It takes effect in a new terminal" ;;
+      3) ;;
+      *)
+        say "warning: could not add this line to $(shown "$startup"); add it yourself
+  to put ~/.local/bin on your PATH and turn on tab completion:
+  $line" ;;
+    esac
+    hooked=yes
+  fi
+
   # Set the machine up with the irsync just placed. Its questions go to the
   # terminal: under `curl | sh` stdin is the script, not the user. What it
   # says goes to stderr, with everything else the installer says. Its key
@@ -466,7 +721,8 @@ go to it; it asks on the terminal about what they leave open."
   }
 
   on_path=yes
-  case ":${PATH-}:" in
+  case $hooked:":${PATH-}:" in
+    yes:*) ;;
     *":$bin:"* | *":$bin/:"*) ;;
     *)
       # Keep this call in a condition: under set -e a failing probe must
@@ -492,19 +748,16 @@ go to it; it asks on the terminal about what they leave open."
       export_line="  export PATH=\"\$HOME/.local/bin:\$PATH\""
       case ${shell##*/} in
         fish) say "$missing run: fish_add_path ~/.local/bin" ;;
-        zsh) say "$missing put this line in ~/.zshrc:
-$export_line" ;;
-        bash)
-          # Terminals on macOS start a login shell, which does not read
-          # ~/.bashrc.
-          # The ~ is text shown to the user, not a path to expand.
-          # shellcheck disable=SC2088
-          case $os in
-            Darwin) rc='~/.bash_profile' ;;
-            *) rc='~/.bashrc' ;;
-          esac
-          say "$missing put this line in $rc:
-$export_line" ;;
+        bash | zsh)
+          # The line that loads irsync's shell file, which turns on tab
+          # completion too, when there is one.
+          if [ "$shell_files" = yes ]; then
+            add_line="  $(load_line "${shell##*/}")"
+          else
+            add_line=$export_line
+          fi
+          say "$missing put this line in $(shown "$startup"):
+$add_line" ;;
         sh | dash | ash | ksh | ksh93 | mksh) say "$missing put this line in ~/.profile:
 $export_line" ;;
         nu) say "$missing put this line in your config.nu (nu prints its place with: \$nu.config-path):

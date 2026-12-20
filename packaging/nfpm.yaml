@@ -7,6 +7,9 @@
 #                   man1/fileset.1.gz and man5/irsync.toml.5.gz
 #   IRSYNC_BOOK_DIR the offline book (doc/book/ of a release archive), with the
 #                   man pages as HTML inside it
+#   IRSYNC_COMPLETIONS_DIR  the tab completion scripts: bash/irsync,
+#                   zsh/_irsync, fish/irsync.fish, and the same for fileset
+#   IRSYNC_ZSH_DIR  where zsh looks for them: Debian and Fedora differ
 name: irsync
 version: ${IRSYNC_VERSION}
 release: ${IRSYNC_RELEASE}
@@ -45,6 +48,37 @@ contents:
       mode: 0644
   - src: ${IRSYNC_MAN_DIR}/man5/irsync.toml.5.gz
     dst: /usr/share/man/man5/irsync.toml.5.gz
+    expand: true
+    file_info:
+      mode: 0644
+  # Tab completion (ADR-0054), where each shell looks for it.
+  - src: ${IRSYNC_COMPLETIONS_DIR}/bash/irsync
+    dst: /usr/share/bash-completion/completions/irsync
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_COMPLETIONS_DIR}/zsh/_irsync
+    dst: ${IRSYNC_ZSH_DIR}/_irsync
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_COMPLETIONS_DIR}/fish/irsync.fish
+    dst: /usr/share/fish/vendor_completions.d/irsync.fish
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_COMPLETIONS_DIR}/bash/fileset
+    dst: /usr/share/bash-completion/completions/fileset
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_COMPLETIONS_DIR}/zsh/_fileset
+    dst: ${IRSYNC_ZSH_DIR}/_fileset
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${IRSYNC_COMPLETIONS_DIR}/fish/fileset.fish
+    dst: /usr/share/fish/vendor_completions.d/fileset.fish
     expand: true
     file_info:
       mode: 0644

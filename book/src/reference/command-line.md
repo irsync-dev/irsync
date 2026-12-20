@@ -414,6 +414,7 @@ the value can be changed back later the same way.
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
+| `irsync completions` | Print a tab completion script for bash, zsh, fish or PowerShell. See [irsync completions](#irsync-completions). |
 | `irsync server`, `client`, `export`, `grant`, `id`, `config`, `show` | Manage servers, clients, exports, grants, identities and settings. See [Management commands](management.md). They take `-v`, `-q`, `--config`, `--passphrase-file` and `--identity` too. `show` also takes `--redacted`: it hides private details unless you give `--redacted=no`. `irsync client set NAME all_paths=rw` lets a client reach any path, read-write; it is what `irsync pair` sets. `ls` is short for `list` and `rm` for `remove`. |
 
 A command that needs more words prints a short help with examples, and
@@ -645,6 +646,45 @@ terminal, or when the book is missing, it prints the page as text instead,
 through `more` on a terminal. `irsync man > irsync.txt` saves it.
 
 </div>
+
+### irsync completions
+
+```text
+irsync completions bash | zsh | fish | powershell
+```
+
+Prints a tab completion script for that shell. It completes commands,
+flags, the values of flags that take a fixed list, and file names where a
+path goes. It does not complete server names, exports or paths on a
+server. `fileset completions` does the same for `fileset`.
+
+The install script writes these scripts into
+`~/.local/share/irsync/shell` and loads them from your shell's startup
+file. On Windows, `install.ps1` writes the PowerShell one into the
+`shell` folder beside `irsync.exe` and loads it from your PowerShell
+profile. To load one by hand, in bash (in `~/.bashrc`):
+
+```sh
+source <(irsync completions bash)
+```
+
+In zsh, into a folder on `fpath`, before `compinit` runs:
+
+```sh
+irsync completions zsh > ~/.zfunc/_irsync
+```
+
+In fish:
+
+```sh
+irsync completions fish > ~/.config/fish/completions/irsync.fish
+```
+
+In PowerShell, in your profile:
+
+```powershell
+irsync completions powershell | Out-String | Invoke-Expression
+```
 
 ## Environment
 

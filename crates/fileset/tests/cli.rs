@@ -4,6 +4,32 @@ fn bin() -> Command {
 }
 
 #[test]
+fn completions_for_each_shell() {
+    for (shell, want) in [
+        ("bash", "complete -F _fileset"),
+        ("zsh", "#compdef fileset"),
+        ("fish", "complete -c fileset"),
+        (
+            "powershell",
+            "Register-ArgumentCompleter -Native -CommandName 'fileset'",
+        ),
+    ] {
+        let out = bin().args(["completions", shell]).output().unwrap();
+        assert!(out.status.success(), "{shell}");
+        let s = String::from_utf8(out.stdout).unwrap();
+        assert!(s.contains(want), "{shell}: {s}");
+        let flag = if shell == "fish" {
+            "-l manifest"
+        } else {
+            "--manifest"
+        };
+        assert!(s.contains(flag), "{shell}: {s}");
+    }
+    let out = bin().args(["completions", "tcsh"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
 fn help_lists_all_verbs() {
     let out = bin().arg("--help").output().unwrap();
     assert!(out.status.success());

@@ -2156,13 +2156,17 @@ class CiResultTests(unittest.TestCase):
 
 
 class FormulaManPagesTests(unittest.TestCase):
-    """formula-man-pages.sh: adds the man page lines to dist's formula."""
+    """formula-man-pages.sh: adds the lines for the man pages, the book and
+    tab completion to dist's formula."""
 
     ANCHOR = 'leftover_contents = Dir["*"] - doc_files'
     MAN1 = '    man1.install Dir["man/man1/*.1"]'
     MAN5 = '    man5.install Dir["man/man5/*.5"]'
     DOC = '    doc.install "doc/book"'
-    LINES = (MAN1, MAN5, DOC)
+    # Runs `irsync completions bash` (zsh, fish) at install time (ADR-0054).
+    IRSYNC = '    generate_completions_from_executable(bin/"irsync", "completions")'
+    FILESET = '    generate_completions_from_executable(bin/"fileset", "completions")'
+    LINES = (MAN1, MAN5, DOC, IRSYNC, FILESET)
 
     def setUp(self):
         d = tempfile.mkdtemp(prefix="formula-")
@@ -2188,16 +2192,16 @@ class FormulaManPagesTests(unittest.TestCase):
         for want in self.LINES:
             self.assertEqual(lines.count(want), 1)
         anchor = next(i for i, l in enumerate(lines) if self.ANCHOR in l)
-        self.assertEqual(lines[anchor - 3:anchor], list(self.LINES))
+        self.assertEqual(lines[anchor - len(self.LINES):anchor], list(self.LINES))
         last_bin = max(i for i, l in enumerate(lines) if "bin.install " in l)
         self.assertLess(last_bin, lines.index(self.MAN1))
 
-    def test_only_three_lines_added(self):
+    def test_only_these_lines_added(self):
         self.run_script()
         with open(FORMULA) as f:
             old = f.read().splitlines()
         new = self.text().splitlines()
-        self.assertEqual(len(new), len(old) + 3)
+        self.assertEqual(len(new), len(old) + len(self.LINES))
         self.assertEqual([l for l in new if l not in self.LINES], old)
 
     def test_idempotent(self):
@@ -2211,15 +2215,19 @@ class FormulaManPagesTests(unittest.TestCase):
         text = self.text().replace(
             "    " + self.ANCHOR,
             '  man1.install Dir["man/man1/*.1"]\n\tman5.install Dir["man/man5/*.5"]\n'
-            '  doc.install "doc/book" \n    ' + self.ANCHOR)
+            '  doc.install "doc/book" \n'
+            '  generate_completions_from_executable(bin/"irsync", "completions")\n'
+            '  generate_completions_from_executable(bin/"fileset", "completions")\n    ' + self.ANCHOR)
         self.write(text)
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.text(), text)
 
     def test_some_lines_present_fails(self):
-        # The man page lines alone are what the script added before #558.
-        for have in ([self.MAN1], [self.MAN1, self.MAN5], [self.DOC]):
+        # The man page lines alone are what the script added before #558, and
+        # the three without completion what it added before #367.
+        for have in ([self.MAN1], [self.MAN1, self.MAN5], [self.DOC],
+                     [self.MAN1, self.MAN5, self.DOC]):
             with self.subTest(have=have):
                 self.write(self.text_with(have))
                 r = self.run_script()

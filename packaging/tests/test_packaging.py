@@ -30,6 +30,26 @@ BOOK = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.tom
         "theme/irsync.css"]
 HTML_PAGES = ["doc/book/" + p for p in BOOK]
 HTML = ["usr/share/doc/irsync/book/" + p for p in BOOK]
+# Tab completion (ADR-0054), made by the programs themselves. zsh looks in
+# vendor-completions on Debian and in site-functions on Fedora.
+def completions(zsh_dir):
+    return [f"usr/share/bash-completion/completions/{p}" for p in ("irsync", "fileset")] + \
+        [f"usr/share/zsh/{zsh_dir}/_{p}" for p in ("irsync", "fileset")] + \
+        [f"usr/share/fish/vendor_completions.d/{p}.fish" for p in ("irsync", "fileset")]
+
+
+DEB_COMPLETIONS = completions("vendor-completions")
+RPM_COMPLETIONS = completions("site-functions")
+# The fake programs: `completions SHELL` prints a line naming both; FAIL
+# makes it fail, as a program built for another CPU does.
+FAKE_PROGRAM = """#!/bin/sh
+if [ "$1" = completions ]; then
+  [ -z "${{FAIL-}}" ] || exit 1
+  echo "# {name} $2"
+  exit 0
+fi
+echo {name}
+"""
 ARCHES = {  # rust triple arch -> (deb arch, rpm arch)
     "x86_64": ("amd64", "x86_64"),
     "aarch64": ("arm64", "aarch64"),
@@ -82,7 +102,7 @@ class Base(unittest.TestCase):
             os.makedirs(d)
             for name in ("irsync", "fileset"):
                 with open(os.path.join(d, name), "w") as f:
-                    f.write(f"#!/bin/sh\necho {name}\n")
+                    f.write(FAKE_PROGRAM.format(name=name))
                 os.chmod(os.path.join(d, name), 0o755)
             for name in ("LICENSE", "README.md"):
                 with open(os.path.join(d, name), "w") as f:
@@ -183,7 +203,8 @@ class Tests(Base):
             files = [l.split()[-1] for l in run("dpkg-deb", "-c", deb).stdout.splitlines()
                      if not l.startswith("d")]
             self.assertEqual(sorted(files), sorted(
-                ["./usr/bin/fileset", "./usr/bin/irsync"] + ["./" + m for m in MAN + HTML]))
+                ["./usr/bin/fileset", "./usr/bin/irsync"]
+                + ["./" + m for m in MAN + HTML + DEB_COMPLETIONS]))
             # The book's folders open for everyone, its files readable.
             for line in run("dpkg-deb", "-c", deb).stdout.splitlines():
                 if "/usr/share/doc/irsync/book" in line:
@@ -196,7 +217,8 @@ class Tests(Base):
             # rpm owns the book's folders too, so removing the package removes them.
             dirs = ["/usr/share/doc/irsync/book" + d for d in ("", "/man", "/theme")]
             self.assertEqual(sorted(listed), sorted(
-                ["/usr/bin/fileset", "/usr/bin/irsync"] + ["/" + m for m in MAN + HTML] + dirs))
+                ["/usr/bin/fileset", "/usr/bin/irsync"]
+                + ["/" + m for m in MAN + HTML + RPM_COMPLETIONS] + dirs))
             for line in run("rpm", "-qplv", rpm).stdout.splitlines():
                 if "/usr/share/doc/irsync/book" in line:
                     want = "drwxr-xr-x" if line.startswith("d") else "-rw-r--r--"
@@ -222,6 +244,28 @@ class Tests(Base):
                     self.assertEqual(f.read(), MAN_TEXT)
                 with open(a[m], "rb") as fa, open(b[m], "rb") as fb:
                     self.assertEqual(fa.read(), fb.read(), m)
+
+    def test_completions_come_from_the_programs(self):
+        out = self.build("0.2.0")
+        for deb_arch, _ in ARCHES.values():
+            dest = os.path.join(self.root, "xc-" + deb_arch)
+            os.makedirs(dest)
+            run("dpkg-deb", "-x", f"{out}/irsync_0.2.0_{deb_arch}.deb", dest)
+            for path, want in [
+                    ("usr/share/bash-completion/completions/irsync", "# irsync bash\n"),
+                    ("usr/share/bash-completion/completions/fileset", "# fileset bash\n"),
+                    ("usr/share/zsh/vendor-completions/_irsync", "# irsync zsh\n"),
+                    ("usr/share/fish/vendor_completions.d/fileset.fish", "# fileset fish\n")]:
+                with open(os.path.join(dest, path)) as f:
+                    self.assertEqual(f.read(), want, path)
+                self.assertEqual(os.stat(os.path.join(dest, path)).st_mode & 0o777, 0o644, path)
+
+    def test_programs_that_cannot_run_here_fail(self):
+        # Neither archive has a program that runs on this machine.
+        r = run(BUILD, self.archives, "0.2.0", os.path.join(self.root, "norun-out"),
+                env=dict(self.env, FAIL="1"), check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("completions", r.stderr)
 
     def test_archive_without_man_pages_fails(self):
         bare = os.path.join(self.root, "bare-archives")
