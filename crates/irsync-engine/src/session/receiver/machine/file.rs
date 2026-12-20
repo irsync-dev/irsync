@@ -369,3 +369,352 @@ impl<L> RecvFile<L> {
         Step::Discard { then }
     }
 }
+
+#[cfg(test)]
+mod model;
+
+/// The rows of "A file on the receiver" from Requested on, one test per row
+/// or two. Chunk lists are plain numbers here.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type F = RecvFile<u32>;
+
+    fn open(list: u32, n: u32, gen: u32) -> Step<u32> {
+        Step::Open(Open { list, n, gen })
+    }
+
+    /// A file whose list number `n` (of `n` started) is complete: Opening.
+    fn opening() -> F {
+        let mut f = F::new();
+        f.step(Event::ListStarted);
+        assert_eq!(f.step(Event::ListComplete(10)), open(10, 1, 1));
+        f
+    }
+
+    fn receiving() -> F {
+        let mut f = opening();
+        let end = OpenEnd::Missing;
+        assert_eq!(f.step(Event::Opened { gen: 1, end }), Step::Receive);
+        f
+    }
+
+    fn verifying() -> F {
+        let mut f = receiving();
+        assert_eq!(f.step(Event::Ready { gen: 1 }), Step::Verify);
+        f
+    }
+
+    fn confirming() -> F {
+        let mut f = verifying();
+        let end = VerifyEnd::Verified;
+        assert_eq!(f.step(Event::Verified { gen: 1, end }), Step::Confirm);
+        f
+    }
+
+    fn placing() -> F {
+        let mut f = confirming();
+        let v = Event::Verdict {
+            list: 1,
+            changed: false,
+        };
+        assert_eq!(f.step(v), Step::Place);
+        f
+    }
+
+    /// A newer list, number 2, is complete.
+    fn newer_list(f: &mut F) -> Step<u32> {
+        f.step(Event::ListStarted);
+        f.step(Event::ListComplete(20))
+    }
+
+    #[test]
+    fn requested_opens_the_complete_list() {
+        let mut f = F::new();
+        assert_eq!(f.st(), St::Requested);
+        assert_eq!(f.step(Event::ListStarted), Step::Wait);
+        assert!(f.assembling());
+        assert_eq!(f.step(Event::ListComplete(10)), open(10, 1, 1));
+        assert_eq!((f.st(), f.list(), f.assembling()), (St::Opening, 1, false));
+    }
+
+    #[test]
+    fn a_malformed_list_fails_the_file() {
+        let mut f = F::new();
+        f.step(Event::ListStarted);
+        assert_eq!(f.step(Event::ListMalformed), Step::Fail);
+    }
+
+    #[test]
+    fn opening_ends_as_the_open_says() {
+        let cases = [
+            (
+                OpenEnd::Identical,
+                Step::ConfirmIdentical,
+                Some(St::Confirming),
+            ),
+            (OpenEnd::Complete, Step::VerifyAdopted, Some(St::Verifying)),
+            (OpenEnd::Missing, Step::Receive, Some(St::Receiving)),
+            (OpenEnd::Busy, Step::Fail, None),
+            (OpenEnd::Failed, Step::Fail, None),
+        ];
+        for (end, step, st) in cases {
+            let mut f = opening();
+            assert_eq!(f.step(Event::Opened { gen: 1, end }), step, "{end:?}");
+            if let Some(st) = st {
+                assert_eq!(f.st(), st, "{end:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_superseded_by_a_newer_list_opens_that() {
+        let mut f = opening();
+        assert_eq!(newer_list(&mut f), Step::Wait);
+        let end = OpenEnd::Missing;
+        assert_eq!(f.step(Event::Opened { gen: 1, end }), open(20, 2, 2));
+        assert_eq!((f.st(), f.list()), (St::Opening, 2));
+    }
+
+    #[test]
+    fn receiving_verifies_once_every_chunk_is_in() {
+        let mut f = receiving();
+        assert_eq!(f.step(Event::Ready { gen: 1 }), Step::Verify);
+        assert_eq!(f.st(), St::Verifying);
+    }
+
+    #[test]
+    fn missing_chunks_are_asked_for_three_times_then_the_file_fails() {
+        let mut f = receiving();
+        for _ in 0..MAX_REREQUESTS {
+            assert_eq!(f.step(Event::Drained { gen: 1 }), Step::Rerequest);
+        }
+        assert_eq!(f.step(Event::Drained { gen: 1 }), Step::Fail);
+    }
+
+    #[test]
+    fn a_write_error_while_receiving_fails_the_file() {
+        let mut f = receiving();
+        assert_eq!(f.step(Event::StreamFailed { gen: 1 }), Step::Fail);
+    }
+
+    #[test]
+    fn a_new_list_while_receiving_opens_it() {
+        let mut f = receiving();
+        assert_eq!(newer_list(&mut f), open(20, 2, 2));
+        // The old writer's results are late now.
+        assert_eq!(f.step(Event::Ready { gen: 1 }), Step::Ignore);
+    }
+
+    #[test]
+    fn a_verified_part_is_confirmed() {
+        let mut f = verifying();
+        let end = VerifyEnd::Verified;
+        assert_eq!(f.step(Event::Verified { gen: 1, end }), Step::Confirm);
+        assert_eq!(f.st(), St::Confirming);
+    }
+
+    #[test]
+    fn a_verified_part_behind_a_newer_list_is_discarded() {
+        let end = VerifyEnd::Verified;
+        // The newer list still arriving: back to Requested.
+        let mut f = verifying();
+        f.step(Event::ListStarted);
+        let step = f.step(Event::Verified { gen: 1, end });
+        assert_eq!(step, Step::Discard { then: None });
+        assert_eq!(f.st(), St::Requested);
+        // Complete already: it is opened.
+        let mut f = verifying();
+        assert_eq!(newer_list(&mut f), Step::Wait);
+        let step = f.step(Event::Verified { gen: 1, end });
+        assert_eq!(
+            step,
+            Step::Discard {
+                then: Some(Open {
+                    list: 20,
+                    n: 2,
+                    gen: 2
+                })
+            }
+        );
+        assert_eq!(f.st(), St::Opening);
+    }
+
+    #[test]
+    fn a_first_hash_mismatch_waits_for_a_new_list() {
+        let end = VerifyEnd::HashMismatch;
+        let mut f = verifying();
+        let step = f.step(Event::Verified { gen: 1, end });
+        assert_eq!(
+            step,
+            Step::Mismatch {
+                give_up: false,
+                then: None
+            }
+        );
+        assert_eq!(f.st(), St::Requested);
+        // Or opens the one already waiting.
+        let mut f = verifying();
+        newer_list(&mut f);
+        let step = f.step(Event::Verified { gen: 1, end });
+        let then = Some(Open {
+            list: 20,
+            n: 2,
+            gen: 2,
+        });
+        assert_eq!(
+            step,
+            Step::Mismatch {
+                give_up: false,
+                then
+            }
+        );
+    }
+
+    #[test]
+    fn a_second_hash_mismatch_fails_the_file() {
+        let end = VerifyEnd::HashMismatch;
+        let mut f = verifying();
+        f.step(Event::Verified { gen: 1, end });
+        assert_eq!(newer_list(&mut f), open(20, 2, 2));
+        f.step(Event::Opened {
+            gen: 2,
+            end: OpenEnd::Missing,
+        });
+        f.step(Event::Ready { gen: 2 });
+        let step = f.step(Event::Verified { gen: 2, end });
+        assert_eq!(
+            step,
+            Step::Mismatch {
+                give_up: true,
+                then: None
+            }
+        );
+    }
+
+    #[test]
+    fn another_verify_failure_fails_the_file() {
+        let mut f = verifying();
+        let end = VerifyEnd::Failed;
+        assert_eq!(f.step(Event::Verified { gen: 1, end }), Step::Fail);
+    }
+
+    #[test]
+    fn an_unchanged_verdict_about_the_current_list_places_the_file() {
+        let mut f = confirming();
+        let v = Event::Verdict {
+            list: 1,
+            changed: false,
+        };
+        assert_eq!(f.step(v), Step::Place);
+        assert_eq!(f.st(), St::Placing);
+    }
+
+    #[test]
+    fn a_changed_verdict_drops_what_is_held() {
+        let mut f = confirming();
+        let v = Event::Verdict {
+            list: 1,
+            changed: true,
+        };
+        assert_eq!(f.step(v), Step::Discard { then: None });
+        assert_eq!(f.st(), St::Requested);
+    }
+
+    #[test]
+    fn either_verdict_behind_a_newer_list_drops_what_is_held() {
+        for changed in [false, true] {
+            let mut f = confirming();
+            assert_eq!(newer_list(&mut f), Step::Wait);
+            let step = f.step(Event::Verdict { list: 1, changed });
+            assert_eq!(
+                step,
+                Step::Discard {
+                    then: Some(Open {
+                        list: 20,
+                        n: 2,
+                        gen: 2
+                    })
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn placing_ends_placed_or_failed() {
+        let mut f = placing();
+        assert_eq!(f.step(Event::Placed { gen: 1, ok: true }), Step::Placed);
+        let mut f = placing();
+        assert_eq!(f.step(Event::Placed { gen: 1, ok: false }), Step::Fail);
+    }
+
+    #[test]
+    fn a_list_that_comes_while_busy_waits_the_latest_only() {
+        for mut f in [opening(), verifying(), confirming(), placing()] {
+            let st = f.st();
+            assert_eq!(newer_list(&mut f), Step::Wait, "{st:?}");
+            f.step(Event::ListStarted);
+            assert_eq!(f.step(Event::ListComplete(30)), Step::Wait, "{st:?}");
+            assert_eq!(f.st(), st);
+            assert_eq!(f.pending, Some((30, 3)), "{st:?}");
+        }
+    }
+
+    #[test]
+    fn a_withdrawn_list_is_no_longer_assembling() {
+        for mut f in [F::new(), receiving(), confirming(), placing()] {
+            let st = f.st();
+            f.step(Event::ListStarted);
+            assert_eq!(f.step(Event::ListWithdrawn), Step::Wait);
+            assert!(!f.assembling());
+            assert_eq!(f.st(), st);
+        }
+    }
+
+    #[test]
+    fn source_error_gives_the_file_up_until_it_is_being_placed() {
+        for mut f in [F::new(), opening(), receiving(), verifying(), confirming()] {
+            assert_eq!(f.step(Event::SourceError), Step::GiveUp);
+        }
+        let mut f = placing();
+        assert!(matches!(f.step(Event::SourceError), Step::ProtocolError(_)));
+    }
+
+    #[test]
+    fn late_events_are_ignored() {
+        let mut f = receiving();
+        newer_list(&mut f);
+        let before = f.clone();
+        for ev in [
+            Event::Opened {
+                gen: 1,
+                end: OpenEnd::Missing,
+            },
+            Event::Ready { gen: 1 },
+            Event::Drained { gen: 1 },
+            Event::StreamFailed { gen: 1 },
+            Event::Verified {
+                gen: 1,
+                end: VerifyEnd::Verified,
+            },
+            Event::Placed { gen: 1, ok: true },
+            // Not waiting for a verdict.
+            Event::Verdict {
+                list: 2,
+                changed: false,
+            },
+        ] {
+            assert_eq!(f.step(ev.clone()), Step::Ignore, "{ev:?}");
+            assert_eq!(f, before, "{ev:?}");
+        }
+        // A verdict about another list.
+        let mut f = confirming();
+        let v = Event::Verdict {
+            list: 7,
+            changed: false,
+        };
+        assert_eq!(f.step(v), Step::Ignore);
+        assert_eq!(f.st(), St::Confirming);
+    }
+}
