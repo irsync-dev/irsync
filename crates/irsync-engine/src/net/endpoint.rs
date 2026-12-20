@@ -113,7 +113,10 @@ pub enum NetError {
 /// a relay, a lookup server) picks one of the classical groups after it.
 ///
 /// The list is set here because rustls puts the hybrid first only when it
-/// is built with `prefer-post-quantum`.
+/// is built with `prefer-post-quantum`. P-384 leads the classical groups
+/// because a rustls server prefers it, whatever the client's order. A client
+/// sends key shares for the hybrid and the first classical group only, so
+/// with another group there such a server would have to ask again.
 ///
 /// The ciphers: AES-256-GCM first, or ChaCha20-Poly1305 on a CPU without
 /// AES instructions, where AES-GCM is slow. A daemon follows its client's
@@ -134,9 +137,9 @@ fn crypto_provider_for(has_aes: bool, ciphers: Ciphers) -> rustls::crypto::Crypt
     let mut provider = aws_lc_rs::default_provider();
     provider.kx_groups = vec![
         kx_group::X25519MLKEM768,
+        kx_group::SECP384R1,
         kx_group::X25519,
         kx_group::SECP256R1,
-        kx_group::SECP384R1,
     ];
     let chacha20_first = !has_aes || ciphers == Ciphers::Chacha20;
     if ciphers == Ciphers::Chacha20 {
@@ -157,7 +160,7 @@ fn crypto_provider_for(has_aes: bool, ciphers: Ciphers) -> rustls::crypto::Crypt
 }
 
 /// The key exchange group `conn`'s handshake agreed on, as rustls names it
-/// (`X25519MLKEM768`, `X25519`); `None` if the connection does not say.
+/// (`X25519MLKEM768`, `secp384r1`); `None` if the connection does not say.
 pub fn key_exchange(conn: &iroh::endpoint::Connection) -> Option<String> {
     let data = conn.handshake_data()?;
     let data = data
@@ -559,12 +562,12 @@ mod tests {
         }
     }
 
-    /// The cipher a daemon with `daemon`'s provider picks for the first
-    /// message of a client with `client`'s.
-    fn picked(
+    /// A daemon with `daemon`'s provider, after it answered the first message
+    /// of a client with `client`'s.
+    fn answered(
         client: rustls::crypto::CryptoProvider,
         daemon: rustls::crypto::CryptoProvider,
-    ) -> CipherSuite {
+    ) -> rustls::ServerConnection {
         use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
         // An Ed25519 key in PKCS #8 (RFC 8410): a fixed head, then its 32 bytes.
         let mut der = vec![
@@ -593,6 +596,15 @@ mod tests {
         client.write_tls(&mut hello).unwrap();
         server.read_tls(&mut hello.as_slice()).unwrap();
         server.process_new_packets().unwrap();
+        server
+    }
+
+    /// The cipher that daemon picks.
+    fn picked(
+        client: rustls::crypto::CryptoProvider,
+        daemon: rustls::crypto::CryptoProvider,
+    ) -> CipherSuite {
+        let server = answered(client, daemon);
         server.negotiated_cipher_suite().unwrap().suite()
     }
 
@@ -607,6 +619,33 @@ mod tests {
         // A slow daemon needs the setting to decide for a fast client.
         assert_eq!(picked(all(true), all(false)), AES_256);
         assert_eq!(picked(all(true), only(false)), CHACHA20);
+    }
+
+    /// A peer without the hybrid that lists X25519 first, as an irsync built
+    /// on ring does. Our first message already holds the P-384 key share such
+    /// a daemon picks, so dialling it costs no extra round trip. Its own first
+    /// message holds only an X25519 share, and rustls prefers P-384, so we ask
+    /// it again.
+    #[test]
+    fn only_a_dial_from_a_peer_without_the_hybrid_takes_an_extra_round_trip() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        use rustls::HandshakeKind::{Full, FullWithHelloRetryRequest};
+        let ours = || crypto_provider_for(true, Ciphers::All);
+        let old = || rustls::crypto::CryptoProvider {
+            kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+            ..ours()
+        };
+        assert_eq!(answered(ours(), ours()).handshake_kind(), Some(Full));
+        let dialled = answered(ours(), old());
+        assert_eq!(dialled.handshake_kind(), Some(Full));
+        assert_eq!(
+            dialled.negotiated_key_exchange_group().map(|g| g.name()),
+            Some(rustls::NamedGroup::secp384r1)
+        );
+        assert_eq!(
+            answered(old(), ours()).handshake_kind(),
+            Some(FullWithHelloRetryRequest)
+        );
     }
 
     /// A client with rustls's own order, as irsync had it before, still

@@ -265,7 +265,12 @@ ML-KEM, which is built to hold against a quantum computer
 as long as either of the two holds. irsync offers the hybrid first and the
 classical groups after it (`crypto_provider` in
 [`endpoint.rs`](../../../crates/irsync-engine/src/net/endpoint.rs)), so a peer that does not know the
-hybrid, such as an irsync before this change, still connects, with X25519.
+hybrid, such as an irsync built without it, still connects, with P-384.
+P-384 comes before X25519 in the list because rustls, the TLS library, prefers
+it on the daemon's side whatever the client's order. A client sends its half of
+the exchange for the hybrid and for P-384 in its first message, so falling back
+costs it no extra round trip. A client that has only an X25519 half ready is
+asked again, which costs it one.
 ML-KEM comes from aws-lc-rs, the crypto library rustls runs on here.
 
 To refuse a connection that did not get the hybrid, set

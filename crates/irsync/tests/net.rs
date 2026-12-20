@@ -295,20 +295,20 @@ async fn two_irsync_endpoints_use_the_hybrid_key_exchange() {
 }
 
 /// A peer without the hybrid still connects, in either direction, with
-/// X25519.
+/// P-384, although it lists X25519 first.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_peer_without_the_hybrid_falls_back_to_x25519() {
+async fn a_peer_without_the_hybrid_falls_back_to_p384() {
     let ours = common::loopback_endpoint().await;
     let old = common::classical_endpoint().await;
     for (dialler, listener) in [(&old, &ours), (&ours, &old)] {
         let (client, server) = connect_pair(dialler, listener).await;
         assert_eq!(
             irsync_engine::net::key_exchange(&client).as_deref(),
-            Some("X25519")
+            Some("secp384r1")
         );
         assert_eq!(
             irsync_engine::net::key_exchange(&server).as_deref(),
-            Some("X25519")
+            Some("secp384r1")
         );
         client.close(0u32.into(), b"done");
         within(server.closed()).await;
