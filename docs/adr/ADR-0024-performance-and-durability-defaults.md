@@ -1080,7 +1080,7 @@ slower in [#381](https://github.com/irsync-dev/irsync/issues/381). Placing stays
 
 The push times vary too much to call the push faster; it is not slower.
 
-### 14. The Linux build uses the mimalloc allocator (2026-12-20)
+### 14. The Linux build keeps musl's allocator (2026-12-20)
 
 The released Linux programs are static musl builds ([ADR-0027](ADR-0027-release-flow-and-branches.md)), and
 musl's allocator gets every large block from the kernel and gives it back
@@ -1088,8 +1088,29 @@ when it is freed. noq takes one new block for every batch of packets it
 receives, so a daemon paid for that all the time. In a profile of a plain
 receive, about 16% of the CPU went there. Issue [#737](https://github.com/irsync-dev/irsync/issues/737).
 
-`irsync` built for musl now uses mimalloc. Other builds, and `fileset`,
-keep their system's allocator: they were not measured.
+We switched `irsync` built for musl to mimalloc, and took it out again
+the same day: it saved the daemon CPU, but a pushing client then used
+several times the memory. The switch had been measured with the new build
+on the daemon's side only. It was never in a release.
+
+A client on gimli (one CPU, 967 MiB of memory, no swap) pushing the
+2.5 GB tree, the same source built with each allocator. A run was stopped
+at 500 MiB or after the time given:
+
+| Client build | Peak memory | Run |
+| --- | --- | --- |
+| musl's allocator | 164 MiB | 75 s |
+| mimalloc | over 500 MiB | stopped after 11 to 12 s (2 runs) |
+| mimalloc, `MIMALLOC_ALLOW_THP=0` | over 500 MiB | stopped after 10 s |
+| mimalloc, `MIMALLOC_PURGE_DELAY=0` | 469 MiB | 60 s |
+| mimalloc, both | 478 MiB | 60 s |
+
+Without the limit, one push with mimalloc on both sides finished at
+638 MiB, and in the next the kernel killed the client for want of memory.
+One program is both client and daemon, so the daemon cannot have an
+allocator of its own.
+
+What it did for the daemon:
 
 Receiving alone, with no files: 2 GB from gimli to aragorn (one CPU), CPU
 of the whole machine per GB. From `crates/irsync/examples/stream_probe.rs`;
@@ -1117,12 +1138,12 @@ alternating:
 | musl's allocator, `opt-level = 3` | 97.4 s | 196 s | 196 MiB |
 | mimalloc, `opt-level = 3` | 92.6 s | 181 s | 273 MiB |
 
-- **`opt-level` stays `"s"`.** With mimalloc, `3` gained nothing that
-  could be measured, and the program would be 49% larger (34.0 MB against
-  22.8 MB).
+- **`opt-level` stays `"s"`.** `3` saves the daemon about 6% of its CPU,
+  and the program would be 49% larger (34.0 MB against 22.8 MB).
 - **Smaller blocks in noq** were tried instead: 8% less CPU in the
   receive test, against 15% for mimalloc in the same round. It needs no
-  new dependency, but noq would have to take the change.
+  new allocator, but noq would have to take the change. It is what is left
+  to try.
 
 ## Consequences
 
@@ -1145,8 +1166,6 @@ alternating:
   now named with its fix.
 - A push costs the client about 10% less CPU when the daemon's machine
   takes packets in small batches (decision 11).
-- A daemon on Linux uses about 11% less CPU for a large push
-  (decision 14).
 
 ### What gets worse, or harder
 
@@ -1170,11 +1189,8 @@ alternating:
   uplink.
 - With BBR, a push up a line whose download is busy uses about half the
   uplink.
-- A daemon on Linux takes about 90 MiB more memory at its peak in a large
-  push (decision 14).
-- musl's allocator has checks against memory corruption that mimalloc, as
-  built here, has fewer of. irsync is written in Rust, so this matters
-  mainly for the C code in it.
+- A daemon on Linux spends about a tenth of its CPU in a large push on
+  musl's handling of large blocks (decision 14).
 
 ### Risks
 
@@ -1245,8 +1261,7 @@ alternating:
   On macOS `--fsync` does not flush the drive's write
   cache. All measurements are from Linux.
 - **Dependencies:** `socket2` is named directly for the probe; netwatch
-  already used it. The BBR bug is in noq-proto. `mimalloc` (C code, MIT)
-  is in the musl builds only.
+  already used it. The BBR bug is in noq-proto.
 - **Performance:** see the tables above.
 - **Documentation:** `book/src/reference/command-line.md` (`--fsync`,
   `--parallel`), `book/src/reference/configuration.md` (`fsync`,
@@ -1316,8 +1331,8 @@ history no longer has; the commits named in this ADR are today's.
   cut them, and the cap was not measured again.
 - A real link shows that immediate ACKs cost upload capacity: measure
   the gentle setting there.
-- noq stops taking a new block per batch: measure musl's allocator
-  against mimalloc again.
+- Another allocator is proposed for the musl build: measure the memory of
+  the client as well as the daemon, on a machine with 1 GB.
 - netwatch changes `SOCKET_BUFFER_SIZE`: update `REQUESTED`.
 - Small-file pushes over a real link are held by the client's control
   stream: build the buffered reader of decision 9.

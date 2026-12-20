@@ -18,11 +18,6 @@ use iroh::{EndpointAddr, EndpointId, SecretKey};
 use irsync_engine::net::{build_endpoint, EndpointOpts};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-// As in the irsync program.
-#[cfg(target_env = "musl")]
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 /// CPU seconds so far: this process's user and system time, then the
 /// machine's user, system, interrupt and stolen time.
 fn cpu() -> [f64; 6] {
