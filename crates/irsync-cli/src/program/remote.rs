@@ -25,6 +25,7 @@ use irsync_proto::v1::{
 };
 
 mod group;
+mod shell;
 
 pub use irsync_client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
