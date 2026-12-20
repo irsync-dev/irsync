@@ -96,6 +96,30 @@ dig +short TXT _iroh.<z32-id>.dns.iroh.link @1.1.1.1
   `200` means there is a record, `404` that there is none. An error instead of
   a number like these means the server cannot reach `dns.iroh.link`.
 
+## A Mac says "error sending mDNS: No route to host"
+
+```text
+irsync: warning: error sending mDNS: No route to host (os error 65) (macOS may be blocking local network access for this program; not repeated while it lasts)
+```
+
+**Cause.** irsync looks for servers on the local network with mDNS. On macOS 15
+and later, a program needs permission to use the local network, and macOS
+decides by the app that started it. A `tmux` server that has no permission
+passes the block on to every irsync you run inside it. For the daemon under
+launchd, see [mDNS does not work for a launchd
+agent](run-the-daemon.md#mdns-does-not-work-for-a-launchd-agent).
+
+The sync still works when irsync finds the server another way: through DNS or
+the DHT.
+
+**Fix.** Run irsync in a Terminal window outside `tmux`, or over ssh. To use
+it inside `tmux`, quit the `tmux` server and start it again from there. This
+ends every session in it. If you do not need mDNS, turn it off:
+
+```sh
+irsync config set defaults.mdns false
+```
+
 ## A server paired with irsync pair did not answer
 
 The sync's error ends like this, after what it tried:

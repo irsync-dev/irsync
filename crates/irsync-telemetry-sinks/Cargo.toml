@@ -21,6 +21,7 @@ otel = [
 
 [dependencies]
 irsync-engine = { workspace = true }
+irsync-platform = { workspace = true }
 tracing = { workspace = true }
 metrics = { workspace = true }
 metrics-util = { workspace = true }

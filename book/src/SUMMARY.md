@@ -12,6 +12,7 @@
 - [Run the daemon](how-to/run-the-daemon.md)
 - [Run the daemon in a container](how-to/run-in-a-container.md)
 - [Pair with a server over ssh](how-to/pair.md)
+- [Pair a new device with a code](how-to/pair-with-a-code.md)
 - [Change exports and settings](how-to/change-exports.md)
 - [Manage a server from your client](how-to/remote-admin.md)
 - [Connect directly or through a relay](how-to/direct-and-relay.md)

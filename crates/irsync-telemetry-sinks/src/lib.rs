@@ -8,6 +8,7 @@
 pub mod flame;
 pub mod http;
 pub mod init;
+mod mdns;
 pub mod one_line;
 #[cfg(feature = "otel")]
 pub mod otel;

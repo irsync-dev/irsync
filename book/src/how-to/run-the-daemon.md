@@ -325,10 +325,10 @@ this chapter, drop `--user` from `systemctl` and `journalctl` for it.
 On macOS 15 and later, a program needs your permission to use the local
 network. macOS does not ask for it when the daemon runs as a launchd agent,
 the one `irsync setup` makes included. It blocks the daemon's mDNS
-announcements instead, and the log repeats this line:
+announcements instead, and the log says so once:
 
 ```text
-WARN swarm_discovery::socket: error sending mDNS: No route to host (os error 65)
+WARN swarm_discovery::socket: error sending mDNS: No route to host (os error 65) (macOS may be blocking local network access for this program; not repeated while it lasts)
 ```
 
 Clients on the same network then do not find the daemon through mDNS. They
@@ -336,7 +336,8 @@ still find it through the relay, DNS or the DHT. Where those are off or there
 is no internet, give the client the daemon's address, as in [Connect directly
 or through a relay](direct-and-relay.md).
 
-To stop the line, turn the announcements off with
+With `-vvv` and up, the log has a line for every announcement that fails.
+To stop the line for good, turn the announcements off with
 `irsync config set daemon.mdns false`, and
 [restart or reload](#configure-the-service) the daemon.
 

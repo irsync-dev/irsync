@@ -7,9 +7,9 @@
 $GITHUB_OUTPUT.
 
 "code=true" if it touches anything CI has to build and test, "code=false" if
-it only touches Markdown files, book/ or site/. The exception is what the man
-pages are built from: the book chapters and packaging/man/ that
-tools/build-man.sh reads and CI checks.
+it only touches Markdown files, book/, site/ or docs/adr/NEXT-ADR-NUM. The
+exception is what the man pages are built from: the book chapters and
+packaging/man/ that tools/build-man.sh reads and CI checks.
 
 "site=true" if it touches what the site is built and checked from (SITE),
 "site=false" if not. CI then runs the site's build and check (#612).
@@ -50,7 +50,7 @@ MAN_INPUTS = ["book/src/reference/command-line.md", "book/src/reference/manageme
               "book/src/reference/files-and-state.md", "book/src/reference/limitations.md",
               "book/src/reference/configuration.md", "book/src/fileset/reference.md",
               "packaging/man/*"]
-DOCS = ["*.md", "book/*", "site/*"]
+DOCS = ["*.md", "book/*", "site/*", "docs/adr/NEXT-ADR-NUM"]
 # What the site is built and checked from: the push paths of site.yml, which
 # test_workflow_policy.py holds this list to. They include the repository
 # docs whose links site/tools/check.py checks (REPO_DOCS, #926). fnmatch's *

@@ -9,5 +9,6 @@ pub mod autoexport;
 pub mod daemon;
 pub mod daemon_addr;
 pub mod daemon_lock;
+pub mod invites;
 pub mod manage;
 pub mod resolve;

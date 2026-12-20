@@ -205,6 +205,14 @@ Examples:
   irsync remote nas export rename photos pictures
   irsync remote nas export remove pictures";
 
+    pub const REMOTE_INVITE: &str = "\
+Examples:
+  irsync remote myserver invite add photos=rw
+  irsync remote myserver invite add photos=ro music=ro --expires 1d
+  irsync remote myserver invite list
+  irsync remote myserver invite cancel 3
+On the new device: irsync pair --code CODE";
+
     pub const REMOTE_GRANT: &str = "\
 Examples:
   irsync remote nas grant list
@@ -325,6 +333,7 @@ fn bare_command(cmd: &Option<Command>) -> Option<&'static [&'static str]> {
             RemoteCmd::Grant(GrantArgs { cmd: None }) => &["remote", "grant"],
             RemoteCmd::Client(ClientArgs { cmd: None }) => &["remote", "client"],
             RemoteCmd::Config(RemoteConfigArgs { cmd: None }) => &["remote", "config"],
+            RemoteCmd::Invite(RemoteInviteArgs { cmd: None }) => &["remote", "invite"],
             _ => return None,
         },
         _ => return None,
@@ -992,12 +1001,46 @@ pub enum RemoteCmd {
     /// Read the server's config file.
     #[command(after_help = examples::REMOTE_CONFIG)]
     Config(RemoteConfigArgs),
+    /// Make, list and cancel invites: one-time codes that let a new
+    /// device pair with `irsync pair --code`.
+    #[command(after_help = examples::REMOTE_INVITE)]
+    Invite(RemoteInviteArgs),
     /// Hash an export's files on the server into its index, and wait until
     /// done. With no name, show the indexing runs since the daemon started.
     Index {
         /// The export's name.
         #[arg(value_name = "EXPORT")]
         export: Option<String>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct RemoteInviteArgs {
+    #[command(subcommand)]
+    pub cmd: Option<RemoteInviteCmd>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RemoteInviteCmd {
+    /// Make an invite that grants these exports, and print its code. The
+    /// code is shown only now; it works once.
+    Add {
+        /// An export and the access the new device gets, such as
+        /// `photos=rw`; repeat for more.
+        #[arg(required = true, value_name = "EXPORT=rw|ro")]
+        grants: Vec<String>,
+        /// How long the code works, from 1m to 7d (such as 30m, 2h, 1d).
+        #[arg(long, value_name = "DURATION", default_value = "1h")]
+        expires: String,
+    },
+    /// The open invites: number, grants, who made each and when it ends.
+    #[command(visible_alias = "ls")]
+    List,
+    /// Cancel an open invite by its number.
+    #[command(visible_alias = "rm")]
+    Cancel {
+        /// The invite's number, from `invite list`.
+        number: u64,
     },
 }
 
@@ -1459,9 +1502,20 @@ pub struct FilesArgs {
 
 #[derive(Debug, clap::Args)]
 pub struct PairArgs {
-    /// A server name, or an ssh destination (`[user@]host`).
-    #[arg(value_name = "HOST")]
-    pub host: String,
+    /// A server name, or an ssh destination (`[user@]host`). With --code:
+    /// the name to save the server under (default: its host name).
+    #[arg(value_name = "HOST", required_unless_present = "code")]
+    pub host: Option<String>,
+    /// Pair with an invite's code instead of over ssh: the code an admin
+    /// of the server made (`irsync remote SERVER invite add`, or the web
+    /// admin). It works once. Needs a client key (`irsync setup
+    /// --client=yes`).
+    #[arg(
+        long,
+        value_name = "CODE",
+        conflicts_with_all = ["rsh", "no_ssh_install", "yes", "server_no_dht", "no_service", "export", "all_exports", "admin"]
+    )]
+    pub code: Option<String>,
     /// The remote shell for pairing (default: IRSYNC_RSH, else `ssh`);
     /// split on whitespace like rsync's `-e`.
     #[arg(long, value_name = "CMD")]
@@ -2213,8 +2267,8 @@ mod tests {
         let mut seen = 0;
         walk(&Args::command_tree(), "irsync", &mut seen);
         assert_eq!(
-            seen, 20,
-            "11 list and 9 remove; update when a noun is added"
+            seen, 21,
+            "12 list and 9 remove; update when a noun is added"
         );
     }
 

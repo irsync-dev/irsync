@@ -168,7 +168,7 @@ where
         Ok(env) => (env, LogStyle::Full),
         Err(_) => (EnvFilter::new(&cfg.log_default), cfg.log_style),
     };
-    let fmt = super::plain::fmt_layer(style, writer).with_filter(env);
+    let fmt = super::plain::filtered_layer(env, style, writer);
     let state = cfg.debug_addr.map(|_| {
         (
             Arc::new(TimingState::default()),

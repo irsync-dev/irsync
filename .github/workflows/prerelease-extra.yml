@@ -75,7 +75,7 @@ jobs:
           "$RUNNER_TEMP/pandoc-$v-x86_64/bin/pandoc" --version | head -1
       # uv runs packaging/dist/build.py.
       - name: Install uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: uv@0.13.8
           fallback: none
@@ -148,7 +148,7 @@ jobs:
           clang --print-prog-name=ld.lld
       # uv runs tools/ci.sh and packaging/dist/build.py.
       - name: Install uv
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: uv@0.13.8
           fallback: none

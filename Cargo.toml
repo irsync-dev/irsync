@@ -64,8 +64,9 @@ iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 fastcdc = "5"
 blake3 = "1"
+data-encoding = "2"
 # -z: the file data a sender compresses (data_stream.rs).
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 # Only for the count of this process's open files (telemetry).
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 metrics = "0.25"
@@ -81,7 +82,7 @@ rustls = { version = "0.23", default-features = false }
 # both with open advisories, and a second copy of the curve crates beside
 # iroh's.
 ssh-key = { version = "0.7", features = ["ed25519", "encryption", "getrandom", "std"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 jwalk = "0.9"
 nix = "0.32"
 # `string`: the completion scripts copy commands by name (cli.rs, without_hidden).
@@ -106,7 +107,7 @@ esh-version = "0.2.4"
 # The admin shell of `irsync remote` (ADR-0060).
 esh = { version = "0.2.4", default-features = false, features = ["rustyline"] }
 # Tests only: signs fake releases with the test key.
-minisign = { version = "0.10", default-features = false }
+minisign = { version = "0.11", default-features = false }
 getrandom = "0.4"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"
