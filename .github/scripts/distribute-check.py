@@ -4,17 +4,22 @@
 # dependencies = []
 # ///
 """Decides what release-distribute.yml does for the existing release TAG. Prints
-"packages=", "homebrew=", "winget=", "crates=" and "notes=" (true|false),
+"packages=", "container=", "homebrew=", "winget=", "crates=" and "notes="
+(true|false),
 ready for $GITHUB_OUTPUT. It creates no branch: release-prepare.yml makes release-X.Y.
 
 - The tag must be a release tag, the run must be on that tag (GITHUB_REF),
   and its GitHub Release must exist and be published (not a draft).
-- Normal run: packages, the Homebrew formula, winget and crates.io for a
+- Normal run: packages, the container image, the Homebrew formula, winget
+  and crates.io for a
   stable tag whose release is not marked as a pre-release and for every
   pre-release tag, each in its channel (update-repo.sh, formula-channel.sh
-  and winget-manifests.py pick it from the tag, #523); the notes always.
-- Dry run: packages for any release tag (that is what the rehearsal on an
-  alpha is for), and the crates, which publish-crates.yml only packs; no
+  and winget-manifests.py pick it from the tag, #523; container-tags.sh for
+  the image); the notes always.
+- Dry run: packages and the container image for any release tag (that is
+  what the rehearsal on an alpha is for), and the crates, which
+  publish-crates.yml only packs; the image is built and checked, not
+  pushed; no
   Homebrew, winget or notes, because a dry run changes nothing.
 
 Needs gh, logged in (GH_TOKEN), and GH_REPO.
@@ -50,20 +55,20 @@ def run(argv):
         rl.fail(f"The GitHub Release for {tag} is still a draft. Publish it or delete it first.")
 
     if dry_run == "true":
-        print(f"Dry run for {tag}: packages are built and signed, crates packed, nothing is "
-              "published.", file=sys.stderr)
-        out = ("true", "false", "false", "true", "false")
+        print(f"Dry run for {tag}: packages are built and signed, the container image built and "
+              "checked, crates packed, nothing is published.", file=sys.stderr)
+        out = ("true", "true", "false", "false", "true", "false")
     elif prerelease:
-        print(f"{tag} is a pre-release: packages, Homebrew and winget in its channel, "
-              "crates.io and the notes.", file=sys.stderr)
-        out = ("true", "true", "true", "true", "true")
+        print(f"{tag} is a pre-release: packages, the container image, Homebrew and winget in "
+              "its channel, crates.io and the notes.", file=sys.stderr)
+        out = ("true", "true", "true", "true", "true", "true")
     elif marked_pre != "false":
-        print(f"{tag} is marked as a pre-release: no packages, Homebrew, winget or crates.io, "
-              "only the notes.", file=sys.stderr)
-        out = ("false", "false", "false", "false", "true")
+        print(f"{tag} is marked as a pre-release: no packages, container image, Homebrew, "
+              "winget or crates.io, only the notes.", file=sys.stderr)
+        out = ("false", "false", "false", "false", "false", "true")
     else:
-        out = ("true", "true", "true", "true", "true")
-    for key, value in zip(("packages", "homebrew", "winget", "crates", "notes"), out):
+        out = ("true", "true", "true", "true", "true", "true")
+    for key, value in zip(("packages", "container", "homebrew", "winget", "crates", "notes"), out):
         print(f"{key}={value}")
 
 

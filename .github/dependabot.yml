@@ -49,6 +49,18 @@ updates:
       script-tests:
         patterns: ["*"]
 
+  # The base image of the container image, pinned by digest
+  # (packaging/container/Dockerfile, ADR-0055).
+  - package-ecosystem: docker
+    directory: /packaging/container
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      container:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     # dist writes release.yml; a Dependabot edit there would fail CI's

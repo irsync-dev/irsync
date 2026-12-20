@@ -14,7 +14,9 @@ systemd on Linux, launchd on macOS. This chapter covers both:
   [why it does not run](#when-it-does-not-run), the same way for all of them.
 
 On Windows the daemon runs, but irsync cannot set it up as a service yet: you
-start it yourself; see [On Windows](#on-windows).
+start it yourself; see [On Windows](#on-windows). To run it with Docker or
+Podman, or as an app on a NAS, see
+[Run the daemon in a container](run-in-a-container.md).
 Its flags are in [Command line](../reference/command-line.md#irsync-daemon).
 
 ## What it prints
