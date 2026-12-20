@@ -41,6 +41,7 @@ dht = true                   # the lookups
 dns = true
 mdns = true
 congestion = "bbr"           # or "cubic", for pushes
+ack_every = 10               # for pushes
 pq_key_exchange = "prefer"   # or "require"
 idle_timeout = "0"           # "0": never
 direct_timeout = "15s"       # wait for a direct path
@@ -195,6 +196,7 @@ built-in default.
 | `dns` | `true` | Look daemons up through n0's DNS service. Flag: `--no-dns`. |
 | `mdns` | `true` | Look daemons up with mDNS on the local network. Flag: `--no-mdns`. |
 | `congestion` | `bbr` | QUIC's congestion controller when the client sends, that is for a push: `bbr` or `cubic`. |
+| `ack_every` | `10` | For a push: the daemon acknowledges what it receives once per this many packets, or after 1 ms if fewer arrive; at least 1. Fewer acknowledgements cost both sides less CPU; `1` asks for one per packet. See [Connections](../explanation/connections.md#acknowledgements). |
 | `pq_key_exchange` | `prefer` | `require`: refuse a daemon that does not offer the post-quantum key exchange. See [Post-quantum key exchange](#post-quantum-key-exchange). Flag: `--pq-key-exchange`. |
 | `idle_timeout` | `0` | Drop a connection that moves no data and no control message for this long, and reconnect; `0` never does. The daemon's own is `[daemon] idle_timeout`. Flag: `--idle-timeout`. |
 
@@ -241,6 +243,7 @@ an `EndpointId`.
 | `dns` | `[defaults]`'s | Look this server up through n0's DNS service. |
 | `mdns` | `[defaults]`'s | Look this server up with mDNS. |
 | `congestion` | `[defaults]`'s | The congestion controller for pushes to this server. |
+| `ack_every` | `[defaults]`'s | How many packets of a push this server acknowledges at once; at least 1. |
 | `pq_key_exchange` | `[defaults]`'s | `require`: refuse this server when it does not offer the post-quantum key exchange. |
 | `parallel` | `[defaults]`'s | Data streams a push to this server keeps open at once; at least 1. |
 | `reconnect` | `[defaults]`'s | How long to keep redialling. |

@@ -47,6 +47,7 @@ Every table, with the defaults except where marked:
     dns = true
     mdns = true
     congestion = "bbr"           # or "cubic", for pushes
+    ack_every = 10               # for pushes
     pq_key_exchange = "prefer"   # or "require"
     idle_timeout = "0"           # "0": never
     direct_timeout = "15s"       # wait for a direct path
@@ -254,6 +255,13 @@ congestion
   Default: bbr. QUIC's congestion controller when the client sends, that is
   for a push: bbr or cubic.
 
+ack_every
+
+  Default: 10. For a push: the daemon acknowledges what it receives once per
+  this many packets, or after 1 ms if fewer arrive; at least 1. Fewer
+  acknowledgements cost both sides less CPU; 1 asks for one per packet. See
+  “Connections” in the book.
+
 pq_key_exchange
 
   Default: prefer. require: refuse a daemon that does not offer the
@@ -337,6 +345,11 @@ mdns
 congestion
 
   Default: [defaults]'s. The congestion controller for pushes to this server.
+
+ack_every
+
+  Default: [defaults]'s. How many packets of a push this server acknowledges
+  at once; at least 1.
 
 pq_key_exchange
 

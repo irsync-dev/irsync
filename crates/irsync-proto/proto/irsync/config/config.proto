@@ -58,6 +58,7 @@ message Defaults {
   optional PqKeyExchange pq_key_exchange = 14;
   google.protobuf.Duration idle_timeout = 15;
   google.protobuf.Duration direct_timeout = 16;
+  optional uint32 ack_every = 17;
 }
 
 message Daemon {
@@ -109,6 +110,7 @@ message ServerEntry {
   repeated Entry ssh_aliases = 18;
   bool ssh_aliases_set = 19;
   google.protobuf.Duration direct_timeout = 20;
+  optional uint32 ack_every = 21;
 }
 
 // A client that grants name.

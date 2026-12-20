@@ -116,6 +116,7 @@ pub static KEYS: &[Key] = &[
     with("defaults.congestion", Str, || {
         one(Dial::default().congestion.as_str())
     }),
+    with("defaults.ack_every", Int, || one(Dial::default().ack_every)),
     with("defaults.pq_key_exchange", Str, || {
         one(Dial::default().pq_key_exchange.as_str())
     }),
@@ -205,6 +206,7 @@ pub static KEYS: &[Key] = &[
     key("servers.*.dns", Bool),
     key("servers.*.mdns", Bool),
     key("servers.*.congestion", Str),
+    key("servers.*.ack_every", Int),
     key("servers.*.pq_key_exchange", Str),
     key("servers.*.parallel", Int),
     key("servers.*.reconnect", Duration),

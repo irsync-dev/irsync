@@ -54,6 +54,8 @@ pub struct Dial {
     pub mdns: bool,
     /// For pushes.
     pub congestion: Congestion,
+    /// Packets per acknowledgement asked of the daemon: for pushes.
+    pub ack_every: u32,
     pub pq_key_exchange: PqKeyExchange,
     /// Drop a connection idle this long; zero: never.
     pub idle_timeout: Duration,
@@ -76,6 +78,7 @@ impl Default for Dial {
             dns: true,
             mdns: true,
             congestion: Congestion::default(),
+            ack_every: crate::net::DEFAULT_ACK_EVERY,
             pq_key_exchange: PqKeyExchange::default(),
             idle_timeout: Duration::ZERO,
             direct_timeout: DEFAULT_DIRECT_TIMEOUT,
@@ -161,6 +164,10 @@ impl Dial {
             congestion: first(
                 [of(server, |s| s.congestion), defaults.congestion],
                 builtin.congestion,
+            ),
+            ack_every: first(
+                [of(server, |s| s.ack_every), defaults.ack_every],
+                builtin.ack_every,
             ),
             pq_key_exchange: first(
                 [
