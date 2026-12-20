@@ -444,7 +444,8 @@ the same check for `irsync-installer.ps1`, with `-RequireSignature`.
   tagged.
 - The tap updates minutes after the release is announced.
 - The `.deb` and `.rpm` files are no longer on the release page.
-- The tap's formula differs from the release's `irsync.rb` by three lines.
+- The tap's formula differs from the release's `irsync.rb` by three lines
+  (five since #367: tab completion, ADR-0054).
 - We maintain our own installers, and `release.yml` through
   `release-yml.sh` rather than through dist alone.
 - Alpine users without curl install it first.

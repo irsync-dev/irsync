@@ -391,10 +391,12 @@ on a `v*` tag:
     not attached to the release.
   - [`publish-homebrew.yml`](../../../.github/workflows/publish-homebrew.yml) pushes the formula from the
     release to `irsync-dev/homebrew-tap`. First it runs
-    [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds three lines to the
-    formula (`man1.install`, `man5.install` and `doc.install`), so brew
-    puts the man pages where `man` looks and the offline book in
-    `share/doc/irsync/book`, where `irsync man --html` looks. This happens before the tap is checked out
+    [`formula-man-pages.sh`](../../../.github/scripts/formula-man-pages.sh), which adds five lines to the
+    formula (`man1.install`, `man5.install`, `doc.install` and a
+    `generate_completions_from_executable` for each program), so brew
+    puts the man pages where `man` looks, the offline book in
+    `share/doc/irsync/book`, where `irsync man --html` looks, and the tab
+    completion scripts where bash, zsh and fish look. This happens before the tap is checked out
     with its token. The script fails if dist's formula template changed,
     so look at the formula then. Then
     [`formula-channel.sh`](../../../.github/scripts/formula-channel.sh) names
@@ -433,9 +435,12 @@ minisign or OpenSSL). Other arguments
 go to the installer `irsync-installer.sh` on the release, which
 [`release.yml`](../../../.github/workflows/release.yml) built. It puts the programs in `~/.local/bin` and the three man
 pages in `~/.local/share/man/man1` and `man5`, and has no updater. It writes no
-receipt and never edits the shell's startup files. If `~/.local/bin` is not
-on `PATH`, it prints the line to add. `--uninstall` removes the two
-programs and the three pages. Before it places
+receipt. It writes shell files into `~/.local/share/irsync/shell` and
+adds a line that loads them to the login shell's startup file, which puts
+`~/.local/bin` on `PATH` and turns on tab completion (ADR-0054);
+`--no-modify-path` leaves the startup files alone and prints the line to
+add instead. `--uninstall` removes the two programs, the three pages, the
+shell files and the line. Before it places
 anything, it checks that it can write to `~/.local/bin` and both man
 directories. If it cannot write to `~/.local/bin`, it stops and changes
 nothing. If it cannot write to a man directory, it installs the programs
