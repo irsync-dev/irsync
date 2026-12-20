@@ -522,10 +522,17 @@ enum Job {
 const BATCH: usize = 1024;
 
 /// How long the writer thread waits for more writes before committing a
-/// batch that nothing waits for: each commit empties every read
-/// connection's page cache, so a commit per write or two keeps the readers
-/// refilling.
-const LINGER: Duration = Duration::from_millis(10);
+/// batch that nothing waits for. A commit writes every page it touches in
+/// full, and each new chunk hash lands on a random page: short batches write
+/// the same pages again and again (ADR-0024, decision 15). Each commit also
+/// empties every read connection's page cache. Until the commit, lookups do
+/// not see the entries, and a crash loses them (they are hashed again).
+const LINGER: Duration = Duration::from_millis(500);
+
+/// The WAL is copied into the database once it holds this many pages
+/// (16 MB; SQLite's own default is 1,000). Each copy writes a page once,
+/// however often it changed since the last one.
+const CHECKPOINT_PAGES: i64 = 4000;
 
 /// The writer thread: writes the queued entries in batches of what queued
 /// up within [`LINGER`] of the first, one transaction each, at once when a
@@ -1075,6 +1082,7 @@ impl Index {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "wal_autocheckpoint", CHECKPOINT_PAGES)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "mmap_size", MMAP_SIZE)?;
         stable_plans(&conn)?;

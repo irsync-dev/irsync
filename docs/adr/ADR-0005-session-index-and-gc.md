@@ -532,7 +532,8 @@ compares the two:
   only when they went stale since the last walk. Rows that were stale at
   that walk were looked at then, and kept.
 - Entry writes go through one writer thread, in batches of up to 1,024
-  (`BATCH`) in one transaction each; lookups use up to 8 read-only
+  (`BATCH`) or 500 ms in one transaction each
+  ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 15); lookups use up to 8 read-only
   connections.
 - The design's "per module root" is today's "per export root"; exports
   replaced modules, see
