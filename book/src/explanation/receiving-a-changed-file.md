@@ -256,7 +256,9 @@ sender's; nothing is at the final name yet. The receiver then sends
 `MayPlace`, and the sender checks that its source is still as it was hashed.
 On an unchanged `PlaceVerdict`, `file_io::commit` applies metadata through
 the descriptor, renames the `.part` over the destination and records the file
-in the index, and the receiver sends `FileAck DONE`. On a changed verdict the
+in the index, and the receiver sends `FileAck DONE`. From that verdict on, the
+sender may no longer give the file up: a `SourceError` while the file is
+being placed is a protocol error. On a changed verdict the
 receiver discards the verified `.part` and waits for the sender's new chunk
 list, or its `SourceError`.
 

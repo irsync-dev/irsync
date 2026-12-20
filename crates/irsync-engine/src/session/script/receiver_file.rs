@@ -1310,29 +1310,28 @@ async fn a_late_verify_for_a_given_up_file_is_ignored() {
     assert!(!rig.t.root().join("a").exists(), "a was placed");
 }
 
-/// Placing, given up meanwhile: the placing goes on and the file is
-/// placed, but its result is ignored: no `FileAck` goes out.
+/// Placing (the sender has said to place the file), then `SourceError`
+/// for it: a sender may not give up a file it let be placed → protocol
+/// error.
 #[tokio::test(start_paused = true)]
-async fn a_late_commit_for_a_given_up_file_is_ignored() {
+async fn a_source_error_while_placing_fails_the_session() {
     let (gate, hold) = Gate::hold(Step::Commit);
     let hooks = SideHooks {
         hold: Some(hold),
         ..SideHooks::default()
     };
-    let (rig, mut peer, a, list, b) = a_and_b(hooks, 84).await;
+    let (mut rig, mut peer, a, list, _) = a_and_b(hooks, 84).await;
     peer.send_list(&list).await;
     let need = expect_msg!(peer, Need);
     peer.data(a, &list.digest, &need.chunk_idx).await;
     let may = expect_msg!(peer, MayPlace);
     peer.send(verdict(a, may.gen, false)).await;
-    let rig = given_up_while_held(gate, rig, peer, a, &list, b).await;
-    // The placing had begun: the file is in place, though the session
-    // reports the sender's error for it. A real sender never gives a file
-    // up once it has let the receiver place it.
-    assert_eq!(
-        std::fs::read(rig.t.root().join("a")).unwrap(),
-        bytes(SEVERAL, 84)
-    );
+    gate.reached().await;
+    peer.send(gone(a)).await;
+    let (e, err) = peer.failed(&mut rig).await;
+    let why = format!("SourceError for file id {a}, which is being placed");
+    assert!(e.message.contains(&why), "{e:?}");
+    assert!(format!("{err:#}").contains(&why), "{err:#}");
 }
 
 /// Any state: late events are ignored. A `PlaceVerdict` not waited for
