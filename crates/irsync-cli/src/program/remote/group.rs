@@ -5,9 +5,6 @@
 //! bytes), so a change the server would drop the transaction for is
 //! refused before it is queued.
 
-// Used by the shell, which the next change adds.
-#![allow(dead_code)]
-
 use anyhow::bail;
 use irsync_client::admin::Nacked;
 use irsync_daemon::daemon::{ADMIN_MAX_CHANGES, ADMIN_MAX_PENDING};
