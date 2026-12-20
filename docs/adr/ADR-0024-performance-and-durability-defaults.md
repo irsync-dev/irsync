@@ -1052,7 +1052,7 @@ limits), and which book page holds the section.
   five smaller points from the review of [#379](https://github.com/irsync-dev/irsync/pull/379): [#380](https://github.com/irsync-dev/irsync/issues/380).
 - **Showing the UDP buffers and how full they are** in the live block:
   [#382](https://github.com/irsync-dev/irsync/issues/382), done in
-  [ADR-0055](ADR-0055-udp-buffer-use-in-the-live-block.md).
+  [ADR-0058](ADR-0058-udp-buffer-use-in-the-live-block.md).
 - **Whether slow timers on macOS make BBR underrate a link:** [#505](https://github.com/irsync-dev/irsync/issues/505).
 
 ## Impact

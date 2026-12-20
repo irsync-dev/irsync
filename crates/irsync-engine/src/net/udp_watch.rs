@@ -1,4 +1,4 @@
-//! How full the UDP receive buffers are while a session runs (ADR-0055).
+//! How full the UDP receive buffers are while a session runs (ADR-0058).
 //!
 //! One thread per process samples them, for every [`UdpWatch`] there is: a
 //! thread rather than a task, so that the figures keep coming when the
