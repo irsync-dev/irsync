@@ -151,16 +151,18 @@ group:
   the exit code is 1, with `input ended with N changes not committed`.
 
 Ctrl-C ends a piped run with exit code 130, and says how many changes were
-queued and not committed. If it stopped a `commit`, it says instead that it
-is not known whether the server applied them: run `show` to look.
+queued and not committed. If it stopped a `commit`, or a change sent on its
+own, after it went out, it says instead that it is not known whether the
+server applied it: run `show` to look.
 
 ## What a change does
 
 Each call is one change, unless you group them at the prompt (see
 [Several changes at once](#several-changes-at-once)). The server applies it
-all or not at all, while it holds the config lock. If it fails, the config file is as it was, and the
-error says why. When another command is editing the file, the server waits up
-to 2 seconds and then answers `busy`. Run the command again.
+all or not at all, while it holds the config lock. If it fails, the config
+file is as it was, and the error says why. When another command is editing
+the file, the server waits up to 2 seconds and then answers `busy`. Run the
+command again.
 
 A client cannot remove its own `admin` right, or lower it to `ro`, from afar.
 Do that on the server. This keeps you from locking yourself out by mistake.

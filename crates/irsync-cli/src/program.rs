@@ -863,11 +863,12 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     use remote::shell::{self, Cancel, Parts, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    fn queued_text(session: &Mutex<Session>, server: &str) -> String {
+    /// The interrupted line, the first time either side asks for it.
+    fn tell(session: &Mutex<Session>, server: &str) -> Option<String> {
         session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .interrupted_text(server)
+            .tell_interrupted(server)
     }
 
     let log = LogWriter::new();
@@ -915,7 +916,9 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
                 }
                 // esh's shell can't be sent to this task; stderr is where it
                 // would write.
-                eprintln!("{}", queued_text(&session, &server));
+                if let Some(text) = tell(&session, &server) {
+                    eprintln!("{text}");
+                }
                 endpoint.close().await;
                 std::process::exit(130);
             }
@@ -929,9 +932,12 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         // Nowhere left to say it; the exit code still tells.
         let _ = sh.write_output(esh::OutputKind::Error, format!("{text}\n").as_bytes());
     };
-    let s = session.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut s = session.lock().unwrap_or_else(PoisonError::into_inner);
     if s.interrupted {
-        say(&s.interrupted_text(&r.server));
+        // The listener may have said it already.
+        if let Some(text) = s.tell_interrupted(&r.server) {
+            say(&text);
+        }
         return 130;
     }
     match ran {
