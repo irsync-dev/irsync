@@ -80,7 +80,17 @@ pub enum NetError {
 ///
 /// The list is set here because rustls puts the hybrid first only when it
 /// is built with `prefer-post-quantum`.
+///
+/// On a CPU without AES instructions, ChaCha20-Poly1305 is the first cipher:
+/// AES-GCM is slow there. Only the order changes, never what is on offer.
+/// A daemon follows its client's order, so this decides the cipher on the
+/// client only.
 pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(crypto_provider_for(irsync_platform::has_aes_instructions()))
+}
+
+/// [`crypto_provider`] for a CPU with or without AES instructions.
+fn crypto_provider_for(has_aes: bool) -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::{self, kx_group};
     let mut provider = aws_lc_rs::default_provider();
     provider.kx_groups = vec![
@@ -89,7 +99,13 @@ pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
         kx_group::SECP256R1,
         kx_group::SECP384R1,
     ];
-    Arc::new(provider)
+    if !has_aes {
+        // A stable sort: the others keep their order.
+        provider
+            .cipher_suites
+            .sort_by_key(|s| s.suite() != rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256);
+    }
+    provider
 }
 
 /// The key exchange group `conn`'s handshake agreed on, as rustls names it
@@ -428,5 +444,51 @@ mod netsim_tests {
         assert!(gentle.contains("ack_eliciting_threshold: 1"), "{gentle}");
         assert!(gentle.contains("max_ack_delay: Some(1ms)"), "{gentle}");
         assert_eq!(show(Some(Acks::PeerDefault)), "None");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::CipherSuite;
+
+    fn ciphers(has_aes: bool) -> Vec<CipherSuite> {
+        crypto_provider_for(has_aes)
+            .cipher_suites
+            .iter()
+            .map(|s| s.suite())
+            .collect()
+    }
+
+    #[test]
+    fn chacha20_is_the_first_cipher_without_aes_instructions() {
+        assert_eq!(
+            ciphers(false)[..3],
+            [
+                CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+                CipherSuite::TLS13_AES_256_GCM_SHA384,
+                CipherSuite::TLS13_AES_128_GCM_SHA256,
+            ]
+        );
+    }
+
+    #[test]
+    fn aes_256_is_the_first_cipher_with_aes_instructions() {
+        assert_eq!(
+            ciphers(true)[..3],
+            [
+                CipherSuite::TLS13_AES_256_GCM_SHA384,
+                CipherSuite::TLS13_AES_128_GCM_SHA256,
+                CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cpu_changes_only_the_order_of_the_ciphers() {
+        let (mut with, mut without) = (ciphers(true), ciphers(false));
+        with.sort_by_key(|s| u16::from(*s));
+        without.sort_by_key(|s| u16::from(*s));
+        assert_eq!(with, without);
     }
 }
