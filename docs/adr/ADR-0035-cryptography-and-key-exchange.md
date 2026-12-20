@@ -269,6 +269,14 @@ feature of rustls and noq-proto. So a test build holds both crypto libraries;
 a shipped build holds aws-lc-rs alone. `deny.toml` says so next to the
 exceptions it needs.
 
+Since iroh 1.7.0 (2026-12-10), aws-lc-rs is no longer the only way to the
+hybrid: iroh's feature `tls-ring-ml-kem` keeps ring and takes ML-KEM from the
+`ml-kem` crate. irsync stays on aws-lc-rs. The `ml-kem` crate says that it has
+never been independently audited, bulk speed is the same with both libraries on
+the machine where they could differ most, and the one cost found there, a slower
+start, has a build switch (see the measurements of
+[#442](https://github.com/irsync-dev/irsync/issues/442)).
+
 ### 4. `pq_key_exchange`: a check after the handshake (2026-11-23)
 
 The design of step 2 was approved by the maintainer on 2026-11-23 and carried
@@ -376,9 +384,11 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
   a poor link, and each loss costs a timeout. Measured: the hybrid is delayed
   about twice as often, but mostly for a shorter time, so on average it is not
   clearly slower ([#441](https://github.com/irsync-dev/irsync/issues/441)).
-- **Small ARM machines.** aws-lc-rs picks its assembly by CPU and system. A
-  core without the crypto extensions could behave differently from the
-  machines measured ([#442](https://github.com/irsync-dev/irsync/issues/442)).
+- **aws-lc's start-up randomness.** aws-lc gathers its first randomness by
+  timing the CPU. That slows every start, by about 0.14 s on a Raspberry Pi 4
+  ([#442](https://github.com/irsync-dev/irsync/issues/442)). On some ARM
+  boards and virtual machines the check of that randomness fails, and aws-lc
+  ends the program (aws/aws-lc#3865). It did not happen on the Pi.
 - **A lost close reason.** Under load, noq can let a stateless reset replace
   the daemon's close reason, so a refused client may see a reset and not the
   message (n0-computer/noq#919;
@@ -387,11 +397,12 @@ pq_key_exchange = "require"` would stay the stricter rule that needs no
 
 ### Open points
 
-- [#539](https://github.com/irsync-dev/irsync/issues/539) collects what is
-  left to measure and tune; its open part is
-  [#442](https://github.com/irsync-dev/irsync/issues/442).
-- [#442](https://github.com/irsync-dev/irsync/issues/442): the hybrid, and
-  ring against aws-lc-rs, on aarch64 Linux. Needs hardware.
+- [#539](https://github.com/irsync-dev/irsync/issues/539) collects what was
+  measured and tuned.
+- aws-lc's slower start, and the aborts reported upstream: whether to build
+  with `AWS_LC_SYS_NO_JITTER_ENTROPY=1`.
+- AES-256-GCM is first in the list of ciphers on every CPU, also on one without
+  AES instructions, where ChaCha20-Poly1305 is much faster.
 - [#576](https://github.com/irsync-dev/irsync/issues/576): make the tests
   require the daemon's close reason again once irsync is on a noq release with
   noq#924.
@@ -670,8 +681,60 @@ worst row, Cubic at 150 ms and 10% loss, where the slowest 1% of hybrid connects
 took about 2.6 s against 1.3 s. Nothing needs to change.
 Real links often lose packets in bursts, which this test does not imitate.
 
-Not measured: aarch64 Linux
-([#442](https://github.com/irsync-dev/irsync/issues/442)).
+**Measured with [#442](https://github.com/irsync-dev/irsync/issues/442)** on
+2026-12-19, on aarch64 Linux: a Raspberry Pi 4 (Cortex-A72 at 1.5 GHz, 4 cores,
+Debian 12), whose CPU has no crypto extensions. The binaries were static musl
+builds, cross-compiled on x86_64 with `zig cc`. The official v0.1.0-beta.11
+binary ran beside them as a check and behaved the same.
+
+*The hybrid costs under a millisecond.* Median of 59 connects with `kx_probe`
+and BBR, leaving out the first of each run:
+
+| Path, server with the hybrid | Hybrid | X25519 |
+| --- | --- | --- |
+| Loopback on the Pi | 4.8 ms | 4.1 ms |
+| LAN, x86_64 desktop dials the Pi | 2.4 ms | 2.1 ms |
+| LAN, the Pi dials the x86_64 desktop | 3.9 ms | 3.4 ms |
+
+*Bulk speed is the same with ring and aws-lc-rs.* A pull of 632 MB in 305 files
+over loopback, in memory, eight interleaved runs each, medians. ring is
+`e4c78521` and aws-lc-rs `b73a6444`, as in
+[#254](https://github.com/irsync-dev/irsync/issues/254):
+
+| Build | Wall | Client CPU | Daemon CPU |
+| --- | --- | --- | --- |
+| ring | 46.8 s (44.6 to 50.9) | 44.3 s | 38.9 s |
+| aws-lc-rs | 47.6 s (40.4 to 50.0) | 44.5 s | 39.1 s |
+| `main` (`fb8a1b7c`) | 47.3 s (45.8 to 50.9) | 39.8 s | 38.2 s |
+| `main`, ChaCha20-Poly1305 first | 20.2 s (19.7 to 23.6) | 23.3 s | 22.7 s |
+
+*The cipher matters far more than the library.* rustls puts AES-256-GCM first on
+every CPU, and without AES instructions that is slow. The last row is an
+experiment that only moved ChaCha20-Poly1305 to the front of the list: the pull
+was 2.3 times as fast.
+
+*aws-lc-rs makes every start slower.* A pull of one small file, 60 runs each:
+
+| Build | Wall, median |
+| --- | --- |
+| ring | 0.063 s |
+| aws-lc-rs | 0.200 s |
+| v0.1.0-beta.11, as released | 0.206 s |
+| `main` | 0.205 s |
+| `main` with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` | 0.069 s |
+
+aws-lc seeds its random numbers by timing the CPU, with code that is compiled
+without optimization, once in each process. The first connect to a daemon that
+has just started pays twice, 0.35 s. This is likely also why the first connect of each
+`kx_probe` run took 80 to 90 ms on the faster machines of
+[#254](https://github.com/irsync-dev/irsync/issues/254). With the build switch,
+aws-lc takes its seed from the operating system instead. None of 500 starts of
+the released binary on the Pi ended in the abort that aws/aws-lc#3604 reports
+from another board with this CPU.
+
+A trap for whoever repeats this: `zig cc` adds its own runtime checks to code
+built without optimization, which made this start-up take 2.5 s.
+`-fno-sanitize=all` turns them off.
 
 **Tests.** `crates/irsync/tests/pq_key_exchange.rs` holds the tests of the
 setting: a requiring daemon closes a classical-only client before it reads a
@@ -706,10 +769,8 @@ puts the strict check back.
   default.
 - iroh offers a post-quantum identity key type.
 - Someone needs `require` for one export or one grant only.
-- [#442](https://github.com/irsync-dev/irsync/issues/442) shows a real cost on
-  small ARM machines.
-- ring gains ML-KEM, or aws-lc-rs stops building on a platform irsync ships
-  for.
+- The `ml-kem` crate that iroh's `tls-ring-ml-kem` uses is audited, or
+  aws-lc-rs stops building on a platform irsync ships for.
 
 ## References
 
