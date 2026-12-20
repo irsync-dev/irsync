@@ -598,7 +598,8 @@ freeze for 0.1.0 would keep the difference for good.
   and then fall back ([#392](https://github.com/irsync-dev/irsync/issues/392), open).
 - **What `-v` should print** was settled in decision 11
   ([#440](https://github.com/irsync-dev/irsync/issues/440), closed 2026-12-15).
-- **UDP buffer fill in the block** is proposed ([#382](https://github.com/irsync-dev/irsync/issues/382), open).
+- **UDP buffer fill in the block** was added by
+  [ADR-0055](ADR-0055-udp-buffer-use-in-the-live-block.md) ([#382](https://github.com/irsync-dev/irsync/issues/382)).
 - **A full-screen TUI** behind `-T` / `--tui` is planned ([#365](https://github.com/irsync-dev/irsync/issues/365),
   open). The crate `crates/irsync-tui` exists and is empty ([#464](https://github.com/irsync-dev/irsync/pull/464));
   see [ADR-0038](ADR-0038-one-job-per-crate.md). Whether `-P` later

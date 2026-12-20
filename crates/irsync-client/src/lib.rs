@@ -26,13 +26,14 @@ use irsync_engine::filter::FilterSet;
 use irsync_engine::fs::paths::escape_text;
 use irsync_engine::index::Index;
 use irsync_engine::location::Location;
+use irsync_engine::net::udp_watch::UdpWatch;
 use irsync_engine::options::{Direction, SyncOptions};
 use irsync_engine::session::reconnect::{
     ask_with_retries, never_reached, probe_path, run_with_reconnect, ConnState, NeverReached,
     ReconnectOpts,
 };
 use irsync_engine::session::{
-    resolve_roots, Event, EventBus, LocalSide, Outcome, SessionSummary, SyncHello,
+    resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, SyncHello,
 };
 use irsync_engine::telemetry::meter::Usage;
 use plan::{pull_plan, push_plan, Plan};
@@ -116,7 +117,8 @@ pub async fn sync(
 
     let conn = connect(host, opts, say).await?;
     // This machine's sockets were just bound: what did its kernel grant them?
-    if let Some(probe) = irsync_engine::net::udp_buffers::probe() {
+    let probe = irsync_engine::net::udp_buffers::probe();
+    if let Some(probe) = probe {
         bus.emit(Event::SocketBuffers {
             server: false,
             probe,
@@ -143,6 +145,17 @@ pub async fn sync(
             of,
             from: operand_from.clone(),
             to: operand_to.clone(),
+        });
+        // Until this source is done: its own peak and drops.
+        let _udp = probe.and_then(|probe| {
+            let bus = bus.clone();
+            let emit = move |used| {
+                bus.emit(Event::UdpBuffers {
+                    party: Party::Local,
+                    used,
+                })
+            };
+            UdpWatch::start(conn.endpoint.bound_sockets(), probe, Some(Box::new(emit)))
         });
         let (local, remote) = match direction {
             Direction::ClientSends => (src, dst),

@@ -30,6 +30,7 @@ fn sender_heartbeat_golden_bytes() {
         deleted_count: 0,
         delete_total: 0,
         received_bytes: 0,
+        udp: None,
     }));
     assert_eq!(hb, [0x52, 0x05, 0x0A, 0x01, 0x61, 0x10, 0x05]);
 }
@@ -42,6 +43,26 @@ fn receiver_heartbeat_golden_bytes() {
         ..Heartbeat::default()
     }));
     assert_eq!(hb, [0xDA, 0x01, 0x03, 0x28, 0xAC, 0x02]);
+}
+
+#[test]
+fn heartbeat_udp_golden_bytes() {
+    use irsync_proto::v1::UdpBufferUse;
+    // udp = 6 (size = 1, percent = 2, peak = 3, dropped = 4); no drops is
+    // sent as 0, where "not counted" is left out.
+    let hb = Heartbeat {
+        udp: Some(UdpBufferUse {
+            size: 300,
+            percent: 2,
+            peak: 96,
+            dropped: Some(0),
+        }),
+        ..Heartbeat::default()
+    };
+    assert_eq!(
+        hb.encode_to_vec(),
+        [0x32, 0x09, 0x08, 0xAC, 0x02, 0x10, 0x02, 0x18, 0x60, 0x20, 0x00]
+    );
 }
 
 #[test]

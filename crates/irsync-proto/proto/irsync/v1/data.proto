@@ -1,5 +1,6 @@
-// Part of the normative irsync wire protocol. Any change to these messages
-// bumps PROTOCOL_VERSION (irsync-proto).
+// Part of the normative irsync wire protocol. A change to these
+// messages bumps PROTOCOL_VERSION (irsync-proto), except a new optional
+// field that a peer which does not know it can safely ignore (ADR-0055).
 syntax = "proto3";
 package irsync.v1;
 

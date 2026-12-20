@@ -814,6 +814,33 @@ async fn push_sees_the_peer_root_before_any_entry() {
     .await;
 }
 
+/// The daemon's heartbeats tell how full its UDP receive buffer is, where
+/// its system reports that, and nothing where it does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_sees_the_daemons_udp_buffer() {
+    within30(async {
+        let h = Harness::new().await;
+        fs::create_dir_all(h.dst(Flow::Push)).unwrap();
+        fs::write(h.dst(Flow::Push).join("f"), b"x").unwrap();
+        // The walk sends a heartbeat before its first entry.
+        let (_, events) = run(&h, &opts(&[]), Flow::Push).await;
+        let seen = events.iter().find_map(|e| match e {
+            Event::UdpBuffers { party, used } => Some((*party, *used)),
+            _ => None,
+        });
+        let probe: std::net::UdpSocket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = probe.local_addr().unwrap();
+        if irsync_engine::platform::udp_socket_use(&[addr]).is_some() {
+            let (party, used) = seen.expect("the daemon reports its buffer");
+            assert_eq!(party, Party::Peer);
+            assert!(used.size > 0 && used.percent <= used.peak, "{used:?}");
+        } else {
+            assert_eq!(seen, None);
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_progress_events_both_directions() {
     for flow in [Flow::Pull, Flow::Push] {

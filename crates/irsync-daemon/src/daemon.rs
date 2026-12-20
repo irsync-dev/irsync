@@ -441,11 +441,14 @@ impl Daemon {
                     let Some(inc) = inc else { break };
                     let shared = self.shared.clone();
                     let local_id = local_id.clone();
+                    // This endpoint's, which a reload may replace before the
+                    // session starts.
+                    let bound = self.endpoint.bound_sockets();
                     let local = self.endpoint.id();
                     let live = Live::enter(&live);
                     tokio::spawn(async move {
                         let _live = live;
-                        if let Err(e) = handle(shared, inc, local, local_id).await {
+                        if let Err(e) = handle(shared, inc, local, local_id, bound).await {
                             tracing::warn!("connection failed: {e:#}");
                         }
                     });
@@ -668,6 +671,7 @@ async fn handle(
     incoming: Incoming,
     local: EndpointId,
     local_id: Arc<str>,
+    bound: Vec<SocketAddr>,
 ) -> Result<()> {
     let remote = incoming.remote_addr();
     // Read before the handshake, which consumes `incoming`: a failed one
@@ -887,7 +891,8 @@ async fn handle(
                     return res;
                 }
             };
-            let hosting = shared.hosting();
+            let mut hosting = shared.hosting();
+            hosting.udp_addrs = bound;
             let place = Place {
                 root,
                 export: name,

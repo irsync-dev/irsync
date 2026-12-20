@@ -358,7 +358,7 @@ impl Reporter {
             Event::SessionEnd(s) => {
                 if self.verbosity >= 2 {
                     let width = self.screen.geometry().width;
-                    for l in summary::render(&s, width) {
+                    for l in summary::render(&s, [self.live.udp_local, self.live.udp_peer], width) {
                         self.line(&l);
                     }
                 }
@@ -431,6 +431,7 @@ impl Reporter {
             | Event::Settled(_)
             | Event::PlacedBefore(_)
             | Event::Delete { .. }
+            | Event::UdpBuffers { .. }
             | Event::SessionStart { .. } => {}
             // On a terminal with the block, the block's `errors` section
             // shows it and main lists every failure once the block is gone.

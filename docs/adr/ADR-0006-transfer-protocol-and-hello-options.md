@@ -501,6 +501,9 @@ session.
   `HelloReply.error` keep their field numbers in every version, so a
   client of another version can still read why it was refused. irsync had
   no users to keep compatible ([#296](https://github.com/irsync-dev/irsync/pull/296)).
+  Since 2026-12-20 there is one exception: a new optional field that a peer
+  which does not know it can safely ignore needs no new version
+  ([ADR-0055](ADR-0055-udp-buffer-use-in-the-live-block.md)).
 
 ## Consequences
 

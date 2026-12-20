@@ -1594,7 +1594,12 @@ fn daemon_ctx(
         progress: Arc::default(),
         activity,
         meter,
-        busy: Arc::default(),
+        busy: Arc::new(super::Busy {
+            udp: shared.socket_buffers.and_then(|probe| {
+                crate::net::udp_watch::UdpWatch::start(shared.udp_addrs.clone(), probe, None)
+            }),
+            ..super::Busy::default()
+        }),
         stream_bytes: Arc::default(),
         idle_timeout: Some(shared.idle_timeout.unwrap_or(DAEMON_IDLE_TIMEOUT))
             .filter(|t| !t.is_zero()),

@@ -17,8 +17,11 @@ version is refused with `VERSION_MISMATCH`.
 Any change to the wire format bumps `PROTOCOL_VERSION`
 ([`src/lib.rs`](../../../crates/irsync-proto/src/lib.rs)), in the same change: a message or field
 added, removed or renumbered, a field's type changed, an enum value added or
-renumbered, or a field's meaning changed. Two peers of one version always
-read each other's frames the same way. [`session.proto`](../../../crates/irsync-proto/proto/irsync/index/v1/session.proto) is not on the wire
+renumbered, or a field's meaning changed. The one exception is a new
+optional field that a peer which does not know it can safely ignore, such as
+`Heartbeat.udp`: it needs no new version, because protobuf skips unknown
+fields. Apart from such fields, two peers of one version always read each
+other's frames the same way. [`session.proto`](../../../crates/irsync-proto/proto/irsync/index/v1/session.proto) is not on the wire
 (its package is `irsync.index.v1`, not `irsync.v1`); a change to it needs no
 new version.
 
@@ -382,7 +385,9 @@ A `Heartbeat` means "I am busy". A side sends one every 500 ms in which it made
 progress: hashing, writing, finalizing, deleting, or traffic. It carries what
 the other side cannot otherwise see: the directory this side's walk is in,
 the bytes its planner found up to date, its deletion count (`deleted_count`),
-and on the receiver the file data it took in on this connection. An idle side sends none,
+and on the receiver the file data it took in on this connection. A daemon on
+Linux or macOS adds how full its UDP receive buffer is (`udp`), for the
+client's display only. An idle side sends none,
 so a stuck side still times out. The receiver sends none after `SessionDone`,
 which is the last message on its control stream.
 

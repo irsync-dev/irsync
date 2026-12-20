@@ -144,3 +144,15 @@ fn no_warning_when_uncapped() {
     assert!(o.status.success(), "{stderr}");
     assert!(!stderr.contains("UDP buffers"), "{stderr}");
 }
+
+/// `-vv` ends with both machines' UDP buffer peaks, where the system
+/// reports them (#382).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_session_summary_tells_the_peaks() {
+    let (_, stderr, o) = push(false, &[], &["-vv"]);
+    assert!(o.status.success(), "{stderr}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("udp here peak "), "{out}\n{stderr}");
+    assert!(out.contains("udp server peak "), "{out}\n{stderr}");
+}

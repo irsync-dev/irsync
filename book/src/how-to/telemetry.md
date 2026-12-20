@@ -33,6 +33,7 @@ session 1/2  push  ./photos -> nas:/backup  wall 3:12  direct, 1 reconnect
   hashing   2,107 files  15.30G  412.00M/s
   disk      read 15.40G  write 0  fsync 0.0s
   network   sent 3.52G  recv 41.00M  rtt 12ms (max 40ms)  lost 0.02%
+            udp here peak 31%  udp server peak 100%, 1,204 dropped
   process   cpu 1:12 user, 0:31 sys  peak rss 312.00M  peak fds 214
 ```
 
@@ -46,6 +47,11 @@ does not offer it. See
 what QUIC adds (headers, encryption, acknowledgements, lost packets sent
 again). The `sent … received …` line of `-v` counts the messages and file
 data alone, as rsync does, so it is a few percent lower.
+
+`udp` is how full the UDP receive buffer got on this machine and on the
+server, and how many packets the kernel dropped because it was full. See the
+`udp` line in [Command line](../reference/command-line.md) for which systems
+report it.
 
 `busy` and `waiting` show the wall time during which each activity ran,
 followed by `×N` when on average N tasks, 1.5 or more, ran it at once. `waiting peer` is time this side

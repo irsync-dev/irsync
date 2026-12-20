@@ -1,6 +1,7 @@
 use irsync_cli::cli::progress::state::{Live, RowState, ROW_EXPIRY, STALL_AFTER};
 use irsync_engine::fs::paths::RelPath;
 use irsync_engine::options::DeleteMode;
+use irsync_engine::session::reconnect::ConnState;
 use irsync_engine::session::{Event, Party};
 use std::time::{Duration, Instant};
 
@@ -1312,4 +1313,85 @@ fn a_fresh_run_is_never_waiting_for_its_total() {
         t,
     );
     assert!(!l.total_pending());
+}
+
+fn udp(party: Party, percent: u8, peak: u8, dropped: Option<u64>) -> Event {
+    Event::UdpBuffers {
+        party,
+        used: irsync_engine::net::udp_watch::UdpUse {
+            size: 7 << 20,
+            percent,
+            peak,
+            dropped,
+        },
+    }
+}
+
+/// The `udp` line of the block, if there is one.
+fn udp_line(l: &Live, width: usize, t: Instant) -> Option<String> {
+    render(l, &Geometry::fixed(width, 40), t)
+        .into_iter()
+        .find(|s| s.starts_with("udp "))
+}
+
+#[test]
+fn the_udp_line_shows_both_sides_under_the_transfer_line() {
+    let (mut l, t) = mid_sync();
+    assert_eq!(udp_line(&l, 120, t), None);
+    l.apply(&udp(Party::Local, 2, 31, None), t);
+    assert_eq!(
+        udp_line(&l, 120, t).as_deref(),
+        Some("udp       here 2% of 7M (peak 31%)")
+    );
+    l.apply(&udp(Party::Peer, 96, 100, Some(1204)), t);
+    let lines = render(&l, &Geometry::fixed(120, 40), t);
+    assert!(lines[2].starts_with("transfer "), "{lines:?}");
+    assert_eq!(
+        lines[3],
+        "udp       here 2% of 7M (peak 31%)  server 96% of 7M (peak 100%), 1,204 dropped"
+    );
+    // A narrow terminal loses the peaks first, and nothing overflows.
+    assert_eq!(
+        udp_line(&l, 60, t).as_deref(),
+        Some("udp       here 2% of 7M  server 96% of 7M, 1,204 dropped")
+    );
+    assert!(udp_line(&l, 30, t).unwrap().chars().count() <= 30);
+    // Done: how full the buffers are by now says nothing.
+    l.close();
+    assert_eq!(
+        udp_line(&l, 120, t).as_deref(),
+        Some("udp       here peak 31% of 7M  server peak 100% of 7M, 1,204 dropped")
+    );
+}
+
+/// The daemon counts each connection from zero; the session's peak and
+/// drops go on over a reconnect, however many tries it takes.
+#[test]
+fn udp_peak_and_drops_go_on_over_a_reconnect() {
+    let (mut l, t) = mid_sync();
+    l.apply(&udp(Party::Peer, 90, 100, Some(10)), t);
+    for attempt in 1..=3 {
+        l.apply(&Event::Conn(ConnState::Reconnecting { attempt }), t);
+    }
+    let line = udp_line(&l, 120, t).unwrap();
+    assert!(
+        line.contains("server peak 100% of 7M, 10 dropped"),
+        "{line}"
+    );
+    l.apply(&udp(Party::Peer, 5, 20, Some(3)), t);
+    l.apply(&udp(Party::Peer, 6, 20, Some(4)), t);
+    let line = udp_line(&l, 120, t).unwrap();
+    assert!(
+        line.contains("server 6% of 7M (peak 100%), 14 dropped"),
+        "{line}"
+    );
+    // An idle server sends no figures: its last one is soon out of date.
+    l.tick(t + Duration::from_secs(1));
+    assert!(udp_line(&l, 120, t).unwrap().contains("server 6%"));
+    l.tick(t + Duration::from_secs(3));
+    let line = udp_line(&l, 120, t).unwrap();
+    assert!(line.contains("server peak 100% of 7M"), "{line}");
+    // The next source starts over.
+    l.apply(&session_start(1, 2), t);
+    assert_eq!((l.udp_local, l.udp_peer), (None, None));
 }

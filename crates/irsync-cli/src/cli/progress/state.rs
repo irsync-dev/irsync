@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use irsync_engine::fs::paths::RelPath;
+use irsync_engine::net::udp_watch::UdpUse;
 use irsync_engine::options::DeleteMode;
 use irsync_engine::session::reconnect::ConnState;
 use irsync_engine::session::{Event, Party};
@@ -20,6 +21,9 @@ const RATE_WINDOW: Duration = Duration::from_secs(1);
 pub const SPEED_WINDOW: Duration = Duration::from_secs(5);
 /// No current rate is shown until the samples span this much.
 const SPEED_MIN_SPAN: Duration = Duration::from_secs(1);
+/// How long the server's last UDP buffer figure counts as current: four
+/// heartbeats.
+const UDP_EXPIRY: Duration = Duration::from_secs(2);
 /// Failed files kept for the block's `errors` section (the newest).
 pub const RECENT_ERRORS: usize = 3;
 
@@ -37,6 +41,36 @@ pub struct Walk {
     /// A `Total` came for this walk in this session: `bytes` is a whole
     /// total, not only what the walk has counted so far.
     pub totalled: bool,
+}
+
+/// How full one side's UDP receive buffer is, over the whole session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UdpSide {
+    /// The latest figures, with the session's peak and drops.
+    pub used: UdpUse,
+    /// How full the buffer is now is known: not while the server is out of
+    /// reach, or idle (it sends no figures then).
+    pub current: bool,
+    updated: Instant,
+    /// Drops on connections since lost: the daemon counts each
+    /// connection's from zero.
+    dropped_before: u64,
+}
+
+impl UdpSide {
+    fn update(side: &mut Option<UdpSide>, new: &UdpUse, now: Instant) {
+        let (peak, before) = side.map_or((0, 0), |s| (s.used.peak, s.dropped_before));
+        *side = Some(UdpSide {
+            used: UdpUse {
+                peak: peak.max(new.peak),
+                dropped: new.dropped.map(|n| n.saturating_add(before)),
+                ..*new
+            },
+            current: true,
+            updated: now,
+            dropped_before: before,
+        });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -184,6 +218,10 @@ pub struct Live {
     pub xfr: u64,
     pub rows: BTreeMap<RelPath, Row>,
     pub conn: ConnState,
+    /// The UDP receive buffer of this machine, once known.
+    pub udp_local: Option<UdpSide>,
+    /// The server's.
+    pub udp_peer: Option<UdpSide>,
     pub delete: Option<DeletePhase>,
     pub transfer_done: bool,
     /// The session ended with an error (`SessionEnd`): its closing lines
@@ -219,6 +257,8 @@ impl Live {
             xfr: 0,
             rows: BTreeMap::new(),
             conn: ConnState::Connecting,
+            udp_local: None,
+            udp_peer: None,
             delete: (delete != DeleteMode::Off).then(|| DeletePhase::new(delete)),
             transfer_done: false,
             session_failed: false,
@@ -453,6 +493,13 @@ impl Live {
                     }
                 }
             }
+            Event::UdpBuffers { party, used } => {
+                let side = match party {
+                    Party::Local => &mut self.udp_local,
+                    Party::Peer => &mut self.udp_peer,
+                };
+                UdpSide::update(side, used, now);
+            }
             Event::SessionEnd(s) => self.session_failed = s.failed,
             Event::SessionStart {
                 index,
@@ -475,6 +522,12 @@ impl Live {
                     self.skipped_local = 0;
                     for w in [&mut self.local, &mut self.peer] {
                         w.stale = w.done;
+                    }
+                    // The server's figures stop until it is back, and its
+                    // drops then start from zero.
+                    if let Some(u) = &mut self.udp_peer {
+                        u.current = false;
+                        u.dropped_before = u.used.dropped.unwrap_or(u.dropped_before);
                     }
                 }
                 self.conn = *c;
@@ -512,6 +565,10 @@ impl Live {
             .is_some_and(|s| now.saturating_duration_since(s.0) >= SPEED_WINDOW)
         {
             self.samples.pop_front();
+        }
+        // This machine reports only changes; the server with each heartbeat.
+        if let Some(u) = &mut self.udp_peer {
+            u.current &= now.saturating_duration_since(u.updated) < UDP_EXPIRY;
         }
         if let Some(d) = &mut self.delete {
             if d.started && d.total == Some(d.done) {

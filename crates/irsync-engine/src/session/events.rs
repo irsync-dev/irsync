@@ -137,6 +137,13 @@ pub enum Event {
         server: bool,
         probe: crate::net::udp_buffers::BufferProbe,
     },
+    /// How full a side's UDP receive buffer is, with its peak and drops: this
+    /// client's since the session began, the daemon's since the connection
+    /// did.
+    UdpBuffers {
+        party: Party,
+        used: crate::net::udp_watch::UdpUse,
+    },
 }
 
 /// The channel events travel on. Sending never blocks; with nobody
@@ -208,6 +215,8 @@ pub struct Busy {
     pub delete_total: std::sync::atomic::AtomicU64,
     /// File data this side's receiver took in on this connection.
     pub received: std::sync::atomic::AtomicU64,
+    /// On a daemon that can tell: how full its UDP receive buffers are.
+    pub udp: Option<crate::net::udp_watch::UdpWatch>,
 }
 
 impl Busy {
@@ -226,6 +235,11 @@ impl Busy {
             deleted_count: self.deleted.load(Relaxed),
             delete_total: self.delete_total.load(Relaxed),
             received_bytes: self.received.load(Relaxed),
+            udp: self
+                .udp
+                .as_ref()
+                .and_then(|w| w.current())
+                .map(|u| u.to_wire()),
         }
     }
 }

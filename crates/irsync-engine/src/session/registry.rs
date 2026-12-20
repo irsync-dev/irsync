@@ -114,6 +114,9 @@ pub struct DaemonSessions {
     /// What the kernel granted this daemon's UDP sockets, probed when they
     /// were bound; every `HelloAck` carries it.
     pub socket_buffers: Option<crate::net::udp_buffers::BufferProbe>,
+    /// The addresses the UDP sockets of the session's endpoint are bound
+    /// to, set for each connection: it reports how full their buffers are.
+    pub udp_addrs: Vec<std::net::SocketAddr>,
     #[cfg(feature = "test-hooks")]
     pub fault: Option<Arc<FaultInjector>>,
     /// `NeedChunks` re-requests sent by daemon receivers (test hook).

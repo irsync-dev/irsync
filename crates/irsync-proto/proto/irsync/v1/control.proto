@@ -1,5 +1,6 @@
-// Part of the normative irsync wire protocol. Any change to these messages
-// bumps PROTOCOL_VERSION (irsync-proto).
+// Part of the normative irsync wire protocol. A change to these
+// messages bumps PROTOCOL_VERSION (irsync-proto), except a new optional
+// field that a peer which does not know it can safely ignore (ADR-0055).
 syntax = "proto3";
 package irsync.v1;
 
@@ -290,6 +291,19 @@ message Heartbeat {
   // sender counts it as progress: a big file sent over several connections,
   // none of which finishes it, still moves the session on.
   uint64 received_bytes = 5;
+  // How full this side's UDP receive buffer is. Only a daemon sends it;
+  // absent where its system does not report it. For display only.
+  UdpBufferUse udp = 6;
+}
+// How full a side's UDP receive buffer is, the fullest of its sockets. All
+// sessions of a daemon share its sockets, so the figures are theirs
+// together; the peak and the drops are since this connection's session
+// began.
+message UdpBufferUse {
+  uint64 size = 1; // bytes
+  uint32 percent = 2; // how full now, 0 to 100
+  uint32 peak = 3; // the fullest so far, 0 to 100
+  optional uint64 dropped = 4; // packets dropped because it was full; absent: not counted there
 }
 // receiver -> sender, at most once per field and connection, before the
 // receiver's first NeedChunks: what earlier connections of a resumed
