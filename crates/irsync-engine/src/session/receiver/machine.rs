@@ -141,6 +141,9 @@ fn finish(check: &mut Check, outside: &'static str) -> Step {
     step
 }
 
+#[cfg(test)]
+mod model;
+
 /// The rows of "The session on the receiver" from Transferring on, one test
 /// per row or two.
 #[cfg(test)]

@@ -615,7 +615,9 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 In the code, `EndChecks::step` (in `session/receiver/machine.rs`) decides
 the rows that run once nothing is in flight: which check comes next, and
 whether a `RecheckChanged`, `RecheckDone`, `LinkChanged` or `LinksChecked`
-may arrive now. Its tests go through those rows one by one.
+may arrive now. Its tests go through those rows one by one, and a property
+test runs random sequences of these events through it and through a model
+of the rows (ADR-0061).
 
 At Done the client's exit code is 25 if `--max-delete` stopped deletions,
 else 23 if any path failed (a refused deletion and an incomplete listing
