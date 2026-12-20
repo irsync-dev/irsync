@@ -1,11 +1,11 @@
-# DRAFT: Stack pull requests on a quick local check
+# ADR-0061: Stack pull requests on a quick local check
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:tests`
 - **Issues:** [#988](https://github.com/irsync-dev/irsync/issues/988); earlier work in [#492](https://github.com/irsync-dev/irsync/issues/492)
-- **Pull requests:** none yet
+- **Pull requests:** [#995](https://github.com/irsync-dev/irsync/pull/995) (step 1)
 - **Supersedes:** none. ADR-0043 (which target is tested when) stays as it is.
 
 ## Summary
