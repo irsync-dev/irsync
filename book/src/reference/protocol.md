@@ -475,6 +475,11 @@ The outage starts at the first lost connection since the session last moved
 data or placed a file. A connection that only got a `HelloAck` does not end
 it.
 
+In the code, `ClientConn::step` (in `session/reconnect/machine.rs`)
+decides the rows that follow a dial or a failed attempt. Its tests go
+through them one by one, and a property test runs random sequences of
+events through it and through a model of this table (ADR-0061).
+
 ### A connection on the daemon
 
 The daemon runs this machine once for each incoming connection. A push or a

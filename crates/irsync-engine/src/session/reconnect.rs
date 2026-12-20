@@ -27,6 +27,10 @@ use crate::platform::local_time;
 use crate::side::Side;
 use crate::telemetry::{phase, Phase, PhaseKind};
 
+mod machine;
+
+use machine::{ClientConn, Event, Fail, Failure, Step};
+
 /// How long to keep trying, and how long to wait between attempts.
 #[derive(Debug, Clone)]
 pub struct ReconnectOpts {
@@ -72,17 +76,27 @@ impl Default for ReconnectOpts {
 }
 
 impl ReconnectOpts {
-    /// The wait before reconnect `attempt` (1-based): exponential, capped
-    /// at `backoff_max`, then up to a quarter of jitter on top (so clients
-    /// at the cap do not synchronise); never below `backoff_min`.
-    fn delay(&self, attempt: u32) -> Duration {
+    /// The wait before reconnect `attempt` (1-based), before jitter:
+    /// exponential, capped at `backoff_max`; never below `backoff_min`.
+    fn backoff(&self, attempt: u32) -> Duration {
         let exp = self
             .backoff_min
             .saturating_mul(1u32 << attempt.saturating_sub(1).min(16));
-        let base = exp.min(self.backoff_max).max(self.backoff_min);
-        let jitter = getrandom::u32().expect("the system's random source");
-        base + base.mul_f64(f64::from(jitter % 1000) / 4000.0)
+        exp.min(self.backoff_max).max(self.backoff_min)
     }
+
+    /// [`Self::backoff`] with up to a quarter of jitter on top (so clients
+    /// at the cap do not synchronise).
+    fn delay(&self, attempt: u32) -> Duration {
+        let base = self.backoff(attempt);
+        base + jitter(base / 4)
+    }
+}
+
+/// A random share of `max`, in thousandths.
+fn jitter(max: Duration) -> Duration {
+    let r = getrandom::u32().expect("the system's random source");
+    max.mul_f64(f64::from(r % 1000) / 1000.0)
 }
 
 /// One outage: from the first connection lost since the session last made
@@ -93,7 +107,7 @@ impl ReconnectOpts {
 /// moved no data and placed no file does not end it, so a daemon that
 /// accepts and then drops every connection cannot keep the client retrying
 /// past `max`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Outage {
     start: Instant,
     /// Failed connections since the last progress (sets the backoff).
@@ -154,7 +168,8 @@ pub enum ConnState {
     },
 }
 
-/// What to do after a failed attempt.
+/// What a failed attempt's error means.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Next {
     /// The connection failed underneath the session: dial again.
     Retry,
@@ -200,19 +215,6 @@ fn classify(err: &anyhow::Error, conn: Option<&Connection>) -> Next {
         Next::Retry
     } else {
         Next::Fatal
-    }
-}
-
-/// What a daemon's final close means for this run: a refusal for want of a
-/// direct path, once the daemon has acknowledged a session in this run
-/// (`acked`), is a path that moved onto n0's relay, so the run redials;
-/// before that, or for any other close, it stays final.
-fn after_daemon_close(code: u32, reason: String, acked: bool) -> Next {
-    let (direct_code, direct_reason) = crate::net::DIRECT_REQUIRED_CLOSE;
-    if acked && code == direct_code && reason.as_bytes() == direct_reason {
-        Next::Retry
-    } else {
-        Next::ClosedByDaemon { code, reason }
     }
 }
 
@@ -710,7 +712,7 @@ async fn attempts(
     };
     let target: EndpointAddr = target.into();
     let key = client_session_key(target.id, &hello_for(None), &local, sync_opts).await?;
-    let mut session = match stored_session(&local, key).await {
+    let stored = match stored_session(&local, key).await {
         Some(rec) if !sync_opts.no_resume => {
             if !sync_opts.quiet {
                 tracing::warn!(
@@ -728,35 +730,23 @@ async fn attempts(
         None => None,
     };
     let role = role_of(Side::Client, hello_for(None).direction);
-    let mut outage = Outage::new(Instant::now());
-    let mut attempt = 0u32;
-    // Set by the first dial that succeeds; until then retries are few.
-    let mut reached = false;
+    let mut st = ClientConn::new(stored, Instant::now());
     // The key exchange group of the latest connection, for the outcome.
     let mut key_exchange = None;
-    // Set once the daemon has acknowledged a session in this run (it got
-    // past both sides' relay guards): a later connection that finds no
-    // direct path is then a lost connection, not final. A client's own
-    // wait passing is not enough, or a daemon that never sees a direct
-    // path would be redialled for the whole `max`.
-    let mut acked = false;
     let host = remote.split_once(':').map_or(remote, |(h, _)| h);
     loop {
-        on_state(match attempt {
-            0 => ConnState::Connecting,
-            n => ConnState::Reconnecting { attempt: n },
-        });
+        on_state(st.dialling());
         let mut tried = Attempt::default();
         let connect = phase(PhaseKind::Connect, Side::Client, role, None);
-        connect.span().record("attempt", attempt);
-        let limit = opts.first_dial_timeout.filter(|_| !reached);
+        connect.span().record("attempt", st.attempt);
+        let limit = st.dial_limit(&opts);
         let dialled = dial_once(endpoint, &target, limit)
             .instrument(connect.span().clone())
             .await;
         *connecting.lock().unwrap() = Some(connect);
         let (res, conn) = match dialled {
             Ok(conn) => {
-                reached = true;
+                st.step(Event::Connected, Instant::now(), &opts);
                 key_exchange = crate::net::key_exchange(&conn);
                 tracing::info!(
                     key_exchange = key_exchange.as_deref().unwrap_or("unknown"),
@@ -766,13 +756,13 @@ async fn attempts(
                     Ok(()) => {
                         let run = async {
                             if let Some(g) = &opts.relay_guard {
-                                guard_path(&conn, g, host, acked).await?;
+                                guard_path(&conn, g, host, st.acked).await?;
                             }
                             // Boxed: the session's future is large, and both
                             // arms below would otherwise hold it on the stack.
                             let run = Box::pin(run_client_inner(
                                 conn.clone(),
-                                hello_for(session),
+                                hello_for(st.session),
                                 local.clone(),
                                 sync_opts,
                                 span,
@@ -800,33 +790,27 @@ async fn attempts(
         }
         let err = match res {
             Ok(mut out) => {
-                out.reconnects = attempt;
+                out.reconnects = st.attempt;
                 out.conn = *kind.lock().unwrap();
                 out.key_exchange = key_exchange;
                 return Ok(out);
             }
             Err(e) => e,
         };
-        if tried.acked.is_some() {
-            session = tried.acked;
-            acked = true;
-        }
-        let progress = tried.progress.load(Ordering::Relaxed);
-        let next = match next {
-            Some(Next::ClosedByDaemon { code, reason }) => {
-                Some(after_daemon_close(code, reason, acked))
-            }
-            other => other,
+        let failure = Failure {
+            next: next.unwrap_or(Next::Fatal),
+            acked: tried.acked,
+            progress: tried.progress.load(Ordering::Relaxed),
         };
-        match next {
-            Some(Next::Fresh) if session.is_some() => {
+        let wait = match st.step(Event::Failed(failure), Instant::now(), &opts) {
+            Step::Fresh => {
                 // Gone on the daemon (finished or expired): start over at once.
                 tracing::warn!(error = %format!("{err:#}"), "the daemon does not know the session; starting a new one");
-                session = None;
                 continue;
             }
-            Some(Next::Retry) => {}
-            Some(Next::ClosedByDaemon { code, reason }) => {
+            Step::Redial { wait, jitter } => wait + self::jitter(jitter),
+            Step::RunSession => unreachable!("a failed attempt runs no session"),
+            Step::Fail(Fail::ClosedByDaemon { code, reason }) => {
                 return Err(anyhow::anyhow!(describe_close(
                     code,
                     &reason,
@@ -834,7 +818,7 @@ async fn attempts(
                     &endpoint.id()
                 )));
             }
-            _ => {
+            Step::Fail(Fail::Error) => {
                 let refused = err
                     .chain()
                     .find_map(|e| e.downcast_ref::<SessionRefused>())
@@ -844,32 +828,25 @@ async fn attempts(
                     None => err,
                 });
             }
-        }
-        let now = Instant::now();
-        outage.failed(now, progress);
-        if outage.expired(now, opts.max) {
-            return Err(if reached {
-                err
-            } else {
-                err.context(NeverReached)
-            });
-        }
-        if !reached && attempt >= opts.dial_retries {
-            let tries = attempt + 1;
-            let plural = if tries == 1 { "" } else { "s" };
-            return Err(err
-                .context(NeverReached)
-                .context(format!("gave up after {tries} attempt{plural}")));
-        }
-        attempt += 1;
+            Step::Fail(Fail::OutageOver) => {
+                return Err(if st.reached {
+                    err
+                } else {
+                    err.context(NeverReached)
+                });
+            }
+            Step::Fail(Fail::RetriesUsed { tries }) => {
+                let plural = if tries == 1 { "" } else { "s" };
+                return Err(err
+                    .context(NeverReached)
+                    .context(format!("gave up after {tries} attempt{plural}")));
+            }
+        };
+        let attempt = st.attempt;
         // Kept current on the `session` span, so a session that fails in the
         // end still says how often it reconnected.
         span.record("reconnects", u64::from(attempt));
-        // Never sleep past the end of the outage budget: one last try then.
-        let wait = opts
-            .delay(outage.failures)
-            .min(outage.remaining(now, opts.max));
-        if reached {
+        if st.reached {
             tracing::warn!(
                 error = %format!("{err:#}"),
                 attempt,
@@ -1081,27 +1058,6 @@ mod tests {
         assert!(matches!(
             classify(&anyhow::anyhow!("local trouble"), None),
             Next::Fatal
-        ));
-    }
-
-    #[test]
-    fn direct_required_close_is_retried_only_after_an_ack() {
-        let (code, reason) = crate::net::DIRECT_REQUIRED_CLOSE;
-        let reason = String::from_utf8(reason.to_vec()).unwrap();
-        assert!(matches!(
-            after_daemon_close(code, reason.clone(), true),
-            Next::Retry
-        ));
-        // No session acknowledged yet (whether or not this client's own
-        // wait passed): the daemon's refusal is the run's answer.
-        assert!(matches!(
-            after_daemon_close(code, reason, false),
-            Next::ClosedByDaemon { code: 2, .. }
-        ));
-        // Any other final close stays final.
-        assert!(matches!(
-            after_daemon_close(2, "rejected".into(), true),
-            Next::ClosedByDaemon { .. }
         ));
     }
 
