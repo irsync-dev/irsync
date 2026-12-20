@@ -62,6 +62,7 @@ The commands that work remotely:
 | `show` | `ro` |
 | `config get KEY`, `config list` | `ro` |
 | `index` | `ro` to list, `rw` to start |
+| `invite add`, `invite list`, `invite cancel` | `ro` to list, `rw` to make or cancel; see [Pair a new device with a code](pair-with-a-code.md) |
 
 They take the same arguments as on the server; see
 [Management commands](../reference/management.md). Not remote: `config set`,

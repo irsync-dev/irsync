@@ -85,7 +85,13 @@ it busy.
 **What stops them:**
 
 - The daemon closes the connection at once, with no message, when no grant
-  names the key. It reads its grants afresh for every connection.
+  names the key and no invite is open. It reads its grants afresh for every
+  connection.
+- While an invite is open, such a key may send one thing: an invite's
+  secret. Anything else ends the connection as above. A secret that does
+  not match an open invite gets the same answer whatever the reason,
+  `invalid invite`, and makes that key, and the address it came from, wait
+  before the next try counts: one second, doubling up to an hour.
 - There is no open access: `all` and `*` are refused as a grantee.
 
 **What is left:** the daemon still pays for the handshake of every attempt.
@@ -318,6 +324,19 @@ as administrator. See [Known limitations](../reference/limitations.md#windows).
   out of, a tree that other users can change.
 - irsync's state directory holds the names and hashes of the files it
   synced. Protect it as you protect the files.
+
+## Pairing with an invite code
+
+- An [invite](../how-to/pair-with-a-code.md) is made only by a client with
+  `admin = "rw"`, and grants only the exports it names, never a right. A
+  code works once, for at most 7 days (1 hour by default), and can be
+  cancelled.
+- The code holds 16 random bytes. The server keeps only a keyed hash of
+  them, so its state directory does not hold a usable code. The code itself
+  is shown once, to the admin who made it: whoever has it can pair, so it
+  should go only to the person it is for.
+- The server logs each pairing at `info`, with the name of the admin who
+  made the invite, the new client's name and id, and the grants.
 
 ## Pairing over ssh, and installing
 

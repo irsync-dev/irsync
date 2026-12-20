@@ -56,7 +56,7 @@ fn pair_parses_host_and_flags() {
     ]);
     match a.cmd {
         Some(Command::Pair(p)) => {
-            assert_eq!(p.host, "mike@myserver");
+            assert_eq!(p.host.as_deref(), Some("mike@myserver"));
             assert_eq!(p.rsh.as_deref(), Some("ssh -p 2222"));
             assert!(p.server_no_dht && p.no_ssh_install);
         }

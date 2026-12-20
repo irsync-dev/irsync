@@ -138,7 +138,11 @@ The daemon honours the client's flags in both directions, filters included.
 
 ```text
 irsync pair [OPTIONS] HOST
+irsync pair --code CODE [NAME]
 ```
+
+With `--code`, `pair` uses an invite instead of ssh: see
+[Pair with a code](#pair-with-a-code) below.
 
 `pair` sets a server up over ssh. It is the only command that uses ssh: a
 sync, push, pull or listing never does. `HOST` is an ssh destination, such as
@@ -207,6 +211,7 @@ but refuses the client fails `pair` at once.
 
 | Flag | Meaning |
 | --- | --- |
+| `--code CODE` | Pair with an invite's code, without ssh. See [Pair with a code](#pair-with-a-code). |
 | `--rsh CMD` | The remote shell, split on spaces like rsync's `-e`, for example `--rsh "ssh -p 2222"`. Default: `IRSYNC_RSH`, else `ssh`. |
 | `--yes`, `-y` | Agree to every question: upgrading the server or this machine, and setting up the daemon on the server. Without a terminal and without `--yes`, `pair` stops instead. |
 | `--no-ssh-install` | Never install or upgrade irsync on the server: use the one already at `~/.local/bin/irsync` there, and stop if it is missing or too old to talk to. Default: `ssh_install` in the config file, else install. |
@@ -434,6 +439,20 @@ exits 2, when it is typed alone: the six nouns above, `irsync remote`,
 alone, such as `irsync ./photos`, is still a sync that lacks its
 destination. `daemon`, `gc` and `show` need no more words and run.
 
+#### Pair with a code
+
+`irsync pair --code CODE [NAME]` pairs this machine with a server whose
+admin made an invite (`irsync remote SERVER invite add`). It dials the
+daemon the code names, as a sync does, hands over the code's secret and the
+machine's host name, and saves the server as `NAME`: by default, the
+name the daemon gives, with `-2` and so on when that is taken. A `NAME`
+saved already for another daemon stops `pair` before it dials. It needs a
+client key: `irsync setup --client=yes` makes one. A code works once. A
+used, expired, cancelled or wrong code all fail alike: `the server refused
+this invite code`. It takes the connection flags of a sync, but none of
+the ssh flags. It runs on Windows too. The book has a how-to, "Pair a new
+device with a code".
+
 ### irsync remote
 
 ```text
@@ -447,7 +466,8 @@ server like a sync does. It never sets one up: use `irsync pair` for that.
 
 `COMMAND` is one of `export list|add|set|rename|remove`,
 `grant list|add|remove`, `client list|add|remove|rename|set`, `show`,
-`config get KEY`, `config list` and `index [EXPORT]`. Each takes the arguments it takes on the server; see
+`config get KEY`, `config list`, `index [EXPORT]` and
+`invite add|list|cancel`. Each takes the arguments it takes on the server; see
 [Management commands](management.md#remote-use). Each call sends one change,
 which the server applies all or not at all. Quote a path that starts with
 `~`: `irsync remote myserver export add 'photos:~/Photos'`.

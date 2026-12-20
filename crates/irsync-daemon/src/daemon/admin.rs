@@ -18,11 +18,12 @@ use iroh::EndpointId;
 use irsync_proto::config as pb;
 use irsync_proto::v1::{
     admin_reply, admin_request, error::Code, hello_reply, read, AdminReady, AdminReply,
-    AdminRequest, Change, Error, HelloReply, IndexStarted, Indexing, Nack,
+    AdminRequest, Change, CreateInvite, Error, HelloReply, IndexStarted, Indexing, InviteCancelled,
+    InviteCreated, InviteGrant, Invites, Nack,
 };
 use prost::Message;
 
-use super::indexing::{Runs, StartedBy};
+use super::indexing::StartedBy;
 use super::Shared;
 use crate::authz::{lock_config_waiting, Access, Snapshot};
 use crate::manage::admin::{self as engine, escape_controls, Committer, NOT_ALLOWED};
@@ -181,12 +182,30 @@ pub(super) async fn serve_admin(
                 }
             },
             admin_request::Msg::StartIndex(s) => start_index(&shared, &path, id, s.export).await,
+            admin_request::Msg::CreateInvite(c) => {
+                let (p, sh) = (path.clone(), shared.clone());
+                tokio::task::spawn_blocking(move || create_invite(&sh, &p, local, id, c))
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::error!("admin: making the invite failed: {e}");
+                        refused(Code::BadRequest, "internal error".to_string())
+                    })
+            }
+            admin_request::Msg::CancelInvite(c) => {
+                let (p, sh) = (path.clone(), shared.clone());
+                tokio::task::spawn_blocking(move || cancel_invite(&sh, &p, id, c.number))
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::error!("admin: cancelling the invite failed: {e}");
+                        refused(Code::BadRequest, "internal error".to_string())
+                    })
+            }
             admin_request::Msg::Read(r) => match r.what {
                 None => return bad_request(&conn, &mut send, &tap, &path, id).await,
                 Some(what) => {
                     let (p, home, sh) = (path.clone(), shared.home.clone(), shared.clone());
                     let answered = tokio::task::spawn_blocking(move || {
-                        answer(&p, home.as_deref(), local, &id, what, &sh.runs)
+                        answer(&p, home.as_deref(), local, &id, what, &sh)
                     })
                     .await
                     .unwrap_or_else(|e| {
@@ -388,6 +407,124 @@ fn start_index_blocking(
     })
 }
 
+/// The seconds since the Unix epoch now.
+pub(super) fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The committer's label and its config, when `id` has `admin = "rw"` in
+/// the file as saved now; `None` when it is refused (`not allowed`).
+fn admin_rw(path: &Path, id: EndpointId, what: &str) -> Option<(String, Config)> {
+    let saved = read_config(path)?;
+    let who = label(&saved, path, &id);
+    if engine::admin_of(&saved, path, &id) != Some(Access::ReadWrite) {
+        tracing::warn!("admin: {who}: {what} refused");
+        return None;
+    }
+    let config = Config::from_message(&saved, path)
+        .map_err(|e| cannot_read(path, &e))
+        .ok()?;
+    Some((who, config))
+}
+
+fn not_allowed() -> admin_reply::Msg {
+    refused(Code::Unauthorized, NOT_ALLOWED.to_string())
+}
+
+/// Makes an invite for `id` (ADR-0059): grants of exports that exist, never
+/// any right. The code carries the daemon's direct addresses only when it
+/// runs without relays and lookups, where an id alone does not find it.
+fn create_invite(
+    shared: &Shared,
+    path: &Path,
+    local: EndpointId,
+    id: EndpointId,
+    c: CreateInvite,
+) -> admin_reply::Msg {
+    let Some((who, config)) = admin_rw(path, id, "invite") else {
+        return not_allowed();
+    };
+    let mut grants: Vec<InviteGrant> = Vec::new();
+    for g in c.grants {
+        if !config.exports.exports.contains_key(&g.export) {
+            return refused(Code::BadRequest, format!("no export {:?}", g.export));
+        }
+        match grants.iter_mut().find(|h| h.export == g.export) {
+            // Twice: the wider one.
+            Some(h) => h.ro &= g.ro,
+            None => grants.push(g),
+        }
+    }
+    let d = &config.settings.daemon;
+    let isolated = d.relay == irsync_engine::config::settings::Relay::Disabled
+        && !d.discovery.dht
+        && !d.discovery.dns
+        && !d.discovery.mdns;
+    let addresses = if isolated {
+        shared.direct_addrs()
+    } else {
+        Vec::new()
+    };
+    let lifetime = Duration::from_secs(c.lifetime_secs.into());
+    match shared
+        .invites
+        .create(grants, lifetime, &who, local, addresses, unix_now())
+    {
+        Ok((code, invite)) => {
+            tracing::info!(
+                "admin: {who} made invite {} for {} until {}",
+                invite.number,
+                grants_text(&invite.grants),
+                invite.expires_at
+            );
+            admin_reply::Msg::InviteCreated(InviteCreated {
+                code,
+                invite: Some(invite),
+            })
+        }
+        Err(e @ crate::invites::InviteError::Io { .. }) => {
+            tracing::error!("admin: {e}");
+            refused(Code::Internal, "cannot keep the invite".to_string())
+        }
+        Err(e) => refused(Code::BadRequest, e.to_string()),
+    }
+}
+
+/// Cancels invite `number` for `id`.
+fn cancel_invite(shared: &Shared, path: &Path, id: EndpointId, number: u64) -> admin_reply::Msg {
+    let Some((who, _)) = admin_rw(path, id, "cancelling an invite") else {
+        return not_allowed();
+    };
+    match shared.invites.cancel(number, unix_now()) {
+        Ok(()) => {
+            tracing::info!("admin: {who} cancelled invite {number}");
+            admin_reply::Msg::InviteCancelled(InviteCancelled {})
+        }
+        Err(e @ crate::invites::InviteError::Io { .. }) => {
+            tracing::error!("admin: {e}");
+            refused(Code::Internal, "cannot change the invites".to_string())
+        }
+        Err(e) => refused(Code::BadRequest, e.to_string()),
+    }
+}
+
+/// `photos rw, docs ro`, for the audit log.
+pub(super) fn grants_text(grants: &[InviteGrant]) -> String {
+    grants
+        .iter()
+        .map(|g| {
+            format!(
+                "{} {}",
+                escape_controls(&g.export),
+                if g.ro { "ro" } else { "rw" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A refusal that leaves the session open.
 fn refused(code: Code, message: String) -> admin_reply::Msg {
     admin_reply::Msg::Refused(Error {
@@ -406,8 +543,9 @@ fn answer(
     local: EndpointId,
     id: &EndpointId,
     what: read::What,
-    runs: &Runs,
+    shared: &Shared,
 ) -> Option<admin_reply::Msg> {
+    let runs = &shared.runs;
     let msg = read_config(path)?;
     engine::admin_of(&msg, path, id)?;
     Some(match what {
@@ -419,6 +557,13 @@ fn answer(
             admin_reply::Msg::View(engine::view(&msg, local, allow_all_paths, home))
         }
         read::What::Indexing(_) => admin_reply::Msg::Indexing(Indexing { runs: runs.list() }),
+        read::What::Invites(_) => match shared.invites.list(unix_now()) {
+            Ok(invites) => admin_reply::Msg::Invites(Invites { invites }),
+            Err(e) => {
+                tracing::error!("admin: {e}");
+                refused(Code::Internal, "cannot read the invites".to_string())
+            }
+        },
         read::What::Config(c) => match engine::config_text(&msg, &c.key) {
             Ok(text) => admin_reply::Msg::Config(text),
             Err(message) => admin_reply::Msg::Refused(Error {

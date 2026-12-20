@@ -126,6 +126,9 @@ The daemon honours the client's flags in both directions, filters included.
 irsync pair
 
     irsync pair [OPTIONS] HOST
+    irsync pair --code CODE [NAME]
+
+With --code, pair uses an invite instead of ssh: see Pair with a code below.
 
 pair sets a server up over ssh. It is the only command that uses ssh: a sync,
 push, pull or listing never does. HOST is an ssh destination, such as myserver
@@ -197,6 +200,10 @@ cannot be found in that time, pair fails with what the server said about where
 its daemon can be reached; the server stays set up and saved, and running the
 same irsync pair again checks once more. A daemon that answers but refuses the
 client fails pair at once.
+
+--code CODE
+
+  Pair with an invite's code, without ssh. See Pair with a code.
 
 --rsh CMD
 
@@ -813,6 +820,19 @@ reported as unrecognized command 'lsit'. A path alone, such as
 irsync ./photos, is still a sync that lacks its destination. daemon, gc and
 show need no more words and run.
 
+Pair with a code
+
+irsync pair --code CODE [NAME] pairs this machine with a server whose admin
+made an invite (irsync remote SERVER invite add). It dials the daemon the code
+names, as a sync does, hands over the code's secret and the machine's host
+name, and saves the server as NAME: by default, the name the daemon gives,
+with -2 and so on when that is taken. A NAME saved already for another daemon
+stops pair before it dials. It needs a client key: irsync setup --client=yes
+makes one. A code works once. A used, expired, cancelled or wrong code all
+fail alike: the server refused this invite code. It takes the connection flags
+of a sync, but none of the ssh flags. It runs on Windows too. The book has a
+how-to, "Pair a new device with a code".
+
 irsync remote
 
     irsync remote SERVER COMMAND
@@ -823,10 +843,10 @@ change things, and admin = "ro" or "rw" to read. remote dials the server like
 a sync does. It never sets one up: use irsync pair for that.
 
 COMMAND is one of export list|add|set|rename|remove, grant list|add|remove,
-client list|add|remove|rename|set, show, config get KEY, config list and
-index [EXPORT]. Each takes the arguments it takes on the server; see
-Remote use. Each call sends one change, which the server applies all or not at
-all. Quote a path that starts with ~:
+client list|add|remove|rename|set, show, config get KEY, config list,
+index [EXPORT] and invite add|list|cancel. Each takes the arguments it takes
+on the server; see Remote use. Each call sends one change, which the server
+applies all or not at all. Quote a path that starts with ~:
 irsync remote myserver export add 'photos:~/Photos'.
 
 irsync remote SERVER index EXPORT hashes an export's files on the server, in
@@ -1154,19 +1174,21 @@ irsync remote SERVER in front: irsync remote myserver export list. See
 irsync remote and the how-to "Manage a server from your client". It needs
 admin on the server.
 
-  --------------------------------------------------------------------
-  Remote                                   Not remote
-  ---------------------------------------- ---------------------------
-  export list, add, set, rename, remove    config set, config remove
+  ---------------------------------------------------------------------
+  Remote                                    Not remote
+  ----------------------------------------- ---------------------------
+  export list, add, set, rename, remove     config set, config remove
 
-  grant list, add, remove                  id
+  grant list, add, remove                   id
 
-  client list, add, remove, rename, set    server
+  client list, add, remove, rename, set     server
 
-  show, config get, config list            
+  show, config get, config list             
 
-  index EXPORT, index                      
-  --------------------------------------------------------------------
+  index EXPORT, index                       
+
+  invite add, list, cancel (remote only)    
+  ---------------------------------------------------------------------
 
 A remote export add takes an absolute path or one that starts with ~, quoted
 so that your shell leaves it alone. It has no --fsync. A client cannot remove
@@ -1183,6 +1205,15 @@ read are counted, not named: the server's log names them. Exit codes: 0, 23
 (files not read, or a directory not listed), 1 (the run failed) and 130
 (Ctrl-C: the wait stops, the run goes on). Run while another run of the same
 folder goes on, it waits for that one.
+
+irsync remote SERVER invite add EXPORT=rw|ro... [--expires DURATION] makes an
+invite and prints its code on stdout, once: irsync pair --code on a new device
+uses it. It needs admin = "rw". Each export must exist. --expires takes 1m to
+7d; the default is 1h. The server keeps at most 100 open invites. invite list
+(ls, admin = "ro" is enough) prints one line each, such as
+1: photos rw, music ro, by mylaptop, until 2026-12-20T11:15:00Z;
+invite cancel N (rm) cancels one. There is no local invite command: on the
+server itself, use irsync remote from a client, or grant by hand.
 
 irsync remote SERVER index prints one line per folder the daemon has indexed
 since it started, the latest run of each:

@@ -9,7 +9,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::cli::{ClientCmd, GrantCmd, RemoteCmd, RemoteConfigCmd, RemoteExportCmd};
+use crate::cli::{
+    ClientCmd, GrantCmd, RemoteCmd, RemoteConfigCmd, RemoteExportCmd, RemoteInviteCmd,
+};
 use anyhow::{bail, Context};
 use irsync_daemon::authz::Access;
 use irsync_daemon::manage::{self, ClientSpec};
@@ -20,8 +22,9 @@ use irsync_engine::config::servers::Servers;
 use irsync_engine::fs::paths::escape_text;
 use irsync_proto::config as pb;
 use irsync_proto::v1::{
-    change::Op, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, ExportAdd, ExportRemove,
-    ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, View,
+    change::Op, Change, ClientAdd, ClientRemove, ClientRename, ClientSet, CreateInvite, ExportAdd,
+    ExportRemove, ExportRename, ExportSet, GrantAdd, GrantRemove, IndexRun, Invite, InviteGrant,
+    View,
 };
 
 mod group;
@@ -53,6 +56,9 @@ pub enum Shape {
     ConfigList,
     Indexed,
     IndexList,
+    InviteMade,
+    InviteList,
+    InviteCancelled,
 }
 
 pub struct Plan {
@@ -143,6 +149,31 @@ pub fn plan(server: &str, cmd: &RemoteCmd, home: Option<&Path>) -> anyhow::Resul
                 shape: Shape::ConfigList,
             },
         },
+        RemoteCmd::Invite(i) => match i.cmd.as_ref().unwrap_or(&RemoteInviteCmd::List) {
+            RemoteInviteCmd::Add { grants, expires } => {
+                let lifetime = irsync_engine::config::duration::parse(expires).map_err(|_| {
+                    anyhow::anyhow!("--expires {expires:?}: give a time such as 30m, 2h or 1d")
+                })?;
+                Plan {
+                    request: RemoteRequest::CreateInvite(CreateInvite {
+                        grants: grants
+                            .iter()
+                            .map(|g| invite_grant(g))
+                            .collect::<anyhow::Result<_>>()?,
+                        lifetime_secs: u32::try_from(lifetime.as_secs()).unwrap_or(u32::MAX),
+                    }),
+                    shape: Shape::InviteMade,
+                }
+            }
+            RemoteInviteCmd::List => Plan {
+                request: RemoteRequest::Invites,
+                shape: Shape::InviteList,
+            },
+            RemoteInviteCmd::Cancel { number } => Plan {
+                request: RemoteRequest::CancelInvite(*number),
+                shape: Shape::InviteCancelled,
+            },
+        },
         RemoteCmd::Index { export: Some(name) } => Plan {
             request: RemoteRequest::StartIndex(name.clone()),
             shape: Shape::Indexed,
@@ -152,6 +183,50 @@ pub fn plan(server: &str, cmd: &RemoteCmd, home: Option<&Path>) -> anyhow::Resul
             shape: Shape::IndexList,
         },
     })
+}
+
+/// `EXPORT=rw` or `EXPORT=ro` of `invite add`.
+fn invite_grant(arg: &str) -> anyhow::Result<InviteGrant> {
+    let bad = || {
+        anyhow::anyhow!("{arg:?}: give an export and its access, such as photos=rw or photos=ro")
+    };
+    let (export, access) = arg.rsplit_once('=').ok_or_else(bad)?;
+    let ro = match access {
+        "rw" => false,
+        "ro" => true,
+        _ => return Err(bad()),
+    };
+    if export.is_empty() {
+        return Err(bad());
+    }
+    Ok(InviteGrant {
+        export: export.to_string(),
+        ro,
+    })
+}
+
+/// A Unix time as `2026-12-20T11:15:00Z`.
+fn utc(secs: u64) -> String {
+    i64::try_from(secs)
+        .ok()
+        .and_then(|s| jiff::Timestamp::from_second(s).ok())
+        .map_or_else(|| secs.to_string(), |t| t.to_string())
+}
+
+/// One line of `invite list`: `3: photos rw, music ro, by laptop, until T`.
+fn invite_line(i: &Invite) -> String {
+    let grants: Vec<String> = i
+        .grants
+        .iter()
+        .map(|g| format!("{} {}", g.export, if g.ro { "ro" } else { "rw" }))
+        .collect();
+    format!(
+        "{}: {}, by {}, until {}",
+        i.number,
+        grants.join(", "),
+        i.created_by,
+        utc(i.expires_at)
+    )
 }
 
 /// An `export add` path that starts with this machine's home directory is
@@ -372,6 +447,30 @@ pub fn print(
         RemoteOutcome::Indexing(runs) => {
             for run in &runs {
                 writeln!(out, "{}", escape_text(&index_line(run)))?;
+            }
+        }
+        RemoteOutcome::InviteCreated(c) => {
+            // The code is the output; the rest is for the person reading.
+            println!("{}", c.code);
+            if !quiet {
+                if let Some(i) = &c.invite {
+                    eprintln!("irsync: {}", escape_text(&invite_line(i)));
+                }
+                eprintln!(
+                    "irsync: on the new device, run: irsync pair --code {}",
+                    c.code
+                );
+                eprintln!("irsync: the code works once and is shown only now");
+            }
+        }
+        RemoteOutcome::Invites(list) => {
+            for i in &list {
+                println!("{}", escape_text(&invite_line(i)));
+            }
+        }
+        RemoteOutcome::InviteCancelled => {
+            if !quiet {
+                eprintln!("irsync: cancelled the invite on {server}");
             }
         }
         RemoteOutcome::Config(lines) => {
