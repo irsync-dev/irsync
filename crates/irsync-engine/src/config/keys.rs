@@ -200,6 +200,18 @@ pub static KEYS: &[Key] = &[
     with("web_admin.identity", Path, || {
         as_written(&Settings::default().web_admin.identity)
     }),
+    with("web_admin.listen", Str, || {
+        one(Settings::default().web_admin.listen)
+    }),
+    with("web_admin.tls", Bool, || {
+        one(Settings::default().web_admin.tls)
+    }),
+    with("web_admin.cert", Path, || {
+        as_written(&Settings::default().web_admin.cert)
+    }),
+    with("web_admin.cert_key", Path, || {
+        as_written(&Settings::default().web_admin.cert_key)
+    }),
     // A server's keys fall back to [defaults]'s: none has a default of
     // its own.
     key("servers", Table),

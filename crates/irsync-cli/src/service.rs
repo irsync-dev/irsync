@@ -4,6 +4,7 @@
 //! them. [`daemon`] starts, keeps and stops the daemon itself.
 
 pub mod daemon;
+pub mod web_admin;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -36,11 +37,52 @@ pub enum ServiceOutcome {
 /// comment in the plist) that says they are its own.
 pub const MARKER: &str = "Written by irsync pair";
 
-/// Where the service file for `m` lives under `home`.
-pub fn unit_path(home: &Path, m: Manager) -> PathBuf {
+/// Which of irsync's services: the daemon, or the web admin beside it
+/// (ADR-0059).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Daemon,
+    WebAdmin,
+}
+
+impl Which {
+    /// The systemd unit's name.
+    fn unit(self) -> &'static str {
+        match self {
+            Which::Daemon => "irsync",
+            Which::WebAdmin => "irsync-web-admin",
+        }
+    }
+
+    /// The launchd job's label.
+    fn label(self) -> &'static str {
+        match self {
+            Which::Daemon => "org.irsync.daemon",
+            Which::WebAdmin => "org.irsync.web-admin",
+        }
+    }
+
+    /// The `irsync` command the service runs.
+    fn command(self) -> &'static str {
+        match self {
+            Which::Daemon => "daemon",
+            Which::WebAdmin => "web-admin",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Which::Daemon => "irsync daemon",
+            Which::WebAdmin => "irsync web admin",
+        }
+    }
+}
+
+/// Where the service file of `w` for `m` lives under `home`.
+pub fn unit_path(w: Which, home: &Path, m: Manager) -> PathBuf {
     match m {
-        Manager::Systemd => home.join(".config/systemd/user/irsync.service"),
-        Manager::Launchd => home.join("Library/LaunchAgents/org.irsync.daemon.plist"),
+        Manager::Systemd => home.join(format!(".config/systemd/user/{}.service", w.unit())),
+        Manager::Launchd => home.join(format!("Library/LaunchAgents/{}.plist", w.label())),
     }
 }
 
@@ -48,12 +90,16 @@ pub fn unit_path(home: &Path, m: Manager) -> PathBuf {
 /// named: the service manager's environment (`XDG_CONFIG_HOME`, say) may
 /// differ from the ssh session's that found it. With `log`, the daemon
 /// writes its log there and keeps it small itself.
-fn args(config: &Path, log: Option<&Path>) -> Vec<String> {
+fn args(w: Which, config: &Path, log: Option<&Path>) -> Vec<String> {
+    let config = config.to_string_lossy().into_owned();
+    if w == Which::WebAdmin {
+        return vec!["web-admin".to_string(), "--config".to_string(), config];
+    }
     let mut v = vec![
         "daemon".to_string(),
         "-vv".to_string(),
         "--config".to_string(),
-        config.to_string_lossy().into_owned(),
+        config,
     ];
     if let Some(log) = log {
         v.push("--log-file".to_string());
@@ -98,33 +144,39 @@ fn xml_unescape(s: &str) -> String {
 /// agent's daemon writes its own to `log` (`--log-file`), and launchd's
 /// output file, [`daemon::err_path`] beside it, catches only what comes
 /// before that log is open.
-pub fn unit_text(m: Manager, exe: &Path, config: &Path, log: &Path) -> String {
+pub fn unit_text(w: Which, m: Manager, exe: &Path, config: &Path, log: &Path) -> String {
     let exe = exe.to_string_lossy();
+    let (description, label) = (w.description(), w.label());
     match m {
         Manager::Systemd => {
-            let rest = args(config, None);
+            let rest = args(w, config, None);
             let mut words = vec![systemd_word(&exe)];
             words.extend(rest.iter().map(|a| systemd_word(a)));
             format!(
-                "# {MARKER}\n[Unit]\nDescription=irsync daemon\n\n[Service]\n\
+                "# {MARKER}\n[Unit]\nDescription={description}\n\n[Service]\n\
                  ExecStart={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
                 words.join(" ")
             )
         }
         Manager::Launchd => {
-            let rest = args(config, Some(log));
+            let rest = args(w, config, Some(log));
             let strings: String = std::iter::once(exe.as_ref())
                 .chain(rest.iter().map(|s| s.as_str()))
                 .map(|s| format!("<string>{}</string>", xml_escape(s)))
                 .collect();
-            let log = xml_escape(&daemon::err_path(log).to_string_lossy());
+            // The web admin keeps no log of its own: launchd's file is it.
+            let out = match w {
+                Which::Daemon => daemon::err_path(log),
+                Which::WebAdmin => log.to_path_buf(),
+            };
+            let log = xml_escape(&out.to_string_lossy());
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                  <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
                  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
                  <!-- {MARKER} -->\n\
                  <plist version=\"1.0\"><dict>\n  \
-                 <key>Label</key><string>org.irsync.daemon</string>\n  \
+                 <key>Label</key><string>{label}</string>\n  \
                  <key>ProgramArguments</key><array>{strings}</array>\n  \
                  <key>RunAtLoad</key><true/>\n  \
                  <key>KeepAlive</key><true/>\n  \
@@ -151,7 +203,7 @@ pub enum Existing {
 /// Looks at the text of the service file (None: no file) for `m`. `home`
 /// stands for a leading `%h`, `$HOME` or `${HOME}` in a systemd unit, as
 /// in the unit irsync's own steps say to write.
-pub fn classify(text: Option<&str>, m: Manager, exe: &Path, home: &Path) -> Existing {
+pub fn classify(w: Which, text: Option<&str>, m: Manager, exe: &Path, home: &Path) -> Existing {
     let Some(text) = text else {
         return Existing::Absent;
     };
@@ -163,7 +215,7 @@ pub fn classify(text: Option<&str>, m: Manager, exe: &Path, home: &Path) -> Exis
         Manager::Launchd => program_arguments(text),
     };
     match words.as_slice() {
-        [first, second, ..] if Path::new(first) == exe && second == "daemon" => {
+        [first, second, ..] if Path::new(first) == exe && second == w.command() => {
             Existing::UsesThisBinary
         }
         _ => Existing::Foreign,
@@ -260,10 +312,6 @@ fn program_arguments(text: &str) -> Vec<String> {
     }
     words
 }
-
-/// The systemd unit's name, and the launchd job's label.
-const UNIT: &str = "irsync";
-const LABEL: &str = "org.irsync.daemon";
 
 /// The service tool `name` (`systemctl`, `loginctl`, `launchctl`), if
 /// there is one. A test-hooks build looks only in the directory
@@ -387,10 +435,10 @@ pub fn service_binary(text: &str, m: Manager, home: &Path) -> Option<PathBuf> {
 /// within `deadline`. systemd: `systemctl --user is-active irsync`; a
 /// stopped or unknown unit is `false`. launchd: whether any domain knows
 /// the job. An error: the tool is missing, or did not answer in time.
-pub fn query(m: Manager, deadline: Duration) -> Result<bool, String> {
+pub fn query(w: Which, m: Manager, deadline: Duration) -> Result<bool, String> {
     match m {
         Manager::Systemd => {
-            let args = ["--user", "is-active", UNIT];
+            let args = ["--user", "is-active", w.unit()];
             let shown = format!("systemctl {}", args.join(" "));
             let exe = tool("systemctl").ok_or("systemctl not found")?;
             let out = exec_until(&exe, &shown, &args, Some(deadline))?;
@@ -412,7 +460,7 @@ pub fn query(m: Manager, deadline: Duration) -> Result<bool, String> {
             for d in launchd_domains() {
                 match run_until(
                     "launchctl",
-                    &["print", &format!("{d}/{LABEL}")],
+                    &["print", &format!("{d}/{}", w.label())],
                     Some(deadline),
                 ) {
                     Ok(_) => return Ok(true),
@@ -451,40 +499,41 @@ fn uid() -> u32 {
     irsync_engine::platform::euid()
 }
 
-/// The domain the launchd job is loaded in, if it is loaded.
-fn launchd_loaded() -> Option<String> {
+/// The domain the launchd job of `w` is loaded in, if it is loaded.
+fn launchd_loaded(w: Which) -> Option<String> {
     launchd_domains()
         .into_iter()
-        .find(|d| run("launchctl", &["print", &format!("{d}/{LABEL}")]).is_ok())
+        .find(|d| run("launchctl", &["print", &format!("{d}/{}", w.label())]).is_ok())
 }
 
 /// Whether the service is running (systemd) or loaded (launchd).
-pub fn is_active(m: Manager) -> bool {
+pub fn is_active(w: Which, m: Manager) -> bool {
     match m {
-        Manager::Systemd => run("systemctl", &["--user", "is-active", "--quiet", UNIT]).is_ok(),
-        Manager::Launchd => launchd_loaded().is_some(),
+        Manager::Systemd => run("systemctl", &["--user", "is-active", "--quiet", w.unit()]).is_ok(),
+        Manager::Launchd => launchd_loaded(w).is_some(),
     }
 }
 
 /// Writes the service file for `exe` under `home`, unless one irsync did
 /// not write is there; one that starts this binary is used as it is.
 fn write_unit(
+    w: Which,
     m: Manager,
     home: &Path,
     exe: &Path,
     config: &Path,
     log: &Path,
 ) -> Result<(), String> {
-    let path = unit_path(home, m);
+    let path = unit_path(w, home, m);
     let old = std::fs::read_to_string(&path).ok();
-    match classify(old.as_deref(), m, exe, home) {
+    match classify(w, old.as_deref(), m, exe, home) {
         Existing::Absent | Existing::Ours => {}
         Existing::UsesThisBinary => return Ok(()),
         Existing::Foreign => {
             return Err(format!("{} was not written by irsync", path.display()));
         }
     }
-    let text = unit_text(m, exe, config, log);
+    let text = unit_text(w, m, exe, config, log);
     if old.as_deref() == Some(text.as_str()) {
         return Ok(());
     }
@@ -502,6 +551,7 @@ fn write_unit(
 /// nothing is written when it is refused. Then the service file is written
 /// (when there is none, or irsync wrote it) and systemd re-reads it.
 pub fn prepare(
+    w: Which,
     m: Manager,
     home: &Path,
     exe: &Path,
@@ -515,10 +565,10 @@ pub fn prepare(
             if !linger.lines().any(|l| l.trim() == "Linger=yes") {
                 run("loginctl", &["enable-linger"])?;
             }
-            write_unit(m, home, exe, config, log)?;
+            write_unit(w, m, home, exe, config, log)?;
             run("systemctl", &["--user", "daemon-reload"])?;
         }
-        Manager::Launchd => write_unit(m, home, exe, config, log)?,
+        Manager::Launchd => write_unit(w, m, home, exe, config, log)?,
     }
     Ok(())
 }
@@ -526,27 +576,28 @@ pub fn prepare(
 /// Starts the service [`prepare`] made ready, and makes it start after a
 /// reboot too; with `restart`, a running one is restarted so the new
 /// binary runs.
-pub fn activate(m: Manager, home: &Path, restart: bool) -> Result<(), String> {
+pub fn activate(w: Which, m: Manager, home: &Path, restart: bool) -> Result<(), String> {
+    let (unit, label) = (w.unit(), w.label());
     match m {
         Manager::Systemd => {
             if restart {
                 // A running unit may have been disabled by hand.
-                run("systemctl", &["--user", "enable", UNIT])?;
-                run("systemctl", &["--user", "restart", UNIT])?;
+                run("systemctl", &["--user", "enable", unit])?;
+                run("systemctl", &["--user", "restart", unit])?;
             } else {
-                run("systemctl", &["--user", "enable", "--now", UNIT])?;
+                run("systemctl", &["--user", "enable", "--now", unit])?;
             }
         }
         Manager::Launchd => {
-            let plist = unit_path(home, m);
+            let plist = unit_path(w, home, m);
             let plist = plist.to_string_lossy();
-            let domain = match launchd_loaded() {
+            let domain = match launchd_loaded(w) {
                 Some(d) => d,
                 None => {
                     // Undoes a `disable` by [`deactivate`], so the agent
                     // loads again at login too.
                     for d in launchd_domains() {
-                        let _ = run("launchctl", &["enable", &format!("{d}/{LABEL}")]);
+                        let _ = run("launchctl", &["enable", &format!("{d}/{label}")]);
                     }
                     let mut errors = Vec::new();
                     let mut loaded = None;
@@ -561,14 +612,14 @@ pub fn activate(m: Manager, home: &Path, restart: bool) -> Result<(), String> {
                     }
                     // Loaded by someone else in the meantime: not an error.
                     loaded
-                        .or_else(launchd_loaded)
+                        .or_else(|| launchd_loaded(w))
                         .ok_or_else(|| errors.join("; "))?
                 }
             };
             if restart {
                 run(
                     "launchctl",
-                    &["kickstart", "-k", &format!("{domain}/{LABEL}")],
+                    &["kickstart", "-k", &format!("{domain}/{label}")],
                 )?;
             }
         }
@@ -589,16 +640,17 @@ pub fn forget(m: Manager) -> Result<(), String> {
 /// too), so a daemon started in the background is the only one. The
 /// service file stays. A launchd agent is also disabled, in every domain
 /// that takes it: with `RunAtLoad` it would load again at the next login.
-pub fn deactivate(m: Manager) -> Result<(), String> {
+pub fn deactivate(w: Which, m: Manager) -> Result<(), String> {
+    let (unit, label) = (w.unit(), w.label());
     match m {
-        Manager::Systemd => run("systemctl", &["--user", "disable", "--now", UNIT]).map(|_| ()),
+        Manager::Systemd => run("systemctl", &["--user", "disable", "--now", unit]).map(|_| ()),
         Manager::Launchd => {
-            if let Some(d) = launchd_loaded() {
-                run("launchctl", &["bootout", &format!("{d}/{LABEL}")])?;
+            if let Some(d) = launchd_loaded(w) {
+                run("launchctl", &["bootout", &format!("{d}/{label}")])?;
             }
             let mut errors = Vec::new();
             for d in launchd_domains() {
-                if let Err(e) = run("launchctl", &["disable", &format!("{d}/{LABEL}")]) {
+                if let Err(e) = run("launchctl", &["disable", &format!("{d}/{label}")]) {
                     errors.push(e);
                 }
             }
@@ -620,11 +672,17 @@ mod tests {
     const HOME: &str = "/h";
 
     fn text(m: Manager, exe: &str) -> String {
-        unit_text(m, Path::new(exe), Path::new(CONFIG), Path::new(LOG))
+        unit_text(
+            Which::Daemon,
+            m,
+            Path::new(exe),
+            Path::new(CONFIG),
+            Path::new(LOG),
+        )
     }
 
     fn classify_as(t: &str, m: Manager) -> Existing {
-        classify(Some(t), m, Path::new(EXE), Path::new(HOME))
+        classify(Which::Daemon, Some(t), m, Path::new(EXE), Path::new(HOME))
     }
 
     #[test]
@@ -645,6 +703,7 @@ mod tests {
     #[test]
     fn systemd_unit_quotes_odd_paths() {
         let t = unit_text(
+            Which::Daemon,
             Manager::Systemd,
             Path::new("/home/a b/it's%/irsync"),
             Path::new("/c d/irsync.toml"),
@@ -663,14 +722,26 @@ mod tests {
     #[test]
     fn systemd_unit_escapes_dollar() {
         let exe = Path::new("/home/a$b/irsync");
-        let t = unit_text(Manager::Systemd, exe, Path::new(CONFIG), Path::new(LOG));
+        let t = unit_text(
+            Which::Daemon,
+            Manager::Systemd,
+            exe,
+            Path::new(CONFIG),
+            Path::new(LOG),
+        );
         assert!(
             t.contains("ExecStart=\"/home/a$$b/irsync\" \"daemon\" \"-vv\" "),
             "{t}"
         );
         let hand = "[Service]\nExecStart=\"/home/a$$b/irsync\" daemon\n";
         assert_eq!(
-            classify(Some(hand), Manager::Systemd, exe, Path::new(HOME)),
+            classify(
+                Which::Daemon,
+                Some(hand),
+                Manager::Systemd,
+                exe,
+                Path::new(HOME)
+            ),
             Existing::UsesThisBinary
         );
     }
@@ -706,6 +777,7 @@ mod tests {
             "{t}"
         );
         let t = unit_text(
+            Which::Daemon,
             Manager::Launchd,
             Path::new("/a&b/irsync"),
             Path::new("/c/x.toml"),
@@ -729,7 +801,7 @@ mod tests {
     fn service_binary_reads_exec_start_and_plist() {
         let exe = Path::new("/opt/irsync");
         for m in [Manager::Systemd, Manager::Launchd] {
-            let t = unit_text(m, exe, Path::new(CONFIG), Path::new(LOG));
+            let t = unit_text(Which::Daemon, m, exe, Path::new(CONFIG), Path::new(LOG));
             assert_eq!(
                 service_binary(&t, m, Path::new(HOME)),
                 Some(PathBuf::from("/opt/irsync")),
@@ -771,11 +843,11 @@ mod tests {
     fn unit_paths() {
         let h = Path::new("/h");
         assert_eq!(
-            unit_path(h, Manager::Systemd),
+            unit_path(Which::Daemon, h, Manager::Systemd),
             Path::new("/h/.config/systemd/user/irsync.service")
         );
         assert_eq!(
-            unit_path(h, Manager::Launchd),
+            unit_path(Which::Daemon, h, Manager::Launchd),
             Path::new("/h/Library/LaunchAgents/org.irsync.daemon.plist")
         );
     }
@@ -784,7 +856,10 @@ mod tests {
     fn classify_absent_and_ours() {
         let exe = Path::new(EXE);
         for m in [Manager::Systemd, Manager::Launchd] {
-            assert_eq!(classify(None, m, exe, Path::new(HOME)), Existing::Absent);
+            assert_eq!(
+                classify(Which::Daemon, None, m, exe, Path::new(HOME)),
+                Existing::Absent
+            );
             assert_eq!(classify_as(&text(m, EXE), m), Existing::Ours);
             // Ours even when it starts another binary: irsync may replace it.
             assert_eq!(classify_as(&text(m, "/usr/bin/irsync"), m), Existing::Ours);
@@ -831,7 +906,13 @@ mod tests {
         }
         // Another home: another binary.
         assert_eq!(
-            classify(Some(howto), sd, Path::new(EXE), Path::new("/other")),
+            classify(
+                Which::Daemon,
+                Some(howto),
+                sd,
+                Path::new(EXE),
+                Path::new("/other")
+            ),
             Existing::Foreign
         );
     }
@@ -847,5 +928,60 @@ mod tests {
         );
         let other = mine.replace("/h/.local", "/usr/local");
         assert_eq!(classify_as(&other, Manager::Launchd), Existing::Foreign);
+    }
+
+    #[test]
+    fn the_web_admin_has_units_of_its_own() {
+        let h = Path::new(HOME);
+        assert_eq!(
+            unit_path(Which::WebAdmin, h, Manager::Systemd),
+            h.join(".config/systemd/user/irsync-web-admin.service")
+        );
+        assert_eq!(
+            unit_path(Which::WebAdmin, h, Manager::Launchd),
+            h.join("Library/LaunchAgents/org.irsync.web-admin.plist")
+        );
+        let exe = Path::new(EXE);
+        let unit = unit_text(
+            Which::WebAdmin,
+            Manager::Systemd,
+            exe,
+            Path::new(CONFIG),
+            Path::new(LOG),
+        );
+        assert!(unit.contains("Description=irsync web admin"), "{unit}");
+        assert!(
+            unit.contains(&format!(
+                "ExecStart=\"{EXE}\" \"web-admin\" \"--config\" \"{CONFIG}\"\n"
+            )),
+            "{unit}"
+        );
+        let plist = unit_text(
+            Which::WebAdmin,
+            Manager::Launchd,
+            exe,
+            Path::new(CONFIG),
+            Path::new(LOG),
+        );
+        assert!(
+            plist.contains("<string>org.irsync.web-admin</string>"),
+            "{plist}"
+        );
+        assert!(plist.contains("<string>web-admin</string>"), "{plist}");
+        // Ours either way; a hand-written unit that runs `web-admin` uses
+        // this binary, one that runs the daemon does not count.
+        assert_eq!(
+            classify(Which::WebAdmin, Some(&unit), Manager::Systemd, exe, h),
+            Existing::Ours
+        );
+        let hand = format!("[Service]\nExecStart={EXE} web-admin\n");
+        assert_eq!(
+            classify(Which::WebAdmin, Some(&hand), Manager::Systemd, exe, h),
+            Existing::UsesThisBinary
+        );
+        assert_eq!(
+            classify(Which::Daemon, Some(&hand), Manager::Systemd, exe, h),
+            Existing::Foreign
+        );
     }
 }

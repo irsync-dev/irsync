@@ -115,8 +115,10 @@ impl Drop for Home {
         if let Some(pid) = self.daemon_pid() {
             let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
         }
-        if let Ok(pid) = std::fs::read_to_string(self.path().join(".fake-service.pid")) {
-            let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+        for f in [".fake-service.pid", ".fake-service-irsync-web-admin.pid"] {
+            if let Ok(pid) = std::fs::read_to_string(self.path().join(f)) {
+                let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+            }
         }
     }
 }
@@ -541,4 +543,58 @@ fn a_client_of_the_name_web_admin_with_another_key_is_left_alone() {
         h.config()["clients"]["web-admin"]["client_id"].as_str(),
         Some(other.as_str())
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_web_admin_runs_as_a_service_beside_the_daemon_and_says_where_to_finish() {
+    let mut h = Home::new();
+    h.systemd = true;
+    let config = h.path().join(".config/irsync/irsync.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[web_admin]\nlisten = \"127.0.0.1:0\"\n");
+    std::fs::write(&config, text).unwrap();
+    let (_, err) = h.ok(&["setup", "--client=no", "--daemon=yes", "--web-admin=yes"]);
+    let unit = h
+        .path()
+        .join(".config/systemd/user/irsync-web-admin.service");
+    let text = std::fs::read_to_string(&unit).unwrap_or_else(|e| panic!("{e}: {err}"));
+    assert!(text.contains("\"web-admin\" \"--config\""), "{text}");
+    assert!(
+        h.service_log()
+            .contains("systemctl --user enable --now irsync-web-admin"),
+        "{}",
+        h.service_log()
+    );
+    assert!(
+        err.contains("made the web admin's self-signed certificate"),
+        "{err}"
+    );
+    assert!(
+        err.contains("started the web admin as a user service"),
+        "{err}"
+    );
+    assert!(err.contains("Finish setup at https://127.0.0.1:"), "{err}");
+    assert!(err.contains("one-time code: "), "{err}");
+    assert!(err.contains("certificate:   SHA-256 "), "{err}");
+
+    // Again: restarted on this build, with a new code.
+    let (_, err) = h.ok(&["setup"]);
+    assert!(err.contains("restarted the web admin"), "{err}");
+    assert!(err.contains("one-time code: "), "{err}");
+
+    let (_, err) = h.ok(&["setup", "--web-admin=no"]);
+    assert!(
+        h.service_log()
+            .contains("systemctl --user disable --now irsync-web-admin"),
+        "{}",
+        h.service_log()
+    );
+    assert!(err.contains("stopped the web admin"), "{err}");
+    assert!(!unit.exists(), "{err}");
+    // The daemon's service stays.
+    assert!(h
+        .path()
+        .join(".config/systemd/user/irsync.service")
+        .exists());
 }

@@ -12,8 +12,8 @@ use super::exports::{name_problem, not_absolute};
 use super::names::{invalid_name, valid_name};
 use super::servers::beside_address;
 use super::settings::{
-    ack_every_problem, listen_problem, parallel_problem, parse_debug_addr, parse_log_size, Ciphers,
-    Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled,
+    ack_every_problem, listen_problem, parallel_problem, parse_debug_addr, parse_log_size,
+    parse_web_listen, Ciphers, Congestion, OtlpProtocol, PqKeyExchange, Relay, Spelled,
 };
 use super::{duration, expand_tilde, keys, line_of, ConfigError};
 use crate::identity::parse_endpoint_id;
@@ -113,6 +113,11 @@ struct RawTelemetry {
 #[serde(deny_unknown_fields)]
 struct RawWebAdmin {
     identity: Option<PathBuf>,
+    #[serde(default, deserialize_with = "de_opt_web_listen")]
+    listen: Option<String>,
+    tls: Option<bool>,
+    cert: Option<PathBuf>,
+    cert_key: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -267,6 +272,13 @@ fn de_opt_debug_addr<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, 
     Ok(Some(s))
 }
 
+/// The web admin's address as written, once [`parse_web_listen`] accepts it.
+fn de_opt_web_listen<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let s = String::deserialize(d)?;
+    parse_web_listen(&s).map_err(serde::de::Error::custom)?;
+    Ok(Some(s))
+}
+
 /// The log size as written, once [`parse_log_size`] accepts it.
 fn de_opt_log_size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let s = String::deserialize(d)?;
@@ -343,6 +355,10 @@ pub fn read_values(text: &str, path: &Path) -> Result<pb::Config, ConfigError> {
         telemetry: raw.telemetry.map(telemetry),
         web_admin: raw.web_admin.map(|w| pb::WebAdmin {
             identity: w.identity.map(path_text),
+            listen: w.listen,
+            tls: w.tls,
+            cert: w.cert.map(path_text),
+            cert_key: w.cert_key.map(path_text),
             ..Default::default()
         }),
         ..Default::default()

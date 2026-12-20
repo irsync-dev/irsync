@@ -807,6 +807,13 @@ pub enum Command {
     /// stderr at warning level (-vv: info, -vvv: debug, -vvvv: trace, -q:
     /// errors only; RUST_LOG overrides).
     Daemon(DaemonArgs),
+    /// Run the web admin: serve the page for managing this machine's
+    /// daemon, until interrupted.
+    ///
+    /// `irsync setup --web-admin=yes` sets it up and runs it as a user
+    /// service. While no password is set it prints the page's address, a
+    /// one-time setup code and its certificate's fingerprint.
+    WebAdmin(WebAdminArgs),
     /// Garbage-collect resume state.
     ///
     /// Removes abandoned partial files and dormant sessions older than 7
@@ -1646,6 +1653,15 @@ pub struct DaemonArgs {
     pub log_size: Option<u64>,
 }
 
+/// `irsync web-admin`.
+#[derive(Debug, clap::Args)]
+pub struct WebAdminArgs {
+    /// Serve the page on this address (`ip:port`, or a port on every
+    /// address; port 0 = pick one) instead of `[web_admin] listen`.
+    #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
+    pub listen: Option<std::net::SocketAddr>,
+}
+
 /// `irsync setup`.
 #[derive(Debug, clap::Args)]
 pub struct SetupArgs {
@@ -1664,6 +1680,11 @@ pub struct SetupArgs {
     /// asked; a machine that has it keeps it.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
     pub web_admin: Option<bool>,
+    /// Forget the web admin's password: its next start prints a new
+    /// one-time code, and the page asks for a new password. A running web
+    /// admin is restarted.
+    #[arg(long)]
+    pub reset_web_password: bool,
     /// Ask nothing: the defaults for what the flags leave (a client, no
     /// daemon).
     #[arg(long)]

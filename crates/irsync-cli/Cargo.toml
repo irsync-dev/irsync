@@ -20,6 +20,7 @@ otel = ["irsync-engine/otel", "irsync-telemetry-sinks/otel"]
 irsync-engine = { workspace = true }
 irsync-client = { workspace = true }
 irsync-daemon = { workspace = true }
+irsync-web = { workspace = true }
 irsync-platform = { workspace = true }
 irsync-man = { workspace = true }
 irsync-telemetry = { workspace = true }

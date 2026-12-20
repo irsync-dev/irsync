@@ -91,6 +91,10 @@ message Daemon {
 message WebAdmin {
   Comment comment = 1; map<string, Comment> key_comments = 2; repeated string tail = 3;
   optional string identity = 4;
+  optional string listen = 5;
+  optional bool tls = 6;
+  optional string cert = 7;
+  optional string cert_key = 8;
 }
 
 message Telemetry {

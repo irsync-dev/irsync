@@ -486,13 +486,14 @@ fn passphrase_value_never_printed() {
 #[cfg(target_os = "linux")]
 #[test]
 fn service_group_with_fake_systemctl() {
-    use irsync_cli::service::{unit_path, unit_text, Manager};
+    use irsync_cli::service::{unit_path, unit_text, Manager, Which};
     let fx = fixture();
     fake_systemctl(&fx.fake_bin, "active");
     let exe = fx.exe.as_path();
-    let unit = unit_path(&fx.home, Manager::Systemd);
+    let unit = unit_path(Which::Daemon, &fx.home, Manager::Systemd);
     std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
     let text = unit_text(
+        Which::Daemon,
         Manager::Systemd,
         exe,
         &fx.config,

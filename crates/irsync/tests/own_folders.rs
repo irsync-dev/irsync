@@ -102,11 +102,13 @@ fn a_key_kept_elsewhere_counts() {
         },
         web_admin: WebAdminSettings {
             identity: tmp.join("web/web_admin_ed25519"),
+            cert_key: tmp.join("tls/web_admin_cert_key.pem"),
+            ..WebAdminSettings::default()
         },
         ..Settings::default()
     };
     let own = OwnFolders::of(&tmp.join("c/irsync.toml"), &settings);
-    for p in ["keys", "a", "c", "s", "s/x", "web"] {
+    for p in ["keys", "a", "c", "s", "s/x", "web", "tls"] {
         assert!(own.conflict(&tmp.join(p)).is_some(), "{p}");
     }
     assert_eq!(own.conflict(&tmp.join("b")), None);
