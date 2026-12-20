@@ -242,8 +242,8 @@ and the `.rpm` alike.
 - **Bad:** musl's default memory allocator can be slow under heavy
   multithreaded allocation. Measuring that, and switching to another
   allocator such as mimalloc if needed, was named a follow-up and not
-  part of the work. Done since: `irsync` uses mimalloc ([ADR-0024](ADR-0024-performance-and-durability-defaults.md),
-  decision 14).
+  part of the work. Measured since: mimalloc saves a daemon CPU but costs a client
+  too much memory, so musl's stays ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
 
 ### Two programs in one release package (2026-11-11)
 
@@ -672,8 +672,8 @@ only one.
 - **Dependencies:** cargo dist 0.34.0, nfpm, `apt-ftparchive`,
   `createrepo_c` and, for FreeBSD, `vmactions/freebsd-vm`. The FreeBSD
   work added the `sysinfo` crate for the open-file count.
-- **Performance:** musl's allocator cost a daemon about 11% more CPU on a
-  large push, so `irsync` uses mimalloc ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
+- **Performance:** musl's allocator costs a daemon about 11% more CPU on a
+  large push, but mimalloc costs a client too much memory ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
 - **Documentation:** `book/src/contributing/releasing.md` is the guide.
   The README and the book's introduction list the ways to install.
 
