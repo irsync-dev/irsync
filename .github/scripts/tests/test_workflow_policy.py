@@ -18,6 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 # How CI runs these tests: under uv, with the PyYAML tests/uv.lock pins.
+# The first step of CI: one of the script tests, alone. It needs neither the
+# PyYAML nor the minisign of the others.
+ADR_CHECK = "python3 .github/scripts/tests/test_adr_numbers.py"
 SCRIPT_TESTS = ("uv run --locked --project .github/scripts/tests "
                 "python -m unittest discover -s .github/scripts/tests")
 
@@ -377,6 +380,21 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertNotIn("paths-ignore", on["pull_request"] or {})
         self.assertIn("paths-ignore", on["push"])
 
+    def test_a_wrong_adr_number_stops_every_other_job(self):
+        # The check is the first step after the checkout of `changes`, which
+        # every other job needs. A job whose `if` has always() or the like
+        # would start all the same; only ci-result may.
+        j = jobs(self.ci)
+        step = j["changes"]["steps"][1]
+        self.assertEqual(step["run"], ADR_CHECK)
+        self.assertEqual(step["if"], j["changes"]["steps"][0]["if"])
+        self.assertNotIn("needs", j["changes"])
+        for name in set(j) - {"changes", "ci-result"}:
+            with self.subTest(name):
+                needs = j[name].get("needs", [])
+                self.assertIn("changes", [needs] if isinstance(needs, str) else needs)
+                self.assertNotRegex(j[name].get("if", ""), r"(always|cancelled|failure)\(\)")
+
     def test_every_pull_request_checks_the_release_notes(self):
         # A Markdown-only pull request skips the builds, and with them the
         # test that reads CHANGELOG.md. The `changes` job always runs.
@@ -453,10 +471,9 @@ class CiWorkflowTests(unittest.TestCase):
 
     def test_shellcheck_in_ci_on_every_change(self):
         # site/install.sh is a shell script, and a site-only pull request
-        # skips the jobs that wait for `changes`; this one must not.
+        # skips the jobs whose `if` asks `changes` for code; this one must not.
         self.ci_script_runs("shell-scripts", '["shellcheck", *files]')
         job = jobs(self.ci)["shellcheck"]
-        self.assertNotIn("needs", job)
         self.assertNotIn("if", job)
 
     def test_jobs_running_the_script_tests_install_minisign(self):
@@ -484,6 +501,8 @@ class CiWorkflowTests(unittest.TestCase):
                                    if not line.lstrip().startswith("#"))
                         for st in job.get("steps") or []]
                 for i, run in enumerate(runs):
+                    if run.strip() == ADR_CHECK:
+                        continue
                     if (".github/scripts/tests" in run or "tools/ci.sh workflows" in run
                             or "tools/ci.sh check" in run):
                         found.append((name, job_id))
@@ -510,7 +529,7 @@ class CiWorkflowTests(unittest.TestCase):
             for job_id, job in jobs(wf).items():
                 for st in job.get("steps") or []:
                     run = st.get("run", "")
-                    if ".github/scripts/tests" in run:
+                    if ".github/scripts/tests" in run and run.strip() != ADR_CHECK:
                         found.append((name, job_id))
                         self.assertIn(SCRIPT_TESTS, run, name)
         self.assertIn(("release-tooling.yml", "scripts"), found)
