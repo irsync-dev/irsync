@@ -242,7 +242,8 @@ and the `.rpm` alike.
 - **Bad:** musl's default memory allocator can be slow under heavy
   multithreaded allocation. Measuring that, and switching to another
   allocator such as mimalloc if needed, was named a follow-up and not
-  part of the work.
+  part of the work. Done since: `irsync` uses mimalloc ([ADR-0024](ADR-0024-performance-and-durability-defaults.md),
+  decision 14).
 
 ### Two programs in one release package (2026-11-11)
 
@@ -626,8 +627,6 @@ only one.
 
 ### Open points
 
-- musl's allocator under heavy multithreaded allocation has not been
-  measured for this purpose. Named a follow-up on 2026-11-11.
 - Tag protection for `v*` was "recommended but not required" on
   2026-11-11. It is required now (the `Release tags` ruleset).
 - FreeBSD as a fourth release target (approach B) waits until a few
@@ -673,7 +672,8 @@ only one.
 - **Dependencies:** cargo dist 0.34.0, nfpm, `apt-ftparchive`,
   `createrepo_c` and, for FreeBSD, `vmactions/freebsd-vm`. The FreeBSD
   work added the `sysinfo` crate for the open-file count.
-- **Performance:** None measured. The musl allocator is an open point.
+- **Performance:** musl's allocator cost a daemon about 11% more CPU on a
+  large push, so `irsync` uses mimalloc ([ADR-0024](ADR-0024-performance-and-durability-defaults.md), decision 14).
 - **Documentation:** `book/src/contributing/releasing.md` is the guide.
   The README and the book's introduction list the ways to install.
 
@@ -787,7 +787,6 @@ Still open or seen since on FreeBSD:
   check and the single-deploy-key rule could then go.
 - cargo dist can make a draft release, or can build on FreeBSD:
   `release-yml.sh` or the `freebsd-build` job could shrink.
-- The musl allocator shows up in a measurement.
 - Old release branches pile up and need deleting.
 
 ## References
