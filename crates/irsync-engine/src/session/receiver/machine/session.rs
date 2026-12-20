@@ -194,3 +194,137 @@ impl RecvSession {
         }
     }
 }
+
+#[cfg(test)]
+mod model;
+
+/// The rows of "The session on the receiver" that decide where it stands,
+/// one test per row or two.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn planned(paranoid: bool, links: bool) -> RecvSession {
+        let mut s = RecvSession::new(paranoid, links);
+        s.step(Event::PlannerFinished);
+        s.step(Event::ListingEnd);
+        assert_eq!(s.st(), St::Transferring);
+        s
+    }
+
+    #[test]
+    fn a_complete_stored_plan_is_resumed_without_listings() {
+        assert_eq!(begin(true, true, false, false), Begin::ResumePlan);
+        let mut s = RecvSession::new(false, false);
+        assert_eq!(s.step(Event::Resumed), Step::Nothing);
+        assert_eq!(s.st(), St::Transferring);
+        assert!(s.listed());
+    }
+
+    #[test]
+    fn any_other_start_lists_and_plans() {
+        // A new session, an incomplete stored plan, --delete*, a dry run.
+        for (resumed, complete, delete, dry_run) in [
+            (false, false, false, false),
+            (false, true, false, false),
+            (true, false, false, false),
+            (true, true, true, false),
+            (true, true, false, true),
+        ] {
+            assert_eq!(
+                begin(resumed, complete, delete, dry_run),
+                Begin::Plan,
+                "{resumed} {complete} {delete} {dry_run}"
+            );
+        }
+        assert_eq!(RecvSession::new(true, true).st(), St::Planning);
+    }
+
+    #[test]
+    fn listing_end_while_the_planner_runs_is_noted() {
+        let mut s = RecvSession::new(false, false);
+        assert_eq!(s.step(Event::ListingEnd), Step::Nothing);
+        assert!(s.listed());
+        assert_eq!(s.st(), St::Planning);
+    }
+
+    #[test]
+    fn listing_end_and_the_planner_finished_in_either_order_complete_the_plan() {
+        let complete = Step::Run {
+            delete_before: false,
+            mark_complete: true,
+        };
+        let mut s = RecvSession::new(false, false);
+        s.step(Event::ListingEnd);
+        assert_eq!(s.step(Event::PlannerFinished), complete);
+        assert_eq!(s.st(), St::Transferring);
+        let mut s = RecvSession::new(false, false);
+        assert_eq!(s.step(Event::PlannerFinished), Step::Nothing);
+        assert_eq!(s.step(Event::ListingEnd), complete);
+        assert_eq!(s.st(), St::Transferring);
+    }
+
+    #[test]
+    fn delete_before_waits_for_the_senders_listing_end() {
+        let mut s = RecvSession::new(false, false);
+        assert_eq!(s.step(Event::DeleteBeforeReady), Step::Nothing);
+        assert_eq!(
+            s.step(Event::ListingEnd),
+            Step::Run {
+                delete_before: true,
+                mark_complete: false
+            }
+        );
+        // After it: at once.
+        let mut s = RecvSession::new(false, false);
+        s.step(Event::ListingEnd);
+        assert_eq!(
+            s.step(Event::DeleteBeforeReady),
+            Step::Run {
+                delete_before: true,
+                mark_complete: false
+            }
+        );
+    }
+
+    #[test]
+    fn nothing_finishes_while_planning() {
+        let mut s = RecvSession::new(false, false);
+        assert_eq!(s.step(Event::Idle), Step::Nothing);
+        s.step(Event::PlannerFinished);
+        assert_eq!(s.step(Event::Idle), Step::Nothing);
+    }
+
+    #[test]
+    fn transferring_with_no_check_due_finishes_once_idle() {
+        let mut s = planned(false, false);
+        assert_eq!(s.step(Event::Idle), Step::Finish);
+        assert_eq!(s.st(), St::Finishing);
+        // Finishing: nothing more to decide.
+        assert_eq!(s.step(Event::Idle), Step::Nothing);
+    }
+
+    #[test]
+    fn the_checks_run_between_transferring_and_finishing() {
+        let mut s = planned(true, true);
+        assert_eq!(s.step(Event::Idle), Step::SendRecheck);
+        assert_eq!(s.step(Event::Idle), Step::Nothing);
+        assert_eq!(s.step(Event::Check(CheckEvent::RecheckDone)), Step::Take);
+        assert_eq!(s.step(Event::Idle), Step::AskLinks);
+        assert_eq!(s.step(Event::Check(CheckEvent::LinksChecked)), Step::Take);
+        assert_eq!(s.step(Event::Idle), Step::Finish);
+    }
+
+    #[test]
+    fn a_check_frame_out_of_place_is_a_protocol_error() {
+        let mut s = RecvSession::new(true, true);
+        let e = s.take(CheckEvent::RecheckDone).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "protocol error: RecheckDone outside the final re-check"
+        );
+        let mut s = planned(false, true);
+        s.step(Event::Idle);
+        assert!(s.take(CheckEvent::LinkChanged).is_ok());
+    }
+}

@@ -612,12 +612,15 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 | Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
 
-In the code, `EndChecks::step` (in `session/receiver/machine.rs`) decides
-the rows that run once nothing is in flight: which check comes next, and
-whether a `RecheckChanged`, `RecheckDone`, `LinkChanged` or `LinksChecked`
-may arrive now. Its tests go through those rows one by one, and a property
-test runs random sequences of these events through it and through a model
-of the rows (ADR-0061).
+In the code, `begin` and `RecvSession::step` (in
+`session/receiver/machine/session.rs`) decide where the session stands: how
+it starts, when the plan is complete, when a `--delete-before` pass runs,
+and when it finishes. `EndChecks::step` (in `session/receiver/machine.rs`)
+decides the rows that run once nothing is in flight: which check comes next,
+and whether a `RecheckChanged`, `RecheckDone`, `LinkChanged` or
+`LinksChecked` may arrive now. Their tests go through those rows one by one,
+and property tests run random sequences of these events through them
+(ADR-0061).
 
 At Done the client's exit code is 25 if `--max-delete` stopped deletions,
 else 23 if any path failed (a refused deletion and an incomplete listing
