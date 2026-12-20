@@ -67,11 +67,14 @@ def die(msg):
     sys.exit(1)
 
 
+USAGE = ("usage: image.sh context ARCHIVES OUT\n"
+         "       image.sh build CONTEXT VERSION REVISION EPOCH (--push IMAGE | --load NAME) "
+         "[--builder NAME]\n"
+         "       image.sh smoke REF VERSION")
+
+
 def usage():
-    print("usage: image.sh context ARCHIVES OUT\n"
-          "       image.sh build CONTEXT VERSION REVISION EPOCH (--push IMAGE | --load NAME) "
-          "[--builder NAME]\n"
-          "       image.sh smoke REF VERSION", file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     sys.exit(2)
 
 
@@ -228,7 +231,7 @@ def smoke(argv):
 
 def main(argv):
     if argv in (["-h"], ["--help"]):
-        print(__doc__.strip())
+        print(f"{USAGE}\n\n{__doc__.strip()}")
         return
     if not argv:
         usage()
