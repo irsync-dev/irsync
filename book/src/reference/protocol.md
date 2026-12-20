@@ -769,7 +769,8 @@ second offer.
 | Receiving | a new chunk list is complete | Closes the writer and records its progress; opens for the new list | Opening |
 | Verifying | the `.part` is verified, and no newer list has started | Sends `MayPlace` with the list's number | Confirming |
 | Verifying | the `.part` is verified, but a newer list has started | Deletes the `.part`; opens for the newer list once it is complete | Opening, or Requested |
-| Verifying | the whole-file hash does not match, the first time | Sends `FileAck` `HASH_MISMATCH`; keeps the `.part` for the next list to adopt [#811] | Requested, or Opening if a newer list is waiting |
+| Verifying | the whole-file hash does not match, the first time, and no newer list has started | Sends `FileAck` `HASH_MISMATCH`; keeps the `.part` for the next list to adopt | Requested |
+| Verifying | the whole-file hash does not match, but a newer list has started | Sends nothing: `FileAck` names no list, and the sender would take it as a mismatch of the newer one. Not counted; keeps the `.part` for the newer list to adopt, and opens for it once it is complete | Opening, or Requested |
 | Verifying | the whole-file hash does not match a second time | Sends `FileAck` `HASH_MISMATCH`; records the error | Failed |
 | Verifying | the check fails for another reason, such as `--fsync` | Sends `FileAck` `WRITE_ERROR` | Failed |
 | Confirming | `PlaceVerdict`, unchanged, about the current list | Starts placing | Placing |

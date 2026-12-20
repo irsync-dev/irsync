@@ -1354,7 +1354,14 @@ impl Receiver {
                     .await;
             }
             (FileStep::Confirm, Ok(v)) => self.confirm(file_id, Held::Writer(v, received)),
-            (FileStep::Mismatch { give_up, then }, Err(_)) => {
+            // The same for a mismatch: nothing is held, and the `.part`
+            // stays for the newer list to adopt (#811).
+            (FileStep::Discard { then }, Err(_)) => {
+                f.received_before += received;
+                tracing::info!(path = ?f.path, "whole-file hash mismatch of an older chunk list");
+                self.drop_held(file_id, None, then).await;
+            }
+            (FileStep::Mismatch { give_up }, Err(_)) => {
                 f.received_before += received;
                 tracing::info!(path = ?f.path, give_up, "whole-file hash mismatch");
                 self.ack(
@@ -1365,9 +1372,6 @@ impl Receiver {
                 if give_up {
                     let msg = "whole-file hash mismatch after retry".to_string();
                     self.fail(file_id, None, msg).await;
-                } else if let Some(o) = then {
-                    // The partial stays; the fresh chunk list adopts it.
-                    self.open(file_id, o).await;
                 }
             }
             (FileStep::Fail, Err(e)) => {
