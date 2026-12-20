@@ -21,8 +21,13 @@ fn script(shell: &str) -> String {
 }
 
 /// Has the shell itself read the script without running it (`-n`), when
-/// that shell is installed here.
+/// that shell is installed here. Not on Windows: these shells are for Unix,
+/// and a `bash` found there is WSL's or Git Bash, which fail on their own.
 fn parses_in(shell: &str, script: &str) {
+    if cfg!(windows) {
+        eprintln!("skipping: {shell} -n on Windows");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("script");
     std::fs::write(&path, script).unwrap();
