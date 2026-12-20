@@ -408,6 +408,13 @@ cargo test -p irsync-netstress -- --include-ignored
   from the landing page.
 - **Formatting is checked on push** by `.githooks/pre-push`. Install it once
   per clone: `git config core.hooksPath .githooks`.
+- **The web admin's page is checked in** (`crates/irsync-web/app`), built
+  from the workspace in `web/` (ADR-0059), which has a `Cargo.lock` of its
+  own and is not part of `cargo test --workspace`. After a change under
+  `web/`, to `crates/irsync-web-api`, or to `site/tokens.json` or
+  `site/package-lock.json`, rebuild it on Linux with
+  `tools/build-web-app.sh` and commit it. `tools/ci.sh web-app` runs the
+  checks of `web/` and fails when the page differs from a fresh build.
 - **The Windows text man pages are checked in** (`crates/irsync-man/pages`)
   and must match the book. After a change to a chapter named in
   `tools/build-man.py` or to `packaging/man/`, rebuild them with

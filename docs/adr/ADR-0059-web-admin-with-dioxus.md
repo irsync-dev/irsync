@@ -201,7 +201,9 @@ view, with HTML and CSS in all of them.
 - **Good:** as G, and the same components can serve desktop and mobile
   apps later. A native app could link `irsync-client` directly. Server
   functions let the page call Rust functions in the web admin with shared
-  types, so there is no separate API format to maintain.
+  types, so there is no separate API format to maintain. (The page uses
+  plain JSON calls with shared types instead: see "How the page is built
+  and shipped".)
 - **Bad:** its own build tool, `dx`, which is large to pin. Mobile support
   is its youngest part. A few hundred KB of WebAssembly. Linux desktop
   apps run on WebKitGTK, the weakest of the web views.
@@ -326,16 +328,31 @@ keyboard use. The page itself needs script; it is an app.
 
 ### How the page is built and shipped
 
-- Two new crates (ADR-0038: one job per crate). `irsync-web-ui` holds the
-  Dioxus components, and gets its data through a Rust trait, never from
-  server functions directly. `irsync-web` holds the web admin: the HTTPS
-  server, the login, and the server functions that implement that trait
-  for the browser. Each server function opens or reuses an admin session
-  to the daemon through `irsync-client`'s admin code. A desktop or mobile
-  app later implements the same trait with `irsync-client` directly, and
-  reuses the components unchanged. (Builder's call, 2026-12-20: the
-  maintainer wants the components reused, and moving every component to
-  a trait later would touch all of them.)
+- `irsync-web-ui` holds the Dioxus components, and gets its data through
+  a Rust trait. `irsync-web` holds the web admin: the HTTPS server, the
+  login, and the JSON calls the page makes. Each call that reaches the
+  daemon opens an admin session through `irsync-client`'s admin code.
+  `irsync-web-api` holds the calls' paths and their request and reply
+  types, which the server and the page both use, so the two cannot drift
+  apart. In the browser, the page implements the trait with those calls.
+  A desktop or mobile app later implements the same trait with
+  `irsync-client` directly, and reuses the components unchanged.
+  (Builder's call, 2026-12-20: the maintainer wants the components reused,
+  and moving every component to a trait later would touch all of them.)
+- **Amended 2026-12-20, during #961: plain JSON calls, not Dioxus server
+  functions.** The spike (#956) found that server functions bring
+  Dioxus's server half into the `irsync` binary: about 200 more crates,
+  19 of them in a second version, each an exception in `deny.toml`. Its
+  router also serves the page from a folder on disk, which the web admin
+  would have to work around. The shared types of `irsync-web-api` keep
+  what server functions were chosen for (one definition of each call, in
+  Rust, on both sides), and the server stays the plain axum one. So Dioxus
+  is only in the page's build, never in the binary's dependencies. The
+  maintainer chose this on 2026-12-20.
+- The page lives in `web/`, a workspace of its own with its own
+  `Cargo.lock`, like `fuzz/`. In the main workspace, features and crate
+  hashes differed by host system, and the build did not give the same
+  bytes everywhere (#956).
 - The app is built to WebAssembly with `dx` at a version pinned in
   `tools/dev-setup.py`, like every other tool (ADR-0030). Its stylesheet
   is built with the site's Tailwind and daisyUI, from the site's

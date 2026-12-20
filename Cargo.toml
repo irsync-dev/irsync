@@ -41,6 +41,7 @@ fileset = { path = "crates/fileset", version = "0.1.0-beta.11.dev" }
 filegen = { path = "crates/filegen", version = "0.1.0-beta.11.dev" }
 irsync-stress = { path = "crates/irsync-stress", version = "0.1.0-beta.11.dev" }
 irsync-web = { path = "crates/irsync-web", version = "0.1.0-beta.11.dev" }
+irsync-web-api = { path = "crates/irsync-web-api", version = "0.1.0-beta.11.dev" }
 prost = "0.14"
 prost-reflect = "0.16"
 prost-build = "0.14"

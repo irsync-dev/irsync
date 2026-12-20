@@ -1090,9 +1090,9 @@ it.
 
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
 the web admin restarts. After a wrong code or password, an address waits 1
-second before its next try counts, then 2, 4 and so on, up to an hour. The
-page itself comes in a later version; until then the web admin shows a
-placeholder.
+second before its next try counts, then 2, 4 and so on, up to an hour. Logged
+in, the page shows the server's id and its shared folders. Sharing folders and
+connecting devices from the page comes in a later version.
 
 --config PATH
 

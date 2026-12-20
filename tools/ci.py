@@ -53,6 +53,12 @@ local run and CI run the same commands.
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
                  does not compile there before CI does; only when named
+  web-app        the web admin's page (web/, ADR-0059): formatting, clippy
+                 (also for WebAssembly), its tests, cargo deny on its
+                 dependencies, and tools/build-web-app.sh --check, which
+                 builds it and compares it with crates/irsync-web/app;
+                 Linux only, where the build gives the same bytes; only
+                 when named
   quick          what a change needs before work goes on: formatting, clippy,
                  the unit tests of the crates it touches and the integration
                  test files it touches, stopped after 30 s. CI runs the rest
@@ -107,7 +113,7 @@ ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check",
 # Every job a name may ask for: ALL_JOBS, then those that run only on their
 # own system or only when named.
 JOBS = [*ALL_JOBS, "freebsd-build", "freebsd-cross", "script-tests", "fuzz", "miri", "typecheck",
-        "quick", "coverage"]
+        "quick", "coverage", "web-app"]
 
 # True when this Python is a Windows program. Git Bash turns an argument
 # such as //c into /c for a Windows program it starts; this Python starts
@@ -361,6 +367,22 @@ def needs_fuzz_build():
 
 def needs_fuzz():
     needs_fuzz_build()
+
+
+def needs_web_app():
+    if os_name != "Linux":
+        err("ci.sh: web-app runs on Linux only: the page's build gives other bytes elsewhere")
+        global missing
+        missing = True
+        return
+    need("uv", ["uv", "--version"])
+    need("cargo-deny", ["cargo", "deny", "--version"])
+    need("npm", ["npm", "--version"])
+    with open("tools/dev-setup.py") as f:
+        pin = re.search(r'^DX_PIN = "(.*)"$', f.read(), re.M).group(1)
+    need(f"dx {pin}", ["sh", "-c", f'dx --version | grep -q "^dioxus {pin} "'])
+    need("the Rust target wasm32-unknown-unknown",
+         ["sh", "-c", "rustup target list --installed | grep -qx wasm32-unknown-unknown"])
 
 
 def needs_miri():
@@ -922,6 +944,23 @@ def fuzz_target_triple():
     was itself built for, and its release binary for Linux is a musl build,
     which the address sanitizer does not support."""
     return lines_after(output(["rustup", "run", nightly, "rustc", "-vV"]), "host: ")
+
+
+def job_web_app():
+    """The web admin's page, a workspace of its own in web/: formatting,
+    clippy for the host (the tests) and for WebAssembly (the page), its
+    tests, its dependencies against deny.toml (duplicate versions aside:
+    Dioxus brings its own, and none of them reach the irsync binary), and
+    a fresh build compared with the one checked in."""
+    web = ["--manifest-path", "web/Cargo.toml"]
+    run(["cargo", "fmt", *web, "--all", "--check"])
+    run(["cargo", "clippy", "--locked", *web, "--workspace", "--all-targets", "--", "-D", "warnings"])
+    run(["cargo", "clippy", "--locked", *web, "-p", "irsync-web-app", "--target",
+         "wasm32-unknown-unknown", "--", "-D", "warnings"])
+    run(["cargo", "test", "--locked", *web, "--workspace"])
+    run(["cargo", "deny", "--locked", *web, "--config", "deny.toml", "check", "advisories", "licenses",
+         "sources"])
+    run([stand_in("tools/build-web-app.sh"), "--check"])
 
 
 def job_fuzz_build():
@@ -1723,7 +1762,7 @@ def main(argv):
         elif arg in JOBS:
             jobs += f" {arg}"
         else:
-            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross script-tests fuzz miri typecheck quick coverage)")
+            err(f"ci.sh: unknown job '{arg}' (jobs: {' '.join(ALL_JOBS)} freebsd-build freebsd-cross script-tests fuzz miri typecheck quick coverage web-app)")
             return 2
     if base is None:
         base = "origin/main"

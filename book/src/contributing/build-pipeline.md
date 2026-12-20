@@ -224,7 +224,7 @@ system:
 | FreeBSD | the macOS list, then `freebsd-build` |
 | Windows (Git Bash) | `check` |
 
-`quick`, `fuzz`, `miri`, `typecheck` and `freebsd-cross` run only when named. Every job is one
+`quick`, `fuzz`, `miri`, `typecheck`, `web-app` and `freebsd-cross` run only when named. Every job is one
 function, `job_NAME`, in `tools/ci.py`; the rest of this section goes
 through them.
 
@@ -441,6 +441,7 @@ fb: "fuzz-build (Linux)" {
 | `script-tests` | the tests of `workflows` alone, for Windows | when code changed, as `windows-scripts` |
 | `shell-scripts` | shellcheck findings in any shell script | always |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
+| `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
 | `release-build` | a broken release build or archive | when code changed |
 | `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
 | `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |
@@ -545,6 +546,7 @@ builds: "Only when code changed" {
   l1: "release build\nx86_64 linux musl\n3-5 min"
   l2: "release build\naarch64 linux musl\n2-3 min"
   fuzz: "fuzz-build\n2-7 min"
+  web: "web-app\nubuntu-latest"
   w1: "release build\nx86_64 windows\n4-6 min"
   w2: "release build\naarch64 windows\n11-12 min"
   ws: "windows-scripts\n.github/scripts/tests\nwindows-2025"

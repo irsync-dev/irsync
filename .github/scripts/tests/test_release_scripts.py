@@ -1725,6 +1725,14 @@ class CodeChangedTests(unittest.TestCase):
             self.write(path, "changed\n")
             self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
 
+    def test_web_app_inputs_in_the_site_are_code(self):
+        # tools/build-web-app.sh builds the web admin's page with these, and
+        # CI compares it.
+        for path in ["site/tokens.json", "site/package-lock.json", "site/tools/gen_tokens.py"]:
+            base = self.git("rev-parse", "HEAD")
+            self.write(path, "changed\n")
+            self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
+
     def test_other_book_chapter_is_not_code(self):
         self.write("book/src/reference/metrics.md", "changed\n")
         self.assertEqual(self.changed(self.base, self.commit())["code"], "false")

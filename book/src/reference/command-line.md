@@ -674,8 +674,8 @@ beside the web admin's key, never in `irsync.toml`.
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
 the web admin restarts. After a wrong code or password, an address waits 1
 second before its next try counts, then 2, 4 and so on, up to an hour.
-The page itself comes in a later version; until then the web admin shows a
-placeholder.
+Logged in, the page shows the server's id and its shared folders. Sharing
+folders and connecting devices from the page comes in a later version.
 
 | Flag | Meaning |
 | --- | --- |

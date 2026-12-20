@@ -1,0 +1,5 @@
+# dx's settings for the page; tools/build-web-app.sh runs dx.
+[application]
+
+[web.app]
+title = "irsync web admin"

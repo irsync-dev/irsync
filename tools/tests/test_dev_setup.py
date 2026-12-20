@@ -435,6 +435,8 @@ exit 0""")
             arms.append(f'*jgm/pandoc*{plat}*) name=pandoc; pin={self.pandoc_pin()}; sha={sha} ;;')
         for plat, sha in self.d2_hashes().items():
             arms.append(f'*terrastruct/d2*{plat}*) name=d2; pin={self.d2_pin()}; sha={sha} ;;')
+        for plat, sha in self.dx_hashes().items():
+            arms.append(f'*DioxusLabs/dioxus*{plat}*) name=dx; pin={self.dx_pin()}; sha={sha} ;;')
         curl = """out=; url=
 while [ $# -gt 0 ]; do
   case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
@@ -500,10 +502,10 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertRegex(out, rf"ok +{crate} {re.escape(pin)}\n")
         self.assertNotIn("install", calls)
         for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "zizmor", "dist", "mdbook", "mdbook-d2",
-                  "actionlint", "shellcheck", "d2", "pandoc"]:
+                  "actionlint", "shellcheck", "d2", "pandoc", "dx"]:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
-        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 12)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 13)
 
     # The pandoc the text man pages are held to (#585): downloaded and
     # checked like the tools above, next to a system pandoc of any version.
@@ -531,6 +533,23 @@ echo "$sha" > "$HOME/expected-hash"
         with open(CORE) as f:
             want = re.search(r'"mdbook-d2:x86_64-unknown-linux-musl": "([0-9a-f]{64})",', f.read()).group(1)
         self.assertIn(f"MDBOOK_D2_SHA256: {want}\n", text)
+
+    def dx_pin(self):
+        with open(CORE) as f:
+            return re.search(r'^DX_PIN = "(.*)"$', f.read(), re.M).group(1)
+
+    def dx_hashes(self):
+        with open(CORE) as f:
+            body = re.search(r"^DX_SHA256 = \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
+        return dict(re.findall(r'^ +"(\S+)": "([0-9a-f]{64})",$', body, re.M))
+
+    def test_ci_installs_the_same_dx(self):
+        # ci.yml's web-app job compares the page's build, so it must use the
+        # dx a developer's machine gets, checked against the same hash.
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+            wf = f.read()
+        self.assertIn(f"DX_VERSION: {self.dx_pin()}\n", wf)
+        self.assertIn(f"DX_SHA256: {self.dx_hashes()['x86_64-unknown-linux-musl']}\n", wf)
 
     def test_mdbook_d2_already_there_is_taken_as_it_is(self):
         # It prints no version, so any copy on PATH counts, and is not
@@ -731,7 +750,8 @@ rm -rf "$d"
             actionlint=f"echo {self.actionlint_pin()}",
             shellcheck=self.fake_shellcheck(self.shellcheck_pin()),
             pandoc=f"echo pandoc {self.pandoc_pin()}",
-            d2=f"echo v{self.d2_pin()}", **{"mdbook-d2": "exit 2"})
+            d2=f"echo v{self.d2_pin()}", dx=f"echo 'dioxus {self.dx_pin()} (a616002)'",
+            **{"mdbook-d2": "exit 2"})
         self.assertNotIn("curl called", out)
         self.assertNotIn("install", calls)
         self.assertNotRegex(out, r"missing +(cargo-|mdbook|actionlint|shellcheck|zizmor)")

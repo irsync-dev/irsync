@@ -635,6 +635,62 @@ jobs:
       - name: Build the fuzz targets and run their seeds
         run: tools/ci.sh fuzz-build
 
+  # The web admin's page (web/, ADR-0059): its checks, and a fresh build
+  # compared with the one checked in under crates/irsync-web/app, which only
+  # Linux builds to the same bytes. dx downloads the wasm-bindgen and
+  # binaryen versions it is built for.
+  web-app:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DX_VERSION: 0.7.12
+      DX_SHA256: a0f51fb50f6bd5d9238906fb2614268ad42c5a576bab62baecc92e2f1821f566
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (the version in rust-toolchain.toml) and the WebAssembly target
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: web
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install cargo-deny and uv
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.20.2,uv@0.13.8
+          fallback: none
+      # dx, at the version and hash tools/dev-setup.py pins.
+      - name: Install dx
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/dx.tar.gz" \
+            "https://github.com/DioxusLabs/dioxus/releases/download/v${DX_VERSION}/dx-x86_64-unknown-linux-musl.tar.gz"
+          echo "$DX_SHA256  $RUNNER_TEMP/dx.tar.gz" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/dx"
+          tar -xzf "$RUNNER_TEMP/dx.tar.gz" -C "$RUNNER_TEMP/dx" dx
+          echo "$RUNNER_TEMP/dx" >> "$GITHUB_PATH"
+      - name: Check the page and compare its build
+        run: tools/ci.sh web-app
+
   # The licenses of every crate in Cargo.lock, for every platform: the deny
   # job looks only at the platforms irsync is built for. A failure here
   # shows on a pull request without blocking it (continue-on-error), but it
@@ -698,7 +754,7 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, deny-license-check, dependency-review, site]
+    needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, web-app, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
