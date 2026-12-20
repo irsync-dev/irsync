@@ -1,10 +1,13 @@
 # Install irsync @VERSION@ for this account on Windows: irsync.exe and
 # fileset.exe into %LOCALAPPDATA%\Programs\irsync, which it adds to your user
 # PATH, and the book, with the manual pages as HTML inside it, into its
-# doc\book folder, where irsync man finds them.
+# doc\book folder, where irsync man finds them. Tab completion for both goes
+# into shell\irsync.ps1 there, which one line in each PowerShell profile
+# loads (ADR-0054): Windows PowerShell's, and PowerShell 7's when it is
+# installed.
 #
 #   & .\irsync-installer.ps1                  install
-#   & .\irsync-installer.ps1 -NoModifyPath    install, but leave PATH alone
+#   & .\irsync-installer.ps1 -NoModifyPath    install, but leave PATH and the profiles alone
 #   & .\irsync-installer.ps1 -Uninstall       remove what the installer placed
 #   & .\irsync-installer.ps1 -From DIR        install from an unpacked release zip
 #   & .\irsync-installer.ps1 -Help
@@ -27,7 +30,8 @@
 # downloading it (the checksum is still checked). For tests only:
 # IRSYNC_INSTALLER_ENVIRONMENT_KEY names a registry key (as HKCU:\Software\X)
 # that holds the user PATH instead of HKCU:\Environment; Windows is not told
-# of a change to it.
+# of a change to it. IRSYNC_INSTALLER_DOCUMENTS names a folder that stands for
+# Documents, where the PowerShell profiles are.
 [CmdletBinding()]
 param(
     [switch]$Uninstall,
@@ -94,9 +98,10 @@ function Install-Irsync {
         Write-Output "                            [-Client yes|no] [-Yes]"
         Write-Output ""
         Write-Output "Installs irsync $version into %LOCALAPPDATA%\Programs\irsync, with the book and"
-        Write-Output "its manual in doc\book there, and adds that folder to your user PATH."
-        Write-Output "-NoModifyPath leaves PATH alone. -Uninstall removes the programs, the manual"
-        Write-Output "and the PATH entry again; your config and state stay in place."
+        Write-Output "its manual in doc\book there, and adds that folder to your user PATH. It turns"
+        Write-Output "on tab completion with a line in your PowerShell profiles. -NoModifyPath leaves"
+        Write-Output "PATH and the profiles alone. -Uninstall removes the programs, the manual, the"
+        Write-Output "PATH entry and the lines again; your config and state stay in place."
         Write-Output "-From DIR installs from an unpacked release zip instead of downloading."
         Write-Output "Then it runs irsync setup, which sets this machine up as a client;"
         Write-Output "-Client yes|no and -Yes go to it, and it asks about what they leave open."
@@ -170,7 +175,97 @@ function Install-Irsync {
         }
     }
 
+    # Tab completion (ADR-0054): shell\irsync.ps1 holds the completers of both
+    # programs, and one line in each profile loads it.
+    $shellDir = Join-Path $dir 'shell'
+    $shellFile = Join-Path $shellDir 'irsync.ps1'
+    $written = '# Written by the irsync installer, which rewrites it on each install.'
+    $note = "# Added by the irsync installer; 'install.ps1 -Uninstall' removes it."
+    $loadLine = 'if (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\irsync\shell\irsync.ps1") { . "$env:LOCALAPPDATA\Programs\irsync\shell\irsync.ps1" }'
+
+    # The profile every host of a PowerShell loads: Windows PowerShell's,
+    # and PowerShell 7's when it is installed or has a profile folder (all of
+    # them with -All, for -Uninstall).
+    function Get-Profiles([switch]$All) {
+        $docs = $env:IRSYNC_INSTALLER_DOCUMENTS
+        if (-not $docs) { $docs = [Environment]::GetFolderPath('MyDocuments') }
+        if (-not $docs) { return @() }
+        $found = @(Join-Path $docs 'WindowsPowerShell\profile.ps1')
+        $seven = Join-Path $docs 'PowerShell'
+        if ($All -or (Get-Command pwsh -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $seven)) {
+            $found += Join-Path $seven 'profile.ps1'
+        }
+        return $found
+    }
+    # A profile's text and how it is written: the encoding its byte order
+    # mark names, or else Latin-1, which gives back every byte as it was,
+    # and its line end.
+    function Read-Profile([string]$path) {
+        $latin1 = [Text.Encoding]::GetEncoding(28591)
+        $reader = New-Object IO.StreamReader($path, $latin1, $true)
+        try { $text = $reader.ReadToEnd(); $enc = $reader.CurrentEncoding } finally { $reader.Dispose() }
+        $nl = "`r`n"
+        if ($text.Contains("`n") -and -not $text.Contains("`r`n")) { $nl = "`n" }
+        return @($text, $enc, $nl)
+    }
+    # Adds the note and the line to the end of PATH, after a blank line,
+    # unless it has the line. Returns 'added', 'there' or the error.
+    function Add-ProfileLine([string]$path) {
+        try {
+            $text = ''
+            $enc = New-Object Text.UTF8Encoding $false
+            $nl = "`r`n"
+            if (Test-Path -LiteralPath $path -PathType Leaf) { $text, $enc, $nl = Read-Profile $path }
+            if (@($text -split "`r?`n") -ccontains $loadLine) { return 'there' }
+            $add = ''
+            if ($text) {
+                if (-not $text.EndsWith("`n")) { $add += $nl }
+                $add += $nl
+            }
+            $add += $note + $nl + $loadLine + $nl
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            [IO.File]::WriteAllText($path, $text + $add, $enc)
+            return 'added'
+        } catch { return $_.Exception.Message }
+    }
+    # Takes the note, the line after it and the blank line before them out
+    # of PATH. A profile left empty was the installer's, and goes. The line
+    # without its note is the user's own: it stays, with a word about it.
+    function Remove-ProfileLine([string]$path) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+        $text, $enc, $nl = Read-Profile $path
+        $lines = @($text -split "`r?`n")
+        if (-not ($lines -ccontains $loadLine)) { return }
+        $kept = New-Object Collections.Generic.List[string]
+        $found = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -ceq $note -and $i + 1 -lt $lines.Count -and $lines[$i + 1] -ceq $loadLine) {
+                if ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -eq '') { $kept.RemoveAt($kept.Count - 1) }
+                $i++
+                $found = $true
+                continue
+            }
+            $kept.Add($lines[$i])
+        }
+        if (-not $found) {
+            Say "left this line in $path, which you added or changed; it does nothing now, and you can take it out: $loadLine"
+            return
+        }
+        $rest = $kept -join $nl
+        if ($rest -eq '') {
+            Remove-Item -LiteralPath $path -Force
+        } else {
+            [IO.File]::WriteAllText($path, $rest, $enc)
+        }
+        Say "removed irsync's line from $path"
+    }
+
     if ($Uninstall) {
+        foreach ($p in Get-Profiles -All) { Remove-ProfileLine $p }
+        if (Test-Path -LiteralPath $shellDir) {
+            Remove-Item -LiteralPath $shellDir -Recurse -Force
+            Say "removed $shellDir"
+        }
         foreach ($p in $programs) {
             $f = Join-Path $dir $p
             if (Test-Path -LiteralPath $f) {
@@ -364,6 +459,53 @@ function Install-Irsync {
         }
         # This session finds it at once.
         if (-not (Test-OnPath $env:Path)) { $env:Path = $env:Path.TrimEnd(';') + ';' + $dir }
+    }
+
+    # Tab completion: the completers of the programs just placed, from a run
+    # of each whose output goes straight to a file, so no console code page
+    # comes between. Written as UTF-8 with a byte order mark, which Windows
+    # PowerShell needs to read it as UTF-8.
+    $script = New-Object Text.StringBuilder
+    [void]$script.Append($written + "`r`n# Loaded from your PowerShell profile: tab completion for irsync and fileset.`r`n")
+    $completes = $false
+    foreach ($p in $programs) {
+        $exe = Join-Path $dir $p
+        if (($p -eq 'fileset.exe' -and $noFileset) -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        $out = Join-Path $dir "$p.irsync-installer-out$PID"
+        $err = Join-Path $dir "$p.irsync-installer-err$PID"
+        $ok = $false
+        try {
+            $proc = Start-Process -FilePath $exe -ArgumentList 'completions', 'powershell' -NoNewWindow -Wait -PassThru `
+                -RedirectStandardOutput $out -RedirectStandardError $err
+            if ($proc.ExitCode -eq 0) {
+                [void]$script.Append([IO.File]::ReadAllText($out, (New-Object Text.UTF8Encoding $false)))
+                $ok = $true
+            }
+        } catch { $ok = $false }
+        Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
+        if ($ok) { $completes = $true } else { Say "warning: $p completions failed, so Tab will not complete it" }
+    }
+    if ($completes) {
+        New-Item -ItemType Directory -Path $shellDir -Force | Out-Null
+        [IO.File]::WriteAllText($shellFile, $script.ToString(), (New-Object Text.UTF8Encoding $true))
+        if ($NoModifyPath) {
+            Say "for tab completion, add this line to your PowerShell profile (`$PROFILE.CurrentUserAllHosts): $loadLine"
+        } else {
+            foreach ($p in Get-Profiles) {
+                $result = Add-ProfileLine $p
+                if ($result -eq 'added') {
+                    Say "added a line to $p that turns on tab completion for irsync; it takes effect in a new PowerShell window"
+                } elseif ($result -ne 'there') {
+                    Say "warning: could not add this line to $($p) ($result); add it yourself for tab completion: $loadLine"
+                }
+            }
+            # Windows PowerShell runs no profile at all until scripts are
+            # allowed; that is the user's choice to make.
+            $policy = [string](Get-ExecutionPolicy)
+            if ($policy -eq 'Restricted' -or $policy -eq 'AllSigned' -or $policy -eq 'Undefined') {
+                Say "PowerShell runs no profile here while the execution policy is $policy, so Tab will not complete irsync yet. To let it: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+            }
+        }
     }
 
     # Set the machine up with the irsync just placed. Its questions and

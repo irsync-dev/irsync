@@ -14,13 +14,14 @@
 ## Summary
 
 `irsync` and `fileset` get a `completions SHELL` command that prints a
-tab completion script for bash, zsh or fish. The shell installer writes a
+tab completion script for bash, zsh, fish or PowerShell. The shell installer writes a
 small startup file per shell under `~/.local/share/irsync/shell/`, which
 puts `~/.local/bin` on `PATH` and turns completion on, and by default
 adds one line to the login shell's startup file to load it.
 `--no-modify-path` turns the edit off again, and `--uninstall` takes it
-out. The `.deb`, `.rpm` and Homebrew packages ship the completion
-scripts in the system's places and change no `PATH`.
+out. On Windows, `install.ps1` does the same for PowerShell, with a line
+in each PowerShell profile. The `.deb`, `.rpm` and Homebrew packages ship
+the completion scripts in the system's places and change no `PATH`.
 
 ## Context
 
@@ -43,9 +44,13 @@ scripts in the system's places and change no `PATH`.
   `IRSYNC_NO_MODIFY_PATH` and ignores both.
 - Many Linux systems put `~/.local/bin` on `PATH` at login once it
   exists; macOS never does. So a new Mac user always has to edit a file.
-- The PowerShell installer (`packaging/installer/irsync-installer.ps1.in`)
+- The PowerShell installer (`packaging/installer/irsync-installer.ps1.in`,
+  served as `install.ps1`; winget is the other way to install on Windows)
   already adds its folder to the user `PATH` in the registry, and
   `-NoModifyPath` turns that off. On Windows only completion is missing.
+  Windows PowerShell 5.1 and PowerShell 7 each have a profile of their
+  own, and Windows PowerShell on Windows 10 and 11 runs no profile at all
+  until the user allows local scripts.
 - The `.deb` and `.rpm` packages (`packaging/nfpm.yaml`) put the
   programs in `/usr/bin`, which is always on `PATH`. The Homebrew
   formula comes from dist, and `.github/workflows/publish-homebrew.yml`
@@ -78,11 +83,15 @@ scripts in the system's places and change no `PATH`.
 ### Out of scope
 
 - Completing what only irsync knows at Tab time: config keys, saved
-  server names, exports, and paths on a server (`myserver:pho<Tab>`).
-  That needs a completer that runs `irsync` on each Tab, and paths on a
-  server need a connection. A follow-up issue.
-- Completion in PowerShell, which waits for the Windows release. A
-  sub-issue of [#367](https://github.com/irsync-dev/irsync/issues/367).
+  server names and the names of clients and exports in this machine's
+  config. That needs a completer that runs `irsync` on each Tab; it may
+  come later.
+- Completing anything on a server, its exports or its paths
+  (`myserver:pho<Tab>`). Decided against: it would connect to the server
+  on every Tab, and hang while the server is out of reach. It is listed
+  under "Known limitations" in `book/src/reference/limitations.md`.
+- Completion for winget installs: winget runs no step of ours after it
+  installs.
 - sh, ksh, nu and csh. They keep today's printed advice.
 
 ## Options considered
@@ -131,7 +140,7 @@ shell by default, through one line that loads a file irsync owns.
 ### 1. `irsync completions SHELL` and `fileset completions SHELL`
 
 - A visible command in each program that prints the completion script
-  for `bash`, `zsh` or `fish` on stdout, made with `clap_complete`
+  for `bash`, `zsh`, `fish` or `powershell` on stdout, made with `clap_complete`
   from the program's own definitions. Packagers and users of other
   setups can use it too.
 - It completes commands, flags, flag values that are a fixed list, and
@@ -143,23 +152,28 @@ shell by default, through one line that loads a file irsync owns.
 
 ### 2. The shell files
 
-On each install the installer writes, from the `irsync` and `fileset`
-it has just placed:
+On each install, before it runs `irsync setup`, the installer writes,
+from the `irsync` and `fileset` it has just placed:
 
 - `~/.local/share/irsync/shell/irsync.bash`: puts `~/.local/bin` at the
   front of `PATH` when it is not on it, then the bash completion for
   both programs.
 - `~/.local/share/irsync/shell/irsync.zsh`: the same `PATH` step; adds
-  the folder of the completion functions to `fpath`; and when `compinit`
-  has already run (`compdef` is defined), registers them at once. It
-  never runs `compinit` itself: that is the user's call, and slow.
-- fish needs no edit: `~/.config/fish/conf.d/irsync.fish` adds the
-  `PATH` entry with `fish_add_path`, and
-  `~/.config/fish/completions/irsync.fish` and `fileset.fish` hold the
-  completion, which fish loads on first use.
+  `~/.local/share/irsync/shell/zsh`, which holds `_irsync` and
+  `_fileset`, to `fpath`; and when `compinit` has already run
+  (`compdef` is defined), registers them at once. It never runs
+  `compinit` itself: that is the user's call, and slow.
+- For fish, only when it is the login shell, so no `~/.config/fish` is
+  made for anyone else: `~/.config/fish/completions/irsync.fish` and
+  `fileset.fish` hold the completion, which fish loads on first use, and
+  `~/.config/fish/conf.d/irsync.fish` adds `~/.local/bin` to `PATH`.
+  fish reads both folders by itself, so no file of the user's changes. A
+  file of the same name that the user wrote is left alone.
 
 The files are written each install, so they always match the installed
-version, and they say at the top that the installer writes them.
+version, and they say at the top that the installer writes them. When
+`completions` fails, the installer warns and writes the `PATH` step
+alone.
 
 ### 3. The line in the user's startup file
 
@@ -192,11 +206,15 @@ version, and they say at the top that the installer writes them.
 - `--no-modify-path` and `IRSYNC_NO_MODIFY_PATH=1` mean what their
   names say: no startup file is created or changed, fish's `conf.d`
   file included. The files under `~/.local/share/irsync/shell/` and
-  fish's completion files are still written, and the installer prints the
-  line to add, as it does today.
-- `--uninstall` removes the two lines it added, wherever it finds the
-  exact pair in `~/.bashrc`, `~/.bash_profile` and the zsh file, then
-  the shell files. A line the user changed stays, with a note naming it.
+  fish's completion files are still written. When `~/.local/bin` is not
+  on `PATH`, the installer prints the line to add, as it does today; for
+  bash and zsh that is now the line that loads irsync's shell file.
+- `--uninstall` removes the two lines it added, and the blank line
+  before them, wherever it finds the exact pair in `~/.bashrc`,
+  `~/.bash_profile` and the zsh file, then the shell files and fish's
+  files that start with the installer's first line. A startup file left
+  empty was the installer's, and goes. A line the user changed stays, with
+  a note naming it.
 
 ### 5. `irsync pair` installs the same way
 
@@ -212,13 +230,25 @@ installer by hand on the server with `--no-modify-path`.
   `/usr/share/zsh/vendor-completions/` (Debian) or
   `/usr/share/zsh/site-functions/` (Fedora), and
   `/usr/share/fish/vendor_completions.d/`. No `PATH` change.
-- Homebrew: `publish-homebrew.yml` adds the formula's
-  `generate_completions_from_executable` line for both programs.
-- The scripts are the same on every CPU, so the release build makes them
-  once, with a binary that runs on the build machine, and the packages
-  take them from there.
-- The PowerShell installer keeps its `PATH` change. Completion in
-  `$PROFILE` comes with the Windows release, as a sub-issue.
+- Homebrew: `formula-man-pages.sh`, which `publish-homebrew.yml` runs on
+  dist's formula, adds a `generate_completions_from_executable` line for
+  each program. brew runs `irsync completions bash` (zsh, fish) at
+  install time and puts the scripts where each shell looks.
+- The scripts are the same on every CPU, so `build-packages.sh` makes them
+  once, with the archive whose programs run on the build machine (CI's is
+  x86_64 Linux), and both architectures' packages take them from there.
+  It stops when neither archive's programs run.
+- The PowerShell installer keeps its `PATH` change, and writes
+  `shell\irsync.ps1` beside the programs: the PowerShell completion of
+  both, as UTF-8 with a byte order mark, which Windows PowerShell needs.
+  It adds a note and a guarded line that loads it to the profile every
+  host reads (`$PROFILE.CurrentUserAllHosts`) of Windows PowerShell, and
+  of PowerShell 7 when `pwsh` is installed or its profile folder exists.
+  A profile keeps its encoding and its line ends. `-NoModifyPath` leaves
+  the profiles alone and prints the line; `-Uninstall` takes it out as
+  on Unix. When the execution policy lets no profile run, the installer
+  says how to allow it, and does not change it: that is the user's
+  security choice.
 
 ## Consequences
 
@@ -266,8 +296,8 @@ installer by hand on the server with `--no-modify-path`.
   and, for fish, under `~/.config/fish/`.
 - **Security:** the line sources a file in the user's own home that the
   installer writes; it adds nothing another user could write to.
-- **Platforms:** Linux, macOS and FreeBSD through the shell installer.
-  Windows keeps its `PATH` change; completion there later.
+- **Platforms:** Linux, macOS and FreeBSD through the shell installer;
+  Windows through `install.ps1`. winget installs get no completion.
 - **Dependencies:** `clap_complete`, MIT or Apache-2.0, from the clap
   project.
 - **Performance:** none worth measuring at shell start.
@@ -284,7 +314,7 @@ installer by hand on the server with `--no-modify-path`.
 3. Packages and Homebrew (decision 6).
 4. The book and the man pages.
 
-Steps 1 and 2 can be one pull request; 3 can follow on its own.
+All four went into one pull request.
 
 ### How we will know it works
 
@@ -304,7 +334,6 @@ Steps 1 and 2 can be one pull request; 3 can follow on its own.
 
 - Users ask for completion of server names or remote paths: the
   follow-up issue for dynamic completion.
-- The Windows release: PowerShell completion in `$PROFILE`.
 - Complaints about the edit: make it a question on the terminal instead
   of a default.
 

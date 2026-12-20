@@ -82,6 +82,12 @@ and says so for each one it finds:
 - the book in `~/.local/share/doc/irsync/book`, the HTML man pages that
   releases before it put in `~/.local/share/doc/irsync`, and that
   directory once it is empty
+- the shell files in `~/.local/share/irsync/shell`, and for fish
+  `~/.config/fish/conf.d/irsync.fish` and the completions in
+  `~/.config/fish/completions`
+- the line it added to `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`,
+  with the comment above it. The rest of the file stays as it was. A line
+  you changed stays too, and the script names it so you can take it out.
 
 It leaves the directories, your config (`~/.config/irsync`) and your state
 (`~/.local/state/irsync` by default, or wherever `state_dir` points).
@@ -97,8 +103,9 @@ add the channel, `-Beta`:
 
 It removes `irsync.exe` and `fileset.exe` from
 `%LOCALAPPDATA%\Programs\irsync`, the HTML manual pages in its `doc`
-folder, both folders once they are empty, and that folder from your user
-`PATH`. There is no daemon service to stop on Windows, so it does not run
+folder, the tab completion in its `shell` folder, both folders once they
+are empty, that folder from your user `PATH`, and the line it added to
+your PowerShell profiles, as on Linux and macOS. There is no daemon service to stop on Windows, so it does not run
 `irsync setup` first. It leaves your config and the daemon's key
 (`%APPDATA%\irsync`), the client's key (`%USERPROFILE%\.irsync`) and your
 state (`%LOCALAPPDATA%\irsync`), and says so. Delete those by hand when you

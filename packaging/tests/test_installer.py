@@ -41,6 +41,17 @@ BOOK = ["index.html", "man/irsync.1.html", "man/fileset.1.html", "man/irsync.tom
         "theme/irsync.css"]
 DOCS = [".local/share/doc/irsync/book/" + p for p in BOOK]
 FILES += DOCS
+# The shell files the installer writes for bash and zsh (ADR-0054).
+SHELL_DIR = ".local/share/irsync/shell/"
+SHELL_FILES = [SHELL_DIR + f for f in ("irsync.bash", "irsync.zsh", "zsh/_irsync", "zsh/_fileset")]
+FILES += SHELL_FILES
+# What the installer adds to a startup file, after a blank line.
+NOTE = "# Added by the irsync installer; 'irsync-installer.sh --uninstall' removes it."
+LINE = {sh: f"[ -f ~/.local/share/irsync/shell/irsync.{sh} ] && . ~/.local/share/irsync/shell/irsync.{sh}"
+        for sh in ("bash", "zsh")}
+# For fish, files of its own instead of a line.
+FISH_CONF = ".config/fish/conf.d/irsync.fish"
+FISH_COMPLETIONS = [".config/fish/completions/irsync.fish", ".config/fish/completions/fileset.fish"]
 # Where releases before the book put the HTML man pages.
 OLD_DOCS = [".local/share/doc/irsync/irsync.1.html", ".local/share/doc/irsync/fileset.1.html",
             ".local/share/doc/irsync/irsync.toml.5.html"]
@@ -48,7 +59,7 @@ OLD_DOCS = [".local/share/doc/irsync/irsync.1.html", ".local/share/doc/irsync/fi
 # What the installer runs, besides uname, a downloader and a checksum tool.
 # GNU tar runs xz to read .tar.xz; bsdtar reads it on its own.
 TOOLS = ["sh", "mktemp", "rm", "rmdir", "mkdir", "cp", "mv", "chmod", "cat", "tar", "xz",
-         "grep", "printf", "sleep"]
+         "grep", "printf", "sleep", "tail"]
 
 FAKE_UNAME = """#!/bin/sh
 case $1 in
@@ -101,6 +112,7 @@ echo "$FAKE_SYSCTL"
 # makes `irsync setup` fail. `setup` says a line on stderr and prints a key
 # line on stdout, as the real one does.
 FAKE_IRSYNC = """#!/bin/sh
+{completions}
 if [ -n "${{FAKE_IRSYNC_LOG-}}" ]; then
   if [ -t 0 ]; then t=tty; else t=no-tty; fi
   printf '%s %s %s\\n' "$0" "$t" "$*" >> "$FAKE_IRSYNC_LOG"
@@ -116,6 +128,19 @@ if [ "${{1-}}" = setup ]; then
 fi
 echo irsync {target}
 """
+
+# `PROG completions SHELL`, for the fake irsync and fileset: a script that
+# defines and registers _PROG. FAKE_COMPLETIONS_FAIL makes it fail.
+FAKE_COMPLETIONS = """if [ "${{1-}}" = completions ]; then
+  [ -z "${{FAKE_COMPLETIONS_FAIL-}}" ] || exit 1
+  case ${{2-}} in
+    bash) printf '_{prog}() {{ :; }}\\ncomplete -F _{prog} {prog}\\n' ;;
+    zsh) printf '#compdef {prog}\\n_{prog}() {{ :; }}\\n' ;;
+    fish) printf 'complete -c {prog} -f\\n' ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi"""
 
 # Sends TERM to the shell that ran it, as a Ctrl-C or a kill would.
 KILL_PARENT = """#!/bin/sh
@@ -133,8 +158,10 @@ def make_tarball(path, target):
     """A release tarball whose irsync and fileset print their target."""
     top = f"irsync-{target}"
     members = {
-        "irsync": FAKE_IRSYNC.format(target=target),
-        "fileset": f"#!/bin/sh\necho fileset {target}\n",
+        "irsync": FAKE_IRSYNC.format(
+            target=target, completions=FAKE_COMPLETIONS.format(prog="irsync")),
+        "fileset": "#!/bin/sh\n" + FAKE_COMPLETIONS.format(prog="fileset").replace("{{", "{").replace("}}", "}")
+                   + f"\necho fileset {target}\n",
         "man/man1/irsync.1": f".TH IRSYNC 1\n.SH NAME\nirsync \\- {target}\n",
         "man/man1/fileset.1": ".TH FILESET 1\n.SH NAME\nfileset \\- test\n",
         "man/man5/irsync.toml.5": ".TH IRSYNC.TOML 5\n.SH NAME\nirsync.toml \\- test\n",
@@ -485,9 +512,10 @@ class InstallTests(Base):
         self.assertEqual(self.under_home(home), set(FILES))
 
     def path_hint(self, name, **kwargs):
+        """The advice for a startup file the installer was told not to edit."""
         home = os.path.join(self.tmp, name)
         os.mkdir(home)
-        r = self.install(home=home, **kwargs)
+        r = self.install("--no-modify-path", home=home, **kwargs)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stderr
 
@@ -504,25 +532,26 @@ class InstallTests(Base):
 
     def test_login_shell_finds_it_no_advice(self):
         sh = self.fake_shell("zsh", f'echo banner; echo "{self.home}/.local/bin/irsync"')
-        r = self.install(env={"SHELL": sh})
+        r = self.install("--no-modify-path", env={"SHELL": sh})
         self.assertNotIn("not on your PATH", r.stderr)
         self.assertIn("-l -i -c command -v irsync", read(self.log).decode())
 
     def test_login_shell_misses_it_advice(self):
         for body in ("exit 1", "echo /usr/bin/irsync", "echo 'irsync: aliased to x'"):
-            r = self.install(env={"SHELL": self.fake_shell("zsh", body)})
+            r = self.install("--no-modify-path", env={"SHELL": self.fake_shell("zsh", body)})
             self.assertIn("not on your PATH", r.stderr, body)
             self.assertIn("~/.zshrc", r.stderr, body)
 
     def test_own_path_is_enough(self):
         # The shell misses it, but the installer's PATH has ~/.local/bin.
-        r = self.install(env={"SHELL": self.fake_shell("zsh", "exit 1"),
+        r = self.install("--no-modify-path", env={"SHELL": self.fake_shell("zsh", "exit 1"),
                               "PATH": f"{self.bindir}:{self.home}/.local/bin"})
         self.assertNotIn("not on your PATH", r.stderr)
 
     def test_slow_login_shell_is_cut_off(self):
         start = time.monotonic()
-        r = self.install(env={"SHELL": self.fake_shell("bash", "trap '' TERM; sleep 60")})
+        r = self.install("--no-modify-path",
+                         env={"SHELL": self.fake_shell("bash", "trap '' TERM; sleep 60")})
         self.assertLess(time.monotonic() - start, 20)
         self.assertEqual(r.returncode, 0)
         self.assertIn("not on your PATH", r.stderr)
@@ -540,18 +569,21 @@ class InstallTests(Base):
         self.assertNotIn("shells/", read(self.log).decode() if os.path.exists(self.log) else "")
 
     def test_missing_shell_binary_falls_back(self):
-        r = self.install(env={"SHELL": "/nonexistent/zsh"})
+        r = self.install("--no-modify-path", env={"SHELL": "/nonexistent/zsh"})
         self.assertEqual(r.returncode, 0)
         self.assertIn("not on your PATH", r.stderr)
 
     def test_path_hint_names_the_shells_startup_file(self):
         export = '\n  export PATH="$HOME/.local/bin:$PATH"\n'
+        # bash and zsh get the line that loads irsync's shell file, which
+        # also turns on tab completion.
+        bash = f"\n  {LINE['bash']}\n"
         # Fake shells that find nothing, so no real login shell runs.
         for name, uname, want in [
-            ("zsh", "Linux", "put this line in ~/.zshrc:" + export),
-            ("bash", "Linux", "put this line in ~/.bashrc:" + export),
+            ("zsh", "Linux", "put this line in ~/.zshrc:" + f"\n  {LINE['zsh']}\n"),
+            ("bash", "Linux", "put this line in ~/.bashrc:" + bash),
             # A terminal on macOS starts a login shell.
-            ("bash", "Darwin", "put this line in ~/.bash_profile:" + export),
+            ("bash", "Darwin", "put this line in ~/.bash_profile:" + bash),
             ("sh", "Linux", "put this line in ~/.profile:" + export),
             ("dash", "Linux", "put this line in ~/.profile:" + export),
             ("ksh", "Linux", "put this line in ~/.profile:" + export),
@@ -655,19 +687,21 @@ class InstallTests(Base):
         self.assertNotIn("not on your PATH", r.stderr)
         self.assertEqual(self.under_home(), set(FILES))
 
-    def test_does_not_edit_startup_files(self):
+    def test_no_modify_path_edits_no_startup_file(self):
         startup = [".profile", ".zshrc", ".bashrc", ".bash_profile", ".zshenv"]
         for f in startup:
             self.put(f, f"# {f}\n")
         before = self.snapshot()
         # Fake shells: a real one, run as the login shell, may write to HOME.
         for name in ["sh", "zsh", "bash", "fish"]:
-            r = self.install(env={"SHELL": self.fake_shell(name, "exit 1")})
-            self.assertEqual(r.returncode, 0, r.stderr)
+            for args, env in [(["--no-modify-path"], {}), ([], {"IRSYNC_NO_MODIFY_PATH": "1"})]:
+                r = self.install(*args, env=dict(env, SHELL=self.fake_shell(name, "exit 1")))
+                self.assertEqual(r.returncode, 0, r.stderr)
         after = self.snapshot()
         for f in startup:
             self.assertEqual(after[f], before[f], f)
-        self.assertEqual(set(after), set(FILES) | set(startup))
+        # fish's completions are not a startup file; its conf.d file is.
+        self.assertEqual(set(after), set(FILES) | set(startup) | set(FISH_COMPLETIONS))
 
     def test_unknown_argument(self):
         for args in [("--frobnicate",), ("--uninstall", "--help"),
@@ -745,7 +779,7 @@ class UnwritableTests(Base):
         man5 = self.lock(".local/share/man/man5")
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), set(FILES[:2] + DOCS))
+        self.assertEqual(self.under_home(), set(FILES[:2] + DOCS + SHELL_FILES))
         self.assertIn(man5, r.stderr)
         self.assertIn("manual pages were not installed", r.stderr)
         self.assertNotIn("man irsync", r.stderr)
@@ -754,7 +788,7 @@ class UnwritableTests(Base):
         doc = self.lock(".local/share/doc/irsync")
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertEqual(self.under_home(), set(FILES[:5] + SHELL_FILES))
         self.assertIn(doc, r.stderr)
         self.assertIn("the book was not installed", r.stderr)
         self.assertIn("man irsync", r.stderr)
@@ -807,7 +841,7 @@ class FromDirTests(Base):
     def test_from_irsync_only(self):
         r = self.install("--from", self.make_dir(["irsync"]), archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), {".local/bin/irsync"})
+        self.assertEqual(self.under_home(), {".local/bin/irsync"} | set(SHELL_FILES[:3]))
         self.assertIn("fileset", r.stderr)
         self.assertIn("manual pages", r.stderr)
 
@@ -815,12 +849,12 @@ class FromDirTests(Base):
         r = self.install("--from", self.make_dir(["irsync", "man/man1/irsync.1"]),
                          archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), {".local/bin/irsync"})
+        self.assertEqual(self.under_home(), {".local/bin/irsync"} | set(SHELL_FILES[:3]))
 
     def test_from_a_book_without_its_man_pages_installs_none(self):
         r = self.install("--from", self.make_dir(self.ALL[:6]), archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertEqual(self.under_home(), set(FILES[:5] + SHELL_FILES))
         self.assertIn("without the book", r.stderr)
 
     def test_from_without_the_book_still_removes_the_old_pages(self):
@@ -829,7 +863,7 @@ class FromDirTests(Base):
             self.put(f)
         r = self.install("--from", self.make_dir(self.ALL[:5]), archives=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.under_home(), set(FILES[:5]))
+        self.assertEqual(self.under_home(), set(FILES[:5] + SHELL_FILES))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/doc/irsync")))
 
     def test_from_without_irsync_changes_nothing(self):
@@ -946,11 +980,11 @@ class KillTests(Base):
             with self.subTest(shell=name):
                 bindir = self.make_bindir(f"bin-probe-{name}", shell=shell)
                 found = self.fake_shell("zsh", f'echo "{self.home}/.local/bin/irsync"')
-                r = self.install(bindir=bindir, env={"SHELL": found})
+                r = self.install("--no-modify-path", bindir=bindir, env={"SHELL": found})
                 self.assertNotIn("not on your PATH", r.stderr)
                 start = time.monotonic()
                 slow = self.fake_shell("bash", "trap '' TERM; sleep 60")
-                r = self.install(bindir=bindir, env={"SHELL": slow})
+                r = self.install("--no-modify-path", bindir=bindir, env={"SHELL": slow})
                 self.assertLess(time.monotonic() - start, 20)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn("not on your PATH", r.stderr)
@@ -1030,7 +1064,7 @@ class TerminalTests(Base):
     def test_no_terminal_and_a_failing_stty(self):
         write_exe(os.path.join(self.bindir, "stty"), "#!/bin/sh\nexit 1\n")
         sh = self.fake_shell("zsh", "exit 1")
-        r = self.install(env={"SHELL": sh},
+        r = self.install("--no-modify-path", env={"SHELL": sh},
                          popen={"start_new_session": True, "stdin": subprocess.DEVNULL})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES))
@@ -1038,7 +1072,8 @@ class TerminalTests(Base):
     def test_terminal_and_a_failing_stty(self):
         write_exe(os.path.join(self.bindir, "stty"), "#!/bin/sh\nexit 1\n")
         popen, _ = self.in_terminal()
-        r = self.install(env={"SHELL": self.fake_shell("zsh", "exit 1")}, popen=popen)
+        r = self.install("--no-modify-path", env={"SHELL": self.fake_shell("zsh", "exit 1")},
+                         popen=popen)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.under_home(), set(FILES))
 
@@ -1050,7 +1085,7 @@ class TerminalTests(Base):
         os.symlink(stty, os.path.join(self.bindir, "stty"))
         popen, tty = self.in_terminal()
         sh = self.fake_shell("bash", f"trap '' TERM; {stty} -echo </dev/tty; sleep 60")
-        r = self.install(env={"SHELL": sh}, popen=popen)
+        r = self.install("--no-modify-path", env={"SHELL": sh}, popen=popen)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(termios.tcgetattr(tty)[3] & termios.ECHO, "echo is still off")
 
@@ -1122,7 +1157,8 @@ class SetupTests(Base):
 
     def test_from_runs_setup_with_its_flags(self):
         d = self.make_dir(FromDirTests.ALL)
-        write_exe(os.path.join(d, "irsync"), FAKE_IRSYNC.format(target="from"))
+        write_exe(os.path.join(d, "irsync"), FAKE_IRSYNC.format(
+            target="from", completions=FAKE_COMPLETIONS.format(prog="irsync")))
         r = self.install("--from", d, "--client=no", "--daemon=yes", "--yes",
                          archives=False, popen=DETACHED)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1276,6 +1312,189 @@ class UninstallTests(Base):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn("removed", r.stderr)
                 self.assertEqual(self.under_home(), set())
+
+
+class StartupFileTests(Base):
+    """The line the installer adds to the login shell's startup file, and the
+    files it loads (ADR-0054)."""
+
+    def as_shell(self, name, *args, uname=("Linux", "x86_64"), env=None):
+        """Install with a fake login shell NAME that finds nothing."""
+        return self.install(*args, uname=uname,
+                            env=dict(env or {}, SHELL=self.fake_shell(name, "exit 1")))
+
+    def added(self, sh):
+        return f"\n{NOTE}\n{LINE[sh]}\n"
+
+    def test_bash_line_goes_into_bashrc_on_linux(self):
+        self.put(".bashrc", "# mine\n")
+        r = self.as_shell("bash")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(os.path.join(self.home, ".bashrc")).decode(),
+                         "# mine\n" + self.added("bash"))
+        self.assertIn("~/.bashrc", r.stderr)
+        self.assertIn("new terminal", r.stderr)
+        self.assertNotIn("not on your PATH", r.stderr)
+        # The probe of the login shell is not needed.
+        self.assertNotIn("-l -i -c", read(self.log).decode() if os.path.exists(self.log) else "")
+
+    def test_bash_line_goes_into_bash_profile_on_macos(self):
+        r = self.as_shell("bash", uname=("Darwin", "arm64"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # A missing file is made, holding only the two lines.
+        self.assertEqual(read(os.path.join(self.home, ".bash_profile")).decode(),
+                         f"{NOTE}\n{LINE['bash']}\n")
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".bashrc")))
+
+    def test_zsh_line_goes_into_zshrc_or_zdotdir(self):
+        r = self.as_shell("zsh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(LINE["zsh"], read(os.path.join(self.home, ".zshrc")).decode())
+        zdot = os.path.join(self.tmp, "zdot")
+        os.mkdir(zdot)
+        home = os.path.join(self.tmp, "home-zdot")
+        os.mkdir(home)
+        r = self.install(home=home, env={"SHELL": self.fake_shell("zsh", "exit 1"), "ZDOTDIR": zdot})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(LINE["zsh"], read(os.path.join(zdot, ".zshrc")).decode())
+        self.assertFalse(os.path.exists(os.path.join(home, ".zshrc")))
+
+    def test_installing_twice_adds_the_line_once(self):
+        for _ in range(2):
+            self.assertEqual(self.as_shell("zsh").returncode, 0)
+        self.assertEqual(read(os.path.join(self.home, ".zshrc")).decode().count(LINE["zsh"]), 1)
+
+    def test_file_without_a_last_newline(self):
+        self.put(".bashrc", "alias ll='ls -l'")
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        self.assertEqual(read(os.path.join(self.home, ".bashrc")).decode(),
+                         "alias ll='ls -l'\n" + self.added("bash"))
+
+    def test_a_linked_startup_file_stays_a_link(self):
+        target = self.put("dotfiles/bashrc", "# mine\n")
+        os.symlink(target, os.path.join(self.home, ".bashrc"))
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        self.assertTrue(os.path.islink(os.path.join(self.home, ".bashrc")))
+        self.assertEqual(read(target).decode(), "# mine\n" + self.added("bash"))
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertTrue(os.path.islink(os.path.join(self.home, ".bashrc")))
+        self.assertEqual(read(target).decode(), "# mine\n")
+
+    def test_unwritable_startup_file_warns_and_gives_the_line(self):
+        path = self.put(".zshrc", "# mine\n")
+        os.chmod(path, 0o444)
+        if os.access(path, os.W_OK):
+            self.skipTest("root can write to a 0444 file")
+        r = self.as_shell("zsh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(path), b"# mine\n")
+        self.assertIn(LINE["zsh"], r.stderr)
+
+    def test_other_shells_get_no_line(self):
+        for name in ["sh", "dash", "ksh", "tcsh", "nu"]:
+            self.assertEqual(self.as_shell(name).returncode, 0)
+        self.assertEqual(self.under_home(), set(FILES))
+
+    def test_shell_files_hold_the_completion_of_both_programs(self):
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        bash = read(os.path.join(self.home, SHELL_DIR, "irsync.bash")).decode()
+        self.assertIn("complete -F _irsync irsync", bash)
+        self.assertIn("complete -F _fileset fileset", bash)
+        zsh = os.path.join(self.home, SHELL_DIR, "zsh")
+        self.assertEqual(read(os.path.join(zsh, "_irsync")).decode(), "#compdef irsync\n_irsync() { :; }\n")
+        self.assertTrue(read(os.path.join(zsh, "_fileset")).decode().startswith("#compdef fileset"))
+
+    def test_failed_completions_still_give_path(self):
+        r = self.as_shell("bash", env={"FAKE_COMPLETIONS_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("warning", r.stderr)
+        bash = read(os.path.join(self.home, SHELL_DIR, "irsync.bash")).decode()
+        self.assertIn(".local/bin", bash)
+        self.assertNotIn("complete -F", bash)
+        self.assertIn(LINE["bash"], read(os.path.join(self.home, ".bashrc")).decode())
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_bash_finds_irsync_and_completes_it(self):
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        r = subprocess.run([shutil.which("bash"), "--norc", "--noprofile", "-c",
+                            '. ~/.bashrc; command -v irsync; complete -p irsync fileset'],
+                           env={"HOME": self.home, "PATH": "/usr/bin:/bin"},
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{self.home}/.local/bin/irsync\n", r.stdout)
+        self.assertIn("complete -F _irsync irsync", r.stdout)
+        self.assertIn("complete -F _fileset fileset", r.stdout)
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_zsh_finds_irsync_and_completes_it(self):
+        self.assertEqual(self.as_shell("zsh").returncode, 0)
+        zsh = shutil.which("zsh")
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin"}
+        # With compinit run before the line, as oh-my-zsh and most setups do.
+        r = subprocess.run([zsh, "-f", "-c", "autoload -Uz compinit; compinit -u -D; "
+                            ". ~/.zshrc; whence -p irsync; print $_comps[irsync] $_comps[fileset]"],
+                           env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, f"{self.home}/.local/bin/irsync\n_irsync _fileset\n")
+        # Without compinit: PATH works, and nothing fails.
+        r = subprocess.run([zsh, "-f", "-c", ". ~/.zshrc; whence -p irsync"],
+                           env=env, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(r.stdout, f"{self.home}/.local/bin/irsync\n")
+
+    def test_fish_gets_files_of_its_own(self):
+        self.put(".config/fish/config.fish", "# mine\n")
+        before = read(os.path.join(self.home, ".config/fish/config.fish"))
+        r = self.as_shell("fish")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(os.path.join(self.home, ".config/fish/config.fish")), before)
+        conf = read(os.path.join(self.home, FISH_CONF)).decode()
+        self.assertIn(".local/bin", conf)
+        self.assertIn("complete -c irsync", read(os.path.join(self.home, FISH_COMPLETIONS[0])).decode())
+        self.assertIn("complete -c fileset", read(os.path.join(self.home, FISH_COMPLETIONS[1])).decode())
+        self.assertNotIn("not on your PATH", r.stderr)
+        r = self.install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.under_home(), {".config/fish/config.fish"})
+
+    def test_fish_files_of_the_users_own_stay(self):
+        mine = [FISH_CONF] + FISH_COMPLETIONS
+        for f in mine:
+            self.put(f, "# mine\n")
+        self.assertEqual(self.as_shell("fish").returncode, 0)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        for f in mine:
+            self.assertEqual(read(os.path.join(self.home, f)), b"# mine\n", f)
+
+    def test_uninstall_restores_each_startup_file(self):
+        bodies = {".bashrc": "# bash\n\nexport A=1\n", ".zshrc": "# zsh\n",
+                  ".bash_profile": ". ~/.bashrc\n"}
+        for f, body in bodies.items():
+            self.put(f, body)
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        self.assertEqual(self.as_shell("zsh").returncode, 0)
+        self.assertEqual(self.as_shell("bash", uname=("Darwin", "arm64")).returncode, 0)
+        r = self.install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for f, body in bodies.items():
+            self.assertEqual(read(os.path.join(self.home, f)).decode(), body, f)
+        self.assertEqual(self.under_home(), set(bodies))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local/share/irsync")))
+
+    def test_uninstall_removes_a_startup_file_it_made(self):
+        self.assertEqual(self.as_shell("zsh").returncode, 0)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.under_home(), set())
+
+    def test_uninstall_leaves_a_line_without_its_note(self):
+        self.assertEqual(self.as_shell("bash").returncode, 0)
+        path = os.path.join(self.home, ".bashrc")
+        with open(path, "w") as f:
+            f.write(f"# mine\n{LINE['bash']}\n")
+        r = self.install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(path).decode(), f"# mine\n{LINE['bash']}\n")
+        self.assertIn("~/.bashrc", r.stderr)
 
 
 class ShellTests(Base):

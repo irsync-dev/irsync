@@ -51,10 +51,21 @@ If none of them can, it warns and goes on. Add `--require-signature` (next to
 v0.1.0-beta.5 have no signatures, so the script never installs them.
 
 Then `man irsync`, `man fileset` and `man irsync.toml` work, and so does
-`irsync man`; `irsync man --html` opens the page in the book. The script
-never edits your shell startup files. If `~/.local/bin` is not on your
-`PATH`, it says how to add it; on Linux, logging out and in again is
-usually enough.
+`irsync man`; `irsync man --html` opens the page in the book.
+
+The script also puts `~/.local/bin` on your `PATH` and turns on tab
+completion for `irsync` and `fileset`. It writes a small file for your
+shell into `~/.local/share/irsync/shell` and adds one line that loads it
+to your shell's startup file: `~/.bashrc` (`~/.bash_profile` on macOS)
+or `~/.zshrc`. For fish it writes files of its own under
+`~/.config/fish`. Both take effect in a new terminal. In zsh, completion
+needs `compinit`, which most setups run already; if Tab completes
+nothing, add `autoload -Uz compinit && compinit` to `~/.zshrc`.
+
+To leave your startup files as they are, add `--no-modify-path` after the
+channel flag. The script then says how to add the line yourself when
+`~/.local/bin` is not on your `PATH`; on Linux, logging out and in again
+is often enough for `PATH`. Other shells get the line to add, too.
 
 Last, the script runs `irsync setup`. It asks whether this machine is a
 client, a daemon or both, makes the keys for what you choose and, for a
@@ -75,14 +86,14 @@ machine keeps its roles, and a daemon restarts on the new build.
 
 To remove what it installed (your config, keys and state stay), run it with
 `--uninstall`. It first stops a daemon that `irsync setup` set up and
-removes its service. Drop `--beta` here too once v0.1.0 is out:
+removes its service, and it takes its line out of your startup file. Drop `--beta` here too once v0.1.0 is out:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- --beta --uninstall
 ```
 
-The Homebrew, apt and dnf packages install the man pages too. `cargo
-install` installs none.
+The Homebrew, apt and dnf packages install the man pages and tab completion
+for bash, zsh and fish too. `cargo install` installs neither.
 
 Homebrew (Linux and macOS):
 
@@ -112,6 +123,9 @@ Until v0.1.0 is out, install `irsync.irsync.beta` instead.
 one of the three: each adds the commands `irsync` and `fileset`. Open a
 new terminal afterwards, so it sees the new `PATH`. `winget upgrade`
 updates irsync and `winget uninstall` removes it, with the same name.
+winget sets up no tab completion; the install script below does, and
+[irsync completions](reference/command-line.md#irsync-completions) says how
+to load it by hand.
 Windows has no `man`; there `irsync man` shows the manual, as HTML in
 the browser or as text (see [irsync man](reference/command-line.md#irsync-man)).
 
@@ -130,8 +144,14 @@ To give it options, such as `-Beta`, run it as a script block:
 ```
 
 It checks the installer's signature as `install.sh` does, and
-`-RequireSignature` makes it stop when it cannot. `-NoModifyPath` leaves
-`PATH` alone, and `-Uninstall` removes what it installed. Last, it runs
+`-RequireSignature` makes it stop when it cannot. It also turns on tab
+completion: it writes `shell\irsync.ps1` beside the programs and adds a
+line that loads it to your PowerShell profile, for Windows PowerShell and,
+when it is installed, PowerShell 7. Windows PowerShell runs no profile
+until you allow local scripts
+(`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`); the script says
+so when that is the case. `-NoModifyPath` leaves `PATH` and the profiles
+alone, and `-Uninstall` removes what it installed. Last, it runs
 `irsync setup`, which makes the client's key. It sets up no daemon: on
 Windows the daemon runs, but you start it yourself.
 `-Client yes|no` and `-Yes` answer its question ahead. Releases before

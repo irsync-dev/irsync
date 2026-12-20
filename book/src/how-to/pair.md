@@ -287,9 +287,12 @@ The daemon then ignores `all_paths`, and you grant exports by hand as in
 When the server has no irsync, or you agreed to upgrade it, `pair`
 installs `irsync` and `fileset` in `~/.local/bin` and the three manual
 pages under `~/.local/share/man`. It sends no HTML: a server reached over
-ssh has no browser to show it in. The installer never edits your shell startup
-files. When the server's login shell does not find `irsync`, `pair` shows
-the line to add.
+ssh has no browser to show it in. As on any install, the installer adds a
+line to your login shell's startup file on the server, which puts `irsync`
+on your `PATH` there and turns on tab completion (see
+[Install](../introduction.md#install)); `pair` shows what it did. `pair`
+has no flag to stop this: to keep the server's startup files as they are,
+install and upgrade irsync there by hand with `--no-modify-path`.
 
 The installer then runs `irsync setup --client=no --daemon=yes --yes` on
 the server: it makes the daemon's key, starts the daemon and makes it a

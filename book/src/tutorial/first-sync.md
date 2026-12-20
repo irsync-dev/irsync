@@ -78,10 +78,11 @@ In steps, it:
   install irsync on the server yourself and run `pair` again. An irsync
   that is already on the server is used as it is when the two can talk;
   [Pair with a server over ssh](../how-to/pair.md#a-server-that-already-has-irsync)
-  says what happens when they cannot. The installer never edits your shell
-  startup files. When the server's login shell does not find `irsync`, the
-  installer prints the line to add to a startup file there, and you see it
-  while `pair` runs;
+  says what happens when they cannot. As on any install, the installer
+  adds a line to the startup file of your login shell there, which puts
+  `irsync` on your `PATH` and turns on tab completion when you log in
+  (see [Install](../introduction.md#install)), and you see it say so while
+  `pair` runs;
 - runs `irsync setup --daemon=yes` there, through the installer: it makes
   the daemon's key, starts the daemon and makes it a user service, a
   systemd service on Linux, a launchd agent on macOS. It keeps running and
