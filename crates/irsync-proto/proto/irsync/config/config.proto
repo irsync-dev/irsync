@@ -82,6 +82,8 @@ message Daemon {
   google.protobuf.Duration direct_timeout = 20;
   optional string log_size = 21;
   optional Ciphers ciphers = 22;
+  repeated Entry browse_roots = 23;
+  bool browse_roots_set = 24;  // the key is in the file, even when empty
 }
 
 message Telemetry {

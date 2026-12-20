@@ -1,4 +1,4 @@
-//! The client's connection as a state machine (ADR-0061): the rows of
+//! The client's connection as a state machine (ADR-0062): the rows of
 //! "The client's connection" in the book's protocol chapter that decide what
 //! happens after a dial goes through or an attempt fails. [`ClientConn::step`]
 //! makes each move from the event and the time it is given, reading no files,

@@ -99,6 +99,15 @@ impl OwnFolders {
         })
     }
 
+    /// True when `folder` is the state directory or lies inside it: the
+    /// admin folder picker never looks there.
+    pub fn in_state(&self, folder: &Path) -> bool {
+        let real = real_place(folder);
+        self.folders
+            .iter()
+            .any(|o| o.state && real.starts_with(&o.real))
+    }
+
     /// [`ManageError::OwnFolder`] when `folder` may not be exported.
     pub fn check(&self, folder: &Path) -> Result<(), ManageError> {
         match self.conflict(folder) {

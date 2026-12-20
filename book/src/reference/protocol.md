@@ -478,7 +478,7 @@ it.
 In the code, `ClientConn::step` (in `session/reconnect/machine.rs`)
 decides the rows that follow a dial or a failed attempt. Its tests go
 through them one by one, and a property test runs random sequences of
-events through it and through a model of this table (ADR-0061).
+events through it and through a model of this table (ADR-0062).
 
 ### A connection on the daemon
 

@@ -38,15 +38,17 @@ fix with one that fails without it), and for a significant change, an
 architecture decision record. The details are in
 [What a contribution needs](https://dev.irsync.org/dev/contributing/requirements).
 
-Run the same checks as CI:
+Run the quick check:
 
 ```sh
-tools/ci.sh check
+tools/ci.sh quick
 ```
 
-It checks formatting, runs clippy and runs every test, including five slow
-network-fault tests that take several minutes. It needs cargo-nextest, which
-`tools/dev-setup.sh` installs. While you work on a change, this is quicker:
+It checks formatting, runs clippy and runs the tests closest to your change.
+It needs cargo-nextest, which `tools/dev-setup.sh` installs. CI runs every
+test on your pull request. To run the same yourself, which takes many
+minutes, use `tools/ci.sh check`. While you work on a change, this runs every
+test but five slow ones:
 
 ```sh
 cargo test -q --workspace --all-features --no-fail-fast

@@ -144,10 +144,18 @@ message Read {
     ReadIndexing indexing = 3;
     // the open invites
     ReadInvites invites = 4;
+    // the folders directly inside a path, for the folder picker (rw only)
+    ReadFolders folders = 5;
   }
 }
 
 message ReadInvites {}
+
+message ReadFolders {
+  // absolute, or `~` and what follows it (the daemon's home); empty:
+  // only the roots
+  string path = 1;
+}
 
 message ReadIndexing {}
 
@@ -169,7 +177,15 @@ message AdminReply {
     InviteCreated invite_created = 8;
     Invites invites = 9;
     InviteCancelled invite_cancelled = 10;
+    Folders folders = 11;
   }
+}
+
+message Folders {
+  repeated string roots = 1; // [daemon] browse_roots, `~` expanded
+  string path = 2;           // the path looked into, `~` expanded; empty for the roots only
+  repeated string names = 3; // the folders directly inside it, sorted
+  bool more = 4;             // there were more than `names` holds
 }
 
 message InviteCreated {

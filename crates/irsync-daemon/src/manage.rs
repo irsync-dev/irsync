@@ -7,5 +7,6 @@ pub mod admin;
 pub mod clients;
 pub mod config;
 pub mod exports;
+pub mod folders;
 pub mod grants;
 pub mod pairing;
