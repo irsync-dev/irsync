@@ -285,7 +285,9 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("ci-result", j)
         res = j["ci-result"]
         self.assertEqual(res["name"], "CI result")
-        self.assertEqual(res["if"], "always()")
+        # Runs when a job failed, but not in a cancelled run, where it would
+        # hold up the run that replaces it.
+        self.assertEqual(res["if"], "${{ !cancelled() }}")
         self.assertEqual(set(res["needs"]), set(j) - {"ci-result"})
 
     # Each target's tier (#683, docs/adr/ADR-0043-target-tiers.md) and its
