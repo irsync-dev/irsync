@@ -25,7 +25,7 @@ use irsync_proto::v1::{
 };
 
 mod group;
-pub mod shell;
+pub(crate) mod shell;
 
 pub use irsync_client::admin::{run_remote, RemoteOutcome, RemoteRequest};
 
@@ -61,8 +61,10 @@ pub struct Plan {
 }
 
 /// The request `cmd` stands for, checked as far as the client can before it
-/// dials. `server` is the name as typed, for messages.
-pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
+/// dials. `server` is the name as typed, for messages. `home` is this
+/// machine's home directory when a shell may have expanded `~` in the
+/// arguments; `None` at the prompt, which leaves `~` alone.
+pub fn plan(server: &str, cmd: &RemoteCmd, home: Option<&Path>) -> anyhow::Result<Plan> {
     let change = |op| Plan {
         request: RemoteRequest::Change(vec![Change { op: Some(op) }]),
         shape: Shape::Applied,
@@ -74,11 +76,7 @@ pub fn plan(server: &str, cmd: &RemoteCmd) -> anyhow::Result<Plan> {
     Ok(match cmd {
         RemoteCmd::Export(e) => match e.cmd.as_ref().unwrap_or(&RemoteExportCmd::List) {
             RemoteExportCmd::Add(a) => {
-                refuse_expanded_home(
-                    server,
-                    &a.target,
-                    irsync_engine::config::paths::home_dir().as_deref(),
-                )?;
+                refuse_expanded_home(server, &a.target, home)?;
                 change(Op::ExportAdd(ExportAdd {
                     target: a.target.clone(),
                     read_only: a.read_only,

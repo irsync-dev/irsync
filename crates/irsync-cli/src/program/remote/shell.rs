@@ -41,29 +41,56 @@ impl Remote for Connected {
 
 /// Ctrl-C for the command that is running: it reaches that command only.
 #[derive(Clone, Default)]
-pub struct Cancel(Arc<Mutex<Option<CancellationToken>>>);
+pub struct Cancel(Arc<Mutex<Slot>>);
+
+/// The running command's token, and whether the run is stopping.
+#[derive(Default)]
+struct Slot {
+    running: Option<CancellationToken>,
+    stopping: bool,
+}
 
 impl Cancel {
     /// The slot is always whole, so a panic elsewhere can't have broken it.
-    fn slot(&self) -> MutexGuard<'_, Option<CancellationToken>> {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A fresh token for the command now running.
+    /// A fresh token for the command now running; one cancelled already
+    /// once the run is stopping, so that command sends nothing.
     pub fn start(&self) -> CancellationToken {
         let t = CancellationToken::new();
-        *self.slot() = Some(t.clone());
+        let mut s = self.slot();
+        if s.stopping {
+            t.cancel();
+        }
+        s.running = Some(t.clone());
         t
     }
 
     /// The command is over.
     pub fn done(&self) {
-        *self.slot() = None;
+        self.slot().running = None;
     }
 
     /// Cancels the running command; false when none runs.
     pub fn cancel(&self) -> bool {
-        match self.slot().as_ref() {
+        match self.slot().running.as_ref() {
+            Some(t) => {
+                t.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Ctrl-C of piped input: cancels the running command, and every
+    /// command started after it. True when a command was running, which
+    /// then ends the run itself; false when the caller must.
+    pub fn stop(&self) -> bool {
+        let mut s = self.slot();
+        s.stopping = true;
+        match s.running.as_ref() {
             Some(t) => {
                 t.cancel();
                 true
@@ -114,6 +141,9 @@ pub struct Session {
     pub unfinished: Option<usize>,
     /// Ctrl-C stopped a command of piped input.
     pub interrupted: bool,
+    /// That command was a `commit`: whether the server applied the group
+    /// is not known.
+    pub commit_cut_off: bool,
 }
 
 impl Session {
@@ -122,12 +152,16 @@ impl Session {
         self.group.as_ref().map_or(0, Group::len)
     }
 
-    /// What piped input says when Ctrl-C ends it.
-    pub fn interrupted_text(&self) -> String {
-        format!(
-            "irsync: interrupted with {} not committed",
-            changes_text(self.queued())
-        )
+    /// What piped input to `server` says when Ctrl-C ends it.
+    pub fn interrupted_text(&self, server: &str) -> String {
+        let n = changes_text(self.queued());
+        if self.commit_cut_off {
+            let server = escape_text(server);
+            return format!(
+                "irsync remote: interrupted with {n} queued; not known whether {server} applied them"
+            );
+        }
+        format!("irsync remote: interrupted with {n} not committed")
     }
 }
 
@@ -281,6 +315,10 @@ impl Ctx {
     /// cancelled the wait.
     fn dial(&self, req: RemoteRequest) -> Option<anyhow::Result<RemoteOutcome>> {
         let token = self.parts.cancel.start();
+        if token.is_cancelled() {
+            self.parts.cancel.done();
+            return None;
+        }
         let answer = self.parts.handle.block_on(async {
             tokio::select! {
                 r = self.parts.remote.ask(req) => Some(r),
@@ -332,7 +370,7 @@ impl Ctx {
     /// sent at once otherwise; a read or `index` is sent at once.
     fn remote(&self, sh: &dyn Shell, cmd: &RemoteCmd) -> anyhow::Result<ExitCode> {
         let server = &self.parts.server;
-        let Plan { request, shape } = plan(server, cmd)?;
+        let Plan { request, shape } = plan(server, cmd, None)?;
         let is_read = matches!(request, RemoteRequest::View | RemoteRequest::Config(_));
         if let RemoteRequest::Change(changes) = request {
             let mut s = self.session();
@@ -428,7 +466,8 @@ impl Ctx {
             },
             None if self.parts.interactive => unknown("interrupted"),
             None => {
-                say(sh, OutputKind::Error, &unknown("interrupted"))?;
+                // The caller says it, once, with the count.
+                self.session().commit_cut_off = true;
                 return self.interrupted(sh, "interrupted");
             }
         };
@@ -485,6 +524,45 @@ mod tests {
         c.done();
         assert!(!c.cancel());
         assert!(!c.start().is_cancelled());
+    }
+
+    #[test]
+    fn a_command_started_after_stop_is_cancelled_at_once() {
+        let c = Cancel::default();
+        assert!(!c.stop());
+        assert!(c.start().is_cancelled());
+        c.done();
+        let c = Cancel::default();
+        let t = c.start();
+        assert!(c.stop());
+        assert!(t.is_cancelled());
+        c.done();
+        assert!(c.start().is_cancelled());
+    }
+
+    #[test]
+    fn piped_input_stopped_between_commands_sends_nothing() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let fake = Arc::new(Fake::default());
+        let cancel = Cancel::default();
+        assert!(!cancel.stop());
+        let (shell, session) = build(Parts {
+            server: "s".into(),
+            quiet: false,
+            interactive: false,
+            handle: rt.handle().clone(),
+            remote: fake.clone(),
+            cancel,
+        });
+        let mut script = Script {
+            lines: [A.to_string()].into(),
+            prompts: Vec::new(),
+        };
+        let code = shell.run_prompt_with(&mut script, false, Some(Arc::new(Pane::default())));
+        assert!(matches!(code, Err(ShellError::Fatal(_))), "{code:?}");
+        assert!(session.lock().unwrap().interrupted);
+        // The run was stopping: the request never left.
+        assert!(fake.asked.lock().unwrap().is_empty());
     }
 
     /// What the fake server answers next.
@@ -664,6 +742,26 @@ mod tests {
         assert!(ran.error.contains("applied 1\n"), "{}", ran.error);
         assert!(ran.ok());
         assert_eq!(ran.group_len(), None);
+    }
+
+    /// esh leaves `~` alone, so a path under this machine's home was
+    /// typed that way and is sent as it is (ADR-0060).
+    #[test]
+    fn a_path_under_the_local_home_is_sent_at_the_prompt() {
+        let home = irsync_engine::config::paths::home_dir().expect("a home directory");
+        let line = format!("export add 'p:{}/x'", home.display());
+        let ran = run(
+            &[line.as_str(), "begin", line.as_str(), "commit"],
+            true,
+            vec![],
+        );
+        assert!(
+            !ran.error.contains("looks like your own home"),
+            "{}",
+            ran.error
+        );
+        assert_eq!(sizes(&ran.asked), [Some(1), Some(1)]);
+        assert!(ran.ok(), "{}", ran.error);
     }
 
     #[test]
@@ -894,8 +992,8 @@ mod tests {
     fn interrupted_text_counts_the_queued_changes() {
         let mut s = Session::default();
         assert_eq!(
-            s.interrupted_text(),
-            "irsync: interrupted with 0 changes not committed"
+            s.interrupted_text("s"),
+            "irsync remote: interrupted with 0 changes not committed"
         );
         s.group = Some(Group::new());
         let change = Change::default();
@@ -905,9 +1003,74 @@ mod tests {
             .push("s", change, "x".into())
             .unwrap();
         assert_eq!(
-            s.interrupted_text(),
-            "irsync: interrupted with 1 change not committed"
+            s.interrupted_text("s"),
+            "irsync remote: interrupted with 1 change not committed"
         );
+        s.commit_cut_off = true;
+        let text = s.interrupted_text("a\x1bb");
+        assert!(!text.contains('\x1b'), "{text:?}");
+        assert!(
+            text.starts_with(
+                "irsync remote: interrupted with 1 change queued; not known whether a"
+            ),
+            "{text:?}"
+        );
+        assert!(text.ends_with("b applied them"), "{text:?}");
+    }
+
+    #[test]
+    fn a_cut_off_piped_commit_says_it_once() {
+        let ran = run_on(
+            "s",
+            &["begin", A, B, "commit"],
+            false,
+            vec![Reply::Hang],
+            true,
+            false,
+        );
+        assert!(
+            matches!(ran.code, Err(ShellError::Fatal(_))),
+            "{:?}",
+            ran.code
+        );
+        assert!(!ran.error.contains("not known"), "{}", ran.error);
+        let s = ran.session.lock().unwrap();
+        assert!(s.interrupted && s.commit_cut_off);
+        assert_eq!(
+            s.interrupted_text("s"),
+            "irsync remote: interrupted with 2 changes queued; not known whether s applied them"
+        );
+    }
+
+    /// ADR-0060 Risks: a commit cut off, then retried, gets a clear answer.
+    #[test]
+    fn a_retried_commit_gets_a_clear_answer() {
+        let ran = run_on(
+            "s",
+            &["begin", A, B, "commit", "commit", "pending"],
+            true,
+            vec![Reply::Hang, Reply::Nack(1)],
+            true,
+            false,
+        );
+        assert!(
+            ran.error.contains("not known whether s applied the group"),
+            "{}",
+            ran.error
+        );
+        assert!(
+            ran.error
+                .contains("irsync remote: change 1 (export add a:~/A): exists\n"),
+            "{}",
+            ran.error
+        );
+        assert_eq!(sizes(&ran.asked), [Some(2), Some(2)]);
+        assert!(
+            ran.normal.contains("2  export add b:~/B\n"),
+            "{}",
+            ran.normal
+        );
+        assert_eq!(ran.group_len(), Some(2));
     }
 
     #[test]

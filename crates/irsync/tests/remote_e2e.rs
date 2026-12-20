@@ -824,17 +824,18 @@ fn input_ending_in_an_empty_group_is_an_error() {
 }
 
 /// `remote` alone, `remote --help` and a remote noun alone print help
-/// and open no prompt.
+/// and open no prompt. The bare forms exit 2, as any bare command does.
 #[test]
 fn bare_remote_still_prints_help() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    for (args, usage) in [
-        (&["remote"][..], "Usage: irsync remote"),
-        (&["remote", "--help"], "Usage: irsync remote"),
+    for (args, usage, bare) in [
+        (&["remote"][..], "Usage: irsync remote", true),
+        (&["remote", "--help"], "Usage: irsync remote", false),
         (
             &["remote", "myserver", "export"],
             "Usage: irsync remote <SERVER> export",
+            true,
         ),
     ] {
         // Input that would change something if a prompt read it.
@@ -842,5 +843,8 @@ fn bare_remote_still_prints_help() {
         let text = format!("{}{}", stdout(&o), stderr(&o));
         assert!(text.contains(usage), "{args:?}: {text}");
         assert!(!text.contains("myserver> "), "{args:?}: {text}");
+        if bare {
+            assert_eq!(o.status.code(), Some(2), "{args:?}: {text}");
+        }
     }
 }

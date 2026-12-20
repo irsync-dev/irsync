@@ -2033,8 +2033,9 @@ fn stop(args: &[&str]) -> (String, i32, String) {
     (format!("{:?}", e.kind()), e.exit_code(), e.to_string())
 }
 
-/// A command that needs more words (a noun, `remote`, a remote noun, `index`, `pair`, irsync itself) does nothing: it
-/// prints a short help with examples and exits 2 (#519).
+/// A command that needs more words (a noun, `remote`, a remote noun,
+/// `index`, `pair`, irsync itself) does nothing: it prints a short help
+/// with examples and exits 2 (#519).
 #[test]
 fn a_bare_command_prints_a_short_help_with_examples() {
     for (args, usage) in [

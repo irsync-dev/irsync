@@ -797,7 +797,11 @@ fn run_remote(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     let Some(cmd) = &r.cmd else {
         return run_shell(r, opts);
     };
-    let plan = match remote::plan(&r.server, cmd) {
+    let plan = match remote::plan(
+        &r.server,
+        cmd,
+        irsync_engine::config::paths::home_dir().as_deref(),
+    ) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("irsync remote: {}", escape_text(&format!("{e:#}")));
@@ -859,11 +863,11 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     use remote::shell::{self, Cancel, Parts, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    fn queued_text(session: &Mutex<Session>) -> String {
+    fn queued_text(session: &Mutex<Session>, server: &str) -> String {
         session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .interrupted_text()
+            .interrupted_text(server)
     }
 
     let log = LogWriter::new();
@@ -894,18 +898,24 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
         cancel: cancel.clone(),
     });
     // Ctrl-C stops the command that runs. At a terminal, with none
-    // running, the prompt has it (rustyline reads it as a key); piped
-    // input between commands ends here.
+    // running, the prompt has it (rustyline reads it as a key). Piped
+    // input stops: a command that runs ends it, and one about to start
+    // sends nothing; between commands it ends here.
     let listener = {
         let (session, endpoint) = (session.clone(), c.endpoint.clone());
+        let server = r.server.clone();
         rt.spawn(async move {
             while tokio::signal::ctrl_c().await.is_ok() {
-                if cancel.cancel() || interactive {
+                if interactive {
+                    cancel.cancel();
+                    continue;
+                }
+                if cancel.stop() {
                     continue;
                 }
                 // esh's shell can't be sent to this task; stderr is where it
                 // would write.
-                eprintln!("{}", queued_text(&session));
+                eprintln!("{}", queued_text(&session, &server));
                 endpoint.close().await;
                 std::process::exit(130);
             }
@@ -921,7 +931,7 @@ fn run_shell(r: &RemoteArgs, opts: &SyncOptions) -> i32 {
     };
     let s = session.lock().unwrap_or_else(PoisonError::into_inner);
     if s.interrupted {
-        say(&s.interrupted_text());
+        say(&s.interrupted_text(&r.server));
         return 130;
     }
     match ran {
