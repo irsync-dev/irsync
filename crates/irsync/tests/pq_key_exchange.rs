@@ -192,7 +192,7 @@ async fn a_requiring_client_refuses_a_daemon_without_the_hybrid() {
     let msg = e.to_string();
     assert!(
         msg.contains("does not offer post-quantum key exchange")
-            && msg.contains("X25519")
+            && msg.contains("secp384r1")
             && msg.contains("--pq-key-exchange prefer"),
         "{msg}"
     );

@@ -69,9 +69,10 @@ daemon, or send the client to another machine.
   exchange. No such machine exists today. irsync offers the hybrid
   (`X25519MLKEM768`), so two irsyncs use it, and a recording of their
   connection stays safe as long as X25519 or ML-KEM holds. A peer that does
-  not offer it, such as an irsync built without it, gets X25519 alone,
-  without a warning: `-vv` shows which one a connection got. Set
-  `pq_key_exchange = "require"` to refuse such a connection instead; see
+  not offer it, such as an irsync built without it, gets a classical
+  method alone, normally P-384, without a warning: `-vv` shows which one a
+  connection got. Set `pq_key_exchange = "require"` to refuse such a
+  connection instead; see
   [Post-quantum key exchange](../reference/configuration.md#post-quantum-key-exchange).
 - **The keys are Ed25519,** which such a machine could forge too. That would
   let it pretend to be a daemon or a client from then on. It does not open

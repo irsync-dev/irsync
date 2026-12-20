@@ -1,5 +1,6 @@
 //! Times QUIC connects with the post-quantum hybrid key exchange against
-//! X25519, directly or through a relay (issue 254). Not part of irsync.
+//! the classical groups, directly or through a relay (issue 254). Not part of
+//! irsync.
 //!
 //! serve KX MODE [BIND]        prints ID@ADDR, then answers every dial
 //! dial KXS MODE ID@ADDR N     N rounds; KXS like hybrid,classical
@@ -26,9 +27,9 @@ fn provider(kx: &str) -> Arc<rustls::crypto::CryptoProvider> {
     p.kx_groups = match kx {
         "hybrid" => vec![
             kx_group::X25519MLKEM768,
+            kx_group::SECP384R1,
             kx_group::X25519,
             kx_group::SECP256R1,
-            kx_group::SECP384R1,
         ],
         "classical" => vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
         other => panic!("unknown kx {other}"),

@@ -39,8 +39,8 @@ session 1/2  push  ./photos -> nas:/backup  wall 3:12  direct, 1 reconnect
 
 After `direct` or `relay`, the first line names the connection's key
 exchange, as in `direct, X25519MLKEM768`. `X25519MLKEM768` is the hybrid
-that also holds against a quantum computer; `X25519` means the other side
-does not offer it. See
+that also holds against a quantum computer; `secp384r1` (P-384), or another
+name without `MLKEM`, means the other side does not offer it. See
 [Networking](../explanation/networking.md#tls-13-inside-quic).
 
 `network` counts UDP bytes: the session's messages and file data plus

@@ -4,7 +4,7 @@
 - **Date:** 2026-11-20
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
-- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576), [#933](https://github.com/irsync-dev/irsync/issues/933)
+- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576), [#933](https://github.com/irsync-dev/irsync/issues/933), [#993](https://github.com/irsync-dev/irsync/issues/993)
 - **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577), [#903](https://github.com/irsync-dev/irsync/pull/903)
 - **Supersedes:** none
 
@@ -219,7 +219,7 @@ We chose option 3 of [#219](https://github.com/irsync-dev/irsync/issues/219),
 recorded with [#239](https://github.com/irsync-dev/irsync/pull/239):
 
 - irsync offers `X25519MLKEM768` first. A peer that does not know it, such as
-  an older irsync, still connects, with X25519.
+  an older irsync, still connects, with X25519. (Since decision 7, with P-384.)
 - A daemon or a client can be set to refuse a connection that did not
   negotiate the hybrid. Without the setting the hybrid is a best effort.
 
@@ -250,7 +250,8 @@ larger and a CPU-bound transfer about 5% slower on x86_64. Going back is a
 change of features in `Cargo.toml`, and loses the hybrid.
 
 The key exchange list is set by irsync itself, in this order:
-`X25519MLKEM768`, `X25519`, `SECP256R1`, `SECP384R1`. rustls puts the hybrid
+`X25519MLKEM768`, `X25519`, `SECP256R1`, `SECP384R1` (decision 7 moved
+`SECP384R1` to second place). rustls puts the hybrid
 first only when it is built with `prefer-post-quantum`, so irsync does not
 rely on rustls's order. The list lives in `crypto_provider` in
 `crates/irsync-engine/src/net/endpoint.rs`.
@@ -392,6 +393,29 @@ every irsync before this change does, gets AES-128 from such a daemon.
   ChaCha20 at most 2^36 packets that fail the check, and no limit on packets
   sent; for AES-GCM 2^52 and 2^23, after which it changes the key.
 
+### 7. P-384 before X25519 (2026-12-20)
+
+[#993](https://github.com/irsync-dev/irsync/issues/993). From 0.23.49, a rustls server no longer follows the client's order of key
+exchange groups. It takes the most secure one the client offers, by its own
+ranking: post-quantum groups, then P-384, then X25519 and P-256. A connection
+without the hybrid would get P-384 whatever our list said.
+
+**The list is now** `X25519MLKEM768`, `SECP384R1`, `X25519`, `SECP256R1`. This
+is also rustls's own default choice for the first message. The hybrid stays
+first, so two current irsyncs still agree on it.
+
+**Why the order still matters.** A client sends key shares for the hybrid and
+for the first classical group on its list. With X25519 there, a peer without
+the hybrid that runs the new rustls asks for P-384 in a second message, which
+costs a round trip. With P-384 there, it does not.
+
+**What it costs.** The X25519 share came free with the hybrid. A P-384 share is
+a key of its own, so every connect takes a little more CPU, also between two
+current irsyncs (see the measurements). A peer without the hybrid that lists
+X25519 first pays the extra round trip when it dials us. Our list cannot change
+that. Keeping X25519 first would save the CPU time, and cost the round trip on
+each fallback. Staying on rustls 0.23.48 would mean no more fixes.
+
 ## Consequences
 
 ### What gets better
@@ -416,7 +440,9 @@ every irsync before this change does, gets AES-128 from such a daemon.
 - The first handshake flight needs two datagrams, not one. With `congestion =
   "cubic"` that cost up to about 26 ms per connection until noq 1.7
   ([#434](https://github.com/irsync-dev/irsync/issues/434)).
-- With `prefer`, a peer without the hybrid gets X25519 alone, without a
+- Since decision 7, each connect also makes a P-384 key: about 0.6 ms more on a
+  fast x86_64 machine. A slow CPU will take longer; that was not measured.
+- With `prefer`, a peer without the hybrid gets P-384 alone, without a
   warning. Only `-vv` and the logs show it.
 
 ### Risks
@@ -472,7 +498,7 @@ every irsync before this change does, gets AES-128 from such a daemon.
   in `[daemon]`, which `irsync setup` may write.
 - **Wire protocol:** no change to the irsync messages. The TLS handshake
   offers one more group. An older client and a newer daemon still talk, with
-  X25519, unless one side requires the hybrid.
+  P-384 (X25519 before decision 7), unless one side requires the hybrid.
 - **Stored state:** identity key files keep the OpenSSH format. Keys written
   by either `ssh-key` version are read by the other. `irsync.toml` gains the
   optional `pq_key_exchange` keys and `[daemon] ciphers`.
@@ -540,6 +566,8 @@ Done. The steps, in order:
     `crates/irsync-engine/src/net/endpoint.rs`; the setting `Ciphers` in
     `crates/irsync-engine/src/config/settings.rs`; `prefer_chacha20` in
     `crates/irsync-cli/src/program/setup.rs`.
+11. [#993](https://github.com/irsync-dev/irsync/issues/993) (2026-12-20):
+    rustls 0.23.49, and P-384 before X25519 in `crypto_provider_for`.
 
 No migration was needed. Both steps went straight in, with `prefer` as the
 default.
@@ -803,6 +831,23 @@ The Pi's client was `main` (`a8b5264a`) for AES and the new build for ChaCha20.
 When the desktop dialled, only the daemon's `ciphers` changed, and
 `irsync setup` had written `chacha20` there itself. Tests in `endpoint.rs`
 check which cipher each pair of sides agrees on.
+
+**Measured with [#993](https://github.com/irsync-dev/irsync/issues/993)** on
+2026-12-20: connect times from `kx_probe`, optimized builds with BBR, over
+loopback on one x86_64 Linux machine. "Before" is `main` (`721ba083`, rustls
+0.23.48), "after" is rustls 0.23.49 with the new order, each on both sides.
+Median of 300 connects:
+
+| Client | Server | Before | After |
+| --- | --- | --- | --- |
+| Hybrid | Hybrid | 0.8 ms | 1.4 ms |
+| Hybrid | Classical only | 0.8 ms (X25519) | 3.0 ms (P-384) |
+| Classical only | Hybrid | 0.8 ms (X25519) | 3.2 ms (P-384) |
+
+Loopback has no delay to speak of, so this is CPU time and does not show the
+extra round trip of the last row. The test
+`only_a_dial_from_a_peer_without_the_hybrid_takes_an_extra_round_trip` in
+`endpoint.rs` shows it: rustls reports which handshakes needed a second request.
 
 **Tests.** `crates/irsync/tests/pq_key_exchange.rs` holds the tests of the
 setting: a requiring daemon closes a classical-only client before it reads a
