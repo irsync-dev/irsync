@@ -18,6 +18,7 @@ On Windows the config directory is `%APPDATA%\irsync`; see
 | `irsync.toml.lock` | Present only while a management command edits the file. See [Management commands](management.md#editing-rules). |
 | `id_ed25519`, `id_ed25519.pub` | The client's key, made by `irsync id add` (or by `irsync pair` when there is none). See [Configuration](configuration.md#identity-and-state). |
 | `daemon_ed25519`, `daemon_ed25519.pub` | The daemon's key, `[daemon] identity`, made by `irsync id add daemon` (or by `irsync pair` on the server). The daemon does not start without it. |
+| `web_admin_ed25519`, `web_admin_ed25519.pub` | The web admin's key, `[web_admin] identity`, made by `irsync setup --web-admin=yes`. The daemon knows it as client `web-admin`, with `admin = "rw"`. |
 
 New private keys are written with mode 0600, in OpenSSH format. irsync
 refuses a key that other users can read or write; see

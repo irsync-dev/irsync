@@ -915,7 +915,8 @@ too: write irsync sync -av …, not irsync -av sync ….
 irsync setup
 
     irsync setup [--client=yes|no] [--daemon=yes|no]
-                 [--yes] [--no-service] [--config PATH]
+                 [--web-admin=yes|no] [--yes] [--no-service]
+                 [--config PATH]
                  [--identity FILE] [--passphrase-file PATH] [-q]
 
 Sets this machine up as a client, a daemon or both, and keeps it set up.
@@ -928,6 +929,12 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   it starts the daemon in the background, until the machine reboots. On a CPU
   without AES instructions it also sets ciphers = "chacha20" (irsync.toml(5))
   in the config file, unless ciphers is there already.
+- As the web admin's host (--web-admin=yes, never asked) it makes the web
+  admin's key, web_admin_ed25519 beside the config, when there is none, and
+  lets that key manage this daemon: a client web-admin with admin = "rw" and
+  no exports. It needs the daemon role too. A client named web-admin with
+  another key is left alone, and setup stops. The web admin itself,
+  irsync web-admin, is not there yet.
 
 It asks what the flags leave open: "Use this machine as a client?" (Enter
 means yes) and "Run a daemon on this machine?" (no default; answer y or n).
@@ -938,15 +945,17 @@ Run it again, after an upgrade say: a machine that has a role already keeps
 what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away: --daemon=no
 stops the daemon and removes the service file irsync wrote. --client=no and
---daemon=no never remove a key. On Windows --daemon=yes is refused: the daemon
-runs there, but you start it yourself with irsync daemon, as irsync cannot set
-it up as a service yet.
+--daemon=no never remove a key. --web-admin=no removes the web-admin client
+and the web admin's key; while the web admin stays, --daemon=no is refused. On
+Windows --daemon=yes is refused: the daemon runs there, but you start it
+yourself with irsync daemon, as irsync cannot set it up as a service yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
-log is. On stdout it prints one line per role, as irsync id list does: client
-or daemon, a space, then the EndpointId. A new client key is encrypted with
---passphrase-file when that is given; the daemon's key never is, since a
-service starts it with no one to type a passphrase.
+log is. On stdout it prints one line per role, as irsync id list does: client,
+daemon or web-admin, a space, then the EndpointId. A new client key is
+encrypted with --passphrase-file when that is given; the daemon's key never
+is, nor is the web admin's, since a service starts them with no one to type a
+passphrase.
 
 --client=yes|no
 
@@ -955,6 +964,12 @@ service starts it with no one to type a passphrase.
 --daemon=yes|no
 
   Run a daemon here, or stop the one irsync set up. Asked when not given.
+
+--web-admin=yes|no
+
+  Let a web admin manage this machine's daemon: its key and its web-admin
+  client entry, or remove both. Never asked; a machine that has it keeps it.
+  Needs the daemon.
 
 --yes
 
@@ -1413,16 +1428,17 @@ one of them as its name.
 
 id
 
-A machine has up to two identities, each a key file: client, the key it
-connects to servers with, and daemon, the key its daemon serves with. NAME is
-one of these two words; other names are refused for now.
+A machine has up to three identities, each a key file: client, the key it
+connects to servers with, daemon, the key its daemon serves with, and
+web-admin, the key the web admin manages that daemon with (see
+irsync setup --web-admin). NAME is one of these words.
 
 irsync id list [-v] [--identity FILE] [--passphrase-file PATH]
 
-  Print one line per identity this machine has, the client's first: client or
-  daemon, a space, then its EndpointId. With -v, a space and the same id in
-  z-base-32 follow, as in server list -v. Makes no key: with none, it prints
-  nothing and says on stderr how to make one.
+  Print one line per identity this machine has, the client's first: client,
+  daemon or web-admin, a space, then its EndpointId. With -v, a space and the
+  same id in z-base-32 follow, as in server list -v. Makes no key: with none,
+  it prints nothing and says on stderr how to make one.
 
 irsync id add [-f] [NAME] [--passphrase-file PATH]
 
@@ -1860,6 +1876,12 @@ daemon_ed25519, daemon_ed25519.pub
 
   The daemon's key, [daemon] identity, made by irsync id add daemon (or by
   irsync pair on the server). The daemon does not start without it.
+
+web_admin_ed25519, web_admin_ed25519.pub
+
+  The web admin's key, [web_admin] identity, made by
+  irsync setup --web-admin=yes. The daemon knows it as client web-admin, with
+  admin = "rw".
 
 New private keys are written with mode 0600, in OpenSSH format. irsync refuses
 a key that other users can read or write; see File permissions

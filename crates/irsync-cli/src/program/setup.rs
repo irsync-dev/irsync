@@ -127,6 +127,9 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         None
     };
     let choice = choose(wanted, present, daemon_here, ask).map_err(anyhow::Error::msg)?;
+    let web_key = id_path(f, &settings, IdRole::WebAdmin);
+    let web_admin = web_admin_wanted(a.web_admin, exists(&web_key), choice.daemon, daemon_here)
+        .map_err(anyhow::Error::msg)?;
     if choice.defaulted {
         // Said even with -q: what was chosen for the user.
         eprintln!(
@@ -225,6 +228,10 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
         }
         ids.push(("daemon", public_id(&daemon_key)?));
     } else if a.daemon == Some(false) && daemon_here {
+        // The web admin goes first: it manages this daemon.
+        if a.web_admin == Some(false) {
+            remove_web_admin(&paths.config, &web_key, log)?;
+        }
         let r = daemon::remove(&settings.state_dir)?;
         if r.stopped {
             say!(log, "irsync: stopped the daemon");
@@ -246,8 +253,134 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
             );
         }
     }
+    if web_admin {
+        if !exists(&web_key) {
+            // Never encrypted: a service starts it with no one to type a
+            // passphrase.
+            let plain = FilesArgs {
+                config: f.config.clone(),
+                passphrase_file: None,
+                identity: f.identity.clone(),
+            };
+            write_key(
+                &plain,
+                quiet,
+                &settings,
+                &web_key,
+                IdRole::WebAdmin.comment(),
+                false,
+            )?;
+            say!(
+                log,
+                "irsync: made the web admin identity {}",
+                web_key.display()
+            );
+        }
+        let id = public_id(&web_key)?;
+        if grant_web_admin(&paths.config, id)? {
+            say!(
+                log,
+                "irsync: the web admin may manage this daemon: [clients.{WEB_ADMIN}] with admin = \"rw\""
+            );
+        }
+        ids.push(("web-admin", id));
+    } else if a.web_admin == Some(false) && a.daemon != Some(false) {
+        remove_web_admin(&paths.config, &web_key, log)?;
+    }
     for (role, id) in ids {
         println!("{role} {id}");
+    }
+    Ok(())
+}
+
+/// The name of the web admin's client entry on its daemon.
+pub const WEB_ADMIN: &str = "web-admin";
+
+/// Whether to set up the web admin (ADR-0059): `--web-admin` decides; a
+/// machine that has its key keeps it. It needs the daemon on this machine
+/// (`daemon`), which needs a system that sets one up (`daemon_here`).
+pub fn web_admin_wanted(
+    flag: Option<bool>,
+    present: bool,
+    daemon: bool,
+    daemon_here: bool,
+) -> Result<bool, String> {
+    let wanted = flag.unwrap_or(present);
+    if !wanted {
+        return Ok(false);
+    }
+    if !daemon_here {
+        return Err("the web admin cannot be set up on Windows yet, as the daemon cannot".into());
+    }
+    if !daemon {
+        return Err(if flag == Some(true) {
+            "the web admin needs the daemon on this machine: add --daemon=yes".into()
+        } else {
+            "the web admin needs the daemon on this machine: --web-admin=no removes it too".into()
+        });
+    }
+    Ok(true)
+}
+
+/// Lets the key `id` manage the daemon of the config file `config`, as
+/// client [`WEB_ADMIN`] with `admin = "rw"`. Returns whether it changed
+/// anything. A client of that name with another id is the admin's own:
+/// refused, not replaced.
+fn grant_web_admin(config: &Path, id: iroh::EndpointId) -> anyhow::Result<bool> {
+    use irsync_daemon::manage::clients::{client_add, client_set, parse_setting};
+    let (changed, _) = manage::edit(config, |msg| -> anyhow::Result<bool> {
+        let entry = msg.clients.iter().find(|c| c.name == WEB_ADMIN);
+        let same_id = entry.is_some_and(|c| irsync_daemon::manage::id_of(&c.client_id) == Some(id));
+        if entry.is_some() && !same_id {
+            anyhow::bail!(
+                "a client named {WEB_ADMIN} with another id is in the config; remove it first \
+                 (irsync client remove {WEB_ADMIN}), or give it another name (irsync client \
+                 rename {WEB_ADMIN} NAME)"
+            );
+        }
+        let before = msg.clients.clone();
+        client_add(msg, WEB_ADMIN, id)?;
+        client_set(msg, WEB_ADMIN, &[parse_setting("admin=rw")?])?;
+        Ok(msg.clients != before)
+    })?;
+    Ok(changed)
+}
+
+/// `--web-admin=no`: removes client [`WEB_ADMIN`] from the config file
+/// `config` and the web admin's key at `key`, and says what it did.
+fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<()> {
+    let (removed, _) = manage::edit(config, |msg| -> anyhow::Result<bool> {
+        if !msg.clients.iter().any(|c| c.name == WEB_ADMIN) {
+            return Ok(false);
+        }
+        irsync_daemon::manage::clients::client_remove(msg, WEB_ADMIN, true)?;
+        Ok(true)
+    })?;
+    if removed {
+        say!(
+            log,
+            "irsync: removed client {WEB_ADMIN} from {}",
+            config.display()
+        );
+    }
+    let had_key = exists(key);
+    if had_key {
+        let public = super::pub_path_of(key);
+        for p in [key, public.as_path()] {
+            match std::fs::remove_file(p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("removing {}", p.display())),
+            }
+        }
+        say!(
+            log,
+            "irsync: removed the web admin identity {}",
+            key.display()
+        );
+    }
+    if !removed && !had_key {
+        say!(log, "irsync: no web admin was set up here");
     }
     Ok(())
 }
@@ -481,6 +614,23 @@ mod tests {
             daemon,
             defaulted,
         }
+    }
+
+    #[test]
+    fn the_web_admin_is_kept_by_default_and_needs_the_daemon() {
+        // Not asked: a flag adds it, a machine that has it keeps it.
+        assert_eq!(web_admin_wanted(None, false, true, true), Ok(false));
+        assert_eq!(web_admin_wanted(None, true, true, true), Ok(true));
+        assert_eq!(web_admin_wanted(Some(true), false, true, true), Ok(true));
+        assert_eq!(web_admin_wanted(Some(false), true, true, true), Ok(false));
+        let e = web_admin_wanted(Some(true), false, false, true).unwrap_err();
+        assert!(e.contains("add --daemon=yes"), "{e}");
+        let e = web_admin_wanted(None, true, false, true).unwrap_err();
+        assert!(e.contains("--web-admin=no removes it too"), "{e}");
+        let e = web_admin_wanted(Some(true), false, false, false).unwrap_err();
+        assert!(e.contains("Windows"), "{e}");
+        // Taking it away needs no daemon.
+        assert_eq!(web_admin_wanted(Some(false), true, false, false), Ok(false));
     }
 
     #[test]

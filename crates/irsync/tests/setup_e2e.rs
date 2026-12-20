@@ -403,3 +403,142 @@ fn the_daemon_role_is_refused_as_root_before_any_key() {
     assert!(!h.daemon_key().exists(), "{err}");
     assert!(h.daemon_pid().is_none(), "{err}");
 }
+
+impl Home {
+    fn web_key(&self) -> PathBuf {
+        self.path().join(".config/irsync/web_admin_ed25519")
+    }
+
+    fn config(&self) -> toml::Table {
+        let text = std::fs::read_to_string(self.path().join(".config/irsync/irsync.toml")).unwrap();
+        text.parse().unwrap()
+    }
+}
+
+/// The address the running daemon of `h` listens on, from `daemon.addr`.
+fn daemon_addr(h: &Home) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = std::fs::read_to_string(h.state().join("daemon.addr")).unwrap_or_default();
+        if let Some(a) = text.lines().find_map(|l| l.strip_prefix("addr=")) {
+            return a.to_string();
+        }
+        assert!(Instant::now() < deadline, "no daemon.addr: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_web_admin_role_gets_a_key_and_admin_on_the_daemon_and_goes_again() {
+    let h = Home::new();
+    let (out, err) = h.ok(&[
+        "setup",
+        "--client=no",
+        "--daemon=yes",
+        "--web-admin=yes",
+        "--no-service",
+    ]);
+    assert!(err.contains("made the web admin identity"), "{err}");
+    assert!(
+        err.contains("[clients.web-admin] with admin = \"rw\""),
+        "{err}"
+    );
+    let web_id = out
+        .lines()
+        .find_map(|l| l.strip_prefix("web-admin "))
+        .expect("a web-admin line")
+        .to_string();
+    assert!(out.contains("daemon "), "{out}");
+    assert!(h.web_key().exists() && h.web_key().with_file_name("web_admin_ed25519.pub").exists());
+    let config = h.config();
+    let entry = &config["clients"]["web-admin"];
+    assert_eq!(entry["client_id"].as_str(), Some(web_id.as_str()));
+    assert_eq!(entry["admin"].as_str(), Some("rw"));
+    assert!(entry.get("all_paths").is_none() && entry.get("all_exports").is_none());
+    let (list, _) = h.ok(&["id", "list"]);
+    assert!(list.contains(&format!("web-admin {web_id}")), "{list}");
+
+    // Its key manages the daemon, like any admin client.
+    let daemon_id = id_of(&h, "daemon");
+    h.ok(&[
+        "server",
+        "add",
+        "here",
+        &daemon_id,
+        "--address",
+        &daemon_addr(&h),
+    ]);
+    let key = h.web_key().display().to_string();
+    let (show, _) = h.ok(&["--identity", &key, "remote", "here", "show"]);
+    assert!(show.contains(&daemon_id), "{show}");
+
+    // Again with no flags: kept, nothing made or changed.
+    let (out, err) = h.ok(&["setup", "--no-service"]);
+    assert!(out.contains(&format!("web-admin {web_id}")), "{out}");
+    assert!(!err.contains("made the web admin identity"), "{err}");
+    assert!(!err.contains("may manage this daemon"), "{err}");
+
+    // The daemon cannot go while the web admin stays.
+    let o = h.irsync(&["setup", "--daemon=no"]);
+    assert!(!o.status.success());
+    assert!(
+        text(&o.stderr).contains("--web-admin=no removes it too"),
+        "{}",
+        text(&o.stderr)
+    );
+    assert!(h.daemon_pid().is_some());
+
+    // Taken away: the entry and the key go, the daemon stays.
+    let (out, err) = h.ok(&["setup", "--web-admin=no", "--no-service"]);
+    assert!(err.contains("removed client web-admin"), "{err}");
+    assert!(err.contains("removed the web admin identity"), "{err}");
+    assert!(!out.contains("web-admin"), "{out}");
+    assert!(!h.web_key().exists());
+    assert!(!h.web_key().with_file_name("web_admin_ed25519.pub").exists());
+    let config = h.config();
+    assert!(config
+        .get("clients")
+        .and_then(|c| c.get("web-admin"))
+        .is_none());
+    assert!(h.daemon_pid().is_some());
+    let (_, err) = h.ok(&["setup", "--web-admin=no", "--no-service"]);
+    assert!(err.contains("no web admin was set up here"), "{err}");
+}
+
+#[test]
+fn the_web_admin_needs_the_daemon_and_makes_nothing_without_it() {
+    let h = Home::new();
+    let o = h.irsync(&["setup", "--client=no", "--daemon=no", "--web-admin=yes"]);
+    assert!(!o.status.success());
+    assert!(
+        text(&o.stderr).contains("add --daemon=yes"),
+        "{}",
+        text(&o.stderr)
+    );
+    assert!(!h.web_key().exists());
+    assert!(!h.daemon_key().exists());
+}
+
+#[test]
+fn a_client_of_the_name_web_admin_with_another_key_is_left_alone() {
+    let h = Home::new();
+    let other = iroh::SecretKey::from_bytes(&[3; 32]).public().to_string();
+    h.ok(&["client", "add", "web-admin", &other]);
+    let o = h.irsync(&[
+        "setup",
+        "--client=no",
+        "--daemon=yes",
+        "--web-admin=yes",
+        "--no-service",
+    ]);
+    assert!(!o.status.success());
+    let err = text(&o.stderr);
+    assert!(
+        err.contains("a client named web-admin with another id"),
+        "{err}"
+    );
+    assert_eq!(
+        h.config()["clients"]["web-admin"]["client_id"].as_str(),
+        Some(other.as_str())
+    );
+}

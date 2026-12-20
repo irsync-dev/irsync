@@ -344,6 +344,7 @@ pub fn install_key(
 pub enum KeyRole {
     Client,
     Daemon,
+    WebAdmin,
 }
 
 impl KeyRole {
@@ -352,6 +353,7 @@ impl KeyRole {
         match self {
             KeyRole::Client => "`irsync id add`",
             KeyRole::Daemon => "`irsync id add daemon`",
+            KeyRole::WebAdmin => "`irsync id add web-admin`",
         }
     }
 }
@@ -361,6 +363,7 @@ impl std::fmt::Display for KeyRole {
         f.write_str(match self {
             KeyRole::Client => "client",
             KeyRole::Daemon => "daemon",
+            KeyRole::WebAdmin => "web admin",
         })
     }
 }

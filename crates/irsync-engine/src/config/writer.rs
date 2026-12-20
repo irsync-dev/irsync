@@ -37,6 +37,11 @@ pub fn write(msg: &pb::Config) -> String {
     if let Some(t) = &msg.telemetry {
         sections.push(table(&["telemetry"], &t.comment, &t.tail, telemetry(t)));
     }
+    if let Some(w) = &msg.web_admin {
+        let mut k = Keys::new(&w.key_comments);
+        k.string("identity", w.identity.as_deref());
+        sections.push(table(&["web_admin"], &w.comment, &w.tail, k));
+    }
     for s in &msg.servers {
         sections.push(table(&["servers", &s.name], &s.comment, &s.tail, server(s)));
     }

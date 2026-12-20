@@ -1795,6 +1795,7 @@ fn id_path(f: &FilesArgs, settings: &Settings, role: IdRole) -> PathBuf {
             .clone()
             .unwrap_or_else(|| settings.identity.clone()),
         IdRole::Daemon => settings.daemon.identity.clone(),
+        IdRole::WebAdmin => settings.web_admin.identity.clone(),
     }
 }
 
@@ -1970,6 +1971,7 @@ fn id_generate(
 enum IdRole {
     Client,
     Daemon,
+    WebAdmin,
 }
 
 impl From<IdName> for IdRole {
@@ -1977,6 +1979,7 @@ impl From<IdName> for IdRole {
         match n {
             IdName::Client => IdRole::Client,
             IdName::Daemon => IdRole::Daemon,
+            IdName::WebAdmin => IdRole::WebAdmin,
         }
     }
 }
@@ -1987,6 +1990,7 @@ impl IdRole {
         match self {
             IdRole::Client => "client",
             IdRole::Daemon => "daemon",
+            IdRole::WebAdmin => "web-admin",
         }
     }
 
@@ -1995,6 +1999,7 @@ impl IdRole {
         match self {
             IdRole::Client => irsync_engine::identity::KeyRole::Client,
             IdRole::Daemon => irsync_engine::identity::KeyRole::Daemon,
+            IdRole::WebAdmin => irsync_engine::identity::KeyRole::WebAdmin,
         }
     }
 
@@ -2003,6 +2008,7 @@ impl IdRole {
         match self {
             IdRole::Client => "irsync",
             IdRole::Daemon => "irsync-daemon",
+            IdRole::WebAdmin => "irsync-web-admin",
         }
     }
 }
@@ -2083,7 +2089,7 @@ fn id_list(f: &FilesArgs, log: LogArgs) -> i32 {
                 settings.unsafe_config_allowed,
             );
             let mut any = false;
-            for role in [IdRole::Client, IdRole::Daemon] {
+            for role in [IdRole::Client, IdRole::Daemon, IdRole::WebAdmin] {
                 let key = id_path(f, &settings, role);
                 let what = || format!("{} identity {}", role.label(), key.display());
                 match key.symlink_metadata() {

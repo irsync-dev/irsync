@@ -39,6 +39,7 @@ struct RawFile {
     defaults: Option<RawDefaults>,
     daemon: Option<RawDaemon>,
     telemetry: Option<RawTelemetry>,
+    web_admin: Option<RawWebAdmin>,
     #[serde(default)]
     servers: BTreeMap<String, Spanned<RawServer>>,
     #[serde(default)]
@@ -106,6 +107,12 @@ struct RawDaemon {
 struct RawTelemetry {
     otlp_endpoint: Option<UrlText>,
     otlp_protocol: Option<Text<OtlpProtocol>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWebAdmin {
+    identity: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -334,6 +341,10 @@ pub fn read_values(text: &str, path: &Path) -> Result<pb::Config, ConfigError> {
         defaults: raw.defaults.map(defaults),
         daemon: raw.daemon.map(daemon),
         telemetry: raw.telemetry.map(telemetry),
+        web_admin: raw.web_admin.map(|w| pb::WebAdmin {
+            identity: w.identity.map(path_text),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     config.servers = servers(raw.servers, &at)?;
