@@ -1971,13 +1971,27 @@ async fn stop(task: tokio::task::JoinHandle<()>) {
     let _ = task.await;
 }
 
+/// How long a client may take to open the listing stream after
+/// `HelloAck`, and at least how long the daemon waits for `Hello` (see
+/// [`hello_timeout`]).
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the daemon waits for a connection's `Hello`. A client whose
+/// relay is guarded (`relay = "connect"`, the default) waits for a direct
+/// path before it sends `Hello`, up to its `direct_timeout` (#808). The
+/// daemon cannot know the client's value: it allows the built-in one, or
+/// its own (`direct`, when its relay is guarded) if that is longer, plus
+/// [`HELLO_MARGIN`], as [`hello_wait`] does the other way round.
+pub fn hello_timeout(direct: Option<Duration>) -> Duration {
+    let direct = direct.map_or(crate::config::dial::DEFAULT_DIRECT_TIMEOUT, |d| {
+        d.max(crate::config::dial::DEFAULT_DIRECT_TIMEOUT)
+    });
+    HELLO_TIMEOUT.max(direct + HELLO_MARGIN)
+}
+
 /// How long a side waits at a session's end for its writer (and the daemon
 /// for the client to close) while nothing moves on the connection (see
 /// [`await_end`]).
-/// How long a client may take to open the control stream and send `Hello`,
-/// and to open the listing stream after `HelloAck`.
-pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-
 const CLOSE_QUIET: Duration = Duration::from_secs(30);
 
 /// At a session's end: waits for the control writer to write what it
@@ -2365,6 +2379,14 @@ mod tests {
         assert_eq!(hello_wait(Some(s(3)), Some(s(30))), Some(s(35)));
         // A long one is kept.
         assert_eq!(hello_wait(Some(s(60)), Some(s(15))), Some(s(60)));
+    }
+
+    #[test]
+    fn hello_timeout_outlasts_a_clients_wait_for_a_direct_path() {
+        let s = Duration::from_secs;
+        assert_eq!(hello_timeout(None), s(20));
+        assert_eq!(hello_timeout(Some(s(2))), s(20));
+        assert_eq!(hello_timeout(Some(s(40))), s(45));
     }
 
     #[test]

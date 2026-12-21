@@ -549,7 +549,8 @@ wins.** There is no protocol change. The pattern is the one
   its own `direct_timeout`, before it answers. The access check comes
   first so that a client that may not have the path hears so at once.
   Other requests (listings, `Probe`, admin, the `pair` check) are
-  answered at once. The wait does not count toward `HELLO_TIMEOUT`.
+  answered at once. The wait does not count toward the daemon's wait for
+  `Hello`.
 - If no such path comes, the daemon closes the connection with
   `DIRECT_REQUIRED_CLOSE`.
 - A client that sees that close does not redial, unless the daemon

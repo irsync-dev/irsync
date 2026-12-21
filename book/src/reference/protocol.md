@@ -44,7 +44,7 @@ new version.
 | Chunk basis | Blocks of 512 B to 4 KiB, at most 8,192 blocks; at most 32 MiB of bases held per session |
 | `DataChunk` | A piece of one chunk, at most 64 KiB of data (before decompression, with `compression`); or the operations that rebuild one whole chunk |
 | Heartbeat | At most one every 500 ms |
-| Hello timeout | The daemon waits 10 s for `Hello` |
+| Hello timeout | The daemon waits for `Hello` 5 s longer than a client may wait for a direct path: 15 s, or the daemon's own `direct_timeout` if longer, so 20 s by default |
 
 The chunking parameters travel in the handshake (`SyncRequest.chunk_min`,
 `chunk_avg`, `chunk_max`); a client with others is refused with
@@ -67,7 +67,7 @@ Close codes:
 | 0 | `done` | None. |
 | 0 | `path moved to a public relay`: with `relay = "connect"`, the path moved onto n0's relay mid-session (either side closes) | Redial and resume. |
 | 1 | `unauthorized`: the key has no grant | Final. |
-| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello`, or no listing stream after `HelloAck`, within 10 s; the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
+| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello` in time (20 s by default), or no listing stream within 10 s after `HelloAck`; the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
 | 3 | `superseded`: a newer connection resumed this session | Final. |
 | 4 | `idle`: the inactivity watchdog fired, the daemon's `idle_timeout` or the client's own `--idle-timeout` | Redial and resume. |
 
@@ -451,7 +451,7 @@ States:
 | Waiting for a direct path | the path moves off n0's relay | sends `Hello` | Saying hello |
 | Waiting for a direct path | no direct path in `direct_timeout`, and no `HelloAck` yet in this run | says no direct path was found | Failed |
 | Waiting for a direct path | no direct path in `direct_timeout`, after a `HelloAck` earlier in this run | nothing | Waiting to redial |
-| Waiting for a direct path | close code 2 `hello timeout`: the daemon waited 10 s for `Hello` | prints the reason | Failed |
+| Waiting for a direct path | close code 2 `hello timeout`: the daemon stopped waiting for `Hello`, which happens only when `direct_timeout` is set longer than the daemon allows for | prints the reason | Failed |
 | Saying hello | `HelloReply` with `ack`, holding a session id and a platform | opens the listing stream; keeps the session id for a resume | Connected |
 | Saying hello | `HelloReply` with `error` `BAD_SESSION`, for a session it resumed | warns; forgets the session id; no wait | Dialling, for a new session |
 | Saying hello | `HelloReply` with any other `error` | prints the daemon's message (for `UNAUTHORIZED`, how to grant access) | Failed |
@@ -513,7 +513,7 @@ States:
 | Authorizing | the configuration cannot be read, or no grant names the key | closes with code 1 `unauthorized` | Closed |
 | Authorizing | `pq_key_exchange = "require"`, and the handshake had no post-quantum key exchange | closes with code 2 | Closed |
 | Authorizing | the key has grants | nothing | Waiting for Hello |
-| Waiting for Hello | no `Hello` within 10 s | closes with code 2 `hello timeout` | Closed |
+| Waiting for Hello | no `Hello` in time: 5 s more than a client's wait for a direct path, 20 s by default | closes with code 2 `hello timeout` | Closed |
 | Waiting for Hello | the client ends the stream or the connection first | nothing | Closed |
 | Waiting for Hello | `Hello` | nothing | Checking the request |
 | Checking the request | a `Hello` of another protocol version, or without a platform or a request | `HelloReply` `error` (`VERSION_MISMATCH` or `BAD_REQUEST`); closes with code 2 once the client has closed, or after 30 s | Closed |

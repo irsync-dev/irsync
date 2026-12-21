@@ -42,7 +42,7 @@ use irsync_engine::net::relay_guard::{guard_for, selected_classes, wait_allowed,
 use irsync_engine::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
 use irsync_engine::net::{build_endpoint, daemon_endpoint_opts, finish_answer, EndpointOpts};
 use irsync_engine::options::Direction;
-use irsync_engine::session::engine::{serve_daemon, Place, HELLO_TIMEOUT};
+use irsync_engine::session::engine::{hello_timeout, serve_daemon, Place};
 use irsync_engine::session::reconnect::close_on_public;
 use irsync_engine::session::single::{is_one_component, place_single, probe_kind};
 #[cfg(feature = "test-hooks")]
@@ -929,7 +929,8 @@ async fn handle(
         return Ok(());
     }
     tracing::info!(peer = %id.fmt_short(), key_exchange, "connection accepted");
-    let first = tokio::time::timeout(HELLO_TIMEOUT, async {
+    let wait = hello_timeout(shared.relay_guard().map(|g| g.direct_timeout));
+    let first = tokio::time::timeout(wait, async {
         let (send, mut recv) = conn.accept_bi().await.context("accept control stream")?;
         let tap = conn_tap.stream(TapStream::Control, u64::from(recv.id()));
         let hello: Hello = read_msg_tapped(&mut recv, &tap)
@@ -1062,7 +1063,7 @@ async fn handle(
     match validated {
         Ok((resolved, root, rel, single)) => {
             // After the access check, so a client that may not have the
-            // path hears so at once; outside `HELLO_TIMEOUT`, as the
+            // path hears so at once; outside `hello_timeout`, as the
             // Hello is in.
             if let Some(g) = &relay_guard {
                 if wait_allowed(selected_classes(&conn, &g.public), g.direct_timeout)
