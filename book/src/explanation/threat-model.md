@@ -267,7 +267,7 @@ or change what you send.
 ## Whoever made the tree you sync
 
 File names, symlinks and permissions travel with a tree. So does a
-`.fileset.sqlite`, `.fileset.fjall` or `.fileset.redb` manifest inside it.
+`.fileset.sqlite` or `.fileset.redb` manifest inside it.
 
 **What they could try:** names that confuse the terminal or a log, symlinks
 that point out of the tree, setuid files, or a manifest that says the copy
@@ -303,12 +303,10 @@ is fine.
   channel. See [How fileset works](../fileset/how-it-works.md).
 - **A manifest is a database file from someone else.** The checks above
   narrow what a crafted one can do; they do not make the database engines
-  safe against every crafted file. A `.fileset.fjall` manifest is repaired
-  when it is opened, even by `check`, so `check` can write into it. redb
-  does not check a file while it reads it, and may stop on one that was
-  altered. So `fileset` has redb verify the whole file each time it opens
-  one, for `check` and `list` too, and reports a failure inside redb as a
-  damaged manifest. A fuzz target feeds altered files through the same open
+  safe against every crafted file. redb does not check a file while it
+  reads it, and may stop on one that was altered. So `fileset` has redb
+  verify the whole file each time it opens one, for `check` and `list`
+  too, and reports a failure inside redb as a damaged manifest. A fuzz target feeds altered files through the same open
   and read. That lowers the risk; it does not prove that no crafted file
   gets through.
 - Symlinks and setuid files arrive as they were. What other programs do with

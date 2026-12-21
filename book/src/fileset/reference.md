@@ -3,10 +3,9 @@
 `fileset` records the state of a directory tree in a manifest and later
 verifies the tree against it. A manifest is a small database that holds each
 file's checksum and metadata, so that a copy of the tree, or the same tree
-later, can be checked against it. It is a SQLite file by default. There are two
-other storage backends: fjall, which keeps the manifest in a directory, and
-[redb](#the-redb-backend), a single file made to be read from media that
-cannot be written to.
+later, can be checked against it. It is a SQLite file by default. The other
+storage backend is redb: a single file made to be read from media that
+cannot be written to (see [The redb backend](#the-redb-backend)).
 
 [Introduction to fileset](introduction.md) explains the idea and leads to the
 how-to guides: verifying an rsync, rclone or irsync transfer, checking data
@@ -33,8 +32,8 @@ by default. It refuses to run when:
 - a manifest already exists. The exception is a manifest left by an `init`
   that was interrupted (killed, or the machine went down): it holds nothing,
   so `init` replaces it with a warning.
-- the tree lies inside another fileset: a `.fileset.sqlite`, `.fileset.fjall`
-  or `.fileset.redb` exists in a parent directory of `PATH`. This is checked
+- the tree lies inside another fileset: a `.fileset.sqlite` or
+  `.fileset.redb` exists in a parent directory of `PATH`. This is checked
   before anything is written.
 - the tree holds a manifest in a subdirectory. This is found when the scan
   reaches it; `init` then removes the manifest it had begun.
@@ -63,9 +62,7 @@ not crossed. Each such directory and mount point produces a warning.
 ### check
 
 `check` scans the tree and reports every difference between it and the
-manifest. It never changes the tree or the manifest's contents. Opening a fjall
-manifest does touch its journal and lock files; a SQLite or redb manifest is
-only read.
+manifest. It never changes the tree or the manifest's contents.
 
 `check` hashes a regular file only when the manifest has an entry for it and
 content is compared. A file the manifest holds no hash for (it could not be
@@ -80,9 +77,7 @@ and metadata (see [Listing](#listing)). `fileset ls` is the same command.
 
 `list` reads only the manifest. It does not look at the tree, so it says what
 was recorded, not whether the tree still matches; that is `check`. It never
-changes the manifest's contents or the tree. As with `check`, opening a fjall
-manifest does touch its journal and lock files; a SQLite or redb manifest is
-only read. With `--manifest`, `PATH` does not have to exist, so a copy of a
+changes the manifest's contents or the tree. With `--manifest`, `PATH` does not have to exist, so a copy of a
 manifest can be listed without its tree.
 
 With a `PATTERN`, only the entries whose path matches it are listed. Quote the
@@ -123,7 +118,7 @@ load it from your shell's startup file or PowerShell profile;
 
 | Option | Effect |
 | --- | --- |
-| `--manifest MPATH` | Use the manifest at `MPATH` instead of `PATH/.fileset.sqlite`, `PATH/.fileset.fjall` or `PATH/.fileset.redb`. It may lie outside the tree. A directory is read as fjall, a file that starts as a redb file does as redb, any other file as SQLite. |
+| `--manifest MPATH` | Use the manifest at `MPATH` instead of `PATH/.fileset.sqlite` or `PATH/.fileset.redb`. It may lie outside the tree. It must be a file: one that starts like a redb file is read as redb, any other as SQLite. |
 | `--fail-on-warnings` | Exit 1 instead of 0 when the run produced warnings. |
 | `--cross-mount-points` | Descend into directories on other filesystems. It has no effect on Windows, where no reparse point is entered (see [Windows](#windows)). |
 | `--no-dir-sort` | Do not sort directory entries before iterating. |
@@ -137,19 +132,18 @@ More walk threads are often slower. On a 16-core machine with an APFS SSD, a
 no-change `update` of a 1.7 million entry tree took 24 s with 4 threads and
 30 s with 8: the kernel serialises much of the metadata work.
 
-Without `--manifest`, `fileset` looks for `.fileset.sqlite`,
-`.fileset.fjall` and `.fileset.redb` at the root. If more than one exists, it
-stops and asks for `--manifest`.
+Without `--manifest`, `fileset` looks for `.fileset.sqlite` and
+`.fileset.redb` at the root. If both exist, it stops and asks for
+`--manifest`.
 
-A manifest found at the root must be a real file or directory. `fileset`
+A manifest found at the root must be a real file. `fileset`
 refuses one that is a symbolic link, because a tree from someone else could
 point it at a manifest of yours. To keep a manifest elsewhere, name it with
 `--manifest`; that path may be a link.
 
 A manifest that came with a tree is not trusted. `fileset` refuses a
-`.fileset.sqlite` that holds anything but plain tables and indexes, and a
-`.fileset.fjall` directory with anything inside but files and directories. In
-a `.fileset.redb` every entry carries a checksum, and one that does not match
+`.fileset.sqlite` that holds anything but plain tables and indexes. In a
+`.fileset.redb` every entry carries a checksum, and one that does not match
 is an error, not an entry.
 
 The options above are for the commands that walk a tree. Of them, `list`
@@ -159,17 +153,17 @@ takes only `--manifest`.
 
 | Option | Effect |
 | --- | --- |
-| `--store sqlite\|fjall\|redb` | Backend to create. Default: `sqlite`. |
-| `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
-| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). fjall manifests are never sealed. |
+| `--store sqlite\|redb` | Backend to create. Default: `sqlite`. |
+| `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). SQLite ignores it. |
+| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). |
 
 ### update only
 
 | Option | Effect |
 | --- | --- |
 | `--rehash` | Hash every regular file again, even if size, `mtime` and inode are unchanged. |
-| `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
-| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). fjall manifests are never sealed. |
+| `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). SQLite ignores it. |
+| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). |
 | `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
 | `--force-xattr-reads` | Read every entry's extended attributes. By default an entry whose type, inode, size, `mtime` and `ctime` match the manifest keeps the attributes recorded there (changing an attribute updates the `ctime`); only an entry whose attributes could not be read in full is read again. |
 
@@ -420,7 +414,6 @@ drops them.
 | Path | Contents |
 | --- | --- |
 | `PATH/.fileset.sqlite` | The manifest, SQLite backend (default). Its `-wal`, `-shm` and `-journal` sidecars are skipped by the scan. |
-| `PATH/.fileset.fjall` | The manifest, fjall backend: a directory. |
 | `PATH/.fileset.redb` | The manifest, redb backend: one file, with none beside it. |
 
 An `update` that finishes leaves the SQLite manifest as a single file. If
@@ -435,9 +428,8 @@ disc, a snapshot or a write-protected drive:
 
 - **It reads where nothing can be written.** `check` and `list` open the
   file for reading only. They create nothing beside it and change nothing in
-  it. A fjall manifest is written to when it is opened, and a SQLite manifest
-  opens there only if its last `update` left no `-wal` file beside it, so
-  those may have to be [copied off such media first](#read-only-media).
+  it. A SQLite manifest opens there only if its last `update` left no `-wal`
+  file beside it, so it may have to be [copied off such media first](#read-only-media).
 - **It is as small as it gets.** redb uses the space an `update` frees
   again, but never gives it back, so the file would only grow. `init` and
   `update` therefore compact the manifest before they finish. Afterwards it
@@ -493,9 +485,6 @@ Other tools should not write to a sealed manifest: plain redb refuses to
 open one for writing, and plain SQLite would leave its seal out of date.
 Remove the seal first with `redblue unseal`. Plain SQLite can read a sealed
 manifest as it is.
-
-A fjall manifest is a directory of files, and is not sealed.
-`--require-seal` refuses it.
 
 ## Exit codes
 
@@ -609,7 +598,6 @@ where Unix refuses a symbolic link, Windows refuses any reparse point.
 - A manifest found at the root that is a symlink or a junction is refused,
   with a message that starts `<path> is a symbolic link`. Name a manifest
   elsewhere with `--manifest`.
-- A fjall manifest with a reparse point inside is refused.
 - Hashing opens a file without following a reparse point, and checks that it
   is not one. A link swapped in after the walk makes the hash fail; it is not
   the hash of another file.
@@ -678,9 +666,6 @@ shares with its host are not supported.
 - Symlink permission bits differ between Linux (always `0777`) and macOS
   (set from the umask, often `0755`), so a tree carried between them shows
   `mode=` changes on symlinks. Use `--ignore mode` or `--relaxed`.
-- fjall preallocates a sparse 64 MiB journal in the manifest directory. Copy
-  a fjall manifest with a sparse-aware tool, such as `cp --sparse=always` or
-  `rsync --sparse`, to avoid writing 64 MiB of zeros.
 
 Holes in sparse files, hard links, ACLs, mount points, timestamp precision
 and the other things a check cannot see are in

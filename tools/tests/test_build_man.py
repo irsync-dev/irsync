@@ -278,7 +278,7 @@ class BuildManTests(unittest.TestCase):
     def test_fileset_terms_and_placeholders(self):
         text = render(self.fileset)
         description = " ".join(section(text, "DESCRIPTION").split())
-        self.assertRegex(description, r"fjall[^.]*backend|backend[^.]*fjall")
+        self.assertRegex(description, r"redb[^.]*backend|backend[^.]*redb")
         self.assertIn("checksum", description)  # what a manifest is for
         for page in self.pages:
             for placeholder in ("<PATH>", "<MPATH>", "<N>", "<FIELD>"):
