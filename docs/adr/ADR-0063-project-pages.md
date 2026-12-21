@@ -1,6 +1,6 @@
-# DRAFT: One build and one look for the project's pages
+# ADR-0063: One build and one look for the project's pages
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:site`
