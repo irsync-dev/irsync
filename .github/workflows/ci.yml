@@ -657,9 +657,9 @@ jobs:
         run: tools/ci.sh fuzz-build
 
   # The web admin's page (web/, ADR-0059): its checks, and a fresh build
-  # compared with the one checked in under crates/irsync-web/app, which only
-  # Linux builds to the same bytes. dx downloads the wasm-bindgen and
-  # binaryen versions it is built for.
+  # compared with the one checked in under crates/irsync-web/app. Linux and
+  # macOS build it to the same bytes (#1040); one runner is enough. dx
+  # downloads the wasm-bindgen and binaryen versions it is built for.
   web-app:
     needs: changes
     if: needs.changes.outputs.code == 'true'

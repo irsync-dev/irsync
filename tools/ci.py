@@ -374,8 +374,8 @@ def needs_fuzz():
 
 
 def needs_web_app():
-    if os_name != "Linux":
-        err("ci.sh: web-app runs on Linux only: the page's build gives other bytes elsewhere")
+    if os_name not in ("Linux", "Darwin"):
+        err("ci.sh: web-app runs on Linux and macOS only: the page's build is untried elsewhere")
         global missing
         missing = True
         return
