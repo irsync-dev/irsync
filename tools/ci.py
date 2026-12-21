@@ -535,6 +535,13 @@ def smoke_cmd_stand_ins():
         run(["cmd", f"{SWITCH}c", f.replace("/", "\\"), "--help"])
 
 
+def built_path(name):
+    """Where the tests' build puts the program NAME."""
+    return os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
+                        os.environ.get("CARGO_BUILD_TARGET", ""), "debug",
+                        name + (".exe" if os_name == "Windows" else ""))
+
+
 def built(name):
     """The program NAME as the tests before it built it. Cargo builds a
     package's programs for its integration tests, so after the workspace's
@@ -542,9 +549,7 @@ def built(name):
     `cargo run -p` of its own would pick features for that package alone,
     not for the whole workspace as the tests did, and compile dependencies
     again: 32 s on Linux and 68 s on macOS (#599)."""
-    path = os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
-                        os.environ.get("CARGO_BUILD_TARGET", ""), "debug",
-                        name + (".exe" if os_name == "Windows" else ""))
+    path = built_path(name)
     if not os.path.isfile(path):
         err(f"ci.sh: {path} is missing: the tests should have built it")
         raise Failed(1)
@@ -698,7 +703,7 @@ def workspace_crates():
     return names
 
 
-def remove_unpacked_crates():
+def remove_unpacked_crates(target):
     """Removes the crates cargo package unpacked for this worktree before.
 
     It puts the packed crates in a registry of its own,
@@ -709,7 +714,7 @@ def remove_unpacked_crates():
     own folder, and another worktree may be packing from its own right now:
     only ours may go. Cargo says which one that is: this puts an empty crate
     in a registry at the same path and asks where cargo unpacked it."""
-    package = os.path.abspath(os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "package"))
+    package = os.path.abspath(os.path.join(target, "package"))
     registry, probe = os.path.join(package, "tmp-registry"), os.path.join(package, "unpack-probe")
     name, version = "unpack-probe", "0.0.0"
     try:
@@ -819,21 +824,19 @@ def job_check():
     if os_name != "Windows":
         run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--no-default-features",
              *target_args, "--", "-D", "warnings"])
-    # The netstress tests' fault binaries, with the arguments
-    # crates/irsync-netstress/tests/e2e.rs builds them with, so its build
-    # finds them done. Left to the test, that build counts against its
-    # 5-minute limit; where the cache holds nothing for this version (after
-    # each version change, ADR-0047) and the other tests build beside it,
-    # the build alone took most of that (#769). CARGO_BUILD_TARGET reaches
-    # both builds the same way. GitHub's macOS runners skip these tests.
-    if profile != "ci-macos":
-        run(["cargo", "build", "--locked", "--workspace", "--features", "netsim",
-             "--target-dir", "target/netsim"])
+    # The netstress tests run the fault builds of irsync, filegen and
+    # fileset. --all-features makes the tests' own build of them one (the
+    # netsim feature), so the tests take them from there instead of building
+    # the workspace a second time into target/netsim: that build cost
+    # minutes on Windows, where the cache did not hold it, and over 1 GB of
+    # the Linux caches (#1073). The directory is where built() finds the
+    # programs. GitHub's macOS runners skip these tests.
+    netsim_bins = os.path.abspath(os.path.dirname(built_path("irsync")))
     # nextest runs each test in its own process, tests from all files side
     # by side, and kills a hung test (see .config/nextest.toml).
     # --run-ignored all adds the slow netstress tests.
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
-         "--run-ignored", "all", *target_args])
+         "--run-ignored", "all", *target_args], env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins))
     show_free_space()
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])
@@ -850,14 +853,26 @@ def job_check():
     # runs it: on Windows its second build of every crate filled the disk
     # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
     if os_name != "Windows" and not (on_github and os_name == "Darwin"):
+        # On GitHub, in a target folder outside target/, which the Rust cache
+        # does not save. Each crate builds on its own there, so most of its
+        # dependencies compile again with other features: 1.3 GB of each
+        # Linux cache, which pushed the caches over GitHub's 10 GB. From
+        # an empty folder the pack took 253 s, against 225 s with a full
+        # one (#1073).
+        pack_target = os.environ.get("CARGO_TARGET_DIR") or "target"
+        if on_github:
+            pack_target = os.path.join(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(),
+                                       "pack-target")
+        pack_env = dict(os.environ, CARGO_TARGET_DIR=pack_target)
         # Cargo takes a crate from a registry to be the same as long as its
         # version is, so a second pack at the same version would build on
         # the copies an earlier pack compiled, and fail on code since
         # changed. Clean the workspace's crates first; the pack builds
         # them anew anyway. The sources it unpacked then go too.
-        remove_unpacked_crates()
-        run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))])
-        run(["cargo", "package", "--locked", "--allow-dirty", *scope])
+        remove_unpacked_crates(pack_target)
+        run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))],
+            env=pack_env)
+        run(["cargo", "package", "--locked", "--allow-dirty", *scope], env=pack_env)
     if os_name == "Windows":
         smoke_run(built("filegen"), built("fileset"), built("irsync"))
         smoke_cmd_stand_ins()

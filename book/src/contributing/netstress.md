@@ -327,7 +327,10 @@ Without `--include-ignored`, the rig's slow end-to-end tests are skipped.
 They run the real rig
 under `test-blackout` (and one short `dsl-video` pull). The first time,
 they build the fault binaries into `target/netsim/debug` themselves, which
-takes a few minutes.
+takes a few minutes. When `IRSYNC_NETSIM_BIN_DIR` names a folder that
+already holds fault builds of `irsync`, `filegen` and `fileset`, they
+take those instead. `tools/ci.sh check` sets it to the tests' own build,
+which `--all-features` makes a fault build.
 
 The fault layer's own tests:
 

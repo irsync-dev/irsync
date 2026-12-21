@@ -28,9 +28,18 @@ fn workspace() -> PathBuf {
 /// Builds the fault binaries once per test binary and returns their
 /// directory, `target/netsim/debug` (`target/netsim/<triple>/debug` when
 /// `CARGO_BUILD_TARGET` is set, as the release test gate does for musl).
+///
+/// `IRSYNC_NETSIM_BIN_DIR` names a directory that already holds netsim
+/// builds of the three programs, and skips the build. `tools/ci.sh check`
+/// sets it to its own test build, which `--all-features` makes a netsim
+/// build: a second build of the workspace into `target/netsim` cost
+/// minutes on Windows and filled the CI caches (#1073).
 fn netsim_bin_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
+        if let Some(dir) = std::env::var_os("IRSYNC_NETSIM_BIN_DIR").filter(|d| !d.is_empty()) {
+            return PathBuf::from(dir);
+        }
         let ws = workspace();
         let target = ws.join("target/netsim");
         let status = Command::new(env!("CARGO"))

@@ -73,7 +73,9 @@ index, so it needs the network. Just before, it runs `cargo clean -p` on
 every workspace crate: cargo takes a packed crate of an unchanged version
 to be unchanged, and would otherwise build on what an earlier pack
 compiled. For the same reason it removes the crates an earlier pack of
-this worktree unpacked into `~/.cargo/registry/src`. It does not run it on Windows, where the
+this worktree unpacked into `~/.cargo/registry/src`. On GitHub the pack
+builds in a folder under `RUNNER_TEMP`, outside `target/`, so that what
+it compiles stays out of the Rust cache. It does not run it on Windows, where the
 second build fills the disk of GitHub's runner, nor on GitHub's slow macOS
 runner; Linux checks it there.
 
@@ -245,7 +247,9 @@ The end-to-end tests of `stress` and `netstress` run the real binaries.
 `cargo build --workspace` first, or use `cargo test --workspace`. The
 `netstress` end-to-end tests run only with `-- --include-ignored`; they
 build the fault binaries into `target/netsim/debug` themselves the first
-time, which takes a few minutes.
+time, which takes a few minutes. `tools/ci.sh check` gives them the tests'
+own build instead (`IRSYNC_NETSIM_BIN_DIR`, see
+[Network stress](netstress.md)).
 
 ## Fuzzing
 

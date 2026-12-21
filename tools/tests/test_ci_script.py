@@ -32,7 +32,6 @@ CI_PY = os.path.join(ROOT, "tools", "ci.py")
 # The netstress tests' fault binaries, built before the tests start, with the
 # same arguments crates/irsync-netstress/tests/e2e.rs builds them with, so
 # that build finds them done and the test's time limit covers only the test.
-NETSIM_BUILD = "cargo build --locked --workspace --features netsim --target-dir target/netsim"
 
 
 def ci_program():
@@ -473,6 +472,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                   # Where cargo unpacks the probe crate of remove_unpacked_crates.
                   '*/tmp-registry*) echo "{\\"packages\\": [{\\"name\\": \\"unpack-probe\\", \\"manifest_path\\": '
                   '\\"$HOME/.cargo/registry/src/-0123/unpack-probe-0.0.0/Cargo.toml\\"}]}" ;; '
+                  # Where the netstress tests take their fault binaries from.
+                  f'*"nextest run"*) printf "netsim bins %s\\n" "$IRSYNC_NETSIM_BIN_DIR" >> {log} ;; '
+                  # Where the pack builds.
+                  f'"package "*) printf "pack target %s\\n" "$CARGO_TARGET_DIR" >> {log} ;; '
                   'esac; ')
 
         def fake(name):
@@ -509,8 +512,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             # The release-script tests, which run in Windows' check (#720).
             " ".join(ci_constant("SCRIPT_TESTS")),
             f"cargo clippy --locked {scope} --all-targets --all-features -- -D warnings",
-            NETSIM_BUILD,
             f"cargo nextest run --locked {scope} --all-features --profile ci --run-ignored all",
+            f"netsim bins {self.target}/debug",
             f"cargo test --locked {scope} --all-features --doc",
         ])
         # Before the smoke run, no crate by name.
@@ -641,9 +644,10 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             "python3 -m unittest discover -s tools/tests",
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
-            # the netstress tests' fault binaries, before the tests start
-            NETSIM_BUILD,
+            # the netstress tests take the fault binaries from the tests'
+            # own build, which --all-features makes one (#1073)
             "cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all",
+            f"netsim bins {self.target}/debug",
             "cargo test --locked --workspace --all-features --doc",
             # the flags the book shows, against the irsync the tests built:
             # no build of its own, which would compile again (#599)
@@ -655,7 +659,21 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             f"--config source.packed.local-registry='{self.target}/package/tmp-registry'",
             "cargo clean --locked " + " ".join(f"-p {c}" for c in workspace_crates()),
             "cargo package --locked --allow-dirty --workspace",
+            f"pack target {self.target}",
         ])
+
+    def test_check_on_github_packs_outside_the_cached_target(self):
+        # The pack's builds would fill the Rust cache, which saves target/:
+        # on GitHub it builds under RUNNER_TEMP instead (#1073).
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        temp = tempfile.mkdtemp(prefix="ci-runner-temp-")
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        r, calls = self.run_check(["check"], "echo Linux", fakes,
+                                  env={"GITHUB_ACTIONS": "true", "RUNNER_TEMP": temp})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"pack target {temp}/pack-target", calls)
+        probe = [c for c in calls if "unpack-probe/Cargo.toml" in c]
+        self.assertTrue(probe and f"{temp}/pack-target/package/" in probe[0], calls)
 
     def test_check_without_the_built_irsync_fails_plainly(self):
         # The flag check takes the irsync the tests built. Without it, the
@@ -665,10 +683,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"ci.sh: {self.target}/debug/irsync is missing: the tests should have built it",
                       r.stderr)
-        # (The netstress tests' fault binaries are built before the tests,
-        # into a target directory of their own: not that.)
-        self.assertFalse([c for c in calls if "check.py" in c
-                          or (c.startswith("cargo build") and c != NETSIM_BUILD)], calls)
+        self.assertFalse([c for c in calls if "check.py" in c or c.startswith("cargo build")], calls)
 
     def test_check_packs_the_whole_workspace(self):
         # Each crate is packed and built from its packed files, so a file
@@ -790,13 +805,11 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                 r, calls = self.run_check(["check"], uname, fake, env=env)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(profiles(calls), [want], calls)
-                # The fault binaries are built first wherever the netstress
-                # tests run: everywhere but GitHub's macOS runners.
-                self.assertEqual(calls.count(NETSIM_BUILD), int(want != "ci-macos"), calls)
-                if want != "ci-macos":
-                    nextest = next(i for i, c in enumerate(calls)
-                                   if c.startswith("cargo nextest run"))
-                    self.assertLess(calls.index(NETSIM_BUILD), nextest)
+                # No build of the fault binaries of its own: the netstress
+                # tests take the tests' build, netsim through --all-features
+                # (#1073).
+                self.assertFalse([c for c in calls if "--features netsim" in c], calls)
+                self.assertIn(f"netsim bins {self.target}/debug", calls)
 
     def test_a_failing_smoke_step_fails_the_check(self):
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, fail="fileset.exe update ")
@@ -1264,7 +1277,7 @@ class RemoveUnpackedCratesTests(unittest.TestCase):
         self.addCleanup(os.chdir, here)
         os.chdir(top)
         with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()):
-            self.ci.remove_unpacked_crates()
+            self.ci.remove_unpacked_crates("target")
         os.chdir(here)
 
     def unpacked(self):
