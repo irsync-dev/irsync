@@ -951,16 +951,18 @@ def job_web_app():
     clippy for the host (the tests) and for WebAssembly (the page), its
     tests, its dependencies against deny.toml (duplicate versions aside:
     Dioxus brings its own, and none of them reach the irsync binary), and
-    a fresh build compared with the one checked in."""
+    a fresh build compared with the one checked in. The build runs before
+    clippy and the tests: it writes the page's stylesheet, which is not
+    checked in and without which the page does not compile."""
     web = ["--manifest-path", "web/Cargo.toml"]
     run(["cargo", "fmt", *web, "--all", "--check"])
+    run([stand_in("tools/build-web-app.sh"), "--check"])
     run(["cargo", "clippy", "--locked", *web, "--workspace", "--all-targets", "--", "-D", "warnings"])
     run(["cargo", "clippy", "--locked", *web, "-p", "irsync-web-app", "--target",
          "wasm32-unknown-unknown", "--", "-D", "warnings"])
     run(["cargo", "test", "--locked", *web, "--workspace"])
     run(["cargo", "deny", "--locked", *web, "--config", "deny.toml", "check", "advisories", "licenses",
          "sources"])
-    run([stand_in("tools/build-web-app.sh"), "--check"])
 
 
 def job_fuzz_build():
