@@ -43,6 +43,8 @@ pub struct UpdateOpts {
     pub mode: Mode,
     /// Compact the manifest once it is written, in a store that needs it (redb).
     pub compact: bool,
+    /// What to do about the manifest's seal.
+    pub seal: store::SealOpts,
 }
 
 pub fn update(
@@ -110,7 +112,11 @@ pub fn update(
             );
         }
     }
-    let store = RefCell::new(store::open(&loc.path, loc.backend, mode)?);
+    let opened = store::open_sealed(&loc.path, loc.backend, mode, opts.seal)?;
+    if let Some(w) = opened.seal.warning(&loc.path) {
+        warnings.emit(&w)?;
+    }
+    let store = RefCell::new(opened.store);
     let old_meta = store.borrow().meta()?;
     if matches!(opts.mode, Mode::Update { .. }) {
         updatable_here(old_meta.platform, Platform::CURRENT)?;
@@ -357,15 +363,21 @@ fn reuse_or_hash(stored: Option<&Entry>, obs: &mut Observed, rehash: bool) -> De
 /// that cannot be opened or read is not one: the caller's own error names it.
 fn unfinished_manifest(loc: &store::Location) -> bool {
     // A redb manifest whose init was killed cannot be read until it is repaired, and
-    // only an open for writing repairs. This is asked by init and update, which write.
+    // only an open for writing repairs. This is asked by init and update, which write. A
+    // sealed one was shut down cleanly: it is read as it is, so that its seal stays.
     let mode = match loc.backend {
-        Backend::Redb => OpenMode::ReadWrite,
-        Backend::Sqlite | Backend::Fjall => OpenMode::ReadOnly,
+        Backend::Redb if !store::redb::is_sealed(&loc.path) => OpenMode::ReadWrite,
+        Backend::Redb | Backend::Sqlite | Backend::Fjall => OpenMode::ReadOnly,
     };
-    store::open(&loc.path, loc.backend, mode)
-        .and_then(|s| {
-            let unfinished = s.meta()?.unfinished;
-            s.close()?;
+    // Only a look: an unsealed manifest is not sealed by it.
+    let seal = store::SealOpts {
+        no_seal: true,
+        require: false,
+    };
+    store::open_sealed(&loc.path, loc.backend, mode, seal)
+        .and_then(|o| {
+            let unfinished = o.store.meta()?.unfinished;
+            o.store.close()?;
             Ok(unfinished)
         })
         .unwrap_or(false)

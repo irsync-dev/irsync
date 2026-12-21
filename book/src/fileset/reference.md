@@ -161,6 +161,7 @@ takes only `--manifest`.
 | --- | --- |
 | `--store sqlite\|fjall\|redb` | Backend to create. Default: `sqlite`. |
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
+| `--no-seal` | Leave a redb manifest without a seal; see [The seal](#the-seal). |
 
 ### update only
 
@@ -168,6 +169,8 @@ takes only `--manifest`.
 | --- | --- |
 | `--rehash` | Hash every regular file again, even if size, `mtime` and inode are unchanged. |
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
+| `--no-seal` | Leave a redb manifest without a seal; see [The seal](#the-seal). |
+| `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
 | `--force-xattr-reads` | Read every entry's extended attributes. By default an entry whose type, inode, size, `mtime` and `ctime` match the manifest keeps the attributes recorded there (changing an attribute updates the `ctime`); only an entry whose attributes could not be read in full is read again. |
 
 ### check only
@@ -178,12 +181,14 @@ takes only `--manifest`.
 | `--paranoid` | Compare the paranoid tier; see [Comparison tiers](#comparison-tiers). Conflicts with `--relaxed`. |
 | `--ignore FIELD` | Drop one field from the comparison. Repeatable. |
 | `--require FIELD` | Add one field to the comparison. Repeatable. |
+| `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
 
 ### list only
 
 | Option | Effect |
 | --- | --- |
 | `-v, --verbose` | Also print the owner, the link count, device numbers and extended attributes of each entry. |
+| `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
 
 ## Comparison tiers
 
@@ -459,6 +464,36 @@ manifest also holds a checksum of all its entries together. `check` and `list` c
 entry that damage removed is an error too. These checksums guard against
 damage, not against someone who rewrites the manifest and its checksums to
 match.
+
+### The seal
+
+`init` and `update` seal a redb manifest when they close it: they add a
+digest of the whole file to its end. `check`, `list` and `update` read
+the whole file first and compare it with the seal, so damage anywhere in
+the manifest is found, also in parts no entry is read from. A sealed
+manifest can be checked without fileset too, with `redblue verify`.
+
+When the seal does not match, the command prints a warning that the manifest
+is damaged and changed after it was sealed, and goes on. When the manifest
+has no seal, it warns that damage to it cannot be found: it was written with
+`--no-seal`, or by a run that did not finish.
+
+Like any warning, it makes `--fail-on-warnings` exit 1. The checksums above
+still stop the command at any damage they find in what it reads.
+`--require-seal` makes either case an error instead, with exit code 2,
+before anything is read. Use it for a manifest you know was sealed, such as
+one on archived media.
+
+`update` compares the seal before it changes the manifest, so it never
+seals damage over without saying so. It then seals the manifest again when
+it closes it; `--no-seal` leaves it without one. A manifest without a seal
+gets one from the next `update` without `--no-seal`.
+
+Plain redb does not open a sealed manifest for writing. To work on one with
+other tools, remove the seal first with `redblue unseal`.
+
+SQLite and fjall manifests are not sealed yet. `--require-seal` refuses
+them.
 
 ## Exit codes
 

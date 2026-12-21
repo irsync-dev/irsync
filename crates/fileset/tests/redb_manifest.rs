@@ -197,6 +197,7 @@ fn a_damaged_manifest_is_reported_as_damage_and_nothing_else() {
         seed
     };
     let mut caught = 0;
+    let mut warned = 0;
     for case in 0..300u32 {
         let mut b = bytes.clone();
         let at = (rnd() as usize) % b.len();
@@ -207,20 +208,53 @@ fn a_damaged_manifest_is_reported_as_damage_and_nothing_else() {
             let n = ((rnd() % 64) as usize).min(b.len() - at);
             b[at..at + n].fill_with(|| rnd() as u8);
         }
-        std::fs::write(&manifest, &b).unwrap();
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fileset"))
-            .arg("list")
-            .arg(dir.path())
-            .output()
-            .unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!err.contains("panicked"), "case {case}: {err}");
-        if err.contains("the manifest is damaged") {
-            assert_eq!(out.status.code(), Some(2), "case {case}: {err}");
-            assert_eq!(err.lines().count(), 1, "case {case}: {err}");
-            caught += 1;
+        if b == bytes {
+            continue;
         }
+        std::fs::write(&manifest, &b).unwrap();
+        let list = |require: bool| {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_fileset"));
+            cmd.arg("list").arg(dir.path());
+            if require {
+                cmd.arg("--require-seal");
+            }
+            let out = cmd.output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(!err.contains("panicked"), "case {case}: {err}");
+            (out.status.code(), err)
+        };
+        // The seal finds every change, wherever it is.
+        let found = |line: &str| {
+            line.contains("is damaged")
+                || line.contains("is not sealed")
+                || line.contains("sealed by a newer fileset")
+        };
+        let (code, err) = list(false);
+        let lines: Vec<&str> = err.lines().collect();
+        assert!(
+            lines.first().is_some_and(|l| found(l)),
+            "case {case}: {err}"
+        );
+        match code {
+            // The warning, and the store's own check refusing the file.
+            Some(2) => {
+                assert!(lines.len() <= 2, "case {case}: {err}");
+                assert!(lines.last().is_some_and(|l| found(l)), "case {case}: {err}");
+                caught += 1;
+            }
+            // The warning alone: nothing that was read was damaged.
+            _ => {
+                assert_eq!(code, Some(0), "case {case}: {err}");
+                assert_eq!(lines.len(), 1, "case {case}: {err}");
+                warned += 1;
+            }
+        }
+        // With --require-seal, nothing is read: one line, and an error.
+        let (code, err) = list(true);
+        assert_eq!(code, Some(2), "case {case}: {err}");
+        assert_eq!(err.lines().count(), 1, "case {case}: {err}");
+        assert!(found(&err), "case {case}: {err}");
     }
-    // Without a case where the damage was found, this would have shown nothing.
-    assert!(caught > 0);
+    // Without cases of both kinds, this would have shown less than it claims.
+    assert!(caught > 0 && warned > 0, "caught {caught}, warned {warned}");
 }

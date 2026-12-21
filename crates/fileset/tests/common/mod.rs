@@ -84,6 +84,7 @@ pub fn update_opts(
         }
     };
     UpdateOpts {
+        seal: Default::default(),
         common: CommonOpts {
             root: root.to_path_buf(),
             manifest: None,
@@ -142,6 +143,7 @@ pub fn check_opts(
     fail_on_warnings: bool,
 ) -> CheckOpts {
     CheckOpts {
+        seal: Default::default(),
         common: CommonOpts {
             root: root.to_path_buf(),
             manifest: None,

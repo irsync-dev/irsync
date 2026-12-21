@@ -27,6 +27,8 @@ pub struct CheckOpts {
     pub tier: Tier,
     pub ignore: Vec<Field>,
     pub require: Vec<Field>,
+    /// What to do about the manifest's seal.
+    pub seal: store::SealOpts,
 }
 
 pub fn check(
@@ -38,8 +40,9 @@ pub fn check(
     let common = &opts.common;
     let root = canonical_root(&common.root)?;
     let loc = store::locate(&root, common.manifest.as_deref(), None, false)?;
-    let store = store::open(&loc.path, loc.backend, OpenMode::ReadOnly)
+    let opened = store::open_sealed(&loc.path, loc.backend, OpenMode::ReadOnly, opts.seal)
         .with_context(|| cannot_open(&loc))?;
+    let store = opened.store;
     // A manifest made on the other platform is held to what irsync carries between the
     // two (see `cross`), and to no more.
     let manifest_platform = store.meta()?.platform;
@@ -66,6 +69,9 @@ pub fn check(
     let store_parent = store_parent(&cfg, &root);
 
     let mut warnings = Warnings::new(err);
+    if let Some(w) = opened.seal.warning(&loc.path) {
+        warnings.emit(&w)?;
+    }
     let mut report = Report::new(out, common.verbose);
     let mut summary = CheckSummary {
         not_possible: across.then_some(0),
