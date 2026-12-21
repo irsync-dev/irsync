@@ -535,6 +535,13 @@ def smoke_cmd_stand_ins():
         run(["cmd", f"{SWITCH}c", f.replace("/", "\\"), "--help"])
 
 
+def built_path(name):
+    """Where the tests' build puts the program NAME."""
+    return os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
+                        os.environ.get("CARGO_BUILD_TARGET", ""), "debug",
+                        name + (".exe" if os_name == "Windows" else ""))
+
+
 def built(name):
     """The program NAME as the tests before it built it. Cargo builds a
     package's programs for its integration tests, so after the workspace's
@@ -542,9 +549,7 @@ def built(name):
     `cargo run -p` of its own would pick features for that package alone,
     not for the whole workspace as the tests did, and compile dependencies
     again: 32 s on Linux and 68 s on macOS (#599)."""
-    path = os.path.join(os.environ.get("CARGO_TARGET_DIR", "target"),
-                        os.environ.get("CARGO_BUILD_TARGET", ""), "debug",
-                        name + (".exe" if os_name == "Windows" else ""))
+    path = built_path(name)
     if not os.path.isfile(path):
         err(f"ci.sh: {path} is missing: the tests should have built it")
         raise Failed(1)
@@ -819,21 +824,19 @@ def job_check():
     if os_name != "Windows":
         run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--no-default-features",
              *target_args, "--", "-D", "warnings"])
-    # The netstress tests' fault binaries, with the arguments
-    # crates/irsync-netstress/tests/e2e.rs builds them with, so its build
-    # finds them done. Left to the test, that build counts against its
-    # 5-minute limit; where the cache holds nothing for this version (after
-    # each version change, ADR-0047) and the other tests build beside it,
-    # the build alone took most of that (#769). CARGO_BUILD_TARGET reaches
-    # both builds the same way. GitHub's macOS runners skip these tests.
-    if profile != "ci-macos":
-        run(["cargo", "build", "--locked", "--workspace", "--features", "netsim",
-             "--target-dir", "target/netsim"])
+    # The netstress tests run the fault builds of irsync, filegen and
+    # fileset. --all-features makes the tests' own build of them one (the
+    # netsim feature), so the tests take them from there instead of building
+    # the workspace a second time into target/netsim: that build cost
+    # minutes on Windows, where the cache did not hold it, and over 1 GB of
+    # the Linux caches (#1073). The directory is where built() finds the
+    # programs. GitHub's macOS runners skip these tests.
+    netsim_bins = os.path.abspath(os.path.dirname(built_path("irsync")))
     # nextest runs each test in its own process, tests from all files side
     # by side, and kills a hung test (see .config/nextest.toml).
     # --run-ignored all adds the slow netstress tests.
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
-         "--run-ignored", "all", *target_args])
+         "--run-ignored", "all", *target_args], env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins))
     show_free_space()
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])

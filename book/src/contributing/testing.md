@@ -245,7 +245,9 @@ The end-to-end tests of `stress` and `netstress` run the real binaries.
 `cargo build --workspace` first, or use `cargo test --workspace`. The
 `netstress` end-to-end tests run only with `-- --include-ignored`; they
 build the fault binaries into `target/netsim/debug` themselves the first
-time, which takes a few minutes.
+time, which takes a few minutes. `tools/ci.sh check` gives them the tests'
+own build instead (`IRSYNC_NETSIM_BIN_DIR`, see
+[Network stress](netstress.md)).
 
 ## Fuzzing
 
