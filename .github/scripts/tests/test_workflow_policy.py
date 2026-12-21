@@ -410,6 +410,26 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(first["if"], "github.event.pull_request.draft")
         self.assertIn("exit 1", first["run"])
 
+    def test_every_pull_request_workflow_skips_drafts(self):
+        # The other workflows a pull request starts skip a draft as well
+        # (#1059): every job is skipped, a run starts when the draft is
+        # marked ready, and turning it back to draft cancels the one that
+        # runs. None of them is a required check, so skipping fails nothing.
+        draft = "${{ !github.event.pull_request.draft }}"
+        for name, wf in load_workflows().items():
+            on = triggers(wf)
+            if name == "ci.yml" or "pull_request" not in on:
+                continue
+            with self.subTest(name):
+                self.assertEqual(set(on["pull_request"]["types"]),
+                                 {"opened", "synchronize", "reopened", "ready_for_review",
+                                  "converted_to_draft"})
+                self.assertEqual(wf["concurrency"]["cancel-in-progress"],
+                                 "${{ github.event_name == 'pull_request' }}")
+                self.assertIn("github.event.pull_request.number", wf["concurrency"]["group"])
+                for job_name, job in jobs(wf).items():
+                    self.assertEqual(job.get("if"), draft, job_name)
+
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)
         self.assertNotIn("paths-ignore", on["pull_request"] or {})

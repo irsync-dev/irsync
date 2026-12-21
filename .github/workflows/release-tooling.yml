@@ -1,6 +1,9 @@
 # Checks the release tooling when it changes, so a mistake shows up in the pull
 # request and not at release time. It runs only for changes to the files
 # listed below (keep the two lists the same); ci.yml is not touched.
+# A draft pull request skips it, as it skips ci.yml (AGENTS.md, "Drafts wait
+# their turn"): marking it ready starts the run, and turning it back to draft
+# cancels the one that runs.
 
 name: Release tooling
 
@@ -17,6 +20,7 @@ on:
       - 'site/install.sh'
       - 'site/tools/test_install.py'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'packaging/**'
       - 'dist-workspace.toml'
@@ -27,12 +31,18 @@ on:
       - 'site/install.sh'
       - 'site/tools/test_install.py'
 
+# As in ci.yml: a new push to a pull request cancels the run before it.
+concurrency:
+  group: release-tooling-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   scripts:
     name: Packaging and release scripts
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,6 +85,7 @@ jobs:
 
   dist:
     name: release.yml is up to date
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -106,6 +117,7 @@ jobs:
         run: .github/scripts/release-yml.sh check
 
   actionlint:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
