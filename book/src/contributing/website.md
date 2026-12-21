@@ -12,11 +12,13 @@ someone promotes.
 
 | Path | What it holds |
 | --- | --- |
-| [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html), [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The landing page, the page served for an unknown URL outside `/book/`, and the files served next to them, copied as they are. |
-| [`tailwind.css`](../../../site/tailwind.css) | The landing page's stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
+| [`site/pages/`](../../../site/pages) | The pages: [`index.html`](../../../site/pages/index.html), the landing page, and [`404.html`](../../../site/pages/404.html), served for an unknown URL outside `/book/`. Each holds only its own content (see [The pages and their parts](#the-pages-and-their-parts)). |
+| [`site/parts/`](../../../site/parts) | What every page shares: the lines of its `<head>`, its header and its footer. |
+| [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The files served next to the pages, copied as they are. |
+| [`tailwind.css`](../../../site/tailwind.css) | The pages' stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`parts.py`](../../../site/tools/parts.py) (see [The pages and their parts](#the-pages-and-their-parts)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
@@ -75,6 +77,32 @@ single-mode yellow kept for the beta warning only.
 - **The route.** The steps under Get started are stations on one aqua line
   (the `station` utility); keep it for content that really is a sequence.
 
+## The pages and their parts
+
+Every page of the project has the same `<head>` lines (the icon, the font
+preloads, the stylesheet), the same header and the same footer. They are
+written once, in [`site/parts/`](../../../site/parts), and a page in
+[`site/pages/`](../../../site/pages) names each where it goes, on a line of its own:
+
+```html
+    <!-- part:header -->
+```
+
+The build ([`parts.py`](../../../site/tools/parts.py)) puts
+[`site/parts/header.html`](../../../site/parts/header.html) there, indented as the marker was.
+`site/pages/NAME.html` is served at `/NAME/`; `index.html` and
+`404.html` stay at the top.
+
+A part links from the site root, written `{{root}}`, never from the page:
+the pages sit at different depths, and the 404 page answers for any
+address. The build fills in `/`. A page writes its own links as before,
+relative to where it is served, and never uses `{{root}}`.
+
+The build stops when a page names a part that does not exist, when no page
+uses a part, and when a `{{...}}` is left over. A page opened straight
+from the repository has no header or footer: look at the pages with
+`site/serve.sh`.
+
 ## The release versions
 
 On the line of the "Install" heading, the landing page shows the current
@@ -118,15 +146,18 @@ The page looks nothing up in the browser.
   it. For a release that is being built, it is the day its version came
   onto the branch.
 
-[`index.html`](../../../site/index.html) marks the places the build fills in with comment pairs,
+[`index.html`](../../../site/pages/index.html) and the header
+([`header.html`](../../../site/parts/header.html)) mark the places the build fills in with comment pairs,
 `<!-- versions:NAME -->` and `<!-- /versions:NAME -->`: `lines` (the
 version lines), `tail` (the end of the install command), `ps` (the Windows
 install command), `prerelease` (the badge and the note, dropped once there
 is a stable), and `channel` and `Channel` (the channel's name inside
-those). Opened straight from the repository, the page shows no versions. The markup of a version line is
+those). The other pages hold only the badge, from the header, and the
+build fills only that in (`versions.py render --header`). Opened straight from the repository, the page shows no versions. The markup of a version line is
 in [`versions.py`](../../../site/tools/versions.py); [`tailwind.css`](../../../site/tailwind.css) reads its classes from there.
 
-The build stops with an error when a marker is missing from the page, or
+The build stops with an error when a marker is missing from a page, when a
+page holds one it should not, or
 when the checkout has no release tags. Fetch them with
 `git fetch --tags`.
 
@@ -225,7 +256,7 @@ keeps the `#anchor` when the link stays on the same page. A plain
 
 The landing page has the same switcher in its header, in parentheses
 after "Documentation". [`switcher.py`](../../../site/tools/switcher.py) writes it between the
-`<!-- switcher -->` markers in [`index.html`](../../../site/index.html), with links to each
+`<!-- switcher -->` markers in the header ([`header.html`](../../../site/parts/header.html)), on the landing page only, with links to each
 book's title page and the main version's channel ticked, as in `/book/`.
 The build copies [`switcher.js`](../../../book/theme/switcher.js) next to the page to open it. Opened
 straight from the repository, the page has no switcher.
@@ -303,10 +334,11 @@ site/build.sh
 ```
 
 It empties `target/site/`, generates the token CSS for both, builds the
-books into `target/site/book/`, `target/site/beta/` and so on, copies the landing page files into `target/site/`,
-writes the release versions into `index.html`
+books into `target/site/book/`, `target/site/beta/` and so on, copies the files served next to the pages into `target/site/`,
+puts the pages together from [`site/pages/`](../../../site/pages) and [`site/parts/`](../../../site/parts),
+writes the release versions into them
 and compiles [`tailwind.css`](../../../site/tailwind.css) into `target/site/style.css`. Tailwind
-keeps only the classes that [`index.html`](../../../site/index.html), [`404.html`](../../../site/404.html) and the
+keeps only the classes that the pages, their parts and the
 version lines in [`versions.py`](../../../site/tools/versions.py) use. The
 Tailwind CLI, daisyUI and the fonts (`@fontsource/barlow`,
 `@fontsource/barlow-semi-condensed`, `@fontsource/atkinson-hyperlegible-next`
@@ -338,7 +370,7 @@ book cost a redirect. So the last step of the build, [`pretty_urls.py`](../../..
 `.html` from every link inside the site: in the pages (the landing page
 too), in each book's sidebar script (`toc-HASH.js`) and in its search index
 (`searchindex-HASH.js`). The files keep their names. Write links in
-[`index.html`](../../../site/index.html) and the book's pages with `.html` (or `.md`) as before;
+the pages and the book's pages with `.html` (or `.md`) as before;
 the build rewrites them. If a newer mdbook writes the sidebar script or the
 search index so that the tool finds no link in it, the build stops.
 
@@ -515,7 +547,7 @@ It enforces five things:
   lists in `--help`, of the top-level command or a subcommand. A command
   that the help hides, such as `irsync verify-signature`, counts once a
   page uses it: the checker asks for that command's own `--help`. The book
-  in the working tree (the source of `/dev/`), [`index.html`](../../../site/index.html) and
+  in the working tree (the source of `/dev/`), the pages in [`site/pages/`](../../../site/pages) and
   [`README.md`](../../../README.md) are checked. A released book's flags are not: that would
   need that release's irsync.
 
@@ -771,7 +803,7 @@ curl -I https://irsync.org/nope
 
 The first line of each answer should read `HTTP/2 404`. With
 `not_found_handling` set to `404-page` in [`wrangler.jsonc`](../../../site/wrangler.jsonc), Cloudflare
-serves [`404.html`](../../../site/404.html) with that status for any path that is not a file.
+serves [`404.html`](../../../site/pages/404.html) with that status for any path that is not a file.
 
 ## The chat address
 

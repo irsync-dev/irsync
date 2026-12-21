@@ -869,6 +869,7 @@ States:
 | Any but an end | `MayPlace` about an older list, or about the latest while a retry is under way | Sends `PlaceVerdict`, changed; no new retry | Same |
 | Any but an end | `FileAck` `WRITE_ERROR` | Reports the error | Failed |
 | Any but an end | `NeedChunks` or `MayPlace` about a list never sent, `NeedChunks` past its limits, `FileAck` without a status, `ListRoom` past the starting room, bases over 32 MiB | Protocol error: sends `Error` | Session ends |
+| any state | `ChunkBasis`, `NeedChunks`, `MayPlace` or `FileAck` for a file id never planned on this connection | Protocol error: sends `Error` | Session ends |
 | Any but an end | the connection drops | Forgets the file and stops its work | On the next connection, a new `PlanItem` starts it again, with its retry back |
 | Given up | `MayPlace` | Sends `PlaceVerdict`, changed | Given up |
 | Any end | anything else about the file: `NeedChunks`, `ChunkBasis`, `FileAck`, a late hash, send or check | Ignored; bytes already sent still count | Same |

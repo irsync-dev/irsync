@@ -328,7 +328,9 @@ Condensed, muted: the channel (linked to its book), the version, the date
 button that copies the install command of its channel.
 
 ### Navigation
-The header: the logo mark in aqua and "irsync" in Barlow 600 at the
+Every page of the site has the same header and footer, written once in
+`site/parts/` (see "The pages and their parts" in
+`book/src/contributing/website.md`). The header: the logo mark in aqua and "irsync" in Barlow 600 at the
 headline size, then Barlow labels in ink with no underline, underlined on
 hover. The version switcher sits in parentheses after "Documentation", in
 muted text with a ▾. It opens a 4px-cornered list on the ground colour with
