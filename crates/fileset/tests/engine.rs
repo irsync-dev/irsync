@@ -1066,6 +1066,13 @@ fn check_unopenable_manifest_suggests_manifest_flag(b: Backend) {
     let dir = tree(&[("f", "x")]);
     run_update(dir.path(), b, false, false);
     let m = dir.path().join(store_name(b));
+    // The SQLite VFS that seals the manifest keeps one handle on it open until this process
+    // ends, so on Windows it could not be held with no sharing. A fresh copy has none.
+    if b == Backend::Sqlite {
+        let bytes = std::fs::read(&m).unwrap();
+        std::fs::remove_file(&m).unwrap();
+        std::fs::write(&m, bytes).unwrap();
+    }
     let Some(held) = unreadable(&m) else {
         return;
     };
