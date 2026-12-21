@@ -81,7 +81,10 @@ Measured on an M4 Max with 16 cores, while other sessions were building:
   153 MB debug `irsync` took 1 to 17 seconds, and eight copies at once
   seemed to be scanned one after another. A hard link to a scanned file is
   not scanned again. `onboard_e2e` and `ssh_client`, which copy `irsync`,
-  took 64% of all test time in a full run.
+  took 64% of all test time in a full run. Measured again for step 4: the
+  copies scanned there are the ones irsync's own install over ssh writes
+  into each test's server home, which is what those tests check, and the
+  one copy in `onboard_e2e` that a link could replace runs only on Linux.
 
 ## Goals
 
@@ -233,8 +236,9 @@ only the newest push waits behind it. That is still one run at a time.
 
 ### 5. Tests that suit the scanner
 
-- Where a test puts a copy of `irsync` somewhere and does not change it, it
-  makes a hard link, and copies only when linking fails.
+- ~~Where a test puts a copy of `irsync` somewhere and does not change it, it
+  makes a hard link, and copies only when linking fails.~~ Dropped: measured
+  on a Mac on 2026-12-21, it would save almost nothing (see Context).
 - The integration tests of `crates/irsync` are about 100 programs. Merging
   them into a few means less to link and less to scan, in CI too. This is
   the largest piece, so it comes last, and only if `quick` or the full run
@@ -248,7 +252,7 @@ Each step is a pull request of its own, and useful without the next:
 2. Stacks and auto-merge: the rules in `AGENTS.md` and the book. Try them on
    one real chain of child issues.
 3. The shorter Windows jobs.
-4. Hard links in the tests.
+4. ~~Hard links in the tests.~~ Dropped after measuring.
 5. If still needed: fewer test programs.
 
 ## How we know it works
