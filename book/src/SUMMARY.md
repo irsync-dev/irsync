@@ -41,6 +41,7 @@
 - [Threat model](explanation/threat-model.md)
 - [Connections](explanation/connections.md)
 - [Networking](explanation/networking.md)
+- [How a transfer moves through its states](explanation/state-machines.md)
 - [The transfer algorithm](explanation/transfer-algorithm.md)
 - [Receiving a changed file](explanation/receiving-a-changed-file.md)
 
@@ -71,6 +72,7 @@
 - [Performance](contributing/performance.md)
 - [How the code is built](contributing/architecture.md)
   - [Inside the engine](contributing/engine.md)
+  - [How the state machines are built](contributing/state-machines.md)
   - [The platform crate](contributing/platform.md)
   - [Rules across the code](contributing/code-rules.md)
 - [Design records](contributing/design-records.md)

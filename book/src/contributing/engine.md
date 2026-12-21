@@ -30,11 +30,11 @@ A sync is a session, and a session outlives its connections
   the client's loop that dials again after a drop and resumes the same
   session.
 - `machine/` folders under `sender/`, `receiver/` and `reconnect/`:
-  the state machines. Each is a `step` function that takes a state, one
-  event and the time, and returns what to do. It reads no file, network or
-  clock. [Protocol: States](../reference/protocol.md#states) has their
-  tables; [ADR-0062](../../../docs/adr/ADR-0062-state-machines-as-step-functions.md)
-  says why they are built that way.
+  the state machines. Each is a `step` function that takes a state and
+  one event, and returns what to do. It reads no file, network or clock.
+  [Protocol: States](../reference/protocol.md#states) has their tables;
+  [How the state machines are built](state-machines.md) says how they are
+  written and tested.
 - [`limits.rs`](../../../crates/irsync-engine/src/session/limits.rs) and
   [`listing_stream.rs`](../../../crates/irsync-engine/src/session/listing_stream.rs):
   the bounds on every queue, and the stream of its own that keeps a slow
