@@ -1375,6 +1375,7 @@ dependencies = [
  "redb",
  "redblue",
  "redblue-redb",
+ "redblue-sqlite",
  "rusqlite",
  "tempfile",
  "winapi-util",
@@ -4512,6 +4513,17 @@ checksum = "b6f58c939e79745c48f3d404c40f9ff73136a75e736ab9a48daccfb2b412ca1e"
 dependencies = [
  "libc",
  "redb",
+ "redblue",
+]
+
+[[package]]
+name = "redblue-sqlite"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06bcfdcbbb0d580a1bacd008c4d8994069a55805ef0d7f90fdb0b258aa97d45a"
+dependencies = [
+ "libc",
+ "libsqlite3-sys",
  "redblue",
 ]
 

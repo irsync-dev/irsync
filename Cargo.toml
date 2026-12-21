@@ -127,6 +127,7 @@ redb = "5.0.1"
 # Seals fileset's manifests with a BLAKE3 digest of the whole file (#537).
 redblue = "0.2"
 redblue-redb = "0.1"
+redblue-sqlite = "0.2.2"
 xattr = "1.7"
 crossbeam-channel = "0.5"
 indicatif = "0.18"

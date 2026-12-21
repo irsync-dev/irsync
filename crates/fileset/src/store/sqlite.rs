@@ -1,8 +1,8 @@
 //! SQLite backend.
 
 use super::{
-    check_schema, parse_platform, parse_unfinished, unfinished_text, Meta, OpenMode, Reader, Store,
-    SCHEMA_VERSION,
+    check_schema, check_seal, is_sealed, parse_platform, parse_unfinished, unfinished_text, Meta,
+    OpenMode, Reader, Seal, SealOpts, Store, SCHEMA_VERSION,
 };
 use crate::model::{Entry, Flags, Kind, Timespec};
 use crate::platform::Platform;
@@ -90,6 +90,12 @@ pub struct SqliteStore {
     conn: Connection,
     mode: OpenMode,
     path: PathBuf,
+    /// The redblue VFS its connections go through (see `vfs`).
+    vfs: &'static str,
+    /// Open for writing, and to be sealed when closed.
+    seal_on_close: bool,
+    /// Open for writing with `--no-seal`: a seal that closing put back comes off again.
+    unseal_on_close: bool,
 }
 
 fn now() -> i64 {
@@ -202,7 +208,28 @@ fn get_entry(conn: &Connection, path: &[u8]) -> Result<Option<Entry>> {
 /// mode lets them read while the store's own connection writes.
 struct SqliteReader {
     path: PathBuf,
+    /// The VFS the store's own connection uses.
+    vfs: &'static str,
     idle: Mutex<Vec<Connection>>,
+}
+
+/// The redblue VFS every connection to a manifest goes through: it hides the seal at the
+/// end of the file from SQLite, removes it before the first write, and, with
+/// `seal_on_close`, seals the file when the last connection closes it cleanly. The seal is
+/// checked before any connection opens (`store::check_seal`), so the VFS does not check it
+/// again. Returns its name.
+fn vfs(seal_on_close: bool) -> Result<&'static str> {
+    let name = if seal_on_close {
+        "fileset-seal"
+    } else {
+        "fileset-no-seal"
+    };
+    let mut options = redblue_sqlite::Options::default();
+    options.verify = redblue_sqlite::Verify::Skip;
+    options.seal_on_close = seal_on_close;
+    redblue_sqlite::register_as(name, options)
+        .map_err(|e| anyhow!("cannot set up sealing for SQLite: {e}"))?;
+    Ok(name)
 }
 
 impl Reader for SqliteReader {
@@ -323,9 +350,10 @@ impl SqliteReader {
         match idle {
             Some(c) => Ok(c),
             None => {
-                let conn = Connection::open_with_flags(
+                let conn = Connection::open_with_flags_and_vfs(
                     &self.path,
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    self.vfs,
                 )
                 .with_context(|| format!("opening {}", self.path.display()))?;
                 stable_plans(&conn)?;
@@ -336,13 +364,52 @@ impl SqliteReader {
 }
 
 impl SqliteStore {
+    /// Opens with the seal handled as by default: sealed on close, and a broken seal
+    /// accepted.
     pub fn open(path: &Path, mode: OpenMode) -> Result<SqliteStore> {
+        Self::open_sealed(path, mode, SealOpts::default()).map(|(s, _)| s)
+    }
+
+    /// Opens the manifest, after checking the seal of an existing one: before anything is
+    /// read, and before a writable open removes the seal, so damage is never sealed again
+    /// unreported.
+    pub fn open_sealed(path: &Path, mode: OpenMode, seal: SealOpts) -> Result<(SqliteStore, Seal)> {
+        // A file that is not there, or not a file, is the open's to refuse.
+        let found = match mode {
+            OpenMode::ReadWrite | OpenMode::ReadOnly if path.is_file() => {
+                check_seal(path, seal.require)?
+            }
+            _ => Seal::New,
+        };
+        let writable = mode != OpenMode::ReadOnly;
+        let vfs = vfs(!seal.no_seal)?;
+        let mut store = Self::open_on(path, mode, vfs).map_err(|e| match found {
+            // A seal that does not match is likely why SQLite cannot read the file.
+            Seal::Broken => {
+                anyhow!("{e:#} (its seal does not match: it changed after it was sealed)")
+            }
+            _ => e,
+        })?;
+        store.seal_on_close = writable && !seal.no_seal;
+        store.unseal_on_close = writable && seal.no_seal;
+        Ok((store, found))
+    }
+
+    fn open_on(path: &Path, mode: OpenMode, vfs: &'static str) -> Result<SqliteStore> {
+        let store = |conn| SqliteStore {
+            conn,
+            mode,
+            path: path.to_path_buf(),
+            vfs,
+            seal_on_close: false,
+            unseal_on_close: false,
+        };
         match mode {
             OpenMode::Create => {
                 if path.exists() {
                     bail!("manifest already exists: {}", path.display());
                 }
-                let conn = Connection::open(path)
+                let conn = Connection::open_with_flags_and_vfs(path, OpenFlags::default(), vfs)
                     .with_context(|| format!("creating {}", path.display()))?;
                 Self::configure(&conn)?;
                 let t = now();
@@ -356,17 +423,14 @@ impl SqliteStore {
                     platform: Platform::CURRENT,
                 };
                 migrate_with(&conn, MIGRATIONS, 0, |tx| write_meta_rows(tx, &initial))?;
-                Ok(SqliteStore {
-                    conn,
-                    mode,
-                    path: path.to_path_buf(),
-                })
+                Ok(store(conn))
             }
             OpenMode::ReadWrite => {
                 refuse_linked_sidecars(path)?;
-                let conn = Connection::open_with_flags(
+                let conn = Connection::open_with_flags_and_vfs(
                     path,
                     OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    vfs,
                 )
                 .with_context(|| format!("opening {}", path.display()))?;
                 Self::configure(&conn)?;
@@ -376,27 +440,20 @@ impl SqliteStore {
                 if meta.schema_version < SCHEMA_VERSION {
                     apply_migrations(&conn, MIGRATIONS, meta.schema_version)?;
                 }
-                Ok(SqliteStore {
-                    conn,
-                    mode,
-                    path: path.to_path_buf(),
-                })
+                Ok(store(conn))
             }
             OpenMode::ReadOnly => {
                 refuse_linked_sidecars(path)?;
-                let conn = Connection::open_with_flags(
+                let conn = Connection::open_with_flags_and_vfs(
                     path,
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    vfs,
                 )
                 .with_context(|| format!("opening {}", path.display()))?;
                 stable_plans(&conn)?;
                 check_objects(&conn)?;
                 check_schema(&read_meta(&conn)?, mode)?;
-                Ok(SqliteStore {
-                    conn,
-                    mode,
-                    path: path.to_path_buf(),
-                })
+                Ok(store(conn))
             }
         }
     }
@@ -421,6 +478,7 @@ impl Store for SqliteStore {
     fn reader(&self) -> Result<Box<dyn Reader>> {
         Ok(Box::new(SqliteReader {
             path: self.path.clone(),
+            vfs: self.vfs,
             idle: Mutex::new(Vec::new()),
         }))
     }
@@ -568,6 +626,32 @@ impl Store for SqliteStore {
             }
         }
         self.conn.close().map_err(|(_, e)| e)?;
+        if self.unseal_on_close {
+            // The VFS puts back a seal it removed; --no-seal asks for none.
+            if is_sealed(&self.path) {
+                redblue::unseal(&self.path)
+                    .map_err(|e| anyhow!("removing the seal of {}: {e}", self.path.display()))?;
+            }
+        } else if self.seal_on_close {
+            use redblue_sqlite::CloseOutcome;
+            let unsealed = match redblue_sqlite::close_outcome(&self.path) {
+                Some(CloseOutcome::Sealed | CloseOutcome::StillSealed) => None,
+                Some(CloseOutcome::SkippedOtherHandlesOpen) => {
+                    Some("another process had it open".to_string())
+                }
+                Some(CloseOutcome::Failed { message, .. }) => {
+                    Some(format!("sealing it failed: {message}"))
+                }
+                other => Some(format!("{other:?}")),
+            };
+            if let Some(why) = unsealed {
+                let left = format!("{} was left unsealed: {why}", self.path.display());
+                note = Some(match note {
+                    Some(n) => format!("{n}; {left}"),
+                    None => left,
+                });
+            }
+        }
         Ok(note)
     }
 }
@@ -834,6 +918,7 @@ mod tests {
         }
         let reader = SqliteReader {
             path: p.clone(),
+            vfs: s.vfs,
             idle: Mutex::new(Vec::new()),
         };
         let paths: Vec<&[u8]> = items.iter().map(|(k, _)| &k[..]).collect();

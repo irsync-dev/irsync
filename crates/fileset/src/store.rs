@@ -210,16 +210,57 @@ pub fn open_sealed(
     };
     let required = seal.require && mode != OpenMode::Create;
     match backend {
-        Backend::Sqlite if required => Err(refuse("SQLite")),
         Backend::Fjall if required => Err(refuse("fjall")),
-        Backend::Sqlite => Ok(unsealable(Box::new(sqlite::SqliteStore::open(path, mode)?))),
         Backend::Fjall => Ok(unsealable(Box::new(fjall::FjallStore::open(path, mode)?))),
+        Backend::Sqlite => {
+            let (store, found) = sqlite::SqliteStore::open_sealed(path, mode, seal)?;
+            Ok(Opened {
+                store: Box::new(store),
+                seal: found,
+            })
+        }
         Backend::Redb => {
             let (store, found) = redb::RedbStore::open_sealed(path, mode, seal)?;
             Ok(Opened {
                 store: Box::new(store),
                 seal: found,
             })
+        }
+    }
+}
+
+/// Whether the file at `path` ends in a seal, or in something like one. Reads only its end.
+pub fn is_sealed(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|f| redblue::inspect_file(&f).ok())
+        .is_some_and(|i| i != redblue::Inspection::NotSealed)
+}
+
+/// Checks the seal of the manifest file at `path`, which reads all of it. Without
+/// `require`, a seal that is missing or does not match is a finding for the caller to warn
+/// about; with it, an error. A seal that is itself damaged, or comes from a newer redblue,
+/// is an error either way: where the database ends is then not known.
+pub(crate) fn check_seal(path: &Path, require: bool) -> anyhow::Result<Seal> {
+    use redblue::Status;
+    let status = redblue::verify(path)
+        .map_err(|e| anyhow::anyhow!("reading the seal of {}: {e}", path.display()))?;
+    let p = path.display();
+    match status {
+        Status::Valid => Ok(Seal::Intact),
+        Status::Corrupt if !require => Ok(Seal::Broken),
+        Status::NotSealed if !require => Ok(Seal::Missing),
+        Status::Corrupt => anyhow::bail!(
+            "{p}: the manifest is damaged: it changed after it was sealed, and --require-seal \
+             refuses it"
+        ),
+        Status::NotSealed => anyhow::bail!("{p} is not sealed, and --require-seal asks for a seal"),
+        Status::DamagedSeal => anyhow::bail!(
+            "{p}: the manifest is damaged: its seal is damaged, so where its database ends is \
+             not known"
+        ),
+        Status::UnsupportedVersion => {
+            anyhow::bail!("{p} was sealed by a newer fileset; upgrade fileset to read it")
         }
     }
 }
