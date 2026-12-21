@@ -77,9 +77,13 @@ fn a_tree_deeper_than_260_characters() {
         manifest: None,
         pattern: Some(b"**/f".to_vec()),
         verbose: false,
+        seal: Default::default(),
     };
     let mut out = Vec::new();
-    assert_eq!(list(&opts, &mut out).unwrap(), Outcome::Clean);
+    assert_eq!(
+        list(&opts, &mut out, &mut std::io::sink()).unwrap(),
+        Outcome::Clean
+    );
     let out = String::from_utf8(out).unwrap();
     let rel: Vec<String> = (0..30)
         .map(|i| format!("{i:02}-directory-name-x"))
