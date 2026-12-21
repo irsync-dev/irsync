@@ -514,7 +514,9 @@ with it every other job, and `CI result` fails with a line that says so.
 It fails rather than passes because a passing run counts as tested: a
 later push that adds only docs would skip its builds on the strength of
 it (see below). Marking the draft ready starts the real run, and
-turning a pull request back to draft cancels the run it has. The
+turning a pull request back to draft cancels the run it has. CodeQL and
+Release tooling skip a draft the same way, though their runs pass: neither
+is a required check. The
 project's free GitHub plan runs about 20 jobs at once, about one pull
 request's builds, so agents open pull requests as drafts and let only a
 few run CI at a time (`AGENTS.md`, "Drafts wait their turn").
