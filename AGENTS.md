@@ -87,6 +87,33 @@ starts a fresh CI run that includes the fixes from `main`.
   inline comments as outdated and break the reviewer's "changes since
   your last review" view.
 
+### Drafts wait their turn
+
+CI runs on GitHub's free plan: about 20 jobs at once for the whole
+project, and one pull request that changes code needs 21. A draft pull
+request runs no CI: its `CI result` fails at once and says why. So open
+every pull request as a draft, and let **at most three** pull requests, by
+anyone, run CI at a time:
+
+```sh
+gh pr create --draft ...
+gh pr list --search 'draft:false' --json number --jq length   # how many run CI?
+gh pr ready N    # fewer than three: start its CI
+```
+
+- **Mark your own drafts ready**, the oldest first, never another agent's.
+  Check again whenever you look at your pull requests and when one of them
+  merges.
+- **A pull request that changes only Markdown, `book/` or `site/`** skips
+  the builds and takes minutes: open it ready.
+- **A draft's red `CI result` is expected.** It is not a failure to fix.
+- **Turn auto-merge on after `gh pr ready`**; GitHub refuses it on a draft.
+  In a stack, mark the pull requests ready from the bottom up, like
+  auto-merge.
+- **Give the turn back** with `gh pr ready N --undo` when a ready pull
+  request waits for the maintainer or for a fix below it. That cancels its
+  run.
+
 ### Stacks
 
 Do not wait for CI before you start a change that builds on an open PR
@@ -112,8 +139,8 @@ one worktree holds the whole stack. Independent changes keep a worktree each.
 
 ### Auto-merge
 
-When you are done with a PR, turn on auto-merge and go on with the next
-change:
+When you are done with a PR and it is ready (see "Drafts wait their
+turn"), turn on auto-merge and go on with the next change:
 
 ```sh
 gh run list --workflow ci.yml --branch main --limit 5   # is main green?
@@ -131,7 +158,8 @@ gh pr merge N --auto --merge
   auto-merge until you know why. If no issue covers the failure, file one, or
   fix it when your change is the cause.
 - **Keep watching your PRs.** A failed run comes before new work on the
-  stack. For a flaky test, file its issue and run the job again.
+  stack (a draft's does not count). For a flaky test, file its issue and run
+  the job again.
 
 ## Release notes
 
