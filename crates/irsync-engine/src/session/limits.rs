@@ -112,7 +112,7 @@ const FILE_WIRE: usize = 16 * 1024;
 ///   ([`OUT_BUDGET`]: the final re-check's `RecheckChanged` frames, one per listed file
 ///   that changed, and its `RecheckDone`; the link check's `LinkChanged` frames and
 ///   `LinksChecked`); per file in flight
-///   ([`MAX_INFLIGHT`]) a `FileAck` (`SOURCE_ERROR`), the
+///   ([`MAX_INFLIGHT`]) a `SourceError`, the
 ///   `WithdrawChunkList` of a retried file's list and a `PlaceVerdict` per
 ///   list (`FILE_WIRE`).
 /// - Receiver: paced frames ([`OUT_BUDGET`]: the planner's `Itemized`,
