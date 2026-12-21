@@ -888,41 +888,76 @@ async fn a_file_in_one_write_drops_a_longer_old_part() {
     }
 }
 
-/// Runs `f` as far as it gets without waiting. A step handed to another
-/// thread is not ready yet then.
-fn ready_at_once<T>(f: impl std::future::Future<Output = T>) -> Option<T> {
+/// Polls `f` once and hands it back unless that finished it.
+fn poll_once<F: std::future::Future + Unpin>(f: &mut F) -> Option<F::Output> {
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    match std::pin::pin!(f).poll(&mut cx) {
+    match std::pin::Pin::new(f).poll(&mut cx) {
         std::task::Poll::Ready(v) => Some(v),
         std::task::Poll::Pending => None,
     }
 }
 
+/// Keeps tokio's only blocking thread busy until dropped, so a step handed
+/// to a blocking thread cannot finish, however quick it is.
+struct BlockingPlug {
+    _release: std::sync::mpsc::Sender<()>,
+}
+
+impl BlockingPlug {
+    async fn new() -> Self {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (started, on_start) = tokio::sync::oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        on_start.await.unwrap();
+        Self { _release: release }
+    }
+}
+
 /// A small file is handed to a blocking thread twice: to be written and to
 /// be placed. Checking it needs no thread of its own (#451). With
-/// `--fsync` the verify step does.
-#[tokio::test]
-async fn a_file_in_one_piece_is_checked_without_another_thread() {
-    for sync in [false, true] {
-        let e = env();
-        let data = content(5)[..5000].to_vec();
-        let cl = chunk_list(&data);
-        let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
-        w.set_sync(sync);
-        w.write_piece(0, 0, bytes(&data)).await.unwrap();
-        ready_at_once(w.complete_held(0))
-            .expect("the chunk was checked by the write")
-            .unwrap();
-        if sync {
-            assert!(ready_at_once(w.verify()).is_none(), "flushed off-thread");
-            continue;
+/// `--fsync` the verify step does. The runtime has one blocking thread,
+/// kept busy across the checks, so they do not depend on timing (#999).
+#[test]
+fn a_file_in_one_piece_is_checked_without_another_thread() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        for sync in [false, true] {
+            let e = env();
+            let data = content(5)[..5000].to_vec();
+            let cl = chunk_list(&data);
+            let mut w = FileWriter::open(&e.root, &rel(), &cl, None, e.index.clone()).unwrap();
+            w.set_sync(sync);
+            w.write_piece(0, 0, bytes(&data)).await.unwrap();
+            let plug = BlockingPlug::new().await;
+            poll_once(&mut Box::pin(w.complete_held(0)))
+                .expect("the chunk was checked by the write")
+                .unwrap();
+            let mut verify = Box::pin(w.verify());
+            let first = poll_once(&mut verify);
+            assert_eq!(
+                first.is_none(),
+                sync,
+                "flushed off-thread only with --fsync"
+            );
+            drop(plug);
+            let v = match first {
+                Some(v) => v,
+                None => verify.await,
+            };
+            v.unwrap()
+                .commit(&entry(data.len() as u64), &OPTS)
+                .await
+                .unwrap();
+            assert!(fs::read(final_path(&e.root)).unwrap() == data);
         }
-        let v = ready_at_once(w.verify())
-            .expect("nothing to do on the disk")
-            .unwrap();
-        v.commit(&entry(data.len() as u64), &OPTS).await.unwrap();
-        assert!(fs::read(final_path(&e.root)).unwrap() == data);
-    }
+    });
 }
 
 /// A chunk that came in one piece and does not match its hash is refused
