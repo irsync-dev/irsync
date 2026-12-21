@@ -20,9 +20,9 @@ directory, symlink and other item it finds. Each entry holds:
 - extended attributes, which are named values some file systems attach to a
   file.
 
-The manifest is a SQLite file, `.fileset.sqlite`, at the top of the tree. Two
-other backends exist: `fjall` stores it as a directory, and `redb` as a
-single file that can be read from media that cannot be written to (see
+The manifest is a SQLite file, `.fileset.sqlite`, at the top of the tree. The
+other backend, `redb`, stores it as a single file that can be read from
+media that cannot be written to (see
 [The redb backend](reference.md#the-redb-backend)). The default is the one to
 use unless you have a reason.
 
@@ -133,9 +133,8 @@ pass.
   it recorded. If the tree was already damaged at `init`, the manifest records
   the damage.
 
-The [reference](reference.md#known-limitations) lists two more: symlink
-permission bits between Linux and macOS, and the sparse journal of the `fjall`
-backend. The [reference](reference.md#windows) also says which Windows
+The [reference](reference.md#known-limitations) lists one more: symlink
+permission bits between Linux and macOS. The [reference](reference.md#windows) also says which Windows
 volumes are not supported: ReFS, FAT, exFAT, network shares and the folders a
 virtual machine shares with its host.
 

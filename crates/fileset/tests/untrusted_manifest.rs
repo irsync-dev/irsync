@@ -29,7 +29,7 @@ fn a_symlinked_manifest_in_the_tree_is_refused() {
     if !symlinks_available(tempfile::tempdir().unwrap().path()) {
         return;
     }
-    for backend in [Backend::Sqlite, Backend::Fjall, Backend::Redb] {
+    for backend in [Backend::Sqlite, Backend::Redb] {
         let (elsewhere, tree) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let real = manifest(elsewhere.path(), backend);
         let link = tree.path().join(real.file_name().unwrap());
@@ -42,50 +42,6 @@ fn a_symlinked_manifest_in_the_tree_is_refused() {
         }
         let named = store::locate(tree.path(), Some(&link), None, false).unwrap();
         assert_eq!(named.backend, backend);
-    }
-}
-
-/// fjall repairs a database when it opens it, even to read. A link inside
-/// the manifest directory must not take that repair elsewhere.
-#[test]
-fn a_fjall_manifest_with_a_link_inside_is_refused() {
-    if !symlinks_available(tempfile::tempdir().unwrap().path()) {
-        return;
-    }
-    let listing = |dir: &Path| {
-        let mut names: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        names.sort();
-        names
-    };
-    for mode in [OpenMode::ReadOnly, OpenMode::ReadWrite] {
-        // The keyspaces directory itself is a link to a directory of the user.
-        let (tree, mine) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let path = manifest(tree.path(), Backend::Fjall);
-        for year in ["2023", "2024"] {
-            std::fs::create_dir(mine.path().join(year)).unwrap();
-            std::fs::write(mine.path().join(year).join("photo"), b"keep").unwrap();
-        }
-        let before = listing(mine.path());
-        std::fs::rename(path.join("keyspaces"), tree.path().join("moved")).unwrap();
-        symlink(mine.path(), &path.join("keyspaces")).unwrap();
-        let err = open_err(&path, Backend::Fjall, mode);
-        assert!(err.contains("neither a file nor a directory"), "{err}");
-        assert_eq!(listing(mine.path()), before);
-        assert_eq!(
-            std::fs::read(mine.path().join("2023/photo")).unwrap(),
-            b"keep"
-        );
-
-        // A link deeper inside.
-        let tree = tempfile::tempdir().unwrap();
-        let path = manifest(tree.path(), Backend::Fjall);
-        symlink(mine.path(), &path.join("keyspaces").join("7")).unwrap();
-        let err = open_err(&path, Backend::Fjall, mode);
-        assert!(err.contains("neither a file nor a directory"), "{err}");
-        assert_eq!(listing(mine.path()), before);
     }
 }
 

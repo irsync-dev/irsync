@@ -64,7 +64,6 @@ impl CompletionShell {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum BackendArg {
     Sqlite,
-    Fjall,
     Redb,
 }
 
@@ -72,7 +71,7 @@ pub enum BackendArg {
 pub struct CommonArgs {
     /// Root of the tree
     pub path: PathBuf,
-    /// Location of the manifest instead of <PATH>/.fileset.sqlite, .fileset.fjall or .fileset.redb; may be outside the tree
+    /// Location of the manifest instead of <PATH>/.fileset.sqlite or .fileset.redb; may be outside the tree
     #[arg(long, value_name = "MPATH")]
     pub manifest: Option<PathBuf>,
     /// Treat warnings as failures
@@ -171,7 +170,7 @@ pub struct ListArgs {
     pub path: PathBuf,
     /// List only entries whose path matches this glob (quote it): `*` and `?` stop at `/`, `**` crosses it
     pub pattern: Option<OsString>,
-    /// Location of the manifest instead of <PATH>/.fileset.sqlite, .fileset.fjall or .fileset.redb; with it, <PATH> need not exist
+    /// Location of the manifest instead of <PATH>/.fileset.sqlite or .fileset.redb; with it, <PATH> need not exist
     #[arg(long, value_name = "MPATH")]
     pub manifest: Option<PathBuf>,
     /// Also print owner, link count, device numbers and extended attributes

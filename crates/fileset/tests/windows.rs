@@ -15,7 +15,7 @@ use fileset::engine::list::{list, ListOpts};
 use fileset::engine::Outcome;
 use fileset::model::{Entry, Flags, Kind};
 use fileset::platform::{self, testutil};
-use fileset::store::{self, Backend, OpenMode};
+use fileset::store::Backend;
 use tempfile::TempDir;
 
 /// A temp dir and its canonical path (on Windows, the `\\?\` form).
@@ -204,13 +204,12 @@ fn a_manifest_that_is_a_junction_is_refused() {
     let (_t, r) = root();
     let (_elsewhere, e) = root();
     std::fs::write(r.join("f"), "x").unwrap();
-    let real = e.join(Backend::Fjall.file_name());
-    store::open(&real, Backend::Fjall, OpenMode::Create)
-        .unwrap()
-        .close()
-        .unwrap();
-    testutil::junction(&real, &r.join(Backend::Fjall.file_name()));
-    let mut opts = update_opts(&r, Backend::Fjall, false, false);
+    // A junction points at a directory only. A manifest is a file, but the link is
+    // refused before anything looks at what it points to.
+    let real = e.join("dir");
+    std::fs::create_dir(&real).unwrap();
+    testutil::junction(&real, &r.join(Backend::Sqlite.file_name()));
+    let mut opts = update_opts(&r, Backend::Sqlite, false, false);
     assert!(matches!(
         opts.mode,
         fileset::engine::update::Mode::Update { .. }
@@ -226,54 +225,6 @@ fn a_manifest_that_is_a_junction_is_refused() {
     let err = format!("{:#}", run_check_opts(&copts).unwrap_err());
     assert!(err.contains("--manifest"), "{err}");
     assert!(err.contains("is a symbolic link"), "{err}");
-}
-
-#[test]
-fn a_fjall_manifest_with_a_junction_inside_is_refused() {
-    let listing = |dir: &Path| {
-        let mut names: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        names.sort();
-        names
-    };
-    let fresh = |root: &Path| {
-        let path = root.join(Backend::Fjall.file_name());
-        store::open(&path, Backend::Fjall, OpenMode::Create)
-            .unwrap()
-            .close()
-            .unwrap();
-        path
-    };
-    let refused = |path: &Path, mode| match store::open(path, Backend::Fjall, mode) {
-        Ok(_) => panic!("{} opened", path.display()),
-        Err(e) => format!("{e:#}"),
-    };
-    for mode in [OpenMode::ReadOnly, OpenMode::ReadWrite] {
-        // The keyspaces directory itself is a junction to a directory of the user.
-        let ((_tree, tree), (_mine, mine)) = (root(), root());
-        let path = fresh(&tree);
-        for year in ["2023", "2024"] {
-            std::fs::create_dir(mine.join(year)).unwrap();
-            std::fs::write(mine.join(year).join("photo"), b"keep").unwrap();
-        }
-        let before = listing(&mine);
-        std::fs::rename(path.join("keyspaces"), tree.join("moved")).unwrap();
-        testutil::junction(&mine, &path.join("keyspaces"));
-        let err = refused(&path, mode);
-        assert!(err.contains("neither a file nor a directory"), "{err}");
-        assert_eq!(listing(&mine), before);
-        assert_eq!(std::fs::read(mine.join("2023/photo")).unwrap(), b"keep");
-
-        // A junction deeper inside.
-        let (_tree, tree) = root();
-        let path = fresh(&tree);
-        testutil::junction(&mine, &path.join("keyspaces").join("7"));
-        let err = refused(&path, mode);
-        assert!(err.contains("neither a file nor a directory"), "{err}");
-        assert_eq!(listing(&mine), before);
-    }
 }
 
 #[test]

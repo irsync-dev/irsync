@@ -367,7 +367,7 @@ fn unfinished_manifest(loc: &store::Location) -> bool {
     // sealed one was shut down cleanly: it is read as it is, so that its seal stays.
     let mode = match loc.backend {
         Backend::Redb if !store::is_sealed(&loc.path) => OpenMode::ReadWrite,
-        Backend::Redb | Backend::Sqlite | Backend::Fjall => OpenMode::ReadOnly,
+        Backend::Redb | Backend::Sqlite => OpenMode::ReadOnly,
     };
     // Only a look: an unsealed manifest is not sealed by it.
     let seal = store::SealOpts {
@@ -397,7 +397,6 @@ fn remove_created(loc: &store::Location) -> std::io::Result<()> {
             }
             std::fs::remove_file(&loc.path)
         }
-        Backend::Fjall => std::fs::remove_dir_all(&loc.path),
         Backend::Redb => std::fs::remove_file(&loc.path),
     }
 }

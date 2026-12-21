@@ -174,13 +174,6 @@ fn sqlite_suite() {
 }
 
 #[test]
-fn fjall_suite() {
-    suite(Backend::Fjall, |p, mode| {
-        store::open(p, Backend::Fjall, mode).unwrap()
-    });
-}
-
-#[test]
 fn redb_suite() {
     suite(Backend::Redb, |p, mode| {
         store::open(p, Backend::Redb, mode).unwrap()
@@ -222,11 +215,6 @@ fn reader_suite(backend: Backend) {
 #[test]
 fn sqlite_reader() {
     reader_suite(Backend::Sqlite);
-}
-
-#[test]
-fn fjall_reader() {
-    reader_suite(Backend::Fjall);
 }
 
 #[test]
