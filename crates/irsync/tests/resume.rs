@@ -225,6 +225,34 @@ async fn connection_drop_mid_transfer_completes_byte_exact() {
 /// On tokio's paused clock over a clean link (`test-wan`), so the time
 /// it takes is irsync's own waits, not how busy the machine is (#705).
 #[cfg(feature = "netsim")]
+/// A push whose connection is lost just as the daemon finished, before
+/// the client read `SessionDone`: the client redials and resumes the
+/// finished session, rather than being told `BAD_SESSION` and running a
+/// fresh one over a tree that is already up to date (#819).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_lost_at_session_done_resumes() {
+    within60(async {
+        let opts = archive_opts();
+        let h = Harness::new().await;
+        twenty_files(h.src(Flow::Push));
+        let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        h.daemon.hooks.lock().unwrap().drop_at_done = Some(armed.clone());
+        let (out, reconnects) = h
+            .run_reconnect(&opts, Flow::Push, fast(), h.local_side())
+            .await;
+        let out = out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(
+            !armed.load(std::sync::atomic::Ordering::SeqCst),
+            "the fault never fired"
+        );
+        assert_eq!(reconnects, 1);
+        assert!(out.resumed, "the redial started a fresh session");
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
     use irsync_engine::net::netsim::ProfileName;
