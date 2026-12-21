@@ -112,6 +112,11 @@ jobs:
           # The final link of irsync (fat LTO, one codegen unit) needs a
           # lot of memory: in the default 6 GB it was killed on arm64 (#696).
           mem: 12288
+          # The action caches the VM image and its apt packages, 1.1 GB, on
+          # whatever branch the run is on. This workflow runs rarely, and
+          # the Rust caches of main need the room: GitHub keeps 10 GB in all
+          # (#1073).
+          disable-cache: true
           run: .github/scripts/freebsd-vm.sh
 
       # No `if:`: a failed build means no tarball.
