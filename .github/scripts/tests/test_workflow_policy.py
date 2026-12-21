@@ -816,10 +816,20 @@ class CiWorkflowTests(unittest.TestCase):
         job = next(iter(jobs(wf).values()))
         self.assertEqual(job["permissions"], {"contents": "read", "security-events": "write"})
         self.assertEqual(sorted(job["strategy"]["matrix"]["language"]), ["actions", "rust"])
-        # The integration tests are left out, and nothing else.
+        # The integration tests and the unit tests in files of their own
+        # are left out, and nothing else.
         init = next(s for s in job["steps"] if step_uses(s, "github/codeql-action/init"))
         config = yaml.safe_load(init["with"]["config"])
-        self.assertEqual(config, {"paths-ignore": ["crates/*/tests/**"]})
+        self.assertEqual(
+            config,
+            {
+                "paths-ignore": [
+                    "crates/*/tests/**",
+                    "crates/*/src/**/tests.rs",
+                    "crates/*/src/**/*_tests.rs",
+                ]
+            },
+        )
 
     def test_scorecard(self):
         wf = load_workflows()["scorecard.yml"]
