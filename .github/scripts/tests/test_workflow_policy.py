@@ -77,6 +77,32 @@ def raw_uses_lines():
     return out
 
 
+def declared_as_test_module(src, folder, stem):
+    """Whether the parent module of folder/stem.rs declares `mod stem;`
+    behind #[cfg(test)]. A file in src/ is a child of lib.rs or main.rs; one
+    in src/foo/ of src/foo.rs (the repo has no mod.rs)."""
+    if os.path.samefile(folder, src):
+        parents = [os.path.join(src, "lib.rs"), os.path.join(src, "main.rs")]
+    else:
+        parents = [folder + ".rs"]
+    decl = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+" + re.escape(stem) + r"\s*;")
+    for parent in parents:
+        if not os.path.exists(parent):
+            continue
+        with open(parent) as f:
+            lines = f.read().splitlines()
+        for i, line in enumerate(lines):
+            if not decl.match(line):
+                continue
+            # The attributes and comments right above the declaration.
+            j = i - 1
+            while j >= 0 and lines[j].strip().startswith(("#[", "//")):
+                if lines[j].strip() == "#[cfg(test)]":
+                    return True
+                j -= 1
+    return False
+
+
 def job_text(name, job_id):
     """The YAML text of one job: from its key under `jobs:` to the next job."""
     lines = read(name).splitlines()
@@ -830,6 +856,26 @@ class CiWorkflowTests(unittest.TestCase):
                 ]
             },
         )
+
+    def test_codeql_skips_only_tests(self):
+        # codeql.yml skips every tests.rs and *_tests.rs under crates/*/src.
+        # That hides nothing only while each such file is a test module:
+        # declared `mod NAME;` in its parent module, behind #[cfg(test)].
+        crates = os.path.join(ROOT, "crates")
+        found = []
+        for crate in sorted(os.listdir(crates)):
+            src = os.path.join(crates, crate, "src")
+            for d, _, files in os.walk(src):
+                for name in sorted(files):
+                    if name == "tests.rs" or name.endswith("_tests.rs"):
+                        found.append(os.path.join(d, name))
+                        with self.subTest(file=os.path.relpath(found[-1], ROOT)):
+                            self.assertTrue(
+                                declared_as_test_module(src, d, name[:-3]),
+                                "CodeQL skips this file (codeql.yml), but its parent"
+                                " module does not declare it behind #[cfg(test)]",
+                            )
+        self.assertTrue(found, "no test files found: has the layout changed?")
 
     def test_scorecard(self):
         wf = load_workflows()["scorecard.yml"]
