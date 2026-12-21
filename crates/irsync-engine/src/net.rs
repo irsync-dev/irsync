@@ -21,3 +21,22 @@ pub use endpoint::{
     has_pq_key_exchange, key_exchange, transport_config, EndpointOpts, NetError, DEFAULT_ACK_EVERY,
     DIRECT_REQUIRED_CLOSE, PQ_REQUIRED_CLOSE,
 };
+
+/// Two offline loopback endpoints, connected: `(client_side, server_side)`.
+/// The endpoints are leaked so the connections stay open for the test.
+#[cfg(test)]
+pub(crate) async fn loopback_conn_pair() -> (iroh::endpoint::Connection, iroh::endpoint::Connection)
+{
+    let endpoint = || async {
+        let mut opts = EndpointOpts::isolated(iroh::SecretKey::generate());
+        opts.bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
+        build_endpoint(opts).await.unwrap()
+    };
+    let (a, b) = (endpoint().await, endpoint().await);
+    let pair = tokio::join!(
+        async { a.connect(b.addr(), irsync_proto::ALPN).await.unwrap() },
+        async { b.accept().await.unwrap().await.unwrap() },
+    );
+    std::mem::forget((a, b));
+    pair
+}
