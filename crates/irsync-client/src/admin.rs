@@ -54,6 +54,9 @@ pub enum RemoteRequest {
     CancelInvite(u64),
     /// The folders directly inside a path (empty: only the browse roots).
     Folders(String),
+    /// Start indexing an export and answer as soon as the run has
+    /// started: the daemon goes on with it after the call ends.
+    BeginIndex(String),
 }
 
 /// The server refused the change numbered `change` in the request, for
@@ -85,6 +88,9 @@ pub enum RemoteOutcome {
     Invites(Vec<Invite>),
     InviteCancelled,
     Folders(Folders),
+    /// The run [`RemoteRequest::BeginIndex`] started, or the one that was
+    /// going already.
+    IndexStarted(IndexRun),
 }
 
 /// Sends `req` to the server of `c` and returns its answer. A refusal, a
@@ -112,6 +118,7 @@ pub async fn converse(
     req: RemoteRequest,
 ) -> anyhow::Result<RemoteOutcome> {
     let read_of = |what| admin_request::Msg::Read(Read { what: Some(what) });
+    let wait = matches!(req, RemoteRequest::StartIndex(_));
     let (expect, requests) = match req {
         RemoteRequest::Change(changes) => (
             Expect::Ack,
@@ -126,7 +133,7 @@ pub async fn converse(
             Expect::Config,
             vec![read_of(read::What::Config(ReadConfig { key }))],
         ),
-        RemoteRequest::StartIndex(export) => (
+        RemoteRequest::StartIndex(export) | RemoteRequest::BeginIndex(export) => (
             Expect::IndexStarted,
             vec![admin_request::Msg::StartIndex(StartIndex { export })],
         ),
@@ -152,7 +159,7 @@ pub async fn converse(
         ),
     };
     // A wait polls on the same stream: it stays open for writing.
-    let keep_open = matches!(expect, Expect::IndexStarted);
+    let keep_open = wait;
     let asked = tokio::time::timeout(REPLY_WAIT, ask(conn, server, requests, keep_open)).await;
     let Ok(asked) = asked else {
         bail!(
@@ -180,6 +187,10 @@ pub async fn converse(
                 let mine = s
                     .run
                     .with_context(|| format!("{server} did not say which run it started"))?;
+                if !wait {
+                    tap.finished();
+                    return Ok(RemoteOutcome::IndexStarted(mine));
+                }
                 let done = wait_for(server, &mut send, &mut recv, &tap, mine).await;
                 let _ = send.finish();
                 tap.finished();

@@ -16,7 +16,6 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use irsync_client::admin::{RemoteOutcome, RemoteRequest};
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::config::settings::Settings;
@@ -28,7 +27,9 @@ use crate::backoff::Backoff;
 use crate::code::SetupCode;
 use crate::sessions::{self, Sessions};
 use crate::setup_file::{self, SetupLines};
-use crate::{cert, daemon, page, password};
+use crate::{cert, page, password};
+
+mod calls;
 
 /// How `irsync web-admin` was started.
 #[derive(Debug, Clone, Default)]
@@ -285,7 +286,7 @@ fn router(app: Arc<App>) -> Router {
         .route(api::SETUP, post(setup))
         .route(api::LOGIN, post(login))
         .route(api::LOGOUT, post(logout))
-        .route(api::SERVER, get(server))
+        .merge(calls::routes())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard))
         .with_state(app)
@@ -428,32 +429,4 @@ async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         }),
     )
         .into_response()
-}
-
-/// The daemon this web admin manages: its id and its exports. Proves the
-/// web admin's key works; the pages build on the same calls.
-async fn server(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if !app.logged_in(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "log in first");
-    }
-    match daemon::ask(&app.config, &app.settings, RemoteRequest::View).await {
-        Ok(RemoteOutcome::View(v)) => {
-            let id = <[u8; 32]>::try_from(v.daemon_id.as_slice())
-                .ok()
-                .and_then(|b| iroh::EndpointId::from_bytes(&b).ok())
-                .map(|id| id.to_string())
-                .unwrap_or_default();
-            let exports = v.exports.into_iter().map(|e| e.name).collect();
-            Json(api::ServerReply {
-                daemon_id: id,
-                exports,
-            })
-            .into_response()
-        }
-        Ok(_) => error(
-            StatusCode::BAD_GATEWAY,
-            "the daemon answered something else",
-        ),
-        Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
-    }
 }
