@@ -3428,9 +3428,9 @@ dependencies = [
 
 [[package]]
 name = "redblue-redb"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6f58c939e79745c48f3d404c40f9ff73136a75e736ab9a48daccfb2b412ca1e"
+checksum = "3e42b0a6013731e79075cadfb23aab7c2d53e69e9de8dca1eaefff6e66698ed6"
 dependencies = [
  "libc",
  "redb",
