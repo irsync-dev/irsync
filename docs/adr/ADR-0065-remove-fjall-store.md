@@ -1,11 +1,11 @@
-# DRAFT: Remove the fjall manifest store
+# ADR-0065: Remove the fjall manifest store
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:fileset`
 - **Issues:** [#1034](https://github.com/irsync-dev/irsync/issues/1034)
-- **Pull requests:** none yet
+- **Pull requests:** [#1069](https://github.com/irsync-dev/irsync/pull/1069)
 - **Supersedes:** the fjall parts of [ADR-0017](ADR-0017-fileset-walk-hash-and-stores.md)
 
 ## Summary
