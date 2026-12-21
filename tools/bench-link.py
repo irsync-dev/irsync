@@ -339,6 +339,12 @@ def route_dev(ip):
     return m.group(1) if m else ""
 
 
+# macOS's tar packs a "._NAME" entry of Apple metadata beside every file
+# with extended attributes unless told not to: the copy would have up to
+# twice the entries of SOURCE, and every run would count as incomplete.
+TAR_ENV = dict(os.environ, COPYFILE_DISABLE="1")
+
+
 def children_cpu():
     """CPU seconds used by this process's children that have ended and been
     waited for, and by their own children that they waited for."""
@@ -394,7 +400,7 @@ def warm(session):
     SOURCE from disk."""
     say(f"reading {session['source']} into the cache")
     subprocess.run(["tar", "cf", "-", "-C", session["source"], "."],
-                   stdout=subprocess.DEVNULL, check=True)
+                   stdout=subprocess.DEVNULL, check=True, env=TAR_ENV)
 
 
 def counters(text):
@@ -480,7 +486,7 @@ class TarNc(Method):
         elif " -q" in help_text:
             send = ["nc", "-q", "0"]
         tar = subprocess.Popen(["tar", "cf", "-", "-C", self.s["source"], "."],
-                               stdout=subprocess.PIPE, stderr=log)
+                               stdout=subprocess.PIPE, stderr=log, env=TAR_ENV)
         try:
             nc = subprocess.run(send + [self.s["server_ip"], str(self.s["port"])],
                                 stdin=tar.stdout, stdout=log, stderr=log, timeout=timeout)

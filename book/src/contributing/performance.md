@@ -270,6 +270,38 @@ listener on the server, so the next run finds the port free.
 
 ### Measured so far
 
+**2026-12-21, a Mac to Linux over a 1 Gbit/s LAN**
+([#391](https://github.com/irsync-dev/irsync/issues/391)). The client is a
+Mac (M4 Max, macOS 26), the server a Linux machine with 32 CPUs and ZFS
+(`net.core.rmem_max` 4 MiB), both on `main` at b686d040. Medians of 3 runs,
+in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync, address given | irsync, found by discovery |
+| --- | --- | --- | --- | --- |
+| `/usr`, Debian's files only (113,299 entries, 2.5 GB) | 24.9 | 24.7 | 27.2 | 56.9 |
+| A slice of a Debian `pool/` (about 10,000 packages, 3.1 GB) | 29.1 | 29.3 | 30.9 | 64.7 |
+| Three Debian netinst ISOs (2.2 GB) | 20.4 | 20.5 | 20.9 | 46.6 |
+| A `filegen` tree (seed 391, 3,023 entries, 1.5 GB) | 14.8 | 14.3 | 15.2 | 33.2 |
+
+With the server's `address` in the client's config, irsync is within 10% of
+rsync, and on large files as fast. When the client finds the server by
+itself, the same push takes more than twice as long and four to eight times
+the client's CPU, although it, too, runs over the direct LAN path. On
+`/usr` irsync still takes 55 s of the client's CPU where rsync takes 6 s.
+
+Two things to know when you measure on a Mac:
+
+- macOS keeps a program off the local network when the process
+  responsible for it, such as a tmux server started long ago, was refused
+  that access. irsync then reaches the server only through the relay, or
+  not at all. Apple's own `ssh`, `nc` and `tar` are exempt, so the
+  baselines are not affected. Run the benchmark from a fresh ssh session,
+  for example through `ssh localhost`.
+- `--pair` can only install a build on a server of the same system and
+  CPU, or a published release. For a development build on another system,
+  build the same commit there, with its git history so the version matches,
+  and copy it to `~/.local/bin/irsync` before you pair.
+
 **2026-11-28, San Jose to Europe** (143 ms round trip; a copy of `/usr`,
 77k entries, 2.5 GB). Measured by hand before the script existed, in
 [#375](https://github.com/irsync-dev/irsync/issues/375):
