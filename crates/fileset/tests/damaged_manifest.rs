@@ -161,12 +161,13 @@ mod crafted_redb {
         let root = dir.path().to_path_buf();
         let err = ends_in_error("list", move || {
             let o = ListOpts {
+                seal: Default::default(),
                 root,
                 manifest: None,
                 pattern: None,
                 verbose: false,
             };
-            list(&o, &mut Vec::new()).map(|_| ())
+            list(&o, &mut Vec::new(), &mut std::io::sink()).map(|_| ())
         });
         assert!(err.contains("manifest is damaged"), "list: {err}");
     }

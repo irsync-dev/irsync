@@ -12,7 +12,7 @@ use crate::engine::update::{update, Mode, UpdateOpts};
 use crate::engine::{CommonOpts, Outcome};
 use crate::platform;
 use crate::progress::{NoProgress, Progress, TermProgress};
-use crate::store::Backend;
+use crate::store::{Backend, SealOpts};
 use clap::Parser;
 
 /// The engine options, and whether to draw the spinner.
@@ -99,6 +99,10 @@ pub fn main() {
                 common,
                 mode: Mode::Init { backend },
                 compact: !a.no_compaction,
+                seal: SealOpts {
+                    no_seal: a.no_seal,
+                    require: false,
+                },
             };
             update(
                 &opts,
@@ -116,6 +120,10 @@ pub fn main() {
                     force_xattr_reads: a.force_xattr_reads,
                 },
                 compact: !a.no_compaction,
+                seal: SealOpts {
+                    no_seal: a.no_seal,
+                    require: a.require_seal,
+                },
             };
             update(
                 &opts,
@@ -140,6 +148,10 @@ pub fn main() {
                 tier,
                 ignore,
                 require,
+                seal: SealOpts {
+                    no_seal: false,
+                    require: a.require_seal,
+                },
             };
             check(
                 &opts,
@@ -157,8 +169,12 @@ pub fn main() {
                 manifest: a.manifest,
                 pattern: a.pattern.map(|p| platform::os_to_bytes(&p)),
                 verbose: a.verbose,
+                seal: SealOpts {
+                    no_seal: false,
+                    require: a.require_seal,
+                },
             };
-            list(&opts, &mut out)
+            list(&opts, &mut out, &mut err)
         }
         Command::Man(_) | Command::Completions { .. } => {
             unreachable!("shown before stdout is locked")

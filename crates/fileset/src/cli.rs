@@ -118,6 +118,9 @@ pub struct InitArgs {
     /// Leave a redb manifest as large as the run made it, instead of compacting it
     #[arg(long)]
     pub no_compaction: bool,
+    /// Leave the manifest without a seal, the digest of the whole file that finds damage to it
+    #[arg(long)]
+    pub no_seal: bool,
 }
 
 #[derive(Args, Debug)]
@@ -133,6 +136,12 @@ pub struct UpdateArgs {
     /// Leave a redb manifest as large as the run made it, instead of compacting it
     #[arg(long)]
     pub no_compaction: bool,
+    /// Leave the manifest without a seal, the digest of the whole file that finds damage to it
+    #[arg(long)]
+    pub no_seal: bool,
+    /// Refuse a manifest whose seal is missing or does not match, instead of warning
+    #[arg(long)]
+    pub require_seal: bool,
 }
 
 #[derive(Args, Debug)]
@@ -151,6 +160,9 @@ pub struct CheckArgs {
     /// Add one field to the comparison (repeatable)
     #[arg(long, value_name = "FIELD")]
     pub require: Vec<String>,
+    /// Refuse a manifest whose seal is missing or does not match, instead of warning
+    #[arg(long)]
+    pub require_seal: bool,
 }
 
 #[derive(Args, Debug)]
@@ -165,6 +177,9 @@ pub struct ListArgs {
     /// Also print owner, link count, device numbers and extended attributes
     #[arg(short = 'v', long)]
     pub verbose: bool,
+    /// Refuse a manifest whose seal is missing or does not match, instead of warning
+    #[arg(long)]
+    pub require_seal: bool,
     /// More than one pattern: what an unquoted glob becomes once the shell expanded it.
     #[arg(hide = true, trailing_var_arg = true)]
     pub extra: Vec<OsString>,

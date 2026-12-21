@@ -1052,6 +1052,8 @@ dependencies = [
  "prost-build",
  "protox",
  "redb",
+ "redblue",
+ "redblue-redb",
  "rusqlite",
  "winapi-util",
  "windows-sys 0.101.0",
@@ -3412,6 +3414,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "redblue"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c926e468e1c898881d71eaf44e12422bf0249a49f212c197b187e0d96da7dc4a"
+dependencies = [
+ "blake3",
+]
+
+[[package]]
+name = "redblue-redb"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f58c939e79745c48f3d404c40f9ff73136a75e736ab9a48daccfb2b412ca1e"
+dependencies = [
+ "libc",
+ "redb",
+ "redblue",
 ]
 
 [[package]]

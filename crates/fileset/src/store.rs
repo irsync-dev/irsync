@@ -140,12 +140,95 @@ pub(crate) fn check_schema(meta: &Meta, mode: OpenMode) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn open(path: &Path, backend: Backend, mode: OpenMode) -> anyhow::Result<Box<dyn Store>> {
-    match backend {
-        Backend::Sqlite => Ok(Box::new(sqlite::SqliteStore::open(path, mode)?)),
-        Backend::Fjall => Ok(Box::new(fjall::FjallStore::open(path, mode)?)),
-        Backend::Redb => Ok(Box::new(redb::RedbStore::open(path, mode)?)),
+/// What `init`, `update`, `check` and `list` ask of the manifest's seal: a BLAKE3 digest
+/// of the whole file, kept in a trailer at its end (redblue, ADR-0064-sealed-manifests).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SealOpts {
+    /// `--no-seal`: leave the manifest unsealed when this run closes it.
+    pub no_seal: bool,
+    /// `--require-seal`: refuse a manifest whose seal is missing or does not match, before
+    /// anything is read or unsealed, instead of warning about it.
+    pub require: bool,
+}
+
+/// What an open found about the seal of the manifest it opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seal {
+    /// The manifest was created by this open.
+    New,
+    /// The seal matches the file.
+    Intact,
+    /// The manifest has no seal.
+    Missing,
+    /// The seal does not match: the file changed after it was sealed.
+    Broken,
+    /// This kind of manifest is not sealed (fjall, and SQLite for now).
+    NotSealable,
+}
+
+impl Seal {
+    /// The warning an open with this finding deserves, if any.
+    pub fn warning(self, path: &Path) -> Option<String> {
+        match self {
+            Seal::Missing => Some(format!(
+                "{} is not sealed, so damage to it cannot be found: it was written with \
+                 --no-seal, or by a run that did not finish",
+                path.display()
+            )),
+            Seal::Broken => Some(format!(
+                "{}: the manifest is damaged: it changed after it was sealed",
+                path.display()
+            )),
+            Seal::New | Seal::Intact | Seal::NotSealable => None,
+        }
     }
+}
+
+/// An open store, and what the open found about its seal.
+pub struct Opened {
+    pub store: Box<dyn Store>,
+    pub seal: Seal,
+}
+
+/// Opens the manifest at `path`, sealed as `seal` asks.
+pub fn open_sealed(
+    path: &Path,
+    backend: Backend,
+    mode: OpenMode,
+    seal: SealOpts,
+) -> anyhow::Result<Opened> {
+    // Refused before the store is opened: nothing is read.
+    let refuse = |kind: &str| {
+        anyhow::anyhow!(
+            "{} cannot be sealed ({kind} manifests are not), and --require-seal asks for a seal",
+            path.display()
+        )
+    };
+    let unsealable = |store: Box<dyn Store>| Opened {
+        store,
+        seal: Seal::NotSealable,
+    };
+    let required = seal.require && mode != OpenMode::Create;
+    match backend {
+        Backend::Sqlite if required => Err(refuse("SQLite")),
+        Backend::Fjall if required => Err(refuse("fjall")),
+        Backend::Sqlite => Ok(unsealable(Box::new(sqlite::SqliteStore::open(path, mode)?))),
+        Backend::Fjall => Ok(unsealable(Box::new(fjall::FjallStore::open(path, mode)?))),
+        Backend::Redb => {
+            let (store, found) = redb::RedbStore::open_sealed(path, mode, seal)?;
+            Ok(Opened {
+                store: Box::new(store),
+                seal: found,
+            })
+        }
+    }
+}
+
+/// Opens the manifest at `path`, sealing what it writes, and keeps quiet about the seal.
+/// For tests and for looking at a manifest; a command opens with [`open_sealed`] and says
+/// what it found.
+pub fn open(path: &Path, backend: Backend, mode: OpenMode) -> anyhow::Result<Box<dyn Store>> {
+    open_sealed(path, backend, mode, SealOpts::default()).map(|o| o.store)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1652,13 +1652,14 @@ fn a_manifest_of_the_other_family_is_read_but_not_updated(b: Backend) {
     run_check_opts(&check_opts(dir.path(), Tier::Default, &[], &[], false))
         .expect("check reads a manifest of the other family");
     let opts = fileset::engine::list::ListOpts {
+        seal: Default::default(),
         root: dir.path().to_path_buf(),
         manifest: None,
         pattern: None,
         verbose: false,
     };
     let mut out = Vec::new();
-    fileset::engine::list::list(&opts, &mut out)
+    fileset::engine::list::list(&opts, &mut out, &mut std::io::sink())
         .expect("list reads a manifest of the other family");
     let out = String::from_utf8(out).unwrap();
     assert!(out.lines().any(|l| l.starts_with("f ")), "{out}");

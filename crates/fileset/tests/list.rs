@@ -46,6 +46,7 @@ fn fixture(backend: Backend) -> Option<TempDir> {
 
 fn opts(root: &Path, pattern: Option<&[u8]>, verbose: bool) -> ListOpts {
     ListOpts {
+        seal: Default::default(),
         root: root.to_path_buf(),
         manifest: None,
         pattern: pattern.map(<[u8]>::to_vec),
@@ -55,7 +56,10 @@ fn opts(root: &Path, pattern: Option<&[u8]>, verbose: bool) -> ListOpts {
 
 fn run(o: &ListOpts) -> String {
     let mut out = Vec::new();
-    assert_eq!(list(o, &mut out).unwrap(), Outcome::Clean);
+    assert_eq!(
+        list(o, &mut out, &mut std::io::sink()).unwrap(),
+        Outcome::Clean
+    );
     String::from_utf8(out).unwrap()
 }
 
@@ -284,18 +288,26 @@ fn no_manifest_is_the_error_check_gives() {
     let Some(d) = files() else {
         return;
     };
-    let listed = list(&opts(d.path(), None, false), &mut Vec::new())
-        .unwrap_err()
-        .to_string();
+    let listed = list(
+        &opts(d.path(), None, false),
+        &mut Vec::new(),
+        &mut std::io::sink(),
+    )
+    .unwrap_err()
+    .to_string();
     let checked = run_check_opts(&check_opts(d.path(), Tier::Default, &[], &[], false))
         .unwrap_err()
         .to_string();
     assert_eq!(listed, checked);
     // And so is a root that is not there.
     let gone = d.path().join("gone");
-    let listed = list(&opts(&gone, None, false), &mut Vec::new())
-        .unwrap_err()
-        .to_string();
+    let listed = list(
+        &opts(&gone, None, false),
+        &mut Vec::new(),
+        &mut std::io::sink(),
+    )
+    .unwrap_err()
+    .to_string();
     let checked = run_check_opts(&check_opts(&gone, Tier::Default, &[], &[], false))
         .unwrap_err()
         .to_string();
@@ -322,7 +334,10 @@ fn a_closed_pipe_ends_the_listing_quietly() {
         return;
     };
     let o = opts(d.path(), None, false);
-    assert_eq!(list(&o, &mut Closed(2)).unwrap(), Outcome::Clean);
+    assert_eq!(
+        list(&o, &mut Closed(2), &mut std::io::sink()).unwrap(),
+        Outcome::Clean
+    );
     // Any other write error is one.
     struct Full;
     impl std::io::Write for Full {
@@ -333,5 +348,5 @@ fn a_closed_pipe_ends_the_listing_quietly() {
             Ok(())
         }
     }
-    assert!(list(&o, &mut Full).is_err());
+    assert!(list(&o, &mut Full, &mut std::io::sink()).is_err());
 }

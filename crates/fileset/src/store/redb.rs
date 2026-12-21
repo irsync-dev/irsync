@@ -7,8 +7,8 @@
 
 use super::fjall::{decode, to_pb};
 use super::{
-    check_schema, parse_platform, parse_unfinished, unfinished_text, Meta, OpenMode, Reader, Store,
-    SCHEMA_VERSION,
+    check_schema, parse_platform, parse_unfinished, unfinished_text, Meta, OpenMode, Reader, Seal,
+    SealOpts, Store, SCHEMA_VERSION,
 };
 use crate::model::Entry;
 use crate::platform::{self, Platform};
@@ -19,6 +19,7 @@ use redb::{
     ReadTransaction, ReadableDatabase, ReadableTable, StorageError, TableDefinition,
     WriteTransaction,
 };
+use redblue_redb::{CloseOutcome, CloseReport, SealedBackend, Verify};
 use std::cell::Cell;
 use std::io::Read;
 use std::ops::Bound;
@@ -241,6 +242,119 @@ pub struct RedbStore {
     path: PathBuf,
     /// When what was written was last forced to disk.
     synced: Instant,
+    /// What closing did about the seal.
+    report: CloseReport,
+    /// Open for writing, and to be sealed when closed.
+    seal_on_close: bool,
+    /// Open for writing with `--no-seal`: a seal that closing put back comes off again.
+    unseal_on_close: bool,
+}
+
+/// The seal at the end of the file at `path`, found without hashing anything. Where
+/// byte-range locks are mandatory (Windows), redb open for writing locks every byte of its
+/// file, and the read is refused: the file is then open in another fileset.
+fn inspect(path: &Path, mode: OpenMode) -> Result<redblue::Inspection> {
+    let read = std::fs::File::open(path)
+        .map_err(redblue::Error::Io)
+        .and_then(|f| redblue::inspect_file(&f));
+    match read {
+        Ok(found) => Ok(found),
+        Err(redblue::Error::Io(e)) if platform::is_lock_violation(&e) => Err(busy(path, mode)),
+        Err(e) => Err(anyhow!("reading the seal of {}: {e}", path.display())),
+    }
+}
+
+/// The error for a manifest another fileset has open in a way that keeps this open out.
+fn busy(path: &Path, mode: OpenMode) -> anyhow::Error {
+    if mode == OpenMode::ReadOnly {
+        anyhow!(
+            "{} is open in another fileset that is writing it",
+            path.display()
+        )
+    } else {
+        anyhow!("{} is open in another fileset", path.display())
+    }
+}
+
+/// Whether the file at `path` ends in a seal, or in something like one. redb shut it down
+/// cleanly when it was sealed, so it needs no repair.
+pub fn is_sealed(path: &Path) -> bool {
+    !matches!(
+        inspect(path, OpenMode::ReadOnly),
+        Ok(redblue::Inspection::NotSealed) | Err(_)
+    )
+}
+
+/// What an open says about a seal that keeps it from opening the file.
+fn seal_error(path: &Path, mode: OpenMode, e: redblue_redb::Error) -> anyhow::Error {
+    use redblue_redb::Error as E;
+    match e {
+        E::Corrupt => anyhow!(
+            "{}: the manifest is damaged: it changed after it was sealed, and --require-seal \
+             refuses it",
+            path.display()
+        ),
+        E::NotSealed => anyhow!(
+            "{} is not sealed, and --require-seal asks for a seal",
+            path.display()
+        ),
+        E::DamagedSeal => anyhow!(
+            "{}: the manifest is damaged: its seal is damaged, so where its database ends is \
+             not known",
+            path.display()
+        ),
+        E::UnsupportedVersion => anyhow!(
+            "{} was sealed by a newer fileset; upgrade fileset to read it",
+            path.display()
+        ),
+        E::Busy => busy(path, mode),
+        E::Io(ref io) if platform::is_lock_violation(io) => busy(path, mode),
+        e => anyhow::Error::new(e).context(format!("opening {}", path.display())),
+    }
+}
+
+/// The redblue backend redb opens the manifest through, what it found about the seal, and
+/// the report that tells what closing did. An existing manifest's seal is checked first,
+/// which reads the whole file: a seal that does not match is an error with
+/// `--require-seal`, else it is reported and the file opened unchecked. A writable open
+/// checks before it removes the seal, so damage is never sealed again unreported.
+fn sealed_backend(
+    path: &Path,
+    mode: OpenMode,
+    seal: SealOpts,
+) -> Result<(SealedBackend, CloseReport, Seal)> {
+    let writable = mode != OpenMode::ReadOnly;
+    let found = match mode {
+        OpenMode::Create => Seal::New,
+        OpenMode::ReadWrite | OpenMode::ReadOnly => match inspect(path, mode)? {
+            redblue::Inspection::NotSealed => Seal::Missing,
+            // A damaged trailer, or one from a newer redblue: the constructor says which.
+            _ => Seal::Intact,
+        },
+    };
+    let mut options = redblue_redb::Options::default();
+    options.seal_on_close = writable && !seal.no_seal;
+    options.verify = if seal.require {
+        Verify::Require
+    } else {
+        Verify::IfSealed
+    };
+    let construct = |options: redblue_redb::Options| {
+        if writable {
+            SealedBackend::writable(path, options)
+        } else {
+            SealedBackend::read_only(path, options)
+        }
+    };
+    match construct(options.clone()) {
+        Ok((backend, report)) => Ok((backend, report, found)),
+        Err(redblue_redb::Error::Corrupt) if !seal.require => {
+            options.verify = Verify::Skip;
+            let (backend, report) = construct(options).map_err(|e| seal_error(path, mode, e))?;
+            Ok((backend, report, Seal::Broken))
+        }
+        Err(e) => Err(seal_error(path, mode, e)),
+    }
 }
 
 fn now() -> i64 {
@@ -306,7 +420,13 @@ fn open_error(path: &Path, mode: OpenMode, e: DatabaseError) -> anyhow::Error {
 }
 
 impl RedbStore {
+    /// Opens with the seal handled as by default: sealed on close, and a broken seal
+    /// accepted.
     pub fn open(path: &Path, mode: OpenMode) -> Result<RedbStore> {
+        Self::open_sealed(path, mode, SealOpts::default()).map(|(s, _)| s)
+    }
+
+    pub fn open_sealed(path: &Path, mode: OpenMode, seal: SealOpts) -> Result<(RedbStore, Seal)> {
         let exists = path.symlink_metadata().is_ok();
         match mode {
             OpenMode::Create if exists => bail!("manifest already exists: {}", path.display()),
@@ -321,10 +441,31 @@ impl RedbStore {
             ),
             _ => {}
         }
+        let (backend, report, found) = sealed_backend(path, mode, seal)?;
+        // A seal that does not match is likely why redb cannot open the file.
+        let store =
+            Self::open_backend(path, mode, seal, backend, report).map_err(|e| match found {
+                Seal::Broken => {
+                    anyhow!("{e:#} (its seal does not match: it changed after it was sealed)")
+                }
+                _ => e,
+            })?;
+        Ok((store, found))
+    }
+
+    /// Opens redb on `backend`, and writes or checks the meta table.
+    fn open_backend(
+        path: &Path,
+        mode: OpenMode,
+        seal: SealOpts,
+        backend: SealedBackend,
+        report: CloseReport,
+    ) -> Result<RedbStore> {
         let db = guarded(|| {
             Ok(match mode {
                 OpenMode::Create => Db::Write(
-                    Database::create(path)
+                    Builder::new()
+                        .create_with_backend(backend)
                         .with_context(|| format!("creating {}", path.display()))?,
                 ),
                 // The file may have come with a tree: every page's checksum is verified
@@ -332,7 +473,7 @@ impl RedbStore {
                 OpenMode::ReadWrite => Db::Write(
                     Builder::new()
                         .set_check_integrity_on_open(true)
-                        .open(path)
+                        .create_with_backend(backend)
                         .map_err(|e| open_error(path, mode, e))?,
                 ),
                 // A read trusts the page numbers in branch pages, so a crafted file could
@@ -341,15 +482,19 @@ impl RedbStore {
                 OpenMode::ReadOnly => Db::Read(
                     Builder::new()
                         .set_check_integrity_on_open(true)
-                        .open_read_only(path)
+                        .open_read_only_with_backend(backend)
                         .map_err(|e| open_error(path, mode, e))?,
                 ),
             })
         })?;
+        let writable = mode != OpenMode::ReadOnly;
         let mut store = RedbStore {
             db: Arc::new(db),
             path: path.to_path_buf(),
             synced: Instant::now(),
+            report,
+            seal_on_close: writable && !seal.no_seal,
+            unseal_on_close: writable && seal.no_seal,
         };
         if mode == OpenMode::Create {
             let t = now();
@@ -579,11 +724,35 @@ impl Store for RedbStore {
         let db = Arc::try_unwrap(self.db)
             .map_err(|_| anyhow!("cannot close {}: it is still being read", path.display()))?;
         match db {
-            // Writes what a later open for reading needs, and flushes it.
+            // Writes what a later open for reading needs, and flushes it; the backend then
+            // seals the file.
             Db::Write(db) => db.close()?,
             Db::Read(db) => db.close()?,
         }
-        Ok(None)
+        let outcome = self.report.outcome();
+        if self.unseal_on_close {
+            // The backend puts back a seal it removed; --no-seal asks for none.
+            if outcome == CloseOutcome::Sealed {
+                redblue::unseal(&path)
+                    .map_err(|e| anyhow!("removing the seal of {}: {e}", path.display()))?;
+            }
+            return Ok(None);
+        }
+        if !self.seal_on_close {
+            return Ok(None);
+        }
+        Ok(match outcome {
+            CloseOutcome::Sealed => None,
+            CloseOutcome::SkippedOtherHandlesOpen => Some(format!(
+                "{} was left unsealed: another fileset had it open",
+                path.display()
+            )),
+            CloseOutcome::Failed { message, .. } => Some(format!(
+                "{} was left unsealed: sealing it failed: {message}",
+                path.display()
+            )),
+            other => Some(format!("{} was left unsealed ({other:?})", path.display())),
+        })
     }
 }
 
@@ -595,8 +764,15 @@ mod tests {
 
     const BACKEND: Backend = Backend::Redb;
 
+    /// The manifest at `p` opened with plain redb, to change it behind the store's back.
+    /// Plain redb does not open a sealed file for writing, so the seal comes off first.
+    fn raw(p: &Path) -> Database {
+        let _ = redblue::unseal(p);
+        Database::open(p).unwrap()
+    }
+
     fn set_raw_platform(p: &Path, v: Option<&str>) {
-        let db = Database::open(p).unwrap();
+        let db = raw(p);
         let txn = db.begin_write().unwrap();
         {
             let mut t = txn.open_table(META).unwrap();
@@ -756,7 +932,7 @@ mod tests {
             let p = dir.path().join(name);
             manifest(&p, &all);
             assert_eq!(read_all(&p).unwrap(), 50);
-            let db = Database::open(&p).unwrap();
+            let db = raw(&p);
             let txn = db.begin_write().unwrap();
             change(&mut txn.open_table(ENTRIES).unwrap());
             txn.commit().unwrap();
@@ -889,7 +1065,7 @@ mod tests {
         manifest(&p, &items(3));
         // The entry of one path under the key of another, as a damaged page could hold it.
         let stored = sealed(b"d00/f00000", &entry(0));
-        let db = Database::open(&p).unwrap();
+        let db = raw(&p);
         let txn = db.begin_write().unwrap();
         txn.open_table(ENTRIES)
             .unwrap()
@@ -979,9 +1155,11 @@ mod tests {
 
     /// The size of the manifest at `p`, and whether redb finds anything left to compact.
     fn size_and_compactable(p: &Path) -> (u64, bool) {
-        let mut db = Database::open(p).unwrap();
+        let mut db = raw(p);
         let more = db.compact(CompactionMode::Maximum).unwrap();
         db.close().unwrap();
+        // Sealed again, to compare with manifests that are.
+        redblue::seal(p).unwrap();
         (std::fs::metadata(p).unwrap().len(), more)
     }
 
