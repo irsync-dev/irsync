@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import parts
 import versions
 from versions import Shown
 
@@ -265,7 +266,9 @@ class NewestTests(unittest.TestCase):
             {"stable": "1.0.0", "beta": "0.9.0-beta.10", "alpha": "0.1.0-alpha.4"})
 
 
-INDEX = (ROOT / "site" / "index.html").read_text()
+# The pages as the build puts them together, parts and all (parts.py).
+PAGES = parts.build(ROOT / "site/pages", ROOT / "site/parts", "/")
+INDEX = PAGES["index.html"]
 
 
 class RenderTests(unittest.TestCase):
@@ -352,6 +355,20 @@ class RenderTests(unittest.TestCase):
                 with self.assertRaisesRegex(versions.VersionsError, "marker prerelease"):
                     versions.render(broken, shown)
 
+    def test_other_pages_get_the_badge(self):
+        beta = versions.pick({"0.1.0-beta.5": "2026-11-19"})
+        out = versions.render(PAGES["404.html"], beta, versions.HEADER, "404.html")
+        self.assertIn(">beta</span", out)
+        self.assertNotIn("versions:", out)
+        out = versions.render(PAGES["404.html"], versions.pick({"1.0.0": "2027-03-03"}),
+                              versions.HEADER, "404.html")
+        self.assertNotIn("bg-signal", out)
+
+    def test_a_region_the_page_should_not_have_fails(self):
+        with self.assertRaisesRegex(versions.VersionsError, "x.html: .*versions:tail.* not a region"):
+            versions.render(PAGES["404.html"] + "<!-- versions:tail -->x<!-- /versions:tail -->",
+                            [], versions.HEADER, "x.html")
+
     def test_a_marker_too_many_fails(self):
         doubled = INDEX.replace("</main>", "<!-- versions:tail -->x<!-- /versions:tail --></main>")
         with self.assertRaisesRegex(versions.VersionsError, "marker tail found 2 times, expected 1"):
@@ -359,9 +376,14 @@ class RenderTests(unittest.TestCase):
 
 
 class CliTests(RepoCase):
+    def index(self):
+        page = self.repo / "index.html"
+        page.write_text(INDEX, encoding="utf-8")
+        return page
+
     def run_tool(self, out, env=None):
         return subprocess.run(
-            [sys.executable, str(TOOL), "render", str(self.repo), str(ROOT / "site/index.html"), str(out)],
+            [sys.executable, str(TOOL), "render", str(self.repo), str(self.index()), str(out)],
             env=env, capture_output=True, text=True)
 
     def test_writes_utf8_whatever_the_locale(self):
