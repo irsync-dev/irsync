@@ -6,7 +6,7 @@
 # the irsync binary's dependencies. tools/build-web-app.sh builds it into
 # crates/irsync-web/app/, which is checked in; nothing else here is shipped.
 [workspace]
-members = ["irsync-web-ui", "irsync-web-app"]
+members = ["irsync-web-api", "irsync-web-ui", "irsync-web-app"]
 resolver = "2"
 
 [workspace.package]
@@ -17,7 +17,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-irsync-web-api = { path = "../crates/irsync-web-api" }
+irsync-web-api = { path = "irsync-web-api" }
 irsync-web-ui = { path = "irsync-web-ui" }
 dioxus = { version = "=0.7.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
