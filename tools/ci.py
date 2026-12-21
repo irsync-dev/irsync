@@ -703,7 +703,7 @@ def workspace_crates():
     return names
 
 
-def remove_unpacked_crates():
+def remove_unpacked_crates(target):
     """Removes the crates cargo package unpacked for this worktree before.
 
     It puts the packed crates in a registry of its own,
@@ -714,7 +714,7 @@ def remove_unpacked_crates():
     own folder, and another worktree may be packing from its own right now:
     only ours may go. Cargo says which one that is: this puts an empty crate
     in a registry at the same path and asks where cargo unpacked it."""
-    package = os.path.abspath(os.path.join(os.environ.get("CARGO_TARGET_DIR") or "target", "package"))
+    package = os.path.abspath(os.path.join(target, "package"))
     registry, probe = os.path.join(package, "tmp-registry"), os.path.join(package, "unpack-probe")
     name, version = "unpack-probe", "0.0.0"
     try:
@@ -853,14 +853,26 @@ def job_check():
     # runs it: on Windows its second build of every crate filled the disk
     # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
     if os_name != "Windows" and not (on_github and os_name == "Darwin"):
+        # On GitHub, in a target folder outside target/, which the Rust cache
+        # does not save. Each crate builds on its own there, so most of its
+        # dependencies compile again with other features: 1.3 GB of each
+        # Linux cache, which pushed the caches over GitHub's 10 GB. From
+        # an empty folder the pack took 253 s, against 225 s with a full
+        # one (#1073).
+        pack_target = os.environ.get("CARGO_TARGET_DIR") or "target"
+        if on_github:
+            pack_target = os.path.join(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(),
+                                       "pack-target")
+        pack_env = dict(os.environ, CARGO_TARGET_DIR=pack_target)
         # Cargo takes a crate from a registry to be the same as long as its
         # version is, so a second pack at the same version would build on
         # the copies an earlier pack compiled, and fail on code since
         # changed. Clean the workspace's crates first; the pack builds
         # them anew anyway. The sources it unpacked then go too.
-        remove_unpacked_crates()
-        run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))])
-        run(["cargo", "package", "--locked", "--allow-dirty", *scope])
+        remove_unpacked_crates(pack_target)
+        run(["cargo", "clean", "--locked", *(w for c in workspace_crates() for w in ("-p", c))],
+            env=pack_env)
+        run(["cargo", "package", "--locked", "--allow-dirty", *scope], env=pack_env)
     if os_name == "Windows":
         smoke_run(built("filegen"), built("fileset"), built("irsync"))
         smoke_cmd_stand_ins()

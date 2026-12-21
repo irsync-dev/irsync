@@ -474,6 +474,8 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
                   '\\"$HOME/.cargo/registry/src/-0123/unpack-probe-0.0.0/Cargo.toml\\"}]}" ;; '
                   # Where the netstress tests take their fault binaries from.
                   f'*"nextest run"*) printf "netsim bins %s\\n" "$IRSYNC_NETSIM_BIN_DIR" >> {log} ;; '
+                  # Where the pack builds.
+                  f'"package "*) printf "pack target %s\\n" "$CARGO_TARGET_DIR" >> {log} ;; '
                   'esac; ')
 
         def fake(name):
@@ -657,7 +659,21 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             f"--config source.packed.local-registry='{self.target}/package/tmp-registry'",
             "cargo clean --locked " + " ".join(f"-p {c}" for c in workspace_crates()),
             "cargo package --locked --allow-dirty --workspace",
+            f"pack target {self.target}",
         ])
+
+    def test_check_on_github_packs_outside_the_cached_target(self):
+        # The pack's builds would fill the Rust cache, which saves target/:
+        # on GitHub it builds under RUNNER_TEMP instead (#1073).
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        temp = tempfile.mkdtemp(prefix="ci-runner-temp-")
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        r, calls = self.run_check(["check"], "echo Linux", fakes,
+                                  env={"GITHUB_ACTIONS": "true", "RUNNER_TEMP": temp})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"pack target {temp}/pack-target", calls)
+        probe = [c for c in calls if "unpack-probe/Cargo.toml" in c]
+        self.assertTrue(probe and f"{temp}/pack-target/package/" in probe[0], calls)
 
     def test_check_without_the_built_irsync_fails_plainly(self):
         # The flag check takes the irsync the tests built. Without it, the
@@ -1236,7 +1252,7 @@ class RemoveUnpackedCratesTests(unittest.TestCase):
         self.addCleanup(os.chdir, here)
         os.chdir(top)
         with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()):
-            self.ci.remove_unpacked_crates()
+            self.ci.remove_unpacked_crates("target")
         os.chdir(here)
 
     def unpacked(self):
