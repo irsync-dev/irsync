@@ -1,6 +1,7 @@
 config_version = 2
 unsafe_config_allowed = true
 state_dir = "/var/lib/irsync"
+concurrent_opens = 4
 
 [defaults]
 identity = "~/keys/client"

@@ -257,6 +257,7 @@ fn run_sync_or_listing(args: &Args, opts: &SyncOptions, listing: bool) -> i32 {
             return 1;
         }
     };
+    irsync_engine::fs::opens::set_concurrent_opens(settings.concurrent_opens);
     let log = LogWriter::new();
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,

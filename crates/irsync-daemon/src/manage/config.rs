@@ -380,6 +380,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 config_version,
                 unsafe_config_allowed,
                 state_dir,
+                concurrent_opens,
                 key_comments,
                 ..
             } = msg;
@@ -387,6 +388,7 @@ fn slot<'a>(msg: &'a mut pb::Config, path: &[String], create: bool) -> Option<Sl
                 "config_version" => Int(config_version),
                 "unsafe_config_allowed" => Bool(unsafe_config_allowed),
                 "state_dir" => Text(state_dir),
+                "concurrent_opens" => Int(concurrent_opens),
                 _ => return None,
             };
             (f, key_comments)
