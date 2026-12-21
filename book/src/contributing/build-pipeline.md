@@ -442,7 +442,7 @@ fb: "fuzz-build (Linux)" {
 | `shell-scripts` | shellcheck findings in any shell script | always |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
 | `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
-| `release-build` | a broken release build or archive | when code changed |
+| `release-build` | a broken release build or archive | when a pull request touches what it is made from; on `main`, after every push with code |
 | `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
 | `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |
 | `freebsd-build` | a broken FreeBSD tarball | no: by hand, `freebsd.yml` |
@@ -620,6 +620,18 @@ change touches what the site is built from (`book/`, `site/`, `crates/`,
 `tools/`, `docs/` and a few files), and the `site` job runs only then. The `changes` job also checks that `CHANGELOG.md`
 has a section for the current version, because that test lives in the
 skipped builds.
+
+The release build runs on a pull request only when `code-changed.sh` also
+prints `release=true` (#1019): the change touches code and something the
+release build is made from or checks (its `RELEASE` list): `packaging/`,
+`dist-workspace.toml`, any `Cargo.toml` or `Cargo.lock`, the toolchain,
+the man page sources, `tools/ci.py` and the workflows it runs in. Other
+code changes skip it, and the `book` job, which builds the book for it
+alone. After a push to `main`, `already-tested.sh` asks for it whenever
+the push changes code, even when it skips the other builds, so a change
+that breaks only the release build shows up there at the latest. Over the
+six weeks before the change, the release build had failed alone on a pull
+request only for download hiccups, never for the code.
 
 A new push to a pull request that changes code is also judged on what
 the push adds (#330). A version bump's pull request changes code, and its

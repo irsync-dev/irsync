@@ -641,6 +641,18 @@ class CiWorkflowTests(unittest.TestCase):
             check(yaml.safe_load(f), ".github/build-setup.yml")
         self.assertTrue(os.access(os.path.join(ROOT, ".github", "unzip", "unzip"), os.X_OK))
 
+    def test_release_build_runs_when_the_change_needs_it(self):
+        # On a pull request only when it touches what the release build is
+        # made from; on main after every push with code (#1019). The book
+        # is built for it alone.
+        j = jobs(self.ci)
+        want = "${{ !inputs.plan && needs.changes.outputs.release == 'true' }}"
+        self.assertEqual(j["release-build"]["if"], want)
+        self.assertEqual(j["book"]["if"], want)
+        self.assertEqual(j["changes"]["outputs"]["release"], "${{ steps.changes.outputs.release }}")
+        run = next(s for s in j["changes"]["steps"] if s.get("id") == "changes")["run"]
+        self.assertIn("code=true\\nrelease=true\\nsite=false", run)
+
     def test_release_build_quiets_defender_before_it_builds(self):
         # Windows PowerShell 5.1 starts about 22 s each time on windows-11-arm
         # unless this step runs early; the installer tests start it about 60

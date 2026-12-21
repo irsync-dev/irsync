@@ -74,6 +74,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      release: ${{ steps.changes.outputs.release }}
       site: ${{ steps.changes.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +110,7 @@ jobs:
             .github/scripts/already-tested.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
             # A prerelease run's call: always everything.
-            printf 'code=true\nsite=false\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrelease=true\nsite=false\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Check the release notes of this version
         if: github.event_name == 'pull_request'
@@ -338,9 +339,10 @@ jobs:
   # The offline book (ADR-0051), built once on Linux for the release builds
   # below, which take it through IRSYNC_BOOK_DIR as release.yml's do: their
   # runners have no mdbook or d2.
+  # Only for the release build.
   book:
     needs: changes
-    if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
+    if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/book.yml
@@ -350,11 +352,16 @@ jobs:
   # Runs the release build itself (dist and packaging/dist/build.py) for the
   # Linux and Windows targets, on the same runners as release.yml, so a broken release
   # build shows up here and not in a prerelease run. A prerelease run
-  # skips it: release.yml runs the same build there anyway.
+  # skips it: release.yml runs the same build there anyway. A pull request
+  # runs it only when it touches what the build is made from
+  # (code-changed.sh's RELEASE); main runs it after every push with code
+  # (already-tested.sh), so a build that only the release profile breaks
+  # shows up there at the latest (#1019). In 6 weeks it caught nothing on
+  # a pull request that the other jobs missed.
   release-build:
     name: release build ${{ matrix.target }}
     needs: [changes, book]
-    if: ${{ !inputs.plan && needs.changes.outputs.code == 'true' }}
+    if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:

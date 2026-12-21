@@ -335,7 +335,9 @@ working `irsync` and pages that `man` finds. Before that it runs the same
 smoke run as `check` on Windows, with the tarball's `irsync` and
 `fileset` and a debug build of `filegen`: the tests run a debug build,
 so this is the one place the optimised programs copy files. A change that
-would break a release fails here, before anyone tags it. On your machine it
+would break a release fails here, before anyone tags it: on its pull
+request when it touches what the release build is made from, otherwise
+on `main` after the merge (#1019). On your machine it
 builds the one musl target that matches it and needs dist and `musl-gcc`.
 On Windows, `tools/ci.sh release-build` (by name: a bare `tools/ci.sh`
 runs `check` only) builds the zip for the machine's own target and checks
