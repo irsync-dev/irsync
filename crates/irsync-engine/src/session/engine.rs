@@ -1912,6 +1912,17 @@ where
             if !await_end(&ctx, &mut writer, side == Side::Daemon).await && !writer.is_finished() {
                 stop(writer).await;
             }
+            // The daemon kept the finished session (see `Persister::finish`):
+            // it goes once the client closed cleanly, so it read
+            // `SessionDone`. Otherwise it stays for the client to resume,
+            // or for the dormant sessions' trim.
+            if side == Side::Daemon {
+                if closed_done(&ctx.conn) {
+                    control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                } else {
+                    tracing::info!("the client did not close after SessionDone; keeping the session for a resume");
+                }
+            }
             stop(reader).await;
             // The sender's listing ended before the receiver could finish;
             // the receiver's last listing frames may still be on their way
@@ -2018,6 +2029,17 @@ const CLOSE_QUIET: Duration = Duration::from_secs(30);
 /// With the idle timeout off (`idle_timeout = 0`) there is no latest: a
 /// peer that keeps something moving holds the session open as long as it
 /// likes (the quiet time still ends a wait in which nothing moves).
+/// Whether the peer closed `conn` as a client does once its run is done
+/// (code 0, `done`): not lost, and not a close for a redial (code 0 for a
+/// path that moved onto n0's relay).
+fn closed_done(conn: &Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+            if c.error_code == 0u32.into() && &c.reason[..] == b"done"
+    )
+}
+
 async fn await_end(ctx: &Ctx, writer: &mut tokio::task::JoinHandle<()>, for_close: bool) -> bool {
     #[cfg(feature = "test-hooks")]
     let quiet = ctx.hooks.close_quiet.unwrap_or(CLOSE_QUIET);

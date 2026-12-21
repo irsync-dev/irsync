@@ -1987,7 +1987,15 @@ pub(super) async fn run(
     out.send(Msg::Heartbeat(ctx.busy.heartbeat()));
     let (deleted, deleted_omitted) = capped_paths(&r.deleted);
     let (would_delete, would_delete_omitted) = capped_paths(&r.would_delete);
-    out.send(Msg::Done(SessionDone {
+    #[cfg(feature = "test-hooks")]
+    let lost_at_done = ctx
+        .hooks
+        .drop_at_done
+        .as_ref()
+        .is_some_and(|a| a.swap(false, Ordering::SeqCst));
+    #[cfg(not(feature = "test-hooks"))]
+    let lost_at_done = false;
+    let done = Msg::Done(SessionDone {
         files_placed: r.files_placed,
         bytes_received: bytes_total,
         errors: capped_errors(&errors),
@@ -2000,7 +2008,13 @@ pub(super) async fn run(
         would_delete_omitted,
         listed: Some(report.listed.to_wire()),
         warnings: own_warnings,
-    }));
+    });
+    if lost_at_done {
+        tracing::warn!("fault injection: dropping the connection in place of SessionDone");
+        ctx.conn.close(99u32.into(), b"fault");
+    } else {
+        out.send(done);
+    }
     // Finished: a later run with the same key starts a new session.
     r.persist.finish().await;
     // Added after `SessionDone`: a sender names its own walk's gaps.

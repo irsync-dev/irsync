@@ -300,6 +300,11 @@ pub struct SideHooks {
     /// producer's half-written slot), still before the planner finishes.
     #[cfg(feature = "test-hooks")]
     pub delay_planned: Option<std::time::Duration>,
+    /// Receiver: while set, the next session to finish closes the
+    /// connection in place of sending `SessionDone` (it clears the flag): a
+    /// connection lost just as the session ended.
+    #[cfg(feature = "test-hooks")]
+    pub drop_at_done: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Receiver: the most files it has had in flight at once.
     #[cfg(feature = "test-hooks")]
     pub inflight_peak: Option<Arc<std::sync::atomic::AtomicUsize>>,
