@@ -67,6 +67,7 @@ Close codes:
 | 0 | `done` | None. |
 | 0 | `path moved to a public relay`: with `relay = "connect"`, the path moved onto n0's relay mid-session (either side closes) | Redial and resume. |
 | 0 | `no listing stream`: no listing stream within 10 s after `HelloAck` | Redial and resume. |
+| 0 | `stream failed`: a stream of the session failed while the connection was up (either side closes) | Redial and resume. |
 | 1 | `unauthorized`: the key has no grant | Final. |
 | 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello` in time (20 s by default); the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
 | 3 | `superseded`: a newer connection resumed this session | Final. |
@@ -492,7 +493,7 @@ wait -> failed: "--reconnect or\n--dial-retries\nused up"
 | Saying hello | no reply in time (`--idle-timeout`, but at least `direct_timeout` and 5 s), or the stream fails | nothing | Waiting to redial |
 | Connected | the path changes between direct and relay | reports `Direct` or `Relay` | Connected |
 | Connected | the session ends (`SessionDone` sent or received) | lets its last frames leave; closes with code 0 `done` | Done |
-| Connected | a stream fails, the daemon ends its control stream early, QUIC's 60 s idle timeout passes, or the daemon closes with code 4 `idle` or code 0 | nothing | Waiting to redial |
+| Connected | a stream fails, the daemon ends its control stream early, QUIC's 60 s idle timeout passes, or the daemon closes with code 4 `idle` or code 0 | closes with code 0 `stream failed`, unless the connection is gone | Waiting to redial |
 | Connected | no activity for `--idle-timeout` | closes with code 4 `idle` | Waiting to redial |
 | Connected | the path moves onto n0's relay (`relay = "connect"`) | closes with code 0 | Waiting to redial |
 | Connected | close code 1, 2 or 3 (3: a newer run of the same command took the session) | prints the reason | Failed |
@@ -609,7 +610,7 @@ take -> closed: "BAD_SESSION,\nor 30 s"
 | Running | no activity for `idle_timeout` (30 minutes by default; 0: never) | closes with code 4 `idle` | Left for a resume |
 | Running | a newer connection resumes this session | (closed with code 3 by the newer one); saves progress | Left for a resume |
 | Running | the path moves onto n0's relay (relay setting on) | closes with code 0 | Left for a resume |
-| Running | the connection is lost, or a stream from the client fails | saves progress | Left for a resume |
+| Running | the connection is lost, or a stream from the client fails | saves progress; closes with code 0 `stream failed`, not an `Error`, so the client redials and resumes | Left for a resume |
 | Running | `Error` from the client | saves progress | Left for a resume |
 | Running | a protocol error, or a failure on this side | sends `Error` (`INTERNAL`); saves progress | Left for a resume |
 | Ending | the client closes the connection with code 0 `done`, so it read `SessionDone` | deletes the session's record | Closed |
@@ -712,7 +713,7 @@ any -> failed: "protocol error,\nError, lost"
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
 | Any state but Done | `Error` from the sender | Ends the session; the client does not redial. | Failed |
 | Any state but Done | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
-| Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error. A client redials and resumes. | Failed |
+| Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
 
 In the code, `begin` and `RecvSession::step` (in
@@ -820,7 +821,7 @@ any -> failed: "protocol error,\nError, lost"
 | Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. | Done |
 | Any state | `Error` from the receiver | Ends the session; the client does not redial. | Failed |
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
-| Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error. A client redials and resumes. | Failed |
+| Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Saves the session. | (end of the connection) |
 
 In the code, `SendSession::step` (in `session/sender/machine/session.rs`)

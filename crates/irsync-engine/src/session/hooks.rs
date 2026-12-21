@@ -334,6 +334,11 @@ pub struct SideHooks {
     /// queued (once per hook instance, across reconnects).
     #[cfg(feature = "test-hooks")]
     pub drop_after_listing: Option<Arc<PartsFault>>,
+    /// Either role: reset the listing stream once this many listing frames
+    /// have been written, and carry on as if it had not (only the peer
+    /// sees the stream fail; the connection stays up).
+    #[cfg(feature = "test-hooks")]
+    pub reset_listing_after: Option<Arc<PartsFault>>,
     /// Sender: close the connection instead of answering a `MayPlace`
     /// (once per hook instance, across reconnects; `PartsFault::after(1)`
     /// drops at the first one).

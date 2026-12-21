@@ -1942,6 +1942,19 @@ where
                 record_net(&session, net);
             }
             tracing::warn!(error = %format!("{e:#}"), "session failed");
+            // A stream failed, or the connection is gone: not an answer the
+            // peer must take as final, as it takes an `Error`. Closing the
+            // connection with code 0, which neither side takes as final,
+            // lets a client redial and resume (#820).
+            if e.chain().any(|c| c.is::<TransportError>()) {
+                ctx.conn.close(0u32.into(), b"stream failed");
+                stop(writer).await;
+                stop(reader).await;
+                stop(listing_reader).await;
+                stop(listing_writer).await;
+                drop(listing_gate);
+                return Err(e);
+            }
             out.send(F::error(Error {
                 code: Code::Internal as i32,
                 message: format!("{e:#}"),

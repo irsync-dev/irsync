@@ -116,6 +116,8 @@ pub(super) fn spawn_listing_writer<M: InMsg>(
     scope: &super::span_scope::SpanScope,
 ) -> (ListingOut, oneshot::Sender<()>, JoinHandle<()>) {
     let tamper = hooks.tamper();
+    #[cfg(feature = "test-hooks")]
+    let reset = hooks.reset_listing_after.clone();
     let (tx, mut rx) = mpsc::channel::<Frame>(LISTING_QUEUE);
     let (gate, gated) = oneshot::channel::<()>();
     let task = scope.spawn(async move {
@@ -132,6 +134,14 @@ pub(super) fn spawn_listing_writer<M: InMsg>(
                     return;
                 }
                 bytes.sent(&c);
+                #[cfg(feature = "test-hooks")]
+                if reset.as_ref().is_some_and(|r| r.queued()) {
+                    tracing::warn!("fault injection: resetting the listing stream");
+                    let _ = send.reset(9u32.into());
+                    // Whatever the role still queues goes nowhere.
+                    while rx.recv().await.is_some() {}
+                    return;
+                }
             }
         }
         if !ended {
