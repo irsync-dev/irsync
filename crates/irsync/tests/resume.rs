@@ -276,9 +276,6 @@ async fn a_failed_listing_stream_resumes() {
     .await;
 }
 
-/// On tokio's paused clock over a clean link (`test-wan`), so the time
-/// it takes is irsync's own waits, not how busy the machine is (#705).
-#[cfg(feature = "netsim")]
 /// A bug in the client's planner (a pull) ends the run at once, with the
 /// panic's message: it is not a lost connection, and a redial would only
 /// hit it again (#810).
@@ -300,6 +297,9 @@ async fn a_planner_panic_is_not_redialled() {
     .await;
 }
 
+/// On tokio's paused clock over a clean link (`test-wan`), so the time
+/// it takes is irsync's own waits, not how busy the machine is (#705).
+#[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
     use irsync_engine::net::netsim::ProfileName;
