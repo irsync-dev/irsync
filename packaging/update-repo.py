@@ -30,8 +30,6 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import repo_page  # noqa: E402
 
 DEB_ARCHES = ["amd64", "arm64"]
 RPM_ARCHES = ["x86_64", "aarch64"]
@@ -210,11 +208,8 @@ def update(repo, pkgs, keep, key, tmp):
         run("gpg", "--batch", "--export", key, stdout=f)
     for name in ("irsync.repo", "irsync-beta.repo", "irsync-alpha.repo", "CNAME"):
         shutil.copyfile(os.path.join(HERE, "repo", name), os.path.join(repo, name))
-    # The page shows the commands of the most stable channel that has a
-    # package: those of an empty channel would find nothing to install.
-    repo_page.write_page(repo, next(c for c in CHANNELS if glob.glob(
-        os.path.join(apt, apt_pool(c), "*.deb")) or any(
-        glob.glob(os.path.join(rpm_dir(repo, c, a), "*.rpm")) for a in RPM_ARCHES)))
+    # The page (index.html and what it loads) is not written here:
+    # repo_page.py copies it in, from a build made without the signing key.
     return 0
 
 

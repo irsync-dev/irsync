@@ -1003,23 +1003,30 @@ writes the page (below) into it, copies [`irsync.repo`](../../../packaging/repo/
 [`CNAME`](../../../packaging/repo/CNAME), and exports the public key as `irsync.asc` (for dnf) and `irsync.gpg`
 (for apt).
 
-**The page at dist.irsync.org.** [`repo_page.py`](../../../packaging/repo_page.py) writes it from
-[`index.html`](../../../packaging/repo/index.html) and [`style.css`](../../../packaging/repo/style.css), with the colours, fonts and text
-sizes of irsync.org: it generates `tokens.css` from
-[`site/tokens.json`](../../../site/tokens.json). It needs no npm, because the job that runs it holds
-the signing key; that is why its fonts are checked in, next to the page.
-The commands are for the most stable channel that has a package, so they
-switch from beta to stable with the first stable release, and the beta
-note goes away. To look at the page:
+**The page at dist.irsync.org.** It is built like the pages of irsync.org,
+from [`site/dist/index.html`](../../../site/dist/index.html) and the shared parts, with the same stylesheet
+(ADR-0063): `site/build.sh --dist` builds it once per channel into
+`target/site-dist/CHANNEL/`, each copy with its stylesheet, fonts and icon
+(see "The pages and their parts" in [The website](website.md)). The commands are for the
+channel, so they switch from beta to stable with the first stable
+release, and the beta note goes away.
+
+The packages workflow builds it from `main`, not from the release tag, in
+a job of its own that has no secrets: npm never runs next to the signing
+key. The job that signs takes the built pages as an artifact, and
+[`repo_page.py`](../../../packaging/repo_page.py) copies the page of the most stable channel that has a
+package into the packages repo. It does that on every run, also when the
+repo already has the version, so running the workflow again publishes a
+changed page. To look at the page:
 
 ```sh
-packaging/repo_page.sh target/repo-page     # then open target/repo-page/index.html
+packaging/repo_page.sh target/repo-page     # builds it; then open target/repo-page/index.html
 packaging/repo_page.sh --channel stable target/repo-page
 ```
 
-A change to the page goes live with the next release. To publish it
-sooner, write it into a checkout of the `packages` repository and push
-that. The page is not signed, so this needs no signing key, only push
+A change to the page goes live with the next run of the packages
+workflow. To publish it without one, write it into a checkout of the
+`packages` repository and push that. The page is not signed, so this needs no signing key, only push
 access. Merge the change into `main` first, or the next release
 overwrites it, and don't do this while a release is running: it pushes to
 the same repository. From an up-to-date `main`:
@@ -1499,6 +1506,6 @@ key may see signature errors on those files.
 
 The README, the book's introduction and the fileset introduction list the
 ways to install, and what the install script does and how to uninstall.
-Keep the three in step. The apt and dnf commands are in [`index.html`](../../../packaging/repo/index.html)
+Keep the three in step. The apt and dnf commands are in [`site/dist/index.html`](../../../site/dist/index.html)
 (the page at `dist.irsync.org`). If you change them there, change them in
 the docs too.

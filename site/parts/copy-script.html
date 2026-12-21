@@ -22,7 +22,8 @@
         "btn btn-xs h-auto flex-none border-term-muted bg-transparent px-2 py-1 font-display text-small leading-tight font-semibold text-term-ink hover:bg-term-ink hover:text-term pointer-coarse:min-h-11 pointer-coarse:min-w-11";
       button.textContent = "Copy";
       button.onclick = () => {
-        const text = cmd.querySelector(".copy").textContent;
+        // Every command of the strip, one per line, without the prompts.
+        const text = [...cmd.querySelectorAll(".copy")].map((c) => c.textContent).join("\n");
         navigator.clipboard.writeText(text).then(() => {
           button.textContent = "Copied";
           say("Copied");
