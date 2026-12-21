@@ -1552,6 +1552,7 @@ impl Receiver {
             }
             Ev::PeerFailed(e) | Ev::WriterFailed(e) => return Err(TransportError(e).into()),
             Ev::ProtocolError(e) => anyhow::bail!("protocol error: {e}"),
+            Ev::Crashed(e) => anyhow::bail!("internal error: {e}"),
             Ev::PeerListing | Ev::Send(_) => {}
         }
         Ok(())
@@ -1887,7 +1888,8 @@ pub(super) async fn run(
         tokio::spawn(async move {
             if let Err(e) = planner.await {
                 if e.is_panic() {
-                    let _ = events.send(Ev::WriterFailed("planner panicked".into()));
+                    let why = super::panic_message(e.into_panic());
+                    let _ = events.send(Ev::Crashed(format!("the planner panicked: {why}")));
                 }
             }
         });

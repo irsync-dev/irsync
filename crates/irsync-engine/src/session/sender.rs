@@ -2378,6 +2378,7 @@ pub(super) async fn run(
             .into()),
             Ev::PeerFailed(e) | Ev::WriterFailed(e) => Err(TransportError(e).into()),
             Ev::ProtocolError(e) => Err(anyhow::anyhow!("protocol error: {e}")),
+            Ev::Crashed(e) => Err(anyhow::anyhow!("internal error: {e}")),
             Ev::PeerListing | Ev::Recv(_) => Ok(()),
         };
         if let Err(e) = step {

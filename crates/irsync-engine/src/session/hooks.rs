@@ -305,6 +305,9 @@ pub struct SideHooks {
     /// connection lost just as the session ended.
     #[cfg(feature = "test-hooks")]
     pub drop_at_done: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Receiver: the planner panics as it starts (a bug in it).
+    #[cfg(feature = "test-hooks")]
+    pub panic_planner: bool,
     /// Receiver: the most files it has had in flight at once.
     #[cfg(feature = "test-hooks")]
     pub inflight_peak: Option<Arc<std::sync::atomic::AtomicUsize>>,

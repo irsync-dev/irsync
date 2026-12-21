@@ -712,7 +712,7 @@ any -> failed: "protocol error,\nError, lost"
 | Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has closed cleanly), and waits up to 10 s for the sender to close. | Done |
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
 | Any state but Done | `Error` from the sender | Ends the session; the client does not redial. | Failed |
-| Any state but Done | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
+| Any state but Done | A protocol error, or a bug on this side, such as the planner panicking | Sends `Error` (`INTERNAL`). A client does not redial. | Failed |
 | Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
 
