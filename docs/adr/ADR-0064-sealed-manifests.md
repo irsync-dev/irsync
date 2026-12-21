@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:fileset`
 - **Issues:** [#537](https://github.com/irsync-dev/irsync/issues/537), with its parts [#511](https://github.com/irsync-dev/irsync/issues/511) (redb) and [#515](https://github.com/irsync-dev/irsync/issues/515) (SQLite)
-- **Pull requests:** [#1022](https://github.com/irsync-dev/irsync/pull/1022) (redb)
+- **Pull requests:** [#1022](https://github.com/irsync-dev/irsync/pull/1022) (redb), [#1027](https://github.com/irsync-dev/irsync/pull/1027) (SQLite)
 - **Supersedes:** none
 
 ## Summary
