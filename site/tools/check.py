@@ -162,6 +162,39 @@ def check_doc_links(repo, site_dir, docs=REPO_DOCS):
     return problems
 
 
+# The files the packages repo has next to the page of dist.irsync.org, written
+# there by packaging/update-repo.py, not by the site build.
+DIST_GIVEN = {"irsync.asc", "irsync.gpg", "irsync.repo", "irsync-beta.repo", "irsync-alpha.repo"}
+
+
+def check_dist_links(site_dir, dist_dir):
+    """The page of dist.irsync.org, once per channel in DIST_DIR (site/build.py
+    --dist): every link to irsync.org or dev.irsync.org names a page and an id
+    that this build of irsync.org has, and every relative one a file next to
+    the page or one the packages repo gives it."""
+    site_dir, dist_dir = Path(site_dir).resolve(), Path(dist_dir).resolve()
+    pages = {}
+    problems = []
+    found = sorted(dist_dir.glob("*/index.html"))
+    if not found:
+        return [f"{dist_dir}: no page of dist.irsync.org"]
+    for page in found:
+        rel = f"dist/{page.parent.name}/index.html"
+        for ref in _parse(page).refs:
+            parts = urlsplit(ref)
+            if parts.scheme in ("https", "http") and _SITE_URL.fullmatch(ref.split("#")[0]):
+                problem = _ref_problem(site_dir, pages, site_dir / "index.html", rel, ref)
+            elif parts.scheme or parts.netloc or ref.startswith("#"):
+                problem = None
+            elif parts.path in DIST_GIVEN or (page.parent / unquote(parts.path)).is_file():
+                problem = None
+            else:
+                problem = f"{rel}: {ref}: no such file"
+            if problem:
+                problems.append(problem)
+    return problems
+
+
 def check_html_links(site_dir):
     """No link inside the site ends in .html. Cloudflare serves x.html at x
     and redirects x.html there, so such a link costs a redirect
@@ -417,6 +450,8 @@ def check_flags(paths, flags):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--irsync", type=Path, help="irsync binary, to check documented flags")
+    ap.add_argument("--dist", type=Path, metavar="DIST_DIR",
+                    help="also check the page of dist.irsync.org in DIST_DIR (site/build.py --dist)")
     ap.add_argument("site_dir", type=Path, nargs="?",
                     help="the built site; without it, only the flags are checked")
     args = ap.parse_args(argv)
@@ -437,6 +472,8 @@ def main(argv=None):
         problems += check_doc_links(repo, args.site_dir)
         problems += check_fonts(args.site_dir)
         problems += check_moved(repo, MOVED_FILES)
+        if args.dist is not None:
+            problems += check_dist_links(args.site_dir, args.dist)
     if args.irsync:
         pages = sorted((repo / "book/src").rglob("*.md"))
         pages += sorted((repo / "site/pages").glob("*.html")) + [repo / "README.md"]

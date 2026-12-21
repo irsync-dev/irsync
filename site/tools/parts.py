@@ -14,6 +14,10 @@ parts serve other hosts too, so a part never links relative to the page.
 The build fills the root in (/ on irsync.org). A page itself writes its own
 links and never uses {{root}}.
 
+The files a page loads (the stylesheet, the fonts, the icon) start at
+{{assets}} instead: / on irsync.org too, but empty on dist.irsync.org, whose
+page has its own copies next to it and links to irsync.org for the rest.
+
 A part marks the link to a page with {{current:NAME}}, NAME the page's file
 name without .html: on that page it becomes  aria-current="page", on the
 others nothing. So the header shows which page the reader is on.
@@ -50,12 +54,14 @@ def _indent(text, indent):
                    for line in text.splitlines(keepends=True))
 
 
-def fill(page, found, root, name):
+def fill(page, found, root, name, assets=None):
     """`page` with each part marker replaced by its part from `found`
-    ({name: text}), the root filled in. `name` names the page in errors."""
+    ({name: text}), the root and the assets' root (the root unless given)
+    filled in. `name` names the page in errors."""
+    assets = root if assets is None else assets
     if _PLACEHOLDER.search(page):
         raise PartsError(f"{name}: {_PLACEHOLDER.search(page).group(0)} in the page; "
-                         "{{root}} is for the parts")
+                         "{{...}} is for the parts")
     here = name[:-len(".html")] if name.endswith(".html") else name
     on_lines = len(_LINE.findall(page))
     if on_lines != len(_MARKER.findall(page)):
@@ -65,7 +71,7 @@ def fill(page, found, root, name):
         part = found.get(m.group(2))
         if part is None:
             raise PartsError(f"{name}: no part named {m.group(2)}")
-        text = part.replace("{{root}}", root)
+        text = part.replace("{{root}}", root).replace("{{assets}}", assets)
         text = _CURRENT.sub(lambda c: ' aria-current="page"' if c.group(1) == here else "", text)
         left = _PLACEHOLDER.search(text)
         if left:

@@ -28,6 +28,13 @@ class FillTests(unittest.TestCase):
                          "https://irsync.org/", "p.html")
         self.assertEqual(out, '<link href="https://irsync.org/style.css">\n')
 
+    def test_assets_have_a_root_of_their_own(self):
+        part = {"head": '<link href="{{assets}}style.css"><a href="{{root}}book/">\n'}
+        out = parts.fill("<!-- part:head -->\n", part, "https://irsync.org/", "p.html", assets="")
+        self.assertEqual(out, '<link href="style.css"><a href="https://irsync.org/book/">\n')
+        out = parts.fill("<!-- part:head -->\n", part, "/", "p.html")
+        self.assertEqual(out, '<link href="/style.css"><a href="/book/">\n')
+
     def test_blank_lines_get_no_indent(self):
         out = parts.fill("    <!-- part:x -->\n", {"x": "<a>\n\n</a>\n"}, "/", "p.html")
         self.assertEqual(out, "    <a>\n\n    </a>\n")

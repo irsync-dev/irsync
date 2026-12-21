@@ -3,9 +3,11 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Build the site: the landing page at /, and the book once per release
-channel: /book/ (the main version), /stable/, /beta/, /alpha/ and /dev/ (this
-working tree). See "The books" in book/src/contributing/website.md.
+"""Build the site: the pages (/, /fileset/, /filegen/ and the 404 page), and
+the book once per release channel: /book/ (the main version), /stable/,
+/beta/, /alpha/ and /dev/ (this working tree). See "The books" in
+book/src/contributing/website.md. The page of dist.irsync.org goes next to
+it, into OUT-dist/CHANNEL/; with --dist, the build makes only that.
 
 OUT defaults to target/site and must be under target/: it is emptied first.
 
@@ -86,6 +88,63 @@ def npm_tool(name):
     return path + ".cmd" if os.name == "nt" and os.path.exists(path + ".cmd") else path
 
 
+def stylesheet(out):
+    """OUT/style.css: Tailwind CSS and daisyUI, at the versions pinned in
+    site/package-lock.json, compile site/tailwind.css. npm ci runs only when
+    site/node_modules is missing or older than the lock file."""
+    stamp = os.path.join(SITE, "node_modules", ".package-lock.json")
+    lock = os.path.join(SITE, "package-lock.json")
+    if not os.path.isfile(stamp) or os.path.getmtime(lock) > os.path.getmtime(stamp):
+        npm = shutil.which("npm")
+        if npm is None:
+            raise Fail("npm not found; install node (tools/dev-setup.sh says how)")
+        run(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=SITE)
+    run(npm_tool("tailwindcss"), "--cwd", SITE, "-i", "tailwind.css",
+        "-o", os.path.join(out, "style.css"), "--minify")
+
+
+def fonts(out):
+    """OUT/fonts/: the web fonts and their licences."""
+    fontsource = os.path.join(SITE, "node_modules", "@fontsource")
+    os.makedirs(os.path.join(out, "fonts"))
+    for font in FONTS:
+        shutil.copy(os.path.join(fontsource, font), os.path.join(out, "fonts"))
+    for src, name in FONT_LICENCES.items():
+        shutil.copy(os.path.join(fontsource, src), os.path.join(out, "fonts", name))
+
+
+def tokens():
+    """The token CSS of the pages and of the book, from site/tokens.json."""
+    # The pages take their tokens from the system's light or dark setting;
+    # tailwind.css imports site/tokens.css. The book takes them from the
+    # theme class mdbook puts on <html>.
+    path = os.path.join(SITE, "tokens.json")
+    tool("gen_tokens.py", path, "-o", os.path.join(SITE, "tokens.css"))
+    tool("gen_tokens.py", path, "--light", "html.light, html.rust",
+         "--dark", "html.coal, html.navy, html.ayu",
+         "-o", os.path.join(ROOT, "book", "theme", "tokens.css"))
+
+
+def build_dist(out):
+    """The page of dist.irsync.org into OUT/CHANNEL/, once per channel, each
+    with its stylesheet, fonts and icon (site/tools/dist_page.py). No books:
+    the release builds this alone, without mdbook."""
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    tool("dist_page.py", os.path.join(SITE, "dist"), os.path.join(SITE, "parts"), out)
+    shared = os.path.join(out, ".shared")
+    os.makedirs(shared)
+    stylesheet(shared)
+    fonts(shared)
+    for channel in sorted(os.listdir(out)):
+        if channel == ".shared":
+            continue
+        shutil.copy(os.path.join(shared, "style.css"), os.path.join(out, channel))
+        shutil.copytree(os.path.join(shared, "fonts"), os.path.join(out, channel, "fonts"))
+        shutil.copy(os.path.join(SITE, "favicon.svg"), os.path.join(out, channel))
+    shutil.rmtree(shared)
+
+
 def build(out, local):
     try:
         mdbook = book_tools.check_mdbook(ROOT)
@@ -93,14 +152,7 @@ def build(out, local):
     except book_tools.ToolError as e:
         raise Fail(f"site/build.sh: {e}") from None
 
-    # The landing page takes its tokens from the system's light or dark
-    # setting; tailwind.css imports site/tokens.css. The book takes them from
-    # the theme class mdbook puts on <html>.
-    tokens = os.path.join(SITE, "tokens.json")
-    tool("gen_tokens.py", tokens, "-o", os.path.join(SITE, "tokens.css"))
-    tool("gen_tokens.py", tokens, "--light", "html.light, html.rust",
-         "--dark", "html.coal, html.navy, html.ayu",
-         "-o", os.path.join(ROOT, "book", "theme", "tokens.css"))
+    tokens()
 
     # Start from an empty output, so files removed from site/ do not linger.
     shutil.rmtree(out, ignore_errors=True)
@@ -166,29 +218,16 @@ def build(out, local):
     tool("switcher.py", *(["--local"] if local else []), out)
     shutil.copy(os.path.join(ROOT, "book", "theme", "switcher.js"), out)
 
-    # Its stylesheet: Tailwind CSS and daisyUI, at the versions pinned in
-    # site/package-lock.json, compile site/tailwind.css into style.css. npm ci
-    # runs only when site/node_modules is missing or older than the lock file.
-    stamp = os.path.join(SITE, "node_modules", ".package-lock.json")
-    lock = os.path.join(SITE, "package-lock.json")
-    if not os.path.isfile(stamp) or os.path.getmtime(lock) > os.path.getmtime(stamp):
-        npm = shutil.which("npm")
-        if npm is None:
-            raise Fail("npm not found; install node (tools/dev-setup.sh says how)")
-        run(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=SITE)
-    run(npm_tool("tailwindcss"), "--cwd", SITE, "-i", "tailwind.css",
-        "-o", os.path.join(out, "style.css"), "--minify")
-
-    fontsource = os.path.join(SITE, "node_modules", "@fontsource")
-    os.makedirs(os.path.join(out, "fonts"))
-    for font in FONTS:
-        shutil.copy(os.path.join(fontsource, font), os.path.join(out, "fonts"))
-    for src, name in FONT_LICENCES.items():
-        shutil.copy(os.path.join(fontsource, src), os.path.join(out, "fonts", name))
+    stylesheet(out)
+    fonts(out)
 
     # Last, once every page is in place: link to the pages without .html, the
     # addresses Cloudflare serves them at (see pretty_urls.py).
     tool("pretty_urls.py", out)
+
+    # The page of dist.irsync.org, next to the site, for check.py --dist.
+    # It is not part of irsync.org.
+    build_dist(out + "-dist")
 
 
 def main(argv):
@@ -196,10 +235,17 @@ def main(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--local", action="store_true",
                    help="link the version switcher inside the build (for site/serve.sh)")
+    p.add_argument("--dist", action="store_true",
+                   help="build only the page of dist.irsync.org, once per channel "
+                        "(OUT defaults to target/site-dist)")
     p.add_argument("out", metavar="OUT", nargs="?")
     a = p.parse_args(argv)
     try:
-        build(out_dir(a.out), a.local)
+        if a.dist:
+            tokens()
+            build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
+        else:
+            build(out_dir(a.out), a.local)
     except (Fail, OSError) as e:
         print(e if isinstance(e, Fail) else f"site/build.sh: {e}", file=sys.stderr)
         return 1
