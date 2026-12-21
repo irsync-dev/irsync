@@ -1487,8 +1487,11 @@ async fn accept_session(
             conn.close(2u32.into(), b"rejected");
             return Err(e);
         }
+        // The session is acknowledged and stored: a link too slow for
+        // the stream is a lost connection, which the client redials and
+        // resumes (code 0 is not final for it), not a refusal (#809).
         Err(_) => {
-            conn.close(2u32.into(), b"hello timeout");
+            conn.close(0u32.into(), b"no listing stream");
             bail!("timed out waiting for the listing stream");
         }
     };

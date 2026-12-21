@@ -1775,6 +1775,47 @@ async fn a_hello_that_never_comes_is_given_up() {
     assert!(err.contains("hello timeout"), "{err}");
 }
 
+/// A client that has its `HelloAck` but opens no listing stream: once
+/// the daemon's wait is over, it closes with code 0, which the client
+/// redials and resumes, not with a final code 2 (#809). The session is
+/// acknowledged by then.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_late_listing_stream_is_closed_for_a_resume() {
+    use irsync_engine::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
+        let client = client_endpoint().await;
+        let dir = tempfile::tempdir().unwrap();
+        let d = spawn_daemon(
+            vec![("rw", dir.path().to_path_buf(), false)],
+            MemoryAuthorizer::single(client.id(), grants(Access::ReadWrite)),
+        )
+        .await;
+        let conn = client.connect(d.addr.clone(), ALPN).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let h = hello(b"rw", Direction::ClientSends).to_hello();
+        write_msg(&mut send, &h).await.unwrap();
+        let reply: HelloReply = read_msg(&mut recv).await.unwrap().expect("a reply");
+        assert!(
+            matches!(reply.reply, Some(hello_reply::Reply::Ack(_))),
+            "{reply:?}"
+        );
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(60), conn.closed())
+            .await
+            .expect("the daemon never closed the connection");
+        match closed {
+            iroh::endpoint::ConnectionError::ApplicationClosed(c) => {
+                assert_eq!(c.error_code, 0u32.into(), "{c:?}");
+                assert_eq!(&c.reason[..], b"no listing stream", "{c:?}");
+            }
+            other => panic!("expected the daemon's close, got {other:?}"),
+        }
+        d.shutdown.cancel();
+        let _ = d.task.await;
+    })
+    .await;
+}
+
 /// How long [`exchange_through_a_cut`] drops the daemon's packets: longer
 /// than the 5 s the daemon once waited before closing, shorter than
 /// `ANSWER_WAIT`.
