@@ -1,6 +1,7 @@
 //! Storage abstraction over the manifest database.
 
 pub mod fjall;
+mod record;
 pub mod redb;
 pub mod sqlite;
 

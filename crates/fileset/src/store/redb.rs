@@ -2,10 +2,10 @@
 //! compacted and closed cleanly, so that it is as small as it gets and can be read from
 //! a device that cannot be written to.
 //!
-//! Entries are stored as the fjall backend stores them, the path as the key and the entry
-//! as protobuf, with a checksum of both at the end (see `sealed`).
+//! Entries are stored with the path as the key and the entry as protobuf (see `record`),
+//! with a checksum of both at the end (see `sealed`).
 
-use super::fjall::{decode, to_pb};
+use super::record::{decode, to_pb};
 use super::{
     check_schema, parse_platform, parse_unfinished, unfinished_text, Meta, OpenMode, Reader, Seal,
     SealOpts, Store, SCHEMA_VERSION,
