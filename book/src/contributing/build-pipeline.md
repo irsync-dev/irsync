@@ -484,7 +484,7 @@ Opening a pull request, or pushing to its branch, starts these workflows:
 ```d2
 direction: down
 
-event: "pull_request event\n(open, push, reopen)"
+event: "pull_request event\n(open, push, reopen,\nready, back to draft)"
 
 ci: "CI (ci.yml)\nalways" {style.stroke-width: 3}
 codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
@@ -508,6 +508,16 @@ tooling -> merge: "reports only" {style.stroke-dash: 3}
 A new push to the same pull request cancels the CI and CodeQL runs of
 the push before it, the site check with CI. That frees their runners, the macOS ones
 especially.
+
+A draft pull request runs no CI. Its run skips the `changes` job, and
+with it every other job, and `CI result` fails with a line that says so.
+It fails rather than passes because a passing run counts as tested: a
+later push that adds only docs would skip its builds on the strength of
+it (see below). Marking the draft ready starts the real run, and
+turning a pull request back to draft cancels the run it has. The
+project's free GitHub plan runs about 20 jobs at once, about one pull
+request's builds, so agents open pull requests as drafts and let only a
+few run CI at a time (`AGENTS.md`, "Drafts wait their turn").
 
 The site check is the `build` job of
 [`site.yml`](../../../.github/workflows/site.yml), which CI's `site` job

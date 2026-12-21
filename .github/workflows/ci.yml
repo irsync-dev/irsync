@@ -14,7 +14,11 @@ on:
       - docs/adr/NEXT-ADR-NUM
   # No paths-ignore here: "CI result" is a required check on main, so it must
   # report on every pull request. The `changes` job skips the builds instead.
+  # A draft runs no jobs (see `changes`), so marking it ready must start a
+  # run, which GitHub does not do by default; turning it back to draft starts
+  # one too, which cancels the run before it and frees its runners.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # A prerelease run (prerelease.yml) calls this, with plan set. The release
   # gate releases only the files of such a run that passed (ADR-0045).
   workflow_call:
@@ -62,7 +66,11 @@ jobs:
   # A push does not when a pull request run already passed on exactly what
   # it brings (see already-tested.sh, #601), or on an earlier commit of the
   # pull request and the rest changes no code (#656).
+  # A draft pull request skips this job, and with it every other one but
+  # `CI result`, which fails: the free plan's runners run about one pull
+  # request's builds at a time, so drafts wait their turn (AGENTS.md).
   changes:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -760,6 +768,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      # A draft skipped every job, and skipped jobs pass. Fail instead: a
+      # passing run counts as tested for code-changed.sh and
+      # already-tested.sh, and this one tested nothing.
+      - name: Stop on a draft
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::A draft pull request runs no CI. Mark it ready for review (gh pr ready) to run it."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

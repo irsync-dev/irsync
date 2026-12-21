@@ -393,6 +393,23 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("tools/ci.sh script-tests", [s.get("run", "").strip() for s in job["steps"]])
         self.assertIn("windows-scripts", j["ci-result"]["needs"])
 
+    def test_a_draft_runs_no_ci(self):
+        # A draft skips `changes`, and so every job that needs it (all but
+        # ci-result, see test_a_wrong_adr_number_stops_every_other_job).
+        # ci-result then fails rather than pass on skipped jobs, so that
+        # code-changed.sh and already-tested.sh never take it as tested.
+        # Marking a draft ready starts a run, and so does turning it back to
+        # draft, which cancels the one that runs.
+        on = triggers(self.ci)
+        self.assertEqual(set(on["pull_request"]["types"]),
+                         {"opened", "synchronize", "reopened", "ready_for_review",
+                          "converted_to_draft"})
+        j = jobs(self.ci)
+        self.assertEqual(j["changes"]["if"], "${{ !github.event.pull_request.draft }}")
+        first = j["ci-result"]["steps"][0]
+        self.assertEqual(first["if"], "github.event.pull_request.draft")
+        self.assertIn("exit 1", first["run"])
+
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)
         self.assertNotIn("paths-ignore", on["pull_request"] or {})
