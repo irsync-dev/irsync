@@ -441,6 +441,36 @@ States:
   the daemon acknowledged stays stored, so the next run of the same command
   resumes it.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: right
+start: Starting
+dial: Dialling
+direct: "Waiting for a\ndirect path"
+hello: Saying hello
+conn: Connected
+wait: Waiting to redial
+done: Done {class: aqua-soft}
+failed: Failed {class: danger-soft}
+start -> dial
+dial -> hello: connected
+dial -> direct: "connected,\nrelay = connect"
+direct -> hello: direct path
+dial -> wait: dial fails
+hello -> conn: HelloAck
+hello -> dial: BAD_SESSION
+hello -> wait: "no reply"
+conn -> done: SessionDone
+conn -> wait: "connection lost,\nidle"
+wait -> dial: backoff over
+direct -> failed: no direct path
+hello -> failed: "refused"
+conn -> failed: "Error, close\ncode 1 to 3"
+wait -> failed: "--reconnect or\n--dial-retries\nused up"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | Starting | a stored session matches the command, and no `--no-resume` | prints `resuming session <id> from <time>` | Dialling, to resume it |
@@ -505,6 +535,46 @@ States:
   refusal, an answer, or a finished session, whose record is deleted.
 - **Left for a resume**: the session stopped without finishing. Its record
   stays, and the client may resume it on another connection.
+
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+hs: Handshaking
+auth: Authorizing
+wh: Waiting for Hello
+chk: Checking the request
+wd: "Waiting for a\ndirect path"
+find: Finding the session
+take: Taking over
+wl: "Waiting for the\nlisting stream"
+run: Running
+ending: Ending
+closed: Closed
+resumable: "Left for a resume" {class: warn-soft}
+hs -> auth: key proved
+auth -> wh: has grants
+wh -> chk: Hello
+chk -> wd: "sync, relay\nguarded"
+chk -> find: sync
+wd -> find: direct path
+find -> take: known session
+find -> wl: "new session:\nHelloAck"
+take -> wl: "older host\nstopped: HelloAck"
+wl -> run: listing stream
+run -> ending: SessionDone
+ending -> closed: client closes
+wl -> resumable: "no listing\nstream"
+run -> resumable: "lost, idle,\nsuperseded, failed"
+hs -> closed: fails
+auth -> closed: "no grant"
+wh -> closed: "no Hello\nin time"
+chk -> closed: "refused, or\nanswered"
+wd -> closed: no direct path
+find -> closed: BAD_SESSION
+take -> closed: "BAD_SESSION,\nor 30 s"
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
@@ -582,6 +652,37 @@ whether any file is still in flight or waiting to be asked for.
 Without `--paranoid` the session skips Re-checking and Re-checked; without
 `-H` (or on a dry run) it skips Checking links and Links checked.
 
+The drawing shows the usual moves; the table below has every one. "Idle" means nothing is in flight or waiting.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+start: Starting
+plan: Planning
+xfer: Transferring
+rc: "Re-checking"
+rcd: "Re-checked"
+cl: Checking links
+cld: Links checked
+fin: Finishing
+done: Done {class: aqua-soft}
+any: "any state\nbut Done" {style.stroke-dash: 3}
+failed: Failed {class: danger-soft}
+start -> xfer: "resumed,\nplan complete"
+start -> plan: otherwise
+plan -> xfer: "every path\nplanned"
+xfer -> rc: "idle, --paranoid:\nRecheck"
+xfer -> cl: "idle, -H:\nCheckLink"
+xfer -> fin: idle
+rc -> rcd: RecheckDone
+rcd -> cl: "idle, -H:\nCheckLink"
+rcd -> fin: idle
+cl -> cld: LinksChecked
+cld -> fin: idle
+fin -> done: SessionDone
+any -> failed: "protocol error,\nError, lost"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | Starting | Resumed, the stored plan is complete, no `--delete*`, not a dry run | Ends its listing half empty and ignores the sender's. Makes the planned directories again where missing. Sends `ResumeTotals` (`listed`, `listed_settled`), then a `PlanItem` for each file not done, within the in-flight limit. | Transferring |
@@ -655,6 +756,41 @@ re-check and the link check when asked. It only ends at the receiver's
 Re-checking and Checking links do not replace Listing or From the plan:
 the sender keeps serving files in all of them.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+start: "(start)" {style.stroke-dash: 3}
+und: Undecided
+serve: "serving files" {
+  listing: Listing
+  plan: From the plan
+}
+rc: "Re-checking"
+rcd: "Re-checked"
+cl: Checking links
+cle: Links ended
+cld: Links checked
+done: Done {class: aqua-soft}
+any: "any state" {style.stroke-dash: 3}
+failed: Failed {class: danger-soft}
+start -> serve.listing: new session
+start -> und: resumed
+und -> serve.listing: "receiver lists"
+und -> serve.plan: "PlanItem or a\ncheck first"
+serve -> rc: "Recheck\n(--paranoid)"
+rc -> rcd: "RecheckDone\nsent"
+serve -> cl: "CheckLink (-H)"
+rcd -> cl: "CheckLink (-H)"
+cl -> cle: CheckLinksEnd
+cle -> cld: "LinksChecked\nsent"
+serve -> done: SessionDone
+rcd -> done: SessionDone
+cld -> done: SessionDone
+any -> failed: "protocol error,\nError, lost"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | (start) | A new session | Starts its walk and streams its listing. | Listing |
@@ -712,6 +848,26 @@ it by session id; the client also finds it by the command's key.
 - **Dormant**: stored, and no connection runs it.
 - **Gone**: deleted. A resume of it is answered `BAD_SESSION`.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: right
+none: None
+use: "in use" {
+  open: Open
+  complete: Complete
+  open -> complete: "every path\nplanned"
+}
+dormant: Dormant {class: warn-soft}
+gone: Gone
+none -> use.open: "the session\nstarts"
+use -> dormant: "the connection\nfails"
+dormant -> use: resumed
+use -> gone: "the session\nfinished"
+dormant -> gone: "BAD_SESSION, trimmed,\ncollected, --no-resume"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | None | Daemon: `Hello` with an empty `session_id` | Picks a random id and stores an empty record with the client's key as owner, before `HelloAck`. | Open, in use |
@@ -756,6 +912,40 @@ not arrive, 2 whole-file hash mismatches, and 3 chunk lists from the sender (a
 first list, a `WithdrawChunkList` and one new list). The sender re-offers a file
 once per connection; a file planned again after `--paranoid`'s re-check gets no
 second offer.
+
+The drawing shows the usual moves; the table below has every one, such as a file planned again after a re-check or a link check.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+planning: Planning
+uptodate: Up to date {class: aqua-soft}
+req: Requested
+open: Opening
+recv: Receiving
+ver: Verifying
+conf: Confirming
+placing: Placing
+placed: Placed {class: aqua-soft}
+failed: Failed {class: danger-soft}
+givenup: Given up {class: danger-soft}
+planning -> uptodate: nothing to fetch
+planning -> req: PlanItem
+req -> open: "chunk list\ncomplete"
+open -> recv: chunks missing
+open -> ver: "every chunk\nthere"
+open -> conf: "destination\nhas it"
+recv -> ver: every chunk in
+ver -> conf: "hash matches:\nMayPlace"
+req <- ver: "first hash\nmismatch"
+req <- conf: "PlaceVerdict\nchanged"
+conf -> placing: "PlaceVerdict\nunchanged"
+placing -> placed: "placed:\nFileAck DONE"
+req -> givenup: "SourceError"
+recv -> failed: "write error,\nchunks missing"
+ver -> failed: "second\nmismatch"
+placing -> failed: rename fails
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
@@ -835,6 +1025,35 @@ States:
   it. The error is reported, and the run exits 23.
 - **Given up** (end): the sender sent `SourceError`. It could not read the
   file, or the file kept changing. The error is reported, and the run exits 23.
+
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+none: "(none)" {style.stroke-dash: 3}
+hash: Hashing
+room: Waiting for room
+listed: Listed
+check: Checking
+placing: Placing
+placed: Placed {class: aqua-soft}
+failed: Failed {class: danger-soft}
+givenup: Given up {class: danger-soft}
+none -> hash: PlanItem
+hash -> listed: list fits
+hash -> room: no room yet
+room -> listed: ListRoom
+listed -> check: MayPlace
+check -> placing: "unchanged:\nPlaceVerdict"
+placing -> placed: FileAck DONE
+listed -> hash: "changed or\nHASH_MISMATCH,\nretry left"
+check -> hash: "changed,\nretry left"
+hash -> givenup: "unreadable,\nretry spent"
+listed -> givenup: "retry spent,\nread error"
+check -> givenup: "retry spent"
+listed -> failed: "FileAck\nWRITE_ERROR"
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
