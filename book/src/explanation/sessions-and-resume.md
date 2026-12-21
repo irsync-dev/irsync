@@ -10,16 +10,26 @@ session holds, how it is found again, and what a resumed session skips.
 ## What a session is
 
 A session has a random 128-bit id, which the daemon assigns in its `HelloAck`,
-a plan and a record of progress. Both sides keep the plan and the progress in
-the index of the root they work on, under `state_dir` (see
-[Files and state](../reference/files-and-state.md#state-directory)), and write
-them at most every 2 seconds and once more at the end:
+a plan and a record of progress. Each side keeps its record in the index of the
+root it works on, under `state_dir` (see
+[Files and state](../reference/files-and-state.md#state-directory)), and writes
+it at most every 2 seconds and once more at the end. The two records are not
+the same, because the receiver decides what to transfer and the sender only
+answers.
 
-- the plan: each file the receiver decided to request, with its action, size,
-  hash and listing entry, and once the listing is over, a flag that the plan is
+The receiver keeps the whole plan and its progress:
+
+- the plan: each file it decided to request, with its action, size, hash and
+  listing entry, and once the listing is over, a flag that the plan is
   complete, with the directories and the errors found on the way;
 - the progress: the files acknowledged as done, the bytes transferred over all
   connections, and the deletions so far, which count against `--max-delete`.
+
+The sender keeps only what it needs to answer the same requests again: the
+file id, path and action of each file the receiver asked for, the ids of the
+files that are done, and the bytes sent. Its plan is never complete: only the
+receiver knows when the listing has been planned in full, so a resume always
+waits for the receiver's requests.
 
 Separately from the session, the receiver records for each partly received
 file which byte ranges of its `.part` file it has verified, and how far it got
@@ -81,6 +91,12 @@ once. A connection that the daemon
 accepts but that moves no data and places no file does not count as progress,
 so a daemon that accepts and drops every connection cannot keep a client
 retrying forever. `--reconnect 0` gives up at once, as rsync does.
+
+Until a dial in the run has got through, `--dial-retries` limits the redials
+instead: 4 by default, and 0 for a server that `irsync pair` saved. A daemon
+that never answers is usually the wrong id, or not running, so the client gives
+up on it soon. Once one dial has got through, the retries no longer count, even
+if later dials fail: only `--reconnect` limits the redials from then on.
 
 Some answers end the session instead of a retry: an `Error` from the daemon
 (the key may not use the path, the export is read-only, another protocol
