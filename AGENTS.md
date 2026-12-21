@@ -385,8 +385,8 @@ cargo test -p irsync-netstress -- --include-ignored
   dependency. Test a change there in
   `crates/irsync-platform/src/dir_tests.rs`, which runs on every platform. The attack
   tests (`dir_tests.rs`, the `attack` module of `tests/containment.rs` and
-  the receiver's planner in `session/receiver/planner.rs`) must still pass on Linux, macOS and Windows. See "The platform module" in
-  `book/src/contributing/testing.md`.
+  the receiver's planner in `session/receiver/planner.rs`) must still pass on Linux, macOS and Windows. See
+  `book/src/contributing/platform.md`.
 - **No new `mod.rs`.** A module `foo` lives in `foo.rs`, next to the
   `foo/` folder for its children, so files are easy to tell apart. The
   only `mod.rs` files are the `tests/common/mod.rs` of a crate, because a

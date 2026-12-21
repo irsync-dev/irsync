@@ -20,7 +20,7 @@ The tools hold most of the style, so you rarely have to think about it:
 - **Platform code:** every call that differs by operating system goes in
   `crates/irsync-platform/src/`, behind `Dir` and the crate's other
   functions. A test fails when another crate names `libc`, `nix`,
-  `std::os::unix` or the like. See [The platform module](testing.md#the-platform-module).
+  `std::os::unix` or the like. See [The platform crate](platform.md).
 - **Modules:** a module `foo` lives in `foo.rs`, next to the `foo/` folder
   for its children. No new `mod.rs`: clippy and a test refuse it.
 - **Scripts:** new scripts are Python, run by uv, with the stand-ins
