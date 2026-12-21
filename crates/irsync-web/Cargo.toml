@@ -13,6 +13,7 @@ irsync-engine = { workspace = true }
 irsync-client = { workspace = true }
 irsync-daemon = { workspace = true }
 irsync-proto = { workspace = true }
+irsync-web-api = { workspace = true }
 iroh = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

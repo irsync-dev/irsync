@@ -1,6 +1,6 @@
 //! The web admin's server: HTTPS (or plain HTTP on loopback), the
 //! one-time setup code, the password login and the sessions, and the
-//! calls the page makes. The page itself is a placeholder for now.
+//! calls the page makes, and the page itself (`page`).
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use anyhow::{bail, Context};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -20,8 +20,7 @@ use irsync_client::admin::{RemoteOutcome, RemoteRequest};
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::Paths;
 use irsync_engine::config::settings::Settings;
-use serde::Deserialize;
-use serde_json::json;
+use irsync_web_api as api;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 
@@ -29,7 +28,7 @@ use crate::backoff::Backoff;
 use crate::code::SetupCode;
 use crate::sessions::{self, Sessions};
 use crate::setup_file::{self, SetupLines};
-use crate::{cert, daemon, password};
+use crate::{cert, daemon, page, password};
 
 /// How `irsync web-admin` was started.
 #[derive(Debug, Clone, Default)]
@@ -89,7 +88,9 @@ impl App {
                     header::SET_COOKIE,
                     sessions::set_cookie(&token, self.secure),
                 )],
-                Json(json!({ "state": "in" })),
+                Json(api::StateReply {
+                    state: api::Stage::In,
+                }),
             )
                 .into_response(),
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
@@ -104,7 +105,9 @@ impl App {
             (
                 StatusCode::TOO_MANY_REQUESTS,
                 [(header::RETRY_AFTER, secs.to_string())],
-                Json(json!({ "error": format!("too many tries: wait {secs} s") })),
+                Json(api::ErrorReply {
+                    error: format!("too many tries: wait {secs} s"),
+                }),
             )
                 .into_response(),
         )
@@ -128,7 +131,13 @@ fn token(headers: &HeaderMap) -> Option<String> {
 }
 
 fn error(status: StatusCode, msg: &str) -> Response {
-    (status, Json(json!({ "error": msg }))).into_response()
+    (
+        status,
+        Json(api::ErrorReply {
+            error: msg.to_string(),
+        }),
+    )
+        .into_response()
 }
 
 /// The page's address for a server bound to `local`.
@@ -270,12 +279,13 @@ async fn serve(tcp: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>, route
 
 fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/", get(page))
-        .route("/api/state", get(state))
-        .route("/api/setup", post(setup))
-        .route("/api/login", post(login))
-        .route("/api/logout", post(logout))
-        .route("/api/server", get(server))
+        .route("/", get(page::index))
+        .route("/assets/{name}", get(page::asset))
+        .route(api::STATE, get(state))
+        .route(api::SETUP, post(setup))
+        .route(api::LOGIN, post(login))
+        .route(api::LOGOUT, post(logout))
+        .route(api::SERVER, get(server))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard))
         .with_state(app)
@@ -300,12 +310,16 @@ async fn guard(req: Request, next: Next) -> Response {
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     for (k, v) in [
-        (header::CACHE_CONTROL, "no-store"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // The page is WebAssembly, which needs 'wasm-unsafe-eval' to be
+        // compiled; it allows no other script than the page's own files.
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'",
         ),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_FRAME_OPTIONS, "DENY"),
@@ -315,36 +329,24 @@ async fn guard(req: Request, next: Next) -> Response {
     res
 }
 
-/// Until the page is built in: what the web admin is, and where its
-/// calls are.
-async fn page() -> Html<&'static str> {
-    Html(include_str!("placeholder.html"))
-}
-
 /// What the page should show: the setup (no password yet), the login,
 /// or the admin pages.
-async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<serde_json::Value> {
+async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<api::StateReply> {
     let state = if app.inner().hash.is_none() {
-        "setup"
+        api::Stage::Setup
     } else if app.logged_in(&headers) {
-        "in"
+        api::Stage::In
     } else {
-        "login"
+        api::Stage::Login
     };
-    Json(json!({ "state": state }))
-}
-
-#[derive(Deserialize)]
-struct SetupBody {
-    code: String,
-    password: String,
+    Json(api::StateReply { state })
 }
 
 /// The first visit: the one-time code and a new password. Logs in.
 async fn setup(
     State(app): State<Arc<App>>,
     Extension(Peer(peer)): Extension<Peer>,
-    Json(body): Json<SetupBody>,
+    Json(body): Json<api::SetupRequest>,
 ) -> Response {
     if app.inner().hash.is_some() {
         return error(StatusCode::CONFLICT, "a password is set already: log in");
@@ -388,15 +390,10 @@ async fn setup(
     app.open_session(peer)
 }
 
-#[derive(Deserialize)]
-struct LoginBody {
-    password: String,
-}
-
 async fn login(
     State(app): State<Arc<App>>,
     Extension(Peer(peer)): Extension<Peer>,
-    Json(body): Json<LoginBody>,
+    Json(body): Json<api::LoginRequest>,
 ) -> Response {
     let Some(hash) = app.inner().hash.clone() else {
         return error(
@@ -426,7 +423,9 @@ async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     }
     (
         [(header::SET_COOKIE, sessions::clear_cookie(app.secure))],
-        Json(json!({ "state": "login" })),
+        Json(api::StateReply {
+            state: api::Stage::Login,
+        }),
     )
         .into_response()
 }
@@ -444,8 +443,12 @@ async fn server(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
                 .and_then(|b| iroh::EndpointId::from_bytes(&b).ok())
                 .map(|id| id.to_string())
                 .unwrap_or_default();
-            let exports: Vec<&str> = v.exports.iter().map(|e| e.name.as_str()).collect();
-            Json(json!({ "daemon_id": id, "exports": exports })).into_response()
+            let exports = v.exports.into_iter().map(|e| e.name).collect();
+            Json(api::ServerReply {
+                daemon_id: id,
+                exports,
+            })
+            .into_response()
         }
         Ok(_) => error(
             StatusCode::BAD_GATEWAY,

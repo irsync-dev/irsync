@@ -1,0 +1,95 @@
+/* The web admin page's stylesheet: tools/build-web-app.sh compiles it with
+   the site's Tailwind CSS and daisyUI (the versions in
+   site/package-lock.json) and links it from index.html. Not named tailwind.css: dx would then run a
+   Tailwind of its own on it, downloaded and not pinned. The look is the site's: the same tokens
+   (site/tokens.json, generated into site/tokens.css) and the same daisyUI
+   theme as site/tailwind.css. No web fonts: the token font stacks fall back
+   to the system's, which keeps the page small. */
+
+@import "../../site/node_modules/tailwindcss/index.css" source(none);
+@import "../../site/tokens.css";
+
+@source "../irsync-web-ui/src";
+
+:root {
+  color-scheme: light dark;
+}
+
+@plugin "../../site/node_modules/daisyui/index.js" {
+  themes: false;
+  logs: false;
+}
+
+@plugin "../../site/node_modules/daisyui/theme/index.js" {
+  name: "irsync";
+  default: true;
+  prefersdark: false;
+  color-scheme: light dark;
+
+  --color-base-100: var(--ir-ground);
+  --color-base-200: var(--ir-raised);
+  --color-base-300: var(--ir-rule);
+  --color-base-content: var(--ir-ink);
+  --color-primary: var(--ir-aqua-ink);
+  --color-primary-content: var(--ir-on-aqua);
+  --color-secondary: var(--ir-aqua);
+  --color-secondary-content: var(--ir-on-aqua);
+  --color-accent: var(--ir-aqua);
+  --color-accent-content: var(--ir-on-aqua);
+  --color-neutral: var(--ir-term);
+  --color-neutral-content: var(--ir-term-ink);
+  --color-info: var(--ir-aqua-ink);
+  --color-info-content: var(--ir-on-aqua);
+  --color-success: var(--ir-aqua-ink);
+  --color-success-content: var(--ir-on-aqua);
+  --color-warning: var(--ir-signal);
+  --color-warning-content: var(--ir-on-signal);
+  --color-error: var(--ir-error);
+  --color-error-content: var(--ir-on-error);
+
+  --radius-selector: var(--ir-radius-sm);
+  --radius-field: var(--ir-radius-sm);
+  --radius-box: var(--ir-radius-md);
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-display: var(--ir-font-display);
+  --font-condensed: var(--ir-font-condensed);
+  --font-body: var(--ir-font-body);
+  --font-mono: var(--ir-font-mono);
+
+  --color-muted: var(--ir-muted);
+
+  --text-body: var(--ir-text-body);
+  --text-body--line-height: var(--ir-text-body-line);
+  --text-small: var(--ir-text-small);
+  --text-small--line-height: var(--ir-text-small-line);
+  --text-label: var(--ir-text-label);
+  --text-label--line-height: var(--ir-text-label-line);
+  --text-heading: var(--ir-text-heading);
+  --text-heading--line-height: var(--ir-text-heading-line);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-base-100 font-body text-body text-base-content antialiased;
+  }
+
+  h1 {
+    @apply font-display font-semibold text-balance;
+  }
+
+  code {
+    @apply font-mono;
+  }
+}

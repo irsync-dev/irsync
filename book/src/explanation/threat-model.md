@@ -181,7 +181,9 @@ client's session, or exhaust the daemon.
   the browser warns once: compare the fingerprint in the log. The session
   cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and a change
   must come as JSON, which a page on another site cannot make a browser
-  send. Sessions live in memory and end when the web admin restarts.
+  send. Sessions live in memory and end when the web admin restarts. The
+  page runs no code but its own: its content security policy lets the
+  browser load script only from the web admin, and no inline script.
 - **The folder picker.** `irsync remote SERVER folders` and the web
   admin's picker show folder names, never files, and only to a client with
   `admin = "rw"`, which could export any folder anyway. They look only under

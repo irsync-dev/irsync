@@ -385,7 +385,29 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(a.header("x-frame-options"), Some("DENY"));
     let page = get(&via, "/", None);
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("irsync web admin"), "{}", page.body);
+    assert!(page.body.contains(r#"<div id="main">"#), "{}", page.body);
+    assert!(
+        page.header("content-security-policy")
+            .is_some_and(|c| c.contains("script-src 'self' 'wasm-unsafe-eval'")),
+        "{page:?}"
+    );
+    // The page loads its script, the script its WebAssembly: each is
+    // served with its type, and may be kept, since its name changes with
+    // its content.
+    let script = asset_named(&page.body, ".js");
+    let js = get(&via, &script, None);
+    assert_eq!(js.status, 200, "{script}");
+    assert_eq!(
+        js.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert!(js
+        .header("cache-control")
+        .is_some_and(|c| c.contains("immutable")));
+    let wasm = get(&via, &asset_named(&js.body, ".wasm"), None);
+    assert_eq!(wasm.status, 200);
+    assert_eq!(wasm.header("content-type"), Some("application/wasm"));
+    assert_eq!(get(&via, "/assets/nothing.js", None).status, 404);
 
     // A change must come as JSON: a form from another site cannot.
     let form = send(
@@ -491,6 +513,16 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     h.stop(&w);
     let w = h.web_admin();
     assert!(w.code.is_some());
+}
+
+/// The first `/assets/...` path ending in `ext` that `text` names.
+fn asset_named(text: &str, ext: &str) -> String {
+    text.split("/./assets/")
+        .skip(1)
+        .map(|p| p.split(['"', '\'']).next().unwrap())
+        .find(|n| n.ends_with(ext))
+        .map(|n| format!("/assets/{n}"))
+        .unwrap_or_else(|| panic!("no {ext} named in {text}"))
 }
 
 fn json(code: &str, password: &str) -> serde_json::Value {

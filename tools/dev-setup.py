@@ -15,7 +15,8 @@ rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
 from fuzz/rust-toolchain.toml, the llvm-tools component, and cargo-nextest, cargo-deny,
 cargo-fuzz, cargo-llvm-cov, zizmor, dist, actionlint, shellcheck, mdbook,
-mdbook-d2, d2 and the pandoc that builds the text man pages. Those twelve
+mdbook-d2, d2, dx (Linux and macOS) and the pandoc that builds the text
+man pages. Those thirteen
 are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
 builds one of the crates only where it has no binary for the machine, or
@@ -199,6 +200,21 @@ D2_SHA256 = {
     "macos-arm64": "d36b9d028b62578224aae55c102a1919ef9dc77fb404723e488456aebafa676b",
     "windows-amd64": "a6a0c400a561bd10d4cecea772a3f61b301314ff5b22714de36a1073e50a2440",
     "windows-arm64": "48f9d0223d96d818316d22219870cccf2db93cd68e488103b29142ac89319b2d",
+}
+
+# dx, Dioxus's build tool, for tools/build-web-app.sh: it builds the web
+# admin's page (web/) to WebAssembly. Linux and macOS only, where that page
+# is built. The release archive (.tar.gz, with dx at its top) is downloaded,
+# checked against the SHA-256 below and its dx put next to the cargo tools.
+# To move to a new version, change DX_PIN and take these lines from the
+# release page (each asset's sha256), then rebuild the page and move the
+# dioxus crate in web/Cargo.toml with it.
+DX_PIN = "0.7.12"
+DX_SHA256 = {
+    "x86_64-unknown-linux-musl": "a0f51fb50f6bd5d9238906fb2614268ad42c5a576bab62baecc92e2f1821f566",
+    "aarch64-unknown-linux-musl": "f361fa7452e3411f2af114e61d2ff2ce21bd5488c8e242b2e103f675b9394fa2",
+    "x86_64-apple-darwin": "86a8cbe06e785a7a2bf0376d0948fd666c8e835f4744a8240dbe55237b4486b3",
+    "aarch64-apple-darwin": "02c02abcd10349756dac85b6413c51b19dd9835392a1a367a7ad49f4f38ba55f",
 }
 
 # Tools that print no version: mdbook-d2 has no --version. They are
@@ -730,6 +746,17 @@ def install_d2():
                       f"d2-v{D2_PIN}-{plat}.tar.gz", want, f"d2-v{D2_PIN}/bin/{exe('d2')}") == 0
 
 
+def install_dx():
+    """Returns False if it cannot install; the caller reports."""
+    plat = tool_target()
+    want = DX_SHA256.get(plat)
+    if not want:
+        return False
+    return fetch_tool("dx", DX_PIN, plat,
+                      f"https://github.com/DioxusLabs/dioxus/releases/download/v{DX_PIN}/"
+                      f"dx-{plat}.tar.gz", want, "dx") == 0
+
+
 def shellcheck_version(program):
     """It prints its version on the second line: "version: 0.11.0"."""
     out = output([program, "--version"], stderr=subprocess.DEVNULL)[1]
@@ -864,6 +891,21 @@ def rust():
         else:
             warn(f"target {musl}, for release builds", f"rustup target add --toolchain {channel} {musl}")
 
+    if rust_ready and OS in ("Linux", "Darwin"):
+        # The web admin's page is WebAssembly (tools/build-web-app.sh).
+        wasm = "wasm32-unknown-unknown"
+
+        def wasm_installed():
+            rc, out = installed_targets()
+            return rc == 0 and wasm in out.split("\n")
+
+        if not wasm_installed() and not check_only:
+            run("rustup", "target", "add", "--toolchain", channel, wasm, fatal=False)
+        if wasm_installed():
+            ok(f"target {wasm}")
+        else:
+            warn(f"target {wasm}, for tools/build-web-app.sh", f"rustup target add --toolchain {channel} {wasm}")
+
     # The targets tools/ci.sh typecheck checks, from tools/typecheck-targets.
     if rust_ready:
         def missing_targets():
@@ -960,6 +1002,17 @@ def release_tools(rust_ready):
             d2_fetched = True
         d2_v = tool_version("d2 --version")
     pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams, also for release builds", d2_how)
+
+    # dx builds the web admin's page; only where that is built.
+    if OS in ("Linux", "Darwin"):
+        dx_how = "tools/dev-setup.sh" if DX_SHA256.get(tool_target()) else f"cargo install --locked dioxus-cli@{DX_PIN}"
+        dx_v = tool_version("dx --version")
+        dx_fetched = False
+        if dx_v != DX_PIN and not check_only:
+            if version_in_cargo_bin("dx", "--version") == DX_PIN or install_dx():
+                dx_fetched = True
+            dx_v = tool_version("dx --version")
+        pinned_tool("dx", DX_PIN, dx_v, dx_fetched, "for tools/build-web-app.sh", dx_how)
 
 
 def install_rustup_windows():
