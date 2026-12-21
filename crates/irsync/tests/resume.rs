@@ -252,6 +252,30 @@ async fn a_push_lost_at_session_done_resumes() {
     .await;
 }
 
+/// A push whose listing stream fails while the connection stays up: the
+/// daemon's session fails with a transport error, and the client redials
+/// and resumes it, rather than being sent an `Error` it must take as final
+/// (#820).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_listing_stream_resumes() {
+    within60(async {
+        let opts = archive_opts();
+        let h = Harness::new().await;
+        twenty_files(h.src(Flow::Push));
+        let fault = PartsFault::after(5);
+        let mut local = h.local_side();
+        local.hooks.reset_listing_after = Some(fault.clone());
+        let (out, reconnects) = h.run_reconnect(&opts, Flow::Push, fast(), local).await;
+        let out = out.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(fault.fired(), "the fault never fired");
+        assert_eq!(reconnects, 1);
+        assert!(out.resumed, "the redial did not resume");
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
+    })
+    .await;
+}
+
 /// On tokio's paused clock over a clean link (`test-wan`), so the time
 /// it takes is irsync's own waits, not how busy the machine is (#705).
 #[cfg(feature = "netsim")]
