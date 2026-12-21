@@ -3439,9 +3439,9 @@ dependencies = [
 
 [[package]]
 name = "redblue-sqlite"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bcfdcbbb0d580a1bacd008c4d8994069a55805ef0d7f90fdb0b258aa97d45a"
+checksum = "ce9cf3311b7c97542336776a1023577a4ca8069e0c5ca2fb06e8f0b814bad200"
 dependencies = [
  "libc",
  "libsqlite3-sys",
