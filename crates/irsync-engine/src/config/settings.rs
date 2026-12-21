@@ -477,6 +477,9 @@ pub struct Settings {
     /// never made on the way; `irsync id add` makes it.
     pub identity: PathBuf,
     pub state_dir: PathBuf,
+    /// How many files and directories irsync opens at once below a root,
+    /// for a sync or the daemon; 0: no limit. See [`crate::fs::opens`].
+    pub concurrent_opens: u32,
     /// `[defaults]`: this machine's defaults for dialling a server.
     pub defaults: Defaults,
     pub daemon: DaemonSettings,
@@ -490,6 +493,7 @@ impl Default for Settings {
             unsafe_config_allowed: false,
             identity: paths::identity(),
             state_dir: paths::state_dir(),
+            concurrent_opens: crate::fs::opens::default_concurrent_opens(),
             defaults: Defaults::default(),
             daemon: DaemonSettings::default(),
             telemetry: TelemetrySettings::default(),
@@ -640,6 +644,7 @@ impl Settings {
                 .state_dir
                 .as_ref()
                 .map_or(defaults.state_dir, PathBuf::from),
+            concurrent_opens: msg.concurrent_opens.unwrap_or(defaults.concurrent_opens),
             defaults: msg
                 .defaults
                 .as_ref()

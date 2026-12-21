@@ -221,6 +221,18 @@ pub const fn opens_beneath_in_one_call() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
+/// How many files and directories a process opens at once below a root
+/// when the config does not say (`concurrent_opens`); 0: no limit. On
+/// macOS concurrent opens wait on locks the process shares, and a few at
+/// a time cost the kernel a third of the time hundreds do (#1051).
+pub const fn default_concurrent_opens() -> u32 {
+    if cfg!(target_os = "macos") {
+        2
+    } else {
+        0
+    }
+}
+
 /// Whether the system's `tar` writes extended attributes as records of
 /// their own unless given `--no-xattrs`: macOS's bsdtar does. GNU tar on a
 /// server warns about each, and a Mac server may put quarantine back on the

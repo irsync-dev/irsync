@@ -345,6 +345,12 @@ fn defaults_for_settings_keys() {
         Some(vec!["10".into()])
     );
     assert_eq!(
+        default_of(&p("concurrent_opens")),
+        Some(vec![
+            irsync_engine::fs::opens::default_concurrent_opens().to_string()
+        ])
+    );
+    assert_eq!(
         default_of(&p("daemon.congestion")),
         Some(vec!["bbr".into()])
     );
@@ -611,6 +617,7 @@ const ALL_KEYS: &[(&str, &[&str])] = &[
     ("unsafe_config_allowed", &["false"]),
     ("defaults.identity", &["/k"]),
     ("state_dir", &["~/state"]),
+    ("concurrent_opens", &["4"]),
     ("defaults.parallel", &["4"]),
     ("defaults.reconnect", &["1h"]),
     ("defaults.dial_retries", &["2"]),

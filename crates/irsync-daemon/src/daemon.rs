@@ -554,6 +554,7 @@ impl Daemon {
         let r = self.reload.as_ref().context("no reload source")?;
         tracing::info!(config = %r.paths.config.display(), "reloading settings");
         let mut settings = Config::load(&r.paths)?.settings;
+        irsync_engine::fs::opens::set_concurrent_opens(settings.concurrent_opens);
         if !r.listen.is_empty() {
             settings.daemon.listen = r.listen.clone();
         }
@@ -1883,6 +1884,7 @@ pub async fn run_from_settings(
         clients,
         ..
     } = Config::load(paths)?;
+    irsync_engine::fs::opens::set_concurrent_opens(settings.concurrent_opens);
     if !listen.is_empty() {
         settings.daemon.listen = listen.clone();
     }

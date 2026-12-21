@@ -4,7 +4,7 @@
 - **Date:** 2026-11-05
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-cli`, `area:perf`, `area:network`
-- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538)
+- **Issues:** [#336](https://github.com/irsync-dev/irsync/issues/336), [#375](https://github.com/irsync-dev/irsync/issues/375), [#380](https://github.com/irsync-dev/irsync/issues/380), [#381](https://github.com/irsync-dev/irsync/issues/381), [#382](https://github.com/irsync-dev/irsync/issues/382), [#384](https://github.com/irsync-dev/irsync/issues/384), [#388](https://github.com/irsync-dev/irsync/issues/388), [#391](https://github.com/irsync-dev/irsync/issues/391), [#434](https://github.com/irsync-dev/irsync/issues/434), [#451](https://github.com/irsync-dev/irsync/issues/451), [#505](https://github.com/irsync-dev/irsync/issues/505), [#735](https://github.com/irsync-dev/irsync/issues/735), [#538](https://github.com/irsync-dev/irsync/issues/538), [#1051](https://github.com/irsync-dev/irsync/issues/1051)
 - **Pull requests:** none for the decisions of 2026-11-05 to 2026-11-09, which predate the project's pull requests. Later: [#42](https://github.com/irsync-dev/irsync/pull/42), [#101](https://github.com/irsync-dev/irsync/pull/101), [#266](https://github.com/irsync-dev/irsync/pull/266), [#303](https://github.com/irsync-dev/irsync/pull/303), [#348](https://github.com/irsync-dev/irsync/pull/348), [#378](https://github.com/irsync-dev/irsync/pull/378), [#379](https://github.com/irsync-dev/irsync/pull/379), [#390](https://github.com/irsync-dev/irsync/pull/390)
 - **Supersedes:** none
 
@@ -1252,6 +1252,56 @@ switches fell by the same 39% in every round. The rest of the switches
 are the workers and disk threads going idle and coming back, and disk
 reads.
 
+### 18. On macOS, at most two opens at once below a root (2026-12-21)
+
+A push of 37,625 files (2.4 GB) from a Mac (M4 Max) to Linux over the
+1 Gbit/s LAN took 25 s and about 67 s of the Mac's CPU, 56 s of it in
+the kernel. rsync over ssh needs 4.8 s. Issue [#1051](https://github.com/irsync-dev/irsync/issues/1051).
+
+The sender hashes up to 128 files at once and sends up to 128, each step
+on a thread of tokio's blocking pool, which grew to about 400 threads.
+Every file is opened nine times: three times (hash, `lstat`, send) the
+root, the directory below it and the file. `sample` put `openat` far ahead
+of every other system call. The kernel time grew with the opens running
+at once, not with their number: a cap on the blocking pool gave 24 s of
+kernel time with one thread, 30 s with four, 40 s with eight and no change
+with 16 or more; opening the root once and keeping it gained little (44 to
+53 s). On macOS concurrent opens wait on locks the process shares.
+
+So the opens in `fs::safe` (a directory below a root, and a file in it)
+pass a gate: at most `concurrent_opens` at once, a top-level key of
+`irsync.toml`; `0` is no limit. Reads, hashing and sending stay as
+parallel as before. A sync sets it from the config, the daemon at start
+and on every reload.
+
+The Mac to eowyn, data in the page cache, 5 rounds in turn:
+
+| | Push | Kernel CPU | User CPU |
+| --- | --- | --- | --- |
+| No limit (before) | 25.0 s | 56.3 s | 10.6 s |
+| **Two at once** | **24.1 s** | **23.0 s** | 10.4 s |
+
+One at a time gave about 19 s of kernel time, four 27 to 34 s.
+
+On Linux the gate gains nothing. eowyn pushing the same tree from ZFS to
+its own daemon, 3 rounds: with no limit 12.4 s and 43.6 s of client CPU,
+with two 14.1 s and 44.9 s, with eight 13.3 s and 44.8 s. The default is
+two on macOS and no limit everywhere else.
+
+What was looked at and left:
+
+- **Batched UDP sends** (`sendmsg_x`, which noq-udp has and netwatch never
+  turns on) changed nothing on the Mac's CPU.
+- **A smaller blocking pool** saves less than the gate (30 s with four
+  threads) and caps all blocking work, which risks a deadlock where one
+  blocking task waits for another.
+- **Fewer opens per file** would cut the work itself; the sender would have
+  to keep a file open from its hash to its send.
+
+The risk: on a slow filesystem, such as a network share where an open
+waits milliseconds for the server, two at a time can make a push slower.
+`concurrent_opens` is there for that; not measured.
+
 ## Consequences
 
 ### What gets better
@@ -1304,6 +1354,9 @@ reads.
   quarter less often, for about 7% less CPU (decision 16).
 - A push switches the client's threads about 40% less often, for at
   most a few percent less CPU (decision 17).
+- On macOS a push of many small files costs the Mac half the CPU it did;
+  on a slow network share it may be slower unless `concurrent_opens` is
+  raised (decision 18).
 - A daemon on Linux spends about a tenth of its CPU in a large push on
   musl's handling of large blocks (decision 14).
 

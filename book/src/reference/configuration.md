@@ -29,6 +29,7 @@ Every table, with the defaults except where marked:
 config_version = 2              # written by irsync; always first
 unsafe_config_allowed = false   # true: skip the permission checks
 state_dir = "~/.local/state/irsync"
+concurrent_opens = 2            # on macOS; 0 elsewhere: no limit
 
 [defaults]                   # this machine as a client
 identity = "~/.config/irsync/id_ed25519"
@@ -164,6 +165,7 @@ changes nothing; see [Known limitations](limitations.md#windows).
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `state_dir` | `~/.local/state/irsync`; `$XDG_STATE_HOME/irsync` when that is set | Where the client and the daemon keep their indexes, sessions and partial-file records. |
+| `concurrent_opens` | `2` on macOS, `0` elsewhere | How many files and directories a sync or the daemon opens at once in what it sends or receives; `0`: no limit. On macOS many opens at once make the kernel wait on itself: two at a time halve the CPU of a push of many small files without slowing it. On a slow network share a larger number may be faster. |
 
 The client's key is `--identity`; else `identity` in
 [`[defaults]`](#defaults); else `~/.config/irsync/id_ed25519`. irsync never

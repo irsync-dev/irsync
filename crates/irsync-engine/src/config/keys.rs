@@ -95,6 +95,9 @@ pub static KEYS: &[Key] = &[
     with("state_dir", Path, || {
         as_written(&Settings::default().state_dir)
     }),
+    with("concurrent_opens", Int, || {
+        one(Settings::default().concurrent_opens)
+    }),
     key("defaults", Table),
     with("defaults.identity", Path, || {
         as_written(&Settings::default().identity)

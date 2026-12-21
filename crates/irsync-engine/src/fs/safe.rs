@@ -105,6 +105,7 @@ pub(crate) fn open_dir_beneath(root: &Path, dir: &RelPath) -> io::Result<Dir> {
 /// Linux, `O_NOFOLLOW_ANY` on macOS) opens the whole way in one call,
 /// otherwise every component is opened from the one above.
 fn open_dir_beneath_with(root: &Path, dir: &RelPath, fast: bool) -> io::Result<Dir> {
+    let _place = super::opens::enter();
     #[cfg(feature = "test-hooks")]
     WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut d = Dir::open_root(root)?;
@@ -403,6 +404,7 @@ pub fn open_regular_beneath_stat(base: &Path, rel: &RelPath) -> io::Result<(File
     };
     let f = super::transient::retry(|| {
         let (dir, name) = open_parent_beneath(base, rel)?;
+        let _place = super::opens::enter();
         dir.open_file(&name, how)
     })
     .map_err(|e| nofollow_error(e, &what))?;

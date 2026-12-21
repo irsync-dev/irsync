@@ -24,6 +24,7 @@ pub fn write(msg: &pb::Config) -> String {
     top.int("config_version", msg.config_version);
     top.bool("unsafe_config_allowed", msg.unsafe_config_allowed);
     top.string("state_dir", msg.state_dir.as_deref());
+    top.int("concurrent_opens", msg.concurrent_opens);
     let mut top = top.lines;
     top.extend(msg.tail.iter().cloned());
 

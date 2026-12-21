@@ -41,6 +41,7 @@ message Config {
   repeated ClientEntry clients = 12;
   repeated Export exports = 13;
   WebAdmin web_admin = 14;
+  optional uint32 concurrent_opens = 15;
 }
 
 // This machine's defaults for dialling a server, and its client identity.

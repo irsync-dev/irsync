@@ -1,6 +1,7 @@
 pub mod ids;
 pub mod meta;
 pub mod names;
+pub mod opens;
 pub use irsync_platform::paths;
 pub mod private;
 pub mod safe;
