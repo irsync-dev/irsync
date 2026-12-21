@@ -17,88 +17,10 @@
       content="Copy files and directory trees the way rsync does, directly between your devices. Survives network changes and dropped connections."
     />
     <meta name="twitter:card" content="summary" />
-    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <!-- Fetch the fonts alongside the stylesheet, not after it, so the page
-         does not first draw in a fallback font. -->
-    <link
-      rel="preload"
-      href="fonts/barlow-latin-400-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="fonts/barlow-latin-600-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="fonts/barlow-semi-condensed-latin-600-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="fonts/atkinson-hyperlegible-next-latin-400-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="fonts/jetbrains-mono-latin-400-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link rel="stylesheet" href="style.css" />
+    <!-- part:head -->
   </head>
   <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
-    <header>
-      <nav
-        aria-label="Site"
-        class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-6 font-display"
-      >
-        <p class="flex items-center gap-3">
-          <a
-            class="-my-2 inline-flex items-center gap-2 py-2 text-heading leading-none font-semibold text-base-content no-underline"
-            href="./"
-            ><svg class="size-[0.9em] flex-none text-aqua" viewBox="0 0 32 32" aria-hidden="true"><path d="M13.2 18.8 21 11" stroke="currentColor" stroke-width="4" fill="none" /><circle cx="8.5" cy="23.5" r="5.5" fill="none" stroke="currentColor" stroke-width="4" /><circle cx="23.5" cy="8.5" r="7.5" fill="currentColor" /></svg>irsync</a
-          >
-          <!-- The build fills the marked regions on this page from the
-               release versions in git (site/tools/versions.py). The badge
-               shows only while there is no stable release. -->
-          <!-- versions:prerelease --><span
-            class="rounded-selector bg-signal px-2 py-0.5 text-small leading-tight font-semibold text-on-signal"
-            ><!-- versions:channel -->beta<!-- /versions:channel --></span
-          ><!-- /versions:prerelease -->
-        </p>
-        <ul class="flex flex-wrap gap-x-6 gap-y-1 text-label">
-          <li class="flex items-baseline gap-x-1.5">
-            <a
-              id="docs-link"
-              class="-my-3 inline-block py-3 text-base-content no-underline hover:underline"
-              href="book/"
-              >Documentation</a
-            >
-            <!-- The build puts the version switcher here, as in the book's
-                 top bar (site/tools/switcher.py). -->
-            <!-- switcher --><!-- /switcher -->
-          </li>
-          <li>
-            <a
-              class="-my-3 inline-block py-3 text-base-content no-underline hover:underline"
-              href="https://github.com/irsync-dev/irsync"
-              >Source</a
-            >
-          </li>
-        </ul>
-      </nav>
-    </header>
+    <!-- part:header -->
 
     <main>
       <section
@@ -240,33 +162,7 @@
       </section>
     </main>
 
-    <footer
-      class="flex flex-wrap justify-between gap-x-8 gap-y-3 border-t border-base-300 pt-6 font-display text-small text-muted"
-    >
-      <p class="max-w-[52ch]">
-        irsync is built by
-        <a href="https://github.com/lambdanature/">Michael Wildpaner</a> under
-        the
-        <a href="https://github.com/irsync-dev/irsync/blob/main/LICENSE"
-          >MIT license</a
-        >.
-      </p>
-      <ul class="flex flex-wrap gap-x-6 gap-y-3 sm:gap-y-1">
-        <li><a href="book/introduction.html#get-help">Get help</a></li>
-        <li><a href="https://irsync.org/chat">Chat on Discord</a></li>
-        <li>
-          <a href="mailto:security@irsync.org">Report a security problem</a>
-        </li>
-        <li>
-          <a href="https://dev.irsync.org/dev/contributing/setup"
-            >Contributor guide</a
-          >
-        </li>
-        <li>
-          <a href="https://github.com/irsync-dev/irsync">Source on GitHub</a>
-        </li>
-      </ul>
-    </footer>
+    <!-- part:footer -->
 
     <!-- Opens and closes the version switcher, as in the book. -->
     <script src="switcher.js"></script>

@@ -26,6 +26,7 @@ SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
 sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
+import parts  # noqa: E402
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
 # and the release versions, Atkinson Hyperlegible Next for running text,
@@ -143,14 +144,22 @@ def build(out, local):
         # and without the fonts d2 put in it, which the book never uses.
         tool("tidy_diagrams.py", os.path.join(out, path))
 
-    # The landing page files and install.sh. Everything else in site/ (the
-    # tools, the sources, the scripts, the deploy settings) stays behind.
-    for name in ("404.html", "robots.txt", "_headers", "_redirects", "install.sh", "install.ps1",
+    # The files served next to the pages, and install.sh. Everything else in
+    # site/ (the tools, the sources, the scripts, the deploy settings) stays
+    # behind.
+    for name in ("robots.txt", "_headers", "_redirects", "install.sh", "install.ps1",
                  "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
-    # The landing page itself, with the release versions from git written in.
-    tool("versions.py", "render", ROOT, os.path.join(SITE, "index.html"),
-         os.path.join(out, "index.html"))
+    # The pages: each of site/pages/ with the shared parts of site/parts/ put
+    # in (parts.py), then the release versions from git written in: all of
+    # them on the landing page, the badge in the header on the others.
+    tool("parts.py", os.path.join(SITE, "pages"), os.path.join(SITE, "parts"), "/", out)
+    for name in sorted(os.listdir(os.path.join(SITE, "pages"))):
+        if not name.endswith(".html"):
+            continue
+        page = os.path.join(out, parts.out_path(name))
+        tool("versions.py", "render", *([] if name == "index.html" else ["--header"]),
+             ROOT, page, page)
 
     # The version switcher in every book's top bar and on the landing page.
     # It needs every book built: each link goes to the same page in the other

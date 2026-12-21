@@ -141,7 +141,7 @@ pub(crate) fn check_schema(meta: &Meta, mode: OpenMode) -> anyhow::Result<()> {
 }
 
 /// What `init`, `update`, `check` and `list` ask of the manifest's seal: a BLAKE3 digest
-/// of the whole file, kept in a trailer at its end (redblue, DRAFT-537-sealed-manifests).
+/// of the whole file, kept in a trailer at its end (redblue, ADR-0064-sealed-manifests).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SealOpts {
     /// `--no-seal`: leave the manifest unsealed when this run closes it.

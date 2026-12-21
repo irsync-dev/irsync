@@ -1,6 +1,6 @@
-# DRAFT: Seal every fileset manifest, and warn when a seal is broken
+# ADR-0064: Seal every fileset manifest, and warn when a seal is broken
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:fileset`

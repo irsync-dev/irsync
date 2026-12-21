@@ -626,6 +626,16 @@ impl SenderRole {
         self.spawn_digest(file_id, gen, path, true, false, None);
     }
 
+    /// A frame about a file id the receiver never planned on this
+    /// connection is a protocol error. (One about a file no longer in
+    /// flight is late, and the caller ignores it.)
+    fn planned(&self, what: &str, file_id: u64) -> anyhow::Result<()> {
+        if !self.seen.contains(&file_id) {
+            bail!("protocol error: {what} for file id {file_id}, which was never planned");
+        }
+        Ok(())
+    }
+
     fn on_plan(&mut self, p: PlanItem) -> anyhow::Result<()> {
         let file_id = p.file_id;
         if !self.seen.insert(file_id) {
@@ -886,10 +896,12 @@ impl SenderRole {
 
     /// A basis for one chunk of a file in flight: kept for the request
     /// that follows. A malformed or misplaced basis is dropped (the chunk
-    /// then goes raw); it is never a protocol error. Holding more than the
-    /// basis budget is: an honest receiver requests its bases in batches
-    /// under the same budget (see `offer_bases`).
+    /// then goes raw); it is not a protocol error. One for a file never
+    /// planned is, and so is holding more than the basis budget: an honest
+    /// receiver requests its bases in batches under the same budget (see
+    /// `offer_bases`).
     fn on_basis(&mut self, b: ChunkBasis) -> anyhow::Result<()> {
+        self.planned("ChunkBasis", b.file_id)?;
         let Some(f) = self.files.get_mut(&b.file_id) else {
             return Ok(());
         };
@@ -943,6 +955,7 @@ impl SenderRole {
                 n.held.len()
             );
         }
+        self.planned("NeedChunks", file_id)?;
         let Some(f) = self.files.get_mut(&file_id) else {
             tracing::debug!(file_id, "NeedChunks for a file no longer in flight");
             return Ok(());
@@ -981,10 +994,11 @@ impl SenderRole {
             }
         }
         // The receiver may ask again for chunks its streams did not deliver.
-        // Without a digest a fresh chunk list is on its way and will be
-        // answered with a new request.
         let Some(digest) = f.digest.clone() else {
-            return Ok(());
+            // Served only about the latest list of the current generation,
+            // whose digest went out with it; a retry drops the digest and
+            // starts a new generation.
+            unreachable!("a file serving its latest list has its digest")
         };
         let idxs: Vec<u32> = n
             .chunk_idx
@@ -1215,9 +1229,7 @@ impl SenderRole {
     /// The receiver has verified the file and asks whether to place it.
     fn on_may_place(&mut self, m: MayPlace) -> anyhow::Result<()> {
         let file_id = m.file_id;
-        if !self.seen.contains(&file_id) {
-            bail!("protocol error: MayPlace for file id {file_id}, which was never planned");
-        }
+        self.planned("MayPlace", file_id)?;
         #[cfg(feature = "test-hooks")]
         if let Some(h) = &self.ctx.hooks.drop_before_verdict {
             if h.queued() {
@@ -1234,7 +1246,7 @@ impl SenderRole {
                 gen,
             })
         };
-        // Given up: our SOURCE_ERROR is on its way, or there already.
+        // Given up: our `SourceError` is on its way, or there already.
         let Some(f) = self.files.get_mut(&file_id) else {
             self.out.send(answer(true));
             return Ok(());
@@ -1347,10 +1359,12 @@ impl SenderRole {
     /// `--paranoid` hash it again and compare that with the digest sent.
     fn verdict(&mut self, file_id: u64, list: u32) -> Verdict {
         let Some(f) = self.files.get_mut(&file_id) else {
-            return Verdict::Changed("given up".into());
+            unreachable!("checks start only for a file in flight")
         };
+        // Taken up only about the latest list of the current generation:
+        // hashed, and its digest sent (see `on_need`).
         let (Some(hashed), Some(digest)) = (f.hash_stat, f.digest.clone()) else {
-            return Verdict::Changed("not hashed".into());
+            unreachable!("a file checked before placing has its hash stat and digest")
         };
         #[cfg(feature = "test-hooks")]
         let compare_stat = !self.ctx.hooks.skip_place_stat;
@@ -1399,6 +1413,7 @@ impl SenderRole {
             }
             Ok(s) => s,
         };
+        self.planned("FileAck", file_id)?;
         let Some(f) = self.files.get_mut(&file_id) else {
             // Late: a file given up is never placed (the receiver places
             // only on our verdict, see `FileStep::Unplaced`), so this ack
@@ -2670,6 +2685,12 @@ mod tests {
     }
 
     /// A file in flight at `path`, with `digest` as its chunk list sent.
+    /// Puts `f` in flight as file `id`, planned as a `PlanItem` would.
+    fn plan(s: &mut SenderRole, id: u64, f: SFile) {
+        s.seen.insert(id);
+        s.files.insert(id, f);
+    }
+
     fn in_flight(path: &str, digest: Option<FileDigest>) -> SFile {
         SFile {
             path: RelPath::new(path.as_bytes()).unwrap(),
@@ -2718,7 +2739,7 @@ mod tests {
         started.notified().await;
         let mut f = in_flight("a", None);
         f.digesting = Some(task.abort_handle());
-        s.files.insert(1, f);
+        plan(&mut s, 1, f);
         s.on_ack(FileAck {
             file_id: 1,
             status: Status::WriteError as i32,
@@ -2753,7 +2774,7 @@ mod tests {
             hash: [0; 32],
             chunks,
         };
-        s.files.insert(1, in_flight("a", Some(digest)));
+        plan(&mut s, 1, in_flight("a", Some(digest)));
         let block: Vec<u8> = (0..65536u32).map(|i| (i * 7919 % 251) as u8).collect();
         for idx in 0..2 {
             s.on_basis(Basis::sign(0, &block).to_wire(1, idx)).unwrap();
@@ -2776,7 +2797,7 @@ mod tests {
     #[tokio::test]
     async fn an_ack_without_a_status_is_a_protocol_error() {
         let (mut s, _t) = role().await;
-        s.files.insert(1, in_flight("a", Some(empty_digest())));
+        plan(&mut s, 1, in_flight("a", Some(empty_digest())));
         let e = s
             .on_ack(FileAck {
                 file_id: 1,
@@ -2792,7 +2813,7 @@ mod tests {
     #[tokio::test]
     async fn an_oversized_need_is_a_protocol_error() {
         let (mut s, _t) = role().await;
-        s.files.insert(1, in_flight("a", Some(empty_digest())));
+        plan(&mut s, 1, in_flight("a", Some(empty_digest())));
         let too_many = NeedChunks {
             file_id: 1,
             chunk_idx: (0..=NEED_PIECE as u32).collect(),
@@ -2837,7 +2858,7 @@ mod tests {
             hash: [0; 32],
             chunks,
         };
-        s.files.insert(1, in_flight("a", Some(digest.clone())));
+        plan(&mut s, 1, in_flight("a", Some(digest.clone())));
         // Retried once: generation 1 is hashed, its list (2) waits for room.
         retry(&mut s, 1);
         let f = s.files.get_mut(&1).unwrap();
@@ -2889,7 +2910,7 @@ mod tests {
         std::fs::write(s.ctx.full_key(&key), b"content").unwrap();
         let (entry, ctime) = lstat_entry_with_ctime(&s.ctx.base, &key).unwrap();
         s.seen.insert(1);
-        s.files.insert(1, in_flight("a", Some(empty_digest())));
+        plan(&mut s, 1, in_flight("a", Some(empty_digest())));
         // Retried once: generation 1 is digested (its stat is the source's
         // now), and its list waits for room; list 1 (generation 0) went out.
         retry(&mut s, 1);
@@ -2928,7 +2949,7 @@ mod tests {
         let (mut s, _t, mut done) = role_with_events().await;
         let f = listed(&s, "a");
         s.seen.insert(1);
-        s.files.insert(1, f);
+        plan(&mut s, 1, f);
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
         settle(&mut s, &mut done).await;
         assert!(placing(&s, 1));
@@ -2967,7 +2988,7 @@ mod tests {
         let (mut s, _t, mut done) = role_with_events().await;
         let f = listed(&s, "a");
         s.seen.insert(1);
-        s.files.insert(1, f);
+        plan(&mut s, 1, f);
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
         assert!(s.files[&1].verdicting.is_some());
         // A retry meanwhile (e.g. a send task saw the file change).
@@ -3001,7 +3022,7 @@ mod tests {
         let (mut s, _t, _done) = role_with_events().await;
         let f = listed(&s, "a");
         s.seen.insert(1);
-        s.files.insert(1, f);
+        plan(&mut s, 1, f);
         s.on_may_place(MayPlace { file_id: 1, gen: 1 }).unwrap();
         assert!(s.on_may_place(MayPlace { file_id: 1, gen: 1 }).is_err());
         let (ended, started) = (

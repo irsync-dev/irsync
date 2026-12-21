@@ -1,4 +1,4 @@
-//! The seal of a redb manifest (DRAFT-537-sealed-manifests): every run that writes a
+//! The seal of a redb manifest (ADR-0064-sealed-manifests): every run that writes a
 //! manifest seals it, unless told not to; a seal that is missing or does not match is a
 //! warning, and an error with --require-seal.
 

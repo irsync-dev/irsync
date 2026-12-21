@@ -905,6 +905,32 @@ async fn may_place_for_a_file_never_planned_fails_the_session() {
     listed_then_fails(SideHooks::default(), frames, "which was never planned").await;
 }
 
+/// Any state: `NeedChunks`, `ChunkBasis` or `FileAck` for a file id
+/// never planned → protocol error, as `MayPlace` is.
+#[tokio::test(start_paused = true)]
+async fn frames_for_a_file_never_planned_fail_the_session() {
+    let need = receiver_frame::Msg::Need(NeedChunks {
+        file_id: 9,
+        list: 1,
+        chunk_idx: vec![0],
+        ..NeedChunks::default()
+    });
+    let basis = receiver_frame::Msg::ChunkBasis(crate::delta::Basis::sign(0, b"old").to_wire(9, 0));
+    let ack = receiver_frame::Msg::Ack(FileAck {
+        file_id: 9,
+        status: Status::WriteError as i32,
+        ..FileAck::default()
+    });
+    for (frame, what) in [
+        (need, "NeedChunks"),
+        (basis, "ChunkBasis"),
+        (ack, "FileAck"),
+    ] {
+        let why = format!("{what} for file id 9, which was never planned");
+        listed_then_fails(SideHooks::default(), vec![frame], &why).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_request_past_its_limits_fails_the_session() {
     let n = crate::session::limits::NEED_PIECE as u32;
