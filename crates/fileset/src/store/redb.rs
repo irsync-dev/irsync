@@ -276,15 +276,6 @@ fn busy(path: &Path, mode: OpenMode) -> anyhow::Error {
     }
 }
 
-/// Whether the file at `path` ends in a seal, or in something like one. redb shut it down
-/// cleanly when it was sealed, so it needs no repair.
-pub fn is_sealed(path: &Path) -> bool {
-    !matches!(
-        inspect(path, OpenMode::ReadOnly),
-        Ok(redblue::Inspection::NotSealed) | Err(_)
-    )
-}
-
 /// What an open says about a seal that keeps it from opening the file.
 fn seal_error(path: &Path, mode: OpenMode, e: redblue_redb::Error) -> anyhow::Error {
     use redblue_redb::Error as E;

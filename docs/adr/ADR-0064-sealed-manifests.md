@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:fileset`
 - **Issues:** [#537](https://github.com/irsync-dev/irsync/issues/537), with its parts [#511](https://github.com/irsync-dev/irsync/issues/511) (redb) and [#515](https://github.com/irsync-dev/irsync/issues/515) (SQLite)
-- **Pull requests:** none yet
+- **Pull requests:** [#1022](https://github.com/irsync-dev/irsync/pull/1022) (redb), [#1027](https://github.com/irsync-dev/irsync/pull/1027) (SQLite)
 - **Supersedes:** none
 
 ## Summary
@@ -96,12 +96,18 @@ the flag is `--require-seal`, on `check`, `list` and `update`.
      fileset cannot tell where the database ends, so it cannot read it.
 4. **`--require-seal`** (`check`, `list`, `update`) turns each warning
    in 3 into an error, before anything is read or unsealed. On a fjall
-   manifest, and on a SQLite one until #515 lands, it is an error too:
-   those cannot be sealed.
+   manifest it is an error too: fjall manifests cannot be sealed.
 5. **`update` checks before it unseals.** A sealed manifest whose seal
    does not match is reported (or refused) before the seal comes off, so
    the new seal never hides damage nobody was told about.
-6. **No stock redb.** A sealed redb manifest no longer opens with plain
+6. **SQLite goes through the redblue VFS.** Every connection, the
+   store's and its readers', opens through a VFS that `redblue-sqlite`
+   registers. fileset checks the seal itself first (`redblue::verify`),
+   so the VFS is told not to check again. WAL mode stays: the VFS removes
+   the seal before the first write to the `-wal` file, and fileset folds
+   the WAL back in and switches to `journal_mode=DELETE` before it closes,
+   so the file can be sealed.
+7. **No stock redb.** A sealed redb manifest no longer opens with plain
    redb for writing. irsync has no users yet, so old manifests need not
    keep working; an unsealed old one gets its seal on its next `update`.
 
@@ -129,7 +135,8 @@ the flag is `--require-seal`, on `check`, `list` and `update`.
 
 ## Impact
 
-- `crates/fileset`: the redb store opens through `redblue_redb`; the
+- `crates/fileset`: the redb store opens through `redblue_redb`, the
+  SQLite store through the `redblue-sqlite` VFS; the
   store layer reports what it found about the seal; `init`, `update`,
   `check` and `list` take the new flags.
 - The book's fileset chapters describe the seal and the two flags.
@@ -139,8 +146,8 @@ the flag is `--require-seal`, on `check`, `list` and `update`.
 - [#511](https://github.com/irsync-dev/irsync/issues/511): the redb store,
   the flags and the warnings.
 - [#515](https://github.com/irsync-dev/irsync/issues/515): the SQLite
-  store, once `redblue-sqlite` builds against the `libsqlite3-sys` that
-  rusqlite uses.
+  store, with `redblue-sqlite` 0.2.2, the first that builds against the
+  `libsqlite3-sys` rusqlite 0.44 uses.
 
 ### How we know it works
 

@@ -366,7 +366,7 @@ fn unfinished_manifest(loc: &store::Location) -> bool {
     // only an open for writing repairs. This is asked by init and update, which write. A
     // sealed one was shut down cleanly: it is read as it is, so that its seal stays.
     let mode = match loc.backend {
-        Backend::Redb if !store::redb::is_sealed(&loc.path) => OpenMode::ReadWrite,
+        Backend::Redb if !store::is_sealed(&loc.path) => OpenMode::ReadWrite,
         Backend::Redb | Backend::Sqlite | Backend::Fjall => OpenMode::ReadOnly,
     };
     // Only a look: an unsealed manifest is not sealed by it.

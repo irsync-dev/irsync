@@ -161,7 +161,7 @@ takes only `--manifest`.
 | --- | --- |
 | `--store sqlite\|fjall\|redb` | Backend to create. Default: `sqlite`. |
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
-| `--no-seal` | Leave a redb manifest without a seal; see [The seal](#the-seal). |
+| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). fjall manifests are never sealed. |
 
 ### update only
 
@@ -169,7 +169,7 @@ takes only `--manifest`.
 | --- | --- |
 | `--rehash` | Hash every regular file again, even if size, `mtime` and inode are unchanged. |
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). The other backends ignore it. |
-| `--no-seal` | Leave a redb manifest without a seal; see [The seal](#the-seal). |
+| `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). fjall manifests are never sealed. |
 | `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
 | `--force-xattr-reads` | Read every entry's extended attributes. By default an entry whose type, inode, size, `mtime` and `ctime` match the manifest keeps the attributes recorded there (changing an attribute updates the `ctime`); only an entry whose attributes could not be read in full is read again. |
 
@@ -465,10 +465,10 @@ entry that damage removed is an error too. These checksums guard against
 damage, not against someone who rewrites the manifest and its checksums to
 match.
 
-### The seal
+## The seal
 
-`init` and `update` seal a redb manifest when they close it: they add a
-digest of the whole file to its end. `check`, `list` and `update` read
+`init` and `update` seal a SQLite or redb manifest when they close it: they
+add a digest of the whole file to its end. `check`, `list` and `update` read
 the whole file first and compare it with the seal, so damage anywhere in
 the manifest is found, also in parts no entry is read from. A sealed
 manifest can be checked without fileset too, with `redblue verify`.
@@ -478,8 +478,8 @@ is damaged and changed after it was sealed, and goes on. When the manifest
 has no seal, it warns that damage to it cannot be found: it was written with
 `--no-seal`, or by a run that did not finish.
 
-Like any warning, it makes `--fail-on-warnings` exit 1. The checksums above
-still stop the command at any damage they find in what it reads.
+Like any warning, it makes `--fail-on-warnings` exit 1. The store's own
+checks still stop the command at any damage they find in what it reads.
 `--require-seal` makes either case an error instead, with exit code 2,
 before anything is read. Use it for a manifest you know was sealed, such as
 one on archived media.
@@ -489,11 +489,13 @@ seals damage over without saying so. It then seals the manifest again when
 it closes it; `--no-seal` leaves it without one. A manifest without a seal
 gets one from the next `update` without `--no-seal`.
 
-Plain redb does not open a sealed manifest for writing. To work on one with
-other tools, remove the seal first with `redblue unseal`.
+Other tools should not write to a sealed manifest: plain redb refuses to
+open one for writing, and plain SQLite would leave its seal out of date.
+Remove the seal first with `redblue unseal`. Plain SQLite can read a sealed
+manifest as it is.
 
-SQLite and fjall manifests are not sealed yet. `--require-seal` refuses
-them.
+A fjall manifest is a directory of files, and is not sealed.
+`--require-seal` refuses it.
 
 ## Exit codes
 
