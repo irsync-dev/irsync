@@ -19,7 +19,6 @@ fn main() {
 fn Root() -> Element {
     let data = use_hook(|| Data(Rc::new(Http)));
     rsx! {
-        document::Stylesheet { href: asset!("/assets/app.css") }
         irsync_web_ui::Admin { data }
     }
 }

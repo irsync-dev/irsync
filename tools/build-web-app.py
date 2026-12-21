@@ -7,13 +7,15 @@
 crates/irsync-web/app/, which is checked in and compiled into irsync, so
 that a build of irsync needs neither dx nor Node.
 
-The stylesheet first: Tailwind CSS and daisyUI, at the versions pinned in
+First dx, at the version pinned in tools/dev-setup.py, builds the app to
+WebAssembly. Then Tailwind CSS and daisyUI, at the versions pinned in
 site/package-lock.json (npm ci runs when site/node_modules is missing or
-older than the lock), compile web/irsync-web-app/style.css on the
-site's tokens. Then dx, at the version pinned in tools/dev-setup.py, builds
-the app to WebAssembly. The build gives the same bytes on any Linux machine
-(#956): Cargo's home is written as /cargo, and web/ is a workspace of its
-own. On macOS it does not yet, so build there in a Linux container, or let
+older than the lock), compile web/irsync-web-app/style.css on the site's
+tokens into assets/app-HASH.css, which index.html links to. The build gives
+the same bytes on any Linux machine and in any folder (#956): Cargo's home
+is written as /cargo, web/ is a workspace of its own, and the stylesheet
+does not go through dx's asset!, which would write the folder it was built
+in into the WebAssembly. On macOS it does not yet, so build there in a Linux container, or let
 CI tell you.
 
 With --check nothing is written: the page is built aside and compared with
@@ -23,6 +25,7 @@ on Linux.
 """
 import argparse
 import filecmp
+import hashlib
 import os
 import re
 import shutil
@@ -74,7 +77,9 @@ def npm_tool(name):
     return path + ".cmd" if os.name == "nt" and os.path.exists(path + ".cmd") else path
 
 
-def stylesheet():
+def stylesheet(out):
+    """Compiles the stylesheet into out/assets, named by its contents so the
+    web admin may let browsers keep it, and links it from out/index.html."""
     stamp = os.path.join(SITE, "node_modules", ".package-lock.json")
     lock = os.path.join(SITE, "package-lock.json")
     if not os.path.isfile(stamp) or os.path.getmtime(lock) > os.path.getmtime(stamp):
@@ -84,16 +89,28 @@ def stylesheet():
         run(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=SITE)
     run(sys.executable, os.path.join(SITE, "tools", "gen_tokens.py"),
         os.path.join(SITE, "tokens.json"), "-o", os.path.join(SITE, "tokens.css"))
-    os.makedirs(os.path.join(APP, "assets"), exist_ok=True)
-    run(npm_tool("tailwindcss"), "-i", os.path.join(APP, "style.css"),
-        "-o", os.path.join(APP, "assets", "app.css"), "--minify")
+    css = os.path.join(WEB, "target", "app.css")
+    run(npm_tool("tailwindcss"), "-i", os.path.join(APP, "style.css"), "-o", css, "--minify")
+    with open(css, "rb") as f:
+        body = f.read()
+    name = f"app-{hashlib.sha256(body).hexdigest()[:16]}.css"
+    os.makedirs(os.path.join(out, "assets"), exist_ok=True)
+    with open(os.path.join(out, "assets", name), "wb") as f:
+        f.write(body)
+    index = os.path.join(out, "index.html")
+    with open(index, encoding="utf-8") as f:
+        html = f.read()
+    if html.count("</head>") != 1:
+        raise Fail(f"{NAME}: dx's index.html has no single </head> to link the stylesheet before")
+    html = html.replace("</head>", f'<link rel="stylesheet" href="/assets/{name}"></head>')
+    with open(index, "w", encoding="utf-8", newline="") as f:
+        f.write(html)
 
 
 def build(out):
     """Builds the page into out, which it empties first: dx adds to its
     output folder and never clears it."""
     dx = find_dx()
-    stylesheet()
     work = os.path.join(WEB, "target", "web-app-out")
     shutil.rmtree(work, ignore_errors=True)
     # dx copies from a folder of its own, which keeps every earlier build.
@@ -107,6 +124,7 @@ def build(out):
         "--out-dir", work, cwd=WEB, env=env)
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(os.path.join(work, "public"), out)
+    stylesheet(out)
 
 
 def files(top):
