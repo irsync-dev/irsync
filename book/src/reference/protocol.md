@@ -66,8 +66,9 @@ Close codes:
 | --- | --- | --- |
 | 0 | `done` | None. |
 | 0 | `path moved to a public relay`: with `relay = "connect"`, the path moved onto n0's relay mid-session (either side closes) | Redial and resume. |
+| 0 | `no listing stream`: no listing stream within 10 s after `HelloAck` | Redial and resume. |
 | 1 | `unauthorized`: the key has no grant | Final. |
-| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello` in time (20 s by default), or no listing stream within 10 s after `HelloAck`; the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
+| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello` in time (20 s by default); the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
 | 3 | `superseded`: a newer connection resumed this session | Final. |
 | 4 | `idle`: the inactivity watchdog fired, the daemon's `idle_timeout` or the client's own `--idle-timeout` | Redial and resume. |
 
@@ -532,7 +533,7 @@ States:
 | Taking over | the record is gone: the session finished meanwhile | `error` `BAD_SESSION` (`session finished`); closes with code 2 | Closed |
 | Taking over | the older host has not stopped after 30 s | no reply; drops the connection | Closed |
 | Waiting for the listing stream | the listing stream, naming this session | logs `session started` | Running |
-| Waiting for the listing stream | no listing stream within 10 s | closes with code 2 `hello timeout` | Left for a resume |
+| Waiting for the listing stream | no listing stream within 10 s | closes with code 0 `no listing stream`, which the client redials | Left for a resume |
 | Waiting for the listing stream | a listing stream naming another session, or one that fails | closes with code 2 `rejected` | Left for a resume |
 | Running | the session ends (`SessionDone`) | deletes the session's record | Ending |
 | Running | no activity for `idle_timeout` (30 minutes by default; 0: never) | closes with code 4 `idle` | Left for a resume |
