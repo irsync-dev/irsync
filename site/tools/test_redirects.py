@@ -20,7 +20,7 @@ class RedirectsTest(unittest.TestCase):
 
     def test_the_build_ships_it(self):
         build = (SITE / "build.py").read_text(encoding="utf-8")
-        copied = re.search(r'for name in \(("404\.html".*?)\):', build, re.S).group(1)
+        copied = re.search(r'for name in \(("robots\.txt".*?)\):', build, re.S).group(1)
         self.assertIn('"_redirects"', copied)
 
 
