@@ -39,7 +39,7 @@ There are four layers. They go from fast and narrow to slow and broad.
 | The receiver, the planner, delta or chunk handling | An engine test in [`crates/irsync/tests/`](../../../crates/irsync/tests). Existing ones to extend: [`tests/delta.rs`](../../../crates/irsync/tests/delta.rs), [`plan.rs`](../../../crates/irsync/tests/plan.rs), [`recv.rs`](../../../crates/irsync/tests/recv.rs), [`inplace.rs`](../../../crates/irsync/tests/inplace.rs), [`content_equal.rs`](../../../crates/irsync/tests/content_equal.rs). See [Receiving a changed file](#receiving-a-changed-file). |
 | Deletes, filters or options | An engine test: [`delete.rs`](../../../crates/irsync/tests/delete.rs), [`filter.rs`](../../../crates/irsync/tests/filter.rs), [`filters_e2e.rs`](../../../crates/irsync/tests/filters_e2e.rs), [`push_options.rs`](../../../crates/irsync/tests/push_options.rs). |
 | Code that walks or writes the tree: scan, index, metadata, links, renames | An engine test, then a stress run in both directions: `irsync-stress --direction push` and `--direction pull`. |
-| A call into the operating system, or a `Dir` operation | A test in [`dir_tests.rs`](../../../crates/irsync-platform/src/dir_tests.rs), which runs on every platform, and in [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs) for what only Windows has. See [The platform module](#the-platform-module). |
+| A call into the operating system, or a `Dir` operation | A test in [`dir_tests.rs`](../../../crates/irsync-platform/src/dir_tests.rs), which runs on every platform, and in [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs) for what only Windows has. See [Tests of the platform crate](#tests-of-the-platform-crate). |
 | What a session does between Unix and Windows | An engine test in [`mixed.rs`](../../../crates/irsync/tests/mixed.rs), or in [`windows.rs`](../../../crates/irsync/tests/windows.rs) when it needs a real Windows disk. |
 | Sessions, reconnect, resume or the transport | An engine test ([`resume.rs`](../../../crates/irsync/tests/resume.rs)), then a netstress run, for example `--profile 4g-vehicle`. |
 | Anything risky, or something a default stress run barely touches (hard links, sparse files, odd timestamps, huge listings) | A row of the [campaign matrix](bug-hunting.md#the-campaign-matrix), run with [`matrix.sh`](../../../crates/irsync-stress/tools/matrix.sh). |
@@ -202,39 +202,10 @@ of their slow tests took over a minute, and that job is the slowest in CI. A
 local run on Windows runs them. A test that checks something Windows-specific
 belongs in neither file.
 
-## The platform module
+## Tests of the platform crate
 
-Every platform-specific call irsync makes is in the
-[`irsync-platform`](../../../crates/irsync-platform/src) crate: [`lib.rs`](../../../crates/irsync-platform/src/lib.rs) holds the interface and
-the types both systems share, [`unix/`](../../../crates/irsync-platform/src/unix) the Unix code and [`windows/`](../../../crates/irsync-platform/src/windows) the
-Windows code. One of the two is built. [`platform_rule.rs`](../../../crates/irsync/tests/platform_rule.rs) fails when a file of another crate, in `src/` or `tests/`, names `nix`, `libc`,
-`std::os::unix`, `std::os::windows`, `std::os::fd`, `windows_sys` or
-`winapi_util`; the shared test helpers in `tests/common` are the
-exception. It also fails when another crate lists `nix`, `libc`,
-`windows-sys` or `winapi-util` as a dependency. (`filegen`, `fileset` and the two test harnesses have system calls of their own and are standalone tools outside irsync's crates, and are left out.) It also fails when a file in the
-`src/` of any such crate names `target_os`: a choice
-by system gets a name in the platform crate instead, such as
-`tar_writes_xattrs` or `FD_COUNT`. Tests may still be switched on or off
-by system with `#[cfg(target_os = ...)]`. `irsync` denies `unsafe` code, except one SQLite call
-for tests in `index.rs`. `Platform`
-in `lib.rs` answers what the rest of the code asks about the system it runs
-on, such as whether names fold case (`folds_case`).
-
-At its centre is `Dir`, a directory held open. Everything irsync does below a
-root goes through one, by a single name: open or create a subdirectory or
-a file, stat, read a link, list, remove, rename and hard link into another
-`Dir`, make a symlink, set a time, and on Unix a mode, an owner, a FIFO or a
-device. No operation takes a path of more than one name, and none follows
-a link. On Unix it is the `openat` family. On Windows it is a handle from
-`NtCreateFile` relative to the directory's handle, with reparse points
-never followed, and rename, delete and link act on handles. A handle keeps
-pointing at its directory whatever happens to the name, so the safety
-reasoning is the same on both. Errors come back as meanings that callers
-match on (`Cause`: link refused, not there, in use and so on), not as
-error numbers. Walking a relative path below a root is in [`fs/safe.rs`](../../../crates/irsync-engine/src/fs/safe.rs),
-written once for both on top of `Dir`.
-
-Its tests:
+[The platform crate](platform.md) says what it holds and which rule keeps
+every system call in it. Its tests:
 
 - [`dir_tests.rs`](../../../crates/irsync-platform/src/dir_tests.rs) tests each operation of `Dir` on every platform: that none
   follows a link and that each error has its meaning.
@@ -431,7 +402,7 @@ point's tag) and two in `filegen` (the same call for the tag, and
 [`fileset/src/platform/windows.rs`](../../../crates/fileset/src/platform/windows.rs) and [`filegen/src/platform/windows.rs`](../../../crates/filegen/src/platform/windows.rs). `irsync`'s Windows code keeps all of
 its unsafe blocks in [`native.rs`](../../../crates/irsync-platform/src/windows/native.rs), one small function per
 native call. Miri cannot check them, so their tests cover them, on real NTFS
-in the `windows` CI job (see [The platform module](#the-platform-module)).
+in the `windows` CI job (see [Tests of the platform crate](#tests-of-the-platform-crate)).
 
 **zizmor** looks for security problems in the GitHub workflows, such as a
 token left on disk after a checkout or a workflow with more permissions
