@@ -1,6 +1,6 @@
-/* The landing page's stylesheet: the Tailwind CSS input that site/build.sh
-   compiles into style.css. Only the classes used in index.html and 404.html
-   are kept.
+/* The stylesheet of the project's pages: the Tailwind CSS input that
+   site/build.sh compiles into style.css. Only the classes used in the pages
+   (site/pages/) and their shared parts (site/parts/) are kept.
 
    The look comes from network cabling: the colours of fibre-optic cable
    jackets (aqua multimode for the route and every action, single-mode
@@ -82,8 +82,8 @@
   font-display: fallback;
   src: url("fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
 }
-@source "./index.html";
-@source "./404.html";
+@source "./pages/*.html";
+@source "./parts/*.html";
 /* The version lines of the landing page are written by the build; their
    classes are in the tool. */
 @source "./tools/versions.py";

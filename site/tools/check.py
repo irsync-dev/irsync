@@ -439,7 +439,7 @@ def main(argv=None):
         problems += check_moved(repo, MOVED_FILES)
     if args.irsync:
         pages = sorted((repo / "book/src").rglob("*.md"))
-        pages += [repo / "site/index.html", repo / "README.md"]
+        pages += sorted((repo / "site/pages").glob("*.html")) + [repo / "README.md"]
         # The pages may use a command the help hides; its flags count too.
         known = cli_flags(args.irsync, also=documented_commands(pages))
         problems += check_flags(pages, known | hidden_flags(args.irsync))

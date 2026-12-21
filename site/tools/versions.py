@@ -305,28 +305,31 @@ def unpublished(text):
 
 
 # How often each region is on the page. prerelease: the badge and the note.
-_REGIONS = {"lines": 1, "tail": 1, "ps": 1, "channel": 1, "Channel": 1, "prerelease": 2}
+# The landing page has them all; the other pages only the badge in the
+# header (site/parts/header.html).
+LANDING = {"lines": 1, "tail": 1, "ps": 1, "channel": 1, "Channel": 1, "prerelease": 2}
+HEADER = {"channel": 1, "prerelease": 1}
 
 
-def _fill(html, name, fill):
+def _fill(html, name, fill, regions, page):
     """Replace every `versions:NAME` region of `html`, markers included.
 
     `fill` gets what the region holds and returns what takes its place. The
-    page must hold the region as often as _REGIONS says, with every marker
+    page must hold the region as often as `regions` says, with every marker
     paired: a lost marker would let one region run on to the next one's end.
     """
     opening, closing = f"<!-- versions:{name} -->", f"<!-- /versions:{name} -->"
     n = html.count(opening)
     if n == 0:
-        raise VersionsError(f"site/index.html: marker {name} not found")
-    if n != _REGIONS[name] or html.count(closing) != n:
+        raise VersionsError(f"{page}: marker {name} not found")
+    if n != regions[name] or html.count(closing) != n:
         raise VersionsError(
-            f"site/index.html: marker {name} found {n} times, expected {_REGIONS[name]}, "
+            f"{page}: marker {name} found {n} times, expected {regions[name]}, "
             f"with {html.count(closing)} closing")
     region = re.compile(re.escape(opening) + "(.*?)" + re.escape(closing), re.DOTALL)
     html, done = region.subn(lambda m: fill(m.group(1)), html)
     if done != n:
-        raise VersionsError(f"site/index.html: marker {name} is not paired up")
+        raise VersionsError(f"{page}: marker {name} is not paired up")
     return html
 
 
@@ -335,8 +338,9 @@ def _day(iso):
     return f"{int(day)} {_MONTHS[int(month) - 1]} {year}"
 
 
-def render(html, shown):
-    """The landing page `html` with its `versions:` regions filled in.
+def render(html, shown, regions=LANDING, page="site/pages/index.html"):
+    """The page `html` with its `versions:` regions filled in: those of
+    `regions` (LANDING or HEADER), each as often as it says, and no other.
 
     lines       one line per shown version
     tail        the end of the install command, for the main version
@@ -351,20 +355,29 @@ def render(html, shown):
         _LINE.format(channel=s.channel, label=s.channel.capitalize(), tail=_TAIL[s.channel],
                      version=s.version, date=_day(s.date))
         for s in shown)
-    html = _fill(html, "lines", lambda _: lines)
-    html = _fill(html, "tail", lambda _: _TAIL.get(main, "sh"))
-    html = _fill(html, "ps", lambda _: _PS.get(main, _PS["stable"]))
     # The names are checked on the whole page first: a dropped prerelease
     # region takes its channel markers with it.
-    html = _fill(html, "channel", lambda _: main if pre else "")
-    html = _fill(html, "Channel", lambda _: main.capitalize() if pre else "")
-    return _fill(html, "prerelease", lambda inner: inner if pre else "")
+    fills = {"lines": lambda _: lines,
+             "tail": lambda _: _TAIL.get(main, "sh"),
+             "ps": lambda _: _PS.get(main, _PS["stable"]),
+             "channel": lambda _: main if pre else "",
+             "Channel": lambda _: main.capitalize() if pre else "",
+             "prerelease": lambda inner: inner if pre else ""}
+    for name, fill in fills.items():
+        if name in regions:
+            html = _fill(html, name, fill, regions, page)
+    left = re.search(r"<!-- /?versions:\w+ -->", html)
+    if left:
+        raise VersionsError(f"{page}: {left.group(0)} is not a region of this page")
+    return html
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The release versions on the landing page, and the books.")
     sub = ap.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("render", help="write the release versions into the landing page")
+    p = sub.add_parser("render", help="write the release versions into a page")
+    p.add_argument("--header", action="store_true",
+                   help="a page other than the landing page: only the badge in its header")
     p.add_argument("repo", type=Path)
     p.add_argument("src", type=Path)
     p.add_argument("dst", type=Path)
@@ -379,7 +392,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.command == "render":
-            page = render(args.src.read_text(encoding="utf-8"), pick(from_git(args.repo)))
+            page = render(args.src.read_text(encoding="utf-8"), pick(from_git(args.repo)),
+                          HEADER if args.header else LANDING, args.src.name)
             args.dst.write_text(page, encoding="utf-8")
         elif args.command == "books":
             sys.stdout.write(books_text(books(releases(args.repo), *head(args.repo))))

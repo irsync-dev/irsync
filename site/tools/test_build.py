@@ -23,7 +23,7 @@ class BuildMdbookVersionTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="site-build-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for f in ["site/build.sh", "site/build.py", "site/tools/book_tools.py",
-                  ".github/workflows/site.yml"]:
+                  "site/tools/parts.py", ".github/workflows/site.yml"]:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, f)), exist_ok=True)
             shutil.copy(ROOT / f, os.path.join(self.tmp, f))
         with open(os.path.join(self.tmp, "site", "tools", "gen_tokens.py"), "w") as f:
