@@ -133,7 +133,7 @@ impl Connected {
 pub async fn connect(
     host: &str,
     opts: &SyncOptions,
-    say: &dyn Fn(&str),
+    say: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<Connected> {
     let paths = Paths::resolve(opts.config.as_deref());
     let config = Config::load(&paths)?;

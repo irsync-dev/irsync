@@ -1227,6 +1227,31 @@ What was looked at and left:
   link it cut thread switches by another 7% but no CPU (89.9 s), so it is
   not used.
 
+### 17. The client's sync runs as a task, not on the main thread (2026-12-21)
+
+A push of the 2.5 GB tree from aragorn (one CPU) to gimli switched the
+client's threads 1.4 million times, 22 per file, for about 13% of its
+CPU. Issue [#384](https://github.com/irsync-dev/irsync/issues/384). A
+record of where the threads blocked (`perf` on the `context-switches`
+event, a glibc build with frame pointers) put a fifth of them on the
+main thread: the command line ran the whole sync inside `block_on`, so
+each wake-up of the sync woke the main thread, which handed the work on
+to a worker. The sync is now a task of its own on the workers, and the
+main thread waits for it once.
+
+aragorn to gimli, 6 rounds in turn:
+
+| | Client CPU, median | Thread switches | Push time, median |
+| --- | --- | --- | --- |
+| Before | 150.0 s | 1,383,000 | 217 s |
+| **After** | **149.4 s** | **847,000** | 216 s |
+
+Paired by round, the client used 5 to 9 s less CPU in 4 of the 6 (about
+3.5%), 5 s more in one, and one round was slow throughout (331 s). The
+switches fell by the same 39% in every round. The rest of the switches
+are the workers and disk threads going idle and coming back, and disk
+reads.
+
 ## Consequences
 
 ### What gets better
@@ -1277,6 +1302,8 @@ What was looked at and left:
   found in the index up to 500 ms later (decision 15).
 - A push of many small files makes the daemon switch threads about a
   quarter less often, for about 7% less CPU (decision 16).
+- A push switches the client's threads about 40% less often, for at
+  most a few percent less CPU (decision 17).
 - A daemon on Linux spends about a tenth of its CPU in a large push on
   musl's handling of large blocks (decision 14).
 

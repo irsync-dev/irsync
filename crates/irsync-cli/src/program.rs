@@ -335,8 +335,21 @@ fn run_sync_or_listing(args: &Args, opts: &SyncOptions, listing: bool) -> i32 {
             tokio::spawn(r.run(bus.subscribe(), None))
         };
         let start = Instant::now();
-        let operands = args.sync_args().operands();
-        let result = irsync_client::sync(&operands, opts, &bus, &|line| log.eprintln(line)).await;
+        // The sync runs as a task of its own, on the runtime's workers. Run
+        // here, inside `block_on`, every wake-up of it would wake the main
+        // thread and hand its work over to a worker: on a push of many
+        // small files, a fifth of the client's thread switches (#384).
+        let sync = {
+            let operands = args.sync_args().operands();
+            let (opts, bus, log) = (opts.clone(), bus.clone(), log.clone());
+            tokio::spawn(async move {
+                irsync_client::sync(&operands, &opts, &bus, &|line| log.eprintln(line)).await
+            })
+        };
+        let result = match sync.await {
+            Ok(r) => r,
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        };
         // Every session has dropped its sender clone: the reporter drains and stops.
         drop(bus);
         let reporter = task.await.ok();

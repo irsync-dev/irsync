@@ -92,7 +92,7 @@ pub async fn sync(
     operands: &Operands,
     opts: &SyncOptions,
     bus: &EventBus,
-    say: &dyn Fn(&str),
+    say: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<Totals> {
     let Operands {
         srcs,
@@ -425,7 +425,7 @@ fn path_message(before: Option<ConnState>, now: ConnState) -> &'static str {
 pub async fn list_exports(
     operand: &str,
     opts: &SyncOptions,
-    say: &dyn Fn(&str),
+    say: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<Vec<ExportEntry>> {
     let Location::Remote { host, .. } = Location::parse_listed(operand)? else {
         bail!("internal: a listing takes a remote operand");
@@ -449,7 +449,7 @@ pub async fn pair_with_code(
     code: &irsync_engine::invite_code::Code,
     client_name: &str,
     opts: &SyncOptions,
-    say: &dyn Fn(&str),
+    say: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<irsync_proto::v1::Paired> {
     let mut opts = opts.clone();
     if !code.addresses.is_empty() {
@@ -501,7 +501,7 @@ pub async fn check_paired(
     host: &str,
     opts: &SyncOptions,
     limit: std::time::Duration,
-    say: &dyn Fn(&str),
+    say: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<()> {
     let c = connect(host, opts, say).await?;
     let checked = check_over(&c, &format!("{host}:"), limit).await;
