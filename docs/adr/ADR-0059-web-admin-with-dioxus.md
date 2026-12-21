@@ -353,6 +353,13 @@ keyboard use. The page itself needs script; it is an app.
   `Cargo.lock`, like `fuzz/`. In the main workspace, features and crate
   hashes differed by host system, and the build did not give the same
   bytes everywhere (#956).
+- Three more things leaked the build machine into the bytes, and
+  `tools/build-web-app.py` works around each. Cargo hashes the path of a
+  crate outside the workspace, so `web/irsync-web-api` builds the shared
+  types' source from inside it. Cargo also hashes the path of `dx`, which
+  wraps rustc for the workspace's crates, so `dx` runs from a fixed folder
+  in `/tmp`. And `dx`'s `asset!` writes the source folder into the
+  WebAssembly, so the script links the stylesheet itself.
 - The app is built to WebAssembly with `dx` at a version pinned in
   `tools/dev-setup.py`, like every other tool (ADR-0030). Its stylesheet
   is built with the site's Tailwind and daisyUI, from the site's
