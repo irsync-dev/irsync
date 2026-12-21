@@ -13,7 +13,8 @@ site/package-lock.json (npm ci runs when site/node_modules is missing or
 older than the lock), compile web/irsync-web-app/style.css on the site's
 tokens into assets/app-HASH.css, which index.html links to. The build gives
 the same bytes on any Linux machine and in any folder (#956): Cargo's home
-is written as /cargo, web/ is a workspace of its own, and the stylesheet
+is written as /cargo, web/ is a workspace of its own that builds
+irsync-web-api inside it (web/irsync-web-api), and the stylesheet
 does not go through dx's asset!, which would write the folder it was built
 in into the WebAssembly. On macOS it does not yet, so build there in a Linux container, or let
 CI tell you.
