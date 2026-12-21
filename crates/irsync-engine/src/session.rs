@@ -114,6 +114,17 @@ pub(crate) fn record_hash_wait(m: &Meter, since: Option<std::time::Instant>) {
 }
 
 /// Records a transferred file: its size, and the time from its first request to its DONE.
+/// The message a panic carried (`panic!` with a literal or a format), or
+/// a placeholder for any other payload.
+pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    match payload.downcast::<String>() {
+        Ok(s) => *s,
+        Err(p) => p
+            .downcast_ref::<&str>()
+            .map_or_else(|| "(no message)".to_string(), |s| (*s).to_string()),
+    }
+}
+
 pub(crate) fn record_file(m: &Meter, since: Option<std::time::Instant>, size: u64) {
     let Some(t) = since else { return };
     metrics::histogram!("irsync_file_transfer_seconds", m.labels())

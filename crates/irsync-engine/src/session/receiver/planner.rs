@@ -1478,6 +1478,10 @@ pub(super) async fn plan(
     local: mpsc::Receiver<Listed>,
     prior: Prior,
 ) {
+    #[cfg(feature = "test-hooks")]
+    if ctx.hooks.panic_planner {
+        panic!("test hook: the planner panics");
+    }
     let phase = ctx.phase(PhaseKind::Plan);
     plan_listings(ctx, out, events, peer, local, prior)
         .instrument(phase.span().clone())

@@ -195,6 +195,9 @@ pub(super) enum Ev<M> {
     WriterFailed(String),
     /// The peer broke a rule of the protocol.
     ProtocolError(String),
+    /// A task of this side panicked: a bug, not the link, so the session
+    /// fails for good rather than being redialled (#810).
+    Crashed(String),
     /// Role-specific task completion.
     Recv(super::receiver::Done),
     Send(super::sender::Done),

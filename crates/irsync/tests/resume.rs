@@ -279,6 +279,27 @@ async fn a_failed_listing_stream_resumes() {
 /// On tokio's paused clock over a clean link (`test-wan`), so the time
 /// it takes is irsync's own waits, not how busy the machine is (#705).
 #[cfg(feature = "netsim")]
+/// A bug in the client's planner (a pull) ends the run at once, with the
+/// panic's message: it is not a lost connection, and a redial would only
+/// hit it again (#810).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_planner_panic_is_not_redialled() {
+    within60(async {
+        let h = Harness::new().await;
+        fs::write(h.src(Flow::Pull).join("f"), data(1024, 3)).unwrap();
+        let mut local = h.local_side();
+        local.hooks.panic_planner = true;
+        let (out, reconnects) = h
+            .run_reconnect(&archive_opts(), Flow::Pull, fast(), local)
+            .await;
+        let err = format!("{:#}", out.expect_err("the planner panicked"));
+        assert!(err.contains("planner panicked"), "{err}");
+        assert!(err.contains("test hook"), "{err}");
+        assert_eq!(reconnects, 0, "{err}");
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
     use irsync_engine::net::netsim::ProfileName;
