@@ -22,6 +22,7 @@ use irsync_engine::config::settings::Settings;
 use irsync_web_api as api;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
+use tower_http::compression::CompressionLayer;
 
 use crate::backoff::Backoff;
 use crate::code::SetupCode;
@@ -279,9 +280,16 @@ async fn serve(tcp: TcpStream, peer: SocketAddr, tls: Option<TlsAcceptor>, route
 }
 
 fn router(app: Arc<App>) -> Router {
-    Router::new()
+    // The page and its assets go out compressed (brotli or gzip) when the
+    // browser takes it: the WebAssembly shrinks to about a third. The
+    // API's answers do not, since they can carry secrets and compressing
+    // those beside text an attacker chooses can leak them (BREACH).
+    let page = Router::new()
         .route("/", get(page::index))
         .route("/assets/{name}", get(page::asset))
+        .layer(CompressionLayer::new());
+    Router::new()
+        .merge(page)
         .route(api::STATE, get(state))
         .route(api::SETUP, post(setup))
         .route(api::LOGIN, post(login))

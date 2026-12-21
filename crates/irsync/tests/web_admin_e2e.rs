@@ -208,7 +208,21 @@ fn send(
     body: Option<&str>,
     content_type: &str,
 ) -> Answer {
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    send_with(via, method, path, cookie, body, content_type, "")
+}
+
+/// `send`, with `extra` header lines (each ending in CRLF).
+fn send_with(
+    via: &Via,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<&str>,
+    content_type: &str,
+    extra: &str,
+) -> Answer {
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{extra}");
     if let Some(c) = cookie {
         req.push_str(&format!("Cookie: {c}\r\n"));
     }
@@ -262,6 +276,52 @@ fn send(
 
 fn get(via: &Via, path: &str, cookie: Option<&str>) -> Answer {
     send(via, "GET", path, cookie, None, "application/json")
+}
+
+/// A GET from a browser that takes the encodings `accept`.
+fn get_encoded(via: &Via, path: &str, cookie: Option<&str>, accept: &str) -> Answer {
+    let extra = format!("Accept-Encoding: {accept}\r\n");
+    send_with(via, "GET", path, cookie, None, "application/json", &extra)
+}
+
+/// The page and its assets go out compressed when the browser takes it
+/// (#1036), and keep their caching and security headers.
+fn assert_compressed(via: &Via, paths: &[&str]) {
+    for path in paths {
+        assert_eq!(
+            get(via, path, None).header("content-encoding"),
+            None,
+            "{path}"
+        );
+        for (accept, want) in [("br", "br"), ("gzip", "gzip"), ("gzip, br", "br")] {
+            let a = get_encoded(via, path, None, accept);
+            assert_eq!(a.status, 200, "{path}");
+            assert_eq!(a.header("content-encoding"), Some(want), "{path} {accept}");
+            assert!(
+                a.header("vary")
+                    .is_some_and(|v| v.to_ascii_lowercase().contains("accept-encoding")),
+                "{path}: {a:?}"
+            );
+            assert_eq!(a.header("x-frame-options"), Some("DENY"), "{path}");
+            assert!(a.header("content-security-policy").is_some(), "{path}");
+            let cache = a.header("cache-control").unwrap_or_default();
+            if path.starts_with("/assets/") {
+                assert!(cache.contains("immutable"), "{path}: {cache}");
+            } else {
+                assert_eq!(cache, "no-store", "{path}");
+            }
+        }
+    }
+}
+
+/// The API's answers are never compressed: they can carry secrets
+/// (BREACH).
+fn assert_not_compressed(via: &Via, paths: &[&str], cookie: Option<&str>) {
+    for path in paths {
+        let a = get_encoded(via, path, cookie, "br, gzip");
+        assert_eq!(a.status, 200, "{path}: {}", a.body);
+        assert_eq!(a.header("content-encoding"), None, "{path}");
+    }
 }
 
 fn post(via: &Via, path: &str, cookie: Option<&str>, body: serde_json::Value) -> Answer {
@@ -404,9 +464,12 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert!(js
         .header("cache-control")
         .is_some_and(|c| c.contains("immutable")));
-    let wasm = get(&via, &asset_named(&js.body, ".wasm"), None);
+    let wasm_path = asset_named(&js.body, ".wasm");
+    let wasm = get(&via, &wasm_path, None);
     assert_eq!(wasm.status, 200);
     assert_eq!(wasm.header("content-type"), Some("application/wasm"));
+    assert_compressed(&via, &["/", &script, &wasm_path]);
+    assert_not_compressed(&via, &["/api/state"], None);
     assert_eq!(get(&via, "/assets/nothing.js", None).status, 404);
 
     // A change must come as JSON: a form from another site cannot.
@@ -469,6 +532,7 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(s.json()["daemon_id"], daemon);
     assert_eq!(s.json()["folders"][0]["name"], "photos");
     assert_eq!(get(&via, "/api/view", None).status, 401);
+    assert_not_compressed(&via, &["/api/state", "/api/view"], Some(&cookie));
 
     // Out, and in again.
     let out = post(&via, "/api/logout", Some(&cookie), serde_json::json!({}));
