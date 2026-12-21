@@ -612,7 +612,7 @@ manifest for writing, no other program can read it either, and a `check`,
 ### Manifests from the other platform family
 
 A manifest has a `platform` key, `unix` or `windows`. `init` writes it and
-`update` keeps it, in all three backends. A manifest without the key is
+`update` keeps it, in both backends. A manifest without the key is
 refused: `manifest meta key 'platform' missing`.
 
 A `platform` value other than `unix` or `windows` is refused: `manifest
