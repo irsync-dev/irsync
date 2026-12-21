@@ -14,9 +14,9 @@ older than the lock), compile web/irsync-web-app/style.css on the site's
 tokens into assets/app-HASH.css, which index.html links to. The build gives
 the same bytes on any Linux machine and in any folder (#956): Cargo's home
 is written as /cargo, web/ is a workspace of its own that builds
-irsync-web-api inside it (web/irsync-web-api), and the stylesheet
-does not go through dx's asset!, which would write the folder it was built
-in into the WebAssembly. On macOS it does not yet, so build there in a Linux container, or let
+irsync-web-api inside it (web/irsync-web-api), dx runs from the same
+path everywhere, and the stylesheet does not go through dx's asset!, which
+would write the folder it was built in into the WebAssembly. On macOS it does not yet, so build there in a Linux container, or let
 CI tell you.
 
 With --check nothing is written: the page is built aside and compared with
@@ -30,6 +30,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -73,6 +74,32 @@ def find_dx():
     raise Missing(f"{NAME}: needs dx {pin}: tools/dev-setup.sh installs it")
 
 
+def fixed_dx(dx):
+    """A copy of dx at the same path on every machine. dx has Cargo run it
+    around rustc for the workspace's crates (RUSTC_WORKSPACE_WRAPPER), and
+    Cargo mixes that path into those crates' hashes, which reach the
+    WebAssembly through their symbols. The folder must be the user's own and
+    closed to others: what runs from it builds the page."""
+    if not hasattr(os, "getuid"):
+        return dx
+    folder = f"/tmp/irsync-web-app-dx-{dx_pin()}"
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise Fail(f"{NAME}: {folder} must be a folder of your own that nobody else may write "
+                   "to; remove it and run again")
+    copy = os.path.join(folder, "dx")
+    if not (os.path.isfile(copy) and filecmp.cmp(dx, copy, shallow=False)):
+        part = f"{copy}.{os.getpid()}"
+        shutil.copyfile(dx, part)
+        os.chmod(part, 0o700)
+        os.replace(part, copy)
+    return copy
+
+
 def npm_tool(name):
     path = os.path.join(SITE, "node_modules", ".bin", name)
     return path + ".cmd" if os.name == "nt" and os.path.exists(path + ".cmd") else path
@@ -111,7 +138,7 @@ def stylesheet(out):
 def build(out):
     """Builds the page into out, which it empties first: dx adds to its
     output folder and never clears it."""
-    dx = find_dx()
+    dx = fixed_dx(find_dx())
     work = os.path.join(WEB, "target", "web-app-out")
     shutil.rmtree(work, ignore_errors=True)
     # dx copies from a folder of its own, which keeps every earlier build.
