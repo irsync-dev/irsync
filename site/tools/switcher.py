@@ -21,9 +21,11 @@ on irsync.org, which changes only when staging is promoted. The promote
 leaves dev/ out of irsync.org. With --local, for a build served on this
 machine (site/serve.sh), the links stay inside the build instead.
 
-The landing page (SITE_DIR/index.html) gets the same switcher, between its
-`<!-- switcher -->` markers, with links to each book's title page and the
-main version's channel ticked, as in /book/.
+The site's own pages (the landing page SITE_DIR/index.html, the 404 page
+and the tool pages such as fileset/index.html; see site/pages/) get the same
+switcher in their header, between its `<!-- switcher -->` markers, with
+links to each book's title page and the main version's channel ticked, as
+in /book/.
 
 Usage: switcher.py [--local] SITE_DIR    (SITE_DIR holds VERSIONS and the books)
 """
@@ -138,16 +140,34 @@ def insert(page_html, menu_html):
 _LANDING = re.compile(r"<!-- switcher -->.*?<!-- /switcher -->", re.DOTALL)
 
 
-def landing(page_html, menu_html):
-    """The landing page with the menu in place of its switcher markers."""
+def landing(page_html, menu_html, name="index.html"):
+    """A page of the site's own (`name`) with the menu in place of its
+    switcher markers."""
     if len(_LANDING.findall(page_html)) != 1:
-        raise SwitcherError("index.html: expected one <!-- switcher --> ... <!-- /switcher --> pair")
+        raise SwitcherError(f"{name}: expected one <!-- switcher --> ... <!-- /switcher --> pair")
     return _LANDING.sub(lambda _: menu_html, page_html)
+
+
+def own_pages(site_dir, books):
+    """{path: `up`} for the site's own pages in SITE_DIR, those outside the
+    books (`books`): each HTML file at the top, and DIR/index.html of a
+    folder that is not a book, when it has the switcher markers. `up`
+    leads from the page to the site's root, for a --local build; the 404
+    page is served at any depth, so it gets "/"."""
+    found = {}
+    for f in sorted([*site_dir.glob("*.html"), *site_dir.glob("*/index.html")]):
+        name = f.relative_to(site_dir).as_posix()
+        if f.parent != site_dir and f.parent.name in books:
+            continue
+        # The landing page must have them; without, the build stops.
+        if name == "index.html" or "<!-- switcher -->" in f.read_text(encoding="utf-8"):
+            found[name] = "/" if name == "404.html" else ("" if f.parent == site_dir else "../")
+    return found
 
 
 def apply(site_dir, local=False):
     """Add the switcher to every page of every book in SITE_DIR/VERSIONS,
-    and to the landing page SITE_DIR/index.html when there is one. With
+    and to the site's own pages (`own_pages`). With
     `local`, the links stay inside the build (see `menu`)."""
     site_dir = Path(site_dir)
     try:
@@ -174,11 +194,12 @@ def apply(site_dir, local=False):
                 raise SwitcherError(f"{path}/{page}: {e}") from e
             if after != before:
                 f.write_text(after, encoding="utf-8")
-    page = site_dir / "index.html"
-    if page.is_file():
-        # Each link goes to a book's title page: the landing page is in none.
+    for name, up in own_pages(site_dir, set(paths)).items():
+        # Each link goes to a book's title page: these pages are in none.
+        page = site_dir / name
         html_ = landing(page.read_text(encoding="utf-8"),
-                        menu(found, ticked(text, "book"), "index.html", {}, up="", local=local))
+                        menu(found, ticked(text, "book"), "index.html", {}, up=up, local=local),
+                        name)
         page.write_text(html_, encoding="utf-8")
 
 

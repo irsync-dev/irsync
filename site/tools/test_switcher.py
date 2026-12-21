@@ -171,6 +171,40 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("irsync@bbbbbbb", page)
         self.assertEqual(check.check_links(self.site), [])
 
+    def test_the_other_pages_of_the_site(self):
+        (self.site / "VERSIONS").write_text(TODAY, encoding="utf-8")
+        bar = '<html><body><div class="right-buttons"></div></body></html>\n'
+        for book in ("book", "beta", "alpha", "dev"):
+            (self.site / book).mkdir()
+            (self.site / book / "index.html").write_text(bar, encoding="utf-8")
+        marked = "<ul><li><!-- switcher -->x<!-- /switcher --></li></ul>\n"
+        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html"):
+            (self.site / name).parent.mkdir(exist_ok=True)
+            (self.site / name).write_text(marked, encoding="utf-8")
+        # A folder of other files is left alone.
+        (self.site / "fonts").mkdir()
+        (self.site / "fonts" / "index.html").write_text("<p>no header</p>\n", encoding="utf-8")
+        switcher.apply(self.site)
+        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html"):
+            page = (self.site / name).read_text(encoding="utf-8")
+            self.assertNotIn("switcher -->", page, name)
+            self.assertEqual(set(links(page)), {url(p, "") for p in ("beta", "alpha", "dev")}, name)
+        self.assertEqual((self.site / "fonts" / "index.html").read_text(encoding="utf-8"),
+                         "<p>no header</p>\n")
+
+    def test_local_links_lead_to_the_root_from_each_page(self):
+        (self.site / "VERSIONS").write_text(TODAY, encoding="utf-8")
+        self.assertEqual(switcher.own_pages(self.site, set()), {})
+        (self.site / "other.html").write_text("<p>no header</p>\n", encoding="utf-8")
+        marked = "<!-- switcher --><!-- /switcher -->\n"
+        for name in ("index.html", "404.html", "fileset/index.html"):
+            (self.site / name).parent.mkdir(exist_ok=True)
+            (self.site / name).write_text(marked, encoding="utf-8")
+        (self.site / "beta").mkdir()
+        (self.site / "beta" / "index.html").write_text(marked, encoding="utf-8")
+        self.assertEqual(switcher.own_pages(self.site, {"beta"}),
+                         {"404.html": "/", "index.html": "", "fileset/index.html": "../"})
+
     def test_landing_page_without_markers_stops(self):
         with self.assertRaisesRegex(switcher.SwitcherError, "index.html"):
             switcher.landing("<p>no markers</p>", "<M>")
