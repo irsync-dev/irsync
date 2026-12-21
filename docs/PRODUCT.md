@@ -74,12 +74,80 @@ Three claims together, none leading:
 
 ## Brand Commitments
 
-- Name: `irsync`, always lower case. The companion tool is `fileset`.
+- Name: `irsync`, always lower case. The companion tool is `fileset`; the
+  project's other tool is `filegen`. Both are lower case too.
 - Voice: short sentences, plain words, for people who use irsync and have
   not read the code. Flags and config keys are written as the user types
   them.
 - MIT licence. Built by Michael Wildpaner. Connections powered by iroh,
   credited by name.
+
+## The Other Tools
+
+irsync.org has a page for each tool that people use outside the project:
+`/fileset/` and `/filegen/` (ADR-0063). What each page may claim is set
+here, under the same rules as irsync's: show the command, link every claim
+to the book page that proves it, and make nothing up.
+
+### fileset
+
+- **Who it is for:** people who need proof that a copy is exact (the third
+  group under Users). They check copies made by irsync, rsync, rclone or
+  any other tool, backups, and data sets in storage for bitrot.
+- **What it is:** `fileset` records a manifest of a tree (each file's
+  checksum and metadata, in `.fileset.sqlite` at the top of the tree) and
+  later checks a tree against it. It lists every difference and changes
+  nothing.
+- **It may claim:**
+  - It finds lost, changed and added files and changed metadata, in a copy
+    or in the same tree later (`book/fileset/introduction.md`,
+    `book/fileset/how-it-works.md`).
+  - It does not need irsync, and checks copies made by other tools
+    (`book/fileset/verify-other-tools.md`).
+  - It shares no code with irsync for what it records and checks, so a
+    check does not repeat the copy's mistakes; the one shared part is the
+    wildcard matcher of `fileset list` (`book/fileset/introduction.md`).
+  - It finds bitrot (`book/fileset/bitrot.md`).
+  - It is installed with irsync, by every install route irsync has, and on
+    its own with `cargo install fileset`
+    (`book/fileset/introduction.md#install`).
+- **It must not claim:** that it repairs anything; that it catches what
+  `book/fileset/how-it-works.md` says it cannot; speed figures or
+  comparisons with other checkers (none have been measured for
+  publication).
+
+### filegen
+
+- **Who it is for:** people who build filesystems, or programs that must
+  handle real file trees: archivers, backup and transfer tools. They need a
+  tree in a complex state that comes out the same on every run, and that
+  changes over time the way real use changes it.
+- **What it is:** `filegen` applies a sequence of filesystem operations
+  (create, append, truncate, rename, symlinks, hard links, chmod, mtimes,
+  holes, removing subtrees and more) to a directory tree, every choice and
+  every byte drawn from a seed. It logs and times each step and can resume
+  a run from its saved state. In this project it is the half of the stress
+  loop that changes the tree.
+- **It may claim:**
+  - The same seed gives the same sequence of operations and the same bytes,
+    on the same kind of system (Unix, or Windows with the same
+    capabilities), with the same version of filegen
+    (`book/contributing/filegen-internals.md`, "The seed" and
+    "Platforms").
+  - A run stopped and resumed from its state file ends as a run that never
+    stopped, if nobody changed the tree in between ("Resume" there).
+  - Every step is logged with its timing, so a run is also a performance
+    trace of the filesystem under test (`book/contributing/filegen.md`).
+  - Linux, macOS and Windows (NTFS, ReFS, FAT32, exFAT), with fewer
+    operations on Windows ("On Windows" in `book/contributing/filegen.md`).
+  - It is installed with `cargo install filegen`; it is not in the
+    release archives or packages.
+- **It must not claim:** that the same seed gives the same tree across
+  filegen versions (older state files are refused for that reason), or
+  between Unix and Windows; any user, benchmark or bug it found outside
+  this project; that it models a particular real-world workload.
+- Its documentation is in the contributor guide for now. The page links
+  there, through the released book.
 
 ## Evidence on Hand
 
