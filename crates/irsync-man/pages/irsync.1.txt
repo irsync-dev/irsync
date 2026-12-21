@@ -435,7 +435,9 @@ rsync spelling, different meaning.
 
   Extend a destination file that is shorter than the source with the source's
   tail, trusting what is already there. A destination that is not shorter is
-  skipped.
+  skipped. If the destination changes after irsync planned to extend it, the
+  file fails (exit 23) and is left as it was: run again, or without --append,
+  to repair it.
 
 --append-verify
 
