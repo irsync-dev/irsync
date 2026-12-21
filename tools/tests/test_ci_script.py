@@ -1082,6 +1082,31 @@ class QuickTests(unittest.TestCase):
         self.git("checkout", "-q", "work")
         self.assertEqual(self.quick()[0][2:], [self.units("low")])
 
+    def test_programs_the_unit_tests_run_are_built_first(self):
+        self.put("crates/stress/Cargo.toml", '[package]\nname = "irsync-stress"\n')
+        self.put("crates/stress/src/lib.rs")
+        self.commit()
+        self.put("crates/stress/src/lib.rs")
+        ran, _, failed = self.quick(base="work")
+        self.assertFalse(failed)
+        self.assertEqual(ran[2:], [
+            ["cargo", "build", "--locked", "--workspace", "--all-features", "--bin", "filegen"],
+            self.units("irsync-stress"),
+        ])
+
+    def test_unit_programs_names_every_program_the_stress_tests_run(self):
+        # The stress crate finds its programs with workspace_bin("NAME"): a
+        # new one there needs its line in UNIT_PROGRAMS, or quick fails in
+        # a new worktree (#1074).
+        found = set()
+        for here, _, names in os.walk(os.path.join(ROOT, "crates", "irsync-stress", "src")):
+            for name in names:
+                if name.endswith(".rs"):
+                    with open(os.path.join(here, name), encoding="utf-8") as f:
+                        found |= set(re.findall(r'workspace_bin\("([\w-]+)"\)', f.read()))
+        self.assertTrue(found)
+        self.assertEqual(found, set(self.ci.UNIT_PROGRAMS["irsync-stress"]))
+
     def test_an_unknown_base_fails(self):
         ran, _, failed = self.quick(base="nowhere")
         self.assertTrue(failed)
