@@ -222,9 +222,6 @@ async fn connection_drop_mid_transfer_completes_byte_exact() {
     .await;
 }
 
-/// On tokio's paused clock over a clean link (`test-wan`), so the time
-/// it takes is irsync's own waits, not how busy the machine is (#705).
-#[cfg(feature = "netsim")]
 /// A push whose connection is lost just as the daemon finished, before
 /// the client read `SessionDone`: the client redials and resumes the
 /// finished session, rather than being told `BAD_SESSION` and running a
@@ -255,6 +252,9 @@ async fn a_push_lost_at_session_done_resumes() {
     .await;
 }
 
+/// On tokio's paused clock over a clean link (`test-wan`), so the time
+/// it takes is irsync's own waits, not how busy the machine is (#705).
+#[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
     use irsync_engine::net::netsim::ProfileName;
