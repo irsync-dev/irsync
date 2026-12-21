@@ -28,9 +28,23 @@ class FillTests(unittest.TestCase):
                          "https://irsync.org/", "p.html")
         self.assertEqual(out, '<link href="https://irsync.org/style.css">\n')
 
+    def test_assets_have_a_root_of_their_own(self):
+        part = {"head": '<link href="{{assets}}style.css"><a href="{{root}}book/">\n'}
+        out = parts.fill("<!-- part:head -->\n", part, "https://irsync.org/", "p.html", assets="")
+        self.assertEqual(out, '<link href="style.css"><a href="https://irsync.org/book/">\n')
+        out = parts.fill("<!-- part:head -->\n", part, "/", "p.html")
+        self.assertEqual(out, '<link href="/style.css"><a href="/book/">\n')
+
     def test_blank_lines_get_no_indent(self):
         out = parts.fill("    <!-- part:x -->\n", {"x": "<a>\n\n</a>\n"}, "/", "p.html")
         self.assertEqual(out, "    <a>\n\n    </a>\n")
+
+    def test_current_page_is_marked(self):
+        part = {"nav": '<a href="/fileset/"{{current:fileset}}>f</a><a href="/"{{current:index}}>i</a>\n'}
+        out = parts.fill("<!-- part:nav -->\n", part, "/", "fileset.html")
+        self.assertEqual(out, '<a href="/fileset/" aria-current="page">f</a><a href="/">i</a>\n')
+        out = parts.fill("<!-- part:nav -->\n", part, "/", "404.html")
+        self.assertNotIn("aria-current", out)
 
     def test_unknown_part_fails(self):
         with self.assertRaisesRegex(parts.PartsError, "p.html: no part named nav"):

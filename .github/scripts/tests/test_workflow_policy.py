@@ -393,6 +393,23 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn("tools/ci.sh script-tests", [s.get("run", "").strip() for s in job["steps"]])
         self.assertIn("windows-scripts", j["ci-result"]["needs"])
 
+    def test_a_draft_runs_no_ci(self):
+        # A draft skips `changes`, and so every job that needs it (all but
+        # ci-result, see test_a_wrong_adr_number_stops_every_other_job).
+        # ci-result then fails rather than pass on skipped jobs, so that
+        # code-changed.sh and already-tested.sh never take it as tested.
+        # Marking a draft ready starts a run, and so does turning it back to
+        # draft, which cancels the one that runs.
+        on = triggers(self.ci)
+        self.assertEqual(set(on["pull_request"]["types"]),
+                         {"opened", "synchronize", "reopened", "ready_for_review",
+                          "converted_to_draft"})
+        j = jobs(self.ci)
+        self.assertEqual(j["changes"]["if"], "${{ !github.event.pull_request.draft }}")
+        first = j["ci-result"]["steps"][0]
+        self.assertEqual(first["if"], "github.event.pull_request.draft")
+        self.assertIn("exit 1", first["run"])
+
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)
         self.assertNotIn("paths-ignore", on["pull_request"] or {})
@@ -640,6 +657,18 @@ class CiWorkflowTests(unittest.TestCase):
         with open(os.path.join(ROOT, ".github", "build-setup.yml")) as f:
             check(yaml.safe_load(f), ".github/build-setup.yml")
         self.assertTrue(os.access(os.path.join(ROOT, ".github", "unzip", "unzip"), os.X_OK))
+
+    def test_release_build_runs_when_the_change_needs_it(self):
+        # On a pull request only when it touches what the release build is
+        # made from; on main after every push with code (#1019). The book
+        # is built for it alone.
+        j = jobs(self.ci)
+        want = "${{ !inputs.plan && needs.changes.outputs.release == 'true' }}"
+        self.assertEqual(j["release-build"]["if"], want)
+        self.assertEqual(j["book"]["if"], want)
+        self.assertEqual(j["changes"]["outputs"]["release"], "${{ steps.changes.outputs.release }}")
+        run = next(s for s in j["changes"]["steps"] if s.get("id") == "changes")["run"]
+        self.assertIn("code=true\\nrelease=true\\nsite=false", run)
 
     def test_release_build_quiets_defender_before_it_builds(self):
         # Windows PowerShell 5.1 starts about 22 s each time on windows-11-arm

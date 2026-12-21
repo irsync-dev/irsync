@@ -498,34 +498,16 @@ mod tests {
             })
     }
 
-    /// Two offline loopback endpoints, connected: `(client_side, server_side)`.
-    /// The endpoints are leaked so the connections stay open for the test.
-    async fn loopback_conn_pair() -> (Connection, Connection) {
-        use crate::net::{build_endpoint, EndpointOpts};
-        let endpoint = || async {
-            let mut opts = EndpointOpts::isolated(iroh::SecretKey::generate());
-            opts.bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
-            build_endpoint(opts).await.unwrap()
-        };
-        let (a, b) = (endpoint().await, endpoint().await);
-        let pair = tokio::join!(
-            async { a.connect(b.addr(), irsync_proto::ALPN).await.unwrap() },
-            async { b.accept().await.unwrap().await.unwrap() },
-        );
-        std::mem::forget((a, b));
-        pair
-    }
-
     #[tokio::test]
     async fn off_when_nothing_is_on() {
-        let (c, _s) = loopback_conn_pair().await;
+        let (c, _s) = crate::net::loopback_conn_pair().await;
         assert!(!ConnTap::of(&c).stream(StreamKind::Control, 0).is_on());
     }
 
     #[tokio::test]
     async fn sides_follow_quic_roles() {
         let _on = force_on_for_test();
-        let (c, s) = loopback_conn_pair().await;
+        let (c, s) = crate::net::loopback_conn_pair().await;
         assert_eq!(ConnTap::of(&c).side(), Side::Client);
         assert_eq!(ConnTap::of(&s).side(), Side::Daemon);
     }
@@ -533,8 +515,8 @@ mod tests {
     #[tokio::test]
     async fn second_connection_gets_new_address() {
         let _on = force_on_for_test();
-        let (a, _) = loopback_conn_pair().await;
-        let (b, _) = loopback_conn_pair().await;
+        let (a, _) = crate::net::loopback_conn_pair().await;
+        let (b, _) = crate::net::loopback_conn_pair().await;
         let (ta, tb) = (ConnTap::of(&a), ConnTap::of(&b));
         ta.set_session(&[1; 16]);
         tb.set_session(&[1; 16]);
@@ -601,7 +583,7 @@ mod tests {
     #[tokio::test]
     async fn same_connection_same_tap_until_closed() {
         let _on = force_on_for_test();
-        let (c, _s) = loopback_conn_pair().await;
+        let (c, _s) = crate::net::loopback_conn_pair().await;
         let (t1, t2) = (ConnTap::of(&c), ConnTap::of(&c));
         t1.set_session(&[3; 16]);
         assert_eq!(t1.connection(), t2.connection());
@@ -648,7 +630,7 @@ mod tests {
 
     #[tokio::test]
     async fn selected_path_is_recorded() {
-        let (c, _s) = loopback_conn_pair().await;
+        let (c, _s) = crate::net::loopback_conn_pair().await;
         let records = Records::default();
         let tap = Arc::new(ConnInner {
             side: Side::Client,
@@ -686,7 +668,7 @@ mod tests {
         let _on = force_on_for_test();
         let records = Records::default();
         let _collect = collect_new_taps(records.clone());
-        let (c, _s) = loopback_conn_pair().await;
+        let (c, _s) = crate::net::loopback_conn_pair().await;
         assert!(ConnTap::of(&c).is_on());
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {

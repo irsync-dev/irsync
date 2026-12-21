@@ -1679,12 +1679,12 @@ class CodeChangedTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def changed(self, base, head):
-        """{"code": "true" or "false", "site": the same}."""
+        """{"code": "true" or "false", "release" and "site" the same}."""
         r = run_program([CODE_CHANGED, base, head], cwd=self.repo,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = dict(line.split("=", 1) for line in r.stdout.splitlines())
-        self.assertEqual(sorted(out), ["code", "site"])
+        self.assertEqual(sorted(out), ["code", "release", "site"])
         return out
 
     def test_docs_only_change_is_not_code(self):
@@ -1725,6 +1725,14 @@ class CodeChangedTests(unittest.TestCase):
             self.write(path, "changed\n")
             self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
 
+    def test_web_app_inputs_in_the_site_are_code(self):
+        # tools/build-web-app.sh builds the web admin's page with these, and
+        # CI compares it.
+        for path in ["site/tokens.json", "site/package-lock.json", "site/tools/gen_tokens.py"]:
+            base = self.git("rev-parse", "HEAD")
+            self.write(path, "changed\n")
+            self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
+
     def test_other_book_chapter_is_not_code(self):
         self.write("book/src/reference/metrics.md", "changed\n")
         self.assertEqual(self.changed(self.base, self.commit())["code"], "false")
@@ -1738,6 +1746,35 @@ class CodeChangedTests(unittest.TestCase):
         self.write("README.md", "hi\n")
         head = self.commit()
         self.assertEqual(self.changed("1" * 40, head)["code"], "true")
+
+    def test_release_inputs_need_the_release_build(self):
+        # What the release build is made from, or checks (#1019).
+        for path in ["packaging/dist/build.py", "packaging/installer/install.sh",
+                     "packaging/man/irsync.md", "book/src/reference/command-line.md",
+                     "dist-workspace.toml", "Cargo.toml", "Cargo.lock", "crates/x/Cargo.toml",
+                     "rust-toolchain.toml", ".cargo/config.toml", "crates/irsync-man/pages/x.txt",
+                     ".github/workflows/ci.yml", ".github/workflows/release.yml",
+                     ".github/workflows/book.yml", ".github/scripts/release-yml.py",
+                     ".github/unzip/unzip", "tools/ci.py", "tools/ci.sh", "tools/build-man.py"]:
+            base = self.git("rev-parse", "HEAD")
+            self.write(path, f"changed for {path}\n")
+            self.assertEqual(self.changed(base, self.commit())["release"], "true", path)
+
+    def test_other_code_skips_the_release_build(self):
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.write("crates/x/tests/t.rs", "#[test] fn t() {}\n")
+        self.write("tools/x.py", "x = 1\n")
+        out = self.changed(self.base, self.commit())
+        self.assertEqual((out["code"], out["release"]), ("true", "false"))
+
+    def test_docs_skip_the_release_build(self):
+        self.write("CHANGELOG.md", "hi\n")
+        self.assertEqual(self.changed(self.base, self.commit())["release"], "false")
+
+    def test_unknown_base_needs_the_release_build(self):
+        self.write("README.md", "hi\n")
+        head = self.commit()
+        self.assertEqual(self.changed("1" * 40, head)["release"], "true")
 
     def test_unknown_base_needs_the_site(self):
         self.write("packaging/x", "hi\n")
@@ -1758,7 +1795,7 @@ class CodeChangedTests(unittest.TestCase):
         self.write("packaging/man/x", "hi\n")
         self.write("CHANGELOG.md", "hi\n")
         out = self.changed(self.base, self.commit())
-        self.assertEqual(out, {"code": "true", "site": "false"})
+        self.assertEqual(out, {"code": "true", "release": "true", "site": "false"})
 
 
 CI = ".github/workflows/ci.yml"
@@ -1814,11 +1851,12 @@ class CodeChangedPushTests(FakeGh):
         self.set_state(workflow_runs=list(runs))
 
     def test_a_docs_push_on_a_passed_head_skips_the_builds(self):
-        self.assertEqual(self.changed(), {"code": "false", "site": "true"})
+        # The release build too, though the pull request changes Cargo.toml.
+        self.assertEqual(self.changed(), {"code": "false", "release": "false", "site": "true"})
 
     def test_without_before_the_whole_pull_request_counts(self):
         r = self.run_script(CODE_CHANGED, self.base, self.head, cwd=self.repo)
-        self.assertEqual(r.stdout, "code=true\nsite=true\n")
+        self.assertEqual(r.stdout, "code=true\nrelease=true\nsite=true\n")
         self.assertEqual(self.state().get("calls", []), [])
 
     def test_an_empty_zero_or_unknown_before_runs_the_builds(self):
@@ -1923,13 +1961,18 @@ class GitRepoGh(FakeGh):
         self.git("commit", "-q", "-m", "c")
         return self.git("rev-parse", "HEAD")
 
-    def code(self, before=None):
-        """"true" or "false"; site is always "false"."""
+    def outputs(self, before=None):
+        """{"code": ..., "release": ..., "site": ...}; site is always "false"."""
         r = self.run_script(ALREADY_TESTED, before or self.before, self.sha, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = dict(line.split("=", 1) for line in r.stdout.splitlines())
+        self.assertEqual(sorted(out), ["code", "release", "site"])
         self.assertEqual(out["site"], "false")
-        return out["code"]
+        return out
+
+    def code(self, before=None):
+        """"true" or "false"."""
+        return self.outputs(before)["code"]
 
     def change(self, **state):
         s = self.state()
@@ -2019,6 +2062,19 @@ class AlreadyTestedTests(GitRepoGh):
         for endpoint in ["commits/", "actions/artifacts", "actions/runs/"]:
             self.change(api_fails=[endpoint])
             self.assertEqual(self.code(), "true", endpoint)
+
+    def test_a_push_of_code_runs_the_release_build_even_when_tested(self):
+        # The pull request run may have skipped it (#1019): main always runs it.
+        self.assertEqual(self.outputs(), {"code": "false", "release": "true", "site": "false"})
+
+    def test_a_push_of_docs_skips_the_release_build(self):
+        self.write("README.md", "hi\n")
+        self.sha = self.commit()
+        self.assertEqual(self.outputs(before=self.git("rev-parse", "HEAD~1"))["release"], "false")
+
+    def test_an_unknown_or_zero_before_runs_the_release_build(self):
+        for before in ["0" * 40, "1" * 40]:
+            self.assertEqual(self.outputs(before=before)["release"], "true", before)
 
 
 class AlreadyTestedEarlierTests(GitRepoGh):

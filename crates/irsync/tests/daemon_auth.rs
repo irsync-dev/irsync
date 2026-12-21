@@ -1708,6 +1708,114 @@ async fn the_daemon_waits_for_the_client_to_close_up_to_a_bound() {
     .await;
 }
 
+/// Connects to a daemon serving `rw`, through the in-process fault layer,
+/// and sends a listing's Hello `after` the connection is up, as a client
+/// whose relay is guarded does once its wait for a direct path is over.
+/// The reply, or how the daemon closed the connection.
+#[cfg(feature = "netsim")]
+async fn hello_after(after: std::time::Duration) -> Result<HelloReply, String> {
+    use irsync_engine::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
+        let client = client_endpoint().await;
+        let dir = tempfile::tempdir().unwrap();
+        let d = spawn_daemon(
+            vec![("rw", dir.path().to_path_buf(), false)],
+            MemoryAuthorizer::single(client.id(), grants(Access::ReadWrite)),
+        )
+        .await;
+        let conn = client.connect(d.addr.clone(), ALPN).await.unwrap();
+        tokio::time::sleep(after).await;
+        let got = async {
+            let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+            write_msg(&mut send, &listing_hello())
+                .await
+                .map_err(|e| e.to_string())?;
+            send.finish().map_err(|e| e.to_string())?;
+            read_msg::<HelloReply, _>(&mut recv)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "end of stream before reply".to_string())
+        };
+        let got = match tokio::time::timeout(std::time::Duration::from_secs(30), got).await {
+            Ok(Ok(r)) => Ok(r),
+            Ok(Err(e)) => Err(format!("{e}; closed: {:?}", conn.close_reason())),
+            Err(_) => Err("no reply".to_string()),
+        };
+        conn.close(0u32.into(), b"done");
+        d.shutdown.cancel();
+        let _ = d.task.await;
+        got
+    })
+    .await
+}
+
+/// A client whose relay is guarded waits up to its `direct_timeout`
+/// (15 s by default) for a direct path before it sends Hello: the daemon
+/// waits for that Hello longer than it, and answers one sent after 12 s
+/// (#808).
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_hello_after_the_wait_for_a_direct_path_is_answered() {
+    match hello_after(std::time::Duration::from_secs(12)).await {
+        Ok(HelloReply {
+            reply: Some(hello_reply::Reply::Exports(_)),
+            ..
+        }) => {}
+        other => panic!("expected the listing, got {other:?}"),
+    }
+}
+
+/// A connection that never sends Hello is still closed, once the daemon's
+/// wait is over.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_hello_that_never_comes_is_given_up() {
+    let got = hello_after(std::time::Duration::from_secs(60)).await;
+    let err = got.expect_err("a Hello after a minute was answered");
+    assert!(err.contains("hello timeout"), "{err}");
+}
+
+/// A client that has its `HelloAck` but opens no listing stream: once
+/// the daemon's wait is over, it closes with code 0, which the client
+/// redials and resumes, not with a final code 2 (#809). The session is
+/// acknowledged by then.
+#[cfg(feature = "netsim")]
+#[tokio::test(start_paused = true)]
+async fn a_late_listing_stream_is_closed_for_a_resume() {
+    use irsync_engine::net::netsim::ProfileName;
+    common::with_netsim(ProfileName::TestWan, 1, async {
+        let client = client_endpoint().await;
+        let dir = tempfile::tempdir().unwrap();
+        let d = spawn_daemon(
+            vec![("rw", dir.path().to_path_buf(), false)],
+            MemoryAuthorizer::single(client.id(), grants(Access::ReadWrite)),
+        )
+        .await;
+        let conn = client.connect(d.addr.clone(), ALPN).await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let h = hello(b"rw", Direction::ClientSends).to_hello();
+        write_msg(&mut send, &h).await.unwrap();
+        let reply: HelloReply = read_msg(&mut recv).await.unwrap().expect("a reply");
+        assert!(
+            matches!(reply.reply, Some(hello_reply::Reply::Ack(_))),
+            "{reply:?}"
+        );
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(60), conn.closed())
+            .await
+            .expect("the daemon never closed the connection");
+        match closed {
+            iroh::endpoint::ConnectionError::ApplicationClosed(c) => {
+                assert_eq!(c.error_code, 0u32.into(), "{c:?}");
+                assert_eq!(&c.reason[..], b"no listing stream", "{c:?}");
+            }
+            other => panic!("expected the daemon's close, got {other:?}"),
+        }
+        d.shutdown.cancel();
+        let _ = d.task.await;
+    })
+    .await;
+}
+
 /// How long [`exchange_through_a_cut`] drops the daemon's packets: longer
 /// than the 5 s the daemon once waited before closing, shorter than
 /// `ANSWER_WAIT`.

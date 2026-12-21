@@ -6,9 +6,10 @@
 //!
 //! This crate holds the server: HTTPS with a self-signed certificate
 //! ([`cert`]), the one-time setup code ([`code`]), the password
-//! ([`password`]), the sessions and the slow-down after failures. The
-//! page itself comes later; until then the server answers with a
-//! placeholder.
+//! ([`password`]), the sessions and the slow-down after failures, and
+//! the page: a Dioxus app built from `web/` into `app/`, which is
+//! checked in and compiled into the binary. It talks to the server with
+//! the JSON calls of `irsync-web-api`.
 
 pub mod cert;
 pub mod code;
@@ -16,6 +17,7 @@ pub mod password;
 
 mod backoff;
 mod daemon;
+mod page;
 mod server;
 mod sessions;
 pub mod setup_file;

@@ -1066,6 +1066,23 @@ fn list_single(
     sum
 }
 
+/// Deletes session `id`'s row: the session finished.
+pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
+    let res = tokio::task::spawn_blocking(move || {
+        index
+            .lock()
+            .map_err(|_| io::Error::other("index poisoned"))?
+            .delete_session(&id)
+            .map_err(io::Error::other)
+    })
+    .await
+    .map_err(io::Error::other)
+    .and_then(|r| r);
+    if let Err(e) = res {
+        tracing::warn!(error = %e, "removing the finished session failed");
+    }
+}
+
 /// Keeps the session row in the index current, writing at most every 2 s.
 /// A resumed session continues from its stored record; a finished session's
 /// row is deleted, so the next run with the same key starts fresh.
@@ -1087,6 +1104,8 @@ pub(super) struct Persister {
     whole: bool,
     dirty: bool,
     last: Instant,
+    /// The daemon's side of the session (see [`Self::finish`]).
+    daemon: bool,
 }
 
 impl Persister {
@@ -1132,6 +1151,7 @@ impl Persister {
             changed: BTreeSet::new(),
             whole: true,
             dirty: true,
+            daemon: ctx.owner.is_some(),
             last: Instant::now(),
         };
         p.flush().await;
@@ -1275,22 +1295,18 @@ impl Persister {
         }
     }
 
-    /// The session finished: its row is no longer needed.
+    /// The session finished: its row is no longer needed. A client deletes
+    /// it now. The daemon saves it and keeps it until the client has closed
+    /// the connection cleanly, having read `SessionDone` (see
+    /// `engine::drive_role`): a client that lost the connection before
+    /// then resumes the finished session, rather than being told
+    /// `BAD_SESSION` and running a fresh one (#819).
     pub async fn finish(&mut self) {
-        let (index, id) = (self.index.clone(), self.rec.id);
-        let res = tokio::task::spawn_blocking(move || {
-            index
-                .lock()
-                .map_err(|_| io::Error::other("index poisoned"))?
-                .delete_session(&id)
-                .map_err(io::Error::other)
-        })
-        .await
-        .map_err(io::Error::other)
-        .and_then(|r| r);
-        if let Err(e) = res {
-            tracing::warn!(error = %e, "removing the finished session failed");
+        if self.daemon {
+            self.flush().await;
+            return;
         }
+        forget_session(self.index.clone(), self.rec.id).await;
         self.dirty = false;
     }
 

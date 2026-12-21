@@ -77,6 +77,18 @@ checks other things; see [Windows](#windows).
   The [pre-commit hook](#the-hooks) refuses a commit that leaves them
   out of date, and `tools/ci.sh check` fails. Without that pandoc
   (FreeBSD has no download) the comparison is skipped, and CI makes it.
+- **dx, npm and the `wasm32-unknown-unknown` target**, for the web
+  admin's page (ADR-0059). Its source is the workspace in
+  [`web/`](../../../web), and the built page is checked in under
+  [`crates/irsync-web/app`](../../../crates/irsync-web/app), so a build of
+  irsync needs none of them. After a change under `web/`, or to the
+  site's tokens or Tailwind and daisyUI versions, rebuild it:
+  `tools/build-web-app.sh`, and commit the result. CI's `web-app` job
+  (`tools/ci.sh web-app`) builds it again and fails when it differs. The
+  build gives the same bytes on any Linux machine, not yet on macOS; there,
+  build it in a Linux container, or let CI's failure name the files.
+  [`dev-setup.sh`](../../../tools/dev-setup.sh) installs dx, at the
+  version it pins, and the target, on Linux and macOS.
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.
@@ -323,7 +335,9 @@ working `irsync` and pages that `man` finds. Before that it runs the same
 smoke run as `check` on Windows, with the tarball's `irsync` and
 `fileset` and a debug build of `filegen`: the tests run a debug build,
 so this is the one place the optimised programs copy files. A change that
-would break a release fails here, before anyone tags it. On your machine it
+would break a release fails here, before anyone tags it: on its pull
+request when it touches what the release build is made from, otherwise
+on `main` after the merge (#1019). On your machine it
 builds the one musl target that matches it and needs dist and `musl-gcc`.
 On Windows, `tools/ci.sh release-build` (by name: a bare `tools/ci.sh`
 runs `check` only) builds the zip for the machine's own target and checks

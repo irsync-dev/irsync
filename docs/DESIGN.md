@@ -150,7 +150,8 @@ underline or a thicker rule, never as a lift or a glow. The one shadow in
 the system belongs to the version menu, which really does float above the
 page. The landing page and the book share one set of tokens
 (`site/tokens.json`), and so does the page at dist.irsync.org
-(`packaging/repo/`), built from the landing page's parts. So the manual
+(`site/dist/`), built with the same parts and stylesheet as irsync.org's
+pages. So the manual
 looks the same from its cover to its last reference page. Light and dark
 follow the reader's system setting on the landing page and dist.irsync.org,
 and mdbook's theme in the book.

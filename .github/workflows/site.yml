@@ -134,7 +134,7 @@ jobs:
           site/build.sh
           echo "$GITHUB_SHA" > target/site/BUILD
       - name: Check
-        run: python3 site/tools/check.py --irsync target/debug/irsync target/site
+        run: python3 site/tools/check.py --irsync target/debug/irsync --dist target/site-dist target/site
       # The build that staging deploys and promote takes. A pull request's
       # build (called by CI) is only checked.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

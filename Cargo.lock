@@ -2646,6 +2646,7 @@ dependencies = [
  "irsync-daemon",
  "irsync-engine",
  "irsync-proto",
+ "irsync-web-api",
  "rcgen",
  "rustls",
  "rustls-pki-types",
@@ -2657,6 +2658,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "irsync-web-api"
+version = "0.1.0-beta.11.dev"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -435,7 +435,9 @@ rsync spelling, different meaning.
 
   Extend a destination file that is shorter than the source with the source's
   tail, trusting what is already there. A destination that is not shorter is
-  skipped.
+  skipped. If the destination changes after irsync planned to extend it, the
+  file fails (exit 23) and is left as it was: run again, or without --append,
+  to repair it.
 
 --append-verify
 
@@ -1090,9 +1092,26 @@ it.
 
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
 the web admin restarts. After a wrong code or password, an address waits 1
-second before its next try counts, then 2, 4 and so on, up to an hour. The
-page itself comes in a later version; until then the web admin shows a
-placeholder.
+second before its next try counts, then 2, 4 and so on, up to an hour. Logged
+in, the page has four sections:
+
+- Folders: share a folder (typed, or picked from the server's folders), set it
+  read-only or to index when the daemon starts, rename it, choose which
+  devices may use it, and stop sharing it. The files stay where they are.
+- Devices: the clients the daemon knows, with their ids, the folders each may
+  use, and their rights: admin, every folder, and any path when
+  daemon.allow_all_paths is on. Rename or remove a device; removing it also
+  takes away its access to folders. The web admin's own entry is marked, and
+  the page can neither remove it nor take its admin = "rw".
+- Connect a device: make a one-time code that gives a new device the folders
+  picked, for 1 hour, 1 day or 7 days. The page shows the code once, with the
+  command to run on the new device (irsync pair --code CODE), and lists the
+  open codes to cancel.
+- Indexing: start indexing a folder, and see how the latest run of each went.
+  A run goes on when the page is closed.
+
+Each change is one change on the daemon, as with irsync remote; when the
+daemon refuses one, the page says why.
 
 --config PATH
 

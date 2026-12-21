@@ -67,6 +67,16 @@ impl SessionRegistry {
         id: [u8; 16],
         conn: &Connection,
     ) -> anyhow::Result<SessionClaim> {
+        self.claim_within(id, conn, TAKEOVER_TIMEOUT).await
+    }
+
+    /// [`Self::claim`], waiting at most `wait` for the earlier host.
+    async fn claim_within(
+        self: &Arc<Self>,
+        id: [u8; 16],
+        conn: &Connection,
+        wait: Duration,
+    ) -> anyhow::Result<SessionClaim> {
         let (previous, lock) = {
             let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
             let lock = map.get(&id).map(|h| h.lock.clone()).unwrap_or_default();
@@ -77,15 +87,30 @@ impl SessionRegistry {
                     lock: lock.clone(),
                 },
             );
-            (previous.map(|h| h.conn), lock)
+            (previous, lock)
         };
-        if let Some(old) = previous {
+        if let Some(old) = &previous {
             tracing::info!(session = %control::hex(&id), "taking over the session from an older connection");
-            old.close(CLOSE_SUPERSEDED.into(), b"superseded");
+            old.conn.close(CLOSE_SUPERSEDED.into(), b"superseded");
         }
-        let guard = tokio::time::timeout(TAKEOVER_TIMEOUT, lock.lock_owned())
-            .await
-            .map_err(|_| anyhow::anyhow!("the session's previous connection did not stop"))?;
+        let Ok(guard) = tokio::time::timeout(wait, lock.lock_owned()).await else {
+            // The older connection still holds the session: it stays its
+            // host, and leaves the map when it lets go (see the claim's
+            // `Drop`). Left naming this connection, the entry would outlive
+            // it, and the session would count as hosted for good (#821).
+            // Unless a newer claim has taken this one's place meanwhile.
+            let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+            if map
+                .get(&id)
+                .is_some_and(|h| h.conn.stable_id() == conn.stable_id())
+            {
+                match previous {
+                    Some(old) => map.insert(id, old),
+                    None => map.remove(&id),
+                };
+            }
+            anyhow::bail!("the session's previous connection did not stop");
+        };
         #[cfg(feature = "test-hooks")]
         self.hosted
             .lock()
@@ -139,4 +164,57 @@ pub struct DaemonSessions {
     /// (test hook, settable after the daemon is built).
     #[cfg(feature = "test-hooks")]
     pub daemon_hooks: Arc<std::sync::Mutex<SideHooks>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::loopback_conn_pair;
+
+    /// The connection hosting session `id`, by its stable id.
+    fn host(r: &SessionRegistry, id: [u8; 16]) -> Option<usize> {
+        let map = r.map.lock().unwrap();
+        map.get(&id).map(|h| h.conn.stable_id())
+    }
+
+    /// A takeover whose older host does not let go in time leaves that host
+    /// in place, not the connection that gave up: once the older one lets
+    /// go, the session is no longer hosted (#821).
+    #[tokio::test]
+    async fn a_takeover_that_times_out_leaves_the_older_host() {
+        let r = Arc::new(SessionRegistry::default());
+        let id = [7; 16];
+        let ((old, _o), (new, _n)) = (loopback_conn_pair().await, loopback_conn_pair().await);
+        let held = r.claim(id, &old).await.unwrap();
+        let err = r
+            .claim_within(id, &new, Duration::from_millis(50))
+            .await
+            .err()
+            .expect("the older host still holds the session");
+        assert!(err.to_string().contains("did not stop"), "{err}");
+        assert_eq!(host(&r, id), Some(old.stable_id()));
+        drop(held);
+        assert!(r.live().is_empty(), "the session still counts as hosted");
+    }
+
+    /// A takeover in time replaces the older host, and the session leaves
+    /// the map when the new claim is dropped.
+    #[tokio::test]
+    async fn a_takeover_in_time_hosts_the_session() {
+        let r = Arc::new(SessionRegistry::default());
+        let id = [8; 16];
+        let ((old, _o), (new, _n)) = (loopback_conn_pair().await, loopback_conn_pair().await);
+        drop(r.claim(id, &old).await.unwrap());
+        assert!(r.live().is_empty());
+        let held = r.claim(id, &old).await.unwrap();
+        let r2 = r.clone();
+        let new2 = new.clone();
+        let taking = tokio::spawn(async move { r2.claim(id, &new2).await });
+        tokio::task::yield_now().await;
+        drop(held);
+        let claim = taking.await.unwrap().unwrap();
+        assert_eq!(host(&r, id), Some(new.stable_id()));
+        drop(claim);
+        assert!(r.live().is_empty());
+    }
 }

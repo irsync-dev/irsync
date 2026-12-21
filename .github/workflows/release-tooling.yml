@@ -16,10 +16,6 @@ on:
       - '.github/scripts/**'
       - 'site/install.sh'
       - 'site/tools/test_install.py'
-      # The page of dist.irsync.org (packaging/repo_page.py) is built from these.
-      - 'site/tokens.json'
-      - 'site/tools/gen_tokens.py'
-      - 'site/favicon.svg'
   pull_request:
     paths:
       - 'packaging/**'
@@ -30,10 +26,6 @@ on:
       - '.github/scripts/**'
       - 'site/install.sh'
       - 'site/tools/test_install.py'
-      # The page of dist.irsync.org (packaging/repo_page.py) is built from these.
-      - 'site/tokens.json'
-      - 'site/tools/gen_tokens.py'
-      - 'site/favicon.svg'
 
 permissions:
   contents: read

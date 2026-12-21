@@ -262,7 +262,7 @@ different meaning have a section of their own:
 | `--numeric-ids` | Apply owner and group ids as sent. By default the sender's user and group names are mapped to the receiver's ids where they exist, as rsync does. |
 | `--partial-dir DIR` | Keep the partial files of interrupted transfers under `DIR`, relative to the destination root, instead of beside their files. On a pull `DIR` may be absolute; on a push the daemon keeps them, and only a relative `DIR` inside the destination is allowed. |
 | `--inplace` | Write a changed file into the destination itself instead of into a temporary file renamed over it. No second copy is needed on disk, but readers see a torn file during the transfer and a crash leaves a mixture. |
-| `--append` | Extend a destination file that is shorter than the source with the source's tail, trusting what is already there. A destination that is not shorter is skipped. |
+| `--append` | Extend a destination file that is shorter than the source with the source's tail, trusting what is already there. A destination that is not shorter is skipped. If the destination changes after irsync planned to extend it, the file fails (exit 23) and is left as it was: run again, or without `--append`, to repair it. |
 | `--append-verify` | Like `--append`, but the existing prefix is verified too. |
 | `--fsync` | Flush each received file to disk before renaming it into place, on whichever side receives (the daemon, on a push). Off by default, as in rsync: a power loss or kernel crash in the seconds after a run can then leave a file at its name with the right size and time but not its content, which the next run's quick check does not notice (`-c` does). An export's `fsync = true` turns it on for every push into it. |
 | `--paranoid` | Guard against source files that change during the sync, including writers that leave the times alone (memory-mapped databases; tested on ZFS 2.4 clones only). The sending side (on a pull, the daemon) sends each file from a reflink clone where the filesystem can make one (btrfs, xfs, ZFS 2.2 and newer with block cloning, bcachefs, APFS), and otherwise hashes the file a second time before the receiver places it. At the end it checks every listed file again and sends those that changed. Files that vanished give exit 24. Cost: one clone and one delete per sent file where cloning works; an extra full read per sent file elsewhere; one `stat` per listed file at the end. Clones live in `.irsync-clones-<uid>` in a writable directory on the file's filesystem. See [Files that change during a sync](../explanation/correctness.md#files-that-change-during-a-sync). |
@@ -674,8 +674,26 @@ beside the web admin's key, never in `irsync.toml`.
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
 the web admin restarts. After a wrong code or password, an address waits 1
 second before its next try counts, then 2, 4 and so on, up to an hour.
-The page itself comes in a later version; until then the web admin shows a
-placeholder.
+Logged in, the page has four sections:
+
+- **Folders**: share a folder (typed, or picked from the server's
+  folders), set it read-only or to index when the daemon starts, rename
+  it, choose which devices may use it, and stop sharing it. The files stay
+  where they are.
+- **Devices**: the clients the daemon knows, with their ids, the folders
+  each may use, and their rights: `admin`, every folder, and any path
+  when `daemon.allow_all_paths` is on. Rename or remove a device; removing
+  it also takes away its access to folders. The web admin's own entry is
+  marked, and the page can neither remove it nor take its `admin = "rw"`.
+- **Connect a device**: make a one-time code that gives a new device the
+  folders picked, for 1 hour, 1 day or 7 days. The page shows the code
+  once, with the command to run on the new device
+  (`irsync pair --code CODE`), and lists the open codes to cancel.
+- **Indexing**: start indexing a folder, and see how the latest run of
+  each went. A run goes on when the page is closed.
+
+Each change is one change on the daemon, as with `irsync remote`; when the
+daemon refuses one, the page says why.
 
 | Flag | Meaning |
 | --- | --- |

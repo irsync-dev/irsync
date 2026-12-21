@@ -448,7 +448,8 @@ pub fn print(
             }
         }
         RemoteOutcome::Indexed(run) => return print_indexed(server, &run, quiet, out, err),
-        RemoteOutcome::Indexing(_) if quiet => {}
+        RemoteOutcome::IndexStarted(_) | RemoteOutcome::Indexing(_) if quiet => {}
+        RemoteOutcome::IndexStarted(run) => writeln!(out, "{}", escape_text(&index_line(&run)))?,
         RemoteOutcome::Indexing(runs) => {
             for run in &runs {
                 writeln!(out, "{}", escape_text(&index_line(run)))?;

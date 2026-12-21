@@ -1,0 +1,18 @@
+[package]
+name = "irsync-web-ui"
+description = "The web admin's screens, as Dioxus components that get their data through the AdminData trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+irsync-web-api = { workspace = true }
+dioxus = { workspace = true, features = ["macro", "html", "signals", "hooks"] }
+
+[dev-dependencies]
+dioxus = { workspace = true, features = ["macro", "html", "signals", "hooks", "ssr"] }
+
+[lints]
+workspace = true

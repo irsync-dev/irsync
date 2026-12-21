@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import sys
 import tempfile
 import unittest
 
@@ -18,6 +19,8 @@ PKG = os.path.dirname(HERE)
 BUILD = os.path.join(PKG, "build-packages.sh")
 UPDATE = os.path.join(PKG, "update-repo.sh")
 REPO_VERSION = os.path.join(PKG, "repo-version.sh")
+sys.path.insert(0, PKG)
+import repo_page  # noqa: E402
 UID = "irsync releases <releases@irsync.org>"
 TOOLS = ["nfpm", "apt-ftparchive", "createrepo_c", "rpm", "rpmsign", "gpg", "dpkg-deb"]
 MAN_TEXT = ".TH TEST 1\nshort page\n"
@@ -387,16 +390,15 @@ class Tests(Base):
             self.assertNotIn(b"BEGIN PGP", f.read())
         with open(f"{repo}/irsync.repo") as f:
             self.assertIn("repo_gpgcheck=1", f.read())
-        for name in ("index.html", "tokens.css", "style.css", "favicon.svg"):
-            self.assertTrue(os.path.isfile(f"{repo}/{name}"), name)
+        # The page is not update-repo.py's: repo_page.py copies it in.
+        self.assertFalse(os.path.exists(f"{repo}/index.html"))
 
-    def test_the_page_shows_the_most_stable_channel_with_a_package(self):
+    def test_the_page_is_for_the_most_stable_channel_with_a_package(self):
         repo = self.new_repo()
         for version, channel in (("0.2.0-alpha.1", "alpha"), ("0.2.0-beta.1", "beta"),
                                  ("0.2.0", "stable"), ("0.2.1-beta.1", "stable")):
             self.update(repo, [version])
-            with open(f"{repo}/index.html") as f:
-                self.assertIn(f"https://dist.irsync.org/apt {channel} main", f.read(), version)
+            self.assertEqual(repo_page.channel_of(repo), channel, version)
 
 
     def test_release_files_are_the_signed_repo_files(self):

@@ -1,0 +1,43 @@
+# The web admin's page (ADR-0059): Dioxus, built to WebAssembly by dx.
+#
+# A workspace of its own, with its own Cargo.lock, like fuzz/: in the main
+# workspace, features and crate hashes differ by host system, and the page
+# would not build to the same bytes everywhere. It also keeps Dioxus out of
+# the irsync binary's dependencies. tools/build-web-app.sh builds it into
+# crates/irsync-web/app/, which is checked in; nothing else here is shipped.
+[workspace]
+members = ["irsync-web-api", "irsync-web-ui", "irsync-web-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.96"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+irsync-web-api = { path = "irsync-web-api" }
+irsync-web-ui = { path = "irsync-web-ui" }
+dioxus = { version = "=0.7.10", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+mod_module_files = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# dx builds the page with this profile. strip = false: stripping removes the
+# custom sections wasm-bindgen needs, and the build fails.
+[profile.wasm-release]
+inherits = "release"
+strip = false
+debug = false

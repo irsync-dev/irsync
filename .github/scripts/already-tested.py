@@ -3,9 +3,12 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Says whether a push needs CI's builds, as two lines ready for
+"""Says whether a push needs CI's builds, as three lines ready for
 $GITHUB_OUTPUT, like code-changed.sh: "code=false" when a pull request run
-already passed on exactly what was pushed, "code=true" when not. "site" is
+already passed on exactly what was pushed, "code=true" when not. "release" is
+true whenever the push changes code (or BEFORE is not known), tested or not:
+a pull request run builds the release only when the pull request touches
+what it is made from (#1019), so main builds it after every change. "site" is
 always false: site.yml checks the site after a push.
 
 A pull request run tests the pull request merged into its base as the base
@@ -189,13 +192,26 @@ def earlier(before, sha, tree, numbers):
     return None, why
 
 
+def changes_code(before, sha):
+    """Whether the push from BEFORE to SHA changes code, by code-changed.sh's
+    rules; True when in doubt."""
+    if re.fullmatch(r"0+", before) or git("cat-file", "-e", f"{before}^{{commit}}") is None:
+        return True
+    paths = git("diff", "--no-renames", "--name-only", before, sha)
+    if paths is None:
+        return True
+    return any(load_code_changed().is_code(p) for p in paths.splitlines())
+
+
 def run(argv):
     if len(argv) != 2:
         raise rl.Usage
     before, sha = argv
     found, why = tested(before, sha)
     say(f"{'skipping the builds' if found else 'running the builds'}: {why}")
-    print(f"code={'false' if found else 'true'}\nsite=false")
+    release = changes_code(before, sha)
+    say(f"{'running' if release else 'skipping'} the release build")
+    print(f"code={'false' if found else 'true'}\nrelease={str(release).lower()}\nsite=false")
 
 
 if __name__ == "__main__":

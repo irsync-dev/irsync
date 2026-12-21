@@ -8,29 +8,11 @@ use anyhow::Context;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Argon2, PasswordHash};
 
-/// The shortest password the page takes, in characters.
-pub const MIN_CHARS: usize = 12;
-
-/// The longest, in bytes: hashing is slow on purpose, and must stay so
-/// for one try, not for a megabyte of it.
-pub const MAX_BYTES: usize = 1024;
+pub use irsync_web_api::{password_problem as problem, MAX_PASSWORD_BYTES as MAX_BYTES};
 
 /// The hash file for the web admin whose key is `identity`.
 pub fn path_for(identity: &Path) -> PathBuf {
     identity.with_file_name("web_admin_password")
-}
-
-/// Why `password` cannot be the new password, if it cannot.
-pub fn problem(password: &str) -> Option<String> {
-    if password.chars().count() < MIN_CHARS {
-        return Some(format!(
-            "the password needs at least {MIN_CHARS} characters"
-        ));
-    }
-    if password.len() > MAX_BYTES {
-        return Some(format!("the password may have at most {MAX_BYTES} bytes"));
-    }
-    None
 }
 
 /// The hash of `password`, with a fresh salt, as the file holds it.

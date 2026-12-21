@@ -44,7 +44,7 @@ new version.
 | Chunk basis | Blocks of 512 B to 4 KiB, at most 8,192 blocks; at most 32 MiB of bases held per session |
 | `DataChunk` | A piece of one chunk, at most 64 KiB of data (before decompression, with `compression`); or the operations that rebuild one whole chunk |
 | Heartbeat | At most one every 500 ms |
-| Hello timeout | The daemon waits 10 s for `Hello` |
+| Hello timeout | The daemon waits for `Hello` 5 s longer than a client may wait for a direct path: 15 s, or the daemon's own `direct_timeout` if longer, so 20 s by default |
 
 The chunking parameters travel in the handshake (`SyncRequest.chunk_min`,
 `chunk_avg`, `chunk_max`); a client with others is refused with
@@ -66,8 +66,9 @@ Close codes:
 | --- | --- | --- |
 | 0 | `done` | None. |
 | 0 | `path moved to a public relay`: with `relay = "connect"`, the path moved onto n0's relay mid-session (either side closes) | Redial and resume. |
+| 0 | `no listing stream`: no listing stream within 10 s after `HelloAck` | Redial and resume. |
 | 1 | `unauthorized`: the key has no grant | Final. |
-| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello`, or no listing stream after `HelloAck`, within 10 s; the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
+| 2 | `rejected` after an `Error`, or for a bad listing stream; `hello timeout`: no `Hello` in time (20 s by default); the daemon requires post-quantum key exchange; the daemon allows syncs only over a direct path and none was found | Final, except the last after a `HelloAck` earlier in the run: then redial and resume. |
 | 3 | `superseded`: a newer connection resumed this session | Final. |
 | 4 | `idle`: the inactivity watchdog fired, the daemon's `idle_timeout` or the client's own `--idle-timeout` | Redial and resume. |
 
@@ -440,6 +441,36 @@ States:
   the daemon acknowledged stays stored, so the next run of the same command
   resumes it.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: right
+start: Starting
+dial: Dialling
+direct: "Waiting for a\ndirect path"
+hello: Saying hello
+conn: Connected
+wait: Waiting to redial
+done: Done {class: aqua-soft}
+failed: Failed {class: danger-soft}
+start -> dial
+dial -> hello: connected
+dial -> direct: "connected,\nrelay = connect"
+direct -> hello: direct path
+dial -> wait: dial fails
+hello -> conn: HelloAck
+hello -> dial: BAD_SESSION
+hello -> wait: "no reply"
+conn -> done: SessionDone
+conn -> wait: "connection lost,\nidle"
+wait -> dial: backoff over
+direct -> failed: no direct path
+hello -> failed: "refused"
+conn -> failed: "Error, close\ncode 1 to 3"
+wait -> failed: "--reconnect or\n--dial-retries\nused up"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | Starting | a stored session matches the command, and no `--no-resume` | prints `resuming session <id> from <time>` | Dialling, to resume it |
@@ -451,7 +482,7 @@ States:
 | Waiting for a direct path | the path moves off n0's relay | sends `Hello` | Saying hello |
 | Waiting for a direct path | no direct path in `direct_timeout`, and no `HelloAck` yet in this run | says no direct path was found | Failed |
 | Waiting for a direct path | no direct path in `direct_timeout`, after a `HelloAck` earlier in this run | nothing | Waiting to redial |
-| Waiting for a direct path | close code 2 `hello timeout`: the daemon waited 10 s for `Hello` | prints the reason | Failed |
+| Waiting for a direct path | close code 2 `hello timeout`: the daemon stopped waiting for `Hello`, which happens only when `direct_timeout` is set longer than the daemon allows for | prints the reason | Failed |
 | Saying hello | `HelloReply` with `ack`, holding a session id and a platform | opens the listing stream; keeps the session id for a resume | Connected |
 | Saying hello | `HelloReply` with `error` `BAD_SESSION`, for a session it resumed | warns; forgets the session id; no wait | Dialling, for a new session |
 | Saying hello | `HelloReply` with any other `error` | prints the daemon's message (for `UNAUTHORIZED`, how to grant access) | Failed |
@@ -505,6 +536,46 @@ States:
 - **Left for a resume**: the session stopped without finishing. Its record
   stays, and the client may resume it on another connection.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+hs: Handshaking
+auth: Authorizing
+wh: Waiting for Hello
+chk: Checking the request
+wd: "Waiting for a\ndirect path"
+find: Finding the session
+take: Taking over
+wl: "Waiting for the\nlisting stream"
+run: Running
+ending: Ending
+closed: Closed
+resumable: "Left for a resume" {class: warn-soft}
+hs -> auth: key proved
+auth -> wh: has grants
+wh -> chk: Hello
+chk -> wd: "sync, relay\nguarded"
+chk -> find: sync
+wd -> find: direct path
+find -> take: known session
+find -> wl: "new session:\nHelloAck"
+take -> wl: "older host\nstopped: HelloAck"
+wl -> run: listing stream
+run -> ending: SessionDone
+ending -> closed: client closes
+wl -> resumable: "no listing\nstream"
+run -> resumable: "lost, idle,\nsuperseded, failed"
+hs -> closed: fails
+auth -> closed: "no grant"
+wh -> closed: "no Hello\nin time"
+chk -> closed: "refused, or\nanswered"
+wd -> closed: no direct path
+find -> closed: BAD_SESSION
+take -> closed: "BAD_SESSION,\nor 30 s"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | Handshaking | the handshake fails | logs it at debug level | Closed |
@@ -513,7 +584,7 @@ States:
 | Authorizing | the configuration cannot be read, or no grant names the key | closes with code 1 `unauthorized` | Closed |
 | Authorizing | `pq_key_exchange = "require"`, and the handshake had no post-quantum key exchange | closes with code 2 | Closed |
 | Authorizing | the key has grants | nothing | Waiting for Hello |
-| Waiting for Hello | no `Hello` within 10 s | closes with code 2 `hello timeout` | Closed |
+| Waiting for Hello | no `Hello` in time: 5 s more than a client's wait for a direct path, 20 s by default | closes with code 2 `hello timeout` | Closed |
 | Waiting for Hello | the client ends the stream or the connection first | nothing | Closed |
 | Waiting for Hello | `Hello` | nothing | Checking the request |
 | Checking the request | a `Hello` of another protocol version, or without a platform or a request | `HelloReply` `error` (`VERSION_MISMATCH` or `BAD_REQUEST`); closes with code 2 once the client has closed, or after 30 s | Closed |
@@ -532,17 +603,18 @@ States:
 | Taking over | the record is gone: the session finished meanwhile | `error` `BAD_SESSION` (`session finished`); closes with code 2 | Closed |
 | Taking over | the older host has not stopped after 30 s | no reply; drops the connection | Closed |
 | Waiting for the listing stream | the listing stream, naming this session | logs `session started` | Running |
-| Waiting for the listing stream | no listing stream within 10 s | closes with code 2 `hello timeout` | Left for a resume |
+| Waiting for the listing stream | no listing stream within 10 s | closes with code 0 `no listing stream`, which the client redials | Left for a resume |
 | Waiting for the listing stream | a listing stream naming another session, or one that fails | closes with code 2 `rejected` | Left for a resume |
-| Running | the session ends (`SessionDone`) | deletes the session's record | Ending |
+| Running | the session ends (`SessionDone`) | saves the session's record | Ending |
 | Running | no activity for `idle_timeout` (30 minutes by default; 0: never) | closes with code 4 `idle` | Left for a resume |
 | Running | a newer connection resumes this session | (closed with code 3 by the newer one); saves progress | Left for a resume |
 | Running | the path moves onto n0's relay (relay setting on) | closes with code 0 | Left for a resume |
 | Running | the connection is lost, or a stream from the client fails | saves progress | Left for a resume |
 | Running | `Error` from the client | saves progress | Left for a resume |
 | Running | a protocol error, or a failure on this side | sends `Error` (`INTERNAL`); saves progress | Left for a resume |
-| Ending | the client closes the connection | nothing | Closed |
-| Ending | nothing moves for 30 s, or the end takes longer than `idle_timeout` | stops waiting | Closed |
+| Ending | the client closes the connection with code 0 `done`, so it read `SessionDone` | deletes the session's record | Closed |
+| Ending | the connection is lost, or closed another way | keeps the record: a client that lost the connection before it read `SessionDone` resumes the finished session | Closed |
+| Ending | nothing moves for 30 s, or the end takes longer than `idle_timeout` | stops waiting; keeps the record | Closed |
 
 Whenever a push or a pull ends, finished or not, the daemon drops the
 oldest stored sessions of that key that no connection hosts, until
@@ -581,6 +653,37 @@ whether any file is still in flight or waiting to be asked for.
 Without `--paranoid` the session skips Re-checking and Re-checked; without
 `-H` (or on a dry run) it skips Checking links and Links checked.
 
+The drawing shows the usual moves; the table below has every one. "Idle" means nothing is in flight or waiting.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+start: Starting
+plan: Planning
+xfer: Transferring
+rc: "Re-checking"
+rcd: "Re-checked"
+cl: Checking links
+cld: Links checked
+fin: Finishing
+done: Done {class: aqua-soft}
+any: "any state\nbut Done" {style.stroke-dash: 3}
+failed: Failed {class: danger-soft}
+start -> xfer: "resumed,\nplan complete"
+start -> plan: otherwise
+plan -> xfer: "every path\nplanned"
+xfer -> rc: "idle, --paranoid:\nRecheck"
+xfer -> cl: "idle, -H:\nCheckLink"
+xfer -> fin: idle
+rc -> rcd: RecheckDone
+rcd -> cl: "idle, -H:\nCheckLink"
+rcd -> fin: idle
+cl -> cld: LinksChecked
+cld -> fin: idle
+fin -> done: SessionDone
+any -> failed: "protocol error,\nError, lost"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | Starting | Resumed, the stored plan is complete, no `--delete*`, not a dry run | Ends its listing half empty and ignores the sender's. Makes the planned directories again where missing. Sends `ResumeTotals` (`listed`, `listed_settled`), then a `PlanItem` for each file not done, within the in-flight limit. | Transferring |
@@ -605,7 +708,7 @@ Without `--paranoid` the session skips Re-checking and Re-checked; without
 | Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. | Checking links |
 | Checking links | `LinkChanged` for a name not being linked, a second time for one name, for a name already sent again, or with an entry of another kind | Protocol error. | Failed |
 | Checking links | `LinksChecked` | Nothing. | Links checked |
-| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session, and waits up to 10 s for the sender to close. | Done |
+| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has closed cleanly), and waits up to 10 s for the sender to close. | Done |
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
 | Any state but Done | `Error` from the sender | Ends the session; the client does not redial. | Failed |
 | Any state but Done | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
@@ -653,6 +756,41 @@ re-check and the link check when asked. It only ends at the receiver's
 
 Re-checking and Checking links do not replace Listing or From the plan:
 the sender keeps serving files in all of them.
+
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+start: "(start)" {style.stroke-dash: 3}
+und: Undecided
+serve: "serving files" {
+  listing: Listing
+  plan: From the plan
+}
+rc: "Re-checking"
+rcd: "Re-checked"
+cl: Checking links
+cle: Links ended
+cld: Links checked
+done: Done {class: aqua-soft}
+any: "any state" {style.stroke-dash: 3}
+failed: Failed {class: danger-soft}
+start -> serve.listing: new session
+start -> und: resumed
+und -> serve.listing: "receiver lists"
+und -> serve.plan: "PlanItem or a\ncheck first"
+serve -> rc: "Recheck\n(--paranoid)"
+rc -> rcd: "RecheckDone\nsent"
+serve -> cl: "CheckLink (-H)"
+rcd -> cl: "CheckLink (-H)"
+cl -> cle: CheckLinksEnd
+cle -> cld: "LinksChecked\nsent"
+serve -> done: SessionDone
+rcd -> done: SessionDone
+cld -> done: SessionDone
+any -> failed: "protocol error,\nError, lost"
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
@@ -711,13 +849,35 @@ it by session id; the client also finds it by the command's key.
 - **Dormant**: stored, and no connection runs it.
 - **Gone**: deleted. A resume of it is answered `BAD_SESSION`.
 
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: right
+none: None
+use: "in use" {
+  open: Open
+  complete: Complete
+  open -> complete: "every path\nplanned"
+}
+dormant: Dormant {class: warn-soft}
+gone: Gone
+none -> use.open: "the session\nstarts"
+use -> dormant: "the connection\nfails"
+dormant -> use: resumed
+use -> gone: "the session\nfinished"
+dormant -> gone: "BAD_SESSION, trimmed,\ncollected, --no-resume"
+```
+
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
 | None | Daemon: `Hello` with an empty `session_id` | Picks a random id and stores an empty record with the client's key as owner, before `HelloAck`. | Open, in use |
 | None | Client: the session starts after `HelloAck` | Stores the record under the command's key. One with the same key is replaced. | Open, in use |
 | Open | Receiver: `ListingEnd` is in and every path is planned | Marks the plan complete and writes it at once. | Complete |
 | Open, Complete | While in use | Writes the progress at most every 2 s: files planned and done, bytes, deletions. | Same state |
-| Open, Complete | `SessionDone` sent (receiver) or received (sender) | Deletes the record. | Gone |
+| Open, Complete | Client: `SessionDone` sent (receiver) or received (sender) | Deletes the record. | Gone |
+| Open, Complete | Daemon: the session ended, and the client closed with code 0 `done` | Deletes the record. | Gone |
+| Open, Complete | Daemon: the session ended, but the connection was lost or closed another way before the client said `done` | Writes the record. A resume runs the session again: it finds every file done and sends `SessionDone` once more. | Dormant |
 | Open, Complete | The connection fails | Writes the record. | Dormant |
 | Dormant | Client: the same command runs again, without `--no-resume` | Prints `resuming session <id> from <time>`. Sends `Hello` with the stored id. | (daemon decides) |
 | Dormant | Daemon: `Hello` with its id, from the key that started it, with the same export, path, direction and options | Closes an older connection still holding it (close code 3) and waits up to 30 s for it to let go. Answers `HelloAck` with `resumed`. | In use |
@@ -755,6 +915,40 @@ not arrive, 2 whole-file hash mismatches, and 3 chunk lists from the sender (a
 first list, a `WithdrawChunkList` and one new list). The sender re-offers a file
 once per connection; a file planned again after `--paranoid`'s re-check gets no
 second offer.
+
+The drawing shows the usual moves; the table below has every one, such as a file planned again after a re-check or a link check.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+planning: Planning
+uptodate: Up to date {class: aqua-soft}
+req: Requested
+open: Opening
+recv: Receiving
+ver: Verifying
+conf: Confirming
+placing: Placing
+placed: Placed {class: aqua-soft}
+failed: Failed {class: danger-soft}
+givenup: Given up {class: danger-soft}
+planning -> uptodate: nothing to fetch
+planning -> req: PlanItem
+req -> open: "chunk list\ncomplete"
+open -> recv: chunks missing
+open -> ver: "every chunk\nthere"
+open -> conf: "destination\nhas it"
+recv -> ver: every chunk in
+ver -> conf: "hash matches:\nMayPlace"
+req <- ver: "first hash\nmismatch"
+req <- conf: "PlaceVerdict\nchanged"
+conf -> placing: "PlaceVerdict\nunchanged"
+placing -> placed: "placed:\nFileAck DONE"
+req -> givenup: "SourceError"
+recv -> failed: "write error,\nchunks missing"
+ver -> failed: "second\nmismatch"
+placing -> failed: rename fails
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |
@@ -834,6 +1028,35 @@ States:
   it. The error is reported, and the run exits 23.
 - **Given up** (end): the sender sent `SourceError`. It could not read the
   file, or the file kept changing. The error is reported, and the run exits 23.
+
+The drawing shows the usual moves; the table below has every one.
+
+```d2
+vars: { d2-config: { layout-engine: elk } }
+direction: down
+none: "(none)" {style.stroke-dash: 3}
+hash: Hashing
+room: Waiting for room
+listed: Listed
+check: Checking
+placing: Placing
+placed: Placed {class: aqua-soft}
+failed: Failed {class: danger-soft}
+givenup: Given up {class: danger-soft}
+none -> hash: PlanItem
+hash -> listed: list fits
+hash -> room: no room yet
+room -> listed: ListRoom
+listed -> check: MayPlace
+check -> placing: "unchanged:\nPlaceVerdict"
+placing -> placed: FileAck DONE
+listed -> hash: "changed or\nHASH_MISMATCH,\nretry left"
+check -> hash: "changed,\nretry left"
+hash -> givenup: "unreadable,\nretry spent"
+listed -> givenup: "retry spent,\nread error"
+check -> givenup: "retry spent"
+listed -> failed: "FileAck\nWRITE_ERROR"
+```
 
 | In state | When | It does | Next state |
 | --- | --- | --- | --- |

@@ -14,6 +14,7 @@ someone promotes.
 | --- | --- |
 | [`site/pages/`](../../../site/pages) | The pages: [`index.html`](../../../site/pages/index.html), the landing page, and [`404.html`](../../../site/pages/404.html), served for an unknown URL outside `/book/`. Each holds only its own content (see [The pages and their parts](#the-pages-and-their-parts)). |
 | [`site/parts/`](../../../site/parts) | What every page shares: the lines of its `<head>`, its header and its footer. |
+| [`site/dist/`](../../../site/dist) | The page at dist.irsync.org, built with the same parts (see [The page at dist.irsync.org](#the-page-at-distirsyncorg)). |
 | [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The files served next to the pages, copied as they are. |
 | [`tailwind.css`](../../../site/tailwind.css) | The pages' stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
@@ -91,7 +92,11 @@ written once, in [`site/parts/`](../../../site/parts), and a page in
 The build ([`parts.py`](../../../site/tools/parts.py)) puts
 [`site/parts/header.html`](../../../site/parts/header.html) there, indented as the marker was.
 `site/pages/NAME.html` is served at `/NAME/`; `index.html` and
-`404.html` stay at the top.
+`404.html` stay at the top. The pages are the landing page, `fileset`,
+`filegen` and the 404 page. A link from the header to a page carries
+`{{current:NAME}}`, which becomes `aria-current="page"` on that page, so
+the header shows where the reader is. [`copy-script.html`](../../../site/parts/copy-script.html)
+gives each command on a terminal strip its copy button.
 
 A part links from the site root, written `{{root}}`, never from the page:
 the pages sit at different depths, and the 404 page answers for any
@@ -102,6 +107,21 @@ The build stops when a page names a part that does not exist, when no page
 uses a part, and when a `{{...}}` is left over. A page opened straight
 from the repository has no header or footer: look at the pages with
 `site/serve.sh`.
+
+### The page at dist.irsync.org
+
+[`site/dist/index.html`](../../../site/dist/index.html) is the page of the apt and dnf repositories. It
+shares the parts and the stylesheet, but is served from another host, so
+the build gives its parts the root `https://irsync.org/` and loads its
+stylesheet, fonts and icon from next to the page (`{{assets}}`, empty
+there; `/` on irsync.org). [`dist_page.py`](../../../site/tools/dist_page.py) writes it once per channel,
+with that channel's apt line and dnf file (`<!-- dist:channel -->` and
+`<!-- dist:repo -->`) and the beta badge and note for a beta or an alpha.
+`site/build.sh` puts the copies in `target/site-dist/CHANNEL/`, next to
+the site, and `site/build.sh --dist` builds only them, without the
+books. `check.py --dist target/site-dist` checks their links to irsync.org
+against the build. How the release puts the page online is in
+"The page at dist.irsync.org" in [Releasing](releasing.md).
 
 ## The release versions
 
@@ -152,8 +172,10 @@ The page looks nothing up in the browser.
 version lines), `tail` (the end of the install command), `ps` (the Windows
 install command), `prerelease` (the badge and the note, dropped once there
 is a stable), and `channel` and `Channel` (the channel's name inside
-those). The other pages hold only the badge, from the header, and the
-build fills only that in (`versions.py render --header`). Opened straight from the repository, the page shows no versions. The markup of a version line is
+those), and `at` (`@` and the main version, for a `cargo install`
+command: cargo picks no beta on its own). Each page holds the regions that
+`PAGES` in [`versions.py`](../../../site/tools/versions.py) gives it, each as often as it says; a
+page not named there holds only the badge, from the header. Opened straight from the repository, the page shows no versions. The markup of a version line is
 in [`versions.py`](../../../site/tools/versions.py); [`tailwind.css`](../../../site/tailwind.css) reads its classes from there.
 
 The build stops with an error when a marker is missing from a page, when a
@@ -513,7 +535,7 @@ What to know when you draw one:
 
 ```sh
 cargo build -p irsync
-python3 site/tools/check.py --irsync target/debug/irsync target/site
+python3 site/tools/check.py --irsync target/debug/irsync --dist target/site-dist target/site
 python3 -m unittest discover -s site/tools -p 'test_*.py'
 ```
 

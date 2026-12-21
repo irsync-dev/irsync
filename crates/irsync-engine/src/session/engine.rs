@@ -1487,8 +1487,11 @@ async fn accept_session(
             conn.close(2u32.into(), b"rejected");
             return Err(e);
         }
+        // The session is acknowledged and stored: a link too slow for
+        // the stream is a lost connection, which the client redials and
+        // resumes (code 0 is not final for it), not a refusal (#809).
         Err(_) => {
-            conn.close(2u32.into(), b"hello timeout");
+            conn.close(0u32.into(), b"no listing stream");
             bail!("timed out waiting for the listing stream");
         }
     };
@@ -1909,6 +1912,17 @@ where
             if !await_end(&ctx, &mut writer, side == Side::Daemon).await && !writer.is_finished() {
                 stop(writer).await;
             }
+            // The daemon kept the finished session (see `Persister::finish`):
+            // it goes once the client closed cleanly, so it read
+            // `SessionDone`. Otherwise it stays for the client to resume,
+            // or for the dormant sessions' trim.
+            if side == Side::Daemon {
+                if closed_done(&ctx.conn) {
+                    control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                } else {
+                    tracing::info!("the client did not close after SessionDone; keeping the session for a resume");
+                }
+            }
             stop(reader).await;
             // The sender's listing ended before the receiver could finish;
             // the receiver's last listing frames may still be on their way
@@ -1971,13 +1985,27 @@ async fn stop(task: tokio::task::JoinHandle<()>) {
     let _ = task.await;
 }
 
+/// How long a client may take to open the listing stream after
+/// `HelloAck`, and at least how long the daemon waits for `Hello` (see
+/// [`hello_timeout`]).
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the daemon waits for a connection's `Hello`. A client whose
+/// relay is guarded (`relay = "connect"`, the default) waits for a direct
+/// path before it sends `Hello`, up to its `direct_timeout` (#808). The
+/// daemon cannot know the client's value: it allows the built-in one, or
+/// its own (`direct`, when its relay is guarded) if that is longer, plus
+/// [`HELLO_MARGIN`], as [`hello_wait`] does the other way round.
+pub fn hello_timeout(direct: Option<Duration>) -> Duration {
+    let direct = direct.map_or(crate::config::dial::DEFAULT_DIRECT_TIMEOUT, |d| {
+        d.max(crate::config::dial::DEFAULT_DIRECT_TIMEOUT)
+    });
+    HELLO_TIMEOUT.max(direct + HELLO_MARGIN)
+}
+
 /// How long a side waits at a session's end for its writer (and the daemon
 /// for the client to close) while nothing moves on the connection (see
 /// [`await_end`]).
-/// How long a client may take to open the control stream and send `Hello`,
-/// and to open the listing stream after `HelloAck`.
-pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-
 const CLOSE_QUIET: Duration = Duration::from_secs(30);
 
 /// At a session's end: waits for the control writer to write what it
@@ -2001,6 +2029,17 @@ const CLOSE_QUIET: Duration = Duration::from_secs(30);
 /// With the idle timeout off (`idle_timeout = 0`) there is no latest: a
 /// peer that keeps something moving holds the session open as long as it
 /// likes (the quiet time still ends a wait in which nothing moves).
+/// Whether the peer closed `conn` as a client does once its run is done
+/// (code 0, `done`): not lost, and not a close for a redial (code 0 for a
+/// path that moved onto n0's relay).
+fn closed_done(conn: &Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+            if c.error_code == 0u32.into() && &c.reason[..] == b"done"
+    )
+}
+
 async fn await_end(ctx: &Ctx, writer: &mut tokio::task::JoinHandle<()>, for_close: bool) -> bool {
     #[cfg(feature = "test-hooks")]
     let quiet = ctx.hooks.close_quiet.unwrap_or(CLOSE_QUIET);
@@ -2365,6 +2404,14 @@ mod tests {
         assert_eq!(hello_wait(Some(s(3)), Some(s(30))), Some(s(35)));
         // A long one is kept.
         assert_eq!(hello_wait(Some(s(60)), Some(s(15))), Some(s(60)));
+    }
+
+    #[test]
+    fn hello_timeout_outlasts_a_clients_wait_for_a_direct_path() {
+        let s = Duration::from_secs;
+        assert_eq!(hello_timeout(None), s(20));
+        assert_eq!(hello_timeout(Some(s(2))), s(20));
+        assert_eq!(hello_timeout(Some(s(40))), s(45));
     }
 
     #[test]

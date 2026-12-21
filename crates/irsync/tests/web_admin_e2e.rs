@@ -385,7 +385,29 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(a.header("x-frame-options"), Some("DENY"));
     let page = get(&via, "/", None);
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("irsync web admin"), "{}", page.body);
+    assert!(page.body.contains(r#"<div id="main">"#), "{}", page.body);
+    assert!(
+        page.header("content-security-policy")
+            .is_some_and(|c| c.contains("script-src 'self' 'wasm-unsafe-eval'")),
+        "{page:?}"
+    );
+    // The page loads its script, the script its WebAssembly: each is
+    // served with its type, and may be kept, since its name changes with
+    // its content.
+    let script = asset_named(&page.body, ".js");
+    let js = get(&via, &script, None);
+    assert_eq!(js.status, 200, "{script}");
+    assert_eq!(
+        js.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert!(js
+        .header("cache-control")
+        .is_some_and(|c| c.contains("immutable")));
+    let wasm = get(&via, &asset_named(&js.body, ".wasm"), None);
+    assert_eq!(wasm.status, 200);
+    assert_eq!(wasm.header("content-type"), Some("application/wasm"));
+    assert_eq!(get(&via, "/assets/nothing.js", None).status, 404);
 
     // A change must come as JSON: a form from another site cannot.
     let form = send(
@@ -442,17 +464,17 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(get(&via, "/api/state", None).json()["state"], "login");
 
     // Through the admin service, with the web admin's own key.
-    let s = get(&via, "/api/server", Some(&cookie));
+    let s = get(&via, "/api/view", Some(&cookie));
     assert_eq!(s.status, 200, "{}", s.body);
     assert_eq!(s.json()["daemon_id"], daemon);
-    assert_eq!(s.json()["exports"], serde_json::json!(["photos"]));
-    assert_eq!(get(&via, "/api/server", None).status, 401);
+    assert_eq!(s.json()["folders"][0]["name"], "photos");
+    assert_eq!(get(&via, "/api/view", None).status, 401);
 
     // Out, and in again.
     let out = post(&via, "/api/logout", Some(&cookie), serde_json::json!({}));
     assert_eq!(out.status, 200);
     assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
-    assert_eq!(get(&via, "/api/server", Some(&cookie)).status, 401);
+    assert_eq!(get(&via, "/api/view", Some(&cookie)).status, 401);
     let wrong = post(
         &via,
         "/api/login",
@@ -493,8 +515,301 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert!(w.code.is_some());
 }
 
+/// The first `/assets/...` path ending in `ext` that `text` names.
+fn asset_named(text: &str, ext: &str) -> String {
+    text.split("/./assets/")
+        .skip(1)
+        .map(|p| p.split(['"', '\'']).next().unwrap())
+        .find(|n| n.ends_with(ext))
+        .map(|n| format!("/assets/{n}"))
+        .unwrap_or_else(|| panic!("no {ext} named in {text}"))
+}
+
 fn json(code: &str, password: &str) -> serde_json::Value {
     serde_json::json!({ "code": code, "password": password })
+}
+
+/// Sets up the web admin of `h` and logs in: the session cookie.
+fn logged_in(h: &mut Home) -> (Via, String) {
+    let w = h.web_admin();
+    let via = Via::Plain(w.port);
+    let code = w.code.expect("a one-time code");
+    let done = post(&via, "/api/setup", None, json(&code, PASSWORD));
+    assert_eq!(done.status, 200, "{}", done.body);
+    let cookie = done.cookie();
+    (via, cookie)
+}
+
+/// A change through the page: its answer, which must be a success.
+fn change(via: &Via, cookie: &str, path: &str, body: serde_json::Value) -> serde_json::Value {
+    let a = post(via, path, Some(cookie), body);
+    assert_eq!(a.status, 200, "{path}: {}", a.body);
+    a.json()
+}
+
+fn view(via: &Via, cookie: &str) -> serde_json::Value {
+    let v = get(via, "/api/view", Some(cookie));
+    assert_eq!(v.status, 200, "{}", v.body);
+    v.json()
+}
+
+fn folder<'a>(v: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    v["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+}
+
+fn device<'a>(v: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    v["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == name)
+}
+
+#[test]
+fn the_pages_share_folders_set_rights_make_codes_and_index() {
+    let (mut h, _) = set_up("[web_admin]\ntls = false\n");
+    let laptop = iroh::SecretKey::from_bytes(&[3; 32]).public().to_string();
+    h.ok(&["client", "add", "laptop", &laptop]);
+    let (via, cookie) = logged_in(&mut h);
+
+    // The web admin is a device too, and is marked as this page.
+    let v = view(&via, &cookie);
+    let me = v["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["this_web_admin"] == true)
+        .expect("the web admin among the devices")
+        .clone();
+    assert_eq!(me["rights"]["admin"], "rw", "{me}");
+    assert_eq!(device(&v, "laptop").unwrap()["this_web_admin"], false);
+
+    // Picking a folder: the roots, then the folders inside one.
+    let b = post(
+        &via,
+        "/api/browse",
+        Some(&cookie),
+        serde_json::json!({ "path": "" }),
+    );
+    assert_eq!(b.status, 200, "{}", b.body);
+    assert!(
+        !b.json()["roots"].as_array().unwrap().is_empty(),
+        "{}",
+        b.body
+    );
+
+    // Share a folder, change it, rename it.
+    let music = h.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::write(music.join("song.flac"), b"la la la").unwrap();
+    let empty = post(
+        &via,
+        "/api/folder/add",
+        Some(&cookie),
+        serde_json::json!({ "path": "", "name": "", "read_only": false, "index_at_start": false }),
+    );
+    assert_eq!(empty.status, 400, "{}", empty.body);
+    change(
+        &via,
+        &cookie,
+        "/api/folder/add",
+        serde_json::json!({
+            "path": music.display().to_string(),
+            "name": "music",
+            "read_only": true,
+            "index_at_start": false,
+        }),
+    );
+    let v = view(&via, &cookie);
+    assert_eq!(folder(&v, "music").unwrap()["read_only"], true, "{v}");
+    change(
+        &via,
+        &cookie,
+        "/api/folder/set",
+        serde_json::json!({ "name": "music", "read_only": false, "index_at_start": true }),
+    );
+    change(
+        &via,
+        &cookie,
+        "/api/folder/rename",
+        serde_json::json!({ "old": "music", "new": "tunes" }),
+    );
+    let v = view(&via, &cookie);
+    assert!(folder(&v, "music").is_none(), "{v}");
+    let tunes = folder(&v, "tunes").unwrap();
+    assert_eq!(
+        (&tunes["read_only"], &tunes["index_at_start"]),
+        (&false.into(), &true.into())
+    );
+
+    // Who may use it: read only, then read and write, then nothing.
+    let access = |a: serde_json::Value| {
+        change(
+            &via,
+            &cookie,
+            "/api/folder/access",
+            serde_json::json!({ "folder": "tunes", "device": "laptop", "access": a }),
+        );
+        let v = view(&via, &cookie);
+        let f = folder(&v, "tunes").unwrap().clone();
+        (f["ro"].clone(), f["rw"].clone())
+    };
+    assert_eq!(
+        access("ro".into()),
+        (serde_json::json!(["laptop"]), serde_json::json!([]))
+    );
+    assert_eq!(
+        access("rw".into()),
+        (serde_json::json!([]), serde_json::json!(["laptop"]))
+    );
+    assert_eq!(
+        access(serde_json::Value::Null),
+        (serde_json::json!([]), serde_json::json!([]))
+    );
+
+    // A device's rights; the web admin cannot take its own away, or
+    // remove itself.
+    change(
+        &via,
+        &cookie,
+        "/api/device/set",
+        serde_json::json!({ "name": "laptop", "rights": { "admin": null, "all_exports": "ro", "all_paths": null } }),
+    );
+    let v = view(&via, &cookie);
+    assert_eq!(
+        device(&v, "laptop").unwrap()["rights"]["all_exports"],
+        "ro",
+        "{v}"
+    );
+    let me_name = me["name"].as_str().unwrap();
+    let demote = post(
+        &via,
+        "/api/device/set",
+        Some(&cookie),
+        serde_json::json!({ "name": me_name, "rights": { "admin": "ro", "all_exports": null, "all_paths": null } }),
+    );
+    assert_eq!(demote.status, 409, "{}", demote.body);
+    let gone = post(
+        &via,
+        "/api/device/remove",
+        Some(&cookie),
+        serde_json::json!({ "name": me_name }),
+    );
+    assert_eq!(gone.status, 409, "{}", gone.body);
+    // A refusal of the daemon's own comes back with its reason.
+    let clash = post(
+        &via,
+        "/api/device/rename",
+        Some(&cookie),
+        serde_json::json!({ "old": "laptop", "new": me_name }),
+    );
+    assert_eq!(clash.status, 409, "{}", clash.body);
+    assert!(
+        !clash.json()["error"].as_str().unwrap_or("").is_empty(),
+        "{}",
+        clash.body
+    );
+
+    // Connect a device: a code, listed until it is cancelled.
+    let none = post(
+        &via,
+        "/api/invite/create",
+        Some(&cookie),
+        serde_json::json!({ "grants": [], "lifetime_secs": 3600 }),
+    );
+    assert_eq!(none.status, 400, "{}", none.body);
+    let made = change(
+        &via,
+        &cookie,
+        "/api/invite/create",
+        serde_json::json!({ "grants": [{ "folder": "tunes", "access": "ro" }], "lifetime_secs": 3600 }),
+    );
+    assert!(!made["code"].as_str().unwrap().is_empty(), "{made}");
+    let number = made["invite"]["number"].clone();
+    let list = get(&via, "/api/invites", Some(&cookie)).json();
+    assert_eq!(list["invites"][0]["number"], number, "{list}");
+    assert_eq!(list["invites"][0]["grants"][0]["folder"], "tunes", "{list}");
+    // The code itself is shown once, never listed.
+    assert!(!list.to_string().contains(made["code"].as_str().unwrap()));
+    change(
+        &via,
+        &cookie,
+        "/api/invite/cancel",
+        serde_json::json!({ "number": number }),
+    );
+    let list = get(&via, "/api/invites", Some(&cookie)).json();
+    assert_eq!(list["invites"], serde_json::json!([]), "{list}");
+
+    // Indexing: the run starts, and ends while the page looks.
+    let run = change(
+        &via,
+        &cookie,
+        "/api/index/start",
+        serde_json::json!({ "name": "tunes" }),
+    );
+    assert_eq!(run["folder"], "tunes", "{run}");
+    let ended = (0..100).find_map(|_| {
+        let r = get(&via, "/api/indexing", Some(&cookie)).json();
+        let run = r["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["folder"] == "tunes")
+            .cloned()?;
+        if run["ended_at"] != 0 {
+            return Some(run);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        None
+    });
+    let ended = ended.expect("the run ended");
+    assert_eq!(ended["examined"], 1, "{ended}");
+    assert_eq!(ended["error"], "", "{ended}");
+
+    // Removing: the device and its folder access, then the folder.
+    change(
+        &via,
+        &cookie,
+        "/api/folder/access",
+        serde_json::json!({ "folder": "tunes", "device": "laptop", "access": "rw" }),
+    );
+    change(
+        &via,
+        &cookie,
+        "/api/device/remove",
+        serde_json::json!({ "name": "laptop" }),
+    );
+    let v = view(&via, &cookie);
+    assert!(device(&v, "laptop").is_none(), "{v}");
+    assert_eq!(
+        folder(&v, "tunes").unwrap()["rw"],
+        serde_json::json!([]),
+        "{v}"
+    );
+    change(
+        &via,
+        &cookie,
+        "/api/folder/remove",
+        serde_json::json!({ "name": "tunes" }),
+    );
+    assert!(folder(&view(&via, &cookie), "tunes").is_none());
+    assert!(music.join("song.flac").exists(), "the files stay");
+
+    // Every call needs the session.
+    for path in ["/api/view", "/api/invites", "/api/indexing"] {
+        assert_eq!(get(&via, path, None).status, 401, "{path}");
+    }
+    let anon = post(
+        &via,
+        "/api/folder/remove",
+        None,
+        serde_json::json!({ "name": "photos" }),
+    );
+    assert_eq!(anon.status, 401, "{}", anon.body);
 }
 
 #[test]

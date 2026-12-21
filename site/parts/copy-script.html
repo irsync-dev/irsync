@@ -1,0 +1,60 @@
+<!-- Where the script below says "Copied" for a screen reader; the
+     change of a button's label is not read out. -->
+<p id="copy-status" class="sr-only" role="status"></p>
+
+<!-- Adds a copy button to each command (.cmd), and, on the landing page,
+     turns each release version into a button that copies the install
+     command of its channel.
+     Without script the page is the same, minus the buttons: the
+     versions are plain text. On a touch screen the buttons are at least
+     44px high. -->
+<script>
+  if (navigator.clipboard) {
+    const status = document.getElementById("copy-status");
+    const say = (text) => {
+      status.textContent = text;
+      setTimeout(() => (status.textContent = ""), 1500);
+    };
+    for (const cmd of document.querySelectorAll(".cmd")) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className =
+        "btn btn-xs h-auto flex-none border-term-muted bg-transparent px-2 py-1 font-display text-small leading-tight font-semibold text-term-ink hover:bg-term-ink hover:text-term pointer-coarse:min-h-11 pointer-coarse:min-w-11";
+      button.textContent = "Copy";
+      button.onclick = () => {
+        // Every command of the strip, one per line, without the prompts.
+        const text = [...cmd.querySelectorAll(".copy")].map((c) => c.textContent).join("\n");
+        navigator.clipboard.writeText(text).then(() => {
+          button.textContent = "Copied";
+          say("Copied");
+          setTimeout(() => (button.textContent = "Copy"), 1500);
+        });
+      };
+      cmd.append(button);
+    }
+    // The install command, ending the way the version's channel needs
+    // (data-tail, written by the build).
+    const tail = document.getElementById("install-tail");
+    for (const version of document.querySelectorAll(".version")) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className =
+        "btn btn-xs h-auto border-base-300 px-2 py-0.5 [font:inherit] text-base-content pointer-coarse:min-h-11";
+      // Kept here, not read back from the button: a second click while
+      // it says "Copied" must not make that its label.
+      const label = version.textContent;
+      button.textContent = label;
+      button.title = "Copy the install command for " + label;
+      button.onclick = () => {
+        const command = tail.closest(".copy").cloneNode(true);
+        command.querySelector("#install-tail").textContent = version.dataset.tail;
+        navigator.clipboard.writeText(command.textContent).then(() => {
+          button.textContent = "Copied";
+          say("Copied the install command for " + label);
+          setTimeout(() => (button.textContent = label), 1500);
+        });
+      };
+      version.replaceWith(button);
+    }
+  }
+</script>
