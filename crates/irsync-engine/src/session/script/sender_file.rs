@@ -915,14 +915,17 @@ async fn frames_for_a_file_never_planned_fail_the_session() {
         chunk_idx: vec![0],
         ..NeedChunks::default()
     });
-    let basis =
-        receiver_frame::Msg::ChunkBasis(crate::delta::Basis::sign(0, b"old").to_wire(9, 0));
+    let basis = receiver_frame::Msg::ChunkBasis(crate::delta::Basis::sign(0, b"old").to_wire(9, 0));
     let ack = receiver_frame::Msg::Ack(FileAck {
         file_id: 9,
         status: Status::WriteError as i32,
         ..FileAck::default()
     });
-    for (frame, what) in [(need, "NeedChunks"), (basis, "ChunkBasis"), (ack, "FileAck")] {
+    for (frame, what) in [
+        (need, "NeedChunks"),
+        (basis, "ChunkBasis"),
+        (ack, "FileAck"),
+    ] {
         let why = format!("{what} for file id 9, which was never planned");
         listed_then_fails(SideHooks::default(), vec![frame], &why).await;
     }
