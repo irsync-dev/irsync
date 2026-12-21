@@ -1186,6 +1186,11 @@ def job_typecheck():
 # A change to one of these, or to a crate's Cargo.toml, can change every crate.
 EVERY_CRATE = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 
+# The programs a crate's unit tests run, by package. `nextest run --lib`
+# builds the libraries' tests alone, so quick builds these first: in a new
+# worktree nothing else has (#1074).
+UNIT_PROGRAMS = {"irsync-stress": ["filegen"]}
+
 
 def quick_profile():
     """What the quick profile in .config/nextest.toml says: the test files
@@ -1326,6 +1331,10 @@ def job_quick():
 def quick_tests(scope, units, tests, report, limit, left):
     """The tests of job_quick. Adds to LEFT what the time limit stopped."""
     if units:
+        programs = sorted({p for c in units for p in UNIT_PROGRAMS.get(c, [])})
+        if programs:
+            # The same scope as the tests, so cargo builds nothing twice.
+            run(["cargo", "build", *scope, *(w for p in programs for w in ("--bin", p))])
         run(["cargo", "nextest", "run", *scope, "--profile", "quick-units", "--no-tests", "pass", "--lib",
              "-E", " | ".join(f"package(={c})" for c in units)])
     if tests:
