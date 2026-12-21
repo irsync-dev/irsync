@@ -252,9 +252,6 @@ async fn a_push_lost_at_session_done_resumes() {
     .await;
 }
 
-/// On tokio's paused clock over a clean link (`test-wan`), so the time
-/// it takes is irsync's own waits, not how busy the machine is (#705).
-#[cfg(feature = "netsim")]
 /// A push whose listing stream fails while the connection stays up: the
 /// daemon's session fails with a transport error, and the client redials
 /// and resumes it, rather than being sent an `Error` it must take as final
@@ -279,6 +276,9 @@ async fn a_failed_listing_stream_resumes() {
     .await;
 }
 
+/// On tokio's paused clock over a clean link (`test-wan`), so the time
+/// it takes is irsync's own waits, not how busy the machine is (#705).
+#[cfg(feature = "netsim")]
 #[tokio::test(start_paused = true)]
 async fn stalled_connection_is_dropped_after_timeout() {
     use irsync_engine::net::netsim::ProfileName;
