@@ -103,6 +103,10 @@ one worktree holds the whole stack. Independent changes keep a worktree each.
   turn auto-merge on again from the bottom up.
 - **Never rebase, squash or force-push a stack.** It makes new commits, and
   every branch above then conflicts.
+- **When an upper PR merges first,** GitHub marks every PR below it as
+  merged too, and closes the issues their `Closes #N` lines name: the
+  merge commit holds their commits (checked with `--merge` in #1020). It
+  does not delete their branches; clean those up as for any merged PR.
 - **A draft ADR stops CI** for its own PR and every PR above it. Give it its
   number as soon as the maintainer has accepted the design.
 
