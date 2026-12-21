@@ -1539,6 +1539,7 @@ dependencies = [
  "dioxus",
  "irsync-web-api",
  "irsync-web-ui",
+ "js-sys",
  "serde",
  "serde_json",
  "wasm-bindgen",

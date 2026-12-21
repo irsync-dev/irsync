@@ -5,8 +5,14 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use irsync_web_api as api;
-use irsync_web_ui::{AdminData, Answer, Data, Failure, ServerReply, Stage};
+use irsync_web_ui::{
+    AccessSet, AdminData, Answer, BrowseReply, Data, DeviceSet, Done, Failure, FolderAdd,
+    FolderSet, IndexRunInfo, IndexingReply, InviteMade, InviteRequest, InvitesReply, Rename, Stage,
+    ViewReply,
+};
 use serde::de::DeserializeOwned;
+use std::future::Future;
+use std::pin::Pin;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestCredentials, RequestInit, Response};
@@ -49,8 +55,81 @@ impl AdminData for Http {
         Box::pin(async { Ok(post::<_, api::StateReply>(api::LOGOUT, &()).await?.state) })
     }
 
-    fn server(&self) -> Answer<ServerReply> {
-        Box::pin(get::<ServerReply>(api::SERVER))
+    fn view(&self) -> Answer<ViewReply> {
+        Box::pin(get(api::VIEW))
+    }
+
+    fn browse(&self, path: String) -> Answer<BrowseReply> {
+        Box::pin(async move { post(api::BROWSE, &api::BrowseRequest { path }).await })
+    }
+
+    fn folder_add(&self, add: FolderAdd) -> Answer<Done> {
+        Box::pin(async move { post(api::FOLDER_ADD, &add).await })
+    }
+
+    fn folder_set(&self, set: FolderSet) -> Answer<Done> {
+        Box::pin(async move { post(api::FOLDER_SET, &set).await })
+    }
+
+    fn folder_rename(&self, rename: Rename) -> Answer<Done> {
+        Box::pin(async move { post(api::FOLDER_RENAME, &rename).await })
+    }
+
+    fn folder_remove(&self, name: String) -> Answer<Done> {
+        Box::pin(async move { post(api::FOLDER_REMOVE, &api::Named { name }).await })
+    }
+
+    fn folder_access(&self, set: AccessSet) -> Answer<Done> {
+        Box::pin(async move { post(api::FOLDER_ACCESS, &set).await })
+    }
+
+    fn device_set(&self, set: DeviceSet) -> Answer<Done> {
+        Box::pin(async move { post(api::DEVICE_SET, &set).await })
+    }
+
+    fn device_rename(&self, rename: Rename) -> Answer<Done> {
+        Box::pin(async move { post(api::DEVICE_RENAME, &rename).await })
+    }
+
+    fn device_remove(&self, name: String) -> Answer<Done> {
+        Box::pin(async move { post(api::DEVICE_REMOVE, &api::Named { name }).await })
+    }
+
+    fn invites(&self) -> Answer<InvitesReply> {
+        Box::pin(get(api::INVITES))
+    }
+
+    fn invite_create(&self, req: InviteRequest) -> Answer<InviteMade> {
+        Box::pin(async move { post(api::INVITE_CREATE, &req).await })
+    }
+
+    fn invite_cancel(&self, number: u64) -> Answer<Done> {
+        Box::pin(async move { post(api::INVITE_CANCEL, &api::Numbered { number }).await })
+    }
+
+    fn indexing(&self) -> Answer<IndexingReply> {
+        Box::pin(get(api::INDEXING))
+    }
+
+    fn index_start(&self, folder: String) -> Answer<IndexRunInfo> {
+        Box::pin(async move { post(api::INDEX_START, &api::Named { name: folder }).await })
+    }
+
+    fn wait(&self, ms: u32) -> Pin<Box<dyn Future<Output = ()>>> {
+        Box::pin(async move {
+            let promise = js_sys::Promise::new(&mut |resolve, _| {
+                if let Some(w) = web_sys::window() {
+                    let ms = i32::try_from(ms).unwrap_or(i32::MAX);
+                    let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+                }
+            });
+            let _ = JsFuture::from(promise).await;
+        })
+    }
+
+    fn now(&self) -> u64 {
+        // Milliseconds since 1970, as a float.
+        (js_sys::Date::now() / 1000.0) as u64
     }
 }
 
