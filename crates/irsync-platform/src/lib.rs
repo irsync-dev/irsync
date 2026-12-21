@@ -214,10 +214,11 @@ pub fn daemon_log_dir(
 }
 
 /// Whether this system opens a path below a directory in one call
-/// ([`Dir::open_beneath`]: `openat2` on Linux). Elsewhere that call always
-/// gives `None`, and callers walk the path component by component.
+/// ([`Dir::open_beneath`]: `openat2` on Linux, `openat` with
+/// `O_NOFOLLOW_ANY` on macOS). Elsewhere that call always gives `None`,
+/// and callers walk the path component by component.
 pub const fn opens_beneath_in_one_call() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
 /// Whether the system's `tar` writes extended attributes as records of

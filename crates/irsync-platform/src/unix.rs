@@ -381,9 +381,34 @@ impl Dir {
         }
     }
 
+    /// Opens the directory `rel` (several components, no leading slash)
+    /// below this one in a single `openat` with `O_NOFOLLOW_ANY`, which
+    /// refuses a symlink anywhere on the way, the last component included.
+    /// The only other ways out of this directory, a leading `/` and a
+    /// `..` component, are refused before the call. Errors are those of
+    /// the Linux version above.
+    ///
+    /// `None` on a macOS older than 11, which may not know the flag and
+    /// follow a link: the caller walks component by component instead.
+    #[cfg(target_os = "macos")]
+    pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
+        if !knows_nofollow_any() {
+            return None;
+        }
+        if rel.starts_with(b"/") || rel.split(|&b| b == b'/').any(|c| c == b"..") {
+            return Some(Err(io::Error::from_raw_os_error(libc::ELOOP)));
+        }
+        let flags = dir_flags() | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
+        Some(
+            openat(&self.0, OsStr::from_bytes(rel), flags, Mode::empty())
+                .map(Dir)
+                .map_err(errno_of),
+        )
+    }
+
     /// No single call does this here: always `None`, and the caller walks
     /// component by component (see [`super::opens_beneath_in_one_call`]).
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn open_beneath(&self, _rel: &[u8]) -> Option<io::Result<Dir>> {
         None
     }
@@ -1190,6 +1215,23 @@ fn ignores_case(fd: &OwnedFd) -> Option<bool> {
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
 fn ignores_case(_: &OwnedFd) -> Option<bool> {
     None
+}
+
+/// Whether the kernel knows `O_NOFOLLOW_ANY`: macOS 11 (Darwin 20) and
+/// later. An older one may ignore the flag and follow a symlink.
+#[cfg(target_os = "macos")]
+fn knows_nofollow_any() -> bool {
+    use std::sync::OnceLock;
+    static KNOWS: OnceLock<bool> = OnceLock::new();
+    *KNOWS.get_or_init(|| {
+        nix::sys::utsname::uname()
+            .ok()
+            .and_then(|u| {
+                let release = u.release().to_str()?.to_owned();
+                release.split('.').next()?.parse::<u32>().ok()
+            })
+            .is_some_and(|major| major >= 20)
+    })
 }
 
 #[cfg(test)]

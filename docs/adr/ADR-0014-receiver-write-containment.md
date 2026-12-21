@@ -4,7 +4,7 @@
 - **Date:** 2026-10-18
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-platform`, `area:security`, `area:platform`, `area:perf`
-- **Issues:** [#126](https://github.com/irsync-dev/irsync/issues/126), [#381](https://github.com/irsync-dev/irsync/issues/381), [#375](https://github.com/irsync-dev/irsync/issues/375), [#399](https://github.com/irsync-dev/irsync/issues/399), [#400](https://github.com/irsync-dev/irsync/issues/400), [#451](https://github.com/irsync-dev/irsync/issues/451), [#463](https://github.com/irsync-dev/irsync/issues/463)
+- **Issues:** [#126](https://github.com/irsync-dev/irsync/issues/126), [#381](https://github.com/irsync-dev/irsync/issues/381), [#375](https://github.com/irsync-dev/irsync/issues/375), [#399](https://github.com/irsync-dev/irsync/issues/399), [#400](https://github.com/irsync-dev/irsync/issues/400), [#451](https://github.com/irsync-dev/irsync/issues/451), [#463](https://github.com/irsync-dev/irsync/issues/463), [#973](https://github.com/irsync-dev/irsync/issues/973)
 - **Pull requests:** none for the first decisions, which predate the project's pull requests. Later work: [#159](https://github.com/irsync-dev/irsync/pull/159), [#177](https://github.com/irsync-dev/irsync/pull/177), [#178](https://github.com/irsync-dev/irsync/pull/178), [#179](https://github.com/irsync-dev/irsync/pull/179), [#181](https://github.com/irsync-dev/irsync/pull/181), [#186](https://github.com/irsync-dev/irsync/pull/186), [#187](https://github.com/irsync-dev/irsync/pull/187), [#191](https://github.com/irsync-dev/irsync/pull/191), [#194](https://github.com/irsync-dev/irsync/pull/194), [#197](https://github.com/irsync-dev/irsync/pull/197), [#270](https://github.com/irsync-dev/irsync/pull/270), [#273](https://github.com/irsync-dev/irsync/pull/273), [#291](https://github.com/irsync-dev/irsync/pull/291), [#401](https://github.com/irsync-dev/irsync/pull/401), [#404](https://github.com/irsync-dev/irsync/pull/404), [#465](https://github.com/irsync-dev/irsync/pull/465), [#504](https://github.com/irsync-dev/irsync/pull/504)
 - **Supersedes:** none
 
@@ -32,7 +32,8 @@ the operation fail; it never leads a write out of the destination.
 Temporary names always fit in 255 bytes. Since 2026-11-29 the receiver
 opens a file's directory once per file, and Linux lets the kernel do the
 walk in one `openat2` call, which cut the opens per received file from
-about 53 to 4.7.
+about 53 to 4.7. Since 2026-12-21 macOS does the same with one `openat`
+and `O_NOFOLLOW_ANY`.
 
 ## Context
 
@@ -453,6 +454,33 @@ filter, which some container runtimes have), the process falls back to
 the walk for good. It checks once, remembers the answer in a static, and
 logs it at debug level. Other systems keep the walk.
 
+**A, on macOS (2026-12-21,
+[#973](https://github.com/irsync-dev/irsync/issues/973)).** macOS 11 and
+later have `O_NOFOLLOW_ANY`: `openat` with it refuses a symlink anywhere
+on the path, the last component included, with `ELOOP`. `Dir::open_beneath`
+uses it there. It refuses a leading `/` or a `..` component itself, before
+the call, with the same `ELOOP`, since those are the only other ways out;
+a `RelPath` never has them anyway. `ENOENT` and `ENOTDIR` keep their
+meaning, as on Linux. Newer macOS versions also have `O_RESOLVE_BENEATH`,
+which refuses a way out in the kernel; it is not needed, given the check
+before the call, and the `libc` crate does not have it yet. A kernel
+before macOS 11 (Darwin 20, read once with `uname`) may ignore
+`O_NOFOLLOW_ANY` and follow a link, so there the walk stays.
+
+Each file the sender reads used to cost a walk of every directory down to
+it, from 16 threads at once, and that walk was most of the kernel time of
+a Mac pushing many small files. Pushing 2.5 GB in 37,625 files from arwen
+(M4 Max) to eowyn over 1 Gbit/s, three rounds in turn, medians:
+
+|                     | walk   | one call |
+| ------------------- | ------ | -------- |
+| Mac CPU, kernel     | 150 s  | 58 s     |
+| Mac CPU, irsync     | 11.2 s | 11.2 s   |
+| push                | 31.0 s | 26.1 s   |
+
+rsync over ssh moves the same tree with about 6 s of CPU, so the rest of
+#973 stays open.
+
 **B, everywhere.** The receiver works on a file through one value that
 holds the parent directory, opened by the walk when the file's work
 starts, and the file's name in it: one for the destination and one for
@@ -508,8 +536,9 @@ arrives, and ends when the file is in place
 
 ### What gets worse, or harder
 
-- Every access costs at least one directory open. Off Linux, and on
-  Linux without `openat2`, it costs one per path component.
+- Every access costs at least one directory open. On other systems, on
+  Linux without `openat2` and on macOS before 11, it costs one per path
+  component.
 - A file in flight holds a directory handle (two with `--partial-dir`),
   which lowers how many files fit under the open-file limit.
 - A shortened temporary name cannot be turned back into its destination,
@@ -525,7 +554,7 @@ arrives, and ends when the file is in place
   call in one small function and by the junction attack tests in CI. If
   wrong, the Windows half of the platform code is rewritten; the rest
   only sees `Dir`.
-- **`openat2` behaves differently from the walk.** Reduced by tests that
+- **`openat2` or `O_NOFOLLOW_ANY` behaves differently from the walk.** Reduced by tests that
   run the same cases through both, and a test hook that forces the walk.
 - **The merge-join drop hides a listing bug.** It logs an error, and the
   cost is a missed file only when a listing is already corrupt.
@@ -579,7 +608,7 @@ model no longer lists them.
   the one accepted window (a directory moved during one file's
   transfer).
 - **Platforms:** Unix uses the `openat` family; Linux adds `openat2`
-  with a fallback; Windows uses handle-relative native calls. All of it
+  with a fallback, macOS `O_NOFOLLOW_ANY`; Windows uses handle-relative native calls. All of it
   is in `crates/irsync-platform/src/`.
 - **Dependencies:** none added. `cap-std` was considered and not taken.
 - **Performance:** measured on aragorn (1 vCPU), pushing a 2.5 GB tree of
@@ -642,10 +671,11 @@ model no longer lists them.
   of `crates/irsync/tests/containment.rs` swaps a directory for a link
   while operations run below it. These must pass on Linux, macOS and
   Windows.
-- `openat2`: the tests in `crates/irsync-engine/src/fs/safe.rs` run the
-  cases of `open_dir_beneath_refuses_symlinked_components` through both
-  the one-call open and the forced walk, check that the fast side really
-  is `openat2`, and that a way out is refused.
+- `openat2` and `O_NOFOLLOW_ANY`: the tests in
+  `crates/irsync-engine/src/fs/safe.rs` run the cases of
+  `open_dir_beneath_refuses_symlinked_components` through both the
+  one-call open and the forced walk, check that the fast side really is
+  that call, and that a way out is refused. They run on Linux and macOS.
 - Once per file: `a_directory_moved_mid_file_keeps_the_file_in_it` in
   `crates/irsync/tests/recv.rs`.
 - Hard links: `place_hardlink_never_follows_symlinked_components` in
@@ -659,8 +689,7 @@ model no longer lists them.
   stays rejected; [#451](https://github.com/irsync-dev/irsync/issues/451)
   tracks one hand-off of a small file's disk
   work instead of one per step.
-- macOS or FreeBSD gain a one-call open that refuses links as `openat2`
-  does.
+- FreeBSD gains a one-call open that refuses links as `openat2` does.
 - The window of decision 9 turns out to matter in a real deployment.
 
 ## References

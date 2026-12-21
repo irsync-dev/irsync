@@ -101,9 +101,9 @@ pub(crate) fn open_dir_beneath(root: &Path, dir: &RelPath) -> io::Result<Dir> {
     open_dir_beneath_with(root, dir, !tests_force_walk())
 }
 
-/// [`open_dir_beneath`]; with `fast`, a system that has `openat2` (Linux)
-/// opens the whole way in one call, otherwise every component is opened
-/// from the one above.
+/// [`open_dir_beneath`]; with `fast`, a system that can (`openat2` on
+/// Linux, `O_NOFOLLOW_ANY` on macOS) opens the whole way in one call,
+/// otherwise every component is opened from the one above.
 fn open_dir_beneath_with(root: &Path, dir: &RelPath, fast: bool) -> io::Result<Dir> {
     #[cfg(feature = "test-hooks")]
     WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -551,10 +551,11 @@ mod tests {
         assert_eq!((p.as_bytes(), &n[..]), (&b""[..], &b"c"[..]));
     }
 
-    /// The fast tests below compare `openat2` with the walk; this makes
-    /// sure the fast side really is `openat2` here, not the walk again.
+    /// The fast tests below compare the one-call open (`openat2` on Linux,
+    /// `O_NOFOLLOW_ANY` on macOS) with the walk; this makes sure the fast
+    /// side really is that call here, not the walk again.
     #[test]
-    fn openat2_is_used_here() {
+    fn one_call_open_is_used_here() {
         if !platform::opens_beneath_in_one_call() {
             return;
         }
@@ -566,7 +567,7 @@ mod tests {
 
     /// A way out of the root is refused like a symlink.
     #[test]
-    fn openat2_refuses_a_way_out() {
+    fn one_call_open_refuses_a_way_out() {
         if !platform::opens_beneath_in_one_call() {
             return;
         }
@@ -575,7 +576,7 @@ mod tests {
         let root = Dir::open_root(&d.path().join("a")).unwrap();
         let e = root
             .open_beneath(b"../a")
-            .expect("openat2 is there")
+            .expect("the one-call open is there")
             .unwrap_err();
         assert_eq!(platform::cause(&e), Cause::LinkRefused, "{e}");
     }
