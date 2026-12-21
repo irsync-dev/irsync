@@ -277,9 +277,11 @@ fn busy(path: &Path, mode: OpenMode) -> anyhow::Error {
 }
 
 /// What an open says about a seal that keeps it from opening the file.
-fn seal_error(path: &Path, mode: OpenMode, e: redblue_redb::Error) -> anyhow::Error {
+fn seal_error(path: &Path, mode: OpenMode, require: bool, e: redblue_redb::Error) -> anyhow::Error {
     use redblue_redb::Error as E;
     match e {
+        // Found sealed, then not: another fileset took the seal off to write the file.
+        E::NotSealed if !require => busy(path, mode),
         E::Corrupt => anyhow!(
             "{}: the manifest is damaged: it changed after it was sealed, and --require-seal \
              refuses it",
@@ -341,10 +343,11 @@ fn sealed_backend(
         Ok((backend, report)) => Ok((backend, report, found)),
         Err(redblue_redb::Error::Corrupt) if !seal.require => {
             options.verify = Verify::Skip;
-            let (backend, report) = construct(options).map_err(|e| seal_error(path, mode, e))?;
+            let (backend, report) =
+                construct(options).map_err(|e| seal_error(path, mode, seal.require, e))?;
             Ok((backend, report, Seal::Broken))
         }
-        Err(e) => Err(seal_error(path, mode, e)),
+        Err(e) => Err(seal_error(path, mode, seal.require, e)),
     }
 }
 
