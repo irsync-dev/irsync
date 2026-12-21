@@ -160,9 +160,17 @@ the chunks. Here is what happens when a file changes along the way.
   again.
 - **A change in a chunk irsync sends.** Before a chunk leaves the sender,
   irsync reads it again and checks it against the hash.
-- **One retry, then exit 23.** Every check above shares one retry per file.
-  If the file changes again, it is given up with an error that ends in
-  "(after retry)", the other files carry on, and the run exits 23. The
+- **One retry, then exit 23.** Every check above shares one retry per file,
+  and so does a whole-file hash mismatch on the receiver: when every chunk
+  passed its own check but the whole file did not, the file nearly always
+  changed underneath the sender, so it counts as the same cause. If the
+  file changes again, it is given up with an error that ends in
+  "(after retry)", the other files carry on, and the run exits 23.
+  The retry counts per connection. If the connection drops before the
+  session ends, the next connection asks again for every file not yet
+  done, a failed one included, and each gets its retry back: by then the
+  writes may have stopped. A connection that holds never retries a failed
+  file again, so this adds at most one round per reconnect. The
   destination keeps its old copy. With `--inplace` and `--append` there is
   no old copy to keep: they write into the destination file itself, so it
   already holds the written data when the change is found. The run still

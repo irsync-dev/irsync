@@ -916,6 +916,11 @@ first list, a `WithdrawChunkList` and one new list). The sender re-offers a file
 once per connection; a file planned again after `--paranoid`'s re-check gets no
 second offer.
 
+A file that ends Failed or Given up is not marked done in the stored
+session. So when the connection drops before the session ends, the next
+connection plans it again with fresh limits, like every file not done. A
+connection that holds does not: the session ends, and the run exits 23.
+
 The drawing shows the usual moves; the table below has every one, such as a file planned again after a re-check or a link check.
 
 ```d2
@@ -1003,9 +1008,12 @@ The sender keeps one small machine per regular file the receiver asks for, from
 its `PlanItem` to its final `FileAck`, or until the sender gives up on it.
 It lives on the sending side only; the receiver keeps its own.
 
-A file gets one retry. A change to the source, or a whole-file hash mismatch
-on the receiver, uses it; the next one makes the sender give up. A file
-planned again after `RecheckChanged` (`--paranoid`) has no retry left.
+A file gets one retry, for whatever reason: a change seen while hashing,
+while sending or at `MayPlace`, or a whole-file hash mismatch on the
+receiver. The next one makes the sender give up. A file planned again after
+`RecheckChanged` (`--paranoid`) has no retry left, since it already changed
+once in this run. The retry counts per connection: a later connection of
+the same session starts the file with its retry back.
 
 States:
 
