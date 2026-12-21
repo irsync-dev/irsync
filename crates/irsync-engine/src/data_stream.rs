@@ -927,17 +927,15 @@ mod tests {
         assert_eq!(n.load(Ordering::SeqCst), 0);
     }
 
-    #[test]
-    fn bucket_bursts_at_most_one_second_after_idle_at_low_limits() {
+    /// On tokio's paused clock no time passes between the takes, so the
+    /// wait is exact however slow the machine is (#1000).
+    #[tokio::test(start_paused = true)]
+    async fn bucket_bursts_at_most_one_second_after_idle_at_low_limits() {
         let mut b = Bucket::new(1000);
         // Idle for a minute: the bucket refills to one second of rate, not more.
         b.last -= Duration::from_secs(60);
         assert_eq!(b.take(1000), Duration::ZERO);
-        let wait = b.take(1000);
-        assert!(
-            wait >= Duration::from_millis(990) && wait <= Duration::from_millis(1010),
-            "{wait:?}"
-        );
+        assert_eq!(b.take(1000), Duration::from_secs(1));
         // At high limits the burst stays at most 1 MiB.
         let mut b = Bucket::new(1 << 30);
         b.last -= Duration::from_secs(60);
