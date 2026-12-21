@@ -333,7 +333,11 @@ mod tests {
     }
 
     /// Waits until `f`, from [`spawn_filegen`], has taken a step: then its
-    /// handler for SIGTERM (Ctrl-Break on Windows) is set up. The limit
+    /// handler for SIGTERM (Ctrl-Break on Windows) is set up. A step is an
+    /// entry in the tree other than filegen's probe files: on Windows it
+    /// tries what the tree's volume can do with `.filegen-probe-<pid>`
+    /// files there before it sets up the handler, and a Ctrl-Break then
+    /// kills it before it has any state to save (#1053). The limit
     /// only bounds a hang: under a full test run a process can take
     /// seconds to start, so it is long. On a timeout the panic says whether
     /// filegen still runs and shows the end of its stderr, to tell a slow
@@ -341,7 +345,15 @@ mod tests {
     fn wait_for_a_step(t: &Path, f: &mut RunningFilegen) {
         let tree = t.join("tree");
         let deadline = Instant::now() + Duration::from_secs(60);
-        while std::fs::read_dir(&tree).unwrap().next().is_none() {
+        let stepped = || {
+            std::fs::read_dir(&tree).unwrap().any(|e| {
+                !e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".filegen-probe-")
+            })
+        };
+        while !stepped() {
             if Instant::now() >= deadline {
                 let state = match f.child.as_mut().map(Child::try_wait) {
                     Some(Ok(None)) => "still running".to_string(),
