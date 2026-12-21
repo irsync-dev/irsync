@@ -250,10 +250,30 @@ pub struct RedbStore {
     unseal_on_close: bool,
 }
 
-/// The seal at the end of the file at `path`, found without hashing anything.
-fn inspect(path: &Path) -> Result<redblue::Inspection> {
-    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    redblue::inspect_file(&file).map_err(|e| anyhow!("reading the seal of {}: {e}", path.display()))
+/// The seal at the end of the file at `path`, found without hashing anything. Where
+/// byte-range locks are mandatory (Windows), redb open for writing locks every byte of its
+/// file, and the read is refused: the file is then open in another fileset.
+fn inspect(path: &Path, mode: OpenMode) -> Result<redblue::Inspection> {
+    let read = std::fs::File::open(path)
+        .map_err(redblue::Error::Io)
+        .and_then(|f| redblue::inspect_file(&f));
+    match read {
+        Ok(found) => Ok(found),
+        Err(redblue::Error::Io(e)) if platform::is_lock_violation(&e) => Err(busy(path, mode)),
+        Err(e) => Err(anyhow!("reading the seal of {}: {e}", path.display())),
+    }
+}
+
+/// The error for a manifest another fileset has open in a way that keeps this open out.
+fn busy(path: &Path, mode: OpenMode) -> anyhow::Error {
+    if mode == OpenMode::ReadOnly {
+        anyhow!(
+            "{} is open in another fileset that is writing it",
+            path.display()
+        )
+    } else {
+        anyhow!("{} is open in another fileset", path.display())
+    }
 }
 
 /// What an open says about a seal that keeps it from opening the file.
@@ -278,11 +298,8 @@ fn seal_error(path: &Path, mode: OpenMode, e: redblue_redb::Error) -> anyhow::Er
             "{} was sealed by a newer fileset; upgrade fileset to read it",
             path.display()
         ),
-        E::Busy if mode == OpenMode::ReadOnly => anyhow!(
-            "{} is open in another fileset that is writing it",
-            path.display()
-        ),
-        E::Busy => anyhow!("{} is open in another fileset", path.display()),
+        E::Busy => busy(path, mode),
+        E::Io(ref io) if platform::is_lock_violation(io) => busy(path, mode),
         e => anyhow::Error::new(e).context(format!("opening {}", path.display())),
     }
 }
@@ -300,7 +317,7 @@ fn sealed_backend(
     let writable = mode != OpenMode::ReadOnly;
     let found = match mode {
         OpenMode::Create => Seal::New,
-        OpenMode::ReadWrite | OpenMode::ReadOnly => match inspect(path)? {
+        OpenMode::ReadWrite | OpenMode::ReadOnly => match inspect(path, mode)? {
             redblue::Inspection::NotSealed => Seal::Missing,
             // A damaged trailer, or one from a newer redblue: the constructor says which.
             _ => Seal::Intact,
