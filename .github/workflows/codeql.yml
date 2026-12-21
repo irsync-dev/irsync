@@ -61,13 +61,17 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          # The integration tests never ship, and what CodeQL finds there
-          # is the tests' own throwaway data in assert messages (a test
-          # passphrase file's path, say). The product code, its unit tests
-          # included, is still read in full.
+          # Tests never ship, and what CodeQL finds there is the tests' own
+          # throwaway data: a test passphrase file's path in an assert
+          # message, a sample password. So it skips the integration tests
+          # and the unit tests that sit in a file of their own (`tests.rs`,
+          # `*_tests.rs`). Unit tests inside a source file are still read;
+          # move them out when CodeQL flags their data.
           config: |
             paths-ignore:
               - crates/*/tests/**
+              - crates/*/src/**/tests.rs
+              - crates/*/src/**/*_tests.rs
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
