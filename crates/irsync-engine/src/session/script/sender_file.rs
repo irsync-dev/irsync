@@ -286,6 +286,19 @@ async fn planning_fails_the_session(plans: &[(u64, &str)], why: &str) {
     assert!(format!("{err:#}").contains(why), "{err:#}");
 }
 
+/// Any but an end: `FileAck DONE` before `PlaceVerdict` said to place
+/// the file → protocol error (#823): the receiver places only on our word.
+#[tokio::test(start_paused = true)]
+async fn file_ack_done_before_the_verdict_fails_the_session() {
+    let (mut rig, mut peer, _) = planned(SideHooks::default(), 41).await;
+    peer.expect_list(1).await;
+    peer.ack(1, Status::Done).await;
+    let why = "FileAck DONE for file id 1 before PlaceVerdict";
+    let (e, err) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
+    assert!(format!("{err:#}").contains(why), "{err:#}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn planning_a_used_file_id_fails_the_session() {
     planning_fails_the_session(&[(1, "a"), (1, "b")], "duplicate file id 1").await;

@@ -971,7 +971,7 @@ impl FakeReceiver {
 
     /// Ends the session as the receiver does: every file still in flight
     /// fails (`FileAck WRITE_ERROR`, "the test ends here"), as a receiver
-    /// acks every file before it is done (and #823 would refuse a
+    /// acks every file before it is done (the sender refuses a
     /// `SessionDone` with files in flight); with `--paranoid`, the final
     /// re-check, and with `-H`, `CheckLinksEnd`, each answered, unless the
     /// test sent them; then `SessionDone`, and the end

@@ -102,6 +102,9 @@ pub(super) enum Done {
     /// The link checker took this many bytes of waiting checks off its
     /// queue (see `limits::LINK_BACKLOG`).
     LinksTaken(usize),
+    /// The link checker has answered every name; its `LinksChecked` goes
+    /// out right after.
+    LinksChecked,
     /// The checks before placing (see [`SenderRole::verdict`]) are done.
     Verdict {
         file_id: u64,
@@ -1398,7 +1401,8 @@ impl SenderRole {
         };
         let Some(f) = self.files.get_mut(&file_id) else {
             // Late: a file given up is never placed (the receiver places
-            // only on our verdict), so this ack changes nothing.
+            // only on our verdict, see `FileStep::Unplaced`), so this ack
+            // changes nothing.
             tracing::debug!(file_id, "FileAck for a file no longer in flight");
             return Ok(());
         };
@@ -1438,6 +1442,9 @@ impl SenderRole {
                         .emit(super::Event::Failed(f.path.clone(), msg.clone()));
                     self.errors.push((f.path, msg));
                 }
+            }
+            FileStep::Unplaced => {
+                bail!("protocol error: FileAck DONE for file id {file_id} before PlaceVerdict")
             }
             step => unreachable!("{step:?} for an ack"),
         }
@@ -2004,6 +2011,8 @@ async fn check_links(
                 .await;
         }
     }
+    // Known to the main loop before the receiver can end the session.
+    let _ = events.send(Ev::Send(Done::LinksChecked));
     out.send_paced(Msg::LinksChecked(LinksChecked {})).await;
 }
 
@@ -2251,7 +2260,11 @@ pub(super) async fn run(
             Ev::Ctrl(In::Recheck(_)) => Some(Frame::Recheck),
             Ev::Ctrl(In::CheckLink(_)) => Some(Frame::CheckLink),
             Ev::Ctrl(In::CheckLinksEnd(_)) => Some(Frame::CheckLinksEnd),
-            Ev::Ctrl(In::Done(_)) => Some(Frame::SessionDone),
+            Ev::Ctrl(In::Done(_)) => Some(Frame::SessionDone {
+                idle: s.files.is_empty(),
+            }),
+            Ev::Send(Done::Rechecked { .. }) => Some(Frame::RecheckDone),
+            Ev::Send(Done::LinksChecked) => Some(Frame::LinksChecked),
             _ => None,
         };
         if let Ev::Ctrl(In::CheckLink(c)) = &ev {
@@ -2314,6 +2327,7 @@ pub(super) async fn run(
                 s.link_backlog = s.link_backlog.saturating_sub(n);
                 Ok(())
             }
+            Ev::Send(Done::LinksChecked) => Ok(()),
             Ev::Ctrl(In::Itemized(i)) => {
                 s.on_itemized(i);
                 Ok(())
@@ -2684,10 +2698,10 @@ mod tests {
         }
     }
 
-    /// A file the receiver acknowledges while its digest still runs: the
-    /// digest task ends with the file, as its send task does.
+    /// A file the receiver fails while its digest still runs: the digest
+    /// task ends with the file, as its send task does.
     #[tokio::test]
-    async fn a_file_acknowledged_early_takes_its_digest_task_with_it() {
+    async fn a_file_failed_early_takes_its_digest_task_with_it() {
         let (mut s, _t) = role().await;
         let (ended, started) = (
             Arc::new(AtomicBool::new(false)),
@@ -2707,7 +2721,7 @@ mod tests {
         s.files.insert(1, f);
         s.on_ack(FileAck {
             file_id: 1,
-            status: Status::Done as i32,
+            status: Status::WriteError as i32,
             ..FileAck::default()
         })
         .unwrap();

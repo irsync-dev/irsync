@@ -409,6 +409,57 @@ async fn session_done_before_check_links_end_fails() {
     fails(hard_links, vec![done()], "without the link check (-H)").await;
 }
 
+/// `--paranoid` and `-H`.
+fn paranoid_links(o: &mut RoleOpts) {
+    hard_links(o);
+    o.settle = true;
+}
+
+/// Any state: `CheckLink` or `CheckLinksEnd` before `RecheckDone`, with
+/// `--paranoid` → protocol error (#823): links are checked after the
+/// re-check, as a file it sends again may be a link's target.
+#[tokio::test(start_paused = true)]
+async fn link_frames_before_recheck_done_fail() {
+    let frames = vec![check_link(b"a", any_stat())];
+    fails(paranoid_links, frames, "CheckLink before RecheckDone").await;
+    let why = "CheckLinksEnd before RecheckDone";
+    fails(paranoid_links, vec![links_end()], why).await;
+}
+
+fn plan_a() -> receiver_frame::Msg {
+    receiver_frame::Msg::Plan(irsync_proto::v1::PlanItem {
+        file_id: 1,
+        path: b"a".to_vec(),
+        action: Action::Whole as i32,
+        ..Default::default()
+    })
+}
+
+/// Any state: `SessionDone` with a file still in flight → protocol error
+/// (#823).
+#[tokio::test(start_paused = true)]
+async fn session_done_with_a_file_in_flight_fails() {
+    fails(
+        archive,
+        vec![plan_a(), done()],
+        "SessionDone with files in flight",
+    )
+    .await;
+}
+
+fn totals() -> receiver_frame::Msg {
+    receiver_frame::Msg::ResumeTotals(irsync_proto::v1::ResumeTotals::default())
+}
+
+/// Any state: `ResumeTotals` twice, or after a `PlanItem` → protocol error
+/// (#823).
+#[tokio::test(start_paused = true)]
+async fn resume_totals_twice_or_late_fails() {
+    let why = "ResumeTotals twice, or after a PlanItem";
+    fails(archive, vec![totals(), totals()], why).await;
+    fails(archive, vec![plan_a(), totals()], why).await;
+}
+
 /// Waiting for the receiver: its own listing ends incomplete → the
 /// session goes on, and ends with that error.
 #[tokio::test(start_paused = true)]

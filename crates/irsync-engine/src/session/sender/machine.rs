@@ -134,6 +134,9 @@ pub(super) enum Step {
     Unsent,
     /// Protocol error: a second `MayPlace` for the same list.
     Repeated,
+    /// Protocol error: `FileAck` `DONE` before `PlaceVerdict` said to
+    /// place the file.
+    Unplaced,
 }
 
 /// A file the receiver asked for, from its `PlanItem` on.
@@ -248,6 +251,8 @@ impl SendFile {
                 SendEnd::Changed => Step::Retry(self.retry()),
                 SendEnd::Failed => self.give_up(),
             },
+            // The receiver places only on our word (#823).
+            Event::Ack(AckEnd::Done) if self.st != St::Placing => Step::Unplaced,
             Event::Ack(AckEnd::Done) => {
                 self.st = St::Placed;
                 Step::Placed
@@ -589,5 +594,15 @@ mod tests {
             m.step(Event::Ack(AckEnd::HashMismatch)),
             Step::Retry(Retry::Rehash { listed: true })
         );
+    }
+    /// #823: the receiver places only on our word, so `FileAck DONE`
+    /// before `PlaceVerdict` is a protocol error, and moves nothing.
+    #[test]
+    fn file_ack_done_before_the_verdict_is_a_protocol_error() {
+        for mut m in [SendFile::new(false), listed()] {
+            let before = m.clone();
+            assert_eq!(m.step(Event::Ack(AckEnd::Done)), Step::Unplaced);
+            assert_eq!(m, before);
+        }
     }
 }
