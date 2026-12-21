@@ -364,6 +364,18 @@ class RenderTests(unittest.TestCase):
                               versions.HEADER, "404.html")
         self.assertNotIn("bg-signal", out)
 
+    def test_each_page_has_its_regions(self):
+        beta = versions.pick({"0.1.0-beta.5": "2026-11-19"})
+        for name, html in PAGES.items():
+            src = name if "/" not in name else name.split("/")[0] + ".html"
+            with self.subTest(src):
+                out = versions.render(html, beta, versions.PAGES.get(src, versions.HEADER), src)
+                self.assertNotIn("versions:", out)
+        out = versions.render(PAGES["filegen/index.html"], beta, versions.PAGES["filegen.html"])
+        self.assertIn("cargo install filegen@0.1.0-beta.5<", out)
+        out = versions.render(PAGES["filegen/index.html"], [], versions.PAGES["filegen.html"])
+        self.assertIn("cargo install filegen<", out)
+
     def test_a_region_the_page_should_not_have_fails(self):
         with self.assertRaisesRegex(versions.VersionsError, "x.html: .*versions:tail.* not a region"):
             versions.render(PAGES["404.html"] + "<!-- versions:tail -->x<!-- /versions:tail -->",

@@ -151,15 +151,14 @@ def build(out, local):
                  "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
     # The pages: each of site/pages/ with the shared parts of site/parts/ put
-    # in (parts.py), then the release versions from git written in: all of
-    # them on the landing page, the badge in the header on the others.
+    # in (parts.py), then the release versions from git written in, the
+    # regions each page has (PAGES in versions.py).
     tool("parts.py", os.path.join(SITE, "pages"), os.path.join(SITE, "parts"), "/", out)
     for name in sorted(os.listdir(os.path.join(SITE, "pages"))):
         if not name.endswith(".html"):
             continue
         page = os.path.join(out, parts.out_path(name))
-        tool("versions.py", "render", *([] if name == "index.html" else ["--header"]),
-             ROOT, page, page)
+        tool("versions.py", "render", "--page", name, ROOT, page, page)
 
     # The version switcher in every book's top bar and on the landing page.
     # It needs every book built: each link goes to the same page in the other

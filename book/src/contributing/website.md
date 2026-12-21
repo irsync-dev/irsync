@@ -91,7 +91,11 @@ written once, in [`site/parts/`](../../../site/parts), and a page in
 The build ([`parts.py`](../../../site/tools/parts.py)) puts
 [`site/parts/header.html`](../../../site/parts/header.html) there, indented as the marker was.
 `site/pages/NAME.html` is served at `/NAME/`; `index.html` and
-`404.html` stay at the top.
+`404.html` stay at the top. The pages are the landing page, `fileset`,
+`filegen` and the 404 page. A link from the header to a page carries
+`{{current:NAME}}`, which becomes `aria-current="page"` on that page, so
+the header shows where the reader is. [`copy-script.html`](../../../site/parts/copy-script.html)
+gives each command on a terminal strip its copy button.
 
 A part links from the site root, written `{{root}}`, never from the page:
 the pages sit at different depths, and the 404 page answers for any
@@ -152,8 +156,10 @@ The page looks nothing up in the browser.
 version lines), `tail` (the end of the install command), `ps` (the Windows
 install command), `prerelease` (the badge and the note, dropped once there
 is a stable), and `channel` and `Channel` (the channel's name inside
-those). The other pages hold only the badge, from the header, and the
-build fills only that in (`versions.py render --header`). Opened straight from the repository, the page shows no versions. The markup of a version line is
+those), and `at` (`@` and the main version, for a `cargo install`
+command: cargo picks no beta on its own). Each page holds the regions that
+`PAGES` in [`versions.py`](../../../site/tools/versions.py) gives it, each as often as it says; a
+page not named there holds only the badge, from the header. Opened straight from the repository, the page shows no versions. The markup of a version line is
 in [`versions.py`](../../../site/tools/versions.py); [`tailwind.css`](../../../site/tailwind.css) reads its classes from there.
 
 The build stops with an error when a marker is missing from a page, when a

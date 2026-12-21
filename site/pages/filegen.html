@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>filegen: reproducible test trees</title>
+    <meta
+      name="description"
+      content="filegen puts a directory tree into a complex state from a seed, and changes it over time: the same seed gives the same operations and the same bytes on every run."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://irsync.org/filegen/" />
+    <meta property="og:title" content="filegen: reproducible test trees" />
+    <meta
+      property="og:description"
+      content="filegen puts a directory tree into a complex state from a seed, and changes it over time: the same seed gives the same operations and the same bytes on every run."
+    />
+    <meta name="twitter:card" content="summary" />
+    <!-- part:head -->
+  </head>
+  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
+    <!-- part:header -->
+
+    <main>
+      <section
+        class="grid items-start gap-x-8 gap-y-10 pt-4 pb-10 sm:pt-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-x-12"
+        aria-labelledby="headline"
+      >
+        <div>
+          <h1 id="headline" class="max-w-[18ch] text-display">
+            Test trees you can make again
+          </h1>
+          <p class="mt-4 max-w-[36em] text-lede">
+            <code>filegen</code> puts a directory tree into a complex state and
+            keeps changing it, the way real use does. Every choice and every
+            byte comes from a seed. For people building filesystems, archivers,
+            backup and transfer tools.
+          </p>
+          <ul class="mt-5 flex max-w-[36em] flex-col gap-2">
+            <li>
+              <strong class="font-condensed font-semibold"
+                >The same seed, the same run.</strong
+              >
+              The same operations and the same
+              bytes, on the same kind of system with the same filegen version.
+              <a href="../book/contributing/filegen-internals.html#the-seed">How the seed works</a>.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Real changes.</strong
+              >
+              Creates, appends, truncates and renames files; makes
+              symlinks and hard links; sets modes and times; punches holes;
+              removes whole subtrees.
+              <a href="../book/contributing/filegen.html">All the operations</a>.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Stop and go on.</strong
+              >
+              A run resumes from its state file and
+              <a href="../book/contributing/filegen-internals.html#resume">ends as if it never stopped</a>.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Every step logged and timed.</strong
+              >
+              So a run is also a
+              <a href="../book/contributing/filegen.html#log">performance trace</a>
+              of the filesystem under test.
+            </li>
+          </ul>
+          <p class="mt-6 flex flex-wrap gap-3">
+            <a
+              class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline"
+              href="../book/contributing/filegen.html#generate-a-tree"
+              >Generate a tree</a
+            >
+            <a
+              class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200"
+              href="../book/contributing/filegen-internals.html"
+              >How filegen works</a
+            >
+          </p>
+        </div>
+
+        <section class="md:pt-1" aria-labelledby="start-heading">
+          <h2 id="start-heading" class="text-lede leading-tight">
+            Get started
+          </h2>
+          <ol class="mt-5">
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-aqua font-display text-small font-semibold bg-base-100"
+                aria-hidden="true"
+                >1</span
+              >
+              <h3 id="install" class="font-condensed text-label leading-7">Install</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">cargo install filegen<!-- versions:at -->@0.1.0-beta.11<!-- /versions:at --></span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Needs Rust; get it from <a href="https://rustup.rs">rustup.rs</a>.
+                Linux, macOS and Windows, with fewer operations
+                <a href="../book/contributing/filegen.html#on-windows">on Windows</a>.
+              </p>
+            </li>
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-aqua font-display text-small font-semibold bg-base-100"
+                aria-hidden="true"
+                >2</span
+              >
+              <h3 class="font-condensed text-label leading-7">Generate</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">mkdir <span class="whitespace-nowrap">-p</span> ~/tree</span>
+<span class="prompt">$</span> <span class="copy">filegen run <span class="whitespace-nowrap">--seed 42</span> <span class="whitespace-nowrap">--steps 1000</span> <span class="whitespace-nowrap">--out-dir /tmp/fg</span> ~/tree</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Writes a log of every step and a state file into
+                <code>/tmp/fg</code>, outside the tree.
+              </p>
+            </li>
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-primary font-display text-small font-semibold bg-primary text-primary-content"
+                aria-hidden="true"
+                >3</span
+              >
+              <h3 class="font-condensed text-label leading-7">Change it again</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">filegen run <span class="whitespace-nowrap">--resume /tmp/fg/filegen-42.state.yaml</span> <span class="whitespace-nowrap">--steps 1000</span> ~/tree</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Carries on the same history. Bound the tree with
+                <code>--max-total-size</code>, and tune every operation in a
+                <a href="../book/contributing/filegen.html#configuration">configuration file</a>.
+              </p>
+            </li>
+          </ol>
+          <!-- versions:prerelease --><p
+            class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
+            role="note"
+          >
+            <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
+            The command line and the state file may still change, and a
+            new version may not take an older version's state file.
+          </p><!-- /versions:prerelease -->
+        </section>
+      </section>
+    </main>
+
+    <!-- part:footer -->
+
+    <!-- part:copy-script -->
+  </body>
+</html>

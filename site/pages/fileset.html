@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>fileset: check that a copy is exact</title>
+    <meta
+      name="description"
+      content="fileset records a manifest of a directory tree and checks a copy, or the same tree later, against it. It lists every difference and changes nothing."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://irsync.org/fileset/" />
+    <meta property="og:title" content="fileset: check that a copy is exact" />
+    <meta
+      property="og:description"
+      content="fileset records a manifest of a directory tree and checks a copy, or the same tree later, against it. It lists every difference and changes nothing."
+    />
+    <meta name="twitter:card" content="summary" />
+    <!-- part:head -->
+  </head>
+  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
+    <!-- part:header -->
+
+    <main>
+      <section
+        class="grid items-start gap-x-8 gap-y-10 pt-4 pb-10 sm:pt-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-x-12"
+        aria-labelledby="headline"
+      >
+        <div>
+          <h1 id="headline" class="max-w-[18ch] text-display">
+            Check that a copy is exact
+          </h1>
+          <p class="mt-4 max-w-[36em] text-lede">
+            <code>fileset</code> records a manifest of a directory tree, then
+            checks a copy, or the same tree later, against it. It lists every
+            difference and changes nothing.
+          </p>
+          <ul class="mt-5 flex max-w-[36em] flex-col gap-2">
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Any copy tool.</strong
+              >
+              Check a transfer or a backup made with
+              <a href="../book/fileset/verify-other-tools.html">rsync, rclone</a>
+              or <a href="../book/fileset/verify-irsync.html">irsync</a>. You
+              do not need irsync to use it.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Bitrot.</strong
+              >
+              Check data in storage for
+              <a href="../book/fileset/bitrot.html">bytes that changed on disk</a>
+              without anyone writing to them.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Its own code.</strong
+              >
+              What it records and checks shares
+              <a href="../book/fileset/introduction.html">no code with irsync</a>,
+              so a check does not repeat a copy's mistakes.
+            </li>
+            <li>
+              <strong class="font-condensed font-semibold"
+                >Says what it cannot see.</strong
+              >
+              Some differences, such as holes in
+              sparse files, pass a check: the book
+              <a href="../book/fileset/how-it-works.html#what-fileset-cannot-catch">lists them</a>.
+            </li>
+          </ul>
+          <p class="mt-6 flex flex-wrap gap-3">
+            <a
+              class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline"
+              href="../book/fileset/tutorial.html"
+              >Check your first copy</a
+            >
+            <a
+              class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200"
+              href="../book/fileset/introduction.html"
+              >Read the introduction</a
+            >
+          </p>
+        </div>
+
+        <section class="md:pt-1" aria-labelledby="start-heading">
+          <h2 id="start-heading" class="text-lede leading-tight">
+            Get started
+          </h2>
+          <ol class="mt-5">
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-aqua font-display text-small font-semibold bg-base-100"
+                aria-hidden="true"
+                >1</span
+              >
+              <h3 id="install" class="font-condensed text-label leading-7">Install</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap"><!-- versions:tail -->sh -s -- --beta<!-- /versions:tail --></span></span></pre>
+              </div>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">PS&gt;</span> <span class="copy"><!-- versions:ps -->&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta<!-- /versions:ps --></span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Linux and macOS, then Windows in PowerShell. <code>fileset</code>
+                comes with irsync, so this installs both.
+                <a href="../book/fileset/introduction.html#install"
+                  >Other ways to install</a
+                >, among them
+                <code>cargo install fileset<!-- versions:at -->@0.1.0-beta.11<!-- /versions:at --></code>.
+              </p>
+            </li>
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-aqua font-display text-small font-semibold bg-base-100"
+                aria-hidden="true"
+                >2</span
+              >
+              <h3 class="font-condensed text-label leading-7">Record</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">fileset init ~/Photos</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Writes the manifest, <code>.fileset.sqlite</code>, at the top of
+                the tree. A tool that copies the whole tree copies it too.
+              </p>
+            </li>
+            <li class="station">
+              <span
+                class="absolute top-0 left-0 flex size-7 items-center justify-center rounded-full border-[3px] border-primary font-display text-small font-semibold bg-primary text-primary-content"
+                aria-hidden="true"
+                >3</span
+              >
+              <h3 class="font-condensed text-label leading-7">Check</h3>
+              <div class="cmd mt-2">
+                <pre><span class="prompt">$</span> <span class="copy">rsync <span class="whitespace-nowrap">-a</span> ~/Photos/ /mnt/backup/Photos/</span>
+<span class="prompt">$</span> <span class="copy">fileset check /mnt/backup/Photos</span></pre>
+              </div>
+              <p class="mt-2 text-small text-muted">
+                Lists every file that is missing, added or different, and
+                exits with 1 when it finds one.
+                <a href="../book/fileset/reference.html">Every command and option</a>.
+              </p>
+            </li>
+          </ol>
+          <!-- versions:prerelease --><p
+            class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
+            role="note"
+          >
+            <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
+            The command line may still change.
+            <a href="../book/reference/limitations.html">Known limitations</a>.
+          </p><!-- /versions:prerelease -->
+        </section>
+      </section>
+    </main>
+
+    <!-- part:footer -->
+
+    <!-- part:copy-script -->
+  </body>
+</html>

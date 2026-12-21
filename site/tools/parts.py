@@ -14,6 +14,10 @@ parts serve other hosts too, so a part never links relative to the page.
 The build fills the root in (/ on irsync.org). A page itself writes its own
 links and never uses {{root}}.
 
+A part marks the link to a page with {{current:NAME}}, NAME the page's file
+name without .html: on that page it becomes  aria-current="page", on the
+others nothing. So the header shows which page the reader is on.
+
 site/pages/NAME.html becomes NAME/index.html, so the page is at /NAME/;
 index.html and 404.html stay at the top. A marker without its part, a part
 no page uses, or a {{...}} left over stops the build.
@@ -37,6 +41,7 @@ class PartsError(Exception):
 _MARKER = re.compile(r"<!-- part:([\w-]+) -->")
 _LINE = re.compile(r"^([ \t]*)<!-- part:([\w-]+) -->[ \t]*$", re.MULTILINE)
 _PLACEHOLDER = re.compile(r"\{\{[^}]*\}\}")
+_CURRENT = re.compile(r"\{\{current:([\w-]+)\}\}")
 _TOP = ("index.html", "404.html")
 
 
@@ -51,6 +56,7 @@ def fill(page, found, root, name):
     if _PLACEHOLDER.search(page):
         raise PartsError(f"{name}: {_PLACEHOLDER.search(page).group(0)} in the page; "
                          "{{root}} is for the parts")
+    here = name[:-len(".html")] if name.endswith(".html") else name
     on_lines = len(_LINE.findall(page))
     if on_lines != len(_MARKER.findall(page)):
         raise PartsError(f"{name}: a part marker must be on a line of its own")
@@ -60,6 +66,7 @@ def fill(page, found, root, name):
         if part is None:
             raise PartsError(f"{name}: no part named {m.group(2)}")
         text = part.replace("{{root}}", root)
+        text = _CURRENT.sub(lambda c: ' aria-current="page"' if c.group(1) == here else "", text)
         left = _PLACEHOLDER.search(text)
         if left:
             raise PartsError(f"{m.group(2)}.html: unknown placeholder {left.group(0)}")
