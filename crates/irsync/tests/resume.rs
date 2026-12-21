@@ -249,6 +249,8 @@ async fn a_push_lost_at_session_done_resumes() {
         assert!(out.resumed, "the redial started a fresh session");
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
+        // The resumed connection ended cleanly: the daemon forgot it.
+        assert!(stored(&h).is_empty(), "the finished session was kept");
     })
     .await;
 }
