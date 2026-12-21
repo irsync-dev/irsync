@@ -326,6 +326,11 @@ pub fn locate(
                     path.display()
                 );
             }
+            // Not a link, so this is the object itself: a directory or anything else
+            // under a manifest's name is refused here, as `--manifest` refuses it.
+            if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                anyhow::bail!("manifest {} is not a file", path.display());
+            }
             if requested.is_some_and(|r| r != backend) {
                 anyhow::bail!(
                     "{} already exists, which conflicts with the requested --store backend",
@@ -471,6 +476,22 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("already exists"), "{err}");
+    }
+
+    #[test]
+    fn locate_refuses_a_directory_in_the_tree_with_a_manifest_name() {
+        for (name, _) in NAMES {
+            let d = tempfile::tempdir().unwrap();
+            let root = canon(&d);
+            std::fs::create_dir(root.join(name)).unwrap();
+            for for_update in [false, true] {
+                let err = locate(&root, None, None, for_update)
+                    .unwrap_err()
+                    .to_string();
+                assert!(err.contains("is not a file"), "{name} {for_update}: {err}");
+            }
+            assert_eq!(std::fs::read_dir(root.join(name)).unwrap().count(), 0);
+        }
     }
 
     #[test]
