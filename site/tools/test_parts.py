@@ -32,6 +32,13 @@ class FillTests(unittest.TestCase):
         out = parts.fill("    <!-- part:x -->\n", {"x": "<a>\n\n</a>\n"}, "/", "p.html")
         self.assertEqual(out, "    <a>\n\n    </a>\n")
 
+    def test_current_page_is_marked(self):
+        part = {"nav": '<a href="/fileset/"{{current:fileset}}>f</a><a href="/"{{current:index}}>i</a>\n'}
+        out = parts.fill("<!-- part:nav -->\n", part, "/", "fileset.html")
+        self.assertEqual(out, '<a href="/fileset/" aria-current="page">f</a><a href="/">i</a>\n')
+        out = parts.fill("<!-- part:nav -->\n", part, "/", "404.html")
+        self.assertNotIn("aria-current", out)
+
     def test_unknown_part_fails(self):
         with self.assertRaisesRegex(parts.PartsError, "p.html: no part named nav"):
             parts.fill("<!-- part:nav -->\n", {}, "/", "p.html")

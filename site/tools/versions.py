@@ -309,6 +309,13 @@ def unpublished(text):
 # header (site/parts/header.html).
 LANDING = {"lines": 1, "tail": 1, "ps": 1, "channel": 1, "Channel": 1, "prerelease": 2}
 HEADER = {"channel": 1, "prerelease": 1}
+# The regions of each page in site/pages/ that has more than the header;
+# any other page has HEADER. The badge and the beta note make prerelease 2.
+PAGES = {
+    "index.html": LANDING,
+    "fileset.html": {"tail": 1, "ps": 1, "at": 1, "channel": 1, "Channel": 1, "prerelease": 2},
+    "filegen.html": {"at": 1, "channel": 1, "Channel": 1, "prerelease": 2},
+}
 
 
 def _fill(html, name, fill, regions, page):
@@ -345,6 +352,8 @@ def render(html, shown, regions=LANDING, page="site/pages/index.html"):
     lines       one line per shown version
     tail        the end of the install command, for the main version
     ps          the Windows install command, for the main version
+    at          @ and the main version, for `cargo install NAME@VERSION`:
+                cargo picks no beta on its own; empty before any release
     prerelease  kept while the main version is a beta or an alpha, else dropped
     channel     the main version's channel, inside a prerelease region
     Channel     the same, capitalised
@@ -360,6 +369,7 @@ def render(html, shown, regions=LANDING, page="site/pages/index.html"):
     fills = {"lines": lambda _: lines,
              "tail": lambda _: _TAIL.get(main, "sh"),
              "ps": lambda _: _PS.get(main, _PS["stable"]),
+             "at": lambda _: f"@{shown[0].version}" if shown else "",
              "channel": lambda _: main if pre else "",
              "Channel": lambda _: main.capitalize() if pre else "",
              "prerelease": lambda inner: inner if pre else ""}
@@ -376,8 +386,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="The release versions on the landing page, and the books.")
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("render", help="write the release versions into a page")
-    p.add_argument("--header", action="store_true",
-                   help="a page other than the landing page: only the badge in its header")
+    p.add_argument("--page", metavar="NAME",
+                   help="the page's name in site/pages/, for its regions (default: the landing page)")
     p.add_argument("repo", type=Path)
     p.add_argument("src", type=Path)
     p.add_argument("dst", type=Path)
@@ -393,7 +403,8 @@ def main(argv=None):
     try:
         if args.command == "render":
             page = render(args.src.read_text(encoding="utf-8"), pick(from_git(args.repo)),
-                          HEADER if args.header else LANDING, args.src.name)
+                          PAGES.get(args.page, HEADER) if args.page else LANDING,
+                          args.page or args.src.name)
             args.dst.write_text(page, encoding="utf-8")
         elif args.command == "books":
             sys.stdout.write(books_text(books(releases(args.repo), *head(args.repo))))
