@@ -1,0 +1,52 @@
+<!-- Opens and closes the version switcher, as in the book. -->
+<script src="{{assets}}switcher.js"></script>
+
+<!-- The book picked in the switcher is remembered for this tab: back on
+     this page, the button names it, it is ticked, and "Documentation"
+     opens it. The page's other links into the book stay on the main
+     version, whose pages the build checks. -->
+<script>
+  (function () {
+    const list = document.getElementById("irsync-book-list");
+    if (!list) {
+      return;
+    }
+    const button = document.getElementById("irsync-book-toggle");
+    const docs = document.getElementById("docs-link");
+    const KEY = "irsync-book";
+    const store = {
+      get: () => {
+        try {
+          return sessionStorage.getItem(KEY);
+        } catch (e) {
+          return null;
+        }
+      },
+      set: (value) => {
+        try {
+          sessionStorage.setItem(KEY, value);
+        } catch (e) {}
+      },
+    };
+    for (const link of list.querySelectorAll("a[data-book]")) {
+      link.addEventListener("click", () => store.set(link.dataset.book));
+    }
+    // On every show, also a return with the back button, which may
+    // bring the page back as it was left.
+    window.addEventListener("pageshow", () => {
+      const picked = list.querySelector('a[data-book="' + store.get() + '"]');
+      if (!picked) {
+        return;
+      }
+      for (const link of list.querySelectorAll("a[data-book]")) {
+        if (link === picked) {
+          link.setAttribute("aria-current", "true");
+        } else {
+          link.removeAttribute("aria-current");
+        }
+      }
+      button.textContent = picked.firstChild.textContent.trim();
+      docs.setAttribute("href", picked.getAttribute("href"));
+    });
+  })();
+</script>

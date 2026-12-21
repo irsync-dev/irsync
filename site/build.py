@@ -212,7 +212,8 @@ def build(out, local):
         page = os.path.join(out, parts.out_path(name))
         tool("versions.py", "render", "--page", name, ROOT, page, page)
 
-    # The version switcher in every book's top bar and on the landing page.
+    # The version switcher in every book's top bar and in the header of the
+    # site's own pages.
     # It needs every book built: each link goes to the same page in the other
     # book if that book has it. The landing page opens it with the books' script.
     tool("switcher.py", *(["--local"] if local else []), out)

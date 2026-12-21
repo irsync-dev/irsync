@@ -276,14 +276,17 @@ checks every one of these links against the build, like any other link. [`switch
 keeps the `#anchor` when the link stays on the same page. A plain
 `mdbook build book` or `mdbook serve book` has no switcher.
 
-The landing page has the same switcher in its header, in parentheses
-after "Documentation". [`switcher.py`](../../../site/tools/switcher.py) writes it between the
-`<!-- switcher -->` markers in the header ([`header.html`](../../../site/parts/header.html)), on the landing page only, with links to each
-book's title page and the main version's channel ticked, as in `/book/`.
-The build copies [`switcher.js`](../../../book/theme/switcher.js) next to the page to open it. Opened
-straight from the repository, the page has no switcher.
+The site's own pages (the landing page, the 404 page and the tool pages,
+all from `site/pages/`) have the same switcher in their header, in
+parentheses after "Documentation". [`switcher.py`](../../../site/tools/switcher.py) writes it between the
+`<!-- switcher -->` markers in the header ([`header.html`](../../../site/parts/header.html)) of every page of the
+build outside the books that has them, with links to each book's title
+page and the main version's channel ticked, as in `/book/`. The build
+copies [`switcher.js`](../../../book/theme/switcher.js) to the site's root, and each page loads it with the
+[`switcher-script.html`](../../../site/parts/switcher-script.html) part. Opened straight from the repository, or on
+dist.irsync.org, which has no books, the page has no switcher.
 
-The landing page remembers the book picked there for the browser tab
+Each of these pages remembers the book picked there for the browser tab
 (`sessionStorage`). Back on the page, the button names that book, it is
 ticked, and "Documentation" opens it. The page's other links into the book
 stay on `/book/`: the build checks them against that book only, and
