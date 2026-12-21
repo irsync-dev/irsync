@@ -22,7 +22,6 @@ clap = { workspace = true }
 clap_complete = { workspace = true }
 blake3 = { workspace = true }
 rusqlite = { workspace = true }
-fjall = { workspace = true }
 redb = { workspace = true }
 redblue = { workspace = true }
 redblue-redb = { workspace = true }

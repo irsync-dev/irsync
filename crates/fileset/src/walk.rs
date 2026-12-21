@@ -56,7 +56,7 @@ pub struct Observed {
 pub enum WalkEvent {
     Entry(Observed),
     Warning(String),
-    /// Relative path of a `.fileset.sqlite` or `.fileset.fjall` below the root. The
+    /// Relative path of a `.fileset.sqlite` or `.fileset.redb` below the root. The
     /// object itself follows as an ordinary `Entry`; the engine decides whether this is a
     /// warning or a reason to stop.
     NestedManifest(Vec<u8>),
@@ -576,9 +576,7 @@ mod tests {
             root: root.to_path_buf(),
             cross_mount_points: false,
             sort: true,
-            sqlite_store: store
-                .as_deref()
-                .is_some_and(|p| !p.to_string_lossy().ends_with(".fjall")),
+            sqlite_store: store.is_some(),
             store_path: store,
             builtin_excludes: true,
             threads: 4,
@@ -738,7 +736,7 @@ mod tests {
         std::fs::create_dir(r.join("sub")).unwrap();
         std::fs::write(r.join("sub/.fileset.sqlite"), b"").unwrap();
         // Directly below the root is not nested: a store elsewhere leaves it unflagged.
-        std::fs::write(r.join(".fileset.fjall"), b"").unwrap();
+        std::fs::write(r.join(".fileset.redb"), b"").unwrap();
         let (e, w) = run(&cfg(&r, Some(r.join(".fileset.sqlite"))));
         assert_eq!(w.len(), 1);
         assert!(w[0].contains("nested manifest at sub/.fileset.sqlite"));
@@ -763,17 +761,6 @@ mod tests {
         let (e, w) = run(&cfg(&r, Some(r.join("sub/m.sqlite"))));
         assert_eq!(paths(&e), strs(&[".", "sub", "sub/m.sqlite", "sub/x-wal"]));
         assert!(w.is_empty());
-    }
-
-    #[test]
-    fn walk_does_not_descend_fjall_store_dir() {
-        let t = tempfile::tempdir().unwrap();
-        let r = std::fs::canonicalize(t.path()).unwrap();
-        std::fs::create_dir(r.join(".fileset.fjall")).unwrap();
-        std::fs::write(r.join(".fileset.fjall/x"), b"").unwrap();
-        let (e, _) = run(&cfg(&r, Some(r.join(".fileset.fjall"))));
-        assert_eq!(paths(&e), strs(&[".", ".fileset.fjall"]));
-        assert!(e[1].entry.flags.contains(Flags::STORE));
     }
 
     #[test]

@@ -139,20 +139,3 @@ fn a_broken_seal_is_a_warning_and_an_error_with_require_seal() {
         assert_eq!(status(dir.path(), name), redblue::Status::Valid);
     }
 }
-
-#[test]
-fn require_seal_refuses_a_fjall_manifest() {
-    // A directory of files: there is nothing to seal.
-    let store = "fjall";
-    let dir = tree();
-    assert_eq!(
-        fileset(&["init", "--store", store, "-q"], dir.path()).0,
-        Some(0)
-    );
-    let (code, err) = fileset(&["check", "-q"], dir.path());
-    assert_eq!(code, Some(0), "{store}: {err}");
-    assert!(!err.contains("WARN"), "{store}: {err}");
-    let (code, err) = fileset(&["check", "--require-seal"], dir.path());
-    assert_eq!(code, Some(2), "{store}: {err}");
-    assert!(err.contains("cannot be sealed"), "{store}: {err}");
-}

@@ -1,6 +1,5 @@
 //! Storage abstraction over the manifest database.
 
-pub mod fjall;
 mod record;
 pub mod redb;
 pub mod sqlite;
@@ -10,20 +9,15 @@ use crate::platform::Platform;
 use std::path::{Path, PathBuf};
 
 pub const SQLITE_NAME: &str = ".fileset.sqlite";
-pub const FJALL_NAME: &str = ".fileset.fjall";
 pub const REDB_NAME: &str = ".fileset.redb";
 /// The names a manifest at the root of a tree can have, with the backend each one means.
-pub const NAMES: [(&str, Backend); 3] = [
-    (SQLITE_NAME, Backend::Sqlite),
-    (FJALL_NAME, Backend::Fjall),
-    (REDB_NAME, Backend::Redb),
-];
+pub const NAMES: [(&str, Backend); 2] =
+    [(SQLITE_NAME, Backend::Sqlite), (REDB_NAME, Backend::Redb)];
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
     Sqlite,
-    Fjall,
     Redb,
 }
 
@@ -32,7 +26,6 @@ impl Backend {
     pub fn file_name(self) -> &'static str {
         match self {
             Backend::Sqlite => SQLITE_NAME,
-            Backend::Fjall => FJALL_NAME,
             Backend::Redb => REDB_NAME,
         }
     }
@@ -163,8 +156,6 @@ pub enum Seal {
     Missing,
     /// The seal does not match: the file changed after it was sealed.
     Broken,
-    /// This kind of manifest is not sealed (fjall, and SQLite for now).
-    NotSealable,
 }
 
 impl Seal {
@@ -180,7 +171,7 @@ impl Seal {
                 "{}: the manifest is damaged: it changed after it was sealed",
                 path.display()
             )),
-            Seal::New | Seal::Intact | Seal::NotSealable => None,
+            Seal::New | Seal::Intact => None,
         }
     }
 }
@@ -198,21 +189,7 @@ pub fn open_sealed(
     mode: OpenMode,
     seal: SealOpts,
 ) -> anyhow::Result<Opened> {
-    // Refused before the store is opened: nothing is read.
-    let refuse = |kind: &str| {
-        anyhow::anyhow!(
-            "{} cannot be sealed ({kind} manifests are not), and --require-seal asks for a seal",
-            path.display()
-        )
-    };
-    let unsealable = |store: Box<dyn Store>| Opened {
-        store,
-        seal: Seal::NotSealable,
-    };
-    let required = seal.require && mode != OpenMode::Create;
     match backend {
-        Backend::Fjall if required => Err(refuse("fjall")),
-        Backend::Fjall => Ok(unsealable(Box::new(fjall::FjallStore::open(path, mode)?))),
         Backend::Sqlite => {
             let (store, found) = sqlite::SqliteStore::open_sealed(path, mode, seal)?;
             Ok(Opened {
@@ -295,17 +272,14 @@ pub fn locate(
         if m.symlink_metadata().is_ok() {
             let md = std::fs::metadata(m)
                 .map_err(|e| anyhow::anyhow!("cannot stat manifest {}: {e}", m.display()))?;
-            let backend = if md.is_dir() {
-                Backend::Fjall
-            } else if md.is_file() {
-                // A file is SQLite unless it starts the way a redb file does.
-                if redb::is_redb_file(m) {
-                    Backend::Redb
-                } else {
-                    Backend::Sqlite
-                }
+            if !md.is_file() {
+                anyhow::bail!("manifest {} is not a file", m.display());
+            }
+            // A file is SQLite unless it starts the way a redb file does.
+            let backend = if redb::is_redb_file(m) {
+                Backend::Redb
             } else {
-                anyhow::bail!("manifest {} is neither a file nor a directory", m.display());
+                Backend::Sqlite
             };
             if requested.is_some_and(|r| r != backend) {
                 anyhow::bail!(
@@ -347,14 +321,9 @@ pub fn locate(
                 .is_ok_and(|m| crate::platform::is_link(&m))
             {
                 anyhow::bail!(
-                    "{} is a symbolic link; a manifest inside the tree must be a real {}. \
+                    "{} is a symbolic link; a manifest inside the tree must be a real file. \
                      Use --manifest to name a manifest elsewhere",
-                    path.display(),
-                    if backend == Backend::Fjall {
-                        "directory"
-                    } else {
-                        "file"
-                    }
+                    path.display()
                 );
             }
             if requested.is_some_and(|r| r != backend) {
@@ -389,7 +358,7 @@ pub fn locate(
 
 /// "none of A, B or C exists", for a root that holds no manifest.
 pub fn none_of_the_names() -> String {
-    format!("none of {SQLITE_NAME}, {FJALL_NAME} or {REDB_NAME} exists")
+    format!("neither {SQLITE_NAME} nor {REDB_NAME} exists")
 }
 
 /// The nearest manifest (see [`NAMES`]) in a proper ancestor of `root`, if
@@ -447,7 +416,7 @@ mod tests {
         let root = canon(&d);
         let err = locate(&root, None, None, false).unwrap_err().to_string();
         assert!(
-            err.contains(".fileset.sqlite") && err.contains(".fileset.fjall"),
+            err.contains(".fileset.sqlite") && err.contains(".fileset.redb"),
             "{err}"
         );
     }
@@ -457,7 +426,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = canon(&d);
         std::fs::write(root.join(SQLITE_NAME), b"").unwrap();
-        std::fs::create_dir(root.join(FJALL_NAME)).unwrap();
+        std::fs::write(root.join(REDB_NAME), b"").unwrap();
         let err = locate(&root, None, None, true).unwrap_err().to_string();
         assert!(err.contains("both"), "{err}");
     }
@@ -498,21 +467,25 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = canon(&d);
         std::fs::write(root.join(SQLITE_NAME), b"").unwrap();
-        let err = locate(&root, None, Some(Backend::Fjall), true)
+        let err = locate(&root, None, Some(Backend::Redb), true)
             .unwrap_err()
             .to_string();
         assert!(err.contains("already exists"), "{err}");
     }
 
     #[test]
-    fn locate_manifest_dir_is_fjall() {
+    fn locate_refuses_a_manifest_that_is_a_directory() {
         let d = tempfile::tempdir().unwrap();
         let root = canon(&d);
         let m = root.join("m");
         std::fs::create_dir(&m).unwrap();
-        let loc = locate(&root, Some(&m), None, false).unwrap();
-        assert_eq!(loc.backend, Backend::Fjall);
-        assert!(loc.exists);
+        for for_update in [false, true] {
+            let err = locate(&root, Some(&m), None, for_update)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("is not a file"), "{for_update}: {err}");
+        }
+        assert_eq!(std::fs::read_dir(&m).unwrap().count(), 0);
     }
 
     #[test]
@@ -520,8 +493,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = canon(&d);
         let m = root.join("m");
-        std::fs::create_dir(&m).unwrap();
-        let err = locate(&root, Some(&m), Some(Backend::Sqlite), true)
+        std::fs::write(&m, b"").unwrap();
+        let err = locate(&root, Some(&m), Some(Backend::Redb), true)
             .unwrap_err()
             .to_string();
         assert!(err.contains("already exists"), "{err}");
@@ -545,11 +518,11 @@ mod tests {
         let deeper = root.join("sub").join("deeper");
         std::fs::create_dir_all(&deeper).unwrap();
         assert_eq!(enclosing_manifest(&deeper), None);
-        std::fs::create_dir(root.join(FJALL_NAME)).unwrap();
-        assert_eq!(enclosing_manifest(&deeper), Some(root.join(FJALL_NAME)));
+        std::fs::write(root.join(REDB_NAME), b"").unwrap();
+        assert_eq!(enclosing_manifest(&deeper), Some(root.join(REDB_NAME)));
         assert_eq!(
             enclosing_manifest(&root.join("sub")),
-            Some(root.join(FJALL_NAME))
+            Some(root.join(REDB_NAME))
         );
         // The directory's own manifest is not "enclosing".
         assert_eq!(enclosing_manifest(&root), None);
@@ -593,16 +566,17 @@ mod tests {
         symlink(&root.join("gone"), &root.join("dangling")).unwrap();
         let backend = |name: &str| locate(&root, Some(&root.join(name)), None, true);
         assert_eq!(backend("to_file").unwrap().backend, Backend::Sqlite);
-        assert_eq!(backend("to_dir").unwrap().backend, Backend::Fjall);
+        let err = backend("to_dir").unwrap_err().to_string();
+        assert!(err.contains("is not a file"), "{err}");
         // The link is there, so it is not "missing"; what it points at cannot be read.
         let err = backend("dangling").unwrap_err().to_string();
         assert!(err.starts_with("cannot stat manifest "), "{err}");
     }
 
-    /// Unix only: a FIFO is the object that is neither, and Windows has none.
+    /// Unix only: a FIFO is not a file, and Windows has none.
     #[cfg(unix)]
     #[test]
-    fn locate_manifest_that_is_neither_file_nor_dir_errors() {
+    fn locate_manifest_that_is_a_fifo_errors() {
         let d = tempfile::tempdir().unwrap();
         let root = canon(&d);
         let m = root.join("p");
@@ -612,7 +586,7 @@ mod tests {
             .unwrap()
             .success());
         let err = locate(&root, Some(&m), None, true).unwrap_err().to_string();
-        assert!(err.contains("neither a file nor a directory"), "{err}");
+        assert!(err.contains("is not a file"), "{err}");
     }
 
     #[test]
@@ -623,8 +597,8 @@ mod tests {
         let loc = locate(&root, Some(&m), None, true).unwrap();
         assert_eq!((loc.backend, loc.exists), (Backend::Sqlite, false));
         assert_eq!(loc.path, m);
-        let loc = locate(&root, Some(&m), Some(Backend::Fjall), true).unwrap();
-        assert_eq!((loc.backend, loc.exists), (Backend::Fjall, false));
+        let loc = locate(&root, Some(&m), Some(Backend::Redb), true).unwrap();
+        assert_eq!((loc.backend, loc.exists), (Backend::Redb, false));
         assert!(!m.exists(), "locate must not create anything");
     }
 

@@ -8,7 +8,7 @@
 //!
 //! `EXECUTABLE` is the path the first command prints.
 //!
-//! `STORE` is `sqlite`, `fjall` or `redb`. The manifest holds `N` entries named
+//! `STORE` is `sqlite` or `redb`. The manifest holds `N` entries named
 //! `dNN/fNNNNN`; every tenth has two extended attributes. The entries are
 //! looked up in three phases, `REPS` times each:
 //!
@@ -18,10 +18,7 @@
 //!
 //! The reopened phases are what a command on an existing manifest sees, and
 //! the stores behave differently there: SQLite is back in rollback-journal
-//! mode when opened read-only, and fjall reads from its table files instead
-//! of from memory. fjall only writes table files once enough has built up:
-//! a manifest of 300,000 entries is still answered from memory after a
-//! reopen, one of 1,000,000 is not.
+//! mode when opened read-only.
 //!
 //! Each rep looks every entry up three ways, in an order that jumps around
 //! the tree, and prints one line of `key=value` fields: `get_us` on the
@@ -53,9 +50,8 @@ fn main() {
     };
     let backend = match store.as_str() {
         "sqlite" => Backend::Sqlite,
-        "fjall" => Backend::Fjall,
         "redb" => Backend::Redb,
-        _ => panic!("STORE: sqlite, fjall or redb"),
+        _ => panic!("STORE: sqlite or redb"),
     };
     let n: usize = n.parse().expect("N");
     let reps: usize = reps.parse().expect("REPS");

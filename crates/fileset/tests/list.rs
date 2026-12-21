@@ -112,7 +112,7 @@ fn both_backends_print_the_same_listing() {
     };
     let side = tempfile::tempdir().unwrap();
     let mut listings = Vec::new();
-    for (backend, name) in [(Backend::Sqlite, "m.sqlite"), (Backend::Fjall, "m.fjall")] {
+    for (backend, name) in [(Backend::Sqlite, "m.sqlite"), (Backend::Redb, "m.redb")] {
         let manifest = side.path().join(name);
         let mut u = update_opts(d.path(), backend, false, false);
         u.common.manifest = Some(manifest.clone());

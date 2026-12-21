@@ -80,7 +80,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Entry> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -95,7 +95,7 @@ pub(super) mod tests {
         assert_eq!(decode(&p.encode_to_vec()).unwrap().kind, Kind::Other);
     }
 
-    pub(in crate::store) fn full_entry(generation: u64) -> Entry {
+    fn full_entry(generation: u64) -> Entry {
         Entry {
             kind: Kind::Symlink,
             mode: 0o120777,

@@ -307,7 +307,7 @@ fn cli_check_missing_manifest_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     let e = String::from_utf8_lossy(&out.stderr);
     assert!(
-        e.contains(".fileset.sqlite") && e.contains(".fileset.fjall"),
+        e.contains(".fileset.sqlite") && e.contains(".fileset.redb"),
         "{e}"
     );
 }
@@ -348,19 +348,37 @@ fn cli_fail_on_warnings() {
 }
 
 #[test]
-fn cli_store_fjall_creates_directory() {
+fn cli_store_fjall_is_refused() {
     let d = tree();
     let t = d.path().join("tree");
-    assert_eq!(
-        code(&[
-            "init".as_ref(),
-            "--store".as_ref(),
-            "fjall".as_ref(),
-            t.as_os_str()
-        ]),
-        0
+    let out = bin()
+        .args(["init", "--store", "fjall"])
+        .arg(&t)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        e.contains("'fjall'") && e.contains("sqlite") && e.contains("redb"),
+        "{e}"
     );
-    assert!(t.join(".fileset.fjall").is_dir());
+    assert!(!t.join(".fileset.fjall").exists());
+}
+
+/// A `.fileset.fjall` directory left by an older fileset is no manifest: `init` records
+/// it as part of the tree.
+#[test]
+fn cli_init_records_a_fjall_directory_as_part_of_the_tree() {
+    let d = tree();
+    let t = d.path().join("tree");
+    std::fs::create_dir(t.join(".fileset.fjall")).unwrap();
+    std::fs::write(t.join(".fileset.fjall/x"), b"x").unwrap();
+    assert_eq!(code(&["init".as_ref(), "-q".as_ref(), t.as_os_str()]), 0);
+    assert!(t.join(".fileset.sqlite").is_file());
+    let out = bin().arg("list").arg(&t).output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains(".fileset.fjall/x"), "{s}");
     assert_eq!(code(&["check".as_ref(), t.as_os_str()]), 0);
 }
 

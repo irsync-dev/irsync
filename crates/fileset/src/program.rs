@@ -92,7 +92,6 @@ pub fn main() {
             let (common, spinner) = common_opts(a.common);
             let backend = a.store.map(|b| match b {
                 BackendArg::Sqlite => Backend::Sqlite,
-                BackendArg::Fjall => Backend::Fjall,
                 BackendArg::Redb => Backend::Redb,
             });
             let opts = UpdateOpts {

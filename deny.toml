@@ -92,13 +92,11 @@ skip = [
     { crate = "rand@0.9", reason = "opentelemetry_sdk and metrics-util use rand 0.9" },
     { crate = "rand_chacha@0.9", reason = "rand 0.9, from opentelemetry_sdk and metrics-util" },
     { crate = "rand_core@0.9", reason = "rand 0.9, from opentelemetry_sdk and metrics-util" },
-    # hashbrown: 0.17 is current; three older versions come from fjall,
-    # prost-build and the metrics crates.
-    { crate = "hashbrown@0.14", reason = "dashmap, from fjall" },
+    # hashbrown: 0.17 is current; two older versions come from iroh-relay and
+    # prost-build.
+    { crate = "hashbrown@0.14", reason = "dashmap, from iroh-relay" },
     { crate = "hashbrown@0.15", reason = "petgraph, from prost-build" },
-    { crate = "hashbrown@0.16", reason = "metrics-util, and quick_cache from fjall's lsm-tree" },
     { crate = "foldhash@0.1", reason = "hashbrown 0.15, from petgraph and prost-build" },
-    { crate = "spin@0.9", reason = "flume, from fjall" },
     # windows-sys 0.101 is current (anstyle, from clap, and dirs-sys); tokio,
     # mio, socket2, rustix, tempfile, noq-udp, ctrlc and irsync itself are
     # still on 0.61, and chrono, jiff and parking_lot on windows-link 0.2.
@@ -113,7 +111,7 @@ skip = [
     { crate = "getrandom@0.2", reason = "ring, from rcgen (iroh-relay's test server)" },
     { crate = "windows-sys@0.52", reason = "ring, from rcgen (iroh-relay's test server)" },
     { crate = "synstructure@0.13", reason = "asn1-rs-derive, from x509-parser (iroh-relay's test server)" },
-    { crate = "syn@2", reason = "proc macros not yet on syn 3: derive_more (iroh), curve25519-dalek, enum_dispatch (fjall) and others" },
+    { crate = "syn@2", reason = "proc macros not yet on syn 3: derive_more (iroh), curve25519-dalek and others" },
     # rustyline 19 (esh's line editor) is on nix 0.31; its main branch is on
     # 0.32 since kkawakam/rustyline#1000, so this goes with its next release.
     { crate = "nix@0.31", reason = "rustyline 19, from esh" },
