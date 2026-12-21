@@ -221,6 +221,11 @@ fn logged_in_it_opens_on_the_folders_with_who_may_use_each() {
     assert!(html.contains("Stop sharing"), "{html}");
     assert!(html.contains("Share a folder"), "{html}");
     assert!(html.contains("Log out"), "{html}");
+    // On a phone the tab says only "Connect", so the tabs fit on one line.
+    assert!(
+        html.contains(r#"Connect<span class="hidden sm:inline"> a device</span>"#),
+        "{html}"
+    );
 }
 
 #[test]
@@ -236,6 +241,7 @@ fn a_lost_session_goes_back_to_the_login() {
         html.contains(r#"autocomplete="current-password""#),
         "{html}"
     );
+    assert!(!html.contains("Log out"), "{html}");
 }
 
 #[test]

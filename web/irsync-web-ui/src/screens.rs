@@ -38,6 +38,15 @@ impl Section {
             Section::Indexing => "Indexing",
         }
     }
+
+    /// The title split in two: the second part is left out on a phone,
+    /// so the four tabs fit on one line there (#1055).
+    fn tab(self) -> (&'static str, &'static str) {
+        match self {
+            Section::Connect => ("Connect", " a device"),
+            s => (s.title(), ""),
+        }
+    }
 }
 
 /// What the logged-in pages share: the data, the stage (a lost session
@@ -141,6 +150,19 @@ pub fn Admin(data: Data) -> Element {
     use_context_provider(|| data.clone());
     let mut stage = use_signal(|| None::<Stage>);
     let mut problem = use_signal(|| None::<String>);
+    let for_logout = data.clone();
+    let logout = move |_| {
+        let data = for_logout.clone();
+        spawn(async move {
+            match data.0.logout().await {
+                Ok(s) => {
+                    problem.set(None);
+                    stage.set(Some(s));
+                }
+                Err(f) => problem.set(Some(f.to_string())),
+            }
+        });
+    };
     use_future(move || {
         let data = data.clone();
         async move {
@@ -155,6 +177,9 @@ pub fn Admin(data: Data) -> Element {
             header { class: if stage() == Some(Stage::In) { "w-full max-w-3xl mb-8 flex items-baseline gap-2" } else { "w-full max-w-md mb-8 flex items-baseline gap-2" },
                 span { class: "font-display font-semibold text-heading", "irsync" }
                 span { class: "font-condensed text-label text-muted", "web admin" }
+                if stage() == Some(Stage::In) {
+                    button { class: "btn btn-outline h-11 ml-auto self-center", r#type: "button", onclick: logout, "Log out" }
+                }
             }
             main { class: if stage() == Some(Stage::In) { "w-full max-w-3xl" } else { "w-full max-w-md" },
                 match stage() {
@@ -167,7 +192,12 @@ pub fn Admin(data: Data) -> Element {
                     },
                     Some(Stage::Setup) => rsx! { Setup { stage } },
                     Some(Stage::Login) => rsx! { Login { stage } },
-                    Some(Stage::In) => rsx! { Shell { stage, start: Section::Folders } },
+                    Some(Stage::In) => rsx! {
+                        if let Some(p) = problem() {
+                            Problem { text: p }
+                        }
+                        Shell { stage, start: Section::Folders }
+                    },
                 }
             }
         }
@@ -389,16 +419,6 @@ pub(crate) fn Shell(stage: Signal<Option<Stage>>, start: Section) -> Element {
         stage,
         view,
     });
-    let mut problem = use_signal(|| None::<String>);
-    let logout = move |_| {
-        let data = data.clone();
-        spawn(async move {
-            match data.0.logout().await {
-                Ok(s) => stage.set(Some(s)),
-                Err(f) => problem.set(Some(f.to_string())),
-            }
-        });
-    };
     rsx! {
         nav { class: "flex flex-wrap items-end gap-x-1 border-b border-base-300 mb-6", aria_label: "Sections",
             for s in Section::ALL {
@@ -406,19 +426,16 @@ pub(crate) fn Shell(stage: Signal<Option<Stage>>, start: Section) -> Element {
                     key: "{s.title()}",
                     r#type: "button",
                     class: if section() == s {
-                        "h-11 px-3 font-condensed font-semibold text-label border-b-2 border-primary -mb-px"
+                        "h-11 px-2 sm:px-3 font-condensed font-semibold text-label border-b-2 border-primary -mb-px"
                     } else {
-                        "h-11 px-3 font-condensed font-semibold text-label text-muted border-b-2 border-transparent -mb-px hover:underline"
+                        "h-11 px-2 sm:px-3 font-condensed font-semibold text-label text-muted border-b-2 border-transparent -mb-px hover:underline"
                     },
                     aria_current: if section() == s { "page" },
                     onclick: move |_| section.set(s),
-                    "{s.title()}"
+                    "{s.tab().0}"
+                    span { class: "hidden sm:inline", "{s.tab().1}" }
                 }
             }
-            button { class: "btn btn-outline h-11 ml-auto mb-1", r#type: "button", onclick: logout, "Log out" }
-        }
-        if let Some(p) = problem() {
-            Problem { text: p }
         }
         match &*view.read() {
             None => rsx! { p { class: "text-muted", "Asking the daemon…" } },
