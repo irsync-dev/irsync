@@ -25,6 +25,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
+  # and each job uploads the files. Not on a release-* branch: nothing we do
+  # not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+
 jobs:
   prerelease:
     runs-on: ubuntu-latest
@@ -102,6 +108,15 @@ jobs:
         env:
           FUZZ_SECONDS: 600
         run: tools/ci.sh fuzz
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-fuzz-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       # Also after a crash: what the run found is kept for the next.
       - name: Save the corpus
         if: always()
@@ -137,6 +152,15 @@ jobs:
           cargo "+$nightly" miri setup
       - name: Run the tests under Miri
         run: tools/ci.sh miri
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-miri-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   coverage:
     runs-on: ubuntu-latest
@@ -172,6 +196,15 @@ jobs:
       # nothing; a failing test does.
       - name: Run the tests and count what they cover
         run: tools/ci.sh coverage
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Upload the summary and the per-line data
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

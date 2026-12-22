@@ -2487,8 +2487,27 @@ class ReleaseYmlTests(unittest.TestCase):
         "    # The signing secrets, for a Mac build of a release-* branch only\n"
         "    # (ADR-0048, release-yml.sh).\n"
         f"    environment: ${{{{ {MAC} && 'macos-signing' || '' }}}}\n    steps:\n")
+    # What the build uses of its machine (#1103), never on a release branch.
+    MONITOR_START = (
+        "      - name: Start the resource monitor\n"
+        "        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}\n"
+        "        continue-on-error: true\n        shell: bash\n        run: |\n"
+        '          echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"\n'
+        '          tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"\n')
+    MONITOR_STOP = (
+        "      - name: Stop the resource monitor\n"
+        "        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}\n"
+        "        continue-on-error: true\n        shell: bash\n"
+        '        run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"\n'
+        "      - name: Upload the resource measurements\n"
+        "        if: always()\n        continue-on-error: true\n"
+        "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n"
+        "        with:\n"
+        "          name: ci-monitor-dist-${{ join(matrix.targets, '_') }}-${{ github.run_attempt }}\n"
+        "          path: ${{ runner.temp }}/ci-monitor/\n"
+        "          if-no-files-found: ignore\n          retention-days: 30\n")
     BUILD_WRITTEN = (
-        BOOK_STEP
+        BOOK_STEP + MONITOR_START
         + "      - name: Build artifacts\n"
         "        # ADR-0048: required on a Mac build of a release-* branch, empty\n"
         "        # elsewhere (packaging/dist/macos_signing.py). The secrets are\n"
@@ -2499,7 +2518,7 @@ class ReleaseYmlTests(unittest.TestCase):
         + "".join(f"          {n}: ${{{{ secrets.{n} }}}}\n" for n in (
             "CODESIGN_CERTIFICATE", "CODESIGN_CERTIFICATE_PASSWORD", "CODESIGN_IDENTITY",
             "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"))
-        + "        run: |\n          dist build\n")
+        + "        run: |\n          dist build\n" + MONITOR_STOP)
     GLOBAL = "  build-global-artifacts:\n    steps:\n      - id: cargo-dist\n"
 
     # dist's trigger: by hand, with the tag.
@@ -2601,7 +2620,7 @@ class ReleaseYmlTests(unittest.TestCase):
         text = self.read_repo(".github/workflows/release.yml")
         self.assertIn(self.BOOK_JOB + "  build-local-artifacts:\n", text.replace("  # Build them\n", ""))
         self.assertIn("    needs:\n      - plan\n      - book\n", text)
-        self.assertIn(self.BOOK_STEP + "      - name: Build artifacts\n", text)
+        self.assertIn(self.BOOK_STEP + self.MONITOR_START + "      - name: Build artifacts\n", text)
         self.assertIn(self.BOOK_ENV, text)
 
     def test_no_needs_fails(self):

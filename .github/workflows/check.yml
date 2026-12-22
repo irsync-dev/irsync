@@ -28,6 +28,10 @@ permissions:
   contents: read
 
 env:
+  # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
+  # and each job uploads the files. Not on a release-* branch: nothing we do
+  # not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
@@ -187,3 +191,12 @@ jobs:
       # script tests too, when the change touches the scripts.
       - name: Format, clippy and tests
         run: tools/ci.sh check
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-check-${{ inputs.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30

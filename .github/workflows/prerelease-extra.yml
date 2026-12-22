@@ -24,6 +24,12 @@ concurrency:
   group: prerelease-extra-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
+  # and each job uploads the files. Not on a release-* branch: nothing we do
+  # not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+
 jobs:
   # The offline book, built once on Linux (ADR-0051); the Mac and arm64
   # FreeBSD builds take the Unix one. freebsd.yml builds its own.
@@ -84,6 +90,14 @@ jobs:
         with:
           name: book
           path: ${{ runner.temp }}/book
+      # What the build uses of the machine, as tools/ci.sh records it for the
+      # other jobs. Not on a release-* branch, whose build has the secrets.
+      - name: Start the resource monitor
+        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}
+        continue-on-error: true
+        run: |
+          echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"
+          tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"
       # On a release-* branch it signs and notarizes the binaries
       # (packaging/dist/macos_signing.py), as release.yml's Mac build does.
       - name: Build
@@ -98,6 +112,19 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: packaging/dist/build.sh
+      - name: Stop the resource monitor
+        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}
+        continue-on-error: true
+        run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-x86_64-apple-darwin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       # As dist packs a release tarball: the binaries, man/ and doc/book/, with
       # its .sha256. dist builds only its own targets, and this one is not
       # among them, so its installers and formula never name it.
@@ -162,6 +189,15 @@ jobs:
         env:
           IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/unix
         run: tools/ci.sh freebsd-cross
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-aarch64-unknown-freebsd-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       # Only after a passing build: a failed step skips the rest, so a
       # broken build leaves no tarball for release-extra.yml.
       - name: Upload the tarball

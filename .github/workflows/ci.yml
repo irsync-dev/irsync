@@ -48,6 +48,10 @@ permissions:
   contents: read
 
 env:
+  # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
+  # and each job uploads the files. Not on a release-* branch: nothing we do
+  # not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
@@ -255,6 +259,15 @@ jobs:
           # A netstress test that fails keeps its run folder here (#678).
           IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
         run: tools/ci.sh check
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-windows-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       # The kept folders' reports and logs. Not the trees: filegen names files
       # there that the upload cannot take (unpaired surrogates), and the
       # config folders hold the run's keys.
@@ -307,6 +320,15 @@ jobs:
         run: .github/scripts/install-minisign.sh
       - name: Workflow rule and release script tests
         run: tools/ci.sh script-tests
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-windows-scripts-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Every target of every tier (tools/typecheck-targets) compiles, with
   # clippy and warnings as errors, on every change: Rust's Tier 2 promise
@@ -349,6 +371,15 @@ jobs:
           fallback: none
       - name: Clippy for every platform
         run: tools/ci.sh typecheck
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-typecheck-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The offline book (ADR-0051), built once on Linux for the release builds
   # below, which take it through IRSYNC_BOOK_DIR as release.yml's do: their
@@ -502,6 +533,15 @@ jobs:
           # The book of the job `book`, for this system (ADR-0051).
           IRSYNC_BOOK_DIR: ${{ runner.temp }}/book/${{ runner.os == 'Windows' && 'windows' || 'unix' }}
         run: tools/ci.sh release-build
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-release-build-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The workflow rules (.github/scripts/tests, including the supply chain
   # policy in test_workflow_policy.py), actionlint and zizmor, on every change: a
@@ -547,6 +587,15 @@ jobs:
           echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
       - name: Workflow rule tests, actionlint and zizmor
         run: tools/ci.sh workflows
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-workflows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # shellcheck on every shell script, on every change: site/install.sh is a
   # site change, which skips the builds. It needs `changes` only so that a
@@ -583,6 +632,15 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck" >> "$GITHUB_PATH"
       - name: shellcheck
         run: tools/ci.sh shell-scripts
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-shellcheck-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Dependencies: known vulnerabilities, unmaintained or yanked crates,
   # licenses and sources, as set in deny.toml. Fails on any advisory; an
@@ -604,6 +662,15 @@ jobs:
           tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the dependencies
         run: tools/ci.sh deny
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-deny-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Builds the fuzz targets (fuzz/) and runs each on its seeds, so a target
   # that stops compiling, or a crash that comes back, fails the pull request.
@@ -655,6 +722,15 @@ jobs:
           fallback: cargo-install
       - name: Build the fuzz targets and run their seeds
         run: tools/ci.sh fuzz-build
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-fuzz-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The web admin's page (web/, ADR-0059): its checks, and a fresh build
   # compared with the one checked in under crates/irsync-web/app. Linux and
@@ -711,6 +787,15 @@ jobs:
           echo "$RUNNER_TEMP/dx" >> "$GITHUB_PATH"
       - name: Check the page and compare its build
         run: tools/ci.sh web-app
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-web-app-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The licenses of every crate in Cargo.lock, for every platform: the deny
   # job looks only at the platforms irsync is built for. A failure here
@@ -734,6 +819,15 @@ jobs:
           tool: cargo-deny@0.20.2,uv@0.13.8
       - name: Check the licenses for every platform
         run: tools/ci.sh deny-license-check
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-deny-license-check-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Flags a pull request that adds or bumps a dependency with a known
   # vulnerability, in the pull request itself.

@@ -55,6 +55,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # tools/ci.sh records what it uses of the machine (tools/ci-monitor.py),
+  # and each job uploads the files. Not on a release-* branch: nothing we do
+  # not need runs beside a build we ship.
+  IRSYNC_CI_MONITOR: ${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}
+
 jobs:
   # The offline book, built on Linux (ADR-0051): the VM has no mdbook or d2.
   book:
@@ -117,7 +123,38 @@ jobs:
           # the Rust caches of main need the room: GitHub keeps 10 GB in all
           # (#1073).
           disable-cache: true
+          # Passed on to tools/ci.sh, which then records what the build uses of
+          # the VM (tools/ci-monitor.py). Not on a release-* branch.
+          envs: IRSYNC_CI_MONITOR
           run: .github/scripts/freebsd-vm.sh
+
+      - name: Show what the build used of the VM
+        if: always()
+        run: |
+          if [ -f freebsd-monitor/summary.md ]; then
+            cat freebsd-monitor/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-freebsd-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: freebsd-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # The VM action copies nothing back when its script fails, so the script
+      # ends well and leaves the build's exit code here instead.
+      - name: Check that the build passed
+        run: |
+          if [ -f freebsd-monitor/exit-code ]; then
+            code=$(cat freebsd-monitor/exit-code)
+            if [ "$code" != 0 ]; then
+              echo "::error::The build in the VM failed with exit code $code; its output is in the step above."
+              exit 1
+            fi
+          fi
 
       # No `if:`: a failed build means no tarball.
       - name: Upload the tarball

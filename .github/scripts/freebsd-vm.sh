@@ -53,7 +53,20 @@ if [ "$(id -u)" -eq 0 ]; then
     chown -R "$user" "$work"
 
     # `su -l` starts with an empty environment, so set what the build needs.
-    su -l "$user" -c "cd '$work' && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh"
+    # The VM action copies nothing back after a failure, so this script ends
+    # well either way: the exit code goes into freebsd-monitor/, beside what
+    # tools/ci.sh recorded of the build, and the workflow reads it there.
+    mkdir -p "$start/freebsd-monitor"
+    code=0
+    su -l "$user" -c "cd '$work' && export IRSYNC_CI_MONITOR='${IRSYNC_CI_MONITOR:-}' IRSYNC_CI_MONITOR_DIR='$work/target/ci-monitor' && env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always .github/scripts/freebsd-vm.sh" || code=$?
+    if [ -d "$work/target/ci-monitor" ]; then
+        cp "$work/target/ci-monitor/"* "$start/freebsd-monitor/" || true
+    fi
+    echo "$code" > "$start/freebsd-monitor/exit-code"
+    if [ "$code" -ne 0 ]; then
+        echo "freebsd-vm.sh: the build failed with exit code $code"
+        exit 0
+    fi
 
     mkdir -p "$start/freebsd-out"
     cp "$work/target/distrib/$tarball" "$work/target/distrib/$tarball.sha256" "$start/freebsd-out/"

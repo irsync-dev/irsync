@@ -141,8 +141,10 @@ def build(target):
 
     # Run from the repo root, a real git checkout, so esh-version bakes in
     # the commit and its date (ADR-0040). Default features only: never netsim or test-hooks.
+    # CI's monitor asks for the build time of each crate (tools/ci_usage.py).
+    timings = ["--timings"] if os.environ.get("IRSYNC_CARGO_TIMINGS") == "1" else []
     run(["cargo", "build", "--locked", "--profile", "dist", "--target", target,
-         "-p", "irsync", "-p", "fileset"], cwd=REPO_ROOT, env=env)
+         "-p", "irsync", "-p", "fileset", *timings], cwd=REPO_ROOT, env=env)
 
     out = os.path.join(REPO_ROOT, "target", target, "dist")
     for b in ("irsync", "fileset"):

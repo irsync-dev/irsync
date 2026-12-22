@@ -114,6 +114,9 @@ import zipfile
 from xml.etree import ElementTree
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+# The tests load this file by its path, so its folder may not be on sys.path.
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import ci_usage  # noqa: E402
 
 ALL_JOBS = ["workflows", "shell-scripts", "deny", "deny-license-check", "check", "fuzz-build",
             "release-build"]
@@ -173,6 +176,8 @@ closing = []
 missing = False
 # What runs when the script ends, however it ends: the smoke run's clean-up.
 at_exit = []
+# Counts what each command uses, when IRSYNC_CI_MONITOR=1 is set (ci_usage.py).
+monitor = None
 
 
 class Failed(Exception):
@@ -220,6 +225,8 @@ def call(cmd, **kw):
     """Runs a command and returns its exit code; 127 for one not found, as
     the shell does."""
     try:
+        if monitor:
+            return code_of(monitor.run(cmd, **kw))
         return code_of(subprocess.run(cmd, **kw).returncode)
     except FileNotFoundError:
         err(f"ci.sh: {cmd[0]}: command not found")
@@ -1784,7 +1791,7 @@ def job_freebsd_cross():
 
 
 def main(argv):
-    global os_name, nightly, base
+    global os_name, nightly, base, monitor
     outside_uv()
     os.chdir(ROOT)
     os_name = uname("-s")
@@ -1840,8 +1847,13 @@ def main(argv):
     if missing:
         return 1
 
+    monitor = ci_usage.start()
+    if monitor:
+        at_exit.append(monitor.stop)
     for job in jobs.split():
         print(f"\n==== {job}", flush=True)
+        if monitor:
+            monitor.start_job(job)
         globals()["job_" + job.replace("-", "_")]()
     print(f"\nci.sh: passed:{jobs}", flush=True)
     for line in closing:

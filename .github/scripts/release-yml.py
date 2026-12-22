@@ -204,7 +204,7 @@ def generate(tmp):
     if not done:
         die("no '- id: cargo-dist' step in build-global-artifacts; "
             "did dist change its template?")
-    return add_book(sign_macos(pin_dist(add_timeouts(out))))
+    return add_monitor(add_book(sign_macos(pin_dist(add_timeouts(out)))))
 
 
 def add_timeouts(lines):
@@ -413,6 +413,48 @@ def add_book(lines):
     while top > 0 and lines[top - 1].startswith("  #"):
         top -= 1
     return lines[:top] + BOOK_JOB + lines[top:start] + job + lines[end:]
+
+
+# What each build uses of its machine (tools/ci-monitor.py), as tools/ci.sh
+# records it in the other jobs. Never on a release-* branch: its build has the
+# signing secrets, and we ship what it makes. Nothing here can fail a build.
+NOT_A_RELEASE = "!startsWith(github.ref, 'refs/heads/release-')"
+MONITOR_START = [
+    "      - name: Start the resource monitor",
+    f"        if: ${{{{ {NOT_A_RELEASE} }}}}",
+    "        continue-on-error: true",
+    "        shell: bash",
+    "        run: |",
+    '          echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"',
+    '          tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"',
+]
+MONITOR_STOP = [
+    "      - name: Stop the resource monitor",
+    f"        if: ${{{{ always() && {NOT_A_RELEASE} }}}}",
+    "        continue-on-error: true",
+    "        shell: bash",
+    '        run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"',
+    "      - name: Upload the resource measurements",
+    "        if: always()",
+    "        continue-on-error: true",
+    # As dist pins it, without a version comment (test_workflow_policy.py).
+    "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "        with:",
+    "          name: ci-monitor-dist-${{ join(matrix.targets, '_') }}-${{ github.run_attempt }}",
+    "          path: ${{ runner.temp }}/ci-monitor/",
+    "          if-no-files-found: ignore",
+    "          retention-days: 30",
+]
+
+
+def add_monitor(lines):
+    """Records the build step of build-local-artifacts: starts the monitor
+    before it, and stops it and uploads its files after it."""
+    if lines.count(BUILD_STEP) != 1:
+        die("expected one 'Build artifacts' step; did dist change its template?")
+    i = lines.index(BUILD_STEP)
+    end = step_end(lines, i)
+    return lines[:i] + MONITOR_START + lines[i:end] + MONITOR_STOP + lines[end:]
 
 
 def run(argv):
