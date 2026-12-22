@@ -212,6 +212,13 @@ jobs:
         with:
           name: book
           path: ${{ runner.temp }}/book
+      - name: Start the resource monitor
+        if: ${{ !startsWith(github.ref, 'refs/heads/release-') }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "IRSYNC_CARGO_TIMINGS=1" >> "$GITHUB_ENV"
+          tools/ci-monitor.sh start --out "$RUNNER_TEMP/ci-monitor"
       - name: Build artifacts
         # ADR-0048: required on a Mac build of a release-* branch, empty
         # elsewhere (packaging/dist/macos_signing.py). The secrets are
@@ -230,6 +237,20 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      - name: Stop the resource monitor
+        if: ${{ always() && !startsWith(github.ref, 'refs/heads/release-') }}
+        continue-on-error: true
+        shell: bash
+        run: tools/ci-monitor.sh stop --out "$RUNNER_TEMP/ci-monitor"
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-monitor-dist-${{ join(matrix.targets, '_') }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

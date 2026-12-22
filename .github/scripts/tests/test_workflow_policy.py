@@ -1672,9 +1672,18 @@ class FreeBsdTests(unittest.TestCase):
         self.assertEqual(with_["arch"], "${{ matrix.arch }}")
 
     def test_upload_only_after_success(self):
-        up = self.step_using("actions/upload-artifact")
+        steps = self.steps()
+        up = steps[-1]
+        self.assertTrue(step_uses(up, "actions/upload-artifact"))
         self.assertNotIn("if", up)
-        self.assertEqual(self.steps()[-1], up)
+        # The VM action copies nothing back after a failure, so the script
+        # ends well and leaves the build's exit code to the step before.
+        self.assertEqual(steps[-2]["name"], "Check that the build passed")
+        self.assertIn("freebsd-monitor/exit-code", steps[-2]["run"])
+        self.assertNotIn("if", steps[-2])
+        self.assertNotIn("continue-on-error", steps[-2])
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            self.assertIn('echo "$code" > "$start/freebsd-monitor/exit-code"', f.read())
         self.assertEqual(up["with"]["if-no-files-found"], "error")
         self.assertEqual(up["with"]["path"].rstrip("/"), "freebsd-out")
 
@@ -1737,6 +1746,56 @@ def run_steps():
                 if "run" in step:
                     out.append((name, job_id, step, step.get("shell", job_shell or wf_shell)))
     return out
+
+
+class MonitorTests(unittest.TestCase):
+    """What each job uses of its machine (tools/ci-monitor.py, #1103)."""
+    OFF_ON_RELEASES = "${{ !startsWith(github.ref, 'refs/heads/release-') && '1' || '' }}"
+
+    def test_every_ci_sh_job_uploads_what_it_measured(self):
+        checked = 0
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                steps = job.get("steps") or []
+                for i, step in enumerate(steps):
+                    if not step.get("run", "").startswith("tools/ci.sh "):
+                        continue
+                    checked += 1
+                    where = f"{name} job {job_id}"
+                    # Nothing third-party runs beside a build we ship.
+                    self.assertEqual((wf.get("env") or {}).get("IRSYNC_CI_MONITOR"),
+                                     self.OFF_ON_RELEASES, where)
+                    up = steps[i + 1]
+                    self.assertTrue(step_uses(up, "actions/upload-artifact"), where)
+                    self.assertEqual(up["if"], "always()", where)
+                    # Never fails a job.
+                    self.assertIs(up["continue-on-error"], True, where)
+                    self.assertEqual(up["with"]["if-no-files-found"], "ignore", where)
+        self.assertGreater(checked, 10)
+
+    def test_the_names_differ_and_no_release_takes_them(self):
+        names = []
+        for name, wf in load_workflows().items():
+            for job in jobs(wf).values():
+                for s in job.get("steps") or []:
+                    if s.get("name") == "Upload the resource measurements":
+                        names.append(s["with"]["name"])
+                        # release-gate.yml takes artifacts-*, release-extra.yml irsync-*.
+                        self.assertTrue(names[-1].startswith("ci-monitor-"), name)
+                        self.assertTrue(names[-1].endswith("-${{ github.run_attempt }}"), name)
+        self.assertEqual(len(names), len(set(names)), names)
+
+    def test_the_background_monitor_never_runs_on_a_release_branch(self):
+        found = 0
+        for name, wf in load_workflows().items():
+            for job in jobs(wf).values():
+                for s in job.get("steps") or []:
+                    if "ci-monitor.sh" in s.get("run", ""):
+                        found += 1
+                        self.assertIn("!startsWith(github.ref, 'refs/heads/release-')", s["if"], name)
+                        self.assertIs(s["continue-on-error"], True, name)
+                        self.assertNotIn("secrets.", str(s), name)
+        self.assertEqual(found, 4)
 
 
 class RunScriptTests(unittest.TestCase):

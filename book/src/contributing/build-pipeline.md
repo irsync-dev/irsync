@@ -674,6 +674,46 @@ it is setup.
 | rsync, pandoc, mandoc | 9 s | 32 s | — | — |
 | `tools/ci.sh check` | 9.3 min | 15.1 min | 17.9 min | 10.9 min |
 
+### What a job uses of its machine
+
+Every job that runs `tools/ci.sh` records its memory, CPU, disk and network
+use, once a second. The peaks are on the run's page, one table per job, and
+the files are in the run's `ci-monitor-...` artifacts for 30 days:
+
+```sh
+gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
+```
+
+| File | What is in it |
+| --- | --- |
+| `system.csv` | the whole machine, every second: CPU by core and kind, memory, swap, disk space and traffic, network and, on Linux, the time programs were stuck waiting for the CPU, memory or the disk |
+| `processes.csv` | every second, the five busiest processes by CPU, by memory and by disk traffic; for `rustc` also the crate |
+| `steps.csv` | each command `tools/ci.py` ran: its time, how it ended, CPU time, its largest process and more, as the system counted them |
+| `crates.csv`, `tests.csv` | build time per crate and time per test |
+| `sizes.csv` | the build folder, the cargo cache and the finished programs |
+| `machine.json` | processor, cores, memory and runner image |
+
+`time` in the first two and `start` and `end` in `steps.csv` are seconds
+since 1970, so the files fit together. Some things to know when you read them:
+
+- A peak shorter than a second can fall between two samples. The largest
+  process in `steps.csv` has no such gap, but it is one process, not the sum
+  of those that ran side by side. On Windows `max_group_bytes` is that sum.
+- Disk traffic per process is there on Linux and Windows only.
+- Process names are recorded, command lines are not: they could hold a
+  secret, and anyone can download the files.
+- It is off on `release-*` branches, so that nothing we do not need runs
+  beside a build we ship. The nightly run of `main` has the same builds.
+
+[`tools/ci-monitor.py`](../../../tools/ci-monitor.py) takes the samples and
+[`tools/ci_usage.py`](../../../tools/ci_usage.py) counts the commands. When
+either fails, the job goes on without it. To measure a run on your own
+machine, whose other programs then count too:
+
+```sh
+IRSYNC_CI_MONITOR=1 tools/ci.sh check     # into target/ci-monitor
+```
+
 ### The critical path
 
 All jobs start together, so the pull request waits for the slowest. In

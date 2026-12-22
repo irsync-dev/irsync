@@ -18,6 +18,11 @@ failure-output = "immediate-final"
 filter = "test(=ctrl_break_stops_a_daemon_cleanly)"
 success-output = "immediate"
 
+[profile.ci.junit]
+# In nextest/ci under the build folder (nextest/ci-macos for that profile, and
+# so on). tools/ci-monitor.py reads the time of each test from it.
+path = "junit.xml"
+
 [profile.ci-macos]
 inherits = "ci"
 # The macOS runners are slow and have 3 cores, and the tests keep them busy
