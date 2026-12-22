@@ -210,8 +210,8 @@ pub fn spawn(filegen: &Path, args: &[OsString], stderr_log: &Path) -> Result<Run
 /// `wait_only`, a wait with no limit for the run to end by itself (a
 /// replayed round may be long; the signal handler still stops filegen and
 /// the harness on Ctrl-C). Exit 0 or that code is fine, and so is death by
-/// our request (filegen had not yet set up its handler, so it had taken no
-/// step); anything else, or no exit in time, is an error naming the
+/// our request (filegen sets up its handler as the first thing in a run, so
+/// it had not begun: it had touched nothing and there is no new state); anything else, or no exit in time, is an error naming the
 /// stderr log. On Windows 130 is also the code of a filegen that a second
 /// event ended at once, as a Ctrl-Break pressed in the console and the
 /// harness's own both reach it: that counts as a stop too.
@@ -333,11 +333,10 @@ mod tests {
     }
 
     /// Waits until `f`, from [`spawn_filegen`], has taken a step: then its
-    /// handler for SIGTERM (Ctrl-Break on Windows) is set up. A step is an
-    /// entry in the tree other than filegen's probe files: on Windows it
-    /// tries what the tree's volume can do with `.filegen-probe-<pid>`
-    /// files there before it sets up the handler, and a Ctrl-Break then
-    /// kills it before it has any state to save (#1053). The limit
+    /// handler for SIGTERM (Ctrl-Break on Windows) is set up, and there is
+    /// a step to finish. A step is an entry in the tree other than
+    /// filegen's probe files: on Windows it tries what the tree's volume
+    /// can do with `.filegen-probe-<pid>` files there first. The limit
     /// only bounds a hang: under a full test run a process can take
     /// seconds to start, so it is long. On a timeout the panic says whether
     /// filegen still runs and shows the end of its stderr, to tell a slow
@@ -390,6 +389,57 @@ mod tests {
         let state =
             std::fs::read_to_string(t.path().join("out").join("filegen-1.state.yaml")).unwrap();
         assert!(state.contains("interrupted"), "{state}");
+    }
+
+    /// Ctrl-Break while filegen is still starting: its config file is a pipe
+    /// that this test holds, so it waits there, before it probes the volume.
+    /// It then finishes its start, leaves no probe file, and saves a state
+    /// to resume from. (On Unix, filegen's own tests cover this.)
+    #[test]
+    #[cfg(windows)]
+    fn stop_during_startup_leaves_a_state_and_no_probe_file() {
+        let t = tempfile::tempdir().unwrap();
+        let (tree, out) = (t.path().join("tree"), t.path().join("out"));
+        std::fs::create_dir_all(&tree).unwrap();
+        sys::ensure_console().unwrap();
+        let pipe = sys::HeldPipe::new("startup").unwrap();
+        let opts = FilegenOpts {
+            steps: 100_000_000,
+            max_total_size: Some("4M"),
+            max_file_size: Some("64K"),
+            sets: &[],
+        };
+        let mut args = fill_args(1, &out, &tree, &opts);
+        args.extend(["--config".into(), pipe.path().into()]);
+        let log = t.path().join("filegen.stderr.log");
+        let mut f = spawn(&crate::testutil::workspace_bin("filegen"), &args, &log).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !pipe.opened() {
+            let ended = f.child.as_mut().unwrap().try_wait().unwrap();
+            assert!(
+                ended.is_none() && Instant::now() < deadline,
+                "filegen did not open its config file ({ended:?}): {}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            );
+            thread::sleep(POLL);
+        }
+        assert!(f.terminate());
+        // The event arrives on a thread of its own. Without the handler it
+        // ends filegen here; with it, filegen still waits for the pipe.
+        thread::sleep(Duration::from_millis(500));
+        let ended = f.child.as_mut().unwrap().try_wait().unwrap();
+        assert!(ended.is_none(), "killed while starting: {ended:?}");
+        drop(pipe);
+        let status = f.wait_for(Some(STOP_WAIT)).unwrap().expect("an exit");
+        assert_eq!(status.code(), Some(sys::FILEGEN_STOPPED));
+        let state = std::fs::read_to_string(out.join("filegen-1.state.yaml")).unwrap();
+        assert!(state.contains("interrupted"), "{state}");
+        let probes: Vec<_> = std::fs::read_dir(&tree)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n.to_string_lossy().starts_with(".filegen-probe-"))
+            .collect();
+        assert!(probes.is_empty(), "{probes:?}");
     }
 
     #[test]

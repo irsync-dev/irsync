@@ -717,6 +717,10 @@ const PACE_SLICE: Duration = Duration::from_millis(50);
 /// [`Outcome::Interrupted`]; both still write the footer and state. If any
 /// step found nothing to do, one warning says so on stderr unless quiet.
 pub fn run(opts: RunOpts) -> Result<Outcome, RunError> {
+    // Before anything else: an interrupt while `Runner::new` works lets it
+    // finish, and the run ends before its first step like any other
+    // interrupted run, with a state to resume from and no probe files left.
+    let signal = platform::install_interrupt();
     let steps = opts.steps;
     let pace = opts.pace;
     let quiet = opts.quiet;
@@ -731,7 +735,6 @@ pub fn run(opts: RunOpts) -> Result<Outcome, RunError> {
         bar
     };
     let mut runner = Runner::new(opts)?;
-    let signal = platform::install_interrupt();
     let mut done = 0;
     let started = Instant::now();
     let outcome = loop {

@@ -430,6 +430,21 @@ pub mod testutil {
         true
     }
 
+    /// The writing end of the FIFO at `path`, once some process is reading
+    /// it or waiting in `open` to do so; `None` until then.
+    pub fn fifo_writer(path: &Path) -> Option<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path);
+        match opened {
+            Ok(file) => Some(file),
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => None,
+            Err(e) => panic!("opening the fifo {}: {e}", path.display()),
+        }
+    }
+
     pub fn set_mode(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
