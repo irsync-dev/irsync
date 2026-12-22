@@ -330,6 +330,22 @@ On a long round trip, TCP's window holds rsync and `tar | nc` to 12 to
 `/usr` it is only 1.5 times as fast: 113,299 entries on one CPU at the
 other end, which dropped about 7,000 packets per run.
 
+**2026-12-22, a Linux server to the same small server.** A Linux machine
+with 32 CPUs on the same network as the Mac pushed the same trees to the
+same server, so the sender's system is the only change. Medians of 3 runs,
+in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync |
+| --- | --- | --- | --- |
+| `/usr`, Debian's files only | 216.3 | 223.1 | 144.0 |
+| A slice of a Debian `pool/` | 283.2 | 213.1 | 65.9 |
+| Three Debian netinst ISOs | 199.8 | 150.1 | 49.9 |
+| A `filegen` tree | 144.2 | 107.7 | 35.7 |
+
+The results match the Mac's within about 25%, and `/usr` is again only
+1.5 times as fast as rsync. So the small server, not the sender, sets the
+pace there. It dropped 6,000 to 29,000 packets per run.
+
 **2026-11-28, San Jose to Europe** (143 ms round trip; a copy of `/usr`,
 77k entries, 2.5 GB). Measured by hand before the script existed, in
 [#375](https://github.com/irsync-dev/irsync/issues/375):
