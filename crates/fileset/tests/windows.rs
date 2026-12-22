@@ -201,30 +201,32 @@ fn a_junction_to_its_own_parent_ends_the_walk() {
 
 #[test]
 fn a_manifest_that_is_a_junction_is_refused() {
-    let (_t, r) = root();
-    let (_elsewhere, e) = root();
-    std::fs::write(r.join("f"), "x").unwrap();
-    // A junction points at a directory only. A manifest is a file, but the link is
-    // refused before anything looks at what it points to.
-    let real = e.join("dir");
-    std::fs::create_dir(&real).unwrap();
-    testutil::junction(&real, &r.join(Backend::Sqlite.file_name()));
-    let mut opts = update_opts(&r, Backend::Sqlite, false, false);
-    assert!(matches!(
-        opts.mode,
-        fileset::engine::update::Mode::Update { .. }
-    ));
-    let err = format!("{:#}", run_update_opts(&opts).unwrap_err());
-    assert!(err.contains("--manifest"), "{err}");
-    assert!(err.contains("is a symbolic link"), "{err}");
-    opts.mode = fileset::engine::update::Mode::Init { backend: None };
-    let err = format!("{:#}", run_update_opts(&opts).unwrap_err());
-    assert!(err.contains("--manifest"), "{err}");
-    assert!(err.contains("is a symbolic link"), "{err}");
-    let copts = check_opts(&r, Tier::Default, &[], &[], false);
-    let err = format!("{:#}", run_check_opts(&copts).unwrap_err());
-    assert!(err.contains("--manifest"), "{err}");
-    assert!(err.contains("is a symbolic link"), "{err}");
+    for backend in [Backend::Sqlite, Backend::Redb] {
+        let (_t, r) = root();
+        let (_elsewhere, e) = root();
+        std::fs::write(r.join("f"), "x").unwrap();
+        // A junction points at a directory only. A manifest is a file, but the link is
+        // refused before anything looks at what it points to.
+        let real = e.join("dir");
+        std::fs::create_dir(&real).unwrap();
+        testutil::junction(&real, &r.join(backend.file_name()));
+        let mut opts = update_opts(&r, backend, false, false);
+        assert!(matches!(
+            opts.mode,
+            fileset::engine::update::Mode::Update { .. }
+        ));
+        let err = format!("{:#}", run_update_opts(&opts).unwrap_err());
+        assert!(err.contains("--manifest"), "{backend:?}: {err}");
+        assert!(err.contains("is a symbolic link"), "{backend:?}: {err}");
+        opts.mode = fileset::engine::update::Mode::Init { backend: None };
+        let err = format!("{:#}", run_update_opts(&opts).unwrap_err());
+        assert!(err.contains("--manifest"), "{backend:?}: {err}");
+        assert!(err.contains("is a symbolic link"), "{backend:?}: {err}");
+        let copts = check_opts(&r, Tier::Default, &[], &[], false);
+        let err = format!("{:#}", run_check_opts(&copts).unwrap_err());
+        assert!(err.contains("--manifest"), "{backend:?}: {err}");
+        assert!(err.contains("is a symbolic link"), "{backend:?}: {err}");
+    }
 }
 
 #[test]
