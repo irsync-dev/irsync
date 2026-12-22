@@ -315,7 +315,7 @@ The dashed steps do not run everywhere:
 | clippy, all features | yes | yes | your machine yes, GitHub's no: the `typecheck` job |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
-| `cargo package` | yes | your Mac yes, GitHub's no | no |
+| `cargo package` | your machine yes, on GitHub the arm64 job only | your Mac yes, GitHub's no | no |
 | smoke run and `.cmd` stand-ins | no | no | yes |
 
 On GitHub's macOS runners nextest uses the `ci-macos` profile, which

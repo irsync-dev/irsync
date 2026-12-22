@@ -707,6 +707,10 @@ def workspace_crates():
     return names
 
 
+# The one target whose check job packs the crates on GitHub (#1065).
+GITHUB_PACK_TARGET = "aarch64-unknown-linux-musl"
+
+
 def remove_unpacked_crates(target):
     """Removes the crates cargo package unpacked for this worktree before.
 
@@ -856,10 +860,13 @@ def job_check():
         run(["python3", "site/tools/check.py", "--irsync", built("irsync")])
     # Packs every crate and builds it from its packed files, so a file that
     # reaches outside its crate fails here and not at publish time. Whether
-    # a crate packs is the same on every system, so on GitHub only Linux
-    # runs it: on Windows its second build of every crate filled the disk
-    # (#490), and on macOS it took eight minutes. A Mac of your own runs it.
-    if os_name != "Windows" and not (on_github and os_name == "Darwin"):
+    # a crate packs is the same on every system, so on GitHub only one job
+    # runs it, the arm64 Linux one: on Windows its second build of every
+    # crate filled the disk (#490), on macOS it took eight minutes, and the
+    # x86_64 Linux job is most often the one a run waits for, while the
+    # arm64 one ends first (#1065). A Mac of your own runs it.
+    if (os.environ.get("CARGO_BUILD_TARGET") == GITHUB_PACK_TARGET if on_github
+            else os_name != "Windows"):
         # On GitHub, in a target folder outside target/, which the Rust cache
         # does not save. Each crate builds on its own there, so most of its
         # dependencies compile again with other features: 1.3 GB of each
