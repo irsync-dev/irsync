@@ -194,18 +194,35 @@ def stylesheet(out):
         f.write(html)
 
 
+def build_dir():
+    """Cargo's build folder for the page, named after this script, and the
+    only one of its kind: any other is removed. Cargo does not build a crate
+    again when RUSTC_WRAPPER changes, so crates built by plain cargo or by
+    another version of the wrapper, as in a cache CI restores, must not be
+    there (#1040)."""
+    with open(__file__, "rb") as f:
+        name = "page-" + hashlib.sha256(f.read()).hexdigest()[:16]
+    top = os.path.join(WEB, "target")
+    if os.path.isdir(top):
+        for old in os.listdir(top):
+            if old.startswith("page-") and old != name:
+                shutil.rmtree(os.path.join(top, old), ignore_errors=True)
+    return os.path.join(top, name)
+
+
 def build(out):
     """Builds the page into out, which it empties first: dx adds to its
     output folder and never clears it."""
     dx = find_dx()
+    target = build_dir()
     work = os.path.join(WEB, "target", "web-app-out")
     shutil.rmtree(work, ignore_errors=True)
     # dx copies from a folder of its own, which keeps every earlier build.
-    shutil.rmtree(os.path.join(WEB, "target", "dx"), ignore_errors=True)
+    shutil.rmtree(os.path.join(target, "dx"), ignore_errors=True)
     # Panic messages hold the paths of the crates' sources: Cargo's home is
     # written as /cargo, so they are the same on every machine.
     env = dict(os.environ, RUSTFLAGS=f"--remap-path-prefix={CARGO_HOME}=/cargo",
-               CARGO_TARGET_DIR=os.path.join(WEB, "target"))
+               CARGO_TARGET_DIR=target)
     env.pop("CARGO_BUILD_TARGET", None)
     if os.name != "nt":
         env["RUSTC_WRAPPER"] = wrapper_program()

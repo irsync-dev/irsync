@@ -85,11 +85,7 @@ checks other things; see [Windows](#windows).
   site's tokens or Tailwind and daisyUI versions, rebuild it:
   `tools/build-web-app.sh`, and commit the result. CI's `web-app` job
   (`tools/ci.sh web-app`) builds it again and fails when it differs. The
-  build gives the same bytes on Linux and macOS; on Windows it is untried.
-  On a Mac without Homebrew, the dx that `dev-setup.sh` downloads does not
-  start, for want of Homebrew's OpenSSL (#1082); `brew install openssl@3`
-  is one way around it.
-  [`dev-setup.sh`](../../../tools/dev-setup.sh) installs dx, at the
+  build gives the same bytes on Linux and macOS; on Windows it is untried.  [`dev-setup.sh`](../../../tools/dev-setup.sh) installs dx, at the
   version it pins, and the target, on Linux and macOS.
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
