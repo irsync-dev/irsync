@@ -483,7 +483,9 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             stop = f'case "{name} $*" in *"{fail}"*) exit 1 ;; esac; ' if fail else ""
             return f'printf "%s\\n" "{name} $*" >> {log}; {stop}{prints}exit 0'
 
-        debug = os.path.join(self.target, "debug")
+        # Where the tests' build is: under the target's own folder when
+        # CARGO_BUILD_TARGET names one, as on GitHub.
+        debug = os.path.join(self.target, (env or {}).get("CARGO_BUILD_TARGET", ""), "debug")
         os.makedirs(debug)
         for p in built:
             for exe in (p, p + ".exe"):
@@ -669,11 +671,29 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         temp = tempfile.mkdtemp(prefix="ci-runner-temp-")
         self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
         r, calls = self.run_check(["check"], "echo Linux", fakes,
-                                  env={"GITHUB_ACTIONS": "true", "RUNNER_TEMP": temp})
+                                  env={"GITHUB_ACTIONS": "true", "RUNNER_TEMP": temp,
+                                       "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"pack target {temp}/pack-target", calls)
         probe = [c for c in calls if "unpack-probe/Cargo.toml" in c]
         self.assertTrue(probe and f"{temp}/pack-target/package/" in probe[0], calls)
+
+    def test_check_on_github_packs_on_the_arm64_linux_job_only(self):
+        # Packing gives the same result on both Linux jobs; the x86_64 one
+        # most often sets the length of a run, so only arm64 packs (#1065).
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        for target, packs in (("aarch64-unknown-linux-musl", 1), ("x86_64-unknown-linux-musl", 0),
+                              ("x86_64-unknown-linux-gnu", 0), ("", 0)):
+            with self.subTest(target=target):
+                r, calls = self.run_check(["check"], "echo Linux", fakes,
+                                          env={"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": target})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len([c for c in calls if c.startswith("cargo package")]), packs, calls)
+        # Off GitHub, Linux packs whatever the target.
+        r, calls = self.run_check(["check"], "echo Linux", fakes,
+                                  env={"CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len([c for c in calls if c.startswith("cargo package")]), 1, calls)
 
     def test_check_without_the_built_irsync_fails_plainly(self):
         # The flag check takes the irsync the tests built. Without it, the

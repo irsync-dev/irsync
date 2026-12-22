@@ -77,7 +77,8 @@ this worktree unpacked into `~/.cargo/registry/src`. On GitHub the pack
 builds in a folder under `RUNNER_TEMP`, outside `target/`, so that what
 it compiles stays out of the Rust cache. It does not run it on Windows, where the
 second build fills the disk of GitHub's runner, nor on GitHub's slow macOS
-runner; Linux checks it there.
+runner. On GitHub only the arm64 Linux job packs: the result is the same
+on both Linux jobs, and the x86_64 one is most often the one a run waits for.
 
 With plain `cargo test`, `-- --include-ignored` adds them. No other test is
 ignored, so it adds exactly these five.
