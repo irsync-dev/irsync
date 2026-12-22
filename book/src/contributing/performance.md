@@ -289,6 +289,16 @@ itself, the same push takes more than twice as long and four to eight times
 the client's CPU, although it, too, runs over the direct LAN path. On
 `/usr` irsync still takes 55 s of the client's CPU where rsync takes 6 s.
 
+Two causes account for the gap when the client finds the server itself.
+noq applied `ack_every` only to the paths that existed when the request
+arrived, so the direct path, which opens after the relay one, was
+acknowledged about five times as often
+([#1093](https://github.com/irsync-dev/irsync/issues/1093); with the fix the
+ISOs take 36.3 s instead of 46.5 s). The rest is macOS: a send from a
+socket bound to all addresses costs about 4.5 times the kernel time of one
+from a socket bound to one address
+([#1106](https://github.com/irsync-dev/irsync/issues/1106)).
+
 Two things to know when you measure on a Mac:
 
 - macOS keeps a program off the local network when the process
@@ -301,6 +311,24 @@ Two things to know when you measure on a Mac:
   CPU, or a published release. For a development build on another system,
   build the same commit there, with its git history so the version matches,
   and copy it to `~/.local/bin/irsync` before you pair.
+
+**2026-12-22, a Mac to a small Linux server across the Atlantic**
+([#391](https://github.com/irsync-dev/irsync/issues/391)). The same Mac and
+trees, pushing to a virtual machine with one CPU, 1 GB of memory and
+`net.core.rmem_max` 16 MiB, 170 ms away. irsync found the server by
+discovery. Medians of 3 runs, in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync |
+| --- | --- | --- | --- |
+| `/usr`, Debian's files only | 217.2 | 154.7 | 146.0 |
+| A slice of a Debian `pool/` | 286.1 | 176.0 | 59.7 |
+| Three Debian netinst ISOs | 200.4 | 131.1 | 40.6 |
+| A `filegen` tree | 141.5 | 92.0 | 26.8 |
+
+On a long round trip, TCP's window holds rsync and `tar | nc` to 12 to
+18 MB/s, while irsync moves 55 to 65 MB/s, five times rsync's speed. On
+`/usr` it is only 1.5 times as fast: 113,299 entries on one CPU at the
+other end, which dropped about 7,000 packets per run.
 
 **2026-11-28, San Jose to Europe** (143 ms round trip; a copy of `/usr`,
 77k entries, 2.5 GB). Measured by hand before the script existed, in
