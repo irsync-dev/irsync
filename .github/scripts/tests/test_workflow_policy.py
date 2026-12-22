@@ -1738,6 +1738,16 @@ class FreeBsdTests(unittest.TestCase):
         self.assertRegex(root_half, r"(?m)^    kldload -n nullfs$")
         self.assertRegex(root_half, r"(?m)^    sysctl vfs\.usermount=1$")
 
+    def test_script_gives_the_user_a_temp_folder(self):
+        # For the tests, run in the VM by hand: in /tmp a new file gets the
+        # group wheel, and tests that set a group or setgid fail (#1109).
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            script = f.read()
+        self.assertRegex(
+            script,
+            r'(?m)^mkdir -p "\$HOME/tmp"\nTMPDIR=\$HOME/tmp\nexport TMPDIR\n'
+            r"(.*\n)*tools/ci\.sh freebsd-build$")
+
     def test_build_runs_as_in_ci_in_the_vm(self):
         # `su -l` drops the environment; the build sees CI as everywhere else.
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
