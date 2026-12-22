@@ -462,9 +462,25 @@ fn interrupt_during_startup(sig: i32, name: &str, force: bool) {
         std::thread::sleep(Duration::from_millis(5));
     };
     testutil::send_interrupt(child.id(), sig);
-    // Nothing written: an empty config file, which changes no setting.
-    drop(writer);
-    let st = child.wait().unwrap();
+    // Nothing written: an empty config file, which changes no setting. The
+    // signal can cut the run's `open` short, and the system then starts it
+    // again; on macOS it waits for a new writer if this one has gone by
+    // then. So keep offering one until the run ends.
+    let mut writer = Some(writer);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let st = loop {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(writer.take());
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the run did not end within 30 s of {name}");
+        }
+        writer = testutil::fifo_writer(&config);
+    };
     assert_eq!(st.code(), Some(128 + sig), "{name}: {st}");
 
     assert_eq!(snapshot(&root), before);
