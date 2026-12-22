@@ -152,6 +152,11 @@ jobs:
       # The script tests on macOS only when the change touches the scripts
       # (#1068).
       script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
+      # GitHub is short of arm64 Macs and cancels a job it finds none for
+      # (#1107). That does not fail the run; a Mac job that ran and failed
+      # does (ci-result.sh). A prerelease run needs the Mac: a release is
+      # made from it.
+      may-not-start: ${{ matrix.target == 'aarch64-apple-darwin' && !inputs.plan }}
 
   # The workspace on Windows, without the stress harnesses. Both targets
   # are Tier 1 (ADR-0043), so a failure blocks a merge. A prerelease run
@@ -863,7 +868,8 @@ jobs:
     uses: ./.github/workflows/site.yml
 
   # The one check the main branch ruleset requires: passes when every job
-  # above succeeded or was skipped. It runs when a job it needs failed, but
+  # above succeeded or was skipped, or was the Mac's and never started
+  # (#1107; not in a prerelease run). It runs when a job it needs failed, but
   # not when the whole run was cancelled: with always() it then waited for a
   # runner, and the run that replaced the cancelled one waited for it.
   ci-result:
@@ -874,6 +880,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # ci-result.sh asks how each check job ended.
+      actions: read
     steps:
       # A draft skipped every job, and skipped jobs pass. Fail instead: a
       # passing run counts as tested for code-changed.sh and
@@ -892,18 +900,24 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
-      - env:
+      - id: result
+        env:
           NEEDS: ${{ toJSON(needs) }}
-        run: .github/scripts/ci-result.sh "$NEEDS"
+          MAC_MAY_NOT_START: ${{ !inputs.plan && '1' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/scripts/ci-result.sh ${MAC_MAY_NOT_START:+--mac-may-not-start} "$NEEDS" >> "$GITHUB_OUTPUT"
       # A pull request run that built and passed records the tree it tested
       # (the pull request merged into main as main was then). When main has
       # not moved by the merge, the push of the merge brings the same tree,
       # and already-tested.sh skips its builds (#601). A run that skipped its
       # builds records nothing; already-tested.sh then looks for an earlier
-      # run of the pull request that did (#656).
+      # run of the pull request that did (#656). Nor does a run whose Mac job
+      # never started: the push of the merge then builds and tests again,
+      # which gives the Mac another chance (#1107).
       - name: Record the tree this run tested
         id: tree
-        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && steps.result.outputs.tested == 'true'
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "$GITHUB_SHA $tree" > "$RUNNER_TEMP/tested-tree"

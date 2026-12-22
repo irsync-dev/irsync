@@ -340,18 +340,42 @@ class CiWorkflowTests(unittest.TestCase):
         job = jobs(self.ci)["check"]
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
         self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}",
-                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
+                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}",
+                                       "may-not-start": "${{ matrix.target == 'aarch64-apple-darwin'"
+                                                        " && !inputs.plan }}"})
         self.assertIs(job["strategy"]["fail-fast"], False)
         # A failure blocks, in every tier this job runs.
         self.assertNotIn("allow-failure", job["with"])
         self.assertIn("check", jobs(self.ci)["ci-result"]["needs"])
+
+    def test_only_a_mac_that_never_started_leaves_a_run_green(self):
+        # The Mac's job may fail without failing the run (#1107), so only
+        # ci-result.sh stands between a real failure there and a merge.
+        check = load_workflows()["check.yml"]
+        inp = triggers(check)["workflow_call"]["inputs"]["may-not-start"]
+        self.assertEqual((inp["type"], inp["default"]), ("boolean", False))
+        job = jobs(check)["check"]
+        self.assertEqual(job["continue-on-error"], "${{ inputs.may-not-start }}")
+        # ci-result.sh finds the check jobs by these names.
+        self.assertEqual(job["name"], "${{ inputs.target }}")
+        self.assertEqual(jobs(self.ci)["check"]["name"], "${{ matrix.target }}")
+        res = jobs(self.ci)["ci-result"]
+        self.assertEqual(res["permissions"], {"contents": "read", "actions": "read"})
+        step = next(s for s in res["steps"] if s.get("id") == "result")
+        # A prerelease run needs the Mac: a release is made from it.
+        self.assertEqual(step["env"]["MAC_MAY_NOT_START"], "${{ !inputs.plan && '1' || '' }}")
+        self.assertIn("ci-result.sh ${MAC_MAY_NOT_START:+--mac-may-not-start}", step["run"])
+        # Such a run does not count as tested, so the push to main tests again.
+        tree = next(s for s in res["steps"] if s.get("id") == "tree")
+        self.assertIn("steps.result.outputs.tested == 'true'", tree["if"])
 
     def test_check_yml_aims_cargo_at_musl_targets(self):
         check = load_workflows()["check.yml"]
         self.assertEqual(set(triggers(check)), {"workflow_call"})
         job = jobs(check)["check"]
         self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
-        self.assertNotIn("continue-on-error", job)
+        # Only for the Mac: test_only_a_mac_that_never_started_leaves_a_run_green.
+        self.assertEqual(job["continue-on-error"], "${{ inputs.may-not-start }}")
         self.assertNotIn("allow-failure", triggers(check)["workflow_call"]["inputs"])
         musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
         self.assertEqual(len(musl), 1)

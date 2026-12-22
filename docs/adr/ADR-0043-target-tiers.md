@@ -4,7 +4,7 @@
 - **Date:** 2026-12-13
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`, `os:windows`
-- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696), [#718](https://github.com/irsync-dev/irsync/issues/718)
+- **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696), [#718](https://github.com/irsync-dev/irsync/issues/718), [#1107](https://github.com/irsync-dev/irsync/issues/1107)
 - **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689)
 - **Supersedes:** none
 
@@ -14,7 +14,8 @@ Each target irsync is built for has a tier. The tier says when its tests
 run and what a failure there stops:
 
 - **Tier 1:** tested on every pull request and every push to `main`. A
-  failure blocks the merge and the release.
+  failure blocks the merge and the release. A Mac job that GitHub never
+  started, for want of a runner, blocks only the release (decision 8).
 - **Tier 2:** tested in every prerelease run (nightly, or by hand) and in
   the release gate. A failure fails the prerelease run and blocks the
   release, but never a merge.
@@ -122,6 +123,20 @@ were picked by runner rather than by what ships:
    holds its version. Nor does it build with FreeBSD's own compiler, as
    `cargo install` on FreeBSD does; `tools/ci.sh freebsd-build` on an
    arm64 FreeBSD machine still covers that.
+8. **A Mac job that never started does not block a merge** (added
+   2026-12-22, [#1107](https://github.com/irsync-dev/irsync/issues/1107)). GitHub is short of arm64 Macs and cancels a job
+   it finds none for after about 15 minutes. That says nothing about the
+   change, yet it failed `CI result`, and the job had to be run again by
+   hand until a Mac was free. The run now passes with a warning. A Mac job
+   that started and did not pass still fails it. A pull request run
+   without its Mac job does not record its tree as tested, so the push to
+   `main` runs the builds again. A prerelease run still needs the Mac, so
+   nothing is released without its tests on macOS.
+
+   GitHub fails a whole run for such a job, so `check.yml` lets the Mac's
+   job fail (`continue-on-error`), and `ci-result.py` asks GitHub how it
+   really ended. **Bad:** when Macs stay scarce, a break on macOS can reach
+   `main` and show only in a later run or in the nightly prerelease run.
 
 ## Approaches considered
 
