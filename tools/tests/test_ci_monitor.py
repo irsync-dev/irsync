@@ -44,6 +44,21 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(monitor.crate_of(["rustc", "--crate-name"]), "")
         self.assertEqual(monitor.crate_of(["rustc", "-vV"]), "")
 
+    def test_the_crate_of_a_command_line_in_a_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "args")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("--crate-name\nirsync\n--edition=2024\n")
+            self.assertEqual(monitor.crate_of(["rustc.exe", "@" + path]), "irsync")
+            self.assertEqual(monitor.crate_of(["rustc.exe", "@" + path + "-gone"]), "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc/cpuinfo")
+    def test_a_processor_without_a_name_in_cpuinfo(self):
+        lscpu = mock.Mock(stdout="Architecture:  aarch64\n  Model name:  Neoverse-N2\n")
+        with mock.patch("builtins.open", mock.mock_open(read_data="CPU part\t: 0xd49\n")), \
+                mock.patch.object(monitor.subprocess, "run", return_value=lscpu):
+            self.assertEqual(monitor.cpu_model(), "Neoverse-N2")
+
     def test_build_times_from_cargos_report(self):
         html = 'x\nconst UNIT_DATA = [\n {"name": "a", "duration": 1.5}\n];\nconst CONCURRENCY_DATA = [];'
         self.assertEqual(monitor.unit_data(html), [{"name": "a", "duration": 1.5}])

@@ -104,6 +104,14 @@ def pressure():
 
 def crate_of(cmdline):
     """The crate a rustc command line builds."""
+    # A command line too long for Windows (32,767 characters) goes into a file,
+    # one argument a line, which cargo keeps until rustc ends.
+    if len(cmdline) == 2 and cmdline[1].startswith("@"):
+        try:
+            with open(cmdline[1][1:], encoding="utf-8") as f:
+                cmdline = f.read().splitlines()
+        except (OSError, ValueError):
+            return ""
     for i, word in enumerate(cmdline):
         if word == "--crate-name" and i + 1 < len(cmdline):
             return cmdline[i + 1]
@@ -338,6 +346,12 @@ def cpu_model():
             for line in f:
                 if line.startswith("model name"):
                     return line.split(":", 1)[1].strip()
+        # An arm64 kernel gives numbers only, which lscpu has the names for.
+        shown = subprocess.run(["lscpu"], capture_output=True, text=True,
+                               env={**os.environ, "LC_ALL": "C"}).stdout
+        for line in shown.splitlines():
+            if line.strip().lower().startswith("model name:"):
+                return line.split(":", 1)[1].strip()
     elif sys.platform == "win32":
         import winreg
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
