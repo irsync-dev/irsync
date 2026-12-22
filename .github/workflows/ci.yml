@@ -84,6 +84,7 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       release: ${{ steps.changes.outputs.release }}
       site: ${{ steps.changes.outputs.site }}
+      scripts: ${{ steps.changes.outputs.scripts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -118,7 +119,7 @@ jobs:
             .github/scripts/already-tested.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
             # A prerelease run's call: always everything.
-            printf 'code=true\nrelease=true\nsite=false\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrelease=true\nsite=false\nscripts=true\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Check the release notes of this version
         if: github.event_name == 'pull_request'
@@ -144,6 +145,9 @@ jobs:
     with:
       target: ${{ matrix.target }}
       runner: ${{ matrix.runner }}
+      # The script tests on macOS only when the change touches the scripts
+      # (#1068).
+      script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
 
   # The workspace on Windows, without the stress harnesses. Both targets
   # are Tier 1 (ADR-0043), so a failure blocks a merge. A prerelease run
@@ -271,10 +275,12 @@ jobs:
   # The tests in .github/scripts/tests on Windows (#720), which the workflows
   # job runs on Linux and check on macOS. In a job of their own, next to the
   # slow Windows ones, where they took 6 to 7 minutes (#988). On x86_64 only:
-  # they are Python, the same on both processors.
+  # they are Python, the same on both processors. Only when the change
+  # touches the scripts, their tests or the tools: nothing else can make
+  # them behave differently here than in the workflows job (#1068).
   windows-scripts:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.scripts == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:

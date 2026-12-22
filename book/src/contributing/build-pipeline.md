@@ -311,7 +311,7 @@ The dashed steps do not run everywhere:
 | --- | --- | --- | --- |
 | fuzz target formatting, `tools/tests` | yes | yes | no |
 | fuzz lock check | yes | yes | your machine yes, GitHub's no |
-| `.github/scripts/tests` | no: the `workflows` job | yes | your machine yes, GitHub's no: the `windows-scripts` job |
+| `.github/scripts/tests` | no: the `workflows` job | yes; on GitHub only when the change touches `.github/`, `tools/` or `packaging/` | your machine yes, GitHub's no: the `windows-scripts` job |
 | clippy, all features | yes | yes | your machine yes, GitHub's no: the `typecheck` job |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
@@ -438,7 +438,7 @@ fb: "fuzz-build (Linux)" {
 | `deny` | a vulnerable, yanked or unmaintained crate; a banned license or source; a stale exception in `deny.toml` | when code changed |
 | `deny-license-check` | a crate for any platform with a license we do not take | when code changed; failure shows, does not block |
 | `workflows` | a workflow that breaks our rules (pins, permissions, supply chain), actionlint and zizmor findings | always |
-| `script-tests` | the tests of `workflows` alone, for Windows | when code changed, as `windows-scripts` |
+| `script-tests` | the tests of `workflows` alone, for Windows | when the change touches `.github/`, `tools/` or `packaging/`, as `windows-scripts` |
 | `shell-scripts` | shellcheck findings in any shell script | always |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
 | `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |

@@ -1684,7 +1684,7 @@ class CodeChangedTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = dict(line.split("=", 1) for line in r.stdout.splitlines())
-        self.assertEqual(sorted(out), ["code", "release", "site"])
+        self.assertEqual(sorted(out), ["code", "release", "scripts", "site"])
         return out
 
     def test_docs_only_change_is_not_code(self):
@@ -1795,7 +1795,30 @@ class CodeChangedTests(unittest.TestCase):
         self.write("packaging/man/x", "hi\n")
         self.write("CHANGELOG.md", "hi\n")
         out = self.changed(self.base, self.commit())
-        self.assertEqual(out, {"code": "true", "release": "true", "site": "false"})
+        self.assertEqual(out, {"code": "true", "release": "true", "site": "false", "scripts": "true"})
+
+    def test_script_changes_run_the_script_tests_everywhere(self):
+        # What the tests in .github/scripts/tests run or read; a change there
+        # can make them behave differently on macOS or Windows (#1068).
+        for path in [".github/scripts/x.py", ".github/scripts/tests/test_x.py",
+                     ".github/workflows/ci.yml", "tools/x.py", "packaging/installer/install.sh"]:
+            base = self.git("rev-parse", "HEAD")
+            self.write(path, f"changed for {path}\n")
+            self.assertEqual(self.changed(base, self.commit())["scripts"], "true", path)
+
+    def test_other_changes_leave_the_script_tests_to_linux(self):
+        self.write("crates/x.rs", "fn main() { }\n")
+        self.write("Cargo.toml", "version = 2\n")
+        out = self.changed(self.base, self.commit())
+        self.assertEqual((out["code"], out["scripts"]), ("true", "false"))
+        base = self.git("rev-parse", "HEAD")
+        self.write("README.md", "hi\n")
+        self.assertEqual(self.changed(base, self.commit())["scripts"], "false")
+
+    def test_unknown_base_runs_the_script_tests(self):
+        self.write("README.md", "hi\n")
+        head = self.commit()
+        self.assertEqual(self.changed("1" * 40, head)["scripts"], "true")
 
 
 CI = ".github/workflows/ci.yml"
@@ -1852,11 +1875,12 @@ class CodeChangedPushTests(FakeGh):
 
     def test_a_docs_push_on_a_passed_head_skips_the_builds(self):
         # The release build too, though the pull request changes Cargo.toml.
-        self.assertEqual(self.changed(), {"code": "false", "release": "false", "site": "true"})
+        self.assertEqual(self.changed(),
+                         {"code": "false", "release": "false", "site": "true", "scripts": "false"})
 
     def test_without_before_the_whole_pull_request_counts(self):
         r = self.run_script(CODE_CHANGED, self.base, self.head, cwd=self.repo)
-        self.assertEqual(r.stdout, "code=true\nrelease=true\nsite=true\n")
+        self.assertEqual(r.stdout, "code=true\nrelease=true\nsite=true\nscripts=false\n")
         self.assertEqual(self.state().get("calls", []), [])
 
     def test_an_empty_zero_or_unknown_before_runs_the_builds(self):
@@ -1966,7 +1990,7 @@ class GitRepoGh(FakeGh):
         r = self.run_script(ALREADY_TESTED, before or self.before, self.sha, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = dict(line.split("=", 1) for line in r.stdout.splitlines())
-        self.assertEqual(sorted(out), ["code", "release", "site"])
+        self.assertEqual(sorted(out), ["code", "release", "scripts", "site"])
         self.assertEqual(out["site"], "false")
         return out
 
@@ -2065,7 +2089,9 @@ class AlreadyTestedTests(GitRepoGh):
 
     def test_a_push_of_code_runs_the_release_build_even_when_tested(self):
         # The pull request run may have skipped it (#1019): main always runs it.
-        self.assertEqual(self.outputs(), {"code": "false", "release": "true", "site": "false"})
+        # main runs the script tests on every system whenever it builds (#1068).
+        self.assertEqual(self.outputs(),
+                         {"code": "false", "release": "true", "site": "false", "scripts": "true"})
 
     def test_a_push_of_docs_skips_the_release_build(self):
         self.write("README.md", "hi\n")

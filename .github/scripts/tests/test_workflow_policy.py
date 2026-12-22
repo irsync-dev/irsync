@@ -339,7 +339,8 @@ class CiWorkflowTests(unittest.TestCase):
     def test_check_runs_check_yml(self):
         job = jobs(self.ci)["check"]
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
-        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}"})
+        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}",
+                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
         self.assertIs(job["strategy"]["fail-fast"], False)
         # A failure blocks, in every tier this job runs.
         self.assertNotIn("allow-failure", job["with"])
@@ -414,10 +415,28 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(job["runs-on"], "windows-2025")
         self.assertEqual(job["defaults"]["run"]["shell"], "bash")
         self.assertEqual(job["needs"], "changes")
-        self.assertEqual(job["if"], "needs.changes.outputs.code == 'true'")
+        # Only when the change touches the scripts (#1068).
+        self.assertEqual(job["if"], "needs.changes.outputs.code == 'true' && "
+                                    "needs.changes.outputs.scripts == 'true'")
         self.assertNotIn("continue-on-error", job)
         self.assertIn("tools/ci.sh script-tests", [s.get("run", "").strip() for s in job["steps"]])
         self.assertIn("windows-scripts", j["ci-result"]["needs"])
+
+    def test_macos_runs_the_script_tests_when_the_scripts_change(self):
+        # check.yml runs them on macOS only when the change touches the
+        # scripts; the workflows job runs them on Linux every time (#1068).
+        j = jobs(self.ci)
+        self.assertEqual(j["changes"]["outputs"]["scripts"], "${{ steps.changes.outputs.scripts }}")
+        self.assertEqual(j["check"]["with"]["script-tests"],
+                         "${{ needs.changes.outputs.scripts == 'true' }}")
+        self.assertNotIn("if", j["workflows"])
+        run = next(s for s in j["changes"]["steps"] if s.get("id") == "changes")["run"]
+        self.assertIn("code=true\\nrelease=true\\nsite=false\\nscripts=true", run)
+        check = load_workflows()["check.yml"]
+        inp = triggers(check)["workflow_call"]["inputs"]["script-tests"]
+        self.assertEqual((inp["type"], inp["default"]), ("boolean", True))
+        self.assertEqual(jobs(check)["check"]["env"]["CI_SKIP_SCRIPT_TESTS"],
+                         "${{ !inputs.script-tests && '1' || '' }}")
 
     def test_a_draft_runs_no_ci(self):
         # A draft skips `changes`, and so every job that needs it (all but

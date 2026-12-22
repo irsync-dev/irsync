@@ -330,7 +330,10 @@ smoke run with the release archive's `irsync` and `fileset`. On Windows
 and macOS, `check` also runs the tests in `.github/scripts/tests`, which
 on Linux only the `workflows` job runs (#720). On GitHub's Windows runners
 `check` leaves them to the `windows-scripts` job (`tools/ci.sh script-tests`)
-and clippy to `typecheck` (#988). It needs
+and clippy to `typecheck` (#988). On a pull request that touches none of
+`.github/`, `tools/` and `packaging/`, CI runs these tests on Linux only:
+the macOS `check` skips them (`CI_SKIP_SCRIPT_TESTS`) and so does
+`windows-scripts` (#1068). It needs
 cargo-nextest and uv, not Python, pandoc, mandoc or rsync. A bare `tools/ci.sh` runs
 `check` only. Tests that need a symlink skip, with a line that starts
 `skipping:`, when the user may not create symlinks, and fail when `CI` is set;
