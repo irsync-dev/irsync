@@ -85,8 +85,13 @@ checks other things; see [Windows](#windows).
   site's tokens or Tailwind and daisyUI versions, rebuild it:
   `tools/build-web-app.sh`, and commit the result. CI's `web-app` job
   (`tools/ci.sh web-app`) builds it again and fails when it differs. The
-  build gives the same bytes on Linux and macOS; on Windows it is untried.  [`dev-setup.sh`](../../../tools/dev-setup.sh) installs dx, at the
-  version it pins, and the target, on Linux and macOS.
+  build gives the same bytes on Linux and macOS; on Windows it is untried.
+  [`dev-setup.sh`](../../../tools/dev-setup.sh) installs dx, at the
+  version it pins, and the target, on Linux and macOS. On a Mac it takes
+  irsync's build of dx from
+  [irsync-dev/dioxus](https://github.com/irsync-dev/dioxus/releases), the
+  same version with OpenSSL compiled in: Dioxus's own needs Homebrew's
+  OpenSSL to start (#1082).
 - **groff**, optional. `test_groff_renders_without_warnings` renders each
   page with it and skips without it. It runs on Linux CI. On a Mac,
   `nix-shell -p groff` is one way to get it.
