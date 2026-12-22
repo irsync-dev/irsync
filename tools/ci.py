@@ -86,6 +86,10 @@ Environment:
   CI_RELEASE_TARGET   release-build builds this target instead of
                       $(uname -m)-unknown-linux-musl, or on Windows
                       this machine's ARCH-pc-windows-msvc
+  CI_SKIP_SCRIPT_TESTS
+                      set to 1, check leaves out the workflow rule and
+                      release script tests on macOS and Windows; CI sets it
+                      when a pull request touches no script (#1068)
   FUZZ_SECONDS        how long fuzz runs each target (default 60)
 """
 import datetime
@@ -811,8 +815,11 @@ def job_check():
     # build for it (#767). GitHub's Windows runners are the slowest, so there
     # the windows-scripts job runs them beside this one, and typecheck runs
     # this clippy for both Windows targets (#988).
+    # A change that touches no script leaves them to the workflows job too
+    # (CI_SKIP_SCRIPT_TESTS, #1068).
     githubs_windows = on_github and os_name == "Windows"
-    if os_name in ("Windows", "Darwin") and not githubs_windows:
+    skip_scripts = os.environ.get("CI_SKIP_SCRIPT_TESTS") == "1"
+    if os_name in ("Windows", "Darwin") and not githubs_windows and not skip_scripts:
         run(SCRIPT_TESTS)
     if not githubs_windows:
         run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,

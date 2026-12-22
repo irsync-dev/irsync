@@ -3,13 +3,14 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Says whether a push needs CI's builds, as three lines ready for
+"""Says whether a push needs CI's builds, as four lines ready for
 $GITHUB_OUTPUT, like code-changed.sh: "code=false" when a pull request run
 already passed on exactly what was pushed, "code=true" when not. "release" is
 true whenever the push changes code (or BEFORE is not known), tested or not:
 a pull request run builds the release only when the pull request touches
 what it is made from (#1019), so main builds it after every change. "site" is
-always false: site.yml checks the site after a push.
+always false: site.yml checks the site after a push. "scripts" is always
+true: when main builds, it runs the script tests on every system (#1068).
 
 A pull request run tests the pull request merged into its base as the base
 was then. When the base has not moved by the time it is merged, the commit
@@ -211,7 +212,7 @@ def run(argv):
     say(f"{'skipping the builds' if found else 'running the builds'}: {why}")
     release = changes_code(before, sha)
     say(f"{'running' if release else 'skipping'} the release build")
-    print(f"code={'false' if found else 'true'}\nrelease={str(release).lower()}\nsite=false")
+    print(f"code={'false' if found else 'true'}\nrelease={str(release).lower()}\nsite=false\nscripts=true")
 
 
 if __name__ == "__main__":

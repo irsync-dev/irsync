@@ -769,14 +769,20 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # Windows, so every system runs them in CI (#720). Not on GitHub's
         # Windows: there the windows-scripts job does, next to it (#988).
         # GitHub's Intel Mac included since minisign 2 has a build for it (#767).
+        # CI_SKIP_SCRIPT_TESTS=1, which CI sets when a change touches no
+        # script, leaves them to the workflows job (#1068).
         script_tests = " ".join(ci_constant("SCRIPT_TESTS"))
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         github = {"GITHUB_ACTIONS": "true"}
+        skip = {"GITHUB_ACTIONS": "true", "CI_SKIP_SCRIPT_TESTS": "1"}
         for uname, fake, env, want in [
             (WINDOWS, WINDOWS_FAKES, None, True),
             (WINDOWS, WINDOWS_FAKES, github, False),
+            (WINDOWS, WINDOWS_FAKES, {"CI_SKIP_SCRIPT_TESTS": "1"}, False),
             ("echo Darwin", fakes, None, True),
             ("echo Darwin", fakes, github, True),
+            ("echo Darwin", fakes, skip, False),
+            ("echo Darwin", fakes, {"GITHUB_ACTIONS": "true", "CI_SKIP_SCRIPT_TESTS": ""}, True),
             ("echo Linux", fakes, None, False),
             ("echo Linux", fakes, github, False),
         ]:

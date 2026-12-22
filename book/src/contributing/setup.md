@@ -290,7 +290,8 @@ on the checkout's drive so that the cache can hold it.
 It covers the workspace without `stress` and `netstress`, as above. A release
 runs it too, since it ships Windows builds. The `windows-scripts` job runs
 the tests in `.github/scripts/tests` beside it, with `tools/ci.sh
-script-tests`, on x86_64 only.
+script-tests`, on x86_64 only, when the change touches `.github/`, `tools/` or
+`packaging/`.
 
 Each target irsync is built for has a tier, which says when it is tested
 or built and what a failure stops
@@ -388,7 +389,9 @@ release script tests, actionlint and zizmor, which needs uv, actionlint and zizm
 [Static analysis](testing.md#static-analysis)). It runs on Linux. On macOS,
 `check` runs the workflow rule and release script tests too, and on Windows
 the `windows-scripts` job does, so CI runs them on every system you may run
-them on. The exception is the Intel Mac of a Tier 3 run, which minisign has
+them on. On macOS and Windows only when a pull request touches `.github/`,
+`tools/` or `packaging/`: nothing else can make them behave differently
+there than on Linux. A push to `main` runs them everywhere. The exception is the Intel Mac of a Tier 3 run, which minisign has
 no build for; the arm64 Mac covers macOS. On your own machine:
 
 | Command | Linux | macOS | Windows (Git Bash) |

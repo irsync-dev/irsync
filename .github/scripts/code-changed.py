@@ -3,7 +3,7 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Says what the change from BASE to HEAD needs, as three lines ready for
+"""Says what the change from BASE to HEAD needs, as four lines ready for
 $GITHUB_OUTPUT.
 
 "code=true" if it touches anything CI has to build and test, "code=false" if
@@ -21,12 +21,18 @@ already-tested.sh asks for it whenever the push changes code.
 "site=true" if it touches what the site is built and checked from (SITE),
 "site=false" if not. CI then runs the site's build and check (#612).
 
+"scripts=true" if it changes code and touches the scripts, their tests or
+the tools (SCRIPTS), "scripts=false" if not. The tests in .github/scripts/tests
+then run on macOS and Windows too (#1068); the workflows job runs them on
+Linux for every change. They catch a script that behaves differently on
+another system, which only a change to the scripts can bring.
+
 An all-zero or unknown BASE (a new branch, a shallow clone) prints "true" for
-all three, and so does a diff git cannot make: when in doubt, test.
+all four, and so does a diff git cannot make: when in doubt, test.
 
 With BEFORE and PR, the head of pull request PR before this push and its
 number, a push that changes only what is not code prints "code=false" even
-(and "release=false") when the pull request as a whole changes code, if a run of CI already passed
+(and "release=false" and "scripts=false") when the pull request as a whole changes code, if a run of CI already passed
 on BEFORE (#330). A fix to the release notes on a version bump's pull request
 then does not run every build again. It counts only when
 
@@ -76,6 +82,12 @@ RELEASE = MAN_INPUTS + [
 # matches a / too.
 SITE = ["book/*", "site/*", "README.md", "SECURITY.md", "Cargo.toml", "crates/*", "docs/*",
         ".githooks/*", "tools/*", ".github/workflows/site.yml"]
+
+
+# What the tests in .github/scripts/tests run or read and could make behave
+# differently on macOS and Windows than on Linux: the scripts and workflows,
+# the tools, and the packaging and installers (#1068).
+SCRIPTS = [".github/*", "tools/*", "packaging/*"]
 
 
 def matches(path, pats):
@@ -139,7 +151,7 @@ def run(argv):
     # base...head: only what the change itself did, not newer commits on main.
     paths = changed(base, head, "...") if known(base) else None
     if paths is None:
-        print("code=true\nrelease=true\nsite=true")
+        print("code=true\nrelease=true\nsite=true\nscripts=true")
         return
     code = any(is_code(p) for p in paths)
     if code and len(argv) == 4:
@@ -150,6 +162,7 @@ def run(argv):
     print(f"code={str(code).lower()}")
     print(f"release={str(release).lower()}")
     print(f"site={str(any(matches(p, SITE) for p in paths)).lower()}")
+    print(f"scripts={str(code and any(matches(p, SCRIPTS) for p in paths)).lower()}")
 
 
 if __name__ == "__main__":
