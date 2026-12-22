@@ -217,7 +217,10 @@ struct SqliteReader {
 /// end of the file from SQLite, removes it before the first write, and, with
 /// `seal_on_close`, seals the file when the last connection closes it cleanly. The seal is
 /// checked before any connection opens (`store::check_seal`), so the VFS does not check it
-/// again. Returns its name.
+/// again. Only one process at a time may have a manifest open for writing: another's
+/// read-write open is refused at once (see `busy`), while readers go on beside it. Where
+/// the file system has no byte-range locks (FreeBSD), writers are not kept apart and take
+/// turns at SQLite's own lock instead. Returns its name.
 fn vfs(seal_on_close: bool) -> Result<&'static str> {
     let name = if seal_on_close {
         "fileset-seal"
@@ -227,9 +230,31 @@ fn vfs(seal_on_close: bool) -> Result<&'static str> {
     let mut options = redblue_sqlite::Options::default();
     options.verify = redblue_sqlite::Verify::Skip;
     options.seal_on_close = seal_on_close;
+    options.single_writer = true;
     redblue_sqlite::register_as(name, options)
         .map_err(|e| anyhow!("cannot set up sealing for SQLite: {e}"))?;
     Ok(name)
+}
+
+/// Turns SQLite's "database is locked" into what it means for a manifest: another fileset
+/// is writing it. The VFS refuses a second writer's open at once; where it cannot (no
+/// byte-range locks), a write finds SQLite's own lock taken instead.
+fn busy(path: &Path, e: anyhow::Error) -> anyhow::Error {
+    let locked = e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(f, _)) if f.code == rusqlite::ErrorCode::DatabaseBusy
+        )
+    });
+    if !locked {
+        return e;
+    }
+    match redblue_sqlite::open_refusal(path) {
+        Some(redblue_sqlite::OpenRefusal::ImmutableReader) => {
+            anyhow!("{} is open in another fileset", path.display())
+        }
+        _ => super::writing_elsewhere(path),
+    }
 }
 
 impl Reader for SqliteReader {
@@ -396,6 +421,10 @@ impl SqliteStore {
     }
 
     fn open_on(path: &Path, mode: OpenMode, vfs: &'static str) -> Result<SqliteStore> {
+        Self::open_on_unchecked(path, mode, vfs).map_err(|e| busy(path, e))
+    }
+
+    fn open_on_unchecked(path: &Path, mode: OpenMode, vfs: &'static str) -> Result<SqliteStore> {
         let store = |conn| SqliteStore {
             conn,
             mode,
@@ -525,76 +554,16 @@ impl Store for SqliteStore {
     }
 
     fn put_batch(&mut self, items: &[(Vec<u8>, Entry)]) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        {
-            let mut ins = tx.prepare_cached(&format!(
-                "INSERT OR REPLACE INTO entries(path, {ENTRY_COLS}) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            ))?;
-            let mut del = tx.prepare_cached("DELETE FROM xattrs WHERE path = ?")?;
-            let mut insx =
-                tx.prepare_cached("INSERT INTO xattrs(path, name, value) VALUES (?, ?, ?)")?;
-            for (path, e) in items {
-                ins.execute(params![
-                    path,
-                    e.kind.as_u8() as i64,
-                    e.mode as i64,
-                    e.uid as i64,
-                    e.gid as i64,
-                    e.size as i64,
-                    e.nlink as i64,
-                    e.ino as i64,
-                    e.dev as i64,
-                    e.rdev as i64,
-                    e.mtime.sec,
-                    e.mtime.nsec as i64,
-                    e.ctime.sec,
-                    e.ctime.nsec as i64,
-                    e.blake3.as_ref().map(|b| b.as_slice()),
-                    e.target,
-                    e.flags.0 as i64,
-                    e.generation as i64,
-                ])?;
-                del.execute([path])?;
-                for (name, value) in &e.xattrs {
-                    insx.execute(params![path, name, value])?;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(())
+        self.put_batch_unchecked(items)
+            .map_err(|e| busy(&self.path, e))
     }
 
     fn sweep(&mut self, keep: &dyn Fn(&[u8]) -> bool) -> Result<u64> {
-        let tx = self.conn.transaction()?;
-        let mut deleted = 0u64;
-        {
-            // Pages through the keys rather than deleting under an open cursor; the empty
-            // blob sorts before every path.
-            let mut page =
-                tx.prepare("SELECT path FROM entries WHERE path > ? ORDER BY path LIMIT ?")?;
-            let mut del = tx.prepare("DELETE FROM entries WHERE path = ?")?;
-            let mut delx = tx.prepare("DELETE FROM xattrs WHERE path = ?")?;
-            let mut after: Vec<u8> = Vec::new();
-            loop {
-                let paths: Vec<Vec<u8>> = page
-                    .query_map(params![after, SWEEP_CHUNK as i64], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                let Some(last) = paths.last() else { break };
-                after = last.clone();
-                for p in paths.iter().filter(|p| !keep(p)) {
-                    delx.execute([p])?;
-                    del.execute([p])?;
-                    deleted += 1;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(deleted)
+        self.sweep_unchecked(keep).map_err(|e| busy(&self.path, e))
     }
 
     fn set_meta(&mut self, meta: &Meta) -> Result<()> {
-        write_meta(&self.conn, meta)
+        write_meta(&self.conn, meta).map_err(|e| busy(&self.path, e))
     }
 
     fn close(self: Box<Self>) -> Result<Option<String>> {
@@ -653,6 +622,77 @@ impl Store for SqliteStore {
             }
         }
         Ok(note)
+    }
+}
+
+impl SqliteStore {
+    fn put_batch_unchecked(&mut self, items: &[(Vec<u8>, Entry)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut ins = tx.prepare_cached(&format!(
+                "INSERT OR REPLACE INTO entries(path, {ENTRY_COLS}) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ))?;
+            let mut del = tx.prepare_cached("DELETE FROM xattrs WHERE path = ?")?;
+            let mut insx =
+                tx.prepare_cached("INSERT INTO xattrs(path, name, value) VALUES (?, ?, ?)")?;
+            for (path, e) in items {
+                ins.execute(params![
+                    path,
+                    e.kind.as_u8() as i64,
+                    e.mode as i64,
+                    e.uid as i64,
+                    e.gid as i64,
+                    e.size as i64,
+                    e.nlink as i64,
+                    e.ino as i64,
+                    e.dev as i64,
+                    e.rdev as i64,
+                    e.mtime.sec,
+                    e.mtime.nsec as i64,
+                    e.ctime.sec,
+                    e.ctime.nsec as i64,
+                    e.blake3.as_ref().map(|b| b.as_slice()),
+                    e.target,
+                    e.flags.0 as i64,
+                    e.generation as i64,
+                ])?;
+                del.execute([path])?;
+                for (name, value) in &e.xattrs {
+                    insx.execute(params![path, name, value])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn sweep_unchecked(&mut self, keep: &dyn Fn(&[u8]) -> bool) -> Result<u64> {
+        let tx = self.conn.transaction()?;
+        let mut deleted = 0u64;
+        {
+            // Pages through the keys rather than deleting under an open cursor; the empty
+            // blob sorts before every path.
+            let mut page =
+                tx.prepare("SELECT path FROM entries WHERE path > ? ORDER BY path LIMIT ?")?;
+            let mut del = tx.prepare("DELETE FROM entries WHERE path = ?")?;
+            let mut delx = tx.prepare("DELETE FROM xattrs WHERE path = ?")?;
+            let mut after: Vec<u8> = Vec::new();
+            loop {
+                let paths: Vec<Vec<u8>> = page
+                    .query_map(params![after, SWEEP_CHUNK as i64], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let Some(last) = paths.last() else { break };
+                after = last.clone();
+                for p in paths.iter().filter(|p| !keep(p)) {
+                    delx.execute([p])?;
+                    del.execute([p])?;
+                    deleted += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
     }
 }
 

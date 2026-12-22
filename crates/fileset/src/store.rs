@@ -207,6 +207,14 @@ pub fn open_sealed(
     }
 }
 
+/// The error for a manifest that another fileset has open for writing.
+pub(crate) fn writing_elsewhere(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} is open in another fileset that is writing it",
+        path.display()
+    )
+}
+
 /// Whether the file at `path` ends in a seal, or in something like one. Reads only its end.
 pub fn is_sealed(path: &Path) -> bool {
     std::fs::File::open(path)
