@@ -360,6 +360,15 @@ keyboard use. The page itself needs script; it is an app.
   wraps rustc for the workspace's crates, so `dx` runs from a fixed folder
   in `/tmp`. And `dx`'s `asset!` writes the source folder into the
   WebAssembly, so the script links the stylesheet itself.
+- **Amended 2026-12-21, during #1040: the same bytes on macOS.** Cargo's
+  hash of a crate built for the machine (a build script or proc macro)
+  holds the machine's system, and every WebAssembly crate that uses one
+  inherits it, so a Mac gave other symbol names than Linux. The script now
+  stands in as rustc's wrapper (`RUSTC_WRAPPER`) and replaces each
+  crate's hash (`-C metadata`) with one made of its name, version,
+  source file, crate types, cfgs and the names of the crates it uses, and
+  whether it is built for WebAssembly. That also covers the path of `dx`,
+  so the fixed folder in `/tmp` is gone. Windows is untried.
 - The app is built to WebAssembly with `dx` at a version pinned in
   `tools/dev-setup.py`, like every other tool (ADR-0030). Its stylesheet
   is built with the site's Tailwind and daisyUI, from the site's
