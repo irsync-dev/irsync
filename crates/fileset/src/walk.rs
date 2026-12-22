@@ -534,6 +534,7 @@ mod tests {
     use super::*;
     use crate::model::{Flags, Kind};
     use crate::platform::testutil;
+    use crate::store::Backend;
     use std::path::Path;
 
     fn run(cfg: &WalkConfig) -> (Vec<Observed>, Vec<String>) {
@@ -571,13 +572,14 @@ mod tests {
         s
     }
 
-    fn cfg(root: &Path, store: Option<PathBuf>) -> WalkConfig {
+    fn cfg(root: &Path, store: Option<(Backend, PathBuf)>) -> WalkConfig {
+        let (backend, store_path) = store.unzip();
         WalkConfig {
             root: root.to_path_buf(),
             cross_mount_points: false,
             sort: true,
-            sqlite_store: store.is_some(),
-            store_path: store,
+            sqlite_store: backend == Some(Backend::Sqlite),
+            store_path,
             builtin_excludes: true,
             threads: 4,
             force_xattr_reads: false,
@@ -722,7 +724,7 @@ mod tests {
         std::fs::write(r.join(".fileset.sqlite"), b"").unwrap();
         std::fs::write(r.join(".fileset.sqlite-wal"), b"").unwrap();
         std::fs::write(r.join("f"), b"").unwrap();
-        let (e, w) = run(&cfg(&r, Some(r.join(".fileset.sqlite"))));
+        let (e, w) = run(&cfg(&r, Some((Backend::Sqlite, r.join(".fileset.sqlite")))));
         assert_eq!(paths(&e), strs(&[".", ".fileset.sqlite", "f"]));
         assert!(e[1].entry.flags.contains(Flags::STORE));
         assert!(!e[2].entry.flags.contains(Flags::STORE));
@@ -737,7 +739,7 @@ mod tests {
         std::fs::write(r.join("sub/.fileset.sqlite"), b"").unwrap();
         // Directly below the root is not nested: a store elsewhere leaves it unflagged.
         std::fs::write(r.join(".fileset.redb"), b"").unwrap();
-        let (e, w) = run(&cfg(&r, Some(r.join(".fileset.sqlite"))));
+        let (e, w) = run(&cfg(&r, Some((Backend::Sqlite, r.join(".fileset.sqlite")))));
         assert_eq!(w.len(), 1);
         assert!(w[0].contains("nested manifest at sub/.fileset.sqlite"));
         let n = e.iter().find(|o| o.path == b"sub/.fileset.sqlite").unwrap();
@@ -758,8 +760,23 @@ mod tests {
         ] {
             std::fs::write(r.join("sub").join(n), b"").unwrap();
         }
-        let (e, w) = run(&cfg(&r, Some(r.join("sub/m.sqlite"))));
+        let (e, w) = run(&cfg(&r, Some((Backend::Sqlite, r.join("sub/m.sqlite")))));
         assert_eq!(paths(&e), strs(&[".", "sub", "sub/m.sqlite", "sub/x-wal"]));
+        assert!(w.is_empty());
+    }
+
+    /// Only SQLite has sidecars: beside a redb store, such names are the user's files.
+    #[test]
+    fn walk_keeps_sidecar_names_beside_a_redb_store() {
+        let t = tempfile::tempdir().unwrap();
+        let r = std::fs::canonicalize(t.path()).unwrap();
+        let names = ["m.redb", "m.redb-journal", "m.redb-shm", "m.redb-wal"];
+        for n in names {
+            std::fs::write(r.join(n), b"").unwrap();
+        }
+        let (e, w) = run(&cfg(&r, Some((Backend::Redb, r.join("m.redb")))));
+        assert_eq!(paths(&e), strs(&[&["."], &names[..]].concat()));
+        assert!(e[1].entry.flags.contains(Flags::STORE));
         assert!(w.is_empty());
     }
 
