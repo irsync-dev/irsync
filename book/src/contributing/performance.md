@@ -342,7 +342,7 @@ in seconds:
 | Three Debian netinst ISOs | 199.8 | 150.1 | 49.9 |
 | A `filegen` tree | 144.2 | 107.7 | 35.7 |
 
-rsync and irsync come out within about 25% of the Mac's times, and `/usr` is again only
+rsync takes the same time as from the Mac. irsync is up to a third slower on the smaller trees, and `/usr` is again only
 1.5 times as fast as rsync. So the small server, not the sender, sets the
 pace there. It dropped 6,000 to 29,000 packets per run.
 
