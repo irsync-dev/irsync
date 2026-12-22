@@ -278,6 +278,7 @@ mod tests {
         testutil::set_mode(&f, 0o4755);
         let sub = d.path().join("sub");
         std::fs::create_dir(&sub).unwrap();
+        testutil::set_own_group(&sub);
         testutil::set_mode(&sub, 0o3755);
         for (p, want) in [(f, 0o4755), (sub, 0o3755)] {
             if platform::lstat(&p).unwrap().mode != want {

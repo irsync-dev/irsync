@@ -1691,6 +1691,14 @@ class FreeBsdTests(unittest.TestCase):
         self.assertNotRegex(script, r"ci\.sh check")
         self.assertNotIn("nextest", script)
 
+    def test_script_allows_the_nullfs_mount(self):
+        # For the tests, run in the VM by hand: with CI set, fileset's test
+        # of a read-only mount fails when the mount is refused (#1083).
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            root_half = f.read().split("su -l", 1)[0]
+        self.assertRegex(root_half, r"(?m)^    kldload -n nullfs$")
+        self.assertRegex(root_half, r"(?m)^    sysctl vfs\.usermount=1$")
+
     def test_build_runs_as_in_ci_in_the_vm(self):
         # `su -l` drops the environment; the build sees CI as everywhere else.
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
