@@ -309,10 +309,11 @@ The dashed steps do not run everywhere:
 
 | Step | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| fuzz target formatting, `tools/tests` | yes | yes | no |
+| fuzz target formatting | yes | yes | no |
+| `tools/tests` | your machine yes, on GitHub the arm64 job only | yes | no |
 | fuzz lock check | yes | yes | your machine yes, GitHub's no |
 | `.github/scripts/tests` | no: the `workflows` job | yes; on GitHub only when the change touches `.github/`, `tools/` or `packaging/` | your machine yes, GitHub's no: the `windows-scripts` job |
-| clippy, all features | yes | yes | your machine yes, GitHub's no: the `typecheck` job |
+| clippy, all features | your machine yes, GitHub's no: the `typecheck` job | your Mac yes, GitHub's no: the `typecheck` job | your machine yes, GitHub's no: the `typecheck` job |
 | clippy without default features | yes | yes | no |
 | build `irsync` and check the book's flags | yes | yes | no |
 | `cargo package` | your machine yes, on GitHub the arm64 job only | your Mac yes, GitHub's no | no |

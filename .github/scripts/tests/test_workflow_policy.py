@@ -357,6 +357,12 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(len(musl), 1)
         self.assertEqual(musl[0]["if"], "endsWith(inputs.target, '-musl')")
         runs = [s.get("run", "").strip() for s in job["steps"]]
+        # One apt-get run for every Debian package the job needs (#1076).
+        apt = [r for r in runs if "apt-get install" in r]
+        self.assertEqual(len(apt), 1, apt)
+        self.assertEqual(sum(r.count("apt-get update") for r in runs), 1)
+        for p in ("musl-tools", "rsync", "mandoc", "dosfstools", "exfatprogs"):
+            self.assertIn(p, apt[0])
         self.assertIn("tools/ci.sh check", runs)
 
     def test_typecheck_on_every_change(self):

@@ -57,10 +57,20 @@ jobs:
           rustup toolchain install
           rustup target add "$TARGET"
           rustc --version
-      - name: Install musl-tools and aim cargo at the target
+      # The Debian packages of the steps below, in one apt-get run (#1076):
+      # musl-tools for a musl target, GNU rsync for the comparison test,
+      # mandoc for the man pages, and the FAT32 and exFAT tools for the
+      # volume tests.
+      - name: Install the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          packages=(rsync mandoc dosfstools exfatprogs)
+          case "$TARGET" in *-musl) packages+=(musl-tools) ;; esac
+          sudo apt-get update
+          sudo apt-get install -y "${packages[@]}"
+      - name: Aim cargo at the target
         if: endsWith(inputs.target, '-musl')
         run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
           # tools/ci.sh check builds for this target. It also makes the
           # netstress tests' nested fault build use it.
           echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
@@ -90,8 +100,6 @@ jobs:
             # The system rsync is 2.6.9/openrsync; the comparison test needs GNU 3.1+.
             brew install rsync
             echo "$(brew --prefix rsync)/bin" >> "$GITHUB_PATH"
-          elif ! command -v rsync >/dev/null; then
-            sudo apt-get update && sudo apt-get install -y rsync
           fi
       - name: Show rsync version the tests will use
         run: rsync --version | head -1
@@ -126,7 +134,6 @@ jobs:
             echo "$RUNNER_TEMP/pandoc-$v-$arch/bin" >> "$GITHUB_PATH"
             "$RUNNER_TEMP/pandoc-$v-$arch/bin/pandoc" --version | head -1
           else
-            sudo apt-get update && sudo apt-get install -y mandoc
             v=$(cat crates/irsync-man/pages/pandoc-version)
             case "$(uname -m)" in
               x86_64) arch=amd64 sum=$PANDOC_SHA256_AMD64 ;;
@@ -160,7 +167,6 @@ jobs:
             use_volume IRSYNC_TEST_FAT32 /Volumes/IRFAT32
             use_volume IRSYNC_TEST_EXFAT /Volumes/IREXFAT
           else
-            sudo apt-get update && sudo apt-get install -y dosfstools exfatprogs
             mine="loop,uid=$(id -u),gid=$(id -g)"
             truncate -s 100M irfat32.img irexfat.img
             mkfs.vfat -F 32 irfat32.img
@@ -174,8 +180,9 @@ jobs:
               echo "::notice::this runner has no exFAT driver: its exFAT tests skip"
             fi
           fi
-      # Format, the dev-setup tests, clippy twice, the tests with nextest
-      # and the doc tests. On macOS it leaves out slow tests that Linux
+      # Format, the dev-setup tests (on arm64 Linux and macOS), clippy without
+      # default features (typecheck runs the one with all), the tests with
+      # nextest and the doc tests. On macOS it leaves out slow tests that Linux
       # covers (the ci-macos profile), and runs the workflow and release
       # script tests too, when the change touches the scripts.
       - name: Format, clippy and tests

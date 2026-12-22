@@ -767,15 +767,48 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(lock, calls)
 
-    def test_check_on_githubs_windows_leaves_clippy_to_typecheck(self):
-        # typecheck runs the same clippy for both Windows targets on every
-        # pull request, and here it took 4 to 5 minutes of CI's slowest jobs
-        # (#988). A Windows machine of your own runs it.
-        for env, want in (({"GITHUB_ACTIONS": "true"}, 0), (None, 1)):
-            with self.subTest(env=env):
-                r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, env=env)
+    def test_check_on_github_leaves_clippy_to_typecheck(self):
+        # typecheck runs the same clippy for every platform on every pull
+        # request. On Windows it took 4 to 5 minutes of CI's slowest jobs
+        # (#988); on Linux and macOS it was 30 to 50 s more (#1076). A
+        # machine of your own runs it. The clippy without default features,
+        # which typecheck does not run, stays on Linux and macOS.
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        github = {"GITHUB_ACTIONS": "true"}
+        for uname, fake, env, all_features, no_default in [
+            (WINDOWS, WINDOWS_FAKES, github, 0, 0),
+            (WINDOWS, WINDOWS_FAKES, None, 1, 0),
+            ("echo Darwin", fakes, github, 0, 1),
+            ("echo Darwin", fakes, None, 1, 1),
+            ("echo Linux", fakes, github, 0, 1),
+            ("echo Linux", fakes, None, 1, 1),
+        ]:
+            with self.subTest(uname=uname, env=env):
+                r, calls = self.run_check(["check"], uname, fake, env=env)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(len([c for c in calls if c.startswith("cargo clippy")]), want, calls)
+                clippy = [c for c in calls if c.startswith("cargo clippy")]
+                self.assertEqual(len([c for c in clippy if "--all-features" in c]), all_features, calls)
+                self.assertEqual(len([c for c in clippy if "--no-default-features" in c]), no_default,
+                                 calls)
+
+    def test_check_on_github_runs_the_tool_tests_on_one_linux_job(self):
+        # Their result is the same on both Linux jobs; the x86_64 one is most
+        # often the one a run waits for, so only arm64 runs them (#1076).
+        # macOS runs them too, and a Linux machine of your own whatever its
+        # target.
+        tool_tests = "python3 -m unittest discover -s tools/tests"
+        fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
+        for uname, env, want in [
+            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"}, 1),
+            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"}, 0),
+            ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "x86_64-unknown-linux-gnu"}, 0),
+            ("echo Linux", {"CARGO_BUILD_TARGET": "x86_64-unknown-linux-musl"}, 1),
+            ("echo Darwin", {"GITHUB_ACTIONS": "true"}, 1),
+        ]:
+            with self.subTest(uname=uname, env=env):
+                r, calls = self.run_check(["check"], uname, fakes, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(calls.count(tool_tests), want, calls)
 
     def test_script_tests_run_by_name_only(self):
         # CI's windows-scripts job. workflows and check run them otherwise.
