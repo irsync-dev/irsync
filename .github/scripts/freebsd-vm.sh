@@ -102,4 +102,12 @@ if [ -d freebsd-book/unix ]; then
     export IRSYNC_BOOK_DIR
 fi
 
+# Temp files in a folder of this user's own. The build does not need it; it
+# is for running the tests here by hand. On FreeBSD a new file takes its
+# folder's group, and /tmp belongs to wheel, which this user is not in:
+# tests that set a file's group or its setgid bit would fail there (#1109).
+mkdir -p "$HOME/tmp"
+TMPDIR=$HOME/tmp
+export TMPDIR
+
 tools/ci.sh freebsd-build
