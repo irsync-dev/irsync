@@ -267,10 +267,7 @@ fn inspect(path: &Path, mode: OpenMode) -> Result<redblue::Inspection> {
 /// The error for a manifest another fileset has open in a way that keeps this open out.
 fn busy(path: &Path, mode: OpenMode) -> anyhow::Error {
     if mode == OpenMode::ReadOnly {
-        anyhow!(
-            "{} is open in another fileset that is writing it",
-            path.display()
-        )
+        super::writing_elsewhere(path)
     } else {
         anyhow!("{} is open in another fileset", path.display())
     }
@@ -401,10 +398,9 @@ fn open_error(path: &Path, mode: OpenMode, e: DatabaseError) -> anyhow::Error {
             "{} is damaged: its redb database cannot be repaired",
             path.display()
         ),
-        DatabaseError::DatabaseAlreadyOpen if mode == OpenMode::ReadOnly => anyhow!(
-            "{} is open in another fileset that is writing it",
-            path.display()
-        ),
+        DatabaseError::DatabaseAlreadyOpen if mode == OpenMode::ReadOnly => {
+            super::writing_elsewhere(path)
+        }
         // A writer needs the file alone, and a reader holds it too.
         DatabaseError::DatabaseAlreadyOpen => {
             anyhow!("{} is open in another fileset", path.display())
