@@ -48,7 +48,7 @@ import psutil
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 FILES = ["system.csv", "processes.csv", "steps.csv", "crates.csv", "tests.csv", "sizes.csv",
-         "machine.json", "summary.md", "step", "stop", "done"]
+         "machine.json", "summary.md", "step", "stop", "done", "pid"]
 TOP = 5
 LOG_SECONDS = 30
 # Walking the build folders at the end may take this long, not more.
@@ -155,7 +155,8 @@ class Processes:
                         self.names[key] = [p.name(), None, p.ppid()]
                     times = p.cpu_times()
                     rss = p.memory_info().rss
-                    io = attempt(p.io_counters)
+                    # macOS has no io_counters at all.
+                    io = attempt(lambda: p.io_counters())
             except (psutil.Error, OSError):
                 continue
             # FreeBSD counts operations only and gives -1 for bytes.
@@ -559,14 +560,20 @@ def record(out, parent, log):
     process_table = Table(os.path.join(out, "processes.csv"), Processes.COLUMNS)
     stop = os.path.join(out, "stop")
     clock = last = time.monotonic()
-    next_log, next_processes, top = clock + LOG_SECONDS, clock, []
+    next_log, next_processes, top, warned = clock + LOG_SECONDS, clock, [], False
     while not os.path.exists(stop) and (parent is None or psutil.pid_exists(parent)):
         now = round(time.time(), 2)
         row = system.sample(now, clock)
         row["job"], row["step"] = current_step(out)
         if clock >= next_processes:
-            top = processes.sample(now, clock)
-            process_table.rows(top)
+            try:
+                top = processes.sample(now, clock)
+                process_table.rows(top)
+            except Exception as e:  # The machine's own numbers go on.
+                top = []
+                if not warned:
+                    print(f"ci-monitor: no processes: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                warned = True
             # Where a look at every process is slow, look less often: it may
             # take a tenth of one core.
             next_processes = clock + 10 * (time.monotonic() - clock)
@@ -605,6 +612,8 @@ def start(out):
     with open(os.path.join(out, "monitor.log"), "w") as f:
         p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "record", "--out", out],
                              stdin=subprocess.DEVNULL, stdout=f, stderr=f, **kw)
+    with open(os.path.join(out, "pid"), "w") as f:
+        f.write(str(p.pid))
     print(f"ci-monitor: process {p.pid} writes to {out}")
 
 
@@ -614,10 +623,18 @@ def stop(out):
         return
     with open(os.path.join(out, "stop"), "w"):
         pass
+    with open(os.path.join(out, "pid")) as f:
+        pid = int(f.read())
     deadline = time.monotonic() + WALK_SECONDS + 40
     while not os.path.exists(os.path.join(out, "done")):
-        if time.monotonic() > deadline:
-            print("ci-monitor: it did not end in time; its files are there, the summary is not")
+        running = psutil.pid_exists(pid)
+        if not running and os.path.exists(os.path.join(out, "done")):
+            break
+        if not running or time.monotonic() > deadline:
+            print("ci-monitor: it " + ("did not end in time" if running else "died")
+                  + "; the files it wrote are there, the summary is not")
+            with open(os.path.join(out, "monitor.log"), encoding="utf-8", errors="replace") as f:
+                print(f.read())
             return
         time.sleep(0.2)
     with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:

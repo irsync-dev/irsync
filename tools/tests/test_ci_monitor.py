@@ -147,6 +147,17 @@ class RecordTests(unittest.TestCase):
         with open(self.page) as f:
             self.assertIn("| Memory |", f.read())
 
+    def test_stop_says_when_the_monitor_died(self):
+        script = os.path.join(ROOT, "tools", "ci-monitor.sh")
+        env = dict(os.environ, **self.env)
+        subprocess.run([script, "start", "--out", self.out], env=env, check=True, capture_output=True, timeout=120)
+        self.wait_for_samples(1)
+        with open(os.path.join(self.out, "pid")) as f:
+            os.kill(int(f.read()), 9)
+        r = subprocess.run([script, "stop", "--out", self.out], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("it died", r.stdout)
+
     def test_stop_without_a_start_says_so(self):
         r = subprocess.run([os.path.join(ROOT, "tools", "ci-monitor.sh"), "stop", "--out", self.out],
                            capture_output=True, text=True, timeout=120)
