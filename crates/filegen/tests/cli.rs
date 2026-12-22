@@ -396,6 +396,119 @@ fn interrupt_then_resume(sig: i32, name: &str, seed: u64) {
     assert_eq!(resumed, snapshot(&root));
 }
 
+#[cfg(unix)]
+#[test]
+fn cli_sigterm_during_startup_is_resumable() {
+    interrupt_during_startup(testutil::SIGTERM, "SIGTERM", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_sigint_during_startup_is_resumable() {
+    interrupt_during_startup(testutil::SIGINT, "SIGINT", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_sigterm_during_a_forced_startup_leaves_a_state() {
+    interrupt_during_startup(testutil::SIGTERM, "SIGTERM", true);
+}
+
+/// Sends `sig` (named `name`) to a run that is still starting: its config
+/// file is a FIFO, so it waits there until this test closes the writing end.
+/// The run takes no step, leaves the tree alone, and exits with 128 + the
+/// signal number after writing a footer and a state that a resume goes on
+/// from. With `force`, it replaces an earlier run's log and state.
+#[cfg(unix)]
+fn interrupt_during_startup(sig: i32, name: &str, force: bool) {
+    let (t, root, out) = dirs();
+    let sets = ["--set", "max_file_size=4K"];
+    if force {
+        let o = bin()
+            .args(["run", "-q", "--seed", "31", "--steps", "20", "--out-dir"])
+            .arg(&out)
+            .args(sets)
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    }
+    let before = snapshot(&root);
+    let config = t.path().join("config.yaml");
+    assert!(testutil::mkfifo(&config));
+    let mut child = bin()
+        .args(["run", "-q", "--seed", "31", "--steps", "200000"])
+        .args(force.then_some("--force"))
+        .arg("--config")
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(&out)
+        .args(sets)
+        .arg(&root)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let writer = loop {
+        if let Some(w) = testutil::fifo_writer(&config) {
+            break w;
+        }
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("run ended before the signal: {st}");
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("the run did not open its config file within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    testutil::send_interrupt(child.id(), sig);
+    // Nothing written: an empty config file, which changes no setting. The
+    // signal can cut the run's `open` short, and the system then starts it
+    // again; on macOS it waits for a new writer if this one has gone by
+    // then. So keep offering one until the run ends.
+    let mut writer = Some(writer);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let st = loop {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(writer.take());
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the run did not end within 30 s of {name}");
+        }
+        writer = testutil::fifo_writer(&config);
+    };
+    assert_eq!(st.code(), Some(128 + sig), "{name}: {st}");
+
+    assert_eq!(snapshot(&root), before);
+    let log = out.join("filegen-31.log");
+    let state = out.join("filegen-31.state.yaml");
+    assert_eq!(steps_done(&state), 0);
+    assert_eq!(lines_starting(&log, "# run ").len(), 1);
+    assert_eq!(lines_starting(&log, "step=").len(), 0);
+    let ends = lines_starting(&log, "# end ");
+    assert_eq!(ends.len(), 1);
+    assert!(
+        ends[0].starts_with(&format!(
+            "# end steps_done=0 outcome=\"interrupted: {name}\" "
+        )),
+        "{}",
+        ends[0]
+    );
+
+    let o = bin()
+        .args(["run", "-q", "--steps", "50", "--resume"])
+        .arg(&state)
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(steps_done(&state), 50);
+}
+
 #[test]
 fn cli_dry_run_leaves_tree_untouched() {
     let (_t, root, out) = dirs();

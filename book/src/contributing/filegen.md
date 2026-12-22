@@ -266,8 +266,11 @@ the state file with the tree to notice.
 
 SIGINT and SIGTERM let the step in flight finish, then write the log footer
 and the state file and exit 130 or 143; the state is resumable. A second
-SIGINT during that shutdown exits 130 at once without writing. Signals are
-handled from the end of the initial walk on.
+SIGINT during that shutdown exits 130 at once without writing. A signal that
+arrives while filegen is still starting (reading its configuration, walking
+the tree) lets the start finish: the run then ends before its first step, with
+a log footer and a resumable state like any other. On a big tree the walk can
+take seconds; a second SIGINT does not wait for it.
 
 Every `checkpoint_steps` steps (default 1000) the state file is rewritten
 with outcome `running` and the log is flushed, so a kill no handler can

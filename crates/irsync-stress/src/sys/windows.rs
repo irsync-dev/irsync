@@ -418,3 +418,68 @@ pub fn copy_special(from: &Path, _to: &Path, _m: &fs::Metadata) -> Result<()> {
         from.display()
     )
 }
+
+/// A named pipe for tests: a program that reads it as a file waits until
+/// this is dropped, and then finds it empty.
+#[cfg(test)]
+pub struct HeldPipe {
+    path: String,
+    handle: HANDLE,
+}
+
+#[cfg(test)]
+impl HeldPipe {
+    /// A pipe named after `name` and this process.
+    pub fn new(name: &str) -> io::Result<Self> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_NOWAIT, PIPE_TYPE_BYTE};
+
+        let path = format!(r"\\.\pipe\irsync-stress-{name}-{}", std::process::id());
+        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` ends in a NUL and outlives the call, and a null
+        // security descriptor asks for the default one.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                PIPE_TYPE_BYTE | PIPE_NOWAIT,
+                1,
+                0,
+                0,
+                0,
+                std::ptr::null(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { path, handle })
+    }
+
+    /// The path a program opens it by.
+    pub fn path(&self) -> &Path {
+        Path::new(&self.path)
+    }
+
+    /// Whether a program has opened it.
+    pub fn opened(&self) -> bool {
+        use windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED;
+        use windows_sys::Win32::System::Pipes::ConnectNamedPipe;
+
+        // SAFETY: `handle` is the pipe made in `new`, open until the drop.
+        // With PIPE_NOWAIT the call returns at once, so it needs no
+        // OVERLAPPED.
+        let made = unsafe { ConnectNamedPipe(self.handle, std::ptr::null_mut()) };
+        // With PIPE_NOWAIT success only means that the pipe now listens.
+        made == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32)
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldPipe {
+    fn drop(&mut self) {
+        // SAFETY: `handle` was opened in `new` and is closed once.
+        unsafe { CloseHandle(self.handle) };
+    }
+}

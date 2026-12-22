@@ -434,11 +434,14 @@ Log:
 
 State, resume and signals:
 
-- **No signal handlers during the start-up walk (R33).** They are
-  installed after the walk and the log header. SIGINT or SIGTERM before
-  that ends the process with the default action. The log may then hold a
-  `# run` line with no footer, and no state is written. That loses
-  nothing, because no step was taken.
+- **A signal during the start-up walk waits for the walk to end (was
+  R33).** The handlers are installed before anything else in a run, so
+  the start finishes, no step is taken, and the footer and a resumable
+  state are written. On a big tree that takes seconds; a second SIGINT
+  exits at once. Until [#1072](https://github.com/irsync-dev/irsync/issues/1072) the handlers came after the walk and the
+  log header, and a signal before that killed filegen: it could leave
+  its probe files in the tree on Windows, and an empty state file after
+  `--force`.
 - **The state file's rename is not followed by an fsync of its directory
   (R37),** and its temporary name is unique only per process id
   (`write_atomic` in `crates/filegen/src/state.rs`).
