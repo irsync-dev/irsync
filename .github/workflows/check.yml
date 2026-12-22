@@ -23,6 +23,11 @@ on:
         type: boolean
         required: false
         default: true
+      may-not-start:
+        description: The run may pass when GitHub has no runner for this job (ci-result.sh decides)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +44,9 @@ jobs:
   check:
     name: ${{ inputs.target }}
     runs-on: ${{ inputs.runner }}
+    # GitHub fails the whole run when it finds no runner for a job, unless the
+    # job may fail. ci-result.sh then fails the run when this job really did.
+    continue-on-error: ${{ inputs.may-not-start }}
     timeout-minutes: 60
     permissions:
       contents: read

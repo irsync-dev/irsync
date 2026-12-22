@@ -107,6 +107,9 @@ gh pr ready N    # fewer than three: start its CI
 - **A pull request that changes only Markdown, `book/` or `site/`** skips
   the builds and takes minutes: open it ready.
 - **A draft's red `CI result` is expected.** It is not a failure to fix.
+- **A Mac job that GitHub never started leaves the run green**, with a
+  warning (#1107). Do not run it again for that. A red one that did run is a
+  real failure. A prerelease run does need its Mac.
 - **Turn auto-merge on after `gh pr ready`**; GitHub refuses it on a draft.
   In a stack, mark the pull requests ready from the bottom up, like
   auto-merge.

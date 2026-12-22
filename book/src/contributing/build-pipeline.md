@@ -573,7 +573,7 @@ always: "Always" {
   depreview: "dependency-review\n< 1 min"
 }
 
-result: "CI result\nci-result.sh: every job\nsucceeded or was skipped" {class: aqua-soft; style.stroke-width: 3}
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped,\nor the Mac never started" {class: aqua-soft; style.stroke-width: 3}
 
 changes -> gate
 changes -> always
@@ -595,6 +595,17 @@ of every tier. Tier 2 is tested in the prerelease runs instead, and Tier 3
 only built there; the
 setup page lists the targets of each tier
 ([Continuous integration](setup.md#continuous-integration)).
+
+GitHub is short of arm64 Macs. When it finds none for the
+`aarch64-apple-darwin` job, it cancels that job after about 15 minutes. The
+run still passes then, with a warning that says macOS was not tested. A Mac
+job that started and then failed, was cancelled or timed out fails
+`CI result` like any other
+([`ci-result.sh`](../../../.github/scripts/ci-result.py) asks GitHub how it
+ended). A pull request merged without its Mac job does not count as tested,
+so the push to `main` runs every build again. A prerelease run always needs
+the Mac, because a release is made from it: run its failed jobs again until
+GitHub has one free.
 
 The `changes` job comes first, and every other job of `ci.yml` waits for it.
 Its first step checks the ADR numbers

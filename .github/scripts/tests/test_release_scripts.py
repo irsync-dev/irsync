@@ -2241,6 +2241,95 @@ class CiResultTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("deny", r.stderr)
 
+    def test_a_pass_counts_as_tested(self):
+        self.assertEqual(self.run_result({"a": {"result": "success"}}).stdout, "tested=true\n")
+
+
+class CiResultMacTests(FakeGh):
+    """ci-result.sh --mac-may-not-start: green when GitHub never started the
+    Mac's job, red when that job ran and failed (#1107)."""
+
+    MAC = "aarch64-apple-darwin"
+    LINUX = "x86_64-unknown-linux-musl"
+
+    def setUp(self):
+        super().setUp()
+        self.env.update(GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="2", CI_RESULT_WAIT="0")
+
+    def job(self, target, conclusion="success", runner="GitHub Actions 1", steps=9):
+        return {"name": f"{target} / {target}", "conclusion": conclusion, "runner_name": runner,
+                "steps": [{"name": "s"}] * steps}
+
+    def unstarted(self, target):
+        """As GitHub lists a job it cancelled for want of a runner."""
+        return self.job(target, "cancelled", runner="", steps=0)
+
+    def result(self, *check_jobs, check="success", flags=("--mac-may-not-start",), **needs):
+        # CI result itself is in the list too, and has not ended.
+        jobs = [{"name": "changes", "conclusion": "success", "runner_name": "r", "steps": []},
+                *check_jobs,
+                {"name": "CI result", "conclusion": None, "runner_name": "r", "steps": []}]
+        self.set_state(run_jobs={"7/2": jobs})
+        needs = {"check": check, **needs}
+        return self.run_script(CI_RESULT, *flags,
+                               json.dumps({n: {"result": r} for n, r in needs.items()}))
+
+    def assert_fails(self, r, *words):
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout, "")
+        for word in words:
+            self.assertIn(word, r.stderr)
+
+    def test_every_check_passed(self):
+        r = self.result(self.job(self.LINUX), self.job(self.MAC))
+        self.assertEqual((r.returncode, r.stdout), (0, "tested=true\n"), r.stderr)
+
+    def test_a_mac_that_never_started_passes_untested(self):
+        # What GitHub calls the check jobs then has varied.
+        for check in ["success", "failure", "cancelled", "abandoned"]:
+            with self.subTest(check):
+                r = self.result(self.job(self.LINUX), self.unstarted(self.MAC), check=check)
+                self.assertEqual((r.returncode, r.stdout), (0, "tested=false\n"), r.stderr)
+                self.assertIn("::warning::Not tested on macOS", r.stderr)
+
+    def test_a_mac_that_ran_and_failed_fails(self):
+        # NEEDS says success: check.yml lets the Mac's job fail.
+        for conclusion in ["failure", "timed_out", "cancelled"]:
+            with self.subTest(conclusion):
+                r = self.result(self.job(self.LINUX), self.job(self.MAC, conclusion))
+                self.assert_fails(r, self.MAC, conclusion)
+
+    def test_another_check_that_failed_or_never_started_fails(self):
+        for bad in [self.job(self.LINUX, "failure"), self.unstarted(self.LINUX)]:
+            for mac in [self.job(self.MAC), self.unstarted(self.MAC)]:
+                self.assert_fails(self.result(bad, mac, check="failure"), self.LINUX)
+
+    def test_another_job_that_failed_fails(self):
+        r = self.result(self.job(self.LINUX), self.unstarted(self.MAC), deny="failure")
+        self.assert_fails(r, "deny")
+
+    def test_a_check_failure_no_job_explains_fails(self):
+        r = self.result(self.job(self.LINUX), self.job(self.MAC), check="failure")
+        self.assert_fails(r, "check: failure")
+
+    def test_a_mac_whose_end_is_not_known_fails(self):
+        self.assert_fails(self.result(self.job(self.LINUX)), self.MAC)
+        self.assert_fails(self.result(self.job(self.MAC, None)), "not finished")
+
+    def test_no_answer_from_github_fails(self):
+        self.set_state()
+        r = self.run_script(CI_RESULT, "--mac-may-not-start", '{"check": {"result": "success"}}')
+        self.assert_fails(r, "did not list the jobs")
+
+    def test_skipped_checks_ask_nothing(self):
+        r = self.result(check="skipped")
+        self.assertEqual((r.returncode, r.stdout), (0, "tested=true\n"), r.stderr)
+        self.assertNotIn("calls", self.state())
+
+    def test_a_prerelease_run_needs_the_mac(self):
+        r = self.result(self.job(self.LINUX), self.unstarted(self.MAC), check="cancelled", flags=())
+        self.assert_fails(r, "check: cancelled")
+
 
 class FormulaManPagesTests(unittest.TestCase):
     """formula-man-pages.sh: adds the lines for the man pages, the book and
