@@ -305,6 +305,15 @@ pub mod testutil {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
+    /// Gives `path`, which the caller owns, the caller's own group. On FreeBSD
+    /// and macOS a new file takes its folder's group instead, which the caller
+    /// need not be in, and then may not set the setgid bit.
+    pub fn set_own_group(path: &Path) {
+        // SAFETY: getegid takes no arguments, touches no memory and cannot fail.
+        let gid = unsafe { libc::getegid() };
+        std::os::unix::fs::chown(path, None, Some(gid)).unwrap();
+    }
+
     /// Sets the extended attribute `name` of `path`.
     #[cfg(unix)]
     pub fn set_xattr(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {

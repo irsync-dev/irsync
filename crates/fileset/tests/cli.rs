@@ -638,8 +638,8 @@ fn cli_redb_manifest_reads_on_a_read_only_disk_image() {
 
 /// A read-only nullfs mount of `lower` at `upper`, unmounted again when this is
 /// dropped. FreeBSD lets an ordinary user make it if the sysctl `vfs.usermount` is 1,
-/// the user owns `upper` and nullfs is loaded; .github/scripts/freebsd-vm.sh sees to
-/// the last two as root. An error is what `mount` said.
+/// the user owns `upper` and nullfs is loaded; .github/scripts/freebsd-vm.sh sets the
+/// sysctl and loads nullfs as root. An error is what `mount` said.
 #[cfg(target_os = "freebsd")]
 struct NullMount<'a> {
     upper: &'a std::path::Path,
@@ -690,8 +690,8 @@ fn cli_redb_manifest_reads_on_a_read_only_nullfs_mount() {
     let _mounted = match NullMount::new(&lower, &t) {
         Ok(m) => m,
         Err(e) => {
-            // The FreeBSD workflow sets CI and allows the mount: it must not pass by
-            // skipping this.
+            // CI runs no tests on FreeBSD, but freebsd-vm.sh sets CI and allows the
+            // mount: a run by hand in that VM must not pass by skipping this.
             assert!(std::env::var_os("CI").is_none(), "{e}");
             eprintln!(
                 "skipping: no read-only nullfs mount (sysctl vfs.usermount=1 and \

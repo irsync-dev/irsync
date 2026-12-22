@@ -36,6 +36,12 @@ if [ "$(id -u)" -eq 0 ]; then
     # here.
     pkg install -y bash curl git hs-pandoc python315 rustup-init uv
 
+    # Lets the ordinary user mount a folder read-only with nullfs. The build
+    # does not need it; it is for running the tests here by hand, where one
+    # reads a redb manifest on a read-only mount (crates/fileset/tests/cli.rs).
+    kldload -n nullfs
+    sysctl vfs.usermount=1
+
     if ! pw usershow "$user" >/dev/null 2>&1; then
         pw useradd "$user" -m
     fi
