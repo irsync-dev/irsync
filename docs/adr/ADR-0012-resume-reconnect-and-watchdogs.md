@@ -412,7 +412,7 @@ of what the 1 Mbit/s uplink can carry.
 Confirmed afterwards: the 60 s start when the range is in QUIC's local
 send buffer, not when it is on the wire. `stopped()` resolves when the
 peer's transport has acknowledged every byte, not when the receiver has
-processed it. Up to 32 ranges (`DEFAULT_PARALLEL` at the time; it is 128
+processed it. Up to 32 ranges (`DEFAULT_PARALLEL` at the time; it is 256
 today) share the link in turn, so each one's clock also counts the time
 the others take. In an
 experiment, the same 6 MB of 256K files under `dsl-video` push, seed 101,

@@ -34,6 +34,7 @@ pub enum ProfileName {
     TestDeadZones,
     LongRtt,
     TestWan,
+    TestFar,
 }
 
 impl FromStr for ProfileName {
@@ -48,6 +49,7 @@ impl FromStr for ProfileName {
             "test-dead-zones" => Ok(Self::TestDeadZones),
             "long-rtt" => Ok(Self::LongRtt),
             "test-wan" => Ok(Self::TestWan),
+            "test-far" => Ok(Self::TestFar),
             _ => bail!("unknown profile {s:?}"),
         }
     }
@@ -63,6 +65,7 @@ impl std::fmt::Display for ProfileName {
             Self::TestDeadZones => "test-dead-zones",
             Self::LongRtt => "long-rtt",
             Self::TestWan => "test-wan",
+            Self::TestFar => "test-far",
         })
     }
 }

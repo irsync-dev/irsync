@@ -22,7 +22,7 @@ text says what is true today.
 irsync's defaults for speed and durability were measured, not guessed. A
 received file is not flushed to disk unless `--fsync` or an export's
 `fsync = true` asks for it, as in rsync. A sender hashes 128 files at
-once (large ones four at a time), walks with 16 threads and keeps 128 data
+once (large ones four at a time), walks with 16 threads and keeps 256 data
 streams open. The transport uses BBR, with `congestion = "cubic"` as a
 setting. The daemon asks its peer to acknowledge every packet at once, the
 client every tenth packet (`ack_every`), both within 1 ms. When a kernel gives irsync's
@@ -730,6 +730,7 @@ Open point 2.1(7), marked done. We set:
 - `DEFAULT_PARALLEL` = 128, a push's default and what a daemon sends a
   pull with. The sources name it `send::DEFAULT_PARALLEL`; today it is
   in `crates/irsync-engine/src/data_stream.rs`. Commit `1f74176e`.
+  Decision 19 raised it to 256.
 
 **Setup.** A push from a source on the btrfs RAID1 pair of decision 3,
 caches dropped before every run, to a daemon on tmpfs, so only the
@@ -1302,6 +1303,36 @@ The risk: on a slow filesystem, such as a network share where an open
 waits milliseconds for the server, two at a time can make a push slower.
 `concurrent_opens` is there for that; not measured.
 
+### 19. 256 streams, not 128 (2026-12-22)
+
+A push of a Debian `/usr` (113,299 entries, 87,482 files, 2.5 GB) from
+Linux to a server with one CPU, 170 ms away, took 151 s; rsync over ssh
+took 216 s. Issue [#1111](https://github.com/irsync-dev/irsync/issues/1111).
+The sender's `sends` debug line showed all 128 streams waiting for the
+receiver's acknowledgement. A stream holds its slot for at least a round
+trip, so 128 streams carry at most about 750 files a second at 170 ms.
+The `test-wan` measurement of decision 8 did not show this: at 80 ms
+the bytes, not the files, set its pace.
+
+The same tree from eowyn to a daemon on eowyn pinned to one CPU, through
+the netsim profile `test-far` (1 Gbit/s each way, 170 ms round trip,
+added for this), one run each:
+
+| `--parallel` | 128 | 256 | 512 | 1024 | 2048 |
+| --- | --- | --- | --- | --- | --- |
+| Time | 86 s | 57 s | 56 s | 59 s | 58 s |
+
+With no delay the push takes 43 s. Raising the receiver's limit of 256
+streams at once to 2048 changed nothing above 256: there the receiver's
+one CPU sets the pace. So the default is 256, what the receiver accepts.
+
+Over the real link the server, a small virtual machine, gained nothing
+(152 s at 256): it is itself the limit there, which #1111 follows.
+
+The cost is what decision 8 measured at 128 against 32: files of
+256 MiB from a spinning disk 7 to 10% slower, since more long reads run
+at once. Not measured again at 256.
+
 ## Consequences
 
 ### What gets better
@@ -1410,8 +1441,8 @@ waits milliseconds for the server, two at a time can make a push slower.
 
 - **Users:** `--fsync` and the export key `fsync` (default off).
   `congestion = "bbr" | "cubic"` in `[defaults]`, a server entry and
-  `[daemon]`. The default of `--parallel` and `parallel` is 128 (was
-  32). A new warning on stderr when a kernel caps the UDP buffers;
+  `[daemon]`. The default of `--parallel` and `parallel` is 256 (was
+  128, and 32 before that). A new warning on stderr when a kernel caps the UDP buffers;
   `-q` hides it.
 - **Wire protocol:** `Hello.fsync` carries `--fsync` to a receiving
   daemon. `HelloAck.socket_buffers` carries the daemon's probe; it
@@ -1459,6 +1490,7 @@ history no longer has; the commits named in this ADR are today's.
 - 128 hash workers, large files four at a time: `060fc222`; 16 walk
   threads and 128 streams: `1f74176e` (2026-11-09).
 - The `sends` debug line: `4081f32f` (2026-11-09).
+- 256 streams and the `test-far` profile: for [#1111](https://github.com/irsync-dev/irsync/issues/1111) (2026-12-22).
 - The UDP buffer warning: [#379](https://github.com/irsync-dev/irsync/pull/379) (2026-11-29), for [#375](https://github.com/irsync-dev/irsync/issues/375).
 - The book's congestion text for users: [#348](https://github.com/irsync-dev/irsync/pull/348), for [#336](https://github.com/irsync-dev/irsync/issues/336).
 
@@ -1493,7 +1525,7 @@ history no longer has; the commits named in this ADR are today's.
 - A measurement on ext4 or XFS, or on NVMe, shows a different cost for
   the per-file fsync: reconsider (C1), `sync_data` and the default.
 - A measurement on macOS, Windows or an SSD ([#391](https://github.com/irsync-dev/irsync/issues/391)) shows that 128
-  hash workers, 16 walk threads or 128 streams hurt there.
+  hash workers, 16 walk threads or 256 streams hurt there.
 - An off-CPU profile explains R42: reconsider the cap on the blocking
   pool, since fewer handoffs change what a cap saves. Decision 13 already
   cut them, and the cap was not measured again.

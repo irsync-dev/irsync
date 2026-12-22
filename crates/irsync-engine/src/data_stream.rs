@@ -41,10 +41,10 @@ use crate::telemetry::meter::{Activity, Counter, Meter};
 /// Data streams a sender keeps open at once. Each waits a round trip for
 /// the peer's acknowledgement after its last byte, so on a long link this
 /// bounds files per round trip; from a cold spinning disk it is also the
-/// reads in flight (decision 8 of
+/// reads in flight (decisions 8 and 19 of
 /// `docs/adr/ADR-0024-performance-and-durability-defaults.md`). The receiver
-/// accepts 256 at once (`net::endpoint`).
-pub const DEFAULT_PARALLEL: usize = 128;
+/// accepts 256 at once (`net::endpoint`), so more would only wait.
+pub const DEFAULT_PARALLEL: usize = 256;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
 
 /// The most a bucket saves up while idle (and never more than one second

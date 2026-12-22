@@ -111,8 +111,8 @@ unidirectional ones.
   The offset is the first chunk's, or inside it when the receiver already
   holds that chunk's first bytes (see
   [Requests, bases and operations](#requests-bases-and-operations)). A
-  sender keeps at most `--parallel` of them open, 128 by default; a daemon that
-  sends always uses 128.
+  sender keeps at most `--parallel` of them open, 256 by default; a daemon that
+  sends always uses 256.
 
 ## Handshake
 

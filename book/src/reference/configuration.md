@@ -33,7 +33,7 @@ concurrent_opens = 2            # on macOS; 0 elsewhere: no limit
 
 [defaults]                   # this machine as a client
 identity = "~/.config/irsync/id_ed25519"
-parallel = 128
+parallel = 256
 reconnect = "1d"
 dial_retries = 4
 ssh_install = true           # false: copy nothing to the server
@@ -196,7 +196,7 @@ built-in default.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `identity` | `~/.config/irsync/id_ed25519` | The client's private key, an OpenSSH Ed25519 key file. See [Identity and state](#identity-and-state). Flag: `--identity`. |
-| `parallel` | `128` | Data streams a push keeps open at once; at least 1. Flag: `--parallel`. |
+| `parallel` | `256` | Data streams a push keeps open at once; at least 1. Flag: `--parallel`. |
 | `reconnect` | `1d` | How long a sync keeps redialling after a dropped connection; `0` gives up at once. Flag: `--reconnect`. |
 | `dial_retries` | `4` | How often a sync retries a server that has not answered yet, waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives up; `0` gives up on the first failure. `reconnect` applies only once the server has answered. A server `irsync pair` saved is dialled once when no `dial_retries` is set: not here, not in its table and not by the flag. Flag: `--dial-retries`. |
 | `ssh_install` | `true` | Copy irsync to the server when `irsync pair` sets it up. `false` copies nothing: `pair` uses the irsync already at `~/.local/bin/irsync` there, and stops if it is missing or another version. Flag: `--no-ssh-install`. |

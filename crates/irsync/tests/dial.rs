@@ -41,7 +41,7 @@ fn url(s: &str) -> url::Url {
 fn nothing_set_is_the_built_in_default() {
     let d = resolve(&DialFlags::default(), None, &Defaults::default());
     assert_eq!(d, Dial::default());
-    assert_eq!(d.parallel, 128);
+    assert_eq!(d.parallel, 256);
     assert_eq!(d.reconnect, Duration::from_secs(86400));
     assert_eq!(d.dial_retries, 4);
     assert!(d.ssh_install && d.dht && d.dns && d.mdns);

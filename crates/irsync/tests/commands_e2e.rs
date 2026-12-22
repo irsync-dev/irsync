@@ -1170,7 +1170,7 @@ fn get_prints_defaults_and_exits_1_for_unset_optional_keys() {
     );
     let o = irsync(&home, &["config", "get", "daemon.listen"]);
     assert!(o.status.success() && o.stdout.is_empty(), "{o:?}");
-    assert_eq!(ok(&home, &["config", "get", "defaults.parallel"]), "128\n");
+    assert_eq!(ok(&home, &["config", "get", "defaults.parallel"]), "256\n");
     assert_eq!(ok(&home, &["config", "get", "defaults.relay"]), "connect\n");
     let o = irsync(&home, &["config", "set", "defaults.relay", "default"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");

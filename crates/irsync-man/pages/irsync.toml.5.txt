@@ -39,7 +39,7 @@ Every table, with the defaults except where marked:
 
     [defaults]                   # this machine as a client
     identity = "~/.config/irsync/id_ed25519"
-    parallel = 128
+    parallel = 256
     reconnect = "1d"
     dial_retries = 4
     ssh_install = true           # false: copy nothing to the server
@@ -215,7 +215,7 @@ identity
 
 parallel
 
-  Default: 128. Data streams a push keeps open at once; at least 1. Flag:
+  Default: 256. Data streams a push keeps open at once; at least 1. Flag:
   --parallel.
 
 reconnect

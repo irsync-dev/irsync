@@ -604,7 +604,7 @@ settled.
 - **Other values the author chose have moved.** Owner and group names
   are mapped by default, as rsync does, and `--numeric-ids` is the
   opt-out ([ADR-0007](ADR-0007-metadata-and-special-files.md)). The
-  default for `--parallel` is 128 streams, not 32, and `cubic` can be
+  default for `--parallel` is 256 streams, not 32, and `cubic` can be
   chosen in place of BBR
   ([ADR-0024](ADR-0024-performance-and-durability-defaults.md)). Modules
   are called exports
