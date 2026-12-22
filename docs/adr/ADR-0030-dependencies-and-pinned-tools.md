@@ -4,7 +4,7 @@
 - **Date:** 2026-11-15
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `dependencies`, `github_actions`, `area:ci`, `area:security`
-- **Issues:** [#35](https://github.com/irsync-dev/irsync/issues/35), [#124](https://github.com/irsync-dev/irsync/issues/124), [#154](https://github.com/irsync-dev/irsync/issues/154), [#174](https://github.com/irsync-dev/irsync/issues/174), [#209](https://github.com/irsync-dev/irsync/issues/209), [#368](https://github.com/irsync-dev/irsync/issues/368), [#389](https://github.com/irsync-dev/irsync/issues/389), [#581](https://github.com/irsync-dev/irsync/issues/581), [#585](https://github.com/irsync-dev/irsync/issues/585), [#587](https://github.com/irsync-dev/irsync/issues/587)
+- **Issues:** [#35](https://github.com/irsync-dev/irsync/issues/35), [#124](https://github.com/irsync-dev/irsync/issues/124), [#154](https://github.com/irsync-dev/irsync/issues/154), [#174](https://github.com/irsync-dev/irsync/issues/174), [#209](https://github.com/irsync-dev/irsync/issues/209), [#368](https://github.com/irsync-dev/irsync/issues/368), [#389](https://github.com/irsync-dev/irsync/issues/389), [#581](https://github.com/irsync-dev/irsync/issues/581), [#585](https://github.com/irsync-dev/irsync/issues/585), [#587](https://github.com/irsync-dev/irsync/issues/587), [#1093](https://github.com/irsync-dev/irsync/issues/1093)
 - **Pull requests:** [#9](https://github.com/irsync-dev/irsync/pull/9), [#10](https://github.com/irsync-dev/irsync/pull/10), [#73](https://github.com/irsync-dev/irsync/pull/73), [#74](https://github.com/irsync-dev/irsync/pull/74), [#79](https://github.com/irsync-dev/irsync/pull/79), [#90](https://github.com/irsync-dev/irsync/pull/90), [#92](https://github.com/irsync-dev/irsync/pull/92), [#96](https://github.com/irsync-dev/irsync/pull/96), [#97](https://github.com/irsync-dev/irsync/pull/97), [#101](https://github.com/irsync-dev/irsync/pull/101), [#131](https://github.com/irsync-dev/irsync/pull/131), [#132](https://github.com/irsync-dev/irsync/pull/132), [#135](https://github.com/irsync-dev/irsync/pull/135), [#142](https://github.com/irsync-dev/irsync/pull/142), [#148](https://github.com/irsync-dev/irsync/pull/148), [#166](https://github.com/irsync-dev/irsync/pull/166), [#168](https://github.com/irsync-dev/irsync/pull/168), [#234](https://github.com/irsync-dev/irsync/pull/234), [#252](https://github.com/irsync-dev/irsync/pull/252), [#267](https://github.com/irsync-dev/irsync/pull/267), [#412](https://github.com/irsync-dev/irsync/pull/412), [#428](https://github.com/irsync-dev/irsync/pull/428), [#473](https://github.com/irsync-dev/irsync/pull/473), [#480](https://github.com/irsync-dev/irsync/pull/480), [#491](https://github.com/irsync-dev/irsync/pull/491), [#521](https://github.com/irsync-dev/irsync/pull/521), [#530](https://github.com/irsync-dev/irsync/pull/530), [#531](https://github.com/irsync-dev/irsync/pull/531), [#562](https://github.com/irsync-dev/irsync/pull/562), [#582](https://github.com/irsync-dev/irsync/pull/582), [#586](https://github.com/irsync-dev/irsync/pull/586), [#589](https://github.com/irsync-dev/irsync/pull/589)
 - **Supersedes:** none
 
@@ -161,7 +161,8 @@ Cost if wrong: the dist table is bumped by hand.
 `cargo deny --locked check` runs on every change (job `deny`), and the
 advisory check runs daily (`.github/workflows/advisories.yml`), so a new
 advisory against code nobody touched is still noticed. Unmaintained and
-yanked crates fail too. Crates may come from crates.io only. An accepted
+yanked crates fail too. Crates come from crates.io, except a fix that
+waits for an upstream release (below). An accepted
 advisory goes under `[advisories]` `ignore` in `deny.toml`, with its ID
 and the real reason. Cost if wrong: a known hole ships.
 
@@ -169,7 +170,12 @@ The first `deny.toml` allowed one git source besides crates.io: irsync's
 fork of iroh, pinned to a commit, and from 2026-11-20 the upstream iroh
 repository instead ([#168](https://github.com/irsync-dev/irsync/pull/168)). That entry went on 2026-12-06,
 when iroh 1.6 came from crates.io
-([#521](https://github.com/irsync-dev/irsync/pull/521)). Today it is crates.io only.
+([#521](https://github.com/irsync-dev/irsync/pull/521)). From 2026-12-22
+the noq crates come from irsync-dev's fork of noq, pinned to a commit on
+its branch `irsync-1.7`: noq 1.7.0 plus a fix for the ACKs on paths
+opened later
+([#1093](https://github.com/irsync-dev/irsync/issues/1093)). That entry
+goes when a noq release has the fix.
 
 What changed after the first version:
 
