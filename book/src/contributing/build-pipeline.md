@@ -69,7 +69,8 @@ pr.merge -> main.ci2
 | `main` | Nothing blocks; failures show on the commit | ~20 min for CI, ~3 min for the site |
 
 Two rules shape all of it. First, only `CI result` is required to merge.
-Every other workflow reports, but cannot stop a merge. Second, nothing
+Every other workflow reports, but cannot stop a merge (`CI result` looks
+up how the macOS one ended). Second, nothing
 on `main` is gated after the merge: if the push to `main` fails, the
 commit is already there, and the next pull request has to fix it.
 
@@ -488,6 +489,7 @@ direction: down
 event: "pull_request event\n(open, push, reopen,\nready, back to draft)"
 
 ci: "CI (ci.yml)\nalways" {style.stroke-width: 3}
+mac: "macOS (macos.yml)\nwhen CI builds"
 codeql: "CodeQL (codeql.yml)\nunless only Markdown,\nbook/ or site/ changed"
 tooling: "Release tooling\nonly for packaging/,\nrelease workflows,\n.github/scripts/, ..."
 site: "Site (site.yml)\ncalled by CI's site job,\nbuild job only, for\nbook/, site/, crates/,\ntools/, docs/, ..."
@@ -497,16 +499,18 @@ rules: "main ruleset: a pull request, CI result passed,\nno force push, no delet
 merge: "merge" {shape: circle}
 
 event -> ci
+event -> mac
 event -> codeql
 event -> tooling
 ci -> site
 site -> result
 ci -> result -> rules -> merge
+mac -> result: "CI result looks\nup how it ended"
 codeql -> merge: "reports only" {style.stroke-dash: 3}
 tooling -> merge: "reports only" {style.stroke-dash: 3}
 ```
 
-A new push to the same pull request cancels the CI and CodeQL runs of
+A new push to the same pull request cancels the CI, macOS and CodeQL runs of
 the push before it, the site check with CI. That frees their runners, the macOS ones
 especially.
 
@@ -535,7 +539,9 @@ irsync does not have shows here, before the merge.
 
 [`ci.yml`](../../../.github/workflows/ci.yml) runs the jobs of
 `tools/ci.sh` side by side, each on a fresh runner, and adds what only
-GitHub can do: the macOS and arm64 machines and the dependency review.
+GitHub can do: the Windows and arm64 machines and the dependency review.
+The Mac has a workflow of its own,
+[`macos.yml`](../../../.github/workflows/macos.yml) (see below).
 
 ```d2
 direction: down
@@ -550,7 +556,6 @@ builds: "Only when code changed" {
   grid-gap: 16
   lmx: "check\nx86_64 linux musl\nubuntu-26.04"
   lma: "check\naarch64 linux musl\nubuntu-26.04-arm"
-  macos: "check\naarch64 apple darwin\nmacos-26\n15-21 min" {class: warn-soft}
   tc: "typecheck\nevery target, every tier\nubuntu-26.04"
   deny: "deny\n< 1 min"
   wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {class: warn-soft}
@@ -573,7 +578,8 @@ always: "Always" {
   depreview: "dependency-review\n< 1 min"
 }
 
-result: "CI result\nci-result.sh: every job\nsucceeded or was skipped,\nor the Mac never started" {class: aqua-soft; style.stroke-width: 3}
+mac: "macos.yml: check\naarch64 apple darwin\nmacos-26\n15-21 min" {class: warn-soft}
+result: "CI result\nci-result.sh: every job\nsucceeded or was skipped,\nand the Mac did not fail" {class: aqua-soft; style.stroke-width: 3}
 
 changes -> gate
 changes -> always
@@ -581,6 +587,7 @@ gate -> builds: "yes"
 gate -> result: "no: skipped\ncounts as passed" {style.stroke-dash: 3}
 builds -> result
 always -> result
+mac -> result: "waits for it"
 changes -> sitegate
 sitegate -> site: "yes"
 sitegate -> result: "no: skipped" {style.stroke-dash: 3}
@@ -596,16 +603,26 @@ only built there; the
 setup page lists the targets of each tier
 ([Continuous integration](setup.md#continuous-integration)).
 
-GitHub is short of arm64 Macs. When it finds none for the
-`aarch64-apple-darwin` job, it cancels that job after about 15 minutes. The
-run still passes then, with a warning that says macOS was not tested. A Mac
-job that started and then failed, was cancelled or timed out fails
-`CI result` like any other
-([`ci-result.sh`](../../../.github/scripts/ci-result.py) asks GitHub how it
-ended). A pull request merged without its Mac job does not count as tested,
-so the push to `main` runs every build again. A prerelease run always needs
-the Mac, because a release is made from it: run its failed jobs again until
-GitHub has one free.
+GitHub is short of arm64 Macs. When it finds none for a job, it cancels the
+job after about 15 minutes and marks the whole run as failed. So the
+`aarch64-apple-darwin` target runs in `macos.yml`, which starts together with
+`ci.yml` and decides in the same way whether the builds are needed. At its
+end, `CI result` finds the macOS run for the same commit
+([`ci-result.sh`](../../../.github/scripts/ci-result.py)):
+
+- The Mac's job passed: so does `CI result`.
+- It started and then failed, was cancelled or timed out: `CI result` fails.
+- It is still running, or may still start: `CI result` waits, up to 30
+  minutes for the start.
+- It never started: `CI result` passes, with a warning that says macOS was
+  not tested. The macOS run itself is red; that alone needs no action.
+
+After a failure on the Mac that has nothing to do with the change, run the
+failed job of the macOS run again, and then `CI result`. A pull request
+merged without its Mac job does not count as tested, so the push to `main`
+runs every build again. A prerelease run has the Mac among its own jobs and
+always needs it, because a release is made from it: run its failed jobs
+again until GitHub has one free.
 
 The `changes` job comes first, and every other job of `ci.yml` waits for it.
 Its first step checks the ADR numbers

@@ -134,7 +134,10 @@ jobs:
   # release is made from, also runs Tier 2, with `plan` set. In a
   # called workflow github.event_name is the caller's event, so
   # `inputs.plan` tells them from a normal run. Tier 3 is only built, in
-  # prerelease-extra.yml.
+  # prerelease-extra.yml. The arm64 Mac, Tier 1 too, is in macos.yml, except
+  # in a prerelease run: GitHub often has no Mac free, and a job it never
+  # starts fails the whole run it is in (#1107). `CI result` looks up how the
+  # Mac's job ended.
   check:
     name: ${{ matrix.target }}
     needs: changes
@@ -142,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.plan && '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"},{"target":"aarch64-apple-darwin","runner":"macos-26"},{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-gnu","runner":"ubuntu-26.04-arm"}]' || '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"},{"target":"aarch64-apple-darwin","runner":"macos-26"}]') }}
+        include: ${{ fromJSON(inputs.plan && '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"},{"target":"aarch64-apple-darwin","runner":"macos-26"},{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-gnu","runner":"ubuntu-26.04-arm"}]' || '[{"target":"x86_64-unknown-linux-musl","runner":"ubuntu-26.04"},{"target":"aarch64-unknown-linux-musl","runner":"ubuntu-26.04-arm"}]') }}
     permissions:
       contents: read
     uses: ./.github/workflows/check.yml
@@ -152,11 +155,6 @@ jobs:
       # The script tests on macOS only when the change touches the scripts
       # (#1068).
       script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
-      # GitHub is short of arm64 Macs and cancels a job it finds none for
-      # (#1107). That does not fail the run; a Mac job that ran and failed
-      # does (ci-result.sh). A prerelease run needs the Mac: a release is
-      # made from it.
-      may-not-start: ${{ matrix.target == 'aarch64-apple-darwin' && !inputs.plan }}
 
   # The workspace on Windows, without the stress harnesses. Both targets
   # are Tier 1 (ADR-0043), so a failure blocks a merge. A prerelease run
@@ -868,8 +866,9 @@ jobs:
     uses: ./.github/workflows/site.yml
 
   # The one check the main branch ruleset requires: passes when every job
-  # above succeeded or was skipped, or was the Mac's and never started
-  # (#1107; not in a prerelease run). It runs when a job it needs failed, but
+  # above succeeded or was skipped, and the Mac's job in macos.yml did not run
+  # and fail. It waits for that job when it is still running (#1107). It runs
+  # when a job it needs failed, but
   # not when the whole run was cancelled: with always() it then waited for a
   # runner, and the run that replaced the cancelled one waited for it.
   ci-result:
@@ -877,10 +876,12 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, web-app, deny-license-check, dependency-review, site]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # ci-result.sh waits up to 30 minutes for the Mac's job to start, and that
+    # job may take 60.
+    timeout-minutes: 100
     permissions:
       contents: read
-      # ci-result.sh asks how each check job ended.
+      # ci-result.sh asks how the Mac's job ended.
       actions: read
     steps:
       # A draft skipped every job, and skipped jobs pass. Fail instead: a
@@ -903,10 +904,14 @@ jobs:
       - id: result
         env:
           NEEDS: ${{ toJSON(needs) }}
-          MAC_MAY_NOT_START: ${{ !inputs.plan && '1' || '' }}
+          # A prerelease run has the Mac among its own jobs, and needs it: a
+          # release is made from it.
+          ASK_MAC: ${{ !inputs.plan && '1' || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: .github/scripts/ci-result.sh ${MAC_MAY_NOT_START:+--mac-may-not-start} "$NEEDS" >> "$GITHUB_OUTPUT"
+        run: .github/scripts/ci-result.sh ${ASK_MAC:+--ask-mac} "$NEEDS" >> "$GITHUB_OUTPUT"
       # A pull request run that built and passed records the tree it tested
       # (the pull request merged into main as main was then). When main has
       # not moved by the merge, the push of the merge brings the same tree,

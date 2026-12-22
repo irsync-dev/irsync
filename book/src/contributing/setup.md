@@ -251,7 +251,8 @@ workflow job that runs one of them installs uv first, at the version in
 ## Continuous integration
 
 The workflow in [`ci.yml`](../../../.github/workflows/ci.yml) runs on GitHub for every push to
-`main` and every pull request, on Linux, macOS and Windows. The workflow installs
+`main` and every pull request, on Linux and Windows, with the Mac beside it in
+[`macos.yml`](../../../.github/workflows/macos.yml). The workflow installs
 the tools; the checks themselves are in [`ci.sh`](../../../tools/ci.sh), one job there per job
 in the workflow, so the same script runs them on your machine:
 

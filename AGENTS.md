@@ -107,9 +107,12 @@ gh pr ready N    # fewer than three: start its CI
 - **A pull request that changes only Markdown, `book/` or `site/`** skips
   the builds and takes minutes: open it ready.
 - **A draft's red `CI result` is expected.** It is not a failure to fix.
-- **A Mac job that GitHub never started leaves the run green**, with a
-  warning (#1107). Do not run it again for that. A red one that did run is a
-  real failure. A prerelease run does need its Mac.
+- **The Mac's tests are a run of their own, `macOS`** (`macos.yml`, #1107).
+  When GitHub never started its Mac job, that run is red but CI stays green,
+  with a warning: do not run it again for that. When the Mac job ran and
+  failed, `CI result` fails too, and it is a real failure. To run it again:
+  first the macOS run's failed job, then `CI result`. A prerelease run does
+  need its Mac.
 - **Turn auto-merge on after `gh pr ready`**; GitHub refuses it on a draft.
   In a stack, mark the pull requests ready from the bottom up, like
   auto-merge.
@@ -403,8 +406,8 @@ cargo test -p irsync-netstress -- --include-ignored
 
 ## Things that trip people up
 
-- **CI runs on GitHub** (`.github/workflows/ci.yml`, Linux, macOS and
-  Windows) for every push to `main` and every pull request. Its jobs run
+- **CI runs on GitHub** (`.github/workflows/ci.yml`, Linux and Windows,
+  and `macos.yml`) for every push to `main` and every pull request. Its jobs run
   `tools/ci.sh` (its jobs are in `tools/ci.py`), so change a check there, not in the workflow. Run it locally
   first anyway: a macOS-only failure is cheaper to find here. Each
   target has a tier (`docs/adr/ADR-0043-target-tiers.md`). A pull
