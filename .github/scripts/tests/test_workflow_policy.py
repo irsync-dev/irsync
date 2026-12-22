@@ -318,7 +318,7 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(set(res["needs"]), set(j) - {"ci-result"})
 
     # Each target's tier (#683, docs/adr/ADR-0043-target-tiers.md) and its
-    # runner, as ci.yml's check job lists them.
+    # runner, as ci.yml's check job and macos.yml list them.
     TIER1 = {"x86_64-unknown-linux-musl": "ubuntu-26.04", "aarch64-unknown-linux-musl": "ubuntu-26.04-arm",
              "aarch64-apple-darwin": "macos-26"}
     TIER2 = {"x86_64-unknown-linux-gnu": "ubuntu-26.04", "aarch64-unknown-linux-gnu": "ubuntu-26.04-arm"}
@@ -333,39 +333,65 @@ class CiWorkflowTests(unittest.TestCase):
 
     def test_every_run_tests_tier_1_and_a_release_run_tier_2(self):
         release, other = self.check_matrices()
-        self.assertEqual(other, self.TIER1)
+        # macos.yml has the Mac: test_the_mac_runs_in_a_workflow_of_its_own.
+        self.assertEqual(other, {t: r for t, r in self.TIER1.items() if t != "aarch64-apple-darwin"})
         self.assertEqual(release, {**self.TIER1, **self.TIER2})
 
     def test_check_runs_check_yml(self):
         job = jobs(self.ci)["check"]
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
         self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}",
-                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}",
-                                       "may-not-start": "${{ matrix.target == 'aarch64-apple-darwin'"
-                                                        " && !inputs.plan }}"})
+                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
         self.assertIs(job["strategy"]["fail-fast"], False)
         # A failure blocks, in every tier this job runs.
         self.assertNotIn("allow-failure", job["with"])
         self.assertIn("check", jobs(self.ci)["ci-result"]["needs"])
 
-    def test_only_a_mac_that_never_started_leaves_a_run_green(self):
-        # The Mac's job may fail without failing the run (#1107), so only
-        # ci-result.sh stands between a real failure there and a merge.
-        check = load_workflows()["check.yml"]
-        inp = triggers(check)["workflow_call"]["inputs"]["may-not-start"]
-        self.assertEqual((inp["type"], inp["default"]), ("boolean", False))
-        job = jobs(check)["check"]
-        self.assertEqual(job["continue-on-error"], "${{ inputs.may-not-start }}")
-        # ci-result.sh finds the check jobs by these names.
-        self.assertEqual(job["name"], "${{ inputs.target }}")
-        self.assertEqual(jobs(self.ci)["check"]["name"], "${{ matrix.target }}")
+    def test_the_mac_runs_in_a_workflow_of_its_own(self):
+        # GitHub fails a whole run for a job it finds no runner for, so the
+        # Mac is not in ci.yml (#1107). Everything else is as ci.yml has it.
+        mac = load_workflows()["macos.yml"]
+        self.assertEqual(triggers(mac)["push"], triggers(self.ci)["push"])
+        self.assertEqual(triggers(mac)["pull_request"], triggers(self.ci)["pull_request"])
+        self.assertEqual(mac["concurrency"]["group"].removeprefix("macos-"),
+                         self.ci["concurrency"]["group"].removeprefix("ci-"))
+        ours, theirs = jobs(mac)["changes"], jobs(self.ci)["changes"]
+        self.assertEqual(ours["if"], theirs["if"])
+        self.assertEqual(ours["permissions"], theirs["permissions"])
+        decide, ci_decide = ([s for s in j["steps"] if s.get("id") == "changes"][0] for j in (ours, theirs))
+        self.assertEqual(decide["env"], ci_decide["env"])
+        for line in ("code-changed.sh", "already-tested.sh"):
+            call, ci_call = (re.search(r"\S+" + line + ".*", s["run"])[0] for s in (decide, ci_decide))
+            self.assertEqual(call, ci_call)
+        self.assertEqual(ours["steps"][1]["run"], ADR_CHECK)
+        job = jobs(mac)["check"]
+        self.assertEqual((job["needs"], job["if"]), ("changes", "needs.changes.outputs.code == 'true'"))
+        self.assertEqual(job["uses"], "./.github/workflows/check.yml")
+        self.assertEqual(job["with"], {"target": "aarch64-apple-darwin", "runner": self.TIER1["aarch64-apple-darwin"],
+                                       "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
+
+    def test_ci_result_asks_how_the_mac_ended(self):
+        # Only ci-result.sh stands between a failure on the Mac and a merge.
+        mac = load_workflows()["macos.yml"]
+        self.assertEqual(mac["run-name"], "macOS, ${{ github.event.pull_request.number && format('#{0}', "
+                                          "github.event.pull_request.number) || github.ref_name }}")
+        # It finds the job by these names.
+        self.assertEqual(jobs(mac)["check"]["name"], "aarch64-apple-darwin")
+        self.assertEqual(jobs(load_workflows()["check.yml"])["check"]["name"], "${{ inputs.target }}")
         res = jobs(self.ci)["ci-result"]
         self.assertEqual(res["permissions"], {"contents": "read", "actions": "read"})
         step = next(s for s in res["steps"] if s.get("id") == "result")
-        # A prerelease run needs the Mac: a release is made from it.
-        self.assertEqual(step["env"]["MAC_MAY_NOT_START"], "${{ !inputs.plan && '1' || '' }}")
-        self.assertIn("ci-result.sh ${MAC_MAY_NOT_START:+--mac-may-not-start}", step["run"])
-        # Such a run does not count as tested, so the push to main tests again.
+        # A prerelease run has the Mac itself and needs it: a release is made
+        # from it.
+        self.assertEqual(step["env"]["ASK_MAC"], "${{ !inputs.plan && '1' || '' }}")
+        self.assertIn("ci-result.sh ${ASK_MAC:+--ask-mac}", step["run"])
+        self.assertEqual(step["env"]["HEAD_SHA"], "${{ github.event.pull_request.head.sha || github.sha }}")
+        self.assertEqual(step["env"]["PR"], "${{ github.event.pull_request.number }}")
+        # Time for the Mac to start (30 looks, a minute apart) and to run.
+        mac_limit = jobs(load_workflows()["check.yml"])["check"]["timeout-minutes"]
+        self.assertGreaterEqual(res["timeout-minutes"], 30 + mac_limit)
+        # A run without its Mac does not count as tested, so the push to main
+        # tests again.
         tree = next(s for s in res["steps"] if s.get("id") == "tree")
         self.assertIn("steps.result.outputs.tested == 'true'", tree["if"])
 
@@ -374,8 +400,7 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(set(triggers(check)), {"workflow_call"})
         job = jobs(check)["check"]
         self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
-        # Only for the Mac: test_only_a_mac_that_never_started_leaves_a_run_green.
-        self.assertEqual(job["continue-on-error"], "${{ inputs.may-not-start }}")
+        self.assertNotIn("continue-on-error", job)
         self.assertNotIn("allow-failure", triggers(check)["workflow_call"]["inputs"])
         musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
         self.assertEqual(len(musl), 1)
@@ -487,9 +512,10 @@ class CiWorkflowTests(unittest.TestCase):
 
     def test_every_pull_request_workflow_skips_drafts(self):
         # The other workflows a pull request starts skip a draft as well
-        # (#1059): every job is skipped, a run starts when the draft is
-        # marked ready, and turning it back to draft cancels the one that
-        # runs. None of them is a required check, so skipping fails nothing.
+        # (#1059): every job is skipped, itself or with the one it needs, a run
+        # starts when the draft is marked ready, and turning it back to draft
+        # cancels the one that runs. None of them is a required check, so
+        # skipping fails nothing.
         draft = "${{ !github.event.pull_request.draft }}"
         for name, wf in load_workflows().items():
             on = triggers(wf)
@@ -503,7 +529,10 @@ class CiWorkflowTests(unittest.TestCase):
                                  "${{ github.event_name == 'pull_request' }}")
                 self.assertIn("github.event.pull_request.number", wf["concurrency"]["group"])
                 for job_name, job in jobs(wf).items():
-                    self.assertEqual(job.get("if"), draft, job_name)
+                    if job.get("needs"):
+                        self.assertNotRegex(job.get("if", ""), r"(always|cancelled|failure)\(\)")
+                    else:
+                        self.assertEqual(job.get("if"), draft, job_name)
 
     def test_pull_request_has_no_paths_ignore(self):
         on = triggers(self.ci)

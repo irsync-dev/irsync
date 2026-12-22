@@ -1,0 +1,91 @@
+# The checks on the arm64 Mac (check.yml, Tier 1 in
+# docs/adr/ADR-0043-target-tiers.md), for every change ci.yml tests. They are
+# not in ci.yml because GitHub is short of arm64 Macs: it cancels a job it
+# finds none for after about 15 minutes, and that fails the whole run the job
+# is in, whatever the job allows (#1107). Here only this run is then red.
+#
+# `CI result` in ci.yml finds this run (ci-result.py), waits for the Mac's job
+# and fails when it ran and did not pass. After running a failed job here
+# again, run `CI result` again too.
+#
+# A prerelease run (prerelease.yml) has the Mac in ci.yml itself and needs it.
+
+name: macOS
+# ci-result.py finds a pull request's run by this name.
+run-name: macOS, ${{ github.event.pull_request.number && format('#{0}', github.event.pull_request.number) || github.ref_name }}
+
+# The same triggers as ci.yml.
+on:
+  push:
+    branches: [main, 'release-*']
+    paths-ignore:
+      - '**/*.md'
+      - book/**
+      - site/**
+      - docs/adr/NEXT-ADR-NUM
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+# As in ci.yml: a new push to a pull request cancels the run before it, and on
+# main only the newest push waits behind the running one.
+concurrency:
+  group: macos-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Does this change need the Mac? Decided as ci.yml's `changes` job does,
+  # first the ADR numbers, so that a change CI stops at once takes no Mac.
+  changes:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      scripts: ${{ steps.changes.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the ADR numbers
+        run: python3 .github/scripts/tests/test_adr_numbers.py
+      # uv runs the Python programs (foo.py behind foo.sh, #389).
+      - name: Install uv
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            .github/scripts/code-changed.sh "$BASE" "$HEAD" "$BEFORE" "$PR" >> "$GITHUB_OUTPUT"
+          else
+            .github/scripts/already-tested.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    name: aarch64-apple-darwin
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+    with:
+      target: aarch64-apple-darwin
+      runner: macos-26
+      # The script tests only when the change touches the scripts (#1068).
+      script-tests: ${{ needs.changes.outputs.scripts == 'true' }}

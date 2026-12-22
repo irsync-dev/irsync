@@ -31,8 +31,9 @@ State lives in the JSON file named by FAKE_GH_STATE:
     actions/artifacts?name= lists, the run's head_sha from run_ids; and
     actions/runs/ID/artifacts, those of run ID)
   run_ids: {"ID": {"event", "path", "conclusion", "head_sha"}} (actions/runs/ID)
-  run_jobs: {"ID/ATTEMPT": [{"name", "conclusion", "runner_name", "steps"}, ...]}
-    (actions/runs/ID/attempts/ATTEMPT/jobs)
+  run_jobs: {"ID": [{"name", "conclusion", "runner_name", "steps"}, ...]}
+    (actions/runs/ID/jobs; a list of such lists gives one per call, and the
+    last one from then on)
   workflow_runs: [{"id", "event", "path", "conclusion", "head_sha",
     "head_branch", "pull_requests": [{"number": N}]}, ...] (what
     actions/workflows/NAME/runs?...&head_sha=SHA lists: those of NAME (path,
@@ -253,11 +254,13 @@ elif args[0] == "api":
         print(json.dumps({"artifacts": [
             {"name": a["name"], "expired": a.get("expired", False)}
             for a in state.get("artifacts", []) if a["run"] == run_id]}))
-    elif endpoint.startswith(f"repos/{repo}/actions/runs/") and "/attempts/" in endpoint:
-        run_id, _, attempt, what = endpoint.split("?")[0].split("/")[5:]
-        if what != "jobs" or f"{run_id}/{attempt}" not in state.get("run_jobs", {}):
+    elif endpoint.startswith(f"repos/{repo}/actions/runs/") and "/jobs?" in endpoint:
+        listed = state.get("run_jobs", {}).get(endpoint.split("/")[-2])
+        if listed is None:
             fail("gh: Not Found (HTTP 404)")
-        print(json.dumps({"jobs": state["run_jobs"][f"{run_id}/{attempt}"]}))
+        if listed and isinstance(listed[0], list):
+            listed = listed.pop(0) if len(listed) > 1 else listed[0]
+        print(json.dumps({"jobs": listed}))
     elif endpoint.startswith(f"repos/{repo}/actions/runs/"):
         run = state.get("run_ids", {}).get(endpoint.rsplit("/", 1)[1])
         if run is None:

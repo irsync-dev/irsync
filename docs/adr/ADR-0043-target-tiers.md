@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`, `area:packaging`, `os:freebsd`, `os:macos`, `os:windows`
 - **Issues:** [#683](https://github.com/irsync-dev/irsync/issues/683), [#692](https://github.com/irsync-dev/irsync/issues/692), [#696](https://github.com/irsync-dev/irsync/issues/696), [#718](https://github.com/irsync-dev/irsync/issues/718), [#1107](https://github.com/irsync-dev/irsync/issues/1107)
-- **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689)
+- **Pull requests:** [#689](https://github.com/irsync-dev/irsync/pull/689), [#1114](https://github.com/irsync-dev/irsync/pull/1114)
 - **Supersedes:** none
 
 ## Summary
@@ -68,7 +68,7 @@ were picked by runner rather than by what ships:
 ## Decision
 
 1. **The tiers and runners above.** This table is where a target's tier
-   is decided; `ci.yml`, `check.yml`, `prerelease*.yml`, `freebsd.yml`
+   is decided; `ci.yml`, `macos.yml`, `check.yml`, `prerelease*.yml`, `freebsd.yml`
    and `.github/scripts/tests/test_workflow_policy.py` follow it.
 2. **Each runner is the newest standard GitHub runner for its OS and CPU,
    named by its version.** Moving to a new OS version is then a change of
@@ -79,7 +79,7 @@ were picked by runner rather than by what ships:
    will offer: macOS 26 is the last macOS for Intel Macs.
 3. **One check, called per target.** `check.yml` runs `tools/ci.sh check`
    for one target on one runner. `ci.yml`'s `check` job calls it for Tier
-   1, and for Tier 2 too when `inputs.plan` is set: in the release gate
+   1 (`macos.yml` for the Mac, decision 8), and for Tier 2 too when `inputs.plan` is set: in the release gate
    (`vX.Y.Z`) and in a prerelease run (`prerelease`).
 4. **Tier 3 is built, not tested** (#696). `prerelease-extra.yml` runs
    the release build script (`packaging/dist/build.sh`) for
@@ -133,10 +133,13 @@ were picked by runner rather than by what ships:
    `main` runs the builds again. A prerelease run still needs the Mac, so
    nothing is released without its tests on macOS.
 
-   GitHub fails a whole run for such a job, so `check.yml` lets the Mac's
-   job fail (`continue-on-error`), and `ci-result.py` asks GitHub how it
-   really ended. **Bad:** when Macs stay scarce, a break on macOS can reach
-   `main` and show only in a later run or in the nightly prerelease run.
+   GitHub fails the whole run a job is in when it finds no runner for it,
+   even with `continue-on-error` (tried in [#1114](https://github.com/irsync-dev/irsync/pull/1114)). So the Mac's job is
+   in a workflow of its own, `macos.yml`, and `CI result` waits for that
+   run and looks up how the job ended. **Bad:** the macOS run itself still
+   turns red without a Mac, `CI result` holds a Linux runner while it
+   waits, and when Macs stay scarce, a break on macOS can reach `main` and
+   show only in a later run or in the nightly prerelease run.
 
 ## Approaches considered
 
