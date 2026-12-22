@@ -14,7 +14,10 @@ local run and CI run the same commands.
   check          formatting, the dev-setup and man page tests, clippy
                  with and without OpenTelemetry, every test including
                  the slow ones, the doc tests, and the check that the
-                 flags the book shows exist. On Windows (Git Bash)
+                 flags the book shows exist. On GitHub it leaves the
+                 clippy with all features to typecheck, and of the
+                 Linux jobs only the arm64 one runs the dev-setup and
+                 man page tests and cargo package. On Windows (Git Bash)
                  it runs formatting, one clippy run, the tests and doc
                  tests (the harnesses' end-to-end tests need Unix still,
                  and skip there), then a smoke run of filegen,
@@ -707,8 +710,11 @@ def workspace_crates():
     return names
 
 
-# The one target whose check job packs the crates on GitHub (#1065).
-GITHUB_PACK_TARGET = "aarch64-unknown-linux-musl"
+# The Linux target whose check job, on GitHub, runs what one Linux job is
+# enough for: the pack (#1065) and the Python tool tests (#1076), whose
+# results are the same on both. The arm64 job usually ends first; the x86_64
+# one is most often the one a run waits for.
+GITHUB_ONE_LINUX_TARGET = "aarch64-unknown-linux-musl"
 
 
 def remove_unpacked_crates(target):
@@ -799,7 +805,9 @@ def job_check():
     # your own still checks.
     if not (on_github and os_name == "Windows"):
         run([stand_in("tools/sync-fuzz-lock.sh"), "--check"])
-    if os_name != "Windows":
+    one_linux = os.environ.get("CARGO_BUILD_TARGET") == GITHUB_ONE_LINUX_TARGET
+    # On GitHub, of the two Linux jobs only the arm64 one (#1076).
+    if os_name != "Windows" and not (on_github and os_name == "Linux" and not one_linux):
         # Tests tools/dev-setup.sh and tools/build-man.sh. They are Python, so
         # no cargo command runs them. A missing pandoc or mandoc fails here
         # instead of skipping the man page tests.
@@ -817,15 +825,17 @@ def job_check():
     # every system a developer may run them on, in jobs that run anyway
     # (#720), the Intel Mac's Tier 3 run included since minisign 2 has a
     # build for it (#767). GitHub's Windows runners are the slowest, so there
-    # the windows-scripts job runs them beside this one, and typecheck runs
-    # this clippy for both Windows targets (#988).
+    # the windows-scripts job runs them beside this one (#988).
     # A change that touches no script leaves them to the workflows job too
     # (CI_SKIP_SCRIPT_TESTS, #1068).
     githubs_windows = on_github and os_name == "Windows"
     skip_scripts = os.environ.get("CI_SKIP_SCRIPT_TESTS") == "1"
     if os_name in ("Windows", "Darwin") and not githubs_windows and not skip_scripts:
         run(SCRIPT_TESTS)
-    if not githubs_windows:
+    # On GitHub the typecheck job runs this clippy for every platform, so
+    # the check jobs leave it out: first on Windows (#988), then on Linux
+    # and macOS (#1076). A machine of your own runs it.
+    if not on_github:
         run(["cargo", "clippy", "--locked", *scope, "--all-targets", "--all-features", *target_args,
              "--", "-D", "warnings"])
     show_free_space()
@@ -865,7 +875,7 @@ def job_check():
     # crate filled the disk (#490), on macOS it took eight minutes, and the
     # x86_64 Linux job is most often the one a run waits for, while the
     # arm64 one ends first (#1065). A Mac of your own runs it.
-    if (os.environ.get("CARGO_BUILD_TARGET") == GITHUB_PACK_TARGET if on_github
+    if (one_linux if on_github
             else os_name != "Windows"):
         # On GitHub, in a target folder outside target/, which the Rust cache
         # does not save. Each crate builds on its own there, so most of its

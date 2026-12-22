@@ -299,7 +299,10 @@ with and without OpenTelemetry, every test including those five slow ones
 (no other test is ignored), the doc tests, and the check that every flag the
 book, the landing page and the README show on an `irsync` command line
 exists (`site/tools/check.py --irsync BINARY`). It needs cargo-nextest,
-pandoc and mandoc.
+pandoc and mandoc. On GitHub, `check` leaves the clippy with all features
+to `typecheck`, and of the two Linux jobs only the arm64 one runs the
+tests of `tools/` and `cargo package` (#1065, #1076); your own run does
+all of it.
 
 `tools/ci.sh` with no job runs CI's other jobs too: `deny` (dependencies),
 `deny-license-check` (licenses for every platform; blocks a release only),
