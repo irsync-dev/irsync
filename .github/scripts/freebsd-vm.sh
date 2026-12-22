@@ -83,4 +83,8 @@ if [ -d freebsd-book/unix ]; then
     export IRSYNC_BOOK_DIR
 fi
 
-tools/ci.sh freebsd-build
+# Temporary (#1084): the sealed-manifest tests and a two-process trial, not the build.
+cargo build -q -p fileset --all-features
+cargo test -q -p fileset --all-features --no-fail-fast 2>&1 | grep -E "test result|FAILED|panicked|^---- |^failures" || true
+ROUNDS=40 .github/scripts/seal-probe.sh
+exit 1
