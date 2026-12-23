@@ -29,6 +29,7 @@ that the gate refuses, as long as DEDICATED_RUNNER_USERS names nobody the
 gate does not. Anything it cannot read means GitHub's runners; it says why
 on stderr and always exits 0.
 """
+import argparse
 import json
 import os
 import re
@@ -73,6 +74,8 @@ def why_not(env):
 
 
 def main():
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     reason = why_not(os.environ)
     if reason is not None:
         print(f"dedicated runners: no ({reason})", file=sys.stderr)
