@@ -17,7 +17,7 @@
 #
 # When a core maintainer starts it by hand, it builds on a dedicated FreeBSD
 # runner, without a VM; a call from prerelease-extra.yml always takes
-# GitHub's VM (DRAFT-1119-dedicated-runners).
+# GitHub's VM (ADR-0066-dedicated-runners).
 #
 # It must never start on a push or a pull request, and never become part of
 # `CI result` (ci.yml) or of a release. test_workflow_policy.py checks this.
@@ -76,7 +76,7 @@ jobs:
       contents: read
 
   # A dedicated FreeBSD runner for a core maintainer's run by hand, else
-  # GitHub's VM (DRAFT-1119-dedicated-runners).
+  # GitHub's VM (ADR-0066-dedicated-runners).
   runners:
     runs-on: ubuntu-latest
     timeout-minutes: 10

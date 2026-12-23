@@ -90,7 +90,7 @@ jobs:
       site: ${{ steps.changes.outputs.site }}
       scripts: ${{ steps.changes.outputs.scripts }}
       # Whether this run may use the dedicated runners, and their labels
-      # (DRAFT-1119-dedicated-runners). Empty, so GitHub's runners, when the
+      # (ADR-0066-dedicated-runners). Empty, so GitHub's runners, when the
       # step does not run.
       dedicated: ${{ steps.runners.outputs.dedicated }}
       large: ${{ steps.runners.outputs.large }}
@@ -113,7 +113,7 @@ jobs:
           tool: uv@0.13.8
           fallback: none
       # A core maintainer's run goes to the dedicated runners, everyone
-      # else's to GitHub's (DRAFT-1119-dedicated-runners). The variables are
+      # else's to GitHub's (ADR-0066-dedicated-runners). The variables are
       # the repository's; a prerelease run always takes GitHub's runners.
       - id: runners
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -168,7 +168,7 @@ jobs:
     with:
       target: ${{ matrix.target }}
       # x86_64 Linux on a dedicated runner for a core maintainer's run
-      # (DRAFT-1119-dedicated-runners); check.yml takes the JSON list.
+      # (ADR-0066-dedicated-runners); check.yml takes the JSON list.
       runner: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || matrix.runner }}
       # The script tests on macOS only when the change touches the scripts
       # (#1068).
@@ -217,7 +217,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           # "-src" since the cache holds registry/src (below): the setting is
           # not part of rust-cache's key, so the old cache would match fully
@@ -385,7 +385,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           key: typecheck
       # uv runs tools/typecheck-target.py.
@@ -519,7 +519,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           key: release-build-${{ matrix.target }}
       # Newer Windows runner images have no unzip, which install-action needs
@@ -738,7 +738,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           workspaces: fuzz
       # install-action has no release binary of its own for cargo-fuzz;
@@ -795,7 +795,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           workspaces: web
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

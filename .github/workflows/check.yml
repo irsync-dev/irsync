@@ -84,7 +84,7 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (DRAFT-1119-dedicated-runners).
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
           prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           key: ${{ inputs.target }}
       # uv runs the Python programs (tools/*.py) and fetches the Python

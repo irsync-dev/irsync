@@ -1655,7 +1655,7 @@ CI_RESULT = os.path.join(SCRIPTS, "ci-result.sh")
 
 class DedicatedRunnersTests(unittest.TestCase):
     """dedicated-runners.sh: may this run use the dedicated runners
-    (DRAFT-1119-dedicated-runners)? Only if a core maintainer is behind all
+    (ADR-0066-dedicated-runners)? Only if a core maintainer is behind all
     of it."""
 
     LARGE = ["self-hosted", "zrh", "debian-13", "amd64", "large"]
