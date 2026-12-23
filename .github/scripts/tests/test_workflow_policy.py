@@ -340,7 +340,7 @@ class CiWorkflowTests(unittest.TestCase):
     def test_check_runs_check_yml(self):
         job = jobs(self.ci)["check"]
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
-        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}",
+        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": DedicatedRunnerTests.CHECK_RUNNER,
                                        "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
         self.assertIs(job["strategy"]["fail-fast"], False)
         # A failure blocks, in every tier this job runs.
@@ -399,7 +399,7 @@ class CiWorkflowTests(unittest.TestCase):
         check = load_workflows()["check.yml"]
         self.assertEqual(set(triggers(check)), {"workflow_call"})
         job = jobs(check)["check"]
-        self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
+        self.assertEqual(job["runs-on"], DedicatedRunnerTests.CHECK_YML_RUNS_ON)
         self.assertNotIn("continue-on-error", job)
         self.assertNotIn("allow-failure", triggers(check)["workflow_call"]["inputs"])
         musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
@@ -1026,6 +1026,86 @@ class CiWorkflowTests(unittest.TestCase):
                 if (name, job_name) != ("nightly.yml", "coverage"):
                     self.assertFalse(any(step_uses(s, "codecov/codecov-action") for s in other.get("steps", [])),
                                      f"{name}: {job_name}")
+
+
+def dedicated_runs_on(size, fallback, needs="changes"):
+    """runs-on of a job that a core maintainer's run sends to the dedicated
+    runners (DRAFT-1119-dedicated-runners), else to fallback, its own GitHub
+    runner."""
+    return (f"${{{{ needs.{needs}.outputs.dedicated == 'true' && "
+            f"fromJSON(needs.{needs}.outputs.{size}) || '{fallback}' }}}}")
+
+
+class DedicatedRunnerTests(unittest.TestCase):
+    """Core maintainers' jobs on the dedicated runners
+    (DRAFT-1119-dedicated-runners): ci.yml's changes job decides, and only
+    these jobs follow it."""
+
+    MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("small", "ubuntu-26.04"),
+             "workflows": ("small", "ubuntu-latest"), "shellcheck": ("small", "ubuntu-latest"),
+             "deny": ("small", "ubuntu-latest"), "deny-license-check": ("small", "ubuntu-latest"),
+             "web-app": ("small", "ubuntu-latest")}
+    # The matrix jobs move their x86_64 Linux entry only.
+    X86_64 = ("needs.changes.outputs.dedicated == 'true' && "
+              "matrix.target == 'x86_64-unknown-linux-musl'")
+    CHECK_RUNNER = f"${{{{ {X86_64} && needs.changes.outputs.large || matrix.runner }}}}"
+    RELEASE_BUILD_RUNS_ON = (f"${{{{ {X86_64} && fromJSON(needs.changes.outputs.large) "
+                             "|| matrix.runner }}")
+    CHECK_YML_RUNS_ON = ("${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) "
+                         "|| inputs.runner }}")
+    WORDS = re.compile(r"self-hosted|outputs\.(dedicated|large|small|freebsd)\b")
+
+    def setUp(self):
+        self.ci = load_workflows()["ci.yml"]
+
+    def test_changes_runs_the_rule(self):
+        changes = jobs(self.ci)["changes"]
+        (step,) = [s for s in changes["steps"] if s.get("id") == "runners"]
+        self.assertEqual(step["run"].strip(),
+                         '.github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"')
+        self.assertEqual(step["env"], {
+            "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
+            "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
+            "NOT_DEDICATED": "${{ inputs.plan && '1' || '' }}"})
+        # The program is in the checkout, which only these events have.
+        self.assertEqual(step["if"], "github.event_name == 'pull_request' || "
+                                     "github.event_name == 'push'")
+        ids = [s.get("id") for s in changes["steps"]]
+        self.assertLess(ids.index("runners"), ids.index("changes"))
+        for name in ("dedicated", "large", "small"):
+            self.assertEqual(changes["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
+
+    def test_changes_and_ci_result_stay_on_github(self):
+        # They must run when the dedicated runners are down.
+        for name in ("changes", "ci-result"):
+            self.assertEqual(jobs(self.ci)[name]["runs-on"], "ubuntu-latest")
+
+    def test_moved_jobs(self):
+        for name, (size, fallback) in self.MOVED.items():
+            with self.subTest(name):
+                job = jobs(self.ci)[name]
+                self.assertEqual(job["runs-on"], dedicated_runs_on(size, fallback))
+                self.assertIn("changes", job["needs"] if isinstance(job["needs"], list)
+                              else [job["needs"]])
+
+    def test_matrix_jobs_move_x86_64_linux_only(self):
+        self.assertEqual(jobs(self.ci)["check"]["with"]["runner"], self.CHECK_RUNNER)
+        self.assertEqual(jobs(self.ci)["release-build"]["runs-on"], self.RELEASE_BUILD_RUNS_ON)
+
+    def test_check_yml_takes_a_list_or_a_name(self):
+        # A JSON list from ci.yml, a plain name from macos.yml.
+        job = jobs(load_workflows()["check.yml"])["check"]
+        self.assertEqual(job["runs-on"], self.CHECK_YML_RUNS_ON)
+
+    def test_no_other_job_uses_the_dedicated_runners(self):
+        allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build")}
+        allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd")}
+        for wf_name, wf in load_workflows().items():
+            for name, job in jobs(wf).items():
+                if (wf_name, name) in allowed:
+                    continue
+                with self.subTest(f"{wf_name} {name}"):
+                    self.assertIsNone(self.WORDS.search(yaml.safe_dump(job)))
 
 
 def dist_config():
