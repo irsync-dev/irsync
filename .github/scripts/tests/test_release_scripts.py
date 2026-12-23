@@ -33,6 +33,7 @@ FORMULA_CHANNEL = os.path.join(SCRIPTS, "formula-channel.sh")
 FORMULA = os.path.join(HERE, "fixtures", "irsync.rb")
 MACOS_SIGNATURE = os.path.join(SCRIPTS, "macos-signature.sh")
 CONTAINER_TAGS = os.path.join(SCRIPTS, "container-tags.sh")
+DEDICATED = os.path.join(SCRIPTS, "dedicated-runners.sh")
 HEADING = "## What's changed"
 # What GitHub's generate-notes returns: its own heading, then the list.
 CHANGES = "* a change by @someone\n\n**Full Changelog**: https://example.com/compare"
@@ -1650,6 +1651,117 @@ class ChangelogTests(unittest.TestCase):
 
 CODE_CHANGED = os.path.join(SCRIPTS, "code-changed.sh")
 CI_RESULT = os.path.join(SCRIPTS, "ci-result.sh")
+
+
+class DedicatedRunnersTests(unittest.TestCase):
+    """dedicated-runners.sh: may this run use the dedicated runners
+    (DRAFT-1119-dedicated-runners)? Only if a core maintainer is behind all
+    of it."""
+
+    LARGE = ["self-hosted", "zrh", "debian-13", "amd64", "large"]
+    SMALL = ["self-hosted", "zrh", "debian-13", "amd64", "small"]
+    FREEBSD = ["self-hosted", "zrh", "freebsd-14", "amd64", "large"]
+    REPO = "owner/repo"
+
+    def pull_request(self, author="core", head="owner/repo"):
+        return {"pull_request": {"user": {"login": author},
+                                 "head": {"repo": {"full_name": head}}}}
+
+    def run_rule(self, event_name="push", event=None, actor="core", triggering="core",
+                 users="core, other", switch=None, not_dedicated="", event_text=None,
+                 repo="Owner/Repo"):
+        """(the output as a dict, stderr)."""
+        folder = tempfile.mkdtemp(prefix="event-")
+        self.addCleanup(remove_tree, folder)
+        path = os.path.join(folder, "event.json")
+        if event_text is not None or event is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(event_text if event_text is not None else json.dumps(event))
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GITHUB_", "DEDICATED_", "NOT_DEDICATED"))}
+        env.update(GITHUB_EVENT_NAME=event_name, GITHUB_EVENT_PATH=path,
+                   GITHUB_ACTOR=actor, GITHUB_TRIGGERING_ACTOR=triggering,
+                   GITHUB_REPOSITORY=repo, NOT_DEDICATED=not_dedicated)
+        if users is not None:
+            env["DEDICATED_RUNNER_USERS"] = users
+        if switch is not None:
+            env["DEDICATED_RUNNERS"] = switch
+        r = run_program([DEDICATED], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual([line.split("=", 1)[0] for line in lines],
+                         ["dedicated", "large", "small", "freebsd"])
+        return dict(line.split("=", 1) for line in lines), r.stderr
+
+    def dedicated(self, *args, **kw):
+        out, _ = self.run_rule(*args, **kw)
+        self.assertIn(out["dedicated"], ("true", "false"))
+        return out["dedicated"] == "true"
+
+    def test_push_by_a_core_maintainer(self):
+        out, _ = self.run_rule(event={})
+        self.assertEqual(out["dedicated"], "true")
+        self.assertEqual(json.loads(out["large"]), self.LARGE)
+        self.assertEqual(json.loads(out["small"]), self.SMALL)
+        self.assertEqual(json.loads(out["freebsd"]), self.FREEBSD)
+
+    def test_labels_also_when_not_dedicated(self):
+        # Each job falls back to its own GitHub runner; the labels never change.
+        out, _ = self.run_rule(event={}, actor="x")
+        self.assertEqual(out["dedicated"], "false")
+        self.assertEqual(json.loads(out["large"]), self.LARGE)
+
+    def test_own_pull_request(self):
+        self.assertTrue(self.dedicated("pull_request", self.pull_request()))
+
+    def test_outsiders_pull_request_started_by_a_core_maintainer(self):
+        self.assertFalse(self.dedicated("pull_request", self.pull_request(author="x")))
+
+    def test_pull_request_from_a_fork(self):
+        self.assertFalse(self.dedicated("pull_request", self.pull_request(head="core/repo")))
+
+    def test_somebody_else_behind_the_run(self):
+        self.assertFalse(self.dedicated(event={}, triggering="x"))
+        self.assertFalse(self.dedicated(event={}, actor="x"))
+        self.assertFalse(self.dedicated("pull_request", self.pull_request(), triggering="x"))
+
+    def test_the_list(self):
+        self.assertTrue(self.dedicated(event={}, actor="CORE", triggering="Core",
+                                       users=" Other ,,core "))
+        self.assertTrue(self.dedicated(event={}, users="other core"))
+        self.assertFalse(self.dedicated(event={}, users="cor"))
+        self.assertFalse(self.dedicated(event={}, users="corex"))
+        self.assertFalse(self.dedicated(event={}, users=""))
+        self.assertFalse(self.dedicated(event={}, users=None))
+
+    def test_the_switch(self):
+        self.assertFalse(self.dedicated(event={}, switch=" OFF "))
+        self.assertTrue(self.dedicated(event={}, switch="on"))
+        self.assertTrue(self.dedicated(event={}, switch=""))
+
+    def test_prerelease_runs_stay_on_github(self):
+        self.assertFalse(self.dedicated(event={}, not_dedicated="1"))
+
+    def test_started_by_hand(self):
+        self.assertTrue(self.dedicated("workflow_dispatch", {}))
+
+    def test_other_events_stay_on_github(self):
+        for name in ("schedule", "workflow_run", "merge_group", "pull_request_target",
+                     "issue_comment", "workflow_call", "", "PUSH"):
+            self.assertFalse(self.dedicated(name, self.pull_request()), name)
+
+    def test_an_unreadable_event_stays_on_github(self):
+        self.assertFalse(self.dedicated("pull_request"))  # no file
+        for text in ("<html>", "[]", '{"pull_request": []}',
+                     '{"pull_request": {"user": null, "head": {"repo": {"full_name": "owner/repo"}}}}',
+                     '{"pull_request": {"user": {"login": "core"}, "head": {"repo": null}}}'):
+            self.assertFalse(self.dedicated("pull_request", event_text=text), text)
+
+    def test_no_says_why(self):
+        _, err = self.run_rule(event={}, actor="x")
+        self.assertTrue(err.startswith("dedicated runners: no ("), err)
+        _, err = self.run_rule(event={})
+        self.assertEqual(err, "")
 
 
 class CodeChangedTests(unittest.TestCase):
