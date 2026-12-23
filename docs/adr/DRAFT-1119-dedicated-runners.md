@@ -69,8 +69,11 @@ A job runs on a dedicated runner only if all of these hold:
 
 - the dedicated runners are on: the repository variable
   `DEDICATED_RUNNERS` is not `off`;
-- the run is not a prerelease run (`inputs.plan` is not set);
-- the event is `push` or `pull_request`;
+- the run is not a prerelease run (`inputs.plan` is not set), and not a
+  call of `freebsd.yml` from `prerelease-extra.yml`;
+- the event is `push`, `pull_request` or `workflow_dispatch` (a
+  hand-started `freebsd.yml`; `ci.yml` only sees it inside a prerelease
+  run, which the line before sends to GitHub);
 - `github.actor` and `github.triggering_actor` are core maintainers;
 - for a pull request, its author is a core maintainer and its head branch
   is in this repository, not in a fork.
@@ -91,18 +94,25 @@ gate's allow list.
 A new program, `.github/scripts/dedicated-runners.py` with its `.sh` and
 `.cmd` wrappers like the other scripts, applies the rule. It reads the
 event from `GITHUB_EVENT_PATH` and the rest from the environment, and
-prints three lines for `$GITHUB_OUTPUT`, each a JSON value for
-`runs-on`:
+prints four lines for `$GITHUB_OUTPUT`:
 
 ```
+dedicated=true
 large=["self-hosted","zrh","debian-13","amd64","large"]
 small=["self-hosted","zrh","debian-13","amd64","small"]
 freebsd=["self-hosted","zrh","freebsd-14","amd64","large"]
 ```
 
-or, when the rule says GitHub, `"ubuntu-26.04"` for `large` and
-`small`, and `"ubuntu-26.04"` for `freebsd` (the VM build). It never
-fails: on anything it cannot read, it prints GitHub's runners and says
+`dedicated` is `false` when the rule says GitHub; the labels are always
+the same. A moved job takes the labels when `dedicated` is `true`, and
+otherwise the GitHub runner it names today, so nothing changes for runs on
+GitHub's runners:
+
+```
+runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
+```
+
+The program never fails: on anything it cannot read, it says `false` and
 why on stderr.
 
 `changes` runs it as a step of its own and passes its three lines on as
