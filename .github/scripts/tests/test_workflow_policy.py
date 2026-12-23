@@ -289,6 +289,28 @@ class RustCacheSaveTests(unittest.TestCase):
         self.assertGreater(found, 0)
 
 
+class RustCachePrefixTests(unittest.TestCase):
+    def test_dedicated_runners_keep_caches_of_their_own(self):
+        # A Debian runner must not restore what an Ubuntu one built, or the
+        # other way round: rust-cache's key names the OS (Linux), not the
+        # system (DRAFT-1119-dedicated-runners). GitHub's runners keep the
+        # default prefix, so their caches stay as they are.
+        found = 0
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                for s in job.get("steps", []):
+                    if not step_uses(s, "Swatinem/rust-cache"):
+                        continue
+                    found += 1
+                    with self.subTest(workflow=name, job=job_id):
+                        self.assertEqual(s.get("with", {}).get("prefix-key"), RUST_CACHE_PREFIX)
+        self.assertGreater(found, 0)
+
+
+RUST_CACHE_PREFIX = ("${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' "
+                     "|| 'v0-rust' }}")
+
+
 class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
@@ -1104,6 +1126,12 @@ class DedicatedRunnerTests(unittest.TestCase):
             for name, job in jobs(wf).items():
                 if (wf_name, name) in allowed:
                     continue
+                # The cache prefix names self-hosted runners everywhere
+                # (RustCachePrefixTests); it picks no runner.
+                job = json.loads(json.dumps(job))
+                for s in job.get("steps", []):
+                    if step_uses(s, "Swatinem/rust-cache"):
+                        s["with"].pop("prefix-key", None)
                 with self.subTest(f"{wf_name} {name}"):
                     self.assertIsNone(self.WORDS.search(yaml.safe_dump(job)))
 
@@ -1825,7 +1853,10 @@ class FreeBsdTests(unittest.TestCase):
             "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
             "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
             # A call has the caller's workflow_ref.
-            "NOT_DEDICATED": "${{ !contains(github.workflow_ref, '/freebsd.yml@') && '1' || '' }}"})
+            # A run on another ref builds code nobody vetted for root on
+            # the runner, maybe from a fork: GitHub's VM.
+            "NOT_DEDICATED": "${{ (!contains(github.workflow_ref, '/freebsd.yml@') "
+                             "|| inputs.ref != '') && '1' || '' }}"})
         self.assertEqual(set(jobs(self.wf())["freebsd"]["needs"]), {"book", "runners"})
 
     def test_two_build_forms(self):
