@@ -1777,7 +1777,7 @@ class FreeBsdTests(unittest.TestCase):
         job = jobs(self.wf())["freebsd"]
         self.assertEqual({e["arch"]: e["target"] for e in job["strategy"]["matrix"]["include"]},
                          {"x86_64": "x86_64-unknown-freebsd"})
-        self.assertEqual(job["runs-on"], "ubuntu-26.04")
+        self.assertEqual(job["runs-on"], dedicated_runs_on("freebsd", "ubuntu-26.04", "runners"))
         self.assertIs(job["strategy"]["fail-fast"], False)
         self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure || false }}")
 
@@ -1803,6 +1803,49 @@ class FreeBsdTests(unittest.TestCase):
                   if "This version has no FreeBSD build" in s.get("run", "")]
         self.assertEqual(len(guards), 1)
         self.assertLess(guards[0], vm)
+
+    # When a core maintainer starts it by hand, it builds on a dedicated
+    # FreeBSD runner (DRAFT-1119-dedicated-runners); a call from
+    # prerelease-extra.yml, which builds what is shipped, takes GitHub's VM.
+    DEDICATED = "needs.runners.outputs.dedicated == 'true'"
+    ON_THE_RUNNER = "sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh"
+
+    def test_runners_job(self):
+        job = jobs(self.wf())["runners"]
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertNotIn("permissions", job)  # the workflow's: contents: read
+        self.assertLessEqual(job["timeout-minutes"], 10)
+        self.assertEqual(set(job["outputs"]), {"dedicated", "freebsd"})
+        (checkout,) = [s for s in job["steps"] if step_uses(s, "actions/checkout")]
+        # The rule of this workflow's own commit, not of the ref it builds.
+        self.assertEqual(checkout["with"], {"persist-credentials": False})
+        (rule,) = [s for s in job["steps"] if "dedicated-runners.sh" in s.get("run", "")]
+        self.assertEqual(rule["run"].strip(), '.github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"')
+        self.assertEqual(rule["env"], {
+            "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
+            "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
+            # A call has the caller's workflow_ref.
+            "NOT_DEDICATED": "${{ !contains(github.workflow_ref, '/freebsd.yml@') && '1' || '' }}"})
+        self.assertEqual(set(jobs(self.wf())["freebsd"]["needs"]), {"book", "runners"})
+
+    def test_two_build_forms(self):
+        vm = self.step_using("vmactions/freebsd-vm")
+        self.assertEqual(vm["if"], f"!({self.DEDICATED})")
+        (here,) = [s for s in self.steps() if "freebsd-vm.sh" in s.get("run", "")
+                   and "sudo" in s["run"]]
+        self.assertEqual(here["if"], self.DEDICATED)
+        self.assertEqual(here["run"].strip(), self.ON_THE_RUNNER)
+
+    def test_files_go_back_to_the_runner_user(self):
+        # The script writes freebsd-out/ and freebsd-monitor/ as root; the
+        # next job's checkout must be able to delete them.
+        (back,) = [s for s in self.steps() if "chown" in s.get("run", "")]
+        self.assertEqual(back["if"], f"always() && {self.DEDICATED}")
+        self.assertEqual(back["run"].strip(), 'sudo chown -R "$(id -u):$(id -g)" .')
+        steps = self.steps()
+        self.assertGreater(steps.index(back), steps.index(self.step_using("vmactions/freebsd-vm")))
+        self.assertLess(steps.index(back), [i for i, s in enumerate(steps)
+                                            if step_uses(s, "actions/upload-artifact")][0])
 
     def test_vm_runs_the_script(self):
         with_ = self.step_using("vmactions/freebsd-vm")["with"]
