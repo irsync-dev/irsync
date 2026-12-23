@@ -118,7 +118,7 @@ gh pr ready N    # fewer than three: start its CI
   first the macOS run's failed job, then `CI result`. A prerelease run does
   need its Mac.
 - **A core maintainer's runs use dedicated runners** for the x86_64 Linux
-  jobs and the short checks (DRAFT-1119-dedicated-runners): the repository
+  jobs and the short checks (ADR-0066-dedicated-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
   on GitHub's runners as above. Those runs take fewer of GitHub's slots,
   but the rule of three still holds. When the dedicated runners are down,

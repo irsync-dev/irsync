@@ -4,7 +4,7 @@
 # dependencies = []
 # ///
 """Says whether this run may use the dedicated runners
-(docs/adr/DRAFT-1119-dedicated-runners.md), as four lines ready for
+(docs/adr/ADR-0066-dedicated-runners.md), as four lines ready for
 $GITHUB_OUTPUT:
 
     dedicated=true or dedicated=false

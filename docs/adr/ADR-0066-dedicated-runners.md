@@ -1,4 +1,4 @@
-# DRAFT: Core maintainers' CI jobs on dedicated runners
+# ADR-0066: Core maintainers' CI jobs on dedicated runners
 
 - **Status:** Accepted
 - **Date:** 2026-12-23

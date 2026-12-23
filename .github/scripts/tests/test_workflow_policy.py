@@ -293,7 +293,7 @@ class RustCachePrefixTests(unittest.TestCase):
     def test_dedicated_runners_keep_caches_of_their_own(self):
         # A Debian runner must not restore what an Ubuntu one built, or the
         # other way round: rust-cache's key names the OS (Linux), not the
-        # system (DRAFT-1119-dedicated-runners). GitHub's runners keep the
+        # system (ADR-0066-dedicated-runners). GitHub's runners keep the
         # default prefix, so their caches stay as they are.
         found = 0
         for name, wf in load_workflows().items():
@@ -1052,7 +1052,7 @@ class CiWorkflowTests(unittest.TestCase):
 
 def dedicated_runs_on(size, fallback, needs="changes"):
     """runs-on of a job that a core maintainer's run sends to the dedicated
-    runners (DRAFT-1119-dedicated-runners), else to fallback, its own GitHub
+    runners (ADR-0066-dedicated-runners), else to fallback, its own GitHub
     runner."""
     return (f"${{{{ needs.{needs}.outputs.dedicated == 'true' && "
             f"fromJSON(needs.{needs}.outputs.{size}) || '{fallback}' }}}}")
@@ -1060,7 +1060,7 @@ def dedicated_runs_on(size, fallback, needs="changes"):
 
 class DedicatedRunnerTests(unittest.TestCase):
     """Core maintainers' jobs on the dedicated runners
-    (DRAFT-1119-dedicated-runners): ci.yml's changes job decides, and only
+    (ADR-0066-dedicated-runners): ci.yml's changes job decides, and only
     these jobs follow it."""
 
     MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("small", "ubuntu-26.04"),
@@ -1833,7 +1833,7 @@ class FreeBsdTests(unittest.TestCase):
         self.assertLess(guards[0], vm)
 
     # When a core maintainer starts it by hand, it builds on a dedicated
-    # FreeBSD runner (DRAFT-1119-dedicated-runners); a call from
+    # FreeBSD runner (ADR-0066-dedicated-runners); a call from
     # prerelease-extra.yml, which builds what is shipped, takes GitHub's VM.
     DEDICATED = "needs.runners.outputs.dedicated == 'true'"
     ON_THE_RUNNER = "sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh"
