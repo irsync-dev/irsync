@@ -89,6 +89,12 @@ jobs:
       release: ${{ steps.changes.outputs.release }}
       site: ${{ steps.changes.outputs.site }}
       scripts: ${{ steps.changes.outputs.scripts }}
+      # Whether this run may use the dedicated runners, and their labels
+      # (DRAFT-1119-dedicated-runners). Empty, so GitHub's runners, when the
+      # step does not run.
+      dedicated: ${{ steps.runners.outputs.dedicated }}
+      large: ${{ steps.runners.outputs.large }}
+      small: ${{ steps.runners.outputs.small }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -106,6 +112,16 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
+      # A core maintainer's run goes to the dedicated runners, everyone
+      # else's to GitHub's (DRAFT-1119-dedicated-runners). The variables are
+      # the repository's; a prerelease run always takes GitHub's runners.
+      - id: runners
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          DEDICATED_RUNNERS: ${{ vars.DEDICATED_RUNNERS }}
+          DEDICATED_RUNNER_USERS: ${{ vars.DEDICATED_RUNNER_USERS }}
+          NOT_DEDICATED: ${{ inputs.plan && '1' || '' }}
+        run: .github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -151,7 +167,9 @@ jobs:
     uses: ./.github/workflows/check.yml
     with:
       target: ${{ matrix.target }}
-      runner: ${{ matrix.runner }}
+      # x86_64 Linux on a dedicated runner for a core maintainer's run
+      # (DRAFT-1119-dedicated-runners); check.yml takes the JSON list.
+      runner: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || matrix.runner }}
       # The script tests on macOS only when the change touches the scripts
       # (#1068).
       script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
@@ -341,7 +359,7 @@ jobs:
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-26.04
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-26.04' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -410,7 +428,7 @@ jobs:
     name: release build ${{ matrix.target }}
     needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -552,7 +570,7 @@ jobs:
   # number stops it.
   workflows:
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -605,7 +623,7 @@ jobs:
   # wrong ADR number stops it.
   shellcheck:
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -651,7 +669,7 @@ jobs:
   deny:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -681,7 +699,7 @@ jobs:
   fuzz-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.large) || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -742,7 +760,7 @@ jobs:
   web-app:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -808,7 +826,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     continue-on-error: ${{ !inputs.plan }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read

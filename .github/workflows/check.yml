@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       runner:
-        description: The runner label
+        description: A runner label, or a JSON list of labels (a dedicated runner)
         type: string
         required: true
       script-tests:
@@ -38,7 +38,7 @@ env:
 jobs:
   check:
     name: ${{ inputs.target }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) || inputs.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
