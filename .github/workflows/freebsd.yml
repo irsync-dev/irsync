@@ -98,7 +98,9 @@ jobs:
           DEDICATED_RUNNERS: ${{ vars.DEDICATED_RUNNERS }}
           DEDICATED_RUNNER_USERS: ${{ vars.DEDICATED_RUNNER_USERS }}
           # Called, it has the caller's workflow_ref.
-          NOT_DEDICATED: ${{ !contains(github.workflow_ref, '/freebsd.yml@') && '1' || '' }}
+          # A run on another ref builds code nobody vetted for root on the
+          # runner, maybe from a fork: GitHub's VM.
+          NOT_DEDICATED: ${{ (!contains(github.workflow_ref, '/freebsd.yml@') || inputs.ref != '') && '1' || '' }}
         run: .github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"
 
   freebsd:

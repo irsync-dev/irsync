@@ -154,18 +154,31 @@ restores from and saves to GitHub's cache, under the same keys.
 
 ### 4. FreeBSD
 
-`freebsd.yml` has no `changes` job. A first job of its own runs the same
-program, and passes it on to the build job. It treats a call from
-`prerelease-extra.yml` like a prerelease run: GitHub's VM.
+`freebsd.yml` has no `changes` job. A first job of its own, `runners`,
+runs the same program from the workflow's own commit (not from the ref it
+builds), and passes its answer on to the build job. Two cases take
+GitHub's VM whatever the rule says:
+
+- a call from `prerelease-extra.yml`, which builds what is shipped;
+- a run with `ref` set: that ref may hold code nobody vetted, even a fork's
+  pull request (`refs/pull/N/head`), and the build runs as root. To build
+  a branch on the dedicated runner, start the run on that branch
+  (`gh workflow run freebsd.yml --ref BRANCH`) and leave `ref` empty.
 
 On a dedicated FreeBSD runner the build job does not start a VM. It runs
-`sudo .github/scripts/freebsd-vm.sh` on the runner itself: as root the
-script installs its packages, makes its user `ci` and builds in that
-user's home, as it does in the VM. It already runs safely a second time
-on the same machine: it keeps an existing user `ci` and removes the old
-build folder first. The steps before and after (the book,
-the monitor's summary, the upload) stay the same; only the VM step has
-two forms, one per runner.
+`sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh` on
+the runner itself: as root the script installs its packages, makes its
+user `ci` and builds in that user's home, as it does in the VM. It already
+runs safely a second time on the same machine: it keeps an existing user
+`ci` and removes the old build folder first. Its `kldload nullfs` and
+`sysctl vfs.usermount=1` stay in effect on the runner; that gives a job
+nothing it lacks, as every job has `sudo` there.
+
+The script writes `freebsd-out/` and `freebsd-monitor/` as root, so a step
+after the build gives the work folder back to the runner's user: the
+runner is not wiped, and the next job's checkout must be able to delete
+them. The steps before and after (the book, the monitor's summary, the
+upload) stay the same; only the build step has two forms, one per runner.
 
 ### 5. Checks
 
@@ -174,7 +187,13 @@ two forms, one per runner.
   maintainer; a core maintainer's pull request from a fork; a re-run by
   somebody not on the list; the variable empty, missing or with odd
   spacing and case; `DEDICATED_RUNNERS=off`; a prerelease run; an event
-  that is not `push` or `pull_request`; an unreadable event file.
+  that is not `push`, `pull_request` or `workflow_dispatch`; an
+  unreadable event file.
+- Every `rust-cache` step sets `prefix-key` to `v0-rust-dedicated` on a
+  self-hosted runner and to the default `v0-rust` elsewhere: a Debian
+  runner must not restore what an Ubuntu runner built, or the other way
+  round, as rust-cache's key names the OS (Linux) but not the system.
+  GitHub's runners keep their caches as they are.
 - `test_workflow_policy.py`: every job in the table above takes its
   `runs-on` from `changes` (or, in `freebsd.yml`, from its first job);
   no other job does; `changes` and `CI result` stay on GitHub's runners;
