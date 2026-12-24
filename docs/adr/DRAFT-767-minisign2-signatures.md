@@ -85,12 +85,17 @@ upgrade.
 ### 1. A second release key, of the new kind
 
 The maintainer makes an SLH-DSA key pair with minisign 2 (`minisign -G`,
-without `-E`), with its own password, and keeps it like the first: a
+without `-E`), with a password of its own, not the Ed25519 key's, and
+keeps it like the first: a
 password-protected file on the USB stick, a copy on the second stick, the
 password in the password manager. Its public key goes into
 `packaging/signing/release-keys.pub` and its copy in
 `crates/irsync-engine/src/release-keys.pub`, below the Ed25519 key, and
 into `SECURITY.md` and `README.md` next to it.
+
+Two passwords rather than one: someone who learns one password and has
+one stick still can't make both signatures, and the install over ssh
+needs both.
 
 The Ed25519 key stays as it is and keeps signing.
 
@@ -120,7 +125,8 @@ From the next release on, irsync has both keys built in.
   `FILE.minisig`. Its help text names `.minisig2`, so a script can tell
   that this irsync checks the new kind.
 - **The install over ssh** downloads `sha256.sum.minisig` and, for a
-  release from the first one signed both ways (named in the code), also
+  release from v0.1.0-beta.12 on, the first one signed both ways
+  (decision 6), also
   `sha256.sum.minisig2`. For such a release both must be there and both
   must check out. For an older release only `.minisig` counts, as
   today.
@@ -139,7 +145,7 @@ given an SLH-DSA key with `--public-key` stops with a usage error, and
 
 They also check `.minisig2`, with the new key, when the tool they use can:
 an irsync whose `verify-signature --help` names `.minisig2`, or minisign
-2. For a release from the first one signed both ways, that check must
+2. For a release from v0.1.0-beta.12 on, that check must
 then pass. With an older irsync, minisign 0.x or OpenSSL they check the
 Ed25519 signature alone and say so.
 
@@ -161,6 +167,20 @@ key>` for minisign 2, and the Ed25519 one for minisign 0.10 and newer.
 - `.github/scripts/tests` cover the second signature in
   `sign-release.sh`: both files made, both uploaded, refusal without the
   new key.
+
+### 6. v0.1.0-beta.12 is the first release signed both ways
+
+The next beta, v0.1.0-beta.12, is the first release with `.minisig2`
+files, and the first irsync with the new key built in. The install over
+ssh and the installers require the second signature from that version
+on, and the version is named in their code.
+
+So the key, its line in both copies of `release-keys.pub`, and the
+second signature in `sign-release.sh` are all on `main` before
+v0.1.0-beta.12 is built: `sign-release.sh` checks that the keys at the
+release's commit are the ones it signs with. The checkers can follow in
+the same release or a later one; a release that already has both
+signatures loses nothing by being checked for both later.
 
 ## Not part of this
 
@@ -224,16 +244,8 @@ key>` for minisign 2, and the Ed25519 one for minisign 0.10 and newer.
 
 ## Left to the builder
 
-- The first release signed both ways, and so the version the install over
-  ssh and the installers compare against. Likely v0.1.0 stable, or the
-  beta before it.
-- Whether the new key's password is the same as the Ed25519 key's. Two
-  passwords are safer; one is less to type. The maintainer decides.
 - The order of the work: the key and `release-keys.pub` first, then the
-  signing script, then the checkers. The key must be in
-  `release-keys.pub` before the first release signed both ways is built,
-  because `sign-release.sh` checks that the keys at the release's commit
-  are the ones it signs with.
+  signing script, then the checkers (decision 6).
 - Updates to `book/src/contributing/release-signing-key.md`,
   `releasing.md` ("Signing the release"), `release-testing.md`,
   `explanation/security.md` and `supply-chain.md`.
