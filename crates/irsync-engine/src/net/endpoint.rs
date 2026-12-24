@@ -397,6 +397,48 @@ pub async fn build_endpoint_with_stream_window(
     .await
 }
 
+/// How long [`retry_relay_until_online`] first waits for a home relay
+/// before it asks iroh to look again; each wait after doubles.
+const RELAY_RETRY_FIRST: Duration = Duration::from_secs(2);
+
+/// Past this, [`retry_relay_until_online`] stops: iroh's own next look,
+/// 20 to 26 s after its first, has come by then.
+const RELAY_RETRY_UNTIL: Duration = Duration::from_secs(30);
+
+/// Asks iroh to look for a home relay again, at 2, 6, 14 and 30 s, until
+/// `ep` has one, closes, or 30 s have passed (#561).
+///
+/// iroh picks the home relay from a network report, which gives each
+/// relay 3 s to answer. When none does, as on a busy machine or a slow
+/// link, iroh waits 20 to 26 s for its next report, and until then nobody
+/// can reach the endpoint through a relay. That is longer than
+/// `ssh-setup` waits for a fresh daemon's relay, and longer than the first
+/// dial to a paired server. iroh has no call to ask for a report, but a
+/// change to the relay map starts one, and adding a relay that is already
+/// there changes nothing else. `relays` must be the endpoint's relay map.
+pub async fn retry_relay_until_online(ep: Endpoint, relays: RelayMap) {
+    let mut waited = Duration::ZERO;
+    let mut wait = RELAY_RETRY_FIRST;
+    while waited < RELAY_RETRY_UNTIL {
+        tokio::select! {
+            () = ep.online() => return,
+            _ = ep.closed() => return,
+            () = tokio::time::sleep(wait) => {}
+        }
+        tracing::debug!(
+            "no home relay after {:?}: asking iroh to look again",
+            waited + wait
+        );
+        for url in relays.urls::<Vec<_>>() {
+            if let Some(config) = relays.get(&url) {
+                ep.insert_relay(url, config).await;
+            }
+        }
+        waited += wait;
+        wait *= 2;
+    }
+}
+
 /// Whether `SSLKEYLOGFILE` (the value passed in) asks for a TLS key log:
 /// any non-empty value does.
 fn keylog_wanted(var: Option<&OsStr>) -> bool {
@@ -417,13 +459,17 @@ async fn build(
             keyfile.as_deref().unwrap_or_default().to_string_lossy()
         );
     }
-    let builder = match &opts.relay {
-        Relay::Connect | Relay::Transfer => Endpoint::builder(presets::N0),
-        Relay::Url(url) => Endpoint::builder(presets::N0).relay_mode(RelayMode::Custom(
-            RelayMap::from(RelayUrl::from(url.clone())),
-        )),
-        Relay::Disabled => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
+    let relay_mode = match &opts.relay {
+        Relay::Connect | Relay::Transfer => iroh::endpoint::default_relay_mode(),
+        Relay::Url(url) => RelayMode::Custom(RelayMap::from(RelayUrl::from(url.clone()))),
+        Relay::Disabled => RelayMode::Disabled,
     };
+    let relays = relay_mode.relay_map();
+    let builder = match &opts.relay {
+        Relay::Disabled => Endpoint::builder(presets::Minimal),
+        _ => Endpoint::builder(presets::N0),
+    }
+    .relay_mode(relay_mode);
 
     // Start from no lookups and add exactly what was asked for, so the N0
     // preset's own pkarr/DNS services are neither duplicated nor forced on.
@@ -477,7 +523,11 @@ async fn build(
         builder = builder.portmapper_config(PortmapperConfig::Disabled);
     }
 
-    Ok(builder.bind().await?)
+    let ep = builder.bind().await?;
+    if !relays.is_empty() {
+        tokio::spawn(retry_relay_until_online(ep.clone(), relays));
+    }
+    Ok(ep)
 }
 
 #[cfg(test)]
