@@ -238,6 +238,26 @@ class BenchLinkTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc"),
                          "needs Linux and nc")
+    def test_tar_leaves_out_apple_metadata(self):
+        # macOS's tar adds a "._NAME" entry beside each file with extended
+        # attributes unless COPYFILE_DISABLE is set; the copy would then
+        # never match SOURCE. Every tar that packs SOURCE gets it.
+        real_tar = shutil.which("tar")
+        calls = os.path.join(self.tmp, "tar.calls")
+        self.write_exe(os.path.join(self.bin, "tar"), f"""#!/bin/sh
+echo "$1 ${{COPYFILE_DISABLE:-unset}}" >>{calls}
+exec {real_tar} "$@"
+""")
+        self.init()
+        self.run_script("tar_nc", timeout=60)
+        self.assertEqual(self.rows()[0]["complete"], "yes")
+        with open(calls) as f:
+            packs = [line.split() for line in f if line.startswith("cf ")]
+        self.assertTrue(packs, "tar never packed SOURCE")
+        self.assertEqual({p[1] for p in packs}, {"1"}, packs)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("nc"),
+                         "needs Linux and nc")
     def test_tar_nc_stops_when_nc_cannot_connect(self):
         # The client's nc fails without a word (OpenBSD's does, without -v);
         # the run must stop, not wait for the listener for ever, and leave

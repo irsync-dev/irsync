@@ -270,6 +270,82 @@ listener on the server, so the next run finds the port free.
 
 ### Measured so far
 
+**2026-12-21, a Mac to Linux over a 1 Gbit/s LAN**
+([#391](https://github.com/irsync-dev/irsync/issues/391)). The client is a
+Mac (M4 Max, macOS 26), the server a Linux machine with 32 CPUs and ZFS
+(`net.core.rmem_max` 4 MiB), both on `main` at b686d040. Medians of 3 runs,
+in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync, address given | irsync, found by discovery |
+| --- | --- | --- | --- | --- |
+| `/usr`, Debian's files only (113,299 entries, 2.5 GB) | 24.9 | 24.7 | 27.2 | 56.9 |
+| A slice of a Debian `pool/` (about 10,000 packages, 3.1 GB) | 29.1 | 29.3 | 30.9 | 64.7 |
+| Three Debian netinst ISOs (2.2 GB) | 20.4 | 20.5 | 20.9 | 46.6 |
+| A `filegen` tree (seed 391, 3,023 entries, 1.5 GB) | 14.8 | 14.3 | 15.2 | 33.2 |
+
+With the server's `address` in the client's config, irsync is within 10% of
+rsync, and on large files as fast. When the client finds the server by
+itself, the same push takes more than twice as long and four to eight times
+the client's CPU, although it, too, runs over the direct LAN path. On
+`/usr` irsync still takes 55 s of the client's CPU where rsync takes 6 s.
+
+Two causes account for the gap when the client finds the server itself.
+noq applied `ack_every` only to the paths that existed when the request
+arrived, so the direct path, which opens after the relay one, was
+acknowledged about five times as often
+([#1093](https://github.com/irsync-dev/irsync/issues/1093); with the fix the
+ISOs take 36.3 s instead of 46.5 s). The rest is macOS: a send from a
+socket bound to all addresses costs about 4.5 times the kernel time of one
+from a socket bound to one address
+([#1106](https://github.com/irsync-dev/irsync/issues/1106)).
+
+Two things to know when you measure on a Mac:
+
+- macOS keeps a program off the local network when the process
+  responsible for it, such as a tmux server started long ago, was refused
+  that access. irsync then reaches the server only through the relay, or
+  not at all. Apple's own `ssh`, `nc` and `tar` are exempt, so the
+  baselines are not affected. Run the benchmark from a fresh ssh session,
+  for example through `ssh localhost`.
+- `--pair` can only install a build on a server of the same system and
+  CPU, or a published release. For a development build on another system,
+  build the same commit there, with its git history so the version matches,
+  and copy it to `~/.local/bin/irsync` before you pair.
+
+**2026-12-22, a Mac to a small Linux server across the Atlantic**
+([#391](https://github.com/irsync-dev/irsync/issues/391)). The same Mac and
+trees, pushing to a virtual machine with one CPU, 1 GB of memory and
+`net.core.rmem_max` 16 MiB, 170 ms away. irsync found the server by
+discovery. Medians of 3 runs, in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync |
+| --- | --- | --- | --- |
+| `/usr`, Debian's files only | 217.2 | 154.7 | 146.0 |
+| A slice of a Debian `pool/` | 286.1 | 176.0 | 59.7 |
+| Three Debian netinst ISOs | 200.4 | 131.1 | 40.6 |
+| A `filegen` tree | 141.5 | 92.0 | 26.8 |
+
+On a long round trip, TCP's window holds rsync and `tar | nc` to 12 to
+18 MB/s, while irsync moves 55 to 65 MB/s, five times rsync's speed. On
+`/usr` it is only 1.5 times as fast: 113,299 entries on one CPU at the
+other end, which dropped about 7,000 packets per run.
+
+**2026-12-22, a Linux server to the same small server.** A Linux machine
+with 32 CPUs on the same network as the Mac pushed the same trees to the
+same server, so the sender's system is the only change. Medians of 3 runs,
+in seconds:
+
+| Tree | rsync over ssh | `tar \| nc` | irsync |
+| --- | --- | --- | --- |
+| `/usr`, Debian's files only | 216.3 | 223.1 | 144.0 |
+| A slice of a Debian `pool/` | 283.2 | 213.1 | 65.9 |
+| Three Debian netinst ISOs | 199.8 | 150.1 | 49.9 |
+| A `filegen` tree | 144.2 | 107.7 | 35.7 |
+
+rsync takes the same time as from the Mac. irsync is up to a third slower on the smaller trees, and `/usr` is again only
+1.5 times as fast as rsync. So the small server, not the sender, sets the
+pace there. It dropped 6,000 to 29,000 packets per run.
+
 **2026-11-28, San Jose to Europe** (143 ms round trip; a copy of `/usr`,
 77k entries, 2.5 GB). Measured by hand before the script existed, in
 [#375](https://github.com/irsync-dev/irsync/issues/375):
