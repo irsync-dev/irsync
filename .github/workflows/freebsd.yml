@@ -98,8 +98,8 @@ jobs:
           DEDICATED_RUNNERS: ${{ vars.DEDICATED_RUNNERS }}
           DEDICATED_RUNNER_USERS: ${{ vars.DEDICATED_RUNNER_USERS }}
           # Called, it has the caller's workflow_ref.
-          # A run on another ref builds code nobody vetted for root on the
-          # runner, maybe from a fork: GitHub's VM.
+          # A run on another ref builds code nobody vetted, maybe from a
+          # fork, and the runner's user has sudo: GitHub's VM.
           NOT_DEDICATED: ${{ (!contains(github.workflow_ref, '/freebsd.yml@') || inputs.ref != '') && '1' || '' }}
         run: .github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"
 
@@ -161,21 +161,16 @@ jobs:
           envs: IRSYNC_CI_MONITOR
           run: .github/scripts/freebsd-vm.sh
 
-      # On a dedicated runner the script runs on the runner itself, as root
-      # as in the VM: it installs its packages, makes its user and builds in
-      # that user's home.
+      # On a dedicated runner the script builds in the checkout, as the
+      # runner's own user. The packages are installed there in advance; the
+      # script names any that are missing. Never as root: the runner is not
+      # wiped, and the next job's checkout must be able to delete what a run
+      # that died halfway left behind (#1137).
       - name: Build on the dedicated runner
         if: needs.runners.outputs.dedicated == 'true'
-        run: sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh
+        run: .github/scripts/freebsd-vm.sh --here
 
-      # The script wrote freebsd-out/ and freebsd-monitor/ as root. The
-      # runner is not wiped, so the next job's checkout must be able to
-      # delete them.
-      - name: Give the files back to the runner's user
-        if: always() && needs.runners.outputs.dedicated == 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .
-
-      - name: Show what the build used of the VM
+      - name: Show what the build used of the machine
         if: always()
         run: |
           if [ -f freebsd-monitor/summary.md ]; then
@@ -198,7 +193,7 @@ jobs:
           if [ -f freebsd-monitor/exit-code ]; then
             code=$(cat freebsd-monitor/exit-code)
             if [ "$code" != 0 ]; then
-              echo "::error::The build in the VM failed with exit code $code; its output is in the step above."
+              echo "::error::The build failed with exit code $code; its output is in the step above."
               exit 1
             fi
           fi

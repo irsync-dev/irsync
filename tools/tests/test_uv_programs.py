@@ -100,11 +100,11 @@ class UvProgramsTests(unittest.TestCase):
             pin = [line for line in script_block(f.read()) if line.startswith("requires-python")]
         minor = re.search(r'"==3\.(\d+)\.\*"', pin[0]).group(1)
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
-            pkg = [line.split() for line in f if line.strip().startswith("pkg install")]
+            pkg = re.findall(r'(?m)^packages="(.*)"$', f.read())
         self.assertEqual(len(pkg), 1, pkg)
-        self.assertIn(f"python3{minor}", pkg[0])
-        self.assertIn("uv", pkg[0])
-        self.assertEqual([p for p in pkg[0] if re.fullmatch(r"python3\d+", p)], [f"python3{minor}"])
+        packages = pkg[0].split()
+        self.assertIn("uv", packages)
+        self.assertEqual([p for p in packages if re.fullmatch(r"python3\d+", p)], [f"python3{minor}"])
 
     def test_cmd_files_keep_crlf(self):
         with open(os.path.join(ROOT, ".gitattributes")) as f:
