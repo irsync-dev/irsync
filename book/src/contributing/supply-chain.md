@@ -75,7 +75,7 @@ maintainer can do. Why each choice was made is in
   [Accepting an advisory](#accepting-an-advisory) and
   [Accepting a second version of a crate](#accepting-a-second-version-of-a-crate).
 - The licenses of every crate in [`Cargo.lock`](../../../Cargo.lock), for every platform, are
-  checked too ([`deny-license-check.toml`](../../../deny-license-check.toml), the `deny-license-check` job). A
+  checked too ([`deny-license-check.toml`](../../../deny-license-check.toml), `tools/ci.sh deny-license-check`, a step of CI's `deny` job). A
   failure there shows on a pull request without blocking it, but it stops
   a release. The two files must allow the same licenses; a test checks that.
 - The same advisory check runs daily ([`advisories.yml`](../../../.github/workflows/advisories.yml)), so a new advisory

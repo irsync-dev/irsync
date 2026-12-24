@@ -587,9 +587,11 @@ jobs:
         run: .github/scripts/kept-rust.sh keep "release-build-${{ matrix.target }}" target
 
   # The workflow rules (.github/scripts/tests, including the supply chain
-  # policy in test_workflow_policy.py), actionlint and zizmor, on every change: a
-  # workflow change is code too. It needs `changes` only so that a wrong ADR
-  # number stops it.
+  # policy in test_workflow_policy.py), actionlint and zizmor, and
+  # shellcheck on every shell script, on every change: a workflow change is
+  # code too, and site/install.sh is a site change, which skips the builds.
+  # shellcheck was a job of its own until #1070. It needs `changes` only so
+  # that a wrong ADR number stops it.
   workflows:
     needs: changes
     runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
@@ -599,6 +601,8 @@ jobs:
     env:
       ACTIONLINT_VERSION: 1.7.7
       ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+      SHELLCHECK_VERSION: 0.11.0
+      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -628,40 +632,6 @@ jobs:
           mkdir "$RUNNER_TEMP/actionlint"
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
           echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-      - name: Workflow rule tests, actionlint and zizmor
-        run: tools/ci.sh workflows
-      - name: Upload the resource measurements
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-monitor-workflows-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-monitor/
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # shellcheck on every shell script, on every change: site/install.sh is a
-  # site change, which skips the builds. It needs `changes` only so that a
-  # wrong ADR number stops it.
-  shellcheck:
-    needs: changes
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    env:
-      SHELLCHECK_VERSION: 0.11.0
-      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # uv runs the Python programs (foo.py behind foo.sh, #389).
-      - name: Install uv
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: uv@0.13.8
-          fallback: none
       # The runner image has a shellcheck of its own; this pins the version
       # so a new image can't bring new warnings.
       - name: Install shellcheck
@@ -673,7 +643,21 @@ jobs:
           mkdir "$RUNNER_TEMP/shellcheck"
           tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
           echo "$RUNNER_TEMP/shellcheck" >> "$GITHUB_PATH"
+      - name: Workflow rule tests, actionlint and zizmor
+        run: tools/ci.sh workflows
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-workflows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
+      # Also when the workflow rules failed, so one run shows both. The
+      # monitor starts afresh, so each step has its own upload.
       - name: shellcheck
+        if: ${{ !cancelled() }}
         run: tools/ci.sh shell-scripts
       - name: Upload the resource measurements
         if: always()
@@ -687,7 +671,9 @@ jobs:
 
   # Dependencies: known vulnerabilities, unmaintained or yanked crates,
   # licenses and sources, as set in deny.toml. Fails on any advisory; an
-  # accepted one goes in deny.toml's ignore list with a reason.
+  # accepted one goes in deny.toml's ignore list with a reason. Then the
+  # licenses of every crate in Cargo.lock, for every platform
+  # (deny-license-check.toml), a job of its own until #1070.
   deny:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -714,6 +700,29 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      # deny.toml looks only at the platforms irsync is built for; this looks
+      # at every platform. A failure shows on a pull request without
+      # blocking it (continue-on-error, with a warning below), but it fails
+      # a prerelease run (`inputs.plan` is set), which then cannot be
+      # released. Also when the step above failed, so one run shows both.
+      # The monitor starts afresh, so each step has its own upload.
+      - name: Check the licenses for every platform
+        id: licenses
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ !inputs.plan }}
+        run: tools/ci.sh deny-license-check
+      - name: Upload the resource measurements
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-monitor-deny-license-check-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-monitor/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Warn of a license the check refused
+        if: steps.licenses.outcome == 'failure'
+        run: echo "::warning title=Licenses::cargo deny refused a license for some platform (deny-license-check.toml). It does not block this pull request, but it blocks a release; see the step 'Check the licenses for every platform'."
 
   # Builds the fuzz targets (fuzz/) and runs each on its seeds, so a target
   # that stops compiling, or a crash that comes back, fails the pull request.
@@ -862,38 +871,6 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         run: .github/scripts/kept-rust.sh keep web-app web/target
 
-  # The licenses of every crate in Cargo.lock, for every platform: the deny
-  # job looks only at the platforms irsync is built for. A failure here
-  # shows on a pull request without blocking it (continue-on-error), but it
-  # fails a prerelease run (`inputs.plan` is set), which then cannot be released.
-  deny-license-check:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    continue-on-error: ${{ !inputs.plan }}
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-deny@0.20.2,uv@0.13.8
-      - name: Check the licenses for every platform
-        run: tools/ci.sh deny-license-check
-      - name: Upload the resource measurements
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-monitor-deny-license-check-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-monitor/
-          if-no-files-found: ignore
-          retention-days: 30
-
   # Flags a pull request that adds or bumps a dependency with a known
   # vulnerability, in the pull request itself.
   dependency-review:
@@ -936,7 +913,7 @@ jobs:
   ci-result:
     name: CI result
     if: ${{ !cancelled() }}
-    needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, shellcheck, deny, fuzz-build, web-app, deny-license-check, dependency-review, site]
+    needs: [changes, check, windows, windows-scripts, typecheck, book, release-build, workflows, deny, fuzz-build, web-app, dependency-review, site]
     runs-on: ubuntu-latest
     # ci-result.sh waits up to 30 minutes for the Mac's job to start, and that
     # job may take 60.

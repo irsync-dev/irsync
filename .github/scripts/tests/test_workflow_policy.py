@@ -687,9 +687,16 @@ class CiWorkflowTests(unittest.TestCase):
     def test_shellcheck_in_ci_on_every_change(self):
         # site/install.sh is a shell script, and a site-only pull request
         # skips the jobs whose `if` asks `changes` for code; this one must not.
+        # A step of the workflows job since #1070, which runs on every
+        # change, also when the workflow rules fail.
         self.ci_script_runs("shell-scripts", '["shellcheck", *files]')
-        job = jobs(self.ci)["shellcheck"]
+        self.assertNotIn("shellcheck", jobs(self.ci))
+        job = jobs(self.ci)["workflows"]
         self.assertNotIn("if", job)
+        (step,) = [s for s in job["steps"] if s.get("run") == "tools/ci.sh shell-scripts"]
+        self.assertEqual(step["if"], "${{ !cancelled() }}")
+        names = [s.get("name") for s in job["steps"]]
+        self.assertLess(names.index("Install shellcheck"), names.index("shellcheck"))
 
     def test_jobs_running_the_script_tests_install_minisign(self):
         # The sign-release.sh tests with the real minisign fail without it
@@ -778,10 +785,18 @@ class CiWorkflowTests(unittest.TestCase):
         self.ci_script_runs(
             "deny-license-check",
             '["cargo", "deny", "--locked", "--config", "deny-license-check.toml", "check", "licenses"]')
-        job = jobs(self.ci)["deny-license-check"]
-        # A failed job with continue-on-error counts as passed for "CI
-        # result"; a release run (inputs.plan is set) turns that off.
-        self.assertEqual(job["continue-on-error"], "${{ !inputs.plan }}")
+        # A step of the deny job since #1070. A failed step with
+        # continue-on-error leaves the job passed, and so "CI result"; a
+        # release run (inputs.plan is set) turns that off, so the job fails.
+        self.assertNotIn("deny-license-check", jobs(self.ci))
+        steps = jobs(self.ci)["deny"]["steps"]
+        (step,) = [s for s in steps if s.get("run") == "tools/ci.sh deny-license-check"]
+        self.assertEqual(step["continue-on-error"], "${{ !inputs.plan }}")
+        self.assertEqual(step["if"], "${{ !cancelled() }}")
+        # On a pull request the failure would hide in a passed job; a warning
+        # shows it on the run's summary.
+        (warn,) = [s for s in steps if s.get("if") == f"steps.{step['id']}.outcome == 'failure'"]
+        self.assertIn("::warning", warn["run"])
 
     def test_deny_configs_agree(self):
         def load(name):
@@ -1098,8 +1113,7 @@ class DedicatedRunnerTests(unittest.TestCase):
     these jobs follow it."""
 
     MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("large", "ubuntu-26.04"),
-             "workflows": ("small", "ubuntu-latest"), "shellcheck": ("small", "ubuntu-latest"),
-             "deny": ("small", "ubuntu-latest"), "deny-license-check": ("small", "ubuntu-latest"),
+             "workflows": ("small", "ubuntu-latest"), "deny": ("small", "ubuntu-latest"),
              "web-app": ("small", "ubuntu-latest")}
     # The matrix jobs move their x86_64 Linux entry only.
     X86_64 = ("needs.changes.outputs.dedicated == 'true' && "

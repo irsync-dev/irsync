@@ -438,10 +438,10 @@ fb: "fuzz-build (Linux)" {
 | Job | What it catches | Runs on a PR |
 | --- | --- | --- |
 | `deny` | a vulnerable, yanked or unmaintained crate; a banned license or source; a stale exception in `deny.toml` | when code changed |
-| `deny-license-check` | a crate for any platform with a license we do not take | when code changed; failure shows, does not block |
+| `deny-license-check` | a crate for any platform with a license we do not take | when code changed, as a step of `deny`; failure shows as a warning, does not block |
 | `workflows` | a workflow that breaks our rules (pins, permissions, supply chain), actionlint and zizmor findings | always |
 | `script-tests` | the tests of `workflows` alone, for Windows | when the change touches `.github/`, `tools/` or `packaging/`, as `windows-scripts` |
-| `shell-scripts` | shellcheck findings in any shell script | always |
+| `shell-scripts` | shellcheck findings in any shell script | always, as a step of `workflows` |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
 | `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
 | `release-build` | a broken release build or archive | when a pull request touches what it is made from; on `main`, after every push with code |
@@ -557,10 +557,9 @@ builds: "Only when code changed" {
   lmx: "check\nx86_64 linux musl\nubuntu-26.04"
   lma: "check\naarch64 linux musl\nubuntu-26.04-arm"
   tc: "typecheck\nevery target, every tier\nubuntu-26.04"
-  deny: "deny\n< 1 min"
+  deny: "deny\n+ license check\n(never blocks a PR)\n< 1 min"
   wx: "windows\nx86_64 msvc\nwindows-2025\n13-20 min" {class: warn-soft}
   wa: "windows\naarch64 msvc\nwindows-11-arm\n13-20 min"
-  lic: "deny-license-check\n< 1 min\n(never blocks a PR)"
   l1: "release build\nx86_64 linux musl\n3-5 min"
   l2: "release build\naarch64 linux musl\n2-3 min"
   fuzz: "fuzz-build\n2-7 min"
@@ -573,8 +572,7 @@ builds: "Only when code changed" {
 always: "Always" {
   grid-rows: 1
   grid-gap: 16
-  workflows: "workflows\n1-2 min"
-  shellcheck: "shellcheck\n< 1 min"
+  workflows: "workflows\n+ shellcheck\n1-2 min"
   depreview: "dependency-review\n< 1 min"
 }
 
@@ -986,7 +984,7 @@ weekly: "Every Monday" {
 A release is made from a prerelease run.
 [`prerelease.yml`](../../../.github/workflows/prerelease.yml) calls the same
 `ci.yml` as a pull request, which then tests Tier 2 too, and where
-`deny-license-check` then blocks, and builds every release file without
+the license check of the `deny` job then blocks, and builds every release file without
 publishing anything, nightly for `main` and each active `release-X.Y`
 branch, or by hand. The release gate, started by hand on a `release-X.Y`
 branch, builds and tests nothing: it makes the draft release from the files
