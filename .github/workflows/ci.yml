@@ -361,7 +361,7 @@ jobs:
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.small) || 'ubuntu-26.04' }}
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && fromJSON(needs.changes.outputs.large) || 'ubuntu-26.04' }}
     timeout-minutes: 45
     permissions:
       contents: read

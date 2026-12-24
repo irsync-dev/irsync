@@ -125,9 +125,12 @@ outputs.
 | `check` x86_64-unknown-linux-musl (`check.yml`) | ubuntu-26.04 | large |
 | `release-build` x86_64-unknown-linux-musl | ubuntu-26.04 | large |
 | `fuzz-build` | ubuntu-latest | large |
-| `typecheck` | ubuntu-26.04 | small |
+| `typecheck` | ubuntu-26.04 | large |
 | `workflows`, `shellcheck`, `deny`, `deny-license-check`, `web-app` | ubuntu-latest | small |
 | `freebsd.yml`, started by hand | ubuntu-26.04 + VM | FreeBSD |
+
+`typecheck` runs clippy for every platform: on a small runner, without a
+cache, it took more than 30 minutes, against 5 on GitHub's.
 
 These stay on GitHub's runners:
 

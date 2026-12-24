@@ -1063,7 +1063,7 @@ class DedicatedRunnerTests(unittest.TestCase):
     (ADR-0066-dedicated-runners): ci.yml's changes job decides, and only
     these jobs follow it."""
 
-    MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("small", "ubuntu-26.04"),
+    MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("large", "ubuntu-26.04"),
              "workflows": ("small", "ubuntu-latest"), "shellcheck": ("small", "ubuntu-latest"),
              "deny": ("small", "ubuntu-latest"), "deny-license-check": ("small", "ubuntu-latest"),
              "web-app": ("small", "ubuntu-latest")}
