@@ -386,8 +386,9 @@ you name it, and every night on GitHub; see
 The `deny` job checks the dependencies with `cargo deny`, for the platforms
 irsync is built for and for both Windows targets, so it also checks the crates
 only a Windows build uses. The `deny-license-check` job checks the licenses of
-every platform's dependencies; on GitHub its failure blocks a release, not
-a pull request. The `workflows` job runs the workflow rule tests, the
+every platform's dependencies; on GitHub it is a step of the `deny` job, and
+its failure blocks a release, not a pull request: there it shows as a
+warning. The `workflows` job runs the workflow rule tests, the
 release script tests, actionlint and zizmor, which needs uv, actionlint and zizmor
 ([Supply chain](supply-chain.md),
 [Static analysis](testing.md#static-analysis)). It runs on Linux. On macOS,
@@ -408,7 +409,7 @@ jobs of the arm64 Mac and of both Windows targets run the second, on Windows
 without the workflow rule and release script tests.
 
 The `shell-scripts` job runs shellcheck on every shell script, on every pull
-request. A warning that is wrong for one line is turned off on that line,
+request; on GitHub it is a step of the `workflows` job. A warning that is wrong for one line is turned off on that line,
 with the reason in a comment.
 
 Two things run only on GitHub: the macOS, Windows and arm64 runs, and the
