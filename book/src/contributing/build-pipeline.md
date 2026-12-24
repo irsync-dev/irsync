@@ -430,7 +430,7 @@ sh: "shell-scripts" {
 fb: "fuzz-build (Linux)" {
   a: "cargo metadata --locked\n(fuzz/Cargo.lock fresh?)"
   b: "cargo fuzz build\n(pinned nightly)"
-  c: "each target on its\nfuzz/seeds, -runs=0"
+  c: "each target on its\nseeds, -runs=0"
   a -> b -> c
 }
 ```

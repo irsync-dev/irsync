@@ -40,8 +40,12 @@ fn capture(records: &[Record]) -> Vec<u8> {
     f
 }
 
+/// This crate's copy of irsync's `.proto` files.
+const PROTOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/proto");
+
 fn pbwalk(file: &Path, extra: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pbwalk"))
+        .args(["--proto-path", PROTOS])
         .args(extra)
         .arg(file)
         .output()
@@ -94,6 +98,23 @@ fn bad_type_exits_2() {
     let out = pbwalk(&file, &["--type", "no.such.Type"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("no.such.Type"), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn no_proto_path_exits_2_and_says_to_pass_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), &capture(&[hello_record(None)]));
+    let out = Command::new(env!("CARGO_BIN_EXE_pbwalk"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("pass --proto-path DIR"),
+        "{}",
+        stderr(&out)
+    );
     assert!(out.stdout.is_empty());
 }
 

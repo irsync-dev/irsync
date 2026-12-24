@@ -3,6 +3,9 @@
 //! crates to that: no platform API in their sources, and no platform crate in
 //! their manifests.
 
+#[path = "common/repo.rs"]
+mod repo;
+
 use std::path::{Path, PathBuf};
 
 const BANNED: [&str; 7] = [
@@ -51,16 +54,17 @@ fn names(line: &str, word: &str) -> bool {
 const OWN_SYSTEM_CALLS: [&str; 4] = ["filegen", "fileset", "irsync-netstress", "irsync-stress"];
 
 /// The crates directory and the directories of the crates in it, sorted.
-fn crate_dirs() -> (PathBuf, Vec<PathBuf>) {
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let crates = crate_dir.parent().unwrap().to_path_buf();
+/// `None` outside the repository, where the crates next to this one are
+/// not irsync's.
+fn crate_dirs() -> Option<(PathBuf, Vec<PathBuf>)> {
+    let crates = repo::root()?.join("crates");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&crates)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.join("Cargo.toml").is_file())
         .collect();
     dirs.sort();
-    (crates, dirs)
+    Some((crates, dirs))
 }
 
 fn is_checked(dir: &Path) -> bool {
@@ -73,7 +77,9 @@ fn only_the_platform_crate_names_a_platform_api() {
     // Every .rs file under src/, tests/ and benches/ (if there is one) of
     // every crate but irsync-platform, except tests/common/ and this file.
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let (crates, dirs) = crate_dirs();
+    let Some((crates, dirs)) = crate_dirs() else {
+        return;
+    };
     let exempt = [
         crate_dir.join("tests").join("common"),
         crate_dir.join("tests").join("platform_rule.rs"),
@@ -149,7 +155,9 @@ fn only_the_platform_crate_depends_on_a_platform_api() {
     // nix, libc, windows-sys and winapi-util in any [dependencies],
     // [dev-dependencies] or [target.*.dependencies] of a crate other than
     // irsync-platform is a failure.
-    let (crates, dirs) = crate_dirs();
+    let Some((crates, dirs)) = crate_dirs() else {
+        return;
+    };
     let mut offending = Vec::new();
     for dir in dirs.iter().filter(|d| is_checked(d)) {
         let path = dir.join("Cargo.toml");

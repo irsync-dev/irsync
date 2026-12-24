@@ -229,8 +229,12 @@ while [ "$1" != -o ]; do shift; done; echo not-base > "$2"
             self.assertIn(" -max_total_time=7 ", line + " ")
         # Every target, each with its own corpus and its seeds.
         targets = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "fuzz", "fuzz_targets")))
+        in_crates = {"manifest": "crates/fileset/testdata/fuzz-seeds",
+                     "pbwalk": "crates/pbwalk/testdata/fuzz-seeds"}
         for t in targets:
-            self.assertTrue(any(f" {t} fuzz/corpus/{t} fuzz/seeds/{t} " in l for l in runs), t)
+            seeds = in_crates.get(t, f"fuzz/seeds/{t}")
+            self.assertTrue(os.listdir(os.path.join(ROOT, seeds)), t)
+            self.assertTrue(any(f" {t} fuzz/corpus/{t} {seeds} " in l for l in runs), t)
 
     def test_workflows_needs_zizmor(self):
         r = self.run_with(["workflows"], "exit 0")

@@ -1,0 +1,266 @@
+// Part of the normative irsync wire protocol. A change to these
+// messages bumps PROTOCOL_VERSION (irsync-proto), except a new optional
+// field that a peer which does not know it can safely ignore (ADR-0058).
+syntax = "proto3";
+package irsync.v1;
+
+import "irsync/v1/common.proto";
+
+// The admin service: a client with `admin = "rw"` or `"ro"` changes or reads
+// the daemon's configuration over a control stream opened with a Hello
+// whose request is `admin`, once the daemon has answered with AdminReady.
+
+message AdminRequest {
+  oneof msg {
+    Change change = 1;
+    Commit commit = 2;
+    Read read = 3;
+    // Start hashing an export's folder into its index, outside the
+    // transaction; answered at once with IndexStarted.
+    StartIndex start_index = 4;
+    // Invites, outside the transaction, for `admin = "rw"` only: answered
+    // at once with InviteCreated or InviteCancelled.
+    CreateInvite create_invite = 5;
+    CancelInvite cancel_invite = 6;
+  }
+}
+
+// An invite: a one-time code that lets a new device pair, getting these
+// grants. Never admin, never all_exports or all_paths.
+message CreateInvite {
+  repeated InviteGrant grants = 1; // at least one
+  uint32 lifetime_secs = 2;        // 0: one hour
+}
+
+message CancelInvite {
+  uint64 number = 1;
+}
+
+message InviteGrant {
+  string export = 1; // by name, as in the saved config
+  bool ro = 2;
+}
+
+// An open invite, as an admin sees it: never its secret.
+message Invite {
+  uint64 number = 1;     // from 1, never reused on this daemon
+  repeated InviteGrant grants = 2;
+  string created_by = 3; // the admin client, as the audit log names it
+  uint64 created_at = 4; // Unix seconds
+  uint64 expires_at = 5; // Unix seconds
+}
+
+// What an invite's code carries, after its version byte (see
+// `irsync_engine::invite_code`). Pasted by hand, never sent as a frame.
+message InviteCode {
+  bytes daemon_id = 1;
+  bytes secret = 2;              // 16 random bytes
+  repeated string addresses = 3; // direct addresses, only when the daemon
+                                 // runs without relays and discovery
+}
+
+message StartIndex {
+  string export = 1; // by name, as in the saved config
+}
+
+// Apply every change sent since the stream opened (or the last commit),
+// all or nothing.
+message Commit {}
+
+message Change {
+  oneof op {
+    ExportAdd export_add = 1;
+    ExportRemove export_remove = 2;
+    GrantAdd grant_add = 3;
+    GrantRemove grant_remove = 4;
+    ClientAdd client_add = 5;
+    ClientRemove client_remove = 6;
+    ClientRename client_rename = 7;
+    ClientSet client_set = 8;
+    ExportSet export_set = 9;
+    ExportRename export_rename = 10;
+  }
+}
+
+message ExportAdd {
+  string target = 1; // "[NAME:]PATH", PATH absolute or ~
+  bool read_only = 2;
+  bool index_at_start = 3;
+}
+
+message ExportRemove {
+  string name = 1;
+}
+
+message ExportSet {
+  string name = 1;
+  repeated string settings = 2; // "KEY=VALUE" as typed
+}
+
+message ExportRename {
+  string old = 1;
+  string new = 2;
+}
+
+message GrantAdd {
+  string export = 1;
+  string who = 2; // a client name, an EndpointId or a public key line
+  bool ro = 3;
+}
+
+message GrantRemove {
+  string export = 1;
+  string who = 2; // "all" as in the CLI
+}
+
+message ClientAdd {
+  string name = 1;
+  bytes id = 2;
+}
+
+message ClientRemove {
+  string name = 1;
+  bool force = 2;
+}
+
+message ClientRename {
+  string old = 1;
+  string new = 2;
+}
+
+message ClientSet {
+  string name = 1;
+  repeated string settings = 2; // "KEY=VALUE" as typed
+}
+
+message Read {
+  oneof what {
+    // exports, clients and daemon facts: for export list, grant list,
+    // client list and show
+    ReadView view = 1;
+    // config get KEY, or config list (empty key)
+    ReadConfig config = 2;
+    // the indexing runs since the daemon started
+    ReadIndexing indexing = 3;
+    // the open invites
+    ReadInvites invites = 4;
+    // the folders directly inside a path, for the folder picker (rw only)
+    ReadFolders folders = 5;
+  }
+}
+
+message ReadInvites {}
+
+message ReadFolders {
+  // absolute, or `~` and what follows it (the daemon's home); empty:
+  // only the roots
+  string path = 1;
+}
+
+message ReadIndexing {}
+
+message ReadView {}
+
+message ReadConfig {
+  string key = 1;
+}
+
+message AdminReply {
+  oneof msg {
+    Ack ack = 1;
+    Nack nack = 2;
+    View view = 3;
+    ConfigText config = 4;
+    Error refused = 5;
+    IndexStarted index_started = 6;
+    Indexing indexing = 7;
+    InviteCreated invite_created = 8;
+    Invites invites = 9;
+    InviteCancelled invite_cancelled = 10;
+    Folders folders = 11;
+  }
+}
+
+message Folders {
+  repeated string roots = 1; // [daemon] browse_roots, `~` expanded
+  string path = 2;           // the path looked into, `~` expanded; empty for the roots only
+  repeated string names = 3; // the folders directly inside it, sorted
+  bool more = 4;             // there were more than `names` holds
+}
+
+message InviteCreated {
+  string code = 1; // shown once: the daemon keeps only a hash of the secret
+  Invite invite = 2;
+}
+
+message Invites {
+  repeated Invite invites = 1; // open ones, by number
+}
+
+message InviteCancelled {}
+
+message IndexStarted {
+  bool already_running = 1; // run is the one that was going already
+  IndexRun run = 2;
+}
+
+message Indexing {
+  repeated IndexRun runs = 1; // the latest run per path, in path order
+}
+
+message Ack {
+  repeated string results = 1; // one line per change, what the local command prints
+}
+
+message Nack {
+  uint32 change = 1; // 1-based; 0: the whole transaction
+  string reason = 2;
+}
+
+message View {
+  bytes daemon_id = 1;
+  bool allow_all_paths = 2;
+  repeated ExportView exports = 3;
+  repeated ClientView clients = 4;
+}
+
+message ExportView {
+  string name = 1;
+  string path = 2;
+  bool read_only = 3;
+  bool index_at_start = 4;
+  bool fsync = 5;
+  bool is_auto = 6;
+  repeated string rw = 7;
+  repeated string ro = 8;
+}
+
+message ClientView {
+  string name = 1;
+  bytes id = 2;
+  map<string, string> rights = 3; // key -> "rw" | "ro", only set rights
+}
+
+// One indexing run of an export's folder: in progress (ended_at 0) or
+// the latest that ended. Counts only, never a file inside the export.
+message IndexRun {
+  string export = 1;     // the export's name when the run started
+  string path = 2;       // the folder
+  string started_by = 3; // the client, as the audit log names it; empty at start
+  bool at_start = 4;     // started by index_at_start
+  uint64 started_at = 5; // Unix seconds
+  uint64 ended_at = 6;   // Unix seconds; 0 while running
+  uint64 examined = 7;
+  uint64 hashed = 8;
+  uint64 bytes = 9;
+  uint64 failed = 10;
+  bool incomplete = 11;  // the walk could not list everything
+  string error = 12;     // why the run failed as a whole; a folder that
+                         // cannot be listed is incomplete, not an error
+  uint64 run = 13;       // the run's number, from 1, counted since the
+                         // daemon started; no two runs share one
+}
+
+message ConfigText {
+  repeated string lines = 1;
+}

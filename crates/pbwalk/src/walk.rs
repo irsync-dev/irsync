@@ -305,10 +305,7 @@ mod tests {
     }
 
     fn desc(name: &str) -> MessageDescriptor {
-        DescriptorPool::decode(irsync_proto::FILE_DESCRIPTOR_SET)
-            .unwrap()
-            .get_message_by_name(name)
-            .unwrap()
+        crate::schema::test_schema().message(name).unwrap()
     }
 
     /// Every Message's value is the sum of its children, all the way down,
@@ -1156,7 +1153,7 @@ mod tests {
     fn own_bytes_of_the_session_capture() {
         let file = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fuzz/seeds/pbwalk/session.pcapng"
+            "/testdata/fuzz-seeds/session.pcapng"
         ))
         .unwrap();
         let d = desc("irsync.capture.v1.Record");

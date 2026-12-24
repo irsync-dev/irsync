@@ -151,19 +151,13 @@ pub fn put_extras(dir: &Path) {
     }
 }
 
-/// Where the shell installer's template is.
-fn installer_template() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/installer/irsync-installer.sh.in")
-}
-
 /// Write `dir/irsync-installer.sh` as a release does, with the checksums
 /// of the tarballs in `dir` (a target without one gets a checksum nothing
 /// matches), and sign it with test key `key` for [`tag`]. Its download
 /// URL leads nowhere: the server reads the tarballs from `dir` through
 /// `IRSYNC_INSTALLER_ARCHIVE_DIR`, or fails to download.
 pub fn signed_installer(dir: &Path, key: &str) {
-    let mut text = std::fs::read_to_string(installer_template()).unwrap();
-    text = text
+    let mut text = irsync_cli::ssh::installer::TEMPLATE
         .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
         .replace("@BASE_URL@", "https://127.0.0.1:9/irsync-test-no-download");
     for (placeholder, target) in [

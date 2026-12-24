@@ -17,12 +17,19 @@ fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_irsync-netstress"))
 }
 
-/// The workspace root: two levels above this crate.
-fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
+/// The workspace root: two levels above this crate. `None`, with a
+/// `skipping:` line, for a copy of the crate from crates.io, which has no
+/// workspace to build the fault binaries from. Panics instead when `CI` is
+/// set.
+fn workspace() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if root.join("crates/irsync-netstress/Cargo.toml").is_file() {
+        return Some(root.canonicalize().unwrap());
+    }
+    let why = "this crate is not in irsync's repository";
+    assert!(std::env::var_os("CI").is_none(), "CI is set, but {why}");
+    eprintln!("skipping: {why}");
+    None
 }
 
 /// Builds the fault binaries once per test binary and returns their
@@ -34,13 +41,15 @@ fn workspace() -> PathBuf {
 /// sets it to its own test build, which `--all-features` makes a netsim
 /// build: a second build of the workspace into `target/netsim` cost
 /// minutes on Windows and filled the CI caches (#1073).
-fn netsim_bin_dir() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
+///
+/// `None` without a workspace to build them from.
+fn netsim_bin_dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         if let Some(dir) = std::env::var_os("IRSYNC_NETSIM_BIN_DIR").filter(|d| !d.is_empty()) {
-            return PathBuf::from(dir);
+            return Some(PathBuf::from(dir));
         }
-        let ws = workspace();
+        let ws = workspace()?;
         let target = ws.join("target/netsim");
         let status = Command::new(env!("CARGO"))
             .args(["build", "--workspace", "--features", "netsim"])
@@ -52,16 +61,12 @@ fn netsim_bin_dir() -> &'static Path {
             .unwrap();
         assert!(status.success(), "fault build failed: {status}");
         // The nested build reads `CARGO_BUILD_TARGET` itself; follow it here.
-        match std::env::var("CARGO_BUILD_TARGET") {
+        Some(match std::env::var("CARGO_BUILD_TARGET") {
             Ok(triple) if !triple.is_empty() => target.join(triple).join("debug"),
             _ => target.join("debug"),
-        }
+        })
     })
-}
-
-/// The fault build of the workspace binary `name`.
-fn fault_tool(name: &str) -> PathBuf {
-    netsim_bin_dir().join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    .as_deref()
 }
 
 /// A running rig. If a test panics before it has exited, dropping it
@@ -149,8 +154,11 @@ fn run_with_tools(
 /// Runs the rig against the fault build; the root is `<tempdir>/run`, and
 /// the temp dir is returned with it. With `IRSYNC_NETSTRESS_KEEP_FAILED` set
 /// to a folder, the temp dir is made there and kept when the test fails, so
-/// CI can upload the run's logs (#678).
-fn run_rig(args: &[&str]) -> (Output, RunRoot) {
+/// CI can upload the run's logs (#678). `None` where there is no fault build:
+/// the test then returns.
+fn run_rig(args: &[&str]) -> Option<(Output, RunRoot)> {
+    let bins = netsim_bin_dir()?;
+    let fault_tool = |name: &str| bins.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let keep = std::env::var_os("IRSYNC_NETSTRESS_KEEP_FAILED").filter(|v| !v.is_empty());
     let t = match &keep {
         Some(dir) => {
@@ -177,7 +185,7 @@ fn run_rig(args: &[&str]) -> (Output, RunRoot) {
         root.path(),
         args,
     );
-    (o, root)
+    Some((o, root))
 }
 
 /// The run root and the temp dir holding it, which is deleted when this is
@@ -244,14 +252,16 @@ fn normal_irsync(dir: &Path) -> PathBuf {
 #[test]
 #[ignore = "slow: builds the fault binaries; run with --include-ignored"]
 fn test_blackout_push_survives_its_dead_zones_over_two_iterations() {
-    let (o, root) = run_rig(&[
+    let Some((o, root)) = run_rig(&[
         "--profile",
         "test-blackout",
         "--direction",
         "push",
         "--iterations",
         "2",
-    ]);
+    ]) else {
+        return;
+    };
     assert_eq!(o.status.code(), Some(0), "{}", show(&o));
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains("network:   test-blackout"), "{out}");
@@ -271,14 +281,16 @@ fn test_blackout_push_survives_its_dead_zones_over_two_iterations() {
 #[test]
 #[ignore = "slow: builds the fault binaries; run with --include-ignored"]
 fn test_blackout_pull_passes() {
-    let (o, _root) = run_rig(&[
+    let Some((o, _root)) = run_rig(&[
         "--profile",
         "test-blackout",
         "--direction",
         "pull",
         "--iterations",
         "1",
-    ]);
+    ]) else {
+        return;
+    };
     assert_eq!(o.status.code(), Some(0), "{}", show(&o));
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains("outages 1"), "{out}");
@@ -287,7 +299,7 @@ fn test_blackout_pull_passes() {
 #[test]
 #[ignore = "slow: builds the fault binaries; run with --include-ignored"]
 fn too_little_traffic_means_faults_did_not_bite() {
-    let (o, _root) = run_rig(&[
+    let Some((o, _root)) = run_rig(&[
         "--profile",
         "test-blackout",
         "--direction",
@@ -300,14 +312,16 @@ fn too_little_traffic_means_faults_did_not_bite() {
         "16K",
         "--steps",
         "5",
-    ]);
+    ]) else {
+        return;
+    };
     assert_eq!(o.status.code(), Some(3), "{}", show(&o));
 }
 
 #[test]
 #[ignore = "slow: builds the fault binaries; run with --include-ignored"]
 fn dsl_video_pull_passes_without_reconnects() {
-    let (o, _root) = run_rig(&[
+    let Some((o, _root)) = run_rig(&[
         "--profile",
         "dsl-video",
         "--direction",
@@ -320,7 +334,9 @@ fn dsl_video_pull_passes_without_reconnects() {
         "512K",
         "--steps",
         "20",
-    ]);
+    ]) else {
+        return;
+    };
     assert_eq!(o.status.code(), Some(0), "{}", show(&o));
 }
 
@@ -342,7 +358,7 @@ fn a_normal_irsync_is_refused() {
 #[test]
 #[ignore = "slow: netsim; run with --include-ignored"]
 fn concurrent_netstress_runs() {
-    let (o, root) = run_rig(&[
+    let Some((o, root)) = run_rig(&[
         "--profile",
         "test-blackout",
         "--direction",
@@ -352,7 +368,9 @@ fn concurrent_netstress_runs() {
         "steady:20",
         "--iterations",
         "2",
-    ]);
+    ]) else {
+        return;
+    };
     assert!(matches!(o.status.code(), Some(0 | 3 | 4)), "{}", show(&o));
     let rounds = std::fs::read_to_string(root.path().join("logs/rounds.tsv")).unwrap();
     assert_eq!(rounds.lines().count(), 2, "{rounds}");

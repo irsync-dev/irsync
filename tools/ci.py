@@ -47,7 +47,7 @@ local run and CI run the same commands.
                  and lld against FreeBSD's own base system; its binary
                  never runs here; only when named
   fuzz-build     builds the fuzz targets in fuzz/ and runs each on its
-                 seeds (fuzz/seeds), with the nightly in
+                 seeds (fuzz_seeds), with the nightly in
                  fuzz/rust-toolchain.toml
   fuzz           runs each fuzz target for FUZZ_SECONDS; only when named
   miri           the tests of the crates in MIRI_PACKAGES under Miri, which
@@ -982,9 +982,21 @@ def job_shell_scripts():
 
 
 def fuzz_targets():
-    """The fuzz targets: fuzz/fuzz_targets/NAME.rs, with its seeds in
-    fuzz/seeds/NAME."""
+    """The fuzz targets: fuzz/fuzz_targets/NAME.rs."""
     return sorted(f[:-3] for f in os.listdir("fuzz/fuzz_targets") if f.endswith(".rs"))
+
+
+# The seeds that a crate's own tests read too. They live in that crate,
+# because cargo package packs only what is inside it (#771).
+CRATE_SEEDS = {
+    "manifest": "crates/fileset/testdata/fuzz-seeds",
+    "pbwalk": "crates/pbwalk/testdata/fuzz-seeds",
+}
+
+
+def fuzz_seeds(target):
+    """The folder with the seeds of a fuzz target."""
+    return CRATE_SEEDS.get(target, f"fuzz/seeds/{target}")
 
 
 def fuzz_target_triple():
@@ -1021,7 +1033,7 @@ def job_fuzz_build():
                "--manifest-path", "fuzz/Cargo.toml"])
     run(["cargo", f"+{nightly}", "fuzz", "build", "--target", triple])
     for t in fuzz_targets():
-        run(["cargo", f"+{nightly}", "fuzz", "run", "--target", triple, t, f"fuzz/seeds/{t}", "--",
+        run(["cargo", f"+{nightly}", "fuzz", "run", "--target", triple, t, fuzz_seeds(t), "--",
              "-runs=0"])
 
 
@@ -1036,7 +1048,7 @@ def job_fuzz():
     for t in fuzz_targets():
         os.makedirs(f"fuzz/corpus/{t}", exist_ok=True)
         if run(["cargo", f"+{nightly}", "fuzz", "run", "--target", triple, t, f"fuzz/corpus/{t}",
-                f"fuzz/seeds/{t}", "--", f"-max_total_time={secs}", "-timeout=10",
+                fuzz_seeds(t), "--", f"-max_total_time={secs}", "-timeout=10",
                 "-rss_limit_mb=2048"], check=False):
             failed += f" {t}"
     if failed:

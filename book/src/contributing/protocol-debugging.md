@@ -214,10 +214,11 @@ included, are on the `network` line of `-vv`. File content
 is not in a capture, but its size is still counted: `pbwalk` takes it from
 the record's `encoded_len` and `trimmed` fields, and prints it as cut.
 
-It needs only the clone:
+It needs only the clone. Run it from the root of the clone, since
+`--proto-path` names the folder with irsync's `.proto` files there:
 
 ```sh
-cargo run -p pbwalk -- ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto ~/push.pcapng
 ```
 
 First comes a listing, one block per message. This is a `Hello`, with its
@@ -324,7 +325,7 @@ Four rows can appear, and each is counted in the totals:
   capture. Its full size is this one row.
 - **`not in the capture, unexplained`**: bytes are missing and the record
   does not say why. This is not a cut. It can happen when a newer peer sent
-  fields this build does not know.
+  fields the `.proto` files do not have.
 
 ### One side or both
 
@@ -334,7 +335,7 @@ one process, holds each message twice: once sent, once received. Its totals
 count every message twice. Pick one side:
 
 ```sh
-cargo run -p pbwalk -- --where side=SIDE_CLIENT ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto --where side=SIDE_CLIENT ~/push.pcapng
 ```
 
 `--where FIELD=VALUE` keeps the records whose field of the capture's
@@ -349,15 +350,15 @@ Each block starts with its message's number, such as `#120`. To see only
 that message, or a range of them:
 
 ```sh
-cargo run -p pbwalk -- --message 120 ~/push.pcapng
-cargo run -p pbwalk -- --message 100-120 ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto --message 120 ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto --message 100-120 ~/push.pcapng
 ```
 
 `--message-type` keeps the messages of one type, as `By message` names
 it:
 
 ```sh
-cargo run -p pbwalk -- --message-type DataChunk ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto --message-type DataChunk ~/push.pcapng
 ```
 
 Give either more than once to pick more. Note the difference from
@@ -403,7 +404,7 @@ with a `.` for every byte that is not a printable ASCII character. It is
 the layout of `hexdump -C` without the offsets. A `HelloReply`:
 
 ```sh
-cargo run -p pbwalk -- -C --no-totals ~/push.pcapng
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto -C --no-totals ~/push.pcapng
 ```
 
 ```text
@@ -431,7 +432,7 @@ The hex column is the first 48 characters of each line, so the bytes can
 be had back:
 
 ```sh
-cargo run -p pbwalk -- -C --no-totals ~/push.pcapng | cut -c1-48 | xxd -r -p > messages.bin
+cargo run -p pbwalk -- --proto-path crates/irsync-proto/proto -C --no-totals ~/push.pcapng | cut -c1-48 | xxd -r -p > messages.bin
 ```
 
 That gives every message of the capture, one after the other; narrow it
@@ -451,9 +452,10 @@ With `--no-unwrap`, a block is the whole packet, and so is its hex.
 
 ### Other protocols
 
-`pbwalk` knows nothing of irsync except its default. `--proto-path DIR`
-loads every `.proto` under `DIR`, and `--type NAME` says which message each
-packet holds. `--prefix none` is for protocols without a length prefix.
+`pbwalk` has no messages built in. `--proto-path DIR` loads every `.proto`
+under `DIR`, and `pbwalk` stops without it. `--type NAME` says which
+message each packet holds; the default is irsync's
+`irsync.capture.v1.Record`. `--prefix none` is for protocols without a length prefix.
 
 A capture wraps each message in an envelope, and `pbwalk` unwraps it by
 the numbering of the envelope's fields:

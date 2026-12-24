@@ -171,7 +171,9 @@ target per entry point that reads bytes from a peer or another program.
   nightly the repository uses, pinned in `fuzz/rust-toolchain.toml`.
   Stable stays the toolchain for everything else.
 - **Seeds on every pull request.** The inputs checked in under
-  `fuzz/seeds/` run in the `fuzz-build` job (`tools/ci.sh fuzz-build`),
+  `fuzz/seeds/` (for `manifest` and `pbwalk`, in the crate whose tests
+  read them too, [#771](https://github.com/irsync-dev/irsync/issues/771))
+  run in the `fuzz-build` job (`tools/ci.sh fuzz-build`),
   which `CI result` needs. It catches a target that no longer compiles,
   and keeps every input that once failed fixed.
 - **Ten minutes per target every night.** `.github/workflows/nightly.yml`
