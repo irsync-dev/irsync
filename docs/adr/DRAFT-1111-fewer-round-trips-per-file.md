@@ -26,8 +26,8 @@ This draft proposes three steps, each measured before the next:
 2. **Stop small files from needing a stream slot each:** first more slots,
    freed once their data is sent; if that is not enough, several small files
    bundled on one data stream.
-3. **Spread the per-file control messages over several ordered streams**,
-   so a lost packet stalls only the files on its stream.
+3. **If still needed, spread the per-file control messages over several
+   ordered streams**, so a lost packet stalls only the files on its stream.
 
 ## Context
 
@@ -99,8 +99,12 @@ up in its index, copies the ones it finds, and asks with `NeedChunks` only for
 the rest. Sending everything without waiting would lose that reuse.
 
 So the sender sends without waiting only when a `WHOLE` file's chunk list
-has exactly one record. The sender knows this when it sends
-`ChunkListStart`. Files of two or more chunks, `DELTA` and `APPEND` keep
+has exactly one record, which the sender knows once it has hashed the file.
+The chunk list then goes at the start of the file's data stream instead of
+on the control stream: one record, the whole-file hash and the stat. Such a
+file then sends nothing on the control stream from sender to receiver, which
+leaves less there for a lost packet to hold back (see D). Files of two or
+more chunks, `DELTA` and `APPEND` keep
 `NeedChunks`, and with it all of today's reuse.
 
 Why one chunk, and not a size in bytes:
@@ -244,12 +248,46 @@ and its slot, but:
   files at about 49 MB/s, below what a 1 Gbit/s link carries. A larger
   window puts more data behind each loss.
 
-### D. Several control lanes
+### D. Several control lanes, only if measurements still call for them
 
-Per-file messages go on one of N ordered streams (lanes), chosen by file id,
-so each file's messages stay in order. Session-wide messages (listing,
-`ListRoom`, `SessionDone`, `Error`) stay on the first lane. A lost packet
-then holds back about 1/N of the files. N could be 8 or 16.
+Per-file messages go on one of N ordered streams (lanes), so a lost packet
+holds back only the files on its lane.
+
+**What must stay in order, and how lanes keep it:**
+
+- **Each file's own messages** (a chunk list before its continuations, a newer
+  list after an older one, a verdict after its list). The lane is the file id
+  modulo N, which both sides compute, so all of a file's messages share a
+  lane and nothing announces it.
+- **Counters** such as `ListRoom` only add, so they may go on any lane.
+- **The listing, heartbeats and `Error`** stay on the first lane.
+- **End-of-phase messages** (`ListingEnd`, `RecheckDone`,
+  `LinksChecked`, `SessionDone`) must come after messages on every lane:
+  `SessionDone` after every `FileAck`. On one stream that is free. With
+  lanes, each carries how many messages its sender sent on each lane before
+  it, and the reader waits until every lane has caught up. This is the main
+  cost of lanes: a new rule, and new ways to get the protocol wrong.
+
+N (8 or 16) goes in the handshake. Lanes are bidirectional streams, so the
+limit of 8 such streams has to rise.
+
+**Why measure first.** After A, B and C, little per-file traffic is left on
+the control stream:
+
+- B takes `MayPlace` and `PlaceVerdict` off it for files on one data stream.
+- A sends a single-chunk new file's chunk list at the start of its data
+  stream, so such a file sends nothing on the control stream from sender to
+  receiver.
+- From receiver to sender, `PlanItem` and `FileAck` remain. A late
+  `FileAck` only delays the sender's count of files in flight, which
+  matters only when the 4,096-file limit is full.
+
+Also, the 2.7 times slowdown at 1% loss has two causes that are not yet told
+apart: messages waiting behind a lost packet, which lanes help with, and the
+sender slowing down after each loss, which hits every stream alike and which
+lanes do not help with. So after A, B and C, the 1% loss test is run again
+with a count of the control stream's stalls. Lanes are built only if those
+stalls still take a large share of the time.
 
 ### E. Per-file messages on a stream of the file's own
 
@@ -271,7 +309,8 @@ loss and on the push to gimli before the next:
    other files on one data stream save one with B.
 2. C, if step 1 leaves the slots as the limit: first F with a higher
    stream limit on the receiver, then bundling if that is not enough.
-3. D, if loss still costs more than about 1.5 times the clean time.
+3. D, only if after steps 1 and 2 the 1% loss test still shows the control
+   stream's stalls taking a large share of the time.
 
 E is not chosen: it costs too much for small files. F is the first part of
 C. Small files' data on the control stream is rejected (see C).
