@@ -25,6 +25,12 @@ tempfile = "3"
 # A workspace of its own.
 [workspace]
 
+# The same noq as the main workspace (see the patch in ../Cargo.toml).
+[patch.crates-io]
+noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+
 [profile.release]
 debug = 1
 

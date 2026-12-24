@@ -150,6 +150,17 @@ windows-sys = "0.101"
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
 
+# noq 1.7.0 plus one fix, from irsync-dev's fork (branch irsync-1.7): a
+# path opened after the peer's ACK_FREQUENCY frame arrived kept noq's
+# default of an ACK for every second packet, so a connection that started
+# on a relay had its direct path acknowledged five times as often as
+# `ack_every` asks (#1093). Drop this once a noq release has the fix. The
+# other noq crates come from the same commit so that each has one source.
+[patch.crates-io]
+noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries
 # and made the build folder five times larger. For a debugger session, set
