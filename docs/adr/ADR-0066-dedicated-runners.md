@@ -164,24 +164,25 @@ GitHub's VM whatever the rule says:
 
 - a call from `prerelease-extra.yml`, which builds what is shipped;
 - a run with `ref` set: that ref may hold code nobody vetted, even a fork's
-  pull request (`refs/pull/N/head`), and the build runs as root. To build
-  a branch on the dedicated runner, start the run on that branch
+  pull request (`refs/pull/N/head`), and the runner's user has `sudo`. To
+  build a branch on the dedicated runner, start the run on that branch
   (`gh workflow run freebsd.yml --ref BRANCH`) and leave `ref` empty.
 
 On a dedicated FreeBSD runner the build job does not start a VM. It runs
-`sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh` on
-the runner itself: as root the script installs its packages, makes its
-user `ci` and builds in that user's home, as it does in the VM. It already
-runs safely a second time on the same machine: it keeps an existing user
-`ci` and removes the old build folder first. Its `kldload nullfs` and
-`sysctl vfs.usermount=1` stay in effect on the runner; that gives a job
-nothing it lacks, as every job has `sudo` there.
+`.github/scripts/freebsd-vm.sh --here` on the runner itself: the build runs
+as the runner's user, `runner`, in the checkout, and nothing runs as root
+([#1137](https://github.com/irsync-dev/irsync/issues/1137)). The runner is
+not wiped, and the next job's checkout must be able to delete what a run
+left behind, also one that died halfway.
 
-The script writes `freebsd-out/` and `freebsd-monitor/` as root, so a step
-after the build gives the work folder back to the runner's user: the
-runner is not wiped, and the next job's checkout must be able to delete
-them. The steps before and after (the book, the monitor's summary, the
-upload) stay the same; only the build step has two forms, one per runner.
+The packages the build needs are installed in advance, where the runners
+are set up. The script holds the list, the same one it installs in GitHub's
+VM. It first checks that each is there, and stops with the names of those
+that are missing. So when irsync moves its Python pin, the FreeBSD runners
+need the new `python3XX` package before the next build on them.
+
+The steps before and after (the book, the monitor's summary, the upload)
+stay the same; only the build step has two forms, one per runner.
 
 ### 5. Checks
 

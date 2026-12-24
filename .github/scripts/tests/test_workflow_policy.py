@@ -8,6 +8,9 @@ import ast
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 import tomllib
@@ -1850,7 +1853,7 @@ class FreeBsdTests(unittest.TestCase):
     # FreeBSD runner (ADR-0066-dedicated-runners); a call from
     # prerelease-extra.yml, which builds what is shipped, takes GitHub's VM.
     DEDICATED = "needs.runners.outputs.dedicated == 'true'"
-    ON_THE_RUNNER = "sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh"
+    ON_THE_RUNNER = ".github/scripts/freebsd-vm.sh --here"
 
     def test_runners_job(self):
         job = jobs(self.wf())["runners"]
@@ -1867,8 +1870,8 @@ class FreeBsdTests(unittest.TestCase):
             "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
             "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
             # A call has the caller's workflow_ref.
-            # A run on another ref builds code nobody vetted for root on
-            # the runner, maybe from a fork: GitHub's VM.
+            # A run on another ref builds code nobody vetted, maybe from a
+            # fork, and the runner's user has sudo: GitHub's VM.
             "NOT_DEDICATED": "${{ (!contains(github.workflow_ref, '/freebsd.yml@') "
                              "|| inputs.ref != '') && '1' || '' }}"})
         self.assertEqual(set(jobs(self.wf())["freebsd"]["needs"]), {"book", "runners"})
@@ -1876,21 +1879,98 @@ class FreeBsdTests(unittest.TestCase):
     def test_two_build_forms(self):
         vm = self.step_using("vmactions/freebsd-vm")
         self.assertEqual(vm["if"], f"!({self.DEDICATED})")
-        (here,) = [s for s in self.steps() if "freebsd-vm.sh" in s.get("run", "")
-                   and "sudo" in s["run"]]
-        self.assertEqual(here["if"], self.DEDICATED)
+        (here,) = [s for s in self.steps() if s.get("if") == self.DEDICATED]
         self.assertEqual(here["run"].strip(), self.ON_THE_RUNNER)
 
-    def test_files_go_back_to_the_runner_user(self):
-        # The script writes freebsd-out/ and freebsd-monitor/ as root; the
-        # next job's checkout must be able to delete them.
-        (back,) = [s for s in self.steps() if "chown" in s.get("run", "")]
-        self.assertEqual(back["if"], f"always() && {self.DEDICATED}")
-        self.assertEqual(back["run"].strip(), 'sudo chown -R "$(id -u):$(id -g)" .')
-        steps = self.steps()
-        self.assertGreater(steps.index(back), steps.index(self.step_using("vmactions/freebsd-vm")))
-        self.assertLess(steps.index(back), [i for i, s in enumerate(steps)
-                                            if step_uses(s, "actions/upload-artifact")][0])
+    def test_no_root_on_the_dedicated_runner(self):
+        # The runner is not wiped: the next job's checkout must be able to
+        # delete what a run that died halfway left behind (#1137).
+        for s in self.steps():
+            self.assertNotRegex(s.get("run", ""), r"\b(sudo|chown|su)\b", s.get("name"))
+
+    def run_here(self, installed, uid="1001", build="exit 0"):
+        """Runs `freebsd-vm.sh --here` in a small checkout, with stand-ins for
+        FreeBSD's programs. Returns the result, the checkout and the calls."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        checkout, bin_ = os.path.join(d, "checkout"), os.path.join(d, "bin")
+
+        def program(path, body):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(path, 0o755)
+
+        script = os.path.join(checkout, ".github", "scripts", "freebsd-vm.sh")
+        os.makedirs(os.path.dirname(script))
+        shutil.copy(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh"), script)
+        shutil.copy(os.path.join(ROOT, "rust-toolchain.toml"), checkout)
+        calls = os.path.join(d, "calls")
+        program(os.path.join(bin_, "uname"), "echo amd64")
+        program(os.path.join(bin_, "id"), f"echo {uid}")
+        program(os.path.join(bin_, "pkg"), f'echo "pkg $*" >> "{calls}"\n'
+                f'[ "$1 $2" = "info -e" ] || exit 9\ncase " {" ".join(installed)} " in *" $3 "*) ;; *) exit 1 ;; esac')
+        for name in ("rustup-init", "rustup", "rustc", "uv"):
+            program(os.path.join(bin_, name), "exit 0")
+        for name in ("sudo", "su", "chown", "pw", "kldload", "sysctl"):
+            program(os.path.join(bin_, name), f'echo "{name} $*" >> "{calls}"; exit 9')
+        tarball = "target/distrib/irsync-x86_64-unknown-freebsd.tar.xz"
+        program(os.path.join(checkout, "tools", "ci.sh"),
+                'mkdir -p target/distrib "$IRSYNC_CI_MONITOR_DIR"\n'
+                f'echo tarball > {tarball}; echo sum > {tarball}.sha256\n'
+                f'echo "$CI" > "$IRSYNC_CI_MONITOR_DIR/summary.md"\n{build}')
+        r = subprocess.run([".github/scripts/freebsd-vm.sh", "--here"], cwd=checkout,
+                           env={"PATH": bin_ + os.pathsep + os.environ["PATH"], "HOME": d},
+                           capture_output=True, text=True, timeout=60)
+        log = ""
+        if os.path.exists(calls):
+            with open(calls) as f:
+                log = f.read()
+        return r, checkout, log
+
+    def packages(self):
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            script = f.read()
+        (packages,) = re.findall(r'(?m)^packages="(.*)"$', script)
+        # The VM installs the same list the dedicated runner is checked for.
+        self.assertRegex(script, r"(?m)^    pkg install -y \$packages$")
+        return packages.split()
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_builds_in_the_checkout(self):
+        r, checkout, calls = self.run_here(self.packages())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(checkout, "freebsd-out"))),
+                         ["irsync-x86_64-unknown-freebsd.tar.xz",
+                          "irsync-x86_64-unknown-freebsd.tar.xz.sha256"])
+        for name, want in (("exit-code", "0\n"), ("summary.md", "true\n")):
+            with open(os.path.join(checkout, "freebsd-monitor", name)) as f:
+                self.assertEqual(f.read(), want)
+        # Every package is looked for, and nothing else is asked of the system.
+        self.assertEqual(calls.splitlines(), [f"pkg info -e {p}" for p in self.packages()])
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_hands_over_a_failed_build(self):
+        r, checkout, _ = self.run_here(self.packages(), build="exit 7")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(checkout, "freebsd-monitor", "exit-code")) as f:
+            self.assertEqual(f.read(), "7\n")
+        self.assertFalse(os.path.exists(os.path.join(checkout, "freebsd-out")))
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_names_the_missing_packages(self):
+        installed = [p for p in self.packages() if p not in ("git", "uv")]
+        r, checkout, _ = self.run_here(installed)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::These FreeBSD packages are not installed on this runner: git uv.", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(checkout, "target")))
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_refuses_root(self):
+        r, checkout, _ = self.run_here(self.packages(), uid="0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("do not run it as root", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(checkout, "target")))
 
     def test_vm_runs_the_script(self):
         with_ = self.step_using("vmactions/freebsd-vm")["with"]
