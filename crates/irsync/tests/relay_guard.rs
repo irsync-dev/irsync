@@ -16,6 +16,7 @@ use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
 use irsync_engine::config::exports::Export;
 use irsync_engine::config::settings::{DaemonSettings, Relay};
 use irsync_engine::net::relay_guard::{PublicRelays, RelayGuard};
+use irsync_engine::net::retry_relay_until_online;
 use irsync_engine::session::reconnect::{
     ask_with_retries, no_direct_path_message, run_with_reconnect, ConnState, ReconnectOpts,
 };
@@ -31,28 +32,9 @@ async fn relay_only(map: &RelayMap, alpns: Vec<Vec<u8>>) -> Endpoint {
         .bind()
         .await
         .expect("bind relay-only endpoint");
-    within(online(&ep, map)).await;
+    tokio::spawn(retry_relay_until_online(ep.clone(), map.clone()));
+    within(ep.online()).await;
     ep
-}
-
-/// Waits until `ep` is connected to its home relay. iroh picks that relay
-/// from a network report whose one probe of each relay has 3 s to answer,
-/// and after a report that finds none it waits 20 to 26 s for the next. On
-/// a busy runner the probe can miss, and the endpoint then sits offline
-/// well past [`within`]'s limit (#479). So this asks for a new report every
-/// 2 s instead: any change to the relay map starts one, and adding a relay
-/// that is already there changes nothing else.
-async fn online(ep: &Endpoint, map: &RelayMap) {
-    while tokio::time::timeout(Duration::from_secs(2), ep.online())
-        .await
-        .is_err()
-    {
-        for url in map.urls::<Vec<_>>() {
-            if let Some(config) = map.get(&url) {
-                ep.insert_relay(url, config).await;
-            }
-        }
-    }
 }
 
 /// How long a sync or listing over the test relay may take. The sync
@@ -229,6 +211,66 @@ impl RelayRig {
         let preserve = archive_opts().preserve;
         assert_trees_equal(self.local.path(), self.export.path(), &preserve);
     }
+}
+
+/// iroh's test relay on a runtime of its own, so a test can stall it.
+struct StallableRelay {
+    map: RelayMap,
+    runtime: tokio::runtime::Handle,
+    /// Dropping it stops the relay's thread.
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl StallableRelay {
+    fn start() -> StallableRelay {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let (map, _url, server) = iroh::test_utils::run_relay_server()
+                    .await
+                    .expect("test relay");
+                tx.send((map, tokio::runtime::Handle::current())).unwrap();
+                let _ = stopped.await;
+                drop(server);
+            });
+        });
+        let (map, runtime) = rx.recv().unwrap();
+        StallableRelay {
+            map,
+            runtime,
+            _stop: stop,
+        }
+    }
+
+    /// Blocks the relay's thread for `d`: it answers nothing meanwhile.
+    fn stall(&self, d: Duration) {
+        self.runtime.spawn(async move { std::thread::sleep(d) });
+    }
+}
+
+/// An endpoint whose relay misses the first network report still finds
+/// it within seconds (#561). The report gives the relay 3 s to answer, and
+/// iroh's next one comes only 20 to 26 s later; the stall here is 4 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn endpoint_finds_a_relay_that_missed_the_first_report() {
+    let relay = StallableRelay::start();
+    let ep = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Custom(relay.map.clone()))
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .bind()
+        .await
+        .expect("bind");
+    relay.stall(Duration::from_secs(4));
+    let start = Instant::now();
+    tokio::spawn(retry_relay_until_online(ep.clone(), relay.map.clone()));
+    within(ep.online()).await;
+    eprintln!("online after {:?}", start.elapsed());
+    ep.close().await;
 }
 
 #[tokio::test]
