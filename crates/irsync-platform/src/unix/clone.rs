@@ -739,6 +739,17 @@ mod tests {
         t
     }
 
+    /// The build's temporary folder, `target/tmp`, made if it is not there:
+    /// the build disk may be able to clone where `/tmp` cannot. Cargo names
+    /// it in `CARGO_TARGET_TMPDIR`, but only for the tests under `tests/`.
+    /// So this goes up from the test program, `target/debug/deps/NAME`.
+    fn build_tmp() -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        let tmp = exe.ancestors().nth(3).unwrap().join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        tmp
+    }
+
     fn private_tempdir() -> tempfile::TempDir {
         private_tempdir_in(&std::env::temp_dir())
     }
@@ -1041,8 +1052,7 @@ mod tests {
     /// the source, and goes when dropped.
     #[test]
     fn a_clone_is_frozen_and_removed_when_dropped() {
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
-        std::fs::create_dir_all(&target).unwrap();
+        let target = build_tmp();
         let t = private_tempdir_in(&target);
         let src = t.path().join("f");
         std::fs::write(&src, b"before").unwrap();
@@ -1068,8 +1078,7 @@ mod tests {
     #[test]
     fn clone_includes_unflushed_mmap_writes() {
         use std::os::fd::AsRawFd;
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
-        std::fs::create_dir_all(&target).unwrap();
+        let target = build_tmp();
         let t = private_tempdir_in(&target);
         let src = t.path().join("f");
         let len = 8192usize;
