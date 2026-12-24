@@ -5,6 +5,7 @@
 // work. Anywhere else it needs its own allow and a reason.
 #![deny(unsafe_code)]
 
+mod buckets;
 pub mod flame;
 pub mod http;
 pub mod init;
