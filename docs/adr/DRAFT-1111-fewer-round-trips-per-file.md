@@ -19,8 +19,8 @@ file's next message.
 
 This draft proposes three steps, each measured before the next:
 
-1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For small
-   `WHOLE` files the sender sends the data without waiting for
+1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For a `WHOLE`
+   file of a single chunk the sender sends the data without waiting for
    `NeedChunks`, and for every file it sends its place verdict without
    waiting for `MayPlace`.
 2. **Send the data of small files on the control stream**, so they need
@@ -90,46 +90,68 @@ files at once, which is why 1% loss makes the push 2.7 times slower.
 
 ## Options
 
-### A. Send a small `WHOLE` file's data without waiting for `NeedChunks`
+### A. Send a single-chunk `WHOLE` file's data without waiting for `NeedChunks`
 
 `WHOLE` means there is no old version at that path. The receiver can still
 reuse chunks of other files: when the chunk list arrives, it looks each chunk
 up in its index, copies the ones it finds, and asks with `NeedChunks` only for
 the rest. Sending everything without waiting would lose that reuse.
 
-So the sender sends without waiting only for files below a size limit, at
-first 64 KiB, and only for `WHOLE`. Larger files, `DELTA` and `APPEND`
-keep `NeedChunks`, and with it all of today's reuse. The trade:
+So the sender sends without waiting only when a `WHOLE` file's chunk list
+has exactly one record. The sender knows this when it sends
+`ChunkListStart`. Files of two or more chunks, `DELTA` and `APPEND` keep
+`NeedChunks`, and with it all of today's reuse.
 
-- A small file's time is almost all round trips; a large file's is mostly
-  sending. One round trip saved matters for the first, little for the
-  second.
-- A file under 64 KiB is one or a few chunks. The receiver can only reuse it
-  if the same content is already on the destination, so the most it can lose
-  is a few KiB per such file.
+Why one chunk, and not a size in bytes:
+
+- **Reuse works on whole chunks.** For a single-chunk file, waiting can only
+  find the identical content somewhere on the destination: a duplicate file.
+  That is the same at 10 KiB and at 900 KiB. A file of two or more chunks can
+  share part of itself with other files, so it waits.
+- **The chunker sets the line.** Chunks are at least 64 KiB, about 256 KiB on
+  average and at most 1 MiB, and every chunk but a file's last is at least
+  64 KiB. Every file under 128 KiB is one chunk, and many up to 1 MiB are. The
+  most a missed reuse can cost is one chunk, at most 1 MiB.
+- **Framing sets no line.** A `DataChunk` holds at most 64 KiB, so a larger
+  file takes more of them, at about 10 to 20 bytes each. Packet and
+  encryption overhead is a few percent at every size.
+- **The windows allow it.** A stream may receive 8 MiB ahead, so a single
+  chunk always fits. The connection's 64 MiB window limits how much unasked
+  data is in flight at once, which only slows the sender.
+- **On a long link a round trip is worth more than a chunk.** One round trip
+  of 170 ms at 1 Gbit/s carries about 21 MB; at 50 Mbit/s and 50 ms, about
+  300 KB. Risking up to 1 MiB to save a round trip is cheap on the links this
+  is for.
+
+A small file's time is almost all round trips; a large file's is mostly
+sending. So the round trip saved matters most where the rule applies.
+
+If a guard turns out to be needed, for a slow link to a destination that
+already holds most files, it would be a byte cap on top of the rule: 256 KiB,
+the average chunk, not 64 KiB.
 
 Measured on eowyn in December 2026, pushing into an empty destination and
 then into one that already holds the data:
 
 | Tree | Duplicate files | Reused in one push | Reused from an earlier push |
 | --- | --- | --- | --- |
-| `/usr`, 87,482 files, 2.48 GB | 3,125 files, 50 MB (2%); 20 MB of it in files under 64 KiB | none | not measured |
+| `/usr`, 87,482 files, 2.48 GB | 3,125 files, 50 MB (2%); 27 MB of it in files under 1 MiB | none | not measured |
 | Photo library, 420 files, 573 MB: 60 random 6 MB photos, 30 of them stored twice, 330 thumbnails | 60 files, 189 MB (33%); 0.6 MB of it in thumbnails | none | 20 new copies (126 MB) of photos already there: 63 KB sent |
 
-With the limit, the photo library keeps all of its reuse: the photos are far
-above 64 KiB. `/usr` gives up at most the 20 MB of small duplicates, 0.8% of
-its bytes, and only once the destination already holds them.
+With the rule, the photo library keeps all of its reuse: each photo is
+several chunks. `/usr` gives up at most the 27 MB of duplicates under 1 MiB,
+about 1% of its bytes, and only once the destination already holds them.
 
 Within one push, irsync reuses nothing today: the duplicates are in flight at
 the same time as their originals, before the originals are in the index. That
 is a gap of its own, outside this design.
 
-The limit could be dropped when the receiver's index is empty, as on a
+The rule could cover every `WHOLE` file when the receiver's index is empty, as on a
 first push into an empty folder: there is nothing to reuse then. A finer
 option is for the receiver to send the sender a compact summary of its chunk
 hashes (a filter) at the start, so the sender sends at once only chunks the
 destination surely lacks. That costs memory and bytes for a large index, and
-is worth it only if the size limit proves too crude.
+is worth it only if the one-chunk rule proves too crude.
 
 ### B. Send the place verdict without waiting for `MayPlace`
 
@@ -176,8 +198,8 @@ doesn't fix the problem on its own.
 Proposed, step by step, measuring each on `test-far` with and without 1%
 loss and on the push to gimli before the next:
 
-1. A and B together: 3.5 round trips per small file become 1.5; larger
-   files save one with B.
+1. A and B together: 3.5 round trips per single-chunk new file become 1.5;
+   other files save one with B.
 2. C, if step 1 leaves the slots as the limit.
 3. D, if loss still costs more than about 1.5 times the clean time.
 
@@ -201,7 +223,9 @@ if it measures well with it.
 - Where do the loss bursts on the real path to gimli come from, when noq
   opens a new path with a large window? That is a noq question, separate from
   this design.
-- The right size limits for A and C, and the right N for D.
-- Whether to drop A's size limit when the receiver's index is empty.
+- Whether A needs a byte cap (256 KiB) on top of the one-chunk rule, the
+  right size limit for C, and the right N for D.
+- Whether A should cover every `WHOLE` file when the receiver's index is
+  empty.
 - Whether B needs a way for the receiver to ask again, as `MayPlace` does
   now, when a verdict is lost with a reset stream.
