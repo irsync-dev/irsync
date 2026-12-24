@@ -233,8 +233,12 @@ class RustCacheTests(unittest.TestCase):
                         continue
                     found += 1
                     before = "\n".join(p.get("run", "") for p in steps[:i])
+                    # A job that may run on a dedicated runner, without
+                    # rust-cache, takes the toolchains kept there (#1139).
+                    kept = any("kept-rust.sh take" in p.get("run", "") for p in steps[:i])
+                    home = "${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}" if kept else "$RUNNER_TEMP/rustup"
                     with self.subTest(workflow=name, job=job_id):
-                        self.assertIn('export RUSTUP_HOME="$RUNNER_TEMP/rustup"', before)
+                        self.assertIn(f'export RUSTUP_HOME="{home}"', before)
                         self.assertIn('echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"', before)
         self.assertGreater(found, 0)
 
@@ -292,26 +296,53 @@ class RustCacheSaveTests(unittest.TestCase):
         self.assertGreater(found, 0)
 
 
-class RustCachePrefixTests(unittest.TestCase):
-    def test_dedicated_runners_keep_caches_of_their_own(self):
-        # A Debian runner must not restore what an Ubuntu one built, or the
-        # other way round: rust-cache's key names the OS (Linux), not the
-        # system (ADR-0066-dedicated-runners). GitHub's runners keep the
-        # default prefix, so their caches stay as they are.
-        found = 0
-        for name, wf in load_workflows().items():
-            for job_id, job in jobs(wf).items():
-                for s in job.get("steps", []):
-                    if not step_uses(s, "Swatinem/rust-cache"):
-                        continue
-                    found += 1
-                    with self.subTest(workflow=name, job=job_id):
-                        self.assertEqual(s.get("with", {}).get("prefix-key"), RUST_CACHE_PREFIX)
-        self.assertGreater(found, 0)
+class KeptRustTests(unittest.TestCase):
+    """The jobs that build Rust on a dedicated runner keep their folders on
+    its disk (kept-rust.py, #1139), not in GitHub's cache."""
 
+    # Each job's name for its build folder, and that folder.
+    JOBS = {("check.yml", "check"): '"check-$TARGET" target',
+            ("ci.yml", "release-build"): '"release-build-${{ matrix.target }}" target',
+            ("ci.yml", "typecheck"): "typecheck target",
+            ("ci.yml", "fuzz-build"): "fuzz-build fuzz/target",
+            ("ci.yml", "web-app"): "web-app web/target"}
+    DEDICATED = {*JOBS, *(("ci.yml", name) for name in
+                          ("workflows", "shellcheck", "deny", "deny-license-check"))}
 
-RUST_CACHE_PREFIX = ("${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' "
-                     "|| 'v0-rust' }}")
+    def steps(self, key):
+        return jobs(load_workflows()[key[0]])[key[1]]["steps"]
+
+    def test_no_github_cache_on_a_dedicated_runner(self):
+        cached = set()
+        for key in self.DEDICATED:
+            for s in self.steps(key):
+                if step_uses(s, "Swatinem/rust-cache") or s.get("uses", "").startswith("actions/cache"):
+                    cached.add(key)
+                    with self.subTest(key):
+                        self.assertEqual(s.get("if"), "runner.environment != 'self-hosted'")
+        self.assertEqual(cached, set(self.JOBS))
+
+    def test_the_build_folder_is_taken_before_the_build_and_kept_after_it(self):
+        for key, args in self.JOBS.items():
+            with self.subTest(key):
+                steps = self.steps(key)
+                runs = [s.get("run", "").strip() for s in steps]
+                take = runs.index(f".github/scripts/kept-rust.sh take {args}")
+                self.assertEqual(steps[take]["if"], "runner.environment == 'self-hosted'")
+                # uv runs the script. It deletes what is too old or too
+                # large, so it comes before anything is installed or built.
+                uv = [i for i, s in enumerate(steps)
+                      if step_uses(s, "taiki-e/install-action") and "uv@" in s["with"]["tool"]]
+                self.assertLess(uv[0], take)
+                self.assertLess(take, min(i for i, r in enumerate(runs) if "rustup toolchain" in r))
+                self.assertLess(take, min(i for i, r in enumerate(runs) if "tools/ci.sh" in r))
+                # Last, and also after a failure: a folder left in the
+                # checkout is deleted by the next job's checkout.
+                self.assertEqual(runs[-1], f".github/scripts/kept-rust.sh keep {args}")
+                self.assertEqual(steps[-1]["if"], "always() && runner.environment == 'self-hosted'")
+
+    def test_no_two_jobs_share_a_build_folder(self):
+        self.assertEqual(len(set(self.JOBS.values())), len(self.JOBS))
 
 
 class CiWorkflowTests(unittest.TestCase):
@@ -1143,12 +1174,6 @@ class DedicatedRunnerTests(unittest.TestCase):
             for name, job in jobs(wf).items():
                 if (wf_name, name) in allowed:
                     continue
-                # The cache prefix names self-hosted runners everywhere
-                # (RustCachePrefixTests); it picks no runner.
-                job = json.loads(json.dumps(job))
-                for s in job.get("steps", []):
-                    if step_uses(s, "Swatinem/rust-cache"):
-                        s["with"].pop("prefix-key", None)
                 with self.subTest(f"{wf_name} {name}"):
                     self.assertIsNone(self.WORDS.search(yaml.safe_dump(job)))
 

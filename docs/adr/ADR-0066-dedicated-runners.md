@@ -1,6 +1,8 @@
 # ADR-0066: Core maintainers' CI jobs on dedicated runners
 
-- **Status:** Accepted
+- **Status:** Accepted. Since
+  [#1139](https://github.com/irsync-dev/irsync/issues/1139) these runners keep
+  Rust's folders on their own disks and use no `rust-cache`.
 - **Date:** 2026-12-23
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
