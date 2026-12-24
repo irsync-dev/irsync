@@ -29,6 +29,9 @@ pub struct WalkConfig {
     pub threads: usize,
     /// Read every entry's xattrs, even those the manifest holds as current.
     pub force_xattr_reads: bool,
+    /// When the update that wrote the manifest began, in Unix seconds: xattrs of an entry
+    /// whose ctime is not well before it are read again (`Entry::xattrs_current_in`).
+    pub last_update_started: i64,
 }
 
 /// Walk threads unless asked otherwise. Metadata calls stop scaling well beyond this:
@@ -133,7 +136,7 @@ fn observe(
     let (mut entry, mut partial) = Entry::stat(&abs)?;
     match stored
         .as_ref()
-        .filter(|s| !cfg.force_xattr_reads && entry.xattrs_current_in(s))
+        .filter(|s| !cfg.force_xattr_reads && entry.xattrs_current_in(s, cfg.last_update_started))
     {
         Some(s) => entry.xattrs = s.xattrs.clone(),
         None => entry.load_xattrs(&abs, &mut partial),
@@ -583,6 +586,7 @@ mod tests {
             builtin_excludes: true,
             threads: 4,
             force_xattr_reads: false,
+            last_update_started: i64::MAX,
         }
     }
 

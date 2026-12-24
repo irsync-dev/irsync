@@ -165,7 +165,7 @@ takes only `--manifest`.
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). SQLite ignores it. |
 | `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). |
 | `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |
-| `--force-xattr-reads` | Read every entry's extended attributes. By default an entry whose type, inode, size, `mtime` and `ctime` match the manifest keeps the attributes recorded there (changing an attribute updates the `ctime`); only an entry whose attributes could not be read in full is read again. |
+| `--force-xattr-reads` | Read every entry's extended attributes. By default an entry whose type, inode, size, `mtime` and `ctime` match the manifest keeps the attributes recorded there (changing an attribute updates the `ctime`). Read again anyway: an entry whose attributes could not be read in full, and one whose `ctime` is within a second or so of when the last update began, since on some systems an attribute changed that soon after the read leaves the `ctime` as it was. |
 
 ### check only
 

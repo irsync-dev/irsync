@@ -54,6 +54,8 @@ pub fn update(
     progress: &dyn Progress,
 ) -> anyhow::Result<Outcome> {
     let common = &opts.common;
+    // Before anything is read: see `Meta::updated_at`.
+    let started = unix_now()?;
     let root = canonical_root(&common.root)?;
     let (requested, rehash, force_xattr_reads) = match opts.mode {
         Mode::Init { backend } => (backend, false, false),
@@ -131,6 +133,7 @@ pub fn update(
 
     let mut cfg = walk_config(common, &root, &loc);
     cfg.force_xattr_reads = force_xattr_reads;
+    cfg.last_update_started = old_meta.updated_at;
     let store_parent = store_parent(&cfg, &root);
     // The walk threads look every entry up themselves; a new manifest has nothing to find.
     let reader = match opts.mode {
@@ -272,7 +275,7 @@ pub fn update(
     store.set_meta(&Meta {
         generation,
         tool_version: crate::VERSION.to_string(),
-        updated_at: unix_now()?,
+        updated_at: started,
         unfinished: false,
         ..old_meta
     })?;

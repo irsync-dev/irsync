@@ -210,8 +210,10 @@ update only
 
   Read every entry's extended attributes. By default an entry whose type,
   inode, size, mtime and ctime match the manifest keeps the attributes
-  recorded there (changing an attribute updates the ctime); only an entry
-  whose attributes could not be read in full is read again.
+  recorded there (changing an attribute updates the ctime). Read again anyway:
+  an entry whose attributes could not be read in full, and one whose ctime is
+  within a second or so of when the last update began, since on some systems
+  an attribute changed that soon after the read leaves the ctime as it was.
 
 check only
 
