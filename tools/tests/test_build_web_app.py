@@ -70,6 +70,14 @@ class RustcWrapperTest(unittest.TestCase):
             out = web_app.rustc_wrapper_args(argv, "/c", "/w")
         self.assertEqual(out[:2], ["/opt/dx", "/rustup/bin/rustc"])
 
+    def test_rustc_by_name_is_found_in_path(self):
+        # Cargo passes a bare "rustc" when its rustc is not rustup's own
+        # proxy, as on the dedicated runners (ADR-0066-dedicated-runners)
+        with mock.patch.object(web_app.os, "execvp") as execvp, \
+                mock.patch.object(web_app.os, "execv", side_effect=FileNotFoundError):
+            web_app.rustc_wrapper(["rustc", "-vV"])
+        execvp.assert_called_once_with("rustc", ["rustc", "-vV"])
+
     def test_without_metadata_nothing_changes(self):
         argv = ["/rustup/bin/rustc", "-vV"]
         self.assertEqual(web_app.rustc_wrapper_args(argv, "/c", "/w"), argv)

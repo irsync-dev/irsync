@@ -289,6 +289,28 @@ class RustCacheSaveTests(unittest.TestCase):
         self.assertGreater(found, 0)
 
 
+class RustCachePrefixTests(unittest.TestCase):
+    def test_dedicated_runners_keep_caches_of_their_own(self):
+        # A Debian runner must not restore what an Ubuntu one built, or the
+        # other way round: rust-cache's key names the OS (Linux), not the
+        # system (ADR-0066-dedicated-runners). GitHub's runners keep the
+        # default prefix, so their caches stay as they are.
+        found = 0
+        for name, wf in load_workflows().items():
+            for job_id, job in jobs(wf).items():
+                for s in job.get("steps", []):
+                    if not step_uses(s, "Swatinem/rust-cache"):
+                        continue
+                    found += 1
+                    with self.subTest(workflow=name, job=job_id):
+                        self.assertEqual(s.get("with", {}).get("prefix-key"), RUST_CACHE_PREFIX)
+        self.assertGreater(found, 0)
+
+
+RUST_CACHE_PREFIX = ("${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' "
+                     "|| 'v0-rust' }}")
+
+
 class CiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
@@ -340,7 +362,7 @@ class CiWorkflowTests(unittest.TestCase):
     def test_check_runs_check_yml(self):
         job = jobs(self.ci)["check"]
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
-        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": "${{ matrix.runner }}",
+        self.assertEqual(job["with"], {"target": "${{ matrix.target }}", "runner": DedicatedRunnerTests.CHECK_RUNNER,
                                        "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
         self.assertIs(job["strategy"]["fail-fast"], False)
         # A failure blocks, in every tier this job runs.
@@ -399,7 +421,7 @@ class CiWorkflowTests(unittest.TestCase):
         check = load_workflows()["check.yml"]
         self.assertEqual(set(triggers(check)), {"workflow_call"})
         job = jobs(check)["check"]
-        self.assertEqual(job["runs-on"], "${{ inputs.runner }}")
+        self.assertEqual(job["runs-on"], DedicatedRunnerTests.CHECK_YML_RUNS_ON)
         self.assertNotIn("continue-on-error", job)
         self.assertNotIn("allow-failure", triggers(check)["workflow_call"]["inputs"])
         musl = [s for s in job["steps"] if "CARGO_BUILD_TARGET" in s.get("run", "")]
@@ -1026,6 +1048,106 @@ class CiWorkflowTests(unittest.TestCase):
                 if (name, job_name) != ("nightly.yml", "coverage"):
                     self.assertFalse(any(step_uses(s, "codecov/codecov-action") for s in other.get("steps", [])),
                                      f"{name}: {job_name}")
+
+
+def dedicated_runs_on(size, fallback, needs="changes"):
+    """runs-on of a job that a core maintainer's run sends to the dedicated
+    runners (ADR-0066-dedicated-runners), else to fallback, its own GitHub
+    runner."""
+    return (f"${{{{ needs.{needs}.outputs.dedicated == 'true' && "
+            f"fromJSON(needs.{needs}.outputs.{size}) || '{fallback}' }}}}")
+
+
+class DedicatedRunnerTests(unittest.TestCase):
+    """Core maintainers' jobs on the dedicated runners
+    (ADR-0066-dedicated-runners): ci.yml's changes job decides, and only
+    these jobs follow it."""
+
+    MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("large", "ubuntu-26.04"),
+             "workflows": ("small", "ubuntu-latest"), "shellcheck": ("small", "ubuntu-latest"),
+             "deny": ("small", "ubuntu-latest"), "deny-license-check": ("small", "ubuntu-latest"),
+             "web-app": ("small", "ubuntu-latest")}
+    # The matrix jobs move their x86_64 Linux entry only.
+    X86_64 = ("needs.changes.outputs.dedicated == 'true' && "
+              "matrix.target == 'x86_64-unknown-linux-musl'")
+    CHECK_RUNNER = f"${{{{ {X86_64} && needs.changes.outputs.large || matrix.runner }}}}"
+    RELEASE_BUILD_RUNS_ON = (f"${{{{ {X86_64} && fromJSON(needs.changes.outputs.large) "
+                             "|| matrix.runner }}")
+    CHECK_YML_RUNS_ON = ("${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) "
+                         "|| inputs.runner }}")
+    WORDS = re.compile(r"self-hosted|outputs\.(dedicated|large|small|freebsd)\b")
+
+    def setUp(self):
+        self.ci = load_workflows()["ci.yml"]
+
+    def test_changes_runs_the_rule(self):
+        changes = jobs(self.ci)["changes"]
+        (step,) = [s for s in changes["steps"] if s.get("id") == "runners"]
+        self.assertEqual(step["run"].strip(),
+                         '.github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"')
+        self.assertEqual(step["env"], {
+            "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
+            "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
+            "NOT_DEDICATED": "${{ inputs.plan && '1' || '' }}"})
+        # The program is in the checkout, which only these events have.
+        self.assertEqual(step["if"], "github.event_name == 'pull_request' || "
+                                     "github.event_name == 'push'")
+        ids = [s.get("id") for s in changes["steps"]]
+        self.assertLess(ids.index("runners"), ids.index("changes"))
+        for name in ("dedicated", "large", "small"):
+            self.assertEqual(changes["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
+
+    def test_changes_and_ci_result_stay_on_github(self):
+        # They must run when the dedicated runners are down.
+        for name in ("changes", "ci-result"):
+            self.assertEqual(jobs(self.ci)[name]["runs-on"], "ubuntu-latest")
+
+    def test_moved_jobs(self):
+        for name, (size, fallback) in self.MOVED.items():
+            with self.subTest(name):
+                job = jobs(self.ci)[name]
+                self.assertEqual(job["runs-on"], dedicated_runs_on(size, fallback))
+                self.assertIn("changes", job["needs"] if isinstance(job["needs"], list)
+                              else [job["needs"]])
+
+    def test_matrix_jobs_move_x86_64_linux_only(self):
+        self.assertEqual(jobs(self.ci)["check"]["with"]["runner"], self.CHECK_RUNNER)
+        self.assertEqual(jobs(self.ci)["release-build"]["runs-on"], self.RELEASE_BUILD_RUNS_ON)
+
+    def test_check_yml_takes_a_list_or_a_name(self):
+        # A JSON list from ci.yml, a plain name from macos.yml.
+        job = jobs(load_workflows()["check.yml"])["check"]
+        self.assertEqual(job["runs-on"], self.CHECK_YML_RUNS_ON)
+
+    def test_volumes_are_unmounted_on_a_long_lived_runner(self):
+        # A dedicated runner keeps its temp folder's mounts from job to job:
+        # check.yml unmounts what an earlier job left, and its own at the end.
+        steps = jobs(load_workflows()["check.yml"])["check"]["steps"]
+        names = [s.get("name") for s in steps]
+        make = steps[names.index("Make FAT32 and exFAT volumes for the tests on them")]
+        linux = make["run"].split('if [ "$RUNNER_OS" = "macOS" ]')[1].split("else", 1)[1]
+        self.assertLess(linux.index("unmount_volumes"), linux.index("mkdir irfat32 irexfat"))
+        (done,) = [s for s in steps if s.get("name") == "Unmount the FAT32 and exFAT volumes"]
+        self.assertEqual(done["if"], "always() && runner.os == 'Linux'")
+        self.assertGreater(steps.index(done), names.index("Format, clippy and tests"))
+        for run in (make["run"], done["run"]):
+            self.assertIn("sudo umount", run)
+
+    def test_no_other_job_uses_the_dedicated_runners(self):
+        allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build")}
+        allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd")}
+        for wf_name, wf in load_workflows().items():
+            for name, job in jobs(wf).items():
+                if (wf_name, name) in allowed:
+                    continue
+                # The cache prefix names self-hosted runners everywhere
+                # (RustCachePrefixTests); it picks no runner.
+                job = json.loads(json.dumps(job))
+                for s in job.get("steps", []):
+                    if step_uses(s, "Swatinem/rust-cache"):
+                        s["with"].pop("prefix-key", None)
+                with self.subTest(f"{wf_name} {name}"):
+                    self.assertIsNone(self.WORDS.search(yaml.safe_dump(job)))
 
 
 def dist_config():
@@ -1697,7 +1819,7 @@ class FreeBsdTests(unittest.TestCase):
         job = jobs(self.wf())["freebsd"]
         self.assertEqual({e["arch"]: e["target"] for e in job["strategy"]["matrix"]["include"]},
                          {"x86_64": "x86_64-unknown-freebsd"})
-        self.assertEqual(job["runs-on"], "ubuntu-26.04")
+        self.assertEqual(job["runs-on"], dedicated_runs_on("freebsd", "ubuntu-26.04", "runners"))
         self.assertIs(job["strategy"]["fail-fast"], False)
         self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure || false }}")
 
@@ -1723,6 +1845,52 @@ class FreeBsdTests(unittest.TestCase):
                   if "This version has no FreeBSD build" in s.get("run", "")]
         self.assertEqual(len(guards), 1)
         self.assertLess(guards[0], vm)
+
+    # When a core maintainer starts it by hand, it builds on a dedicated
+    # FreeBSD runner (ADR-0066-dedicated-runners); a call from
+    # prerelease-extra.yml, which builds what is shipped, takes GitHub's VM.
+    DEDICATED = "needs.runners.outputs.dedicated == 'true'"
+    ON_THE_RUNNER = "sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh"
+
+    def test_runners_job(self):
+        job = jobs(self.wf())["runners"]
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertNotIn("permissions", job)  # the workflow's: contents: read
+        self.assertLessEqual(job["timeout-minutes"], 10)
+        self.assertEqual(set(job["outputs"]), {"dedicated", "freebsd"})
+        (checkout,) = [s for s in job["steps"] if step_uses(s, "actions/checkout")]
+        # The rule of this workflow's own commit, not of the ref it builds.
+        self.assertEqual(checkout["with"], {"persist-credentials": False})
+        (rule,) = [s for s in job["steps"] if "dedicated-runners.sh" in s.get("run", "")]
+        self.assertEqual(rule["run"].strip(), '.github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"')
+        self.assertEqual(rule["env"], {
+            "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
+            "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}",
+            # A call has the caller's workflow_ref.
+            # A run on another ref builds code nobody vetted for root on
+            # the runner, maybe from a fork: GitHub's VM.
+            "NOT_DEDICATED": "${{ (!contains(github.workflow_ref, '/freebsd.yml@') "
+                             "|| inputs.ref != '') && '1' || '' }}"})
+        self.assertEqual(set(jobs(self.wf())["freebsd"]["needs"]), {"book", "runners"})
+
+    def test_two_build_forms(self):
+        vm = self.step_using("vmactions/freebsd-vm")
+        self.assertEqual(vm["if"], f"!({self.DEDICATED})")
+        (here,) = [s for s in self.steps() if "freebsd-vm.sh" in s.get("run", "")
+                   and "sudo" in s["run"]]
+        self.assertEqual(here["if"], self.DEDICATED)
+        self.assertEqual(here["run"].strip(), self.ON_THE_RUNNER)
+
+    def test_files_go_back_to_the_runner_user(self):
+        # The script writes freebsd-out/ and freebsd-monitor/ as root; the
+        # next job's checkout must be able to delete them.
+        (back,) = [s for s in self.steps() if "chown" in s.get("run", "")]
+        self.assertEqual(back["if"], f"always() && {self.DEDICATED}")
+        self.assertEqual(back["run"].strip(), 'sudo chown -R "$(id -u):$(id -g)" .')
+        steps = self.steps()
+        self.assertGreater(steps.index(back), steps.index(self.step_using("vmactions/freebsd-vm")))
+        self.assertLess(steps.index(back), [i for i, s in enumerate(steps)
+                                            if step_uses(s, "actions/upload-artifact")][0])
 
     def test_vm_runs_the_script(self):
         with_ = self.step_using("vmactions/freebsd-vm")["with"]

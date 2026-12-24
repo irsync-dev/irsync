@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       runner:
-        description: The runner label
+        description: A runner label, or a JSON list of labels (a dedicated runner)
         type: string
         required: true
       script-tests:
@@ -38,7 +38,7 @@ env:
 jobs:
   check:
     name: ${{ inputs.target }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) || inputs.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -84,6 +84,8 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
+          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           key: ${{ inputs.target }}
       # uv runs the Python programs (tools/*.py) and fetches the Python
       # they pin. tools/dev-setup.sh reads its version from here.
@@ -171,6 +173,16 @@ jobs:
             use_volume IRSYNC_TEST_FAT32 /Volumes/IRFAT32
             use_volume IRSYNC_TEST_EXFAT /Volumes/IREXFAT
           else
+            # A dedicated runner keeps its temp folder from job to job, with
+            # the volumes a job that died left mounted there
+            # (ADR-0066-dedicated-runners).
+            unmount_volumes() {
+              for d in irfat32 irexfat; do
+                if mountpoint -q "$d"; then sudo umount "$d"; fi
+                rm -rf "$d" "$d.img"
+              done
+            }
+            unmount_volumes
             mine="loop,uid=$(id -u),gid=$(id -g)"
             truncate -s 100M irfat32.img irexfat.img
             mkfs.vfat -F 32 irfat32.img
@@ -200,3 +212,12 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      # The next job on a dedicated runner finds its temp folder as this one
+      # leaves it (ADR-0066-dedicated-runners).
+      - name: Unmount the FAT32 and exFAT volumes
+        if: always() && runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          for d in irfat32 irexfat; do
+            if mountpoint -q "$d"; then sudo umount "$d"; fi
+          done

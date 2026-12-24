@@ -90,6 +90,8 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
+          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           workspaces: fuzz
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1

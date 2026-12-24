@@ -15,6 +15,10 @@
 #   gh workflow run freebsd.yml -f ref=v1.2.3
 #   gh run download <run-id> -n irsync-x86_64-unknown-freebsd
 #
+# When a core maintainer starts it by hand, it builds on a dedicated FreeBSD
+# runner, without a VM; a call from prerelease-extra.yml always takes
+# GitHub's VM (ADR-0066-dedicated-runners).
+#
 # It must never start on a push or a pull request, and never become part of
 # `CI result` (ci.yml) or of a release. test_workflow_policy.py checks this.
 #
@@ -71,11 +75,39 @@ jobs:
     permissions:
       contents: read
 
+  # A dedicated FreeBSD runner for a core maintainer's run by hand, else
+  # GitHub's VM (ADR-0066-dedicated-runners).
+  runners:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      dedicated: ${{ steps.runners.outputs.dedicated }}
+      freebsd: ${{ steps.runners.outputs.freebsd }}
+    steps:
+      # The rule of this workflow's own commit, not of the ref it builds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      - id: runners
+        env:
+          DEDICATED_RUNNERS: ${{ vars.DEDICATED_RUNNERS }}
+          DEDICATED_RUNNER_USERS: ${{ vars.DEDICATED_RUNNER_USERS }}
+          # Called, it has the caller's workflow_ref.
+          # A run on another ref builds code nobody vetted for root on the
+          # runner, maybe from a fork: GitHub's VM.
+          NOT_DEDICATED: ${{ (!contains(github.workflow_ref, '/freebsd.yml@') || inputs.ref != '') && '1' || '' }}
+        run: .github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"
+
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
-    needs: book
-    # The VM uses the runner's CPU directly (KVM).
-    runs-on: ubuntu-26.04
+    needs: [book, runners]
+    # On GitHub, the VM uses the runner's CPU directly (KVM).
+    runs-on: ${{ needs.runners.outputs.dedicated == 'true' && fromJSON(needs.runners.outputs.freebsd) || 'ubuntu-26.04' }}
     continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
     timeout-minutes: ${{ matrix.minutes }}
@@ -110,6 +142,7 @@ jobs:
       # Boots the VM, copies the checkout in, runs the script as root, and
       # copies the folder back (freebsd-out/ with the tarball).
       - name: Build in a FreeBSD VM
+        if: "!(needs.runners.outputs.dedicated == 'true')"
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: ${{ inputs.freebsd }}
@@ -127,6 +160,20 @@ jobs:
           # the VM (tools/ci-monitor.py). Not on a release-* branch.
           envs: IRSYNC_CI_MONITOR
           run: .github/scripts/freebsd-vm.sh
+
+      # On a dedicated runner the script runs on the runner itself, as root
+      # as in the VM: it installs its packages, makes its user and builds in
+      # that user's home.
+      - name: Build on the dedicated runner
+        if: needs.runners.outputs.dedicated == 'true'
+        run: sudo --preserve-env=IRSYNC_CI_MONITOR .github/scripts/freebsd-vm.sh
+
+      # The script wrote freebsd-out/ and freebsd-monitor/ as root. The
+      # runner is not wiped, so the next job's checkout must be able to
+      # delete them.
+      - name: Give the files back to the runner's user
+        if: always() && needs.runners.outputs.dedicated == 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Show what the build used of the VM
         if: always()
