@@ -160,7 +160,7 @@ pub fn update(
             return Decision::Skip;
         }
         let stored = obs.stored.take();
-        let decision = reuse_or_hash(stored.as_ref(), obs, rehash);
+        let decision = reuse_or_hash(stored.as_ref(), obs, rehash, old_meta.updated_at);
         if matches!(decision, Decision::Skip) && obs.entry.blake3.is_some() {
             summary.reused += 1;
         }
@@ -339,7 +339,18 @@ impl Seen {
 }
 
 /// Reuses the stored hash of an unchanged regular file; hashes other regular files.
-fn reuse_or_hash(stored: Option<&Entry>, obs: &mut Observed, rehash: bool) -> Decision {
+///
+/// A write moves the mtime only to the file system's clock tick: on a kernel with
+/// coarse timestamps, a write that keeps the size and lands in the tick the last update
+/// hashed the file in leaves the mtime as it was. So an mtime that is not well before
+/// `last_update_started` (Unix seconds, `Meta::updated_at`) proves nothing, and the file
+/// is hashed again, as Git does with its "racy" index entries (#1125).
+fn reuse_or_hash(
+    stored: Option<&Entry>,
+    obs: &mut Observed,
+    rehash: bool,
+    last_update_started: i64,
+) -> Decision {
     let e = &mut obs.entry;
     if e.kind != Kind::File || e.flags.contains(Flags::STORE) {
         return Decision::Skip;
@@ -353,6 +364,7 @@ fn reuse_or_hash(stored: Option<&Entry>, obs: &mut Observed, rehash: bool) -> De
                 && s.blake3.is_some()
                 && s.size == e.size
                 && s.mtime == e.mtime
+                && s.mtime.sec < last_update_started.saturating_sub(1)
                 && s.ino == e.ino =>
         {
             e.blake3 = s.blake3;

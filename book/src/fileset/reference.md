@@ -161,7 +161,7 @@ takes only `--manifest`.
 
 | Option | Effect |
 | --- | --- |
-| `--rehash` | Hash every regular file again, even if size, `mtime` and inode are unchanged. |
+| `--rehash` | Hash every regular file again, even if size, `mtime` and inode are unchanged. Without it, a file is hashed again when one of them changed, or when its `mtime` is within a second or so of when the last update began, since on some systems a write that soon after the read leaves the `mtime` as it was. |
 | `--no-compaction` | Leave a redb manifest as large as the run made it; see [The redb backend](#the-redb-backend). SQLite ignores it. |
 | `--no-seal` | Leave the manifest without a seal; see [The seal](#the-seal). |
 | `--require-seal` | Stop with exit code 2, before reading anything, when the manifest has no seal or its seal does not match; see [The seal](#the-seal). |

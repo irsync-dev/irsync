@@ -191,6 +191,9 @@ update only
 --rehash
 
   Hash every regular file again, even if size, mtime and inode are unchanged.
+  Without it, a file is hashed again when one of them changed, or when its
+  mtime is within a second or so of when the last update began, since on some
+  systems a write that soon after the read leaves the mtime as it was.
 
 --no-compaction
 
