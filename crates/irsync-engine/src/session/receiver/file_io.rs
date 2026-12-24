@@ -1334,6 +1334,14 @@ async fn read_stream(
         let _recv = ctx.meter.start(Activity::Recv);
         read_msg_tapped(&mut s, &tap).await
     };
+    // A stream that ends before its header (reset, or cut short) cannot be
+    // traced to its file, so its chunks are not accounted here and the
+    // file's request does not drain. The sender makes up for it (#655): it
+    // ends a stream early only when sending it failed, which leads to a
+    // retry (`WithdrawChunkList` and a new chunk list) or a `SourceError`
+    // for the file, or when it aborts the send because the receiver already
+    // acknowledged the file. A stream dropped any other way would stall its
+    // file until the connection times out.
     let header: DataStreamHeader = match header {
         Ok(Some(h)) => {
             ctx.stream_bytes.received(&h);

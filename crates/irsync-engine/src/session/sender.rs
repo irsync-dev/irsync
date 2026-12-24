@@ -1216,6 +1216,11 @@ impl SenderRole {
                 match step {
                     Some(FileStep::Retry(r)) => self.retried(file_id, r, e.to_string()),
                     Some(FileStep::GiveUp) => self.source_error(file_id, e.to_string()),
+                    // Nothing to tell: a newer chunk list replaced this one,
+                    // or the receiver has every chunk verified. Any other
+                    // failed send must end in one of the two above, since the
+                    // receiver may not know which file its stream was for
+                    // (#655, see `read_stream` in `receiver/file_io.rs`).
                     _ => {}
                 }
             }

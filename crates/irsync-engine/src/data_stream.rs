@@ -597,6 +597,12 @@ impl Inner {
                 if let Some(h) = self.before_reset.get() {
                     h(rel).await;
                 }
+                // The receiver may see this reset before the header and then
+                // cannot tell whose file the stream was for (#655). It relies
+                // on the error this returns: the session retries the file
+                // with a new chunk list or reports a `SourceError` for it
+                // (`on_sent` in `session/sender.rs`). Never reset a stream
+                // without one of those following.
                 let _ = send.reset(VarInt::from_u32(1));
                 tap.reset(&e.to_string());
                 Err(e)
