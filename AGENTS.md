@@ -89,11 +89,12 @@ starts a fresh CI run that includes the fixes from `main`.
 
 ### Drafts wait their turn
 
-CI runs on GitHub's free plan: about 20 jobs at once for the whole
-project, and one pull request that changes code needs 21. A draft pull
-request runs no CI: its `CI result` fails at once and says why. So open
-every pull request as a draft, and let **at most three** pull requests, by
-anyone, have CI jobs running or queued at a time. A ready pull request
+CI runs on GitHub's free plan, about 20 jobs at once for the whole
+project, and on the dedicated runners below; one pull request that
+changes code needs 21 jobs. A draft pull request runs no CI: its
+`CI result` fails at once and says why. So open every pull request as a
+draft, and let **at most eight** pull requests, by anyone, have CI jobs
+running or queued at a time. A ready pull request
 whose run has finished, failed or passed, does not count: it holds no
 runner.
 
@@ -102,12 +103,19 @@ gh pr create --draft ...
 # how many have jobs running or queued?
 gh pr list --search 'draft:false' --json number,statusCheckRollup --jq \
   '[.[] | select(any(.statusCheckRollup[]; .status == "QUEUED" or .status == "IN_PROGRESS" or .state == "PENDING"))] | length'
-gh pr ready N    # fewer than three: start its CI
+gh pr ready N    # fewer than eight: start its CI
 ```
 
 - **Mark your own drafts ready**, the oldest first, never another agent's.
   Check again whenever you look at your pull requests and when one of them
   merges.
+- **At the limit, wait for your turn yourself.** When eight already have
+  jobs running or queued, do not stop and leave it to the user to mark
+  your drafts ready later. Keep watching: count again every few minutes
+  (a loop that sleeps and checks, or a scheduled wake-up), and as soon as
+  fewer than eight are running, mark your oldest draft ready and turn on
+  auto-merge. Go on with other work in between, and keep at it until
+  every draft of yours has had its turn.
 - **A pull request that changes only Markdown, `book/` or `site/`** skips
   the builds and takes minutes: open it ready.
 - **A draft's red `CI result` is expected.** It is not a failure to fix.
@@ -121,7 +129,7 @@ gh pr ready N    # fewer than three: start its CI
   jobs and the short checks (ADR-0066-dedicated-runners): the repository
   variable `DEDICATED_RUNNER_USERS` lists who, and everyone else's jobs run
   on GitHub's runners as above. Those runs take fewer of GitHub's slots,
-  but the rule of three still holds. When the dedicated runners are down,
+  but the limit of eight still holds. When the dedicated runners are down,
   their jobs wait in the queue: `gh variable set DEDICATED_RUNNERS --body
   off` sends new runs to GitHub's runners, `--body on` back.
 - **Turn auto-merge on after `gh pr ready`**; GitHub refuses it on a draft.
