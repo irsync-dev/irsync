@@ -315,7 +315,7 @@ fn defaults_for_settings_keys() {
     // The [defaults] keys book/src/reference/configuration.md lists with defaults: the effective ones.
     assert_eq!(
         default_of(&p("defaults.parallel")),
-        Some(vec!["128".into()])
+        Some(vec!["256".into()])
     );
     assert_eq!(
         default_of(&p("defaults.reconnect")),
