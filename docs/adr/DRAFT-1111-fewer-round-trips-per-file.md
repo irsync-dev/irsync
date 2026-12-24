@@ -23,8 +23,9 @@ This draft proposes three steps, each measured before the next:
    file of a single chunk the sender sends the data without waiting for
    `NeedChunks`. When a file's data travels on one stream, the sender ends
    it with the place verdict, so the receiver need not ask with `MayPlace`.
-2. **Send the data of small files on the control stream**, so they need
-   no data stream and no slot.
+2. **Stop small files from needing a stream slot each:** first more slots,
+   freed once their data is sent; if that is not enough, several small files
+   bundled on one data stream.
 3. **Spread the per-file control messages over several ordered streams**,
    so a lost packet stalls only the files on its stream.
 
@@ -207,14 +208,41 @@ verdict and then goes straight to Placing. The state table in
 instead of 3.5. A `DELTA` file on one stream takes 2.5. Each such file
 sends two control messages fewer.
 
-### C. Small files' data on the control stream
+### C. Small files without a stream slot each
 
-For files below a threshold (for example 16 KiB), `ChunkListStart` carries
-the data. No data stream is opened, and no slot is held. With A and B, a
-small file then costs a `PlanItem`, one combined message and a `FileAck`.
+After A and B, a single-chunk file still opens a data stream of its own and
+keeps its slot until its data is acknowledged, about one round trip. With
+128 slots and 170 ms that still caps a push at about 750 such files a second.
 
-The cost: more bytes on the control stream, so a lost packet there holds
-back more. That makes D more important.
+**First: more slots, freed early.** QUIC streams cost a few bytes to open;
+the limits are irsync's own. The sender holds a slot until its data is
+acknowledged, and the receiver allows 256 streams open at once. So the first
+step is F (a slot is freed once its data is sent) together with a higher
+limit on the receiver, 1,024 for example. Alone, F was at most 10% faster on
+gimli, but that was before A and B, when control round trips were the limit.
+
+**Then, if the slots are still the limit: small files bundled on shared data
+streams.** The sender puts several single-chunk files one after another on
+one data stream, each followed by its verdict (B), up to 16 files or 1 MiB
+for example. The stream's header names each file. Then:
+
+- the control stream carries no file data;
+- one stream per bundle, not per file, so slots stop mattering for small
+  files;
+- a lost packet stalls one bundle, not every file.
+
+**Rejected: small files' data on the control stream.** It removes the stream
+and its slot, but:
+
+- In `/usr`, files under 128 KiB hold about 500 MB, a fifth of the bytes.
+  All of it would share the one ordered stream with every `PlanItem`,
+  `NeedChunks` and `FileAck`, so a lost packet would hold back data and
+  every file's control messages: the problem D sets out to fix.
+- A stream delivers in order, so short control messages would wait behind
+  the file data sent before them.
+- The control stream has one stream window, 8 MiB: at 170 ms that caps small
+  files at about 49 MB/s, below what a 1 Gbit/s link carries. A larger
+  window puts more data behind each loss.
 
 ### D. Several control lanes
 
@@ -231,8 +259,8 @@ what A to C try to avoid for small files.
 
 ### F. Give a slot back once its data is sent
 
-Measured: at most 10% on gimli. Cheap, and it can come with A, but it
-doesn't fix the problem on its own.
+Measured: at most 10% on gimli, before A and B. Cheap. It is the first part
+of C, with a higher stream limit on the receiver.
 
 ## Decision
 
@@ -241,11 +269,12 @@ loss and on the push to gimli before the next:
 
 1. A and B together: 3.5 round trips per single-chunk new file become 1.5;
    other files on one data stream save one with B.
-2. C, if step 1 leaves the slots as the limit.
+2. C, if step 1 leaves the slots as the limit: first F with a higher
+   stream limit on the receiver, then bundling if that is not enough.
 3. D, if loss still costs more than about 1.5 times the clean time.
 
-E is not chosen: it costs too much for small files. F comes with step 1
-if it measures well with it.
+E is not chosen: it costs too much for small files. F is the first part of
+C. Small files' data on the control stream is rejected (see C).
 
 ## Consequences
 
@@ -265,7 +294,7 @@ if it measures well with it.
   opens a new path with a large window? That is a noq question, separate from
   this design.
 - Whether A needs a byte cap (256 KiB) on top of the one-chunk rule, the
-  right size limit for C, and the right N for D.
+  receiver's stream limit and the bundle size for C, and the right N for D.
 - Whether A should cover every `WHOLE` file when the receiver's index is
   empty.
 - Whether a `DELTA` file with no data to send should get its verdict right
