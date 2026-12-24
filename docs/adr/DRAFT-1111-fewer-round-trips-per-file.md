@@ -21,8 +21,8 @@ This draft proposes three steps, each measured before the next:
 
 1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For a `WHOLE`
    file of a single chunk the sender sends the data without waiting for
-   `NeedChunks`, and for every file it sends its place verdict without
-   waiting for `MayPlace`.
+   `NeedChunks`. When a file's data travels on one stream, the sender ends
+   it with the place verdict, so the receiver need not ask with `MayPlace`.
 2. **Send the data of small files on the control stream**, so they need
    no data stream and no slot.
 3. **Spread the per-file control messages over several ordered streams**,
@@ -154,18 +154,58 @@ hashes (a filter) at the start, so the sender sends at once only chunks the
 destination surely lacks. That costs memory and bytes for a large index, and
 is worth it only if the one-chunk rule proves too crude.
 
-### B. Send the place verdict without waiting for `MayPlace`
+### B. Send the place verdict at the end of the data stream
 
-The sender checks the source's stat again once it has read the last byte,
-and sends `PlaceVerdict` right after the data. The receiver places the file
-once it has verified the data and has the verdict. Saves one round trip per
-file.
+Today the receiver verifies a file against its chunk list, then sends
+`MayPlace`. The sender stats the source again and answers with
+`PlaceVerdict`: `changed` if the stat differs from the one the file was
+hashed under. The receiver places the file only on `unchanged`.
 
-The guarantee stays the same: the file is placed only if the source did not
-change from hashing to the last byte read. Today's check happens later
-(when `MayPlace` arrives), which adds nothing to that guarantee. The verdict
-must name its chunk list, as `MayPlace.gen` does today, so a stale one is
-dropped.
+Instead, when a file's data travels on one data stream, the sender stats the
+source right after it has read the last byte, and ends the stream with the
+verdict as its last frame. The verdict names its chunk list (`gen`), as
+`MayPlace` does, so a stale one is ignored. The receiver places the file
+once it has verified the data and the stream's verdict is `unchanged`.
+
+**The guarantee stays the same.** The receiver's hash check already proves
+the bytes are the hashed content. The stat check adds that this content came
+from a file that stayed the same from hashing through reading, and that is
+settled once the sender has read the last byte. Today's later check only
+notices a change made after the data was read; the placed file is a
+consistent copy either way, and a change right after today's verdict is not
+caught either. The limits of mtime precision (#1125) are the same for both.
+
+**Why on the data stream, not the control stream:**
+
+- Data and verdict arrive together and in order: the receiver never holds a
+  verdict that came before its data, nor waits for one still behind it, and
+  needs no timeout. The verdict is in the completed stream or it is not.
+- Each such file sends two control messages fewer (`MayPlace` and
+  `PlaceVerdict`), which leaves less on the control stream for a lost
+  packet to hold back.
+
+**Where `MayPlace` stays, as the fallback:**
+
+- **A file spread over several data streams.** Large files go in ranges on
+  several streams at once, and no one stream sees the end. They keep today's
+  exchange; one round trip matters little to them.
+- **Re-requests.** When a stream is reset or lost and the receiver asks again
+  with `NeedChunks`, an early verdict counts only for the data of its own
+  stream. Once anything is re-requested, the receiver ignores it and sends
+  `MayPlace` as today. So the rule that a sender may not give a file up
+  with `SourceError` after answering `unchanged` applies only to verdicts
+  given to `MayPlace`.
+- **A `DELTA` file whose content is already on the destination.** No data
+  is sent, so no stream can carry the verdict. The sender could send it right
+  after the chunk list instead; that is left open.
+
+**The receiver's states change.** A file in Verifying may already hold its
+verdict and then goes straight to Placing. The state table in
+`protocol.md` changes with it.
+
+**What it saves.** With A, a single-chunk new file takes 1.5 round trips
+instead of 3.5. A `DELTA` file on one stream takes 2.5. Each such file
+sends two control messages fewer.
 
 ### C. Small files' data on the control stream
 
@@ -200,7 +240,7 @@ Proposed, step by step, measuring each on `test-far` with and without 1%
 loss and on the push to gimli before the next:
 
 1. A and B together: 3.5 round trips per single-chunk new file become 1.5;
-   other files save one with B.
+   other files on one data stream save one with B.
 2. C, if step 1 leaves the slots as the limit.
 3. D, if loss still costs more than about 1.5 times the clean time.
 
@@ -228,5 +268,5 @@ if it measures well with it.
   right size limit for C, and the right N for D.
 - Whether A should cover every `WHOLE` file when the receiver's index is
   empty.
-- Whether B needs a way for the receiver to ask again, as `MayPlace` does
-  now, when a verdict is lost with a reset stream.
+- Whether a `DELTA` file with no data to send should get its verdict right
+  after its chunk list.
