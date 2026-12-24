@@ -17,9 +17,10 @@ pub use endpoint::build_endpoint_with_stream_window;
 #[cfg(feature = "netsim")]
 pub use endpoint::build_netsim_endpoint;
 pub use endpoint::{
-    build_endpoint, client_endpoint_opts, crypto_provider, daemon_endpoint_opts,
-    has_pq_key_exchange, key_exchange, retry_relay_until_online, transport_config, EndpointOpts,
-    NetError, DEFAULT_ACK_EVERY, DIRECT_REQUIRED_CLOSE, PQ_REQUIRED_CLOSE,
+    build_endpoint, build_endpoint_on_own_thread, client_endpoint_opts, crypto_provider,
+    daemon_endpoint_opts, has_pq_key_exchange, key_exchange, retry_relay_until_online,
+    transport_config, EndpointOpts, NetError, DEFAULT_ACK_EVERY, DIRECT_REQUIRED_CLOSE,
+    PQ_REQUIRED_CLOSE,
 };
 
 /// Two offline loopback endpoints, connected: `(client_side, server_side)`.

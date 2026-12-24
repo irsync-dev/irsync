@@ -40,7 +40,9 @@ use irsync_engine::net::frame::{read_msg_tapped, write_msg_tapped};
 use irsync_engine::net::relay_guard::PublicRelays;
 use irsync_engine::net::relay_guard::{guard_for, selected_classes, wait_allowed, RelayGuard};
 use irsync_engine::net::tap::{ConnTap, StreamKind as TapStream, StreamTap};
-use irsync_engine::net::{build_endpoint, daemon_endpoint_opts, finish_answer, EndpointOpts};
+use irsync_engine::net::{
+    build_endpoint_on_own_thread, daemon_endpoint_opts, finish_answer, EndpointOpts,
+};
 use irsync_engine::options::Direction;
 use irsync_engine::session::engine::{hello_timeout, serve_daemon, Place};
 use irsync_engine::session::reconnect::close_on_public;
@@ -683,7 +685,7 @@ fn holds_any(bound: &[SocketAddr], wanted: &[SocketAddr]) -> bool {
 async fn bind_freed(opts: &EndpointOpts, wait: Duration) -> Result<Endpoint> {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
-        let e = match build_endpoint(opts.clone()).await {
+        let e = match build_endpoint_on_own_thread(opts.clone()).await {
             Ok(endpoint) => return Ok(endpoint),
             Err(e) => anyhow::Error::from(e),
         };
@@ -1919,7 +1921,7 @@ pub async fn run_from_settings(
         }
     }
     let opts = opts_from_settings(&settings, pass).await?;
-    let endpoint = build_endpoint(opts.clone()).await?;
+    let endpoint = build_endpoint_on_own_thread(opts.clone()).await?;
     // Printed only once startup can no longer fail (and again after every
     // reload): a parent process that reads these lines may dial at once.
     // `daemon.addr` follows each endpoint's address for `ssh-setup`.
