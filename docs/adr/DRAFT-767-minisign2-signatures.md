@@ -266,7 +266,8 @@ signatures loses nothing by being checked for both later.
 - **SLH-DSA in minisign or `minisign-verify` has a bug.** Checkers that
   know the new kind rely on it alone, so a bug that lets a bad signature
   pass would let a forged release through them. Both are small, from the
-  same author, and checked against the standard's test vectors; a fix
+  same author, and their tests include NIST's test vectors for
+  SLH-DSA; a fix
   reaches irsync like any other dependency update.
 
 ## Left to the builder
