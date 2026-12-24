@@ -3,6 +3,8 @@
 
 #[path = "common/bin.rs"]
 mod bin;
+#[path = "common/repo.rs"]
+mod repo;
 
 use std::process::{Command, Stdio};
 
@@ -31,6 +33,9 @@ fn git(args: &[&str]) -> String {
 fn current_build_reports_the_package_version_and_checked_out_commit() {
     let b = BuildInfo::current();
     assert_eq!(b.version, env!("CARGO_PKG_VERSION"));
+    if repo::root().is_none() {
+        return;
+    }
     assert_eq!(b.commit, git(&["rev-parse", "HEAD"])[..9]);
     // Known one way or the other inside a checkout; the value itself can
     // lag an edit to a file that is neither Rust source nor staged.

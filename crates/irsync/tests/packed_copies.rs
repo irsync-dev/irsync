@@ -1,11 +1,12 @@
 //! Some files live in more than one place, because `cargo package` packs
 //! only what is inside a crate. The copies must match.
 
-use std::path::Path;
+#[path = "common/repo.rs"]
+mod repo;
 
 /// Both paths are relative to the repository root.
 fn same(original: &str, copy: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let Some(root) = repo::root() else { return };
     let a = std::fs::read(root.join(original)).unwrap_or_else(|e| panic!("read {original}: {e}"));
     let b = std::fs::read(root.join(copy))
         .unwrap_or_else(|e| panic!("read {copy}: {e}\nfix: cp {original} {copy}"));
@@ -41,7 +42,7 @@ fn wtf8_test_case_copies_match() {
         "crates/fileset/testdata/wtf8.txt",
         "crates/filegen/testdata/wtf8.txt",
     ];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let Some(root) = repo::root() else { return };
     let texts: Vec<Vec<u8>> = copies
         .iter()
         .map(|c| std::fs::read(root.join(c)).unwrap_or_else(|e| panic!("read {c}: {e}")))

@@ -10,6 +10,9 @@
 //! every top-level `.rs` file as a test of its own, so a `tests/common.rs`
 //! would become an empty test binary.
 
+#[path = "common/repo.rs"]
+mod repo;
+
 use std::path::{Path, PathBuf};
 
 /// The `mod.rs` files below `dir`, at any depth, leaving out build output.
@@ -36,10 +39,7 @@ fn is_tests_common(file: &Path) -> bool {
 
 #[test]
 fn no_module_lives_in_a_mod_rs() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap();
+    let Some(repo) = repo::root() else { return };
     let mut files = Vec::new();
     for dir in ["crates", "fuzz"] {
         let dir = repo.join(dir);
@@ -56,7 +56,7 @@ fn no_module_lives_in_a_mod_rs() {
     let offending: Vec<String> = files
         .iter()
         .filter(|f| !is_tests_common(f))
-        .map(|f| format!("  {}", f.strip_prefix(repo).unwrap().display()))
+        .map(|f| format!("  {}", f.strip_prefix(&repo).unwrap().display()))
         .collect();
     assert!(
         offending.is_empty(),

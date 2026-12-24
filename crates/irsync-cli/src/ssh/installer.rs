@@ -10,13 +10,16 @@
 //! The copy beside this file is the one that gets built in, because `cargo
 //! package` packs only what is inside a crate; a test keeps the two equal.
 
+/// The script as it is in the repository, its placeholders not filled.
+pub const TEMPLATE: &str = include_str!("irsync-installer.sh.in");
+
 /// Stands in for the three checksums. Not hex, so no digest equals it.
 const NO_CHECKSUM: &str = "built-in-copy-has-no-checksum";
 
 /// The script for this version, with every placeholder filled.
 pub fn script() -> String {
     let version = env!("CARGO_PKG_VERSION");
-    include_str!("irsync-installer.sh.in")
+    TEMPLATE
         .replace("@VERSION@", version)
         .replace(
             "@BASE_URL@",

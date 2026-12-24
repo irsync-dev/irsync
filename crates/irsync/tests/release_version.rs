@@ -1,12 +1,13 @@
+#[path = "common/repo.rs"]
+mod repo;
+
 #[test]
 fn release_package_version_matches_the_workspace() {
-    let dist: toml::Table = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../packaging/dist/dist.toml"
-    ))
-    .unwrap()
-    .parse()
-    .unwrap();
+    let Some(root) = repo::root() else { return };
+    let dist: toml::Table = std::fs::read_to_string(root.join("packaging/dist/dist.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
     assert_eq!(
         dist["package"]["version"].as_str(),
         Some(env!("CARGO_PKG_VERSION")),
@@ -67,7 +68,8 @@ fn the_changelog_has_notes_for_this_version() {
     if is_dev(env!("CARGO_PKG_VERSION")) {
         return;
     }
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md"))
+    let Some(root) = repo::root() else { return };
+    let text = std::fs::read_to_string(root.join("CHANGELOG.md"))
         .expect("CHANGELOG.md at the root of the repository");
     let heading = concat!("## v", env!("CARGO_PKG_VERSION"));
     let lines: Vec<&str> = text.lines().collect();
