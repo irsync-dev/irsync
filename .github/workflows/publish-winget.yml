@@ -13,8 +13,11 @@
 # owner's fork of winget-pkgs up to date, then opens one pull request per
 # package from it.
 #
-# Safe to run again: a package whose version winget-pkgs already has, or
-# has an open pull request for, is left out.
+# Safe to run again: a package whose version winget-pkgs already has is
+# left out. So is a package with an open pull request, at any version
+# (#1131): a new package waits about two months for a moderator, oldest
+# first, and a newer pull request would lose that place in the queue. The
+# next release after the merge sends the version it has then.
 
 name: Publish winget manifests
 
@@ -60,10 +63,12 @@ jobs:
       - name: Write the manifests
         run: irsync/packaging/winget/winget-manifests.sh "$TAG" manifests
 
-      # Leave out what winget-pkgs has or is about to get. Its path for
-      # irsync.irsync.beta 1.2.3 is manifests/i/irsync/irsync/beta/1.2.3;
-      # komac names its pull requests "New version: ID version V" or
-      # "New package: ID version V".
+      # Leave out what winget-pkgs has, and every package with an open pull
+      # request, whatever its version. Its path for irsync.irsync.beta 1.2.3
+      # is manifests/i/irsync/irsync/beta/1.2.3; komac names its pull
+      # requests "New version: ID version V" or "New package: ID version V".
+      # The search matches words, so it finds irsync.irsync.beta for
+      # irsync.irsync too; the title's third word must be the ID itself.
       - name: Leave out what winget-pkgs already has
         run: |
           set -euo pipefail
@@ -76,10 +81,13 @@ jobs:
               rm -r "$dir"
               continue
             fi
-            prs=$(gh pr list -R microsoft/winget-pkgs --state open \
-              --search "\"$id version $version\" in:title" --json number --jq length)
-            if [ "$prs" != 0 ]; then
-              echo "winget-pkgs has an open pull request for $id $version."
+            open=$(gh pr list -R microsoft/winget-pkgs --state open --limit 100 \
+              --search "\"$id\" in:title" --json number,title \
+              --jq '.[] | "\(.number) \(.title)"' |
+              awk -v id="$id" '$4 == id && $5 == "version" { print "#" $1 " (" $6 ")" }')
+            if [ -n "$open" ]; then
+              echo "winget-pkgs has an open pull request for $id: $open"
+              echo "Leaving $id $version out, so that pull request keeps its place."
               rm -r "$dir"
             fi
           done

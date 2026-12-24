@@ -164,7 +164,8 @@ Then publish, with `--publish`.
 
 Publishing starts the distribute run. Approve the `release` environment
 and wait for the run. Homebrew, apt and dnf have the release a few minutes
-after it ends; winget takes a day or two (see step 11).
+after it ends; winget takes a day or two, or months for a package's first
+version (see step 11).
 
 ### 8. The release and the install script
 
@@ -234,8 +235,12 @@ with `sudo apt remove irsync` or `sudo dnf remove irsync`.
 ### 11. winget
 
 The distribute run opens a pull request on `microsoft/winget-pkgs` for
-each winget package of the release. Watch them: winget's moderators may
-ask questions. Once they are merged, on Windows:
+each winget package of the release, except a package that still has an
+open pull request from an earlier release: the run says so, and leaves
+that pull request alone. Watch them: winget's moderators may ask
+questions. Test the release here once its own pull request is merged; a
+package left out gets this release's version with a later release. On
+Windows:
 
 ```powershell
 winget install irsync.irsync.beta
