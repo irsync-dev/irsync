@@ -277,10 +277,12 @@ To refuse a connection that did not get the hybrid, set
 `pq_key_exchange = "require"`; see
 [Post-quantum key exchange](../reference/configuration.md#post-quantum-key-exchange).
 It is a check after the handshake, before the first irsync message: both
-sides still offer the classical groups, because the relays and lookup
-servers, which use the same list, do not know the hybrid yet. Nobody on the
-path can take the hybrid out of the offer unnoticed, since TLS signs the
-whole handshake.
+sides still offer the classical groups. That way the side that refuses can say
+why, where a failed handshake would not. The connections to relays and lookup
+servers use the same list. n0's public ones know the hybrid too, but a relay of
+your own on an older version may not, and it keeps working. Nobody on the path
+can take the hybrid out of the offer unnoticed, since TLS signs the whole
+handshake.
 
 **The cipher.** The client lists the ciphers it can use, best first, and the
 daemon takes the first one it knows too. A client puts AES-256-GCM first, or

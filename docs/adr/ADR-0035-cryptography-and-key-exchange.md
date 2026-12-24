@@ -4,7 +4,7 @@
 - **Date:** 2026-11-20
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-engine`, `irsync-daemon`, `irsync-client`, `irsync-cli`, `irsync-telemetry-sinks`, `area:security`, `area:network`, `area:perf`, `dependencies`
-- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576), [#933](https://github.com/irsync-dev/irsync/issues/933), [#993](https://github.com/irsync-dev/irsync/issues/993)
+- **Issues:** [#154](https://github.com/irsync-dev/irsync/issues/154), [#211](https://github.com/irsync-dev/irsync/issues/211), [#219](https://github.com/irsync-dev/irsync/issues/219), [#240](https://github.com/irsync-dev/irsync/issues/240), [#241](https://github.com/irsync-dev/irsync/issues/241), [#254](https://github.com/irsync-dev/irsync/issues/254), [#255](https://github.com/irsync-dev/irsync/issues/255), [#434](https://github.com/irsync-dev/irsync/issues/434), [#441](https://github.com/irsync-dev/irsync/issues/441), [#442](https://github.com/irsync-dev/irsync/issues/442), [#506](https://github.com/irsync-dev/irsync/issues/506), [#539](https://github.com/irsync-dev/irsync/issues/539), [#576](https://github.com/irsync-dev/irsync/issues/576), [#918](https://github.com/irsync-dev/irsync/issues/918), [#933](https://github.com/irsync-dev/irsync/issues/933), [#993](https://github.com/irsync-dev/irsync/issues/993)
 - **Pull requests:** [#172](https://github.com/irsync-dev/irsync/pull/172), [#239](https://github.com/irsync-dev/irsync/pull/239), [#244](https://github.com/irsync-dev/irsync/pull/244), [#248](https://github.com/irsync-dev/irsync/pull/248), [#257](https://github.com/irsync-dev/irsync/pull/257), [#285](https://github.com/irsync-dev/irsync/pull/285), [#435](https://github.com/irsync-dev/irsync/pull/435), [#562](https://github.com/irsync-dev/irsync/pull/562), [#577](https://github.com/irsync-dev/irsync/pull/577), [#903](https://github.com/irsync-dev/irsync/pull/903)
 - **Supersedes:** none
 
@@ -58,7 +58,8 @@ ML-KEM.
 Constraints that are not ours to change:
 
 - iroh uses the same crypto provider for its TLS to relays and lookup servers.
-  n0's relays and lookup servers did not support the hybrid at the time.
+  n0's relays and lookup servers did not support the hybrid at the time. (By
+  December 2026 they did; see decision 8.)
 - The hybrid key share is about 1.2 KB, so the first handshake message no
   longer fits in one QUIC datagram.
 - Identity keys are Ed25519, and a new key type would have to come from iroh,
@@ -294,7 +295,7 @@ groups. The side that requires the hybrid looks at the negotiated group before
 it sends or reads any irsync message. This
 
 - keeps relay and lookup TLS working, which share the provider and cannot do
-  the hybrid yet,
+  the hybrid yet (n0's can now; see decision 8),
 - lets the refusing side say why, instead of a failed handshake,
 - and is as safe as a shorter offer: nothing is sent before the check, and TLS
   1.3 signs the whole handshake, so nobody on the path can remove the hybrid
@@ -415,6 +416,29 @@ current irsyncs (see the measurements). A peer without the hybrid that lists
 X25519 first pays the extra round trip when it dials us. Our list cannot change
 that. Keeping X25519 first would save the CPU time, and cost the round trip on
 each fallback. Staying on rustls 0.23.48 would mean no more fixes.
+
+### 8. `require` stays a check after the handshake (2026-12-24)
+
+[#918](https://github.com/irsync-dev/irsync/issues/918). n0's public
+relays and lookup server now support the hybrid. On 2026-12-19 and again on
+2026-12-24, `use1-1`, `usw1-1`, `euc1-1` and `aps1-1.relay.n0.iroh.link` and
+`dns.iroh.link` all negotiated `X25519MLKEM768`:
+
+```sh
+openssl s_client -connect HOST:443 -tls1_3 -groups X25519MLKEM768:X25519
+```
+
+So the main reason against a shorter offer, where the requiring side offers
+nothing but the hybrid, is gone for n0's servers. We keep the check from
+decision 4 all the same:
+
+- A relay or lookup server that someone runs themselves may be on an older
+  version without the hybrid. A shorter offer would cut it off, because iroh
+  uses the same crypto provider for it.
+- The check tells the refused side why. A shorter offer gives a failed
+  handshake or a timeout.
+- A shorter offer is no safer: nothing is sent before the check, and TLS signs
+  the whole handshake.
 
 ## Consequences
 
@@ -876,8 +900,9 @@ puts the strict check back.
 
 ### When to revisit
 
-- n0's relays and lookup servers support the hybrid: a shorter offer becomes
-  possible.
+- iroh can take a crypto provider for relays and lookups apart from the one for
+  peers, and can pass on the reason for a failed handshake: a shorter offer
+  would then lose nothing (decision 8).
 - Few irsyncs up to 0.1.0-beta.6 are left in use: `require` could become the
   default.
 - iroh offers a post-quantum identity key type.
@@ -906,6 +931,8 @@ puts the strict check back.
 - [#154](https://github.com/irsync-dev/irsync/issues/154),
   [#211](https://github.com/irsync-dev/irsync/issues/211): the advisories
   behind the move to `ssh-key` 0.7, and the wait for its release.
+- [#918](https://github.com/irsync-dev/irsync/issues/918): n0's relays and
+  lookup server support the hybrid.
 - [#506](https://github.com/irsync-dev/irsync/issues/506),
   [#576](https://github.com/irsync-dev/irsync/issues/576): the lost close
   reason.
