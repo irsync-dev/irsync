@@ -3,7 +3,7 @@
 # uv.lock next to this file, which pins it by hash, and Dependabot proposes
 # new versions (#658). tools/ci.sh workflows runs them:
 #
-#   uv run --locked --project .github/scripts/tests python -m unittest discover -s .github/scripts/tests
+#   uv run --locked --project .github/scripts/tests python tools/run-unittests.py -s .github/scripts/tests
 #
 # After a change to the dependencies below, run
 # `uv lock --project .github/scripts/tests` and commit both files.

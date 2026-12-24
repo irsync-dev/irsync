@@ -643,7 +643,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
             f"rustfmt --edition 2021 --check {targets}",
             # tools/sync-fuzz-lock.sh --check
             "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml",
-            "python3 -m unittest discover -s tools/tests",
+            "python3 tools/run-unittests.py -s tools/tests",
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
             "cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings",
             # the netstress tests take the fault binaries from the tests'
@@ -796,7 +796,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         # often the one a run waits for, so only arm64 runs them (#1076).
         # macOS runs them too, and a Linux machine of your own whatever its
         # target.
-        tool_tests = "python3 -m unittest discover -s tools/tests"
+        tool_tests = "python3 tools/run-unittests.py -s tools/tests"
         fakes = {n: "" for n in ("python3", "rsync", "pandoc", "mandoc", "rustfmt")}
         for uname, env, want in [
             ("echo Linux", {"GITHUB_ACTIONS": "true", "CARGO_BUILD_TARGET": "aarch64-unknown-linux-musl"}, 1),

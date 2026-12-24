@@ -25,7 +25,7 @@ WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 # PyYAML nor the minisign of the others.
 ADR_CHECK = "python3 .github/scripts/tests/test_adr_numbers.py"
 SCRIPT_TESTS = ("uv run --locked --project .github/scripts/tests "
-                "python -m unittest discover -s .github/scripts/tests")
+                "python tools/run-unittests.py -s .github/scripts/tests")
 
 # A pinned third-party Action: owner/repo[/path]@<40 hex> # v<version>.
 PIN = re.compile(r"^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")

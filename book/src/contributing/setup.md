@@ -238,11 +238,24 @@ own Python first on `PATH` while a program runs; `ci.py` and
 `dev-setup.py` take it out again, so the `python3` they run is the
 system's. The tests in `.github/scripts/tests` run under uv instead, as a
 small uv project of their own: `uv run --locked --project
-.github/scripts/tests python -m unittest discover -s .github/scripts/tests`.
+.github/scripts/tests python tools/run-unittests.py -s .github/scripts/tests`.
 Their `uv.lock` pins PyYAML by hash, and Dependabot updates it. They run
 on Linux, macOS and Windows. Windows cannot start a `.sh` file, so there
 the tests start each script's Python program instead, under the same
-Python. The release programs start `gh`, `git`, `cargo` and the rest
+Python.
+
+[`tools/run-unittests.py`](../../../tools/run-unittests.py) runs a test
+folder as `python -m unittest discover` would, with the same `-s`, `-p`
+and `-t`, but on every core: the tests mostly wait for the shells and
+programs they start, so four workers take about a third of the time (#1078).
+Each test is a job of its own in one of the worker processes, except that a
+module with `setUpModule` and a class with `setUpClass` stay together, so
+what they build is built once. It needs only the standard library, so it
+runs under whichever Python starts it. `-j N` sets the number of workers,
+`-v` prints a line per test and `--durations N` lists the slowest jobs.
+`python -m unittest` still runs the same tests one at a time.
+
+The release programs start `gh`, `git`, `cargo` and the rest
 through `program()` in `releaselib.py`, which finds them on `PATH` as a
 shell would. On Windows that is also how the tests' fake programs, written
 as `gh.py` and so on, are found.
@@ -278,7 +291,7 @@ The `check` job installs GNU rsync and runs, in this order:
 
 ```sh
 cargo fmt --all --check
-python3 -m unittest discover -s tools/tests    # tests tools/dev-setup.sh and the man pages
+python3 tools/run-unittests.py -s tools/tests  # tests tools/dev-setup.sh and the man pages
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 cargo nextest run --locked --workspace --all-features --profile ci --run-ignored all

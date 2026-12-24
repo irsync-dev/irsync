@@ -17,6 +17,7 @@ on:
       - '.github/workflows/release*.yml'
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
+      - 'tools/run-unittests.py'
       - 'site/install.sh'
       - 'site/tools/test_install.py'
   pull_request:
@@ -28,6 +29,7 @@ on:
       - '.github/workflows/release*.yml'
       - '.github/workflows/packages.yml'
       - '.github/scripts/**'
+      - 'tools/run-unittests.py'
       - 'site/install.sh'
       - 'site/tools/test_install.py'
 
@@ -70,7 +72,7 @@ jobs:
 
       # With the PyYAML .github/scripts/tests/uv.lock pins by hash (#658).
       - name: Test the release scripts
-        run: uv run --locked --project .github/scripts/tests python -m unittest discover -s .github/scripts/tests
+        run: uv run --locked --project .github/scripts/tests python tools/run-unittests.py -s .github/scripts/tests
 
       - name: Test the install script under dash
         run: INSTALLER_TEST_SHELL=dash python3 -m unittest discover -s site/tools -p 'test_install.py'
