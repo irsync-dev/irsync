@@ -22,7 +22,7 @@ pub fn main() -> ExitCode {
         eprintln!("pbwalk: {} message(s) do not add up", summary.mismatches);
     }
     if summary.truncated {
-        eprintln!("pbwalk: the capture is cut off; totals cover what was read");
+        eprintln!("pbwalk: the file is cut off; totals cover what was read");
     }
     if let Some(why) = &summary.stopped {
         eprintln!("pbwalk: stopped reading: {why}; totals cover what was read");

@@ -51,6 +51,9 @@ pub struct Totals {
     /// A direction number the envelope does not know.
     other: Tally,
     groups: Vec<(String, BTreeMap<String, Tally>)>,
+    /// The file is not a capture: nothing has a direction, is an event or
+    /// was cut.
+    plain: bool,
 }
 
 impl Totals {
@@ -70,6 +73,15 @@ impl Totals {
                 })
                 .map(|f| (f.clone(), BTreeMap::new()))
                 .collect(),
+            ..Totals::default()
+        }
+    }
+
+    /// Totals for a file that is not a capture.
+    pub fn plain(top: Option<usize>) -> Totals {
+        Totals {
+            top,
+            plain: true,
             ..Totals::default()
         }
     }
@@ -161,15 +173,27 @@ impl Totals {
         if gap {
             writeln!(out)?;
         }
-        writeln!(
-            out,
-            "Totals: {} and {} of {} read; {} B on the wire, length prefixes ({} B) included",
-            plural(summary.messages, "message", "messages"),
-            plural(events, "event", "events"),
-            plural(summary.packets, "packet", "packets"),
-            grouped(summary.wire_bytes.saturating_add(summary.prefix_bytes)),
-            grouped(summary.prefix_bytes),
-        )?;
+        let messages = plural(summary.messages, "message", "messages");
+        let bytes = grouped(summary.wire_bytes.saturating_add(summary.prefix_bytes));
+        let prefixes = grouped(summary.prefix_bytes);
+        if self.plain {
+            let of = if summary.messages == summary.packets {
+                String::new()
+            } else {
+                format!(" of {}", grouped(summary.packets))
+            };
+            writeln!(
+                out,
+                "Totals: {messages}{of} read; {bytes} B, length prefixes ({prefixes} B) included"
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Totals: {messages} and {} of {} read; {bytes} B on the wire, length prefixes ({prefixes} B) included",
+                plural(events, "event", "events"),
+                plural(summary.packets, "packet", "packets"),
+            )?;
+        }
         if summary.mismatches > 0 {
             writeln!(
                 out,
@@ -211,12 +235,17 @@ impl Totals {
             Row::bytes("tags".into(), self.tags),
             Row::bytes("length bytes".into(), self.lens),
             Row::bytes("values".into(), self.values),
-            Row::bytes("not in the capture".into(), self.missing),
         ];
+        if !self.plain {
+            overhead.push(Row::bytes("not in the capture".into(), self.missing));
+        }
         if self.undecodable > 0 {
             overhead.push(Row::bytes("not decodable".into(), self.undecodable));
         }
         table(out, "Overhead", "", false, TOTAL, None, overhead)?;
+        if self.plain {
+            return Ok(());
+        }
 
         let mut directions = vec![
             Row::counted("sent".into(), self.sent),

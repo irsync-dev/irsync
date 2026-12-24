@@ -169,3 +169,138 @@ fn version_flag_prints_the_long_version() {
         "{v}"
     );
 }
+
+fn hello() -> v1::Hello {
+    v1::Hello {
+        protocol_version: 5,
+        ..Default::default()
+    }
+}
+
+/// `pbwalk --type irsync.v1.Hello` on a file with `bytes`.
+fn plain(bytes: &[u8], extra: &[&str]) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), bytes);
+    pbwalk(&file, &[&["--type", "irsync.v1.Hello"], extra].concat())
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn message_input_lists_one_message() {
+    let out = plain(&hello().encode_to_vec(), &["--input", "message"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("#1  Hello  2 B\n"), "{text}");
+    assert!(text.contains("protocol_version = 5"), "{text}");
+    assert!(text.contains("Totals: 1 message read; 2 B"), "{text}");
+    for only_capture in ["direction", "capture", "event", "packet"] {
+        assert!(!text.contains(only_capture), "{only_capture}: {text}");
+    }
+}
+
+#[test]
+fn stream_input_lists_every_message_with_its_prefix() {
+    let mut bytes = hello().encode_length_delimited_to_vec();
+    bytes.extend(hello().encode_length_delimited_to_vec());
+    let out = plain(&bytes, &["--input", "stream"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("#2  Hello  2 B + 1 B prefix\n"), "{text}");
+    assert!(
+        text.contains("Totals: 2 messages read; 6 B, length prefixes (2 B) included"),
+        "{text}"
+    );
+    let out = plain(&bytes, &["--input", "stream", "--message", "2"]);
+    let text = stdout(&out);
+    assert!(!text.contains("#1 "), "{text}");
+    assert!(text.contains("Totals: 1 message of 2 read; 3 B"), "{text}");
+}
+
+#[test]
+fn cut_stream_lists_what_came_before_and_exits_1() {
+    let mut bytes = hello().encode_length_delimited_to_vec();
+    bytes.extend([200, 1, 8]);
+    let out = plain(&bytes, &["--input", "stream"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("cut off"), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("#1  Hello"), "{text}");
+    assert!(
+        text.contains("! stopped reading after 1 message:"),
+        "{text}"
+    );
+}
+
+#[test]
+fn plain_input_needs_a_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), &hello().encode_to_vec());
+    for input in ["message", "stream"] {
+        let out = pbwalk(&file, &["--input", input]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(stderr(&out).contains("--type"), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn plain_input_refuses_capture_options() {
+    for option in [
+        &["--where", "side=1"][..],
+        &["--group-by", "side"],
+        &["--message-type", "Hello"],
+        &["--no-unwrap"],
+    ] {
+        let out = plain(&[], &[&["--input", "message"], option].concat());
+        assert_eq!(out.status.code(), Some(2), "{option:?}");
+        assert!(stderr(&out).contains(option[0]), "{}", stderr(&out));
+    }
+    let out = plain(&[], &["--input", "stream", "--prefix", "none"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--prefix"), "{}", stderr(&out));
+}
+
+#[test]
+fn bytes_that_do_not_parse_exit_1() {
+    // A tag without its value: alone, and after a field that is whole.
+    for bytes in [&[0x08][..], &[0x08, 5, 0x08]] {
+        let out = plain(bytes, &["--input", "message"]);
+        assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+        assert!(
+            stdout(&out).contains("1 byte does not parse"),
+            "{}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn plain_data_without_input_says_which_flag_to_pass() {
+    let out = plain(&hello().encode_to_vec(), &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--input"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_nested_message_that_does_not_parse_exits_1() {
+    let mut bytes = v1::Hello {
+        request: Some(v1::hello::Request::Probe(v1::Probe {
+            path: b"m".to_vec(),
+        })),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    // The path's length, now longer than the message around it.
+    let n = bytes.len();
+    assert_eq!(bytes[n - 2..], [1, b'm']);
+    bytes[n - 2] = 5;
+    let out = plain(&bytes, &["--input", "message"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("3 bytes do not parse"),
+        "{}",
+        stdout(&out)
+    );
+}

@@ -279,7 +279,7 @@ fn read_scalar(kind: &Kind, bytes: &[u8]) -> Option<(String, usize)> {
 
 /// A varint from the start of `bytes` and the bytes it takes: at most 10,
 /// and a value that fits in 64 bits.
-fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
+pub(crate) fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
     let mut value = 0u64;
     for (i, &b) in bytes.iter().take(10).enumerate() {
         if i == 9 && b > 1 {
