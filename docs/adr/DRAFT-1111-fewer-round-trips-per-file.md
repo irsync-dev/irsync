@@ -144,7 +144,8 @@ about 1% of its bytes, and only once the destination already holds them.
 
 Within one push, irsync reuses nothing today: the duplicates are in flight at
 the same time as their originals, before the originals are in the index. That
-is a gap of its own, outside this design.
+is a gap of its own, outside this design:
+[#1163](https://github.com/irsync-dev/irsync/issues/1163).
 
 The rule could cover every `WHOLE` file when the receiver's index is empty, as on a
 first push into an empty folder: there is nothing to reuse then. A finer
