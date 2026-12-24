@@ -2109,8 +2109,9 @@ fn a_bare_command_prints_a_short_help_with_examples() {
 /// usage errors.
 #[test]
 fn a_bare_irsync_exits_zero() {
+    let home = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_irsync"))
+        bin::irsync_command(home.path())
             .args(args)
             .output()
             .unwrap()
