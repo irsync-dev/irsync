@@ -307,7 +307,7 @@ class KeptRustTests(unittest.TestCase):
             ("ci.yml", "fuzz-build"): "fuzz-build fuzz/target",
             ("ci.yml", "web-app"): "web-app web/target"}
     DEDICATED = {*JOBS, *(("ci.yml", name) for name in
-                          ("workflows", "shellcheck", "deny", "deny-license-check"))}
+                          ("workflows", "deny"))}
 
     def steps(self, key):
         return jobs(load_workflows()[key[0]])[key[1]]["steps"]
