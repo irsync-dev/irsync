@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::relay::StallableRelay;
 use common::{archive_opts, assert_trees_equal, within, DaemonHandle, Flow, Harness};
 use iroh::endpoint::presets;
 use iroh::tls::CaTlsConfig;
@@ -210,46 +211,6 @@ impl RelayRig {
     fn assert_pushed(&self) {
         let preserve = archive_opts().preserve;
         assert_trees_equal(self.local.path(), self.export.path(), &preserve);
-    }
-}
-
-/// iroh's test relay on a runtime of its own, so a test can stall it.
-struct StallableRelay {
-    map: RelayMap,
-    runtime: tokio::runtime::Handle,
-    /// Dropping it stops the relay's thread.
-    _stop: tokio::sync::oneshot::Sender<()>,
-}
-
-impl StallableRelay {
-    fn start() -> StallableRelay {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async move {
-                let (map, _url, server) = iroh::test_utils::run_relay_server()
-                    .await
-                    .expect("test relay");
-                tx.send((map, tokio::runtime::Handle::current())).unwrap();
-                let _ = stopped.await;
-                drop(server);
-            });
-        });
-        let (map, runtime) = rx.recv().unwrap();
-        StallableRelay {
-            map,
-            runtime,
-            _stop: stop,
-        }
-    }
-
-    /// Blocks the relay's thread for `d`: it answers nothing meanwhile.
-    fn stall(&self, d: Duration) {
-        self.runtime.spawn(async move { std::thread::sleep(d) });
     }
 }
 

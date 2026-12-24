@@ -1,0 +1,359 @@
+//! A sync whose direct path drops mid-transfer, so iroh falls back to n0's
+//! relay (#458). Each endpoint has two ways to the other: a netsim
+//! switchboard, which counts as a direct path and which the test can cut,
+//! and iroh's test relay, which both guards take for n0's. It runs on the
+//! real clock: the relay is a real server, and iroh moves off a dead path
+//! only after its path idle timeout (15 s).
+#![cfg(feature = "netsim")]
+
+mod common;
+
+use std::net::SocketAddrV4;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::relay::StallableRelay;
+use common::{archive_opts, assert_trees_equal, DaemonHandle, Flow, Harness};
+use iroh::endpoint::presets;
+use iroh::tls::CaTlsConfig;
+use iroh::{Endpoint, EndpointAddr, RelayMap, RelayMode, TransportAddr};
+use irsync_daemon::authz::{Access, MemoryAuthorizer, Permissions};
+use irsync_engine::config::exports::Export;
+use irsync_engine::config::settings::{DaemonSettings, Relay};
+use irsync_engine::net::netsim::{self, custom_addr, ProfileName, Spec, Switchboard, WireChoice};
+use irsync_engine::net::relay_guard::{PublicRelays, RelayGuard};
+use irsync_engine::net::retry_relay_until_online;
+use irsync_engine::session::reconnect::{run_with_reconnect, ConnState, ReconnectOpts};
+use irsync_engine::session::{HoldHook, Outcome, SideHooks, Step};
+use irsync_engine::side::Side;
+use tokio::sync::Notify;
+
+/// How long each side waits for a direct path before it gives up on a
+/// connection.
+const DIRECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The test relay, a daemon and a client that reach each other over both
+/// it and a switchboard, and the push's directories.
+struct Rig {
+    relay: StallableRelay,
+    board: Arc<Switchboard>,
+    /// The switchboard ports of the daemon and the client.
+    ports: [SocketAddrV4; 2],
+    daemon: DaemonHandle,
+    daemon_ep: Endpoint,
+    client: Endpoint,
+    export: tempfile::TempDir,
+    local: tempfile::TempDir,
+    client_state: tempfile::TempDir,
+}
+
+/// An endpoint on the test relay and on `board`, and its port there. A
+/// connection that comes up on the switchboard gets the relay path next to
+/// it, as a backup; one that comes up on the relay never gets the
+/// switchboard's, as iroh looks for direct paths among IP addresses only.
+async fn on_both(
+    map: &RelayMap,
+    board: &Arc<Switchboard>,
+    alpns: Vec<Vec<u8>>,
+) -> (Endpoint, SocketAddrV4) {
+    // The daemon's side of test-blackout: a link with no faults (the
+    // blackout is the client side's).
+    let spec = Spec {
+        profile: ProfileName::TestBlackout,
+        side: Side::Daemon,
+        seed: 1,
+        stream: 1,
+        acks: None,
+    };
+    let ep = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Custom(map.clone()))
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .alpns(alpns)
+        .clear_ip_transports()
+        .add_custom_transport(netsim::transport(&spec, WireChoice::Memory(board.clone())))
+        .bind()
+        .await
+        .expect("bind endpoint");
+    let port = board.last_port().expect("a port on the switchboard");
+    tokio::spawn(retry_relay_until_online(ep.clone(), map.clone()));
+    common::within(ep.online()).await;
+    (ep, port)
+}
+
+impl Rig {
+    async fn new() -> Rig {
+        let relay = StallableRelay::start();
+        let (map, url) = (relay.map.clone(), relay.url.clone());
+        let board = Switchboard::new();
+        let (daemon_ep, daemon_port) =
+            on_both(&map, &board, vec![irsync_proto::ALPN.to_vec()]).await;
+        let (client, client_port) = on_both(&map, &board, Vec::new()).await;
+        let export = tempfile::tempdir().unwrap();
+        let grants = Permissions {
+            all_exports: Some(Access::ReadWrite),
+            ..Permissions::default()
+        };
+        let m = Export {
+            path: export.path().to_path_buf(),
+            read_only: false,
+            index_at_start: false,
+            fsync: false,
+            auto: false,
+            rw: Vec::new(),
+            ro: Vec::new(),
+        };
+        let authz = MemoryAuthorizer::single(client.id(), grants)
+            .with_exports([("m".to_string(), m)].into_iter().collect());
+        let addr = EndpointAddr::new(daemon_ep.id()).with_addrs([
+            TransportAddr::Custom(custom_addr(daemon_port)),
+            TransportAddr::Relay(url.clone()),
+        ]);
+        let public = PublicRelays::with([url.clone()]);
+        let daemon = common::spawn_daemon_on_with(
+            daemon_ep.clone(),
+            addr,
+            Arc::new(authz),
+            tempfile::tempdir().unwrap(),
+            None,
+            DaemonSettings {
+                relay: Relay::Url(url.as_str().parse().unwrap()),
+                direct_timeout: DIRECT_TIMEOUT,
+                ..DaemonSettings::default()
+            },
+            |d| d.set_public_relays(public),
+        );
+        Rig {
+            relay,
+            board,
+            ports: [daemon_port, client_port],
+            daemon,
+            daemon_ep,
+            client,
+            export,
+            local: tempfile::tempdir().unwrap(),
+            client_state: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    /// Takes the direct path away: the switchboard drops everything
+    /// either side sends.
+    fn cut(&self) {
+        for port in self.ports {
+            self.board.cut(port, Duration::from_secs(3600));
+        }
+    }
+
+    /// Gives the direct path back.
+    fn heal(&self) {
+        for port in self.ports {
+            self.board.cut(port, Duration::ZERO);
+        }
+    }
+
+    /// Bytes of data the daemon has received over the relay so far.
+    fn daemon_relay_bytes(&self) -> u64 {
+        self.daemon_ep.metrics().socket.recv_data_relay.get()
+    }
+
+    /// Pushes the local dir to export `m`, guarded against the test relay,
+    /// redialling for at most `max`; `hooks` are the client's.
+    /// `redials` counts the times it redials.
+    async fn push(
+        &self,
+        hooks: SideHooks,
+        max: Duration,
+        redials: Arc<AtomicU32>,
+    ) -> anyhow::Result<Outcome> {
+        // The first dial goes to both addresses, and the first answer
+        // decides the path: hold the relay back, so that it is the
+        // switchboard's. A first connection on the relay would fail for
+        // good, as no session was acknowledged yet.
+        self.relay.stall(Duration::from_secs(1));
+        let hello = Harness::hello(Flow::Push);
+        let mut local = Harness::side_for(self.local.path(), self.client_state.path());
+        local.hooks = hooks;
+        let ropts = ReconnectOpts {
+            max,
+            backoff_min: Duration::from_millis(100),
+            backoff_max: Duration::from_millis(500),
+            relay_guard: Some(RelayGuard {
+                public: PublicRelays::with([self.relay.url.clone()]),
+                direct_timeout: DIRECT_TIMEOUT,
+            }),
+            ..ReconnectOpts::default()
+        };
+        run_with_reconnect(
+            &self.client,
+            self.daemon.addr.clone(),
+            "daemon:m/",
+            |id| {
+                let mut h = hello.clone();
+                h.req.session_id = id.map(|i| i.to_vec()).unwrap_or_default();
+                h
+            },
+            local,
+            &archive_opts(),
+            ropts,
+            move |s| {
+                if matches!(s, ConnState::Reconnecting { .. }) {
+                    redials.fetch_add(1, SeqCst);
+                }
+            },
+        )
+        .await
+    }
+
+    /// A small file and a large one of bytes that do not compress.
+    fn seed(&self) {
+        std::fs::write(self.local.path().join("a.txt"), b"before the cut").unwrap();
+        let mut x = 0x9e37_79b9u32;
+        let big: Vec<u8> = (0..BIG)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        std::fs::write(self.local.path().join("b.bin"), big).unwrap();
+    }
+}
+
+/// The size of `b.bin`.
+const BIG: usize = 4 << 20;
+
+/// What may cross the relay between the cut and the redial: iroh's own
+/// traffic and the session's control frames (about 18 KiB over 15 s), and
+/// the few data packets a sender may resend in the moment between iroh
+/// moving onto the relay and the close. Far less than `b.bin`.
+const RELAY_ALLOWANCE: u64 = 64 << 10;
+
+/// A client hook that holds the sending of `b.bin`'s data, the daemon
+/// having asked for it, the first time only,
+/// until `release` is notified; `reached` is notified when it gets there.
+fn hold_big(reached: Arc<Notify>, release: Arc<Notify>) -> HoldHook {
+    let armed = Arc::new(AtomicBool::new(true));
+    Arc::new(move |step, path| {
+        let first = step == Step::Send && path.as_bytes() == b"b.bin" && armed.swap(false, SeqCst);
+        let (reached, release) = (reached.clone(), release.clone());
+        Box::pin(async move {
+            if first {
+                reached.notify_one();
+                release.notified().await;
+            }
+        })
+    })
+}
+
+/// Awaits `fut`, panicking after `limit`.
+async fn within<F: std::future::Future>(limit: Duration, what: &str, fut: F) -> F::Output {
+    tokio::time::timeout(limit, fut)
+        .await
+        .unwrap_or_else(|_| panic!("{what}: gave up after {limit:?}"))
+}
+
+/// The direct path drops just as `b.bin`'s data starts out. Once iroh
+/// moves the connection onto the relay, the client closes it rather than
+/// send over it, and redials; when the direct path is back, the push
+/// resumes its session and finishes.
+#[tokio::test(flavor = "multi_thread")]
+async fn push_resumes_after_its_direct_path_returns() {
+    let rig = Rig::new().await;
+    rig.seed();
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let hooks = SideHooks {
+        hold: Some(hold_big(reached.clone(), release.clone())),
+        ..SideHooks::default()
+    };
+    let redials = Arc::new(AtomicU32::new(0));
+    let start = Instant::now();
+    let push = rig.push(hooks, Duration::from_secs(300), redials.clone());
+    let watch = async {
+        within(Duration::from_secs(30), "the hold", reached.notified()).await;
+        let relay_before = rig.daemon_relay_bytes();
+        rig.cut();
+        let cut_at = start.elapsed();
+        // Sends b.bin into the dead path: what iroh then carries over the
+        // relay until the close must not be its data.
+        release.notify_one();
+        within(Duration::from_secs(60), "the redial", async {
+            while redials.load(SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        let relayed = rig.daemon_relay_bytes() - relay_before;
+        eprintln!(
+            "cut at {cut_at:?}, redialled at {:?}; {relayed} bytes over the relay",
+            start.elapsed()
+        );
+        rig.heal();
+        relayed
+    };
+    let (out, relayed) = within(Duration::from_secs(120), "the push", async {
+        tokio::join!(push, watch)
+    })
+    .await;
+    let out = out.expect("the push resumes over the direct path");
+    assert!(out.reconnects >= 1, "{out:?}");
+    assert!(
+        relayed < RELAY_ALLOWANCE,
+        "{relayed} bytes crossed the relay: b.bin's data did"
+    );
+    rig.daemon.settle().await;
+    assert_eq!(
+        rig.daemon.session_ids().len(),
+        1,
+        "the session was not resumed"
+    );
+    assert_trees_equal(
+        rig.local.path(),
+        rig.export.path(),
+        &archive_opts().preserve,
+    );
+}
+
+/// The direct path drops and never comes back: the client closes the
+/// connection once it is on the relay, then redials until the outage limit,
+/// each connection over the relay failing its wait for a direct path.
+#[tokio::test(flavor = "multi_thread")]
+async fn push_fails_at_the_outage_limit_when_no_direct_path_returns() {
+    let rig = Rig::new().await;
+    rig.seed();
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let hooks = SideHooks {
+        hold: Some(hold_big(reached.clone(), release.clone())),
+        ..SideHooks::default()
+    };
+    let redials = Arc::new(AtomicU32::new(0));
+    // Longer than iroh takes to move onto the relay.
+    let max = Duration::from_secs(25);
+    let push = rig.push(hooks, max, redials.clone());
+    let cut = async {
+        within(Duration::from_secs(30), "the hold", reached.notified()).await;
+        rig.cut();
+        release.notify_one();
+        Instant::now()
+    };
+    let (out, cut_at) = within(Duration::from_secs(120), "the push", async {
+        tokio::join!(push, cut)
+    })
+    .await;
+    let err = format!("{:#}", out.expect_err("no direct path: the push must fail"));
+    assert!(err.contains("no direct path to daemon"), "{err}");
+    assert!(
+        cut_at.elapsed() >= max,
+        "gave up {:?} after the cut",
+        cut_at.elapsed()
+    );
+    assert!(
+        redials.load(SeqCst) >= 2,
+        "{} redials",
+        redials.load(SeqCst)
+    );
+    assert!(
+        !rig.export.path().join("b.bin").exists(),
+        "b.bin was pushed"
+    );
+}
