@@ -1130,14 +1130,20 @@ mod tests {
             .into();
         let facts = Facts::with_env(&files, vars);
         let p = facts.private();
-        let cwd = std::env::current_dir().unwrap();
+        let cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         assert!(
             p.roots.iter().all(|r| Path::new(r).is_absolute()),
             "{:?}",
             p.roots
         );
-        assert!(
-            p.roots.contains(&cwd.to_string_lossy().into_owned()),
+        // A checkout in a system folder, as /opt on a dedicated runner
+        // (ADR-0066-dedicated-runners), is no root, like any other there.
+        assert_eq!(
+            p.roots.contains(&cwd),
+            !system_path(&cwd),
             "{cwd:?} in {:?}",
             p.roots
         );
