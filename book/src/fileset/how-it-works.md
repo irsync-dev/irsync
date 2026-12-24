@@ -29,7 +29,10 @@ use unless you have a reason.
 `update` keeps a stored checksum while a file's size, modification time and
 inode (on Windows, file index) are unchanged. That is what makes it fast, and
 why you [check before you update](keep-current.md#check-before-you-update).
-The change time is not part of that decision, on any system.
+The change time is not part of that decision, on any system. A file whose
+modification time is within a second or so of when the last update began is
+hashed again anyway: on some systems a write that soon after the file was
+read leaves the modification time as it was.
 
 ## On Windows
 

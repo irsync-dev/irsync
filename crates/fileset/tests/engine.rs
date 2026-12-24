@@ -60,6 +60,7 @@ fn without_macos_xattr_warnings(err: &str) -> String {
 for_every_backend! {
     update_records_every_kind => update_records_every_kind_sqlite, update_records_every_kind_redb;
     update_reuses_hash_when_unchanged => update_reuses_hash_when_unchanged_sqlite, update_reuses_hash_when_unchanged_redb;
+    update_rehashes_files_changed_as_the_last_update_began => update_rehashes_files_changed_as_the_last_update_began_sqlite, update_rehashes_files_changed_as_the_last_update_began_redb;
     update_rehash_forces => update_rehash_forces_sqlite, update_rehash_forces_redb;
     update_rehashes_when_mtime_changes => update_rehashes_when_mtime_changes_sqlite, update_rehashes_when_mtime_changes_redb;
     update_sweeps_stale_generation => update_sweeps_stale_generation_sqlite, update_sweeps_stale_generation_redb;
@@ -182,6 +183,7 @@ fn update_reuses_hash_when_unchanged(b: Backend) {
     let dir = tree(&[("f", "x")]);
     let (_, first) = run_update(dir.path(), b, false, false);
     assert_eq!(first, "entries=3 hashed=1 reused=0 warnings=0\n");
+    age_tree(dir.path(), b);
     let created = open_ro(dir.path(), b).meta().unwrap().created_at;
     let (outcome, second) = run_update(dir.path(), b, false, false);
     assert_eq!(outcome, Outcome::Clean);
@@ -192,6 +194,26 @@ fn update_reuses_hash_when_unchanged(b: Backend) {
     assert_eq!(meta.created_at, created);
     assert_eq!(
         store.get(b"f").unwrap().unwrap().blake3,
+        Some(*blake3::hash(b"x").as_bytes())
+    );
+}
+
+/// #1125: with coarse timestamps, a write that keeps the size and lands in the clock tick
+/// the last update hashed the file in leaves its mtime unchanged. A file whose mtime is
+/// that close to when the last update began is hashed again. Planting a wrong hash
+/// stands in for such a write: the mtime here is as recent as the last update.
+fn update_rehashes_files_changed_as_the_last_update_began(b: Backend) {
+    let dir = tree(&[("f", "x")]);
+    run_update(dir.path(), b, false, false);
+    let mut st = store::open(&dir.path().join(store_name(b)), b, OpenMode::ReadWrite).unwrap();
+    let mut e = st.get(b"f").unwrap().unwrap();
+    e.blake3 = Some([0; 32]);
+    st.put_batch(&[(b"f".to_vec(), e)]).unwrap();
+    st.close().unwrap();
+    let (_, second) = run_update(dir.path(), b, false, false);
+    assert_eq!(second, "entries=3 hashed=1 reused=0 warnings=0\n");
+    assert_eq!(
+        open_ro(dir.path(), b).get(b"f").unwrap().unwrap().blake3,
         Some(*blake3::hash(b"x").as_bytes())
     );
 }
@@ -253,6 +275,7 @@ fn update_leaves_unchanged_rows_alone(b: Backend) {
     // No FIFO where there are none (Windows): one entry fewer.
     let fifo = mkfifo(&dir.path().join("p"));
     run_update(dir.path(), b, false, false);
+    age_tree(dir.path(), b);
     std::fs::write(dir.path().join("g"), "changed").unwrap();
     let (_, err) = run_update(dir.path(), b, false, false);
     let entries = if fifo { 7 } else { 6 };
