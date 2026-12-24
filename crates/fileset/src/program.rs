@@ -13,7 +13,7 @@ use crate::engine::{CommonOpts, Outcome};
 use crate::platform;
 use crate::progress::{NoProgress, Progress, TermProgress};
 use crate::store::{Backend, SealOpts};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 /// The engine options, and whether to draw the spinner.
 fn common_opts(a: CommonArgs) -> (CommonOpts, bool) {
@@ -69,7 +69,15 @@ fn progress_for(spinner: bool, jobs: usize) -> Box<dyn Progress> {
 }
 
 pub fn main() {
-    let cli = Cli::parse_from(irsync_man::rewrite_args(std::env::args_os().collect()));
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // A bare `fileset`: its help on stdout and exit 0, as `--help` does,
+    // not clap's usage error (exit 2). winget's validation runs every
+    // program it installs that way and wants 0 (#1140).
+    if argv.len() <= 1 {
+        let _ = Cli::command().print_help();
+        std::process::exit(0);
+    }
+    let cli = Cli::parse_from(irsync_man::rewrite_args(argv));
     if let Command::Man(a) = &cli.command {
         std::process::exit(irsync_man::run(a, irsync_man::Page::Fileset, "fileset"));
     }

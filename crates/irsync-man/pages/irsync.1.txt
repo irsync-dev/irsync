@@ -820,11 +820,13 @@ Clean up state: https://irsync.org/book/how-to/clean-up
 
 A command that needs more words prints a short help with examples, and exits
 2, when it is typed alone: the six nouns above, irsync remote,
-irsync remote SERVER, irsync index and irsync pair. So does irsync alone, and
-a first word that is no command and no path, such as irsync lsit, which is
-reported as unrecognized command 'lsit'. A path alone, such as
-irsync ./photos, is still a sync that lacks its destination. daemon,
-web-admin, gc and show need no more words and run.
+irsync remote SERVER, irsync index and irsync pair. So does irsync with flags
+alone, such as irsync -v, and a first word that is no command and no path,
+such as irsync lsit, which is reported as unrecognized command 'lsit'. irsync
+with nothing after it prints the same short help, but exits 0, as
+irsync --help does. A path alone, such as irsync ./photos, is still a sync
+that lacks its destination. daemon, web-admin, gc and show need no more words
+and run.
 
 Pair with a code
 

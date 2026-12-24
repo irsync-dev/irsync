@@ -490,7 +490,7 @@ manifest as it is.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Clean. For `list`: the entries were printed, also when none matched. |
+| `0` | Clean. For `list`: the entries were printed, also when none matched. `fileset` with nothing after it prints its help and exits 0, as `fileset --help` does. |
 | `1` | `check` found differences; or, with `--fail-on-warnings`, the run produced warnings. The second is the only way `init` and `update` return 1. |
 | `2` | The run itself failed. |
 

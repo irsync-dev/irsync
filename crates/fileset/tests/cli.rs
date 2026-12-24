@@ -29,6 +29,24 @@ fn completions_for_each_shell() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// A bare `fileset` prints its help on stdout and exits 0: winget's
+/// validation runs every program it installs that way and wants 0
+/// (#1140). A verb without its arguments is still a usage error.
+#[test]
+fn a_bare_fileset_exits_zero() {
+    let out = bin().output().unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{s}");
+    assert!(s.contains("Usage: fileset") && s.contains("init"), "{s}");
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = bin().arg("list").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
 #[test]
 fn help_lists_all_verbs() {
     let out = bin().arg("--help").output().unwrap();

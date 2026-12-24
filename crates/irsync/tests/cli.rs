@@ -2035,7 +2035,8 @@ fn stop(args: &[&str]) -> (String, i32, String) {
 
 /// A command that needs more words (a noun, `remote`, a remote noun,
 /// `index`, `pair`, irsync itself) does nothing: it prints a short help
-/// with examples and exits 2 (#519).
+/// with examples and exits 2 (#519). The binary exits 0 for a bare
+/// `irsync` alone: [`a_bare_irsync_exits_zero`].
 #[test]
 fn a_bare_command_prints_a_short_help_with_examples() {
     for (args, usage) in [
@@ -2100,6 +2101,39 @@ fn a_bare_command_prints_a_short_help_with_examples() {
         parse(&["remote", "nas"]).cmd,
         Some(Command::Remote(r)) if r.cmd.is_none() && r.server == "nas"
     ));
+}
+
+/// A bare `irsync`, with no arguments at all, prints the short help on
+/// stdout and exits 0: winget's validation runs every program it installs
+/// that way and wants 0 (#1140). A bare noun, or flags alone, are still
+/// usage errors.
+#[test]
+fn a_bare_irsync_exits_zero() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        bin::irsync_command(home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("Usage: irsync"), "{text}");
+    assert!(text.contains("Examples:"), "{text}");
+    assert!(!text.contains("Options:"), "{text}");
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for args in [&["server"][..], &["-v"]] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(text.contains("Usage: irsync"), "{args:?}: {text}");
+    }
 }
 
 /// A first word that is no command and no path says so, with the short

@@ -593,7 +593,8 @@ EXIT STATUS
 
 0
 
-  Clean. For list: the entries were printed, also when none matched.
+  Clean. For list: the entries were printed, also when none matched. fileset
+  with nothing after it prints its help and exits 0, as fileset --help does.
 
 1
 

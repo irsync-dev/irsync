@@ -511,8 +511,24 @@ impl Args {
     }
 
     pub fn parse() -> Args {
-        Args::try_parse_from(std::env::args_os()).unwrap_or_else(|e| e.exit())
+        let argv: Vec<OsString> = std::env::args_os().collect();
+        Args::try_parse_from(argv.clone()).unwrap_or_else(|e| exit_with(e, &argv))
     }
+}
+
+/// Prints the error of a command line clap refused, and exits. A bare
+/// `irsync`, with no arguments at all, prints its short help on stdout and
+/// exits 0, as `cargo` does: winget's validation runs every program it
+/// installs that way and wants 0 (#1140). Every other short help, such as
+/// `irsync server` or `irsync -v` alone, is still a usage error: exit 2.
+fn exit_with(e: clap::Error, argv: &[OsString]) -> ! {
+    if argv.len() <= 1
+        && e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    {
+        let _ = short_top().print_help();
+        std::process::exit(0);
+    }
+    e.exit()
 }
 
 /// The paths of a sync were given on the command line.
