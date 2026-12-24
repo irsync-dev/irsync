@@ -142,7 +142,7 @@ def rustc_wrapper(argv):
     """Runs as Cargo's RUSTC_WRAPPER, so that each crate's hash, and with it
     the symbols that reach the WebAssembly, are the same on every machine."""
     out = rustc_wrapper_args(argv, CARGO_HOME, WEB)
-    os.execv(out[0], out)
+    os.execvp(out[0], out)
 
 
 def wrapper_program():
