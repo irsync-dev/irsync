@@ -13,8 +13,9 @@
 
 Every file on a release gets a second signature, `FILE.minisig2`, made
 with a new post-quantum key, next to the `FILE.minisig` it has today.
-irsync trusts the new key from the next release on, and the install over
-ssh then requires both signatures on every release that has both. The
+From v0.1.0-beta.12 on, a checker that knows the new kind relies on
+`FILE.minisig2` alone: it must be there and good, and then
+`FILE.minisig` is not needed. Older checkers keep using `FILE.minisig`. The
 installers and the book keep the Ed25519 signature working for everyone
 who checks with older tools. When to stop making the Ed25519 signatures
 is left to a later decision.
@@ -124,16 +125,29 @@ From the next release on, irsync has both keys built in.
   as another key's id); it must skip such keys instead. Its default stays
   `FILE.minisig`. Its help text names `.minisig2`, so a script can tell
   that this irsync checks the new kind.
-- **The install over ssh** downloads `sha256.sum.minisig` and, for a
-  release from v0.1.0-beta.12 on, the first one signed both ways
-  (decision 6), also
-  `sha256.sum.minisig2`. For such a release both must be there and both
-  must check out. For an older release only `.minisig` counts, as
-  today.
+- **The install over ssh**, for a release from v0.1.0-beta.12 on (the
+  first one signed both ways, decision 6), downloads
+  `sha256.sum.minisig2` and checks it. A good one is enough. A missing or
+  bad one stops the install: there is no falling back to
+  `sha256.sum.minisig`. For an older release it checks
+  `sha256.sum.minisig`, as today.
 
-Requiring both, rather than either, is what makes the new key worth
-having: someone who could forge the Ed25519 signature still can't make a
-release an up-to-date irsync installs.
+### The rule every checker follows
+
+A checker that knows the new kind:
+
+- for a release from v0.1.0-beta.12 on, requires a good `.minisig2` and
+  needs nothing else;
+- for an older release, requires a good `.minisig`.
+
+A checker that doesn't know the new kind requires a good `.minisig`, as
+today.
+
+Not falling back is what makes the new key worth having. If a missing
+`.minisig2` sent the checker to `.minisig`, someone who could forge the
+Ed25519 signature would simply leave the `.minisig2` out. Requiring
+both would close that gap too, but adds nothing against that attacker
+once `.minisig2` is required, and costs every checker a second check.
 
 ### 4. The installers and the book keep the Ed25519 path
 
@@ -143,11 +157,13 @@ key is **not** added to their key list: an irsync up to v0.1.0-beta.11
 given an SLH-DSA key with `--public-key` stops with a usage error, and
 `install.sh` reads that as "could not check" and refuses to install.
 
-They also check `.minisig2`, with the new key, when the tool they use can:
-an irsync whose `verify-signature --help` names `.minisig2`, or minisign
-2. For a release from v0.1.0-beta.12 on, that check must
-then pass. With an older irsync, minisign 0.x or OpenSSL they check the
-Ed25519 signature alone and say so.
+When the tool they use knows the new kind (an irsync whose
+`verify-signature --help` names `.minisig2`, or minisign 2), they follow
+the rule above instead: for a release from v0.1.0-beta.12 on they check
+`.minisig2` with the new key, and only that. They prefer such a tool:
+with an older irsync and minisign 2 both installed, minisign 2 checks.
+With only an older irsync, minisign 0.x or OpenSSL they check the
+Ed25519 signature and say so.
 
 `verify-a-download.md` shows both checks: `minisign -Vm FILE -P <new
 key>` for minisign 2, and the Ed25519 one for minisign 0.10 and newer.
@@ -158,7 +174,8 @@ key>` for minisign 2, and the Ed25519 one for minisign 0.10 and newer.
   the Ed25519 ones in `crates/irsync/tests/common/signing.rs` (the
   `minisign` crate 0.11 makes both). New tests: a good `.minisig2`; a
   release signed both ways with the `.minisig2` missing, bad, or made by
-  the wrong key, which the install over ssh refuses; an older release
+  the wrong key, which the install over ssh refuses; the same release
+  with `.minisig` missing, which it installs; an older release
   with only `.minisig`, which it still installs.
 - `site/tools/fixtures/minisign/regen.py` makes `.minisig2` fixtures with
   minisign 2, and `test_install.py` and `test_install_ps1.py` cover the
@@ -204,16 +221,23 @@ signatures loses nothing by being checked for both later.
 - **Keep Ed25519 alone, switch later.** Cheapest now. But the new key
   would then reach installed irsyncs only after the switch is needed, and
   every irsync installed before it could never check the new signatures.
-- **Accept either signature.** Easier for the checkers, but then a forged
-  Ed25519 signature is enough, and the new key protects nothing.
+- **Accept either signature.** Then a forged Ed25519 signature is
+  enough, and the new key protects nothing.
+- **Require both signatures.** Guards against a bug in minisign's new
+  SLH-DSA code, which is weeks old, at the cost of a second check in
+  every checker. Not chosen: `.minisig2` alone is what checkers rely on
+  once Ed25519 goes, so it is better to rely on it, and find its
+  problems, now.
 
 ## Consequences
 
 ### What gets better
 
 - An irsync that knows the new key installs a new release over ssh only
-  when both signatures check out: a working quantum computer alone does
-  not get a forged release past it.
+  with a good post-quantum signature: a working quantum computer does not
+  get a forged release past it.
+- Checkers that know the new kind already work the way they will after
+  Ed25519 is gone; dropping it later changes nothing for them.
 - Anyone with minisign 2 can check a download against a post-quantum key.
 - When Ed25519 has to go, the key that replaces it is already in the
   irsync people run, and the release scripts already use it.
@@ -239,8 +263,11 @@ signatures loses nothing by being checked for both later.
 - **A release goes out with one signature only.** `sign-release.sh`
   refuses to sign without both keys, and its checks after uploading look
   for both files.
-- **SLH-DSA in minisign has a bug.** The Ed25519 signature still has to
-  check out too, so a weak SLH-DSA check alone lets nothing through.
+- **SLH-DSA in minisign or `minisign-verify` has a bug.** Checkers that
+  know the new kind rely on it alone, so a bug that lets a bad signature
+  pass would let a forged release through them. Both are small, from the
+  same author, and checked against the standard's test vectors; a fix
+  reaches irsync like any other dependency update.
 
 ## Left to the builder
 
