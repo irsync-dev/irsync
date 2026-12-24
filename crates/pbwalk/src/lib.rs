@@ -34,8 +34,8 @@ use totals::Totals;
 pub struct Args {
     /// The capture file (pcapng, exported PDUs).
     pub file: std::path::PathBuf,
-    /// Load every .proto under DIR instead of the built-in protos; may be
-    /// given more than once.
+    /// The directory with the .proto files that define the messages: every
+    /// .proto under DIR is loaded. Required; may be given more than once.
     #[arg(long = "proto-path", value_name = "DIR")]
     pub proto_path: Vec<std::path::PathBuf>,
     /// The type of each packet.
@@ -105,8 +105,8 @@ pub struct Summary {
     pub stopped: Option<String>,
 }
 
-/// Reads the capture from `input`, writes the listing and totals to `out`.
-/// Err for anything that stops the run before a packet is read (bad
+/// Reads the capture from `input`, with the message definitions under
+/// `--proto-path`, and writes the listing and totals to `out`. Err for anything that stops the run before a packet is read (bad
 /// arguments, bad protos, not a capture). A closed `out` ends the run
 /// quietly with Ok.
 pub fn run(
@@ -114,11 +114,23 @@ pub fn run(
     input: impl std::io::Read,
     out: &mut impl std::io::Write,
 ) -> anyhow::Result<Summary> {
-    let schema = if args.proto_path.is_empty() {
-        Schema::builtin()
-    } else {
-        Schema::from_dirs(&args.proto_path)?
-    };
+    if args.proto_path.is_empty() {
+        bail!(
+            "no message definitions: pass --proto-path DIR, the directory with \
+             the .proto files of the messages in the capture"
+        );
+    }
+    run_with(&Schema::from_dirs(&args.proto_path)?, args, input, out)
+}
+
+/// [`run`] with definitions the caller already has. `args.proto_path` is
+/// not read.
+pub fn run_with(
+    schema: &Schema,
+    args: &Args,
+    input: impl std::io::Read,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<Summary> {
     let wrapper = schema.message(&args.type_name)?;
     if args.no_unwrap
         && !(args.filters.is_empty() && args.group_by.is_empty() && args.message_types.is_empty())
@@ -335,6 +347,7 @@ mod tests {
     use irsync_proto::v1;
     use prost::Message as _;
     use render::hex_blocks;
+    use schema::{test_schema, TEST_PROTOS};
     use std::net::Ipv6Addr;
 
     const A: Ipv6Addr = Ipv6Addr::new(0xfd69, 0x7273, 0, 0, 0, 0, 0, 1);
@@ -366,7 +379,7 @@ mod tests {
 
     fn run_on(extra: &[&str], file: &[u8]) -> (Summary, String) {
         let mut out = Vec::new();
-        let s = run(&args(extra), file, &mut out).unwrap();
+        let s = run_with(test_schema(), &args(extra), file, &mut out).unwrap();
         (s, String::from_utf8(out).unwrap())
     }
 
@@ -530,13 +543,20 @@ mod tests {
         let file = capture(&[hello_record(1, 1)]);
         for bad in ["no_such=1", "encoded_len=3", "side"] {
             let mut out = Vec::new();
-            let err = run(&args(&["--where", bad]), &file[..], &mut out).unwrap_err();
+            let err =
+                run_with(test_schema(), &args(&["--where", bad]), &file[..], &mut out).unwrap_err();
             assert!(out.is_empty());
             let text = format!("{err:#}");
             assert!(text.contains("--where"), "{text}");
         }
         let mut out = Vec::new();
-        let err = run(&args(&["--group-by", "hello"]), &file[..], &mut out).unwrap_err();
+        let err = run_with(
+            test_schema(),
+            &args(&["--group-by", "hello"]),
+            &file[..],
+            &mut out,
+        )
+        .unwrap_err();
         assert!(format!("{err:#}").contains("hello"), "{err:#}");
     }
 
@@ -663,13 +683,20 @@ mod tests {
         );
         assert_eq!(s.messages, 3);
         let mut out = Vec::new();
-        let err = run(&args(&["--message-type", "Helo"]), &file[..], &mut out).unwrap_err();
+        let err = run_with(
+            test_schema(),
+            &args(&["--message-type", "Helo"]),
+            &file[..],
+            &mut out,
+        )
+        .unwrap_err();
         let text = format!("{err:#}");
         assert!(
             text.contains("--message-type Helo") && text.contains("Hello"),
             "{text}"
         );
-        let err = run(
+        let err = run_with(
+            test_schema(),
             &args(&["--no-unwrap", "--message-type", "Hello"]),
             &file[..],
             &mut out,
@@ -748,13 +775,15 @@ mod tests {
         assert_eq!((s.messages, s.wire_bytes, s.prefix_bytes), (2, bodies, 0));
         let mut out = Vec::new();
         let file = capture(&records);
-        assert!(run(
+        assert!(run_with(
+            test_schema(),
             &args(&["--no-unwrap", "--where", "side=SIDE_CLIENT"]),
             &file[..],
             &mut out
         )
         .is_err());
-        assert!(run(
+        assert!(run_with(
+            test_schema(),
             &args(&["--no-unwrap", "--group-by", "side"]),
             &file[..],
             &mut out
@@ -778,7 +807,7 @@ mod tests {
         f.extend(pbcap::pcapng::interface(252, 0));
         let pdu = pbcap::pcapng::exported_pdu("irsync", A, B, 1, 1, &[0xff; 8]);
         f.extend(pbcap::pcapng::packet(1, &pdu));
-        let s = run(&args(&[]), &f[..], &mut out).unwrap();
+        let s = run_with(test_schema(), &args(&[]), &f[..], &mut out).unwrap();
         assert_eq!(s.mismatches, 1);
         let out = String::from_utf8(out).unwrap();
         assert!(
@@ -945,10 +974,10 @@ mod tests {
         let mut f = pbcap::pcapng::section_header();
         f.extend(pbcap::pcapng::interface(1, 0));
         let mut out = Vec::new();
-        let err = run(&args(&[]), &f[..], &mut out).unwrap_err();
+        let err = run_with(test_schema(), &args(&[]), &f[..], &mut out).unwrap_err();
         assert!(format!("{err:#}").contains("link type 1"), "{err:#}");
         assert!(out.is_empty());
-        assert!(run(&args(&[]), &b""[..], &mut out).is_err());
+        assert!(run_with(test_schema(), &args(&[]), &b""[..], &mut out).is_err());
     }
 
     /// Takes 100 bytes, then reports a closed pipe.
@@ -973,19 +1002,29 @@ mod tests {
     fn closed_output_ends_quietly() {
         let file = capture(&[hello_record(1, 1), hello_record(2, 2), event_record()]);
         let mut out = ClosesAfter100(0);
-        assert!(run(&args(&[]), &file[..], &mut out).is_ok());
+        assert!(run_with(test_schema(), &args(&[]), &file[..], &mut out).is_ok());
     }
 
     #[test]
-    fn proto_path_replaces_the_builtin() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto");
+    fn proto_path_gives_the_definitions() {
         let file = capture(&[hello_record(1, 1), event_record(), cut_chunk_record()]);
-        let (s1, builtin) = run_on(&[], &file);
-        let (s2, loaded) = run_on(&["--proto-path", dir.to_str().unwrap()], &file);
-        assert_eq!(s1, s2);
-        assert_eq!(builtin, loaded);
+        let (s1, given) = run_on(&[], &file);
         let mut out = Vec::new();
-        assert!(run(&args(&["--type", "no.such.Type"]), &file[..], &mut out).is_err());
+        let s2 = run(&args(&["--proto-path", TEST_PROTOS]), &file[..], &mut out).unwrap();
+        assert_eq!(s1, s2);
+        assert_eq!(given, String::from_utf8(out).unwrap());
+        let mut out = Vec::new();
+        let no_type = args(&["--type", "no.such.Type"]);
+        assert!(run_with(test_schema(), &no_type, &file[..], &mut out).is_err());
+    }
+
+    #[test]
+    fn without_proto_path_the_error_names_it() {
+        let file = capture(&[hello_record(1, 1)]);
+        let mut out = Vec::new();
+        let err = run(&args(&[]), &file[..], &mut out).unwrap_err();
+        assert!(err.to_string().contains("--proto-path"), "{err}");
+        assert!(out.is_empty());
     }
 
     /// The records every hex test runs over, each with the bytes of the

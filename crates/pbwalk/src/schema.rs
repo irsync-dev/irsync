@@ -1,8 +1,6 @@
-//! The message definitions: irsync's, built in, or read from `.proto`
-//! files at startup.
+//! The message definitions, read from `.proto` files at startup.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use anyhow::{anyhow, bail, Context};
 use prost_reflect::{DescriptorPool, MessageDescriptor};
@@ -13,17 +11,11 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// irsync's protos, from `irsync_proto::FILE_DESCRIPTOR_SET`, decoded
-    /// once per process: a `DescriptorPool` is a cheap handle to share.
-    pub fn builtin() -> Schema {
-        static POOL: OnceLock<DescriptorPool> = OnceLock::new();
-        // The set is built from the repo's protos at compile time, and a
-        // test decodes it, so this cannot fail at run time.
-        let pool = POOL.get_or_init(|| {
-            DescriptorPool::decode(irsync_proto::FILE_DESCRIPTOR_SET)
-                .expect("the built-in descriptor set decodes")
-        });
-        Schema { pool: pool.clone() }
+    /// The definitions in an encoded `FileDescriptorSet`, for a caller that
+    /// has its `.proto` files compiled in.
+    pub fn from_descriptor_set(bytes: &[u8]) -> anyhow::Result<Schema> {
+        let pool = DescriptorPool::decode(bytes).context("not a valid descriptor set")?;
+        Ok(Schema { pool })
     }
 
     /// Every `.proto` file under each directory, each directory an include root.
@@ -68,28 +60,41 @@ fn find_protos(dir: &Path, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The folder with this crate's copy of irsync's `.proto` files, for the
+/// tests. Nothing checks that it matches the protos in `irsync-proto`: when
+/// a protocol change breaks a test, copy them again.
+#[cfg(test)]
+pub(crate) const TEST_PROTOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/proto");
+
+/// The definitions in [`TEST_PROTOS`], read once per process.
+#[cfg(test)]
+pub(crate) fn test_schema() -> &'static Schema {
+    static SCHEMA: std::sync::OnceLock<Schema> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| Schema::from_dirs(&[PathBuf::from(TEST_PROTOS)]).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn builtin_has_the_record() {
-        let record = Schema::builtin()
-            .message("irsync.capture.v1.Record")
-            .unwrap();
-        assert_eq!(record.full_name(), "irsync.capture.v1.Record");
+    fn from_dirs_loads_the_protos() {
+        let schema = Schema::from_dirs(&[PathBuf::from(TEST_PROTOS)]).unwrap();
+        for name in ["irsync.capture.v1.Record", "irsync.v1.Hello"] {
+            assert_eq!(schema.message(name).unwrap().full_name(), name);
+        }
     }
 
     #[test]
-    fn from_dirs_loads_the_repo_protos() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto");
-        let schema = Schema::from_dirs(&[dir]).unwrap();
-        assert!(schema.message("irsync.v1.Hello").is_ok());
+    fn from_descriptor_set_loads_the_protos() {
+        let schema = Schema::from_descriptor_set(irsync_proto::FILE_DESCRIPTOR_SET).unwrap();
+        assert!(schema.message("irsync.capture.v1.Record").is_ok());
+        assert!(Schema::from_descriptor_set(b"junk").is_err());
     }
 
     #[test]
     fn unknown_type_names_the_type() {
-        let err = Schema::builtin().message("no.such.Type").unwrap_err();
+        let err = test_schema().message("no.such.Type").unwrap_err();
         assert!(err.to_string().contains("no.such.Type"), "{err}");
     }
 

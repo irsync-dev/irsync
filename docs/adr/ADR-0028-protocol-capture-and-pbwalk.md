@@ -591,7 +591,10 @@ capture did not change, so old captures stay readable by Wireshark and by
 We built `crates/pbwalk`, a library and a binary, so tests can call the
 walker directly ([#230](https://github.com/irsync-dev/irsync/pull/230), [#231](https://github.com/irsync-dev/irsync/issues/231)). Its only tie to irsync is one
 default: the built-in protos are `irsync_proto::FILE_DESCRIPTOR_SET`,
-and `--type` defaults to `irsync.capture.v1.Record`.
+and `--type` defaults to `irsync.capture.v1.Record`. Since
+[#771](https://github.com/irsync-dev/irsync/issues/771) the protos are no
+longer built in: `pbwalk` stops without `--proto-path`, and only the
+default of `--type` is left.
 
 **The walker.** Given the bytes of a message and its type, it visits
 every field in the order it appears and reports its path, its name and
@@ -966,7 +969,7 @@ Where the code is today:
   file by a separate script, for whole packets and for the messages
   inside them.
 - **Fuzzing.** `fuzz/fuzz_targets/pbwalk.rs`, seeded with a real session
-  capture (`fuzz/seeds/pbwalk/session.pcapng`), feeds any bytes to the
+  capture (`crates/pbwalk/testdata/fuzz-seeds/session.pcapng`), feeds any bytes to the
   walker and to the whole tool, unwrapped and as-is, with and without
   `-C`. It asserts that the walker gives every byte to exactly one
   field.

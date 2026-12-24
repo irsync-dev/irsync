@@ -13,8 +13,7 @@ use std::path::Path;
 /// scan then went round the same rows for ever.
 #[test]
 fn scan_with_lookups_ends_on_misordered_rows() {
-    let seed =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/manifest/rows-out-of-order");
+    let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fuzz-seeds/rows-out-of-order");
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(seed, dir.path().join(store::SQLITE_NAME)).unwrap();
     let loc = store::locate(dir.path(), None, None, false).unwrap();

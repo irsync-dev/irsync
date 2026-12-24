@@ -1,0 +1,51 @@
+// Part of the normative irsync wire protocol. A change to these
+// messages bumps PROTOCOL_VERSION (irsync-proto), except a new optional
+// field that a peer which does not know it can safely ignore (ADR-0058).
+syntax = "proto3";
+package irsync.v1;
+
+import "irsync/v1/common.proto";
+
+// One unidirectional stream per range, sender -> receiver. `offset` is
+// where the range starts in the file: the first chunk's offset, or inside
+// the first chunk when the receiver already holds that many of its bytes
+// (`NeedChunks.held`). `length` counts from `offset`.
+message DataStreamHeader {
+  bytes session_id = 1;
+  uint64 file_id = 2;
+  uint64 offset = 3;
+  uint64 length = 4;
+  uint32 first_chunk_idx = 5;
+}
+// A piece of a chunk's bytes in `data`, at most 64 KiB: a chunk's bytes
+// travel as one or more pieces, in order, and a piece never runs into the
+// next chunk. The receiver keeps the pieces of a chunk that did not finish,
+// so a later request can start after them. Or, for a chunk the receiver
+// offered a `ChunkBasis` for, the operations that rebuild the whole chunk
+// in `ops`, in one frame (then `data` is empty). The bytes must hash to
+// the chunk's record like any other; the receiver verifies them.
+//
+// `compression`: `data` holds the piece compressed with this algorithm,
+// on its own (a frame), and decompresses to at most 64 KiB, the piece's
+// bytes. Absent: `data` is the piece as it is. A sender asked for
+// compression (`SyncRequest.compress`) sends a piece as it is when
+// compressing does not make it smaller. `ops` are never compressed.
+message DataChunk {
+  bytes data = 1;
+  repeated DeltaOp ops = 2;
+  optional Compression compression = 3;
+}
+// `len` bytes at `offset` of the receiver's old file, inside the region
+// the receiver signed for the chunk.
+message CopyOld {
+  uint64 offset = 1;
+  uint32 len = 2;
+}
+// One step of rebuilding a chunk: literal bytes, or a copy from the
+// receiver's old file.
+message DeltaOp {
+  oneof op {
+    bytes literal = 1;
+    CopyOld copy = 2;
+  }
+}

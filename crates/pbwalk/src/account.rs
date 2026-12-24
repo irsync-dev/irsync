@@ -354,15 +354,13 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Schema;
+    use crate::schema::test_schema;
     use irsync_proto::capture::v1::{record::Msg, ContentSummary, Record, StreamEvent, Trimmed};
     use irsync_proto::v1;
     use prost::Message;
 
     fn wrapper() -> MessageDescriptor {
-        Schema::builtin()
-            .message("irsync.capture.v1.Record")
-            .unwrap()
+        test_schema().message("irsync.capture.v1.Record").unwrap()
     }
 
     fn hello() -> v1::Hello {

@@ -2861,7 +2861,6 @@ dependencies = [
  "anyhow",
  "clap",
  "esh-version",
- "irsync-proto",
  "pbcap",
  "prost",
  "prost-reflect",

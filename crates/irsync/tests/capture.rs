@@ -5,6 +5,8 @@
 //! one test only: it sets the variable before anything touches a tap.
 
 mod common;
+#[path = "common/repo.rs"]
+mod repo;
 
 use std::fs::File;
 use std::path::Path;
@@ -47,13 +49,12 @@ fn copy_protos(from: &Path, to: &Path) {
 
 /// With `tshark` on `PATH`, every packet must decode as a `Record` from the
 /// `.proto` files, the settings the docs give. Skipped silently without it,
-/// and with a note where tshark is not allowed to read the capture.
+/// and with a note where tshark is not allowed to read the capture or the
+/// `.proto` files are not there: they are in another crate.
 fn check_with_tshark(path: &Path, records: usize) {
+    let Some(root) = repo::root() else { return };
     let protos = path.with_file_name("proto");
-    copy_protos(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../irsync-proto/proto"),
-        &protos,
-    );
+    copy_protos(&root.join("crates/irsync-proto/proto"), &protos);
     let Ok(out) = std::process::Command::new("tshark")
         .arg("-r")
         .arg(path)
@@ -129,12 +130,17 @@ fn table_total(out: &str, title: &str) -> u64 {
     words[b - 1].replace(',', "").parse().expect(line)
 }
 
+/// The protocol's messages, for pbwalk.
+fn schema() -> pbwalk::Schema {
+    pbwalk::Schema::from_descriptor_set(irsync_proto::FILE_DESCRIPTOR_SET).unwrap()
+}
+
 /// pbwalk accounts for the whole capture: nothing fails to add up, and its
 /// totals are the records' own sizes.
 fn check_with_pbwalk(path: &Path, records: &[Record]) {
     let args = pbwalk::Args::parse_from(["pbwalk", path.to_str().unwrap()]);
     let mut out = Vec::new();
-    let s = pbwalk::run(&args, File::open(path).unwrap(), &mut out).unwrap();
+    let s = pbwalk::run_with(&schema(), &args, File::open(path).unwrap(), &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
     let wire: Vec<&Record> = records.iter().filter(|r| !is_event(r)).collect();
     assert_eq!(s.packets, records.len() as u64);
@@ -209,7 +215,7 @@ fn check_hex_columns(path: &Path) {
                 .chain([path.to_str().unwrap()]),
         );
         let mut out = Vec::new();
-        pbwalk::run(&args, File::open(path).unwrap(), &mut out).unwrap();
+        pbwalk::run_with(&schema(), &args, File::open(path).unwrap(), &mut out).unwrap();
         String::from_utf8(out).unwrap()
     };
     let bodies: Vec<Vec<u8>> = pbcap::Reader::new(&std::fs::read(path).unwrap()[..])

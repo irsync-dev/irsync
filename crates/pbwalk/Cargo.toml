@@ -18,13 +18,13 @@ path = "src/main.rs"
 esh-version = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
-irsync-proto = { workspace = true }
 pbcap = { workspace = true }
 prost = { workspace = true }
 prost-reflect = { workspace = true }
 protox = { workspace = true }
 
 [dev-dependencies]
+irsync-proto = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

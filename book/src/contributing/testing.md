@@ -298,7 +298,11 @@ which fails if the two files have a crate at different versions, or if
 [`fuzz/Cargo.lock`](../../../fuzz/Cargo.lock) is out of date. Neither needs the nightly.
 
 To build every target and run each on its *seeds*, the inputs checked in
-under `fuzz/seeds/<target>/`:
+under `fuzz/seeds/<target>/`. The seeds of `pbwalk` and `manifest` are in
+[`crates/pbwalk/testdata/fuzz-seeds/`](../../../crates/pbwalk/testdata/fuzz-seeds) and
+[`crates/fileset/testdata/fuzz-seeds/`](../../../crates/fileset/testdata/fuzz-seeds) instead, because
+tests of those crates read them too, and a published crate holds only its
+own files:
 
 ```sh
 tools/ci.sh fuzz-build
@@ -338,7 +342,9 @@ address checks libFuzzer builds in do not support.
    small `#[doc(hidden)] pub` entry point rather than copying the code.
 2. Put at least three real inputs in `fuzz/seeds/NAME/`: bytes the code
    reads in normal use, such as a real encoded message. Fuzzing then starts
-   deep in the code, not at its first check.
+   deep in the code, not at its first check. If a crate's own tests read
+   them too, put them in that crate and name the folder in `CRATE_SEEDS`
+   in [`ci.py`](../../../tools/ci.py).
 3. Run it for a minute. libFuzzer's `cov:` number (how much code the
    inputs reach) must rise above its value on the `INITED` line, which is
    what the seeds alone reach. If it does not, the target misses the code.
@@ -374,7 +380,7 @@ irsync use memory or CPU without bound. If it looks exploitable:
    out of issues, pull requests and commits.
 
 Otherwise fix it like any bug, with a test in the crate's own tests that
-fails before the fix. Add the input to `fuzz/seeds/<target>/` too:
+fails before the fix. Add the input to the target's seeds too:
 `fuzz-build` then keeps it fixed.
 
 ## Static analysis
