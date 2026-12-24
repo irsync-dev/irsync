@@ -324,8 +324,8 @@ On GitHub's macOS runners nextest uses the `ci-macos` profile, which
 leaves out the `backpressure`, `blocking_pool` and netstress end-to-end
 tests: Linux runs them, and they test code that is the same on every
 system. On GitHub's Windows runners the `ci-windows` profile leaves out
-the `backpressure` and `blocking_pool` tests for the same reason; the
-netstress end-to-end tests do not run on Windows yet.
+the `backpressure` and `blocking_pool` tests for the same reason, but
+runs the netstress end-to-end tests.
 
 #### Where its time goes
 
