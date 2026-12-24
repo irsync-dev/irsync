@@ -95,6 +95,7 @@ jobs:
       dedicated: ${{ steps.runners.outputs.dedicated }}
       large: ${{ steps.runners.outputs.large }}
       small: ${{ steps.runners.outputs.small }}
+      arm64: ${{ steps.runners.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -167,9 +168,11 @@ jobs:
     uses: ./.github/workflows/check.yml
     with:
       target: ${{ matrix.target }}
-      # x86_64 Linux on a dedicated runner for a core maintainer's run
-      # (ADR-0066-dedicated-runners); check.yml takes the JSON list.
-      runner: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || matrix.runner }}
+      # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
+      # run (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners);
+      # check.yml takes the JSON list. A prerelease run's other targets stay
+      # on GitHub, as dedicated is false there.
+      runner: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || matrix.target == 'aarch64-unknown-linux-musl' && needs.changes.outputs.arm64) || matrix.runner }}
       # The script tests on macOS only when the change touches the scripts
       # (#1068).
       script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
@@ -439,7 +442,9 @@ jobs:
     name: release build ${{ matrix.target }}
     needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
-    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.runner }}
+    # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
+    # run (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners).
+    runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64)) || matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false

@@ -689,7 +689,14 @@ SHA-256 (see [Supply chain security](supply-chain.md)). The Rust caches
 restores `main`'s cache but never saves its own, because those would push
 `main`'s out of the repository's 10 GB.
 
-The dedicated runners (ADR-0066) do not use GitHub's cache. They keep their
+A core maintainer's runs use dedicated runners of our own (ADR-0066 and
+ADR-0068-dedicated-arm64-runners) for the x86_64 and arm64 Linux jobs, the
+short checks, the Mac and `freebsd.yml` started by hand, which there builds
+arm64 FreeBSD natively too; Windows, the prerelease runs and the releases
+stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is
+GitHub's own Mac.
+
+The dedicated runners do not use GitHub's cache. They keep their
 disks from job to job, so each keeps the toolchains and one build folder per
 job and target in `~/.cache/irsync-ci`, and Cargo's downloads in `~/.cargo`.
 `.github/scripts/kept-rust.sh` moves the build folder into the checkout

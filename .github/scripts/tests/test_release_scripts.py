@@ -1673,6 +1673,9 @@ class DedicatedRunnersTests(unittest.TestCase):
     LARGE = ["self-hosted", "zrh", "debian-13", "amd64", "large"]
     SMALL = ["self-hosted", "zrh", "debian-13", "amd64", "small"]
     FREEBSD = ["self-hosted", "zrh", "freebsd-14", "amd64", "large"]
+    ARM64 = ["self-hosted", "zrh", "debian-13", "arm64", "large"]
+    MACOS = ["self-hosted", "zrh", "macosx-26", "arm64", "large"]
+    FREEBSD_ARM64 = ["self-hosted", "zrh", "freebsd-14", "arm64", "large"]
     REPO = "owner/repo"
 
     def pull_request(self, author="core", head="owner/repo"):
@@ -1702,7 +1705,8 @@ class DedicatedRunnersTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
         self.assertEqual([line.split("=", 1)[0] for line in lines],
-                         ["dedicated", "large", "small", "freebsd"])
+                         ["dedicated", "large", "small", "freebsd", "arm64", "macos",
+                          "freebsd_arm64"])
         return dict(line.split("=", 1) for line in lines), r.stderr
 
     def dedicated(self, *args, **kw):
@@ -1716,6 +1720,17 @@ class DedicatedRunnersTests(unittest.TestCase):
         self.assertEqual(json.loads(out["large"]), self.LARGE)
         self.assertEqual(json.loads(out["small"]), self.SMALL)
         self.assertEqual(json.loads(out["freebsd"]), self.FREEBSD)
+        self.assertEqual(json.loads(out["arm64"]), self.ARM64)
+        self.assertEqual(json.loads(out["macos"]), self.MACOS)
+        self.assertEqual(json.loads(out["freebsd_arm64"]), self.FREEBSD_ARM64)
+
+    def test_no_label_of_githubs_own(self):
+        # macos-26 is GitHub's own Mac: with it, a job could land on either.
+        out, _ = self.run_rule(event={})
+        for name in ("large", "small", "freebsd", "arm64", "macos", "freebsd_arm64"):
+            labels = json.loads(out[name])
+            self.assertEqual(labels[0], "self-hosted", name)
+            self.assertNotIn("macos-26", labels, name)
 
     def test_labels_also_when_not_dedicated(self):
         # Each job falls back to its own GitHub runner; the labels never change.

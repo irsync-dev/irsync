@@ -49,6 +49,10 @@ jobs:
     outputs:
       code: ${{ steps.changes.outputs.code }}
       scripts: ${{ steps.changes.outputs.scripts }}
+      # Whether this run may use our dedicated Macs, and their labels
+      # (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners).
+      dedicated: ${{ steps.runners.outputs.dedicated }}
+      macos: ${{ steps.runners.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +66,14 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
+      # A core maintainer's run goes to our Macs, everyone else's to GitHub's,
+      # by the rule of ci.yml's changes job. No NOT_DEDICATED: a prerelease
+      # run has its Mac in ci.yml and never runs this workflow.
+      - id: runners
+        env:
+          DEDICATED_RUNNERS: ${{ vars.DEDICATED_RUNNERS }}
+          DEDICATED_RUNNER_USERS: ${{ vars.DEDICATED_RUNNER_USERS }}
+        run: .github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -86,6 +98,8 @@ jobs:
     uses: ./.github/workflows/check.yml
     with:
       target: aarch64-apple-darwin
-      runner: macos-26
+      # Our Macs for a core maintainer's run, else GitHub's; check.yml takes
+      # the JSON list. Ours are labelled macosx-26: macos-26 is GitHub's.
+      runner: ${{ needs.changes.outputs.dedicated == 'true' && needs.changes.outputs.macos || 'macos-26' }}
       # The script tests only when the change touches the scripts (#1068).
       script-tests: ${{ needs.changes.outputs.scripts == 'true' }}
