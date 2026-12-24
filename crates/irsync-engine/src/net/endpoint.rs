@@ -445,6 +445,29 @@ fn keylog_wanted(var: Option<&OsStr>) -> bool {
     var.is_some_and(|v| !v.is_empty())
 }
 
+/// [`build_endpoint`] on a runtime with a thread of its own, `irsync-net`,
+/// for the daemon. iroh reads the UDP socket in a task it spawns when the
+/// endpoint binds, on the runtime that binds it. On the daemon's own
+/// runtime that task waits behind the session's tasks and blocking file
+/// work, and on a machine with one CPU the socket's buffer overflowed while
+/// it waited (#1111). Here the socket is read as soon as the thread runs.
+/// The connections' own tasks stay where they are accepted.
+pub async fn build_endpoint_on_own_thread(opts: EndpointOpts) -> Result<Endpoint, NetError> {
+    static NET: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let rt = NET.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("irsync-net")
+            .enable_all()
+            .build()
+            .expect("a runtime with one thread")
+    });
+    match rt.spawn(build_endpoint(opts)).await {
+        Ok(r) => r,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
 /// Binds the endpoint; with `netsim`, on that transport alone.
 async fn build(
     opts: EndpointOpts,
