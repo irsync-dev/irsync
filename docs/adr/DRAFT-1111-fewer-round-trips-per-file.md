@@ -19,9 +19,10 @@ file's next message.
 
 This draft proposes three steps, each measured before the next:
 
-1. **Cut the per-file exchange from 3.5 round trips to 1.5.** The sender
-   sends a `WHOLE` file's data without waiting for `NeedChunks`, and
-   sends its place verdict without waiting for `MayPlace`.
+1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For small
+   `WHOLE` files the sender sends the data without waiting for
+   `NeedChunks`, and for every file it sends its place verdict without
+   waiting for `MayPlace`.
 2. **Send the data of small files on the control stream**, so they need
    no data stream and no slot.
 3. **Spread the per-file control messages over several ordered streams**,
@@ -89,12 +90,46 @@ files at once, which is why 1% loss makes the push 2.7 times slower.
 
 ## Options
 
-### A. Send a `WHOLE` file's data without waiting for `NeedChunks`
+### A. Send a small `WHOLE` file's data without waiting for `NeedChunks`
 
-When the receiver asks for `WHOLE`, it has nothing to reuse and will ask for
-every chunk. The sender can open the data stream right after
-`ChunkListStart`. Saves one round trip per new file. `DELTA` and
-`APPEND` keep `NeedChunks`.
+`WHOLE` means there is no old version at that path. The receiver can still
+reuse chunks of other files: when the chunk list arrives, it looks each chunk
+up in its index, copies the ones it finds, and asks with `NeedChunks` only for
+the rest. Sending everything without waiting would lose that reuse.
+
+So the sender sends without waiting only for files below a size limit, at
+first 64 KiB, and only for `WHOLE`. Larger files, `DELTA` and `APPEND`
+keep `NeedChunks`, and with it all of today's reuse. The trade:
+
+- A small file's time is almost all round trips; a large file's is mostly
+  sending. One round trip saved matters for the first, little for the
+  second.
+- A file under 64 KiB is one or a few chunks. The receiver can only reuse it
+  if the same content is already on the destination, so the most it can lose
+  is a few KiB per such file.
+
+Measured on eowyn in December 2026, pushing into an empty destination and
+then into one that already holds the data:
+
+| Tree | Duplicate files | Reused in one push | Reused from an earlier push |
+| --- | --- | --- | --- |
+| `/usr`, 87,482 files, 2.48 GB | 3,125 files, 50 MB (2%); 20 MB of it in files under 64 KiB | none | not measured |
+| Photo library, 420 files, 573 MB: 60 random 6 MB photos, 30 of them stored twice, 330 thumbnails | 60 files, 189 MB (33%); 0.6 MB of it in thumbnails | none | 20 new copies (126 MB) of photos already there: 63 KB sent |
+
+With the limit, the photo library keeps all of its reuse: the photos are far
+above 64 KiB. `/usr` gives up at most the 20 MB of small duplicates, 0.8% of
+its bytes, and only once the destination already holds them.
+
+Within one push, irsync reuses nothing today: the duplicates are in flight at
+the same time as their originals, before the originals are in the index. That
+is a gap of its own, outside this design.
+
+The limit could be dropped when the receiver's index is empty, as on a
+first push into an empty folder: there is nothing to reuse then. A finer
+option is for the receiver to send the sender a compact summary of its chunk
+hashes (a filter) at the start, so the sender sends at once only chunks the
+destination surely lacks. That costs memory and bytes for a large index, and
+is worth it only if the size limit proves too crude.
 
 ### B. Send the place verdict without waiting for `MayPlace`
 
@@ -141,7 +176,8 @@ doesn't fix the problem on its own.
 Proposed, step by step, measuring each on `test-far` with and without 1%
 loss and on the push to gimli before the next:
 
-1. A and B together: 3.5 round trips per file become 1.5.
+1. A and B together: 3.5 round trips per small file become 1.5; larger
+   files save one with B.
 2. C, if step 1 leaves the slots as the limit.
 3. D, if loss still costs more than about 1.5 times the clean time.
 
@@ -165,6 +201,7 @@ if it measures well with it.
 - Where do the loss bursts on the real path to gimli come from, when noq
   opens a new path with a large window? That is a noq question, separate from
   this design.
-- The right threshold for C, and the right N for D.
+- The right size limits for A and C, and the right N for D.
+- Whether to drop A's size limit when the receiver's index is empty.
 - Whether B needs a way for the receiver to ask again, as `MayPlace` does
   now, when a verdict is lost with a reset stream.
