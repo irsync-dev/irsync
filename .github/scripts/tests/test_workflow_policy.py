@@ -1119,6 +1119,20 @@ class DedicatedRunnerTests(unittest.TestCase):
         job = jobs(load_workflows()["check.yml"])["check"]
         self.assertEqual(job["runs-on"], self.CHECK_YML_RUNS_ON)
 
+    def test_volumes_are_unmounted_on_a_long_lived_runner(self):
+        # A dedicated runner keeps its temp folder's mounts from job to job:
+        # check.yml unmounts what an earlier job left, and its own at the end.
+        steps = jobs(load_workflows()["check.yml"])["check"]["steps"]
+        names = [s.get("name") for s in steps]
+        make = steps[names.index("Make FAT32 and exFAT volumes for the tests on them")]
+        linux = make["run"].split('if [ "$RUNNER_OS" = "macOS" ]')[1].split("else", 1)[1]
+        self.assertLess(linux.index("unmount_volumes"), linux.index("mkdir irfat32 irexfat"))
+        (done,) = [s for s in steps if s.get("name") == "Unmount the FAT32 and exFAT volumes"]
+        self.assertEqual(done["if"], "always() && runner.os == 'Linux'")
+        self.assertGreater(steps.index(done), names.index("Format, clippy and tests"))
+        for run in (make["run"], done["run"]):
+            self.assertIn("sudo umount", run)
+
     def test_no_other_job_uses_the_dedicated_runners(self):
         allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build")}
         allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd")}

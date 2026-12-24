@@ -173,6 +173,16 @@ jobs:
             use_volume IRSYNC_TEST_FAT32 /Volumes/IRFAT32
             use_volume IRSYNC_TEST_EXFAT /Volumes/IREXFAT
           else
+            # A dedicated runner keeps its temp folder from job to job, with
+            # the volumes a job that died left mounted there
+            # (ADR-0066-dedicated-runners).
+            unmount_volumes() {
+              for d in irfat32 irexfat; do
+                if mountpoint -q "$d"; then sudo umount "$d"; fi
+                rm -rf "$d" "$d.img"
+              done
+            }
+            unmount_volumes
             mine="loop,uid=$(id -u),gid=$(id -g)"
             truncate -s 100M irfat32.img irexfat.img
             mkfs.vfat -F 32 irfat32.img
@@ -202,3 +212,12 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      # The next job on a dedicated runner finds its temp folder as this one
+      # leaves it (ADR-0066-dedicated-runners).
+      - name: Unmount the FAT32 and exFAT volumes
+        if: always() && runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          for d in irfat32 irexfat; do
+            if mountpoint -q "$d"; then sudo umount "$d"; fi
+          done
