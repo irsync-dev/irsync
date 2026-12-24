@@ -1,15 +1,17 @@
-//! Signal flag behaviour. A test binary of its own: raising signals in the
-//! library's test process would interrupt its concurrent runs. One test,
-//! so nothing else in this process races the handlers.
-#![cfg(unix)]
+//! Signal and console event flag behaviour. A test binary of its own:
+//! raising signals in the library's test process would interrupt its
+//! concurrent runs. One test per system, so nothing else in this process
+//! races the handlers.
 
 use std::sync::atomic::Ordering;
 
 use filegen::platform::{self, testutil};
-use testutil::{SIGINT, SIGTERM};
 
+#[cfg(unix)]
 #[test]
 fn first_signal_wins_install_clears_and_syscalls_restart() {
+    use testutil::{SIGINT, SIGTERM};
+
     let flag = platform::install_interrupt();
     assert_eq!(flag.load(Ordering::SeqCst), 0);
 
@@ -34,4 +36,29 @@ fn first_signal_wins_install_clears_and_syscalls_restart() {
     // `cli_sigint_resumable` and `cli_sigterm_resumable` cover the first
     // signal's orderly shutdown; the immediate exit on a second SIGINT is
     // not exercised (two signals sent back to back can coalesce into one).
+}
+
+#[cfg(windows)]
+#[test]
+fn first_console_event_wins_is_named_and_install_clears() {
+    use testutil::{CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT};
+
+    let flag = platform::install_interrupt();
+    assert_eq!(flag.load(Ordering::SeqCst), 0);
+
+    testutil::raise_interrupt(CTRL_BREAK_EVENT);
+    assert_eq!(flag.load(Ordering::SeqCst), 2);
+    assert_eq!(platform::interrupt_name(2), "Ctrl-Break");
+    // Reinstalling clears the flag and the event; the handler keeps the
+    // same flag.
+    let again = platform::install_interrupt();
+    assert_eq!(flag.load(Ordering::SeqCst), 0);
+    testutil::raise_interrupt(CTRL_C_EVENT);
+    assert_eq!(again.load(Ordering::SeqCst), 2);
+    assert_eq!(platform::interrupt_name(2), "Ctrl-C");
+    platform::install_interrupt();
+    testutil::raise_interrupt(CTRL_CLOSE_EVENT);
+    assert_eq!(platform::interrupt_name(2), "console closed");
+    // A second event would `exit(130)`, ending this test binary: not
+    // exercised here.
 }

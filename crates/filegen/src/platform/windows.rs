@@ -1,5 +1,5 @@
 //! The Windows implementation: `std::os::windows`, `winapi-util`,
-//! `windows-sys` and `ctrlc`.
+//! and `windows-sys`.
 //!
 //! Nothing here follows a reparse point of any kind: metadata is read and
 //! times are set through a handle opened on the reparse point itself, and a
@@ -12,7 +12,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -25,6 +25,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS,
     FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
+};
+use windows_sys::Win32::System::Console::{
+    SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT,
+    CTRL_SHUTDOWN_EVENT,
 };
 use windows_sys::Win32::System::Ioctl::{
     FILE_ZERO_DATA_INFORMATION, FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA,
@@ -711,35 +715,75 @@ const INTERRUPTED: i32 = 2;
 /// The process-wide flag: 0, or [`INTERRUPTED`].
 static FLAG: OnceLock<Arc<AtomicI32>> = OnceLock::new();
 
-/// Registers the console event handler (once per process: `ctrlc` takes
-/// one) and returns the flag it sets: 0 until an event arrives, then 2. A
-/// second event while the flag is set exits the process at once with
-/// status 130. Each call clears the flag. `ctrlc` receives Ctrl-C,
-/// Ctrl-Break and the other console events alike and does not say which.
+/// What [`EVENT`] holds before the first event: no console event has this
+/// number.
+const NO_EVENT: u32 = u32::MAX;
+
+/// The console event that set the flag, such as `CTRL_BREAK_EVENT`, for
+/// [`interrupt_name`]; [`NO_EVENT`] while the flag is 0.
+static EVENT: AtomicU32 = AtomicU32::new(NO_EVENT);
+
+/// The console event handler. Windows calls it on a thread of its own. The
+/// first event records which one it is and sets the flag; a second event
+/// while the flag is set exits at once with status 130. It returns TRUE, so
+/// Windows runs no other handler: for Ctrl-C and Ctrl-Break the process
+/// goes on, for the others Windows ends it soon after.
+extern "system" fn on_console_event(event: u32) -> windows_sys::core::BOOL {
+    let Some(flag) = FLAG.get() else {
+        return 1;
+    };
+    // The event is stored before the flag, so whoever sees the flag set
+    // also sees which event it was.
+    if EVENT
+        .compare_exchange(NO_EVENT, event, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        flag.store(INTERRUPTED, Ordering::SeqCst);
+    } else if flag.load(Ordering::SeqCst) != 0 {
+        // A second event while shutting down: leave now.
+        std::process::exit(130);
+    }
+    1
+}
+
+/// Registers the console event handler (once per process) and returns the
+/// flag it sets: 0 until an event arrives, then 2. A second event while
+/// the flag is set exits the process at once with status 130. Each call
+/// clears the flag. Every console event counts: Ctrl-C, Ctrl-Break,
+/// closing the console window, logoff and shutdown; [`interrupt_name`]
+/// says which one arrived.
 pub fn install_interrupt() -> Arc<AtomicI32> {
     static REGISTERED: OnceLock<()> = OnceLock::new();
     let flag = FLAG.get_or_init(|| Arc::new(AtomicI32::new(0)));
     flag.store(0, Ordering::SeqCst);
+    EVENT.store(NO_EVENT, Ordering::SeqCst);
     REGISTERED.get_or_init(|| {
-        let flag = Arc::clone(flag);
-        ctrlc::set_handler(move || {
-            if flag
-                .compare_exchange(0, INTERRUPTED, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
-                // A second event while shutting down: leave now.
-                std::process::exit(130);
-            }
-        })
-        .expect("installing the console event handler");
+        // SAFETY: `on_console_event` is a plain function that lives as long
+        // as the process. Windows calls it on a thread of its own, and it
+        // only touches atomics and may call `exit`.
+        let ok = unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) };
+        assert!(
+            ok != 0,
+            "installing the console event handler: {}",
+            io::Error::last_os_error()
+        );
     });
     Arc::clone(flag)
 }
 
-/// The name of an interrupt for the log: every console event is `Ctrl-C`,
-/// since `ctrlc` does not say which one arrived.
+/// The name of the console event that set the flag, for the log:
+/// `Ctrl-C`, `Ctrl-Break`, `console closed`, `logoff` or `shutdown`.
+/// The flag holds 2 for each, so `sig` does not tell them apart.
 pub fn interrupt_name(_sig: i32) -> String {
-    "Ctrl-C".to_string()
+    match EVENT.load(Ordering::SeqCst) {
+        CTRL_C_EVENT => "Ctrl-C".to_string(),
+        CTRL_BREAK_EVENT => "Ctrl-Break".to_string(),
+        CTRL_CLOSE_EVENT => "console closed".to_string(),
+        CTRL_LOGOFF_EVENT => "logoff".to_string(),
+        CTRL_SHUTDOWN_EVENT => "shutdown".to_string(),
+        NO_EVENT => "no console event".to_string(),
+        n => format!("console event {n}"),
+    }
 }
 
 /// Helpers for the tests, here and in `tests/`: what they need of the system
@@ -750,6 +794,17 @@ pub mod testutil {
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::Path;
+
+    pub use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
+    };
+
+    /// Calls the console event handler as Windows would for `event`, on
+    /// this thread. The handler must be installed (`install_interrupt`). A
+    /// second call while the flag is set exits the process.
+    pub fn raise_interrupt(event: u32) {
+        super::on_console_event(event);
+    }
 
     /// A directory symlink when `target`, resolved against the link's
     /// directory, is a directory; a file symlink otherwise, a dangling

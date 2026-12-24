@@ -215,8 +215,9 @@ step=6 ts=2026-10-20T14:24:51.571654Z op=append path="2yg5uow38.jpg/f4rx i3iipl6
 The `# end` line is followed by one `# stat` line per kind seen in this
 invocation; the percentiles are over `dur_us`, and kinds that write drawn
 content add `gen_total_us`, the sum of their `gen_us`. `outcome` is `ok`, `"failed: <message>"` or
-`"interrupted: SIGINT"` / `"interrupted: SIGTERM"` (on Windows always
-`"interrupted: Ctrl-C"`). A dry run marks each
+`"interrupted: SIGINT"` / `"interrupted: SIGTERM"` (on Windows the console
+event: `"interrupted: Ctrl-C"`, `Ctrl-Break`, `console closed`, `logoff` or
+`shutdown`). A dry run marks each
 step line `dry=1` and logs `dur_us=0` (and `gen_us=0` where the kind
 reports it).
 
@@ -437,9 +438,8 @@ goes on from the last step that was done.
 
 **Interrupts.** On Windows the first console event lets the step in flight
 finish, writes the log footer and the state, and exits with 130. A second
-event exits at once, without writing. The handler comes from the `ctrlc`
-crate, which is told about every console event and not which one it is. So
-the log always says `Ctrl-C`, and the exit status is 130 for each.
+event exits at once, without writing. The log names the event that
+arrived, and the exit status is 130 for each.
 Windows treats the events differently once the handler returns:
 
 - For Ctrl-C and Ctrl-Break the process carries on, so the step finishes and
@@ -454,11 +454,12 @@ group `filegen` leads (`GenerateConsoleCtrlEvent`), which works when the two
 share a console. The stress harness starts `filegen` in a group of its own
 for that.
 
-**`unsafe`.** The Windows code has six `unsafe` blocks, each with its
+**`unsafe`.** The Windows code has seven `unsafe` blocks, each with its
 `// SAFETY:` comment: `GetFileInformationByHandleEx` reads a reparse point's
-tag, `DeviceIoControl` marks a file sparse and zeroes a range, and four calls
+tag, `DeviceIoControl` marks a file sparse and zeroes a range, four calls
 read the tree's volume (`GetVolumePathNameW`, `GetDriveTypeW`,
-`GetVolumeInformationByHandleW` and `GetDiskFreeSpaceExW`). `punch_hole`
+`GetVolumeInformationByHandleW` and `GetDiskFreeSpaceExW`), and
+`SetConsoleCtrlHandler` installs the console event handler. `punch_hole`
 is crate-private, because the second block is sound only for the files the crate
 opens itself.
 
