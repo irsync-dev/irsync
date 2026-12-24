@@ -98,7 +98,7 @@ skip = [
     { crate = "hashbrown@0.15", reason = "petgraph, from prost-build" },
     { crate = "foldhash@0.1", reason = "hashbrown 0.15, from petgraph and prost-build" },
     # windows-sys 0.101 is current (anstyle, from clap, and dirs-sys); tokio,
-    # mio, socket2, rustix, tempfile, noq-udp, ctrlc and irsync itself are
+    # mio, socket2, rustix, tempfile, noq-udp and irsync itself are
     # still on 0.61, and chrono, jiff and parking_lot on windows-link 0.2.
     { crate = "windows-sys@0.61", reason = "tokio, rustix, socket2 and most Windows users; anstyle and dirs-sys moved to 0.101" },
     { crate = "windows-link@0.2", reason = "windows-sys 0.61, chrono, jiff and parking_lot" },

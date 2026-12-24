@@ -145,9 +145,9 @@ device name) only where `platform::EDGE_NAMES` is set, and takes no draw from
 the generator elsewhere, so the names a seed gives on Unix are unchanged.
 
 Ctrl-C is the one thing here that differs in kind. On Unix a signal handler
-sets a flag that the loop reads between steps. On Windows the `ctrlc` crate
-does the same for console events, but it does not say which event arrived, so
-the log names all of them `Ctrl-C`. Closing the console window, logoff and
+sets a flag that the loop reads between steps. On Windows a console event
+handler (`SetConsoleCtrlHandler`) does the same, and records which event
+arrived, so the log can name it. Closing the console window, logoff and
 shutdown are such events too, and Windows ends the process shortly after
 the handler returns, so a state save is not guaranteed for those.
 

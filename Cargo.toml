@@ -149,7 +149,6 @@ windows-sys = "0.101"
 # Windows only (fileset): the CPU time of a thread.
 cpu-time = "1"
 # Windows only (filegen): Ctrl-C and the other console events.
-ctrlc = "3.5"
 
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries

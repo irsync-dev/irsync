@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-const BANNED: [&str; 10] = [
+const BANNED: [&str; 9] = [
     "nix::",
     "libc::",
     "xattr::",
@@ -14,7 +14,6 @@ const BANNED: [&str; 10] = [
     "windows_sys",
     "winapi_util",
     "cpu_time",
-    "ctrlc",
 ];
 
 /// The `.rs` files below `dir`, at any depth.
