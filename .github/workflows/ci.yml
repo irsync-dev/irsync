@@ -217,8 +217,6 @@ jobs:
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
-          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           # "-src" since the cache holds registry/src (below): the setting is
           # not part of rust-cache's key, so the old cache would match fully
           # and never be saved again with the sources in it.
@@ -369,31 +367,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust (the version in rust-toolchain.toml) and every target
-        run: |
-          # rustup's own folder, new and empty, for this and every later step:
-          # only the toolchain installed here exists, not the runner image's,
-          # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
-          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-          rustup toolchain install
-          sed -e 's/#.*//' tools/typecheck-targets | awk 'NF { print $1 }' | xargs rustup target add
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Saved on main only: a pull request restores main's caches, but
-          # nothing else can use its own, and over the repo's 10 GB they push
-          # main's out (#502).
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
-          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
-          key: typecheck
       # uv runs tools/typecheck-target.py.
       - name: Install uv
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: uv@0.13.8
           fallback: none
+      # A dedicated runner keeps its build folder and toolchains on its own
+      # disk, not in GitHub's cache (#1139). The job's last step puts the
+      # build folder back.
+      - name: Take the build folder of the last job
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh take typecheck target
+      - name: Install Rust (the version in rust-toolchain.toml) and every target
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          # A dedicated runner has no rust-cache and keeps the folder.
+          export RUSTUP_HOME="${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          sed -e 's/#.*//' tools/typecheck-targets | awk 'NF { print $1 }' | xargs rustup target add
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
+        with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: typecheck
       - name: Clippy for every platform
         run: tools/ci.sh typecheck
       - name: Upload the resource measurements
@@ -405,6 +409,9 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Keep the build folder for the next job
+        if: always() && runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh keep typecheck target
 
   # The offline book (ADR-0051), built once on Linux for the release builds
   # below, which take it through IRSYNC_BOOK_DIR as release.yml's do: their
@@ -479,12 +486,30 @@ jobs:
         run: |
           try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop }
           catch { Write-Warning "Set-MpPreference failed, so the installer tests run slowly: $_" }
+      # Newer Windows runner images have no unzip, which install-action needs
+      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
+      - name: Put an unzip on PATH
+        if: runner.os == 'Windows'
+        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
+      # uv runs packaging/dist/build.py and packaging/installer/build-installer.py (#389).
+      - name: Install uv
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: uv@0.13.8
+          fallback: none
+      # A dedicated runner keeps its build folder and toolchains on its own
+      # disk, not in GitHub's cache (#1139). The job's last step puts the
+      # build folder back.
+      - name: Take the build folder of the last job
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh take "release-build-${{ matrix.target }}" target
       - name: Install Rust (the version in rust-toolchain.toml)
         run: |
           # rustup's own folder, new and empty, for this and every later step:
           # only the toolchain installed here exists, not the runner image's,
           # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          # A dedicated runner has no rust-cache and keeps the folder.
+          export RUSTUP_HOME="${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}"
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           rustup toolchain install
           rustup target add "${{ matrix.target }}"
@@ -514,25 +539,13 @@ jobs:
           pwsh -NoProfile -Command "Expand-Archive -LiteralPath \"$RUNNER_TEMP/$f\" -DestinationPath \"$RUNNER_TEMP\"; Move-Item \"$RUNNER_TEMP/pandoc-$v\" \"$LOCALAPPDATA/Pandoc\""
           "$LOCALAPPDATA/Pandoc/pandoc.exe" --version | head -1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           # Saved on main only: a pull request restores main's caches, but
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
-          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           key: release-build-${{ matrix.target }}
-      # Newer Windows runner images have no unzip, which install-action needs
-      # for uv's .zip: .github/unzip/unzip stands in for it (#572).
-      - name: Put an unzip on PATH
-        if: runner.os == 'Windows'
-        run: command -v unzip || echo "$GITHUB_WORKSPACE/.github/unzip" >> "$GITHUB_PATH"
-      # uv runs packaging/dist/build.py and packaging/installer/build-installer.py (#389).
-      - name: Install uv
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: uv@0.13.8
-          fallback: none
       - name: Install dist
         run: |
           set -euo pipefail
@@ -569,6 +582,9 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Keep the build folder for the next job
+        if: always() && runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh keep "release-build-${{ matrix.target }}" target
 
   # The workflow rules (.github/scripts/tests, including the supply chain
   # policy in test_workflow_policy.py), actionlint and zizmor, on every change: a
@@ -719,6 +735,12 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
+      # A dedicated runner keeps its build folder and toolchains on its own
+      # disk, not in GitHub's cache (#1139). The job's last step puts the
+      # build folder back.
+      - name: Take the build folder of the last job
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh take fuzz-build fuzz/target
       # The fuzz targets build with this nightly only; RUSTUP_TOOLCHAIN
       # makes every step below use it instead of the stable one.
       - name: Install Rust (the nightly in fuzz/rust-toolchain.toml)
@@ -726,20 +748,20 @@ jobs:
           # rustup's own folder, new and empty, for this and every later step:
           # only the toolchain installed here exists, not the runner image's,
           # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          # A dedicated runner has no rust-cache and keeps the folder.
+          export RUSTUP_HOME="${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}"
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           nightly=$(sed -n 's/^channel = "\(.*\)"/\1/p' fuzz/rust-toolchain.toml)
           rustup toolchain install "$nightly" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"
           rustup run "$nightly" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           # Saved on main only: a pull request restores main's caches, but
           # nothing else can use its own, and over the repo's 10 GB they push
           # main's out (#502).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
-          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
           workspaces: fuzz
       # install-action has no release binary of its own for cargo-fuzz;
       # cargo-install builds it from crates.io instead of the default
@@ -760,6 +782,9 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Keep the build folder for the next job
+        if: always() && runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh keep fuzz-build fuzz/target
 
   # The web admin's page (web/, ADR-0059): its checks, and a fresh build
   # compared with the one checked in under crates/irsync-web/app. Linux and
@@ -779,33 +804,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust (the version in rust-toolchain.toml) and the WebAssembly target
-        run: |
-          # rustup's own folder, new and empty, for this and every later step:
-          # only the toolchain installed here exists, not the runner image's,
-          # which rust-cache would put into its key (#498).
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
-          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-          rustup toolchain install
-          rustup target add wasm32-unknown-unknown
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Saved on main only: a pull request restores main's caches, but
-          # nothing else can use its own, and over the repo's 10 GB they push
-          # main's out (#502).
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The dedicated runners keep caches of their own (ADR-0066-dedicated-runners).
-          prefix-key: ${{ runner.environment == 'self-hosted' && 'v0-rust-dedicated' || 'v0-rust' }}
-          workspaces: web
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
       - name: Install cargo-deny and uv
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2,uv@0.13.8
           fallback: none
+      # A dedicated runner keeps its build folder and toolchains on its own
+      # disk, not in GitHub's cache (#1139). The job's last step puts the
+      # build folder back.
+      - name: Take the build folder of the last job
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh take web-app web/target
+      - name: Install Rust (the version in rust-toolchain.toml) and the WebAssembly target
+        run: |
+          # rustup's own folder, new and empty, for this and every later step:
+          # only the toolchain installed here exists, not the runner image's,
+          # which rust-cache would put into its key (#498).
+          # A dedicated runner has no rust-cache and keeps the folder.
+          export RUSTUP_HOME="${KEPT_RUSTUP_HOME:-$RUNNER_TEMP/rustup}"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
+        with:
+          # Saved on main only: a pull request restores main's caches, but
+          # nothing else can use its own, and over the repo's 10 GB they push
+          # main's out (#502).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: web
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       # dx, at the version and hash tools/dev-setup.py pins.
       - name: Install dx
         run: |
@@ -827,6 +858,9 @@ jobs:
           path: ${{ runner.temp }}/ci-monitor/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Keep the build folder for the next job
+        if: always() && runner.environment == 'self-hosted'
+        run: .github/scripts/kept-rust.sh keep web-app web/target
 
   # The licenses of every crate in Cargo.lock, for every platform: the deny
   # job looks only at the platforms irsync is built for. A failure here
