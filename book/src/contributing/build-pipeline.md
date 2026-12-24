@@ -695,9 +695,9 @@ The dedicated runners (ADR-0066) do not use GitHub's cache. They keep their
 disks from job to job, so each keeps the toolchains and one build folder per
 job and target in `~/.cache/irsync-ci`, and Cargo's downloads in `~/.cargo`.
 `.github/scripts/kept-rust.sh` moves the build folder into the checkout
-before the build and back out at the end. It deletes a folder that is older
-than a week or takes more than 30 % of the disk, and other jobs' folders
-when the disk fills up. The first job on each runner builds from scratch, and
+before the build and back out at the end. It deletes a build folder that is
+older than 30 days or takes more than 30 % of the disk, other jobs' folders
+when the disk fills up, and the toolchains after a week. The first job on each runner builds from scratch, and
 so does the job after one that died. If a build folder is ever broken,
 delete `~/.cache/irsync-ci` on that runner.
 

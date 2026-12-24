@@ -91,14 +91,14 @@ class KeptRustScriptTests(unittest.TestCase):
         shutil.rmtree(self.target)  # the next checkout
         self.assertIn("starts empty", self.run_it("take"))
 
-    def test_a_folder_older_than_a_week_goes(self):
+    def test_a_folder_older_than_30_days_goes(self):
         self.build()
-        self.age("builds/job/born", 6)
+        self.age("builds/job/born", 29)
         self.assertIn("the last job", self.run_it("take"))
         self.run_it("keep")
         # Using it does not make it younger.
-        self.age("builds/job/born", 8)
-        self.assertIn("older than a week", self.run_it("take"))
+        self.age("builds/job/born", 31)
+        self.assertIn("older than 30 days", self.run_it("take"))
         self.assertFalse(os.path.exists(self.target))
         self.assertLess(self.kept.age(os.path.join(self.store, "builds", "job", "born")), DAY)
 

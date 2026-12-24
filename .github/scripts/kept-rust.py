@@ -20,7 +20,7 @@ the folder, and the next build starts afresh.
 
 take first makes room. It deletes
 
-- the job's build folder, when it is older than a week or takes more than
+- the job's build folder, when it is older than 30 days or takes more than
   30 % of the disk;
 - the other jobs' build folders, the longest unused first, while less than
   35 % of the disk is free;
@@ -40,7 +40,9 @@ import shutil
 import sys
 import time
 
-MAX_AGE = 7 * 24 * 3600
+DAY = 24 * 3600
+MAX_BUILD_AGE = 30 * DAY
+MAX_TOOLCHAIN_AGE = 7 * DAY
 MAX_SHARE = 0.30
 MIN_FREE = 0.35
 
@@ -84,15 +86,15 @@ def set_born(born):
         f.write(f"{time.time():.0f}\n")
 
 
-def too_old(born):
+def too_old(born, limit):
     a = age(born)
-    return a is None or a > MAX_AGE
+    return a is None or a > limit
 
 
 def why_delete(build, born, disk):
     """The reason to delete the job's own build folder, or None."""
-    if too_old(born):
-        return "older than a week"
+    if too_old(born, MAX_BUILD_AGE):
+        return "older than 30 days"
     used = size(build)
     say(f"the build folder holds {used / 2**30:.1f} GiB")
     return "too large" if used > MAX_SHARE * disk else None
@@ -134,7 +136,7 @@ def toolchains():
     """The folder for the toolchains, emptied once a week."""
     home = os.path.join(store(), "rustup")
     born = home + ".born"
-    if too_old(born):
+    if too_old(born, MAX_TOOLCHAIN_AGE):
         if os.path.isdir(home):
             say("deleting the toolchains: older than a week")
             shutil.rmtree(home)
