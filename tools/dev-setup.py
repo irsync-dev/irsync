@@ -206,15 +206,20 @@ D2_SHA256 = {
 # admin's page (web/) to WebAssembly. Linux and macOS only, where that page
 # is built. The release archive (.tar.gz, with dx at its top) is downloaded,
 # checked against the SHA-256 below and its dx put next to the cargo tools.
+# Linux takes Dioxus's own release. A Mac takes irsync's build of the same
+# version (DX_MACOS_RELEASE, from irsync-dev/dioxus): Dioxus's links
+# Homebrew's OpenSSL and does not start without it (#1082, upstream #3492).
 # To move to a new version, change DX_PIN and take these lines from the
-# release page (each asset's sha256), then rebuild the page and move the
-# dioxus crate in web/Cargo.toml with it.
+# release pages (each asset's sha256), then rebuild the page and move the
+# dioxus crate in web/Cargo.toml with it. For the Macs, first publish a new
+# irsync build: see irsync-dev/dioxus#1.
 DX_PIN = "0.7.12"
+DX_MACOS_RELEASE = f"v{DX_PIN}-irsync.1"
 DX_SHA256 = {
     "x86_64-unknown-linux-musl": "a0f51fb50f6bd5d9238906fb2614268ad42c5a576bab62baecc92e2f1821f566",
     "aarch64-unknown-linux-musl": "f361fa7452e3411f2af114e61d2ff2ce21bd5488c8e242b2e103f675b9394fa2",
-    "x86_64-apple-darwin": "86a8cbe06e785a7a2bf0376d0948fd666c8e835f4744a8240dbe55237b4486b3",
-    "aarch64-apple-darwin": "02c02abcd10349756dac85b6413c51b19dd9835392a1a367a7ad49f4f38ba55f",
+    "x86_64-apple-darwin": "967c573667b1ea1ef62c03e9a391f2f91b0e558b4814ea9d3573bc01cd2b34c7",
+    "aarch64-apple-darwin": "b26d56a6b83df911856e1b286f6e45745aa5014d300804f5ef0cbc04c8ee1ce2",
 }
 
 # Tools that print no version: mdbook-d2 has no --version. They are
@@ -752,9 +757,11 @@ def install_dx():
     want = DX_SHA256.get(plat)
     if not want:
         return False
-    return fetch_tool("dx", DX_PIN, plat,
-                      f"https://github.com/DioxusLabs/dioxus/releases/download/v{DX_PIN}/"
-                      f"dx-{plat}.tar.gz", want, "dx") == 0
+    if plat.endswith("-apple-darwin"):
+        release = f"irsync-dev/dioxus/releases/download/{DX_MACOS_RELEASE}"
+    else:
+        release = f"DioxusLabs/dioxus/releases/download/v{DX_PIN}"
+    return fetch_tool("dx", DX_PIN, plat, f"https://github.com/{release}/dx-{plat}.tar.gz", want, "dx") == 0
 
 
 def shellcheck_version(program):

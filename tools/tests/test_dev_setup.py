@@ -436,7 +436,12 @@ exit 0""")
         for plat, sha in self.d2_hashes().items():
             arms.append(f'*terrastruct/d2*{plat}*) name=d2; pin={self.d2_pin()}; sha={sha} ;;')
         for plat, sha in self.dx_hashes().items():
-            arms.append(f'*DioxusLabs/dioxus*{plat}*) name=dx; pin={self.dx_pin()}; sha={sha} ;;')
+            # A Mac's dx comes from irsync's build, Linux's from Dioxus.
+            if plat.endswith("-apple-darwin"):
+                release = f"irsync-dev/dioxus/releases/download/{self.dx_macos_release()}/"
+            else:
+                release = f"DioxusLabs/dioxus/releases/download/v{self.dx_pin()}/"
+            arms.append(f'*/{release}dx-{plat}.tar.gz) name=dx; pin={self.dx_pin()}; sha={sha} ;;')
         curl = """out=; url=
 while [ $# -gt 0 ]; do
   case $1 in -o) out=$2; shift ;; https://*) url=$1 ;; esac
@@ -537,6 +542,11 @@ echo "$sha" > "$HOME/expected-hash"
     def dx_pin(self):
         with open(CORE) as f:
             return re.search(r'^DX_PIN = "(.*)"$', f.read(), re.M).group(1)
+
+    def dx_macos_release(self):
+        with open(CORE) as f:
+            tag = re.search(r'^DX_MACOS_RELEASE = f"(.*)"$', f.read(), re.M).group(1)
+        return tag.replace("{DX_PIN}", self.dx_pin())
 
     def dx_hashes(self):
         with open(CORE) as f:
@@ -698,6 +708,8 @@ rm -rf "$d"
         out, calls = self.setup(uname=MAC, **self.good_downloads())
         self.assertRegex(out, r"download cargo-nextest \S+ \(aarch64-apple-darwin\)")
         self.assertRegex(out, r"ok +cargo-nextest")
+        # dx from irsync's build: the fake curl knows no other URL for it.
+        self.assertRegex(out, rf"ok +dx {re.escape(self.dx_pin())}\n")
         # cargo-fuzz has no release binary for an arm64 Mac; cargo builds it.
         self.assertEqual(re.findall(r"install --locked (\S+)", calls), ["cargo-fuzz"])
 
