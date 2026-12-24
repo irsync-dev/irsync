@@ -93,11 +93,15 @@ CI runs on GitHub's free plan: about 20 jobs at once for the whole
 project, and one pull request that changes code needs 21. A draft pull
 request runs no CI: its `CI result` fails at once and says why. So open
 every pull request as a draft, and let **at most three** pull requests, by
-anyone, run CI at a time:
+anyone, have CI jobs running or queued at a time. A ready pull request
+whose run has finished, failed or passed, does not count: it holds no
+runner.
 
 ```sh
 gh pr create --draft ...
-gh pr list --search 'draft:false' --json number --jq length   # how many run CI?
+# how many have jobs running or queued?
+gh pr list --search 'draft:false' --json number,statusCheckRollup --jq \
+  '[.[] | select(any(.statusCheckRollup[]; .status == "QUEUED" or .status == "IN_PROGRESS" or .state == "PENDING"))] | length'
 gh pr ready N    # fewer than three: start its CI
 ```
 
