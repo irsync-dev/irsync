@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
 - **Issues:** [#1164](https://github.com/irsync-dev/irsync/issues/1164)
-- **Pull requests:** none yet
+- **Pull requests:** [#1165](https://github.com/irsync-dev/irsync/pull/1165)
 - **Supersedes:** none. It amends
   [ADR-0066](ADR-0066-dedicated-runners.md), which stays in force for
   everything this record does not change.
