@@ -24,25 +24,25 @@ const INTERVAL: Duration = Duration::from_secs(1);
 const COUNTERS: [(Counter, &str, Unit, &str); 6] = [
     (
         Counter::BytesLiteral,
-        "irsync_bytes_literal_total",
+        "irsync_literal_bytes_total",
         Unit::Bytes,
         "File data sent or received as literal chunk bytes",
     ),
     (
         Counter::BytesMatched,
-        "irsync_bytes_matched_total",
+        "irsync_matched_bytes_total",
         Unit::Bytes,
         "File data the receiver did not take from the sender, counted when each file is placed",
     ),
     (
         Counter::BytesHashed,
-        "irsync_bytes_hashed_total",
+        "irsync_hashed_bytes_total",
         Unit::Bytes,
         "Bytes the hashers read",
     ),
     (
         Counter::FilesHashed,
-        "irsync_files_hashed_total",
+        "irsync_hashed_files_total",
         Unit::Count,
         "Files the hashers read",
     ),
@@ -99,9 +99,9 @@ pub fn describe() {
         "Bytes on the QUIC connection, by direction (tx/rx)"
     );
     describe_counter!(
-        "irsync_deleted_total",
+        "irsync_deleted_entries_total",
         Unit::Count,
-        "Paths the receiver deleted"
+        "Entries the receiver deleted"
     );
     describe_counter!(
         "irsync_reconnects_total",
@@ -119,17 +119,17 @@ pub fn describe() {
         "Wall time of each session phase; phases overlap"
     );
     describe_histogram!(
-        "irsync_file_transfer_seconds",
+        "irsync_file_transfer_duration_seconds",
         Unit::Seconds,
         "Time from a file's first request to its DONE"
     );
     describe_histogram!(
-        "irsync_hash_wait_seconds",
+        "irsync_hash_wait_duration_seconds",
         Unit::Seconds,
         "Time a role waited on a hash result"
     );
     describe_histogram!(
-        "irsync_fsync_seconds",
+        "irsync_fsync_duration_seconds",
         Unit::Seconds,
         "Time to fsync a received file"
     );

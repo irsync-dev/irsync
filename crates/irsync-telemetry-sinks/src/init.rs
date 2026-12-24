@@ -1,5 +1,6 @@
 //! The process's tracing subscriber and metrics recorder, set up for the sinks that are on.
 
+use super::buckets;
 use super::flame::{FlameLayer, FlameState};
 use super::http::{self, Routes};
 use super::plain::LogStyle;
@@ -114,6 +115,22 @@ pub(crate) enum RecorderKind {
     Fanout,
 }
 
+/// The Prometheus recorder of the debug port.
+///
+/// Every histogram irsync records is a time in seconds or a size in bytes,
+/// and gets the buckets the OTLP export uses. One with another unit would
+/// come out as a summary.
+fn prometheus_recorder() -> metrics_exporter_prometheus::PrometheusRecorder {
+    use metrics_exporter_prometheus::Matcher;
+    PrometheusBuilder::new()
+        .set_buckets_for_metric(Matcher::Suffix("_seconds".to_owned()), &buckets::SECONDS)
+        .and_then(|b| {
+            b.set_buckets_for_metric(Matcher::Suffix("_bytes".to_owned()), &buckets::bytes())
+        })
+        .expect("the bucket lists are not empty")
+        .build_recorder()
+}
+
 /// The recorder for `cfg`: none without a metric sink (the `-vv` summary
 /// reads the meters directly), the one sink's alone, or a fanout to both.
 pub(crate) fn recorder_kind(cfg: &TelemetryConfig) -> Option<RecorderKind> {
@@ -205,7 +222,7 @@ where
 
     let kind = recorder_kind(&cfg);
     let prometheus = matches!(kind, Some(RecorderKind::Prometheus | RecorderKind::Fanout))
-        .then(|| PrometheusBuilder::new().build_recorder());
+        .then(prometheus_recorder);
     let handle = prometheus.as_ref().map(|r| r.handle());
     let installed = match (kind, prometheus) {
         (Some(RecorderKind::Prometheus), Some(r)) => metrics::set_global_recorder(r).is_ok(),
@@ -364,6 +381,35 @@ mod tests {
             assert!(tracing::enabled!(target: "irsync_telemetry_sinks::init", Level::DEBUG));
             assert!(!tracing::enabled!(target: "other_crate", Level::DEBUG));
         });
+    }
+
+    #[test]
+    fn the_debug_port_serves_histograms_with_buckets() {
+        let recorder = prometheus_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::histogram!("irsync_fsync_duration_seconds").record(0.002);
+            metrics::histogram!("irsync_file_size_bytes").record(2000.0);
+        });
+        let text = recorder.handle().render();
+        // Histograms, which add up across sessions and machines; without
+        // buckets the exporter writes summaries, which do not.
+        assert!(
+            text.contains("# TYPE irsync_fsync_duration_seconds histogram"),
+            "{text}"
+        );
+        assert!(
+            text.contains("irsync_fsync_duration_seconds_bucket{le=\"0.0025\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# TYPE irsync_file_size_bytes histogram"),
+            "{text}"
+        );
+        assert!(
+            text.contains("irsync_file_size_bytes_bucket{le=\"4096\"} 1"),
+            "{text}"
+        );
+        assert!(!text.contains("quantile"), "{text}");
     }
 
     #[test]

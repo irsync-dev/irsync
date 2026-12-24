@@ -10,8 +10,8 @@ Every `irsync_*` metric carries `side` (`client` or `daemon`) and `role`
 `export`. There are no path or session-id labels, to keep the number of series
 small; the session id is on the `session` span.
 
-The busy-time and active-time counters, the `irsync_bytes_*` counters,
-`irsync_files_hashed_total` and the disk counters are process-wide meters,
+The busy-time and active-time counters, the literal, matched and hashed
+byte counters, `irsync_hashed_files_total` and the disk counters are process-wide meters,
 published once a second and at exit. They add up across the exports a daemon
 serves and carry no `export` label.
 
@@ -31,14 +31,14 @@ column.
 | `irsync_sessions_total` | count | `outcome` | Sessions ended: `ok`, `partial`, `failed`, `max_delete`. Counts connection attempts: a client session that reconnects counts `failed` and then `ok`. |
 | `irsync_files_total` | count | `result` | `transferred`, `skipped`, `failed`, `created`. `failed` counts the entries with at least one error, each once; errors about the session as a whole, such as an incomplete listing or a refused deletion pass, are not counted. |
 | `irsync_entries_listed_total` | count | `kind` | Source entries listed: `regular`, `directory`, `symlink`, `special`. |
-| `irsync_bytes_literal_total` | bytes | | File data sent or received as literal chunk bytes. |
-| `irsync_bytes_matched_total` | bytes | | File data the receiver did not take from the sender (local copies, earlier progress, files already identical), counted when each file is placed; the sender counts what the receiver's acknowledgement reports. |
-| `irsync_bytes_hashed_total` | bytes | | Bytes the hashers read. |
-| `irsync_files_hashed_total` | count | | Files the hashers read. |
+| `irsync_literal_bytes_total` | bytes | | File data sent or received as literal chunk bytes. |
+| `irsync_matched_bytes_total` | bytes | | File data the receiver did not take from the sender (local copies, earlier progress, files already identical), counted when each file is placed; the sender counts what the receiver's acknowledgement reports. |
+| `irsync_hashed_bytes_total` | bytes | | Bytes the hashers read. |
+| `irsync_hashed_files_total` | count | | Files the hashers read. |
 | `irsync_disk_read_bytes_total` | bytes | | File data `irsync` read from disk. |
 | `irsync_disk_write_bytes_total` | bytes | | File data `irsync` wrote to disk. |
-| `irsync_wire_bytes_total` | bytes | `dir` | Bytes on the QUIC connection: `tx` or `rx`. |
-| `irsync_deleted_total` | count | | Paths the receiver deleted. |
+| `irsync_wire_bytes_total` | bytes | `direction` | Bytes on the QUIC connection: `tx` or `rx`. |
+| `irsync_deleted_entries_total` | count | | Entries the receiver deleted. |
 | `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
 | `irsync_piece_buffers_freed_total` | count | | Buffers freed after use because the pool already held as many idle ones as it keeps. |
 | `process_minor_page_faults_total` | count | | Page faults served without reading from disk, mostly memory the process touches for the first time. Always 0 on Windows. |
@@ -47,12 +47,16 @@ column.
 
 ## Histograms
 
+On the debug port each histogram has `_bucket`, `_sum` and `_count`
+series. The times use bounds from 1 ms to 5 min, and the sizes from 1 KiB to
+1 GiB in powers of four. OTLP uses the same bounds.
+
 | Name | Unit | Extra labels | Meaning |
 | --- | --- | --- | --- |
 | `irsync_phase_duration_seconds` | seconds | `phase` | Wall time of each session phase: `connect`, `handshake`, `list`, `plan`, `transfer`, `delete`, `reconnect`. Phases overlap. |
-| `irsync_file_transfer_seconds` | seconds | | From a file's first request to its completion. |
-| `irsync_hash_wait_seconds` | seconds | | Time a role waited on a hash result. |
-| `irsync_fsync_seconds` | seconds | | Time to fsync a received file (only with `--fsync`, or a push into an export with `fsync = true`). |
+| `irsync_file_transfer_duration_seconds` | seconds | | From a file's first request to its completion. |
+| `irsync_hash_wait_duration_seconds` | seconds | | Time a role waited on a hash result. |
+| `irsync_fsync_duration_seconds` | seconds | | Time to fsync a received file (only with `--fsync`, or a push into an export with `fsync = true`). |
 | `irsync_file_size_bytes` | bytes | | Size of each transferred file. |
 | `irsync_quic_rtt_seconds` | seconds | | QUIC path RTT, sampled once a second per connection. |
 
@@ -134,21 +138,21 @@ about fifteen files were being placed at a time. `index_wait` appears there as
 Figures comparable to the progress block's `sent` and `synced` rates and its
 goodput can be drawn from the two byte counters. They are not identical: the
 block counts matched data as soon as a file's chunks are requested, while
-`irsync_bytes_matched_total` counts it when the file is placed, and also
+`irsync_matched_bytes_total` counts it when the file is placed, and also
 counts files found already identical. In PromQL, for the client:
 
 ```text
 # sent: bytes on the wire per second
-sum(rate(irsync_bytes_literal_total{side="client"}[1m]))
+sum(rate(irsync_literal_bytes_total{side="client"}[1m]))
 
 # synced: bytes put in place per second, sent or matched
-sum(rate(irsync_bytes_literal_total{side="client"}[1m]))
-  + sum(rate(irsync_bytes_matched_total{side="client"}[1m]))
+sum(rate(irsync_literal_bytes_total{side="client"}[1m]))
+  + sum(rate(irsync_matched_bytes_total{side="client"}[1m]))
 
 # goodput: synced bytes per byte on the wire (1 means nothing matched)
-(sum(increase(irsync_bytes_literal_total{side="client"}[1h]))
-  + sum(increase(irsync_bytes_matched_total{side="client"}[1h])))
-  / sum(increase(irsync_bytes_literal_total{side="client"}[1h]))
+(sum(increase(irsync_literal_bytes_total{side="client"}[1h]))
+  + sum(increase(irsync_matched_bytes_total{side="client"}[1h])))
+  / sum(increase(irsync_literal_bytes_total{side="client"}[1h]))
 ```
 
 Pick one `side`: the client and the daemon count the same bytes, so adding

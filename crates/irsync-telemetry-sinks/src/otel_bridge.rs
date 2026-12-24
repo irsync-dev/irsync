@@ -10,11 +10,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Bucket bounds for durations in seconds: 1 ms to 5 min.
-const SECONDS_BOUNDS: [f64; 16] = [
-    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
-];
-
 /// Forwards `metrics` counters, gauges and histograms to OTel instruments,
 /// one per key, created on first use. Labels become attributes.
 pub struct OtelRecorder {
@@ -142,11 +137,8 @@ impl Recorder for OtelRecorder {
                 b = b.with_unit(u);
             }
             match unit {
-                Some(Unit::Seconds) => b = b.with_boundaries(SECONDS_BOUNDS.to_vec()),
-                // 1 KiB to 1 GiB in powers of four.
-                Some(Unit::Bytes) => {
-                    b = b.with_boundaries((5..=15).map(|i| 4f64.powi(i)).collect());
-                }
+                Some(Unit::Seconds) => b = b.with_boundaries(crate::buckets::SECONDS.to_vec()),
+                Some(Unit::Bytes) => b = b.with_boundaries(crate::buckets::bytes()),
                 _ => {}
             }
             OtelHistogram {

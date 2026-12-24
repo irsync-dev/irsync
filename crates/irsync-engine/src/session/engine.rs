@@ -2142,13 +2142,18 @@ fn record_session(m: &Meter, out: Option<&Outcome>) {
         ("irsync_entries_listed_total", "kind", "directory", l.dir),
         ("irsync_entries_listed_total", "kind", "symlink", l.link),
         ("irsync_entries_listed_total", "kind", "special", l.special),
-        ("irsync_wire_bytes_total", "dir", "tx", o.wire_sent),
-        ("irsync_wire_bytes_total", "dir", "rx", o.wire_received),
+        ("irsync_wire_bytes_total", "direction", "tx", o.wire_sent),
+        (
+            "irsync_wire_bytes_total",
+            "direction",
+            "rx",
+            o.wire_received,
+        ),
     ];
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
     }
-    metrics::counter!("irsync_deleted_total", m.labels()).increment(o.deleted_count());
+    metrics::counter!("irsync_deleted_entries_total", m.labels()).increment(o.deleted_count());
 }
 
 /// How long a daemon session may go without activity before the daemon
