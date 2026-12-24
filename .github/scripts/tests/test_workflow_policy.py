@@ -8,6 +8,9 @@ import ast
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 import tomllib
@@ -1627,6 +1630,89 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn("refs/heads/main", text)
         self.assertNotIn("default_branch", text)
         self.assertNotIn("refs/heads/", text)
+
+
+# Stands in for gh in the winget step: `gh api` succeeds for the paths in
+# FAKE_HAS, `gh pr list` prints FAKE_PRS as the step's --jq would, as
+# GitHub's word search would find them, not yet narrowed to the ID.
+FAKE_GH_SH = """#!/bin/sh
+if [ "$1" = api ]; then
+  printf '%s\\n' "$FAKE_HAS" | grep -qxF "${2#repos/microsoft/winget-pkgs/contents/}"
+elif [ "$1 $2" = "pr list" ]; then
+  printf '%s' "$FAKE_PRS"
+else
+  echo "fake gh: $*" >&2; exit 2
+fi
+"""
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"),
+                 "the step runs on Linux; Windows' bash may be WSL's")
+class WingetLeaveOutTests(unittest.TestCase):
+    """publish-winget.yml's "Leave out what winget-pkgs already has" step:
+    a package with an open pull request is left out at any version, so the
+    pull request keeps its place in the queue (#1131)."""
+
+    IDS = ("irsync.irsync", "irsync.irsync.beta", "irsync.irsync.alpha")
+
+    def run_step(self, has="", prs=""):
+        job = jobs(load_workflows()["publish-winget.yml"])["winget"]
+        step = next(s for s in job["steps"]
+                    if s.get("name") == "Leave out what winget-pkgs already has")
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.mkdir(bin_dir)
+            gh = os.path.join(bin_dir, "gh")
+            with open(gh, "w", newline="\n") as f:
+                f.write(FAKE_GH_SH)
+            os.chmod(gh, 0o755)
+            for id_ in self.IDS:
+                os.makedirs(os.path.join(tmp, "manifests", id_, "1.2.0"))
+            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                       FAKE_HAS=has, FAKE_PRS=prs)
+            out = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp, env=env,
+                                 capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            # The step removes the version's folder; komac finds no manifests
+            # in the package's empty one.
+            left = sorted(i for i in self.IDS
+                          if os.path.isdir(os.path.join(tmp, "manifests", i, "1.2.0")))
+            return left, out.stdout
+
+    def test_nothing_open_sends_everything(self):
+        left, _ = self.run_step()
+        self.assertEqual(left, sorted(self.IDS))
+
+    def test_merged_version_left_out(self):
+        left, out = self.run_step(has="manifests/i/irsync/irsync/beta/1.2.0")
+        self.assertEqual(left, ["irsync.irsync", "irsync.irsync.alpha"])
+        self.assertIn("already has irsync.irsync.beta 1.2.0", out)
+
+    def test_open_pull_request_at_an_older_version_left_alone(self):
+        left, out = self.run_step(
+            prs="510181 New package: irsync.irsync.beta version 1.2.0-beta.11\n"
+                "510182 New package: irsync.irsync.alpha version 1.2.0-beta.11\n")
+        # The search finds the beta and alpha for irsync.irsync too; only
+        # the ID itself counts.
+        self.assertEqual(left, ["irsync.irsync"])
+        self.assertIn("open pull request for irsync.irsync.beta: #510181 (1.2.0-beta.11)", out)
+
+    def test_open_pull_request_at_a_newer_version_left_alone(self):
+        # A repeated run of an old release never replaces a newer version.
+        left, _ = self.run_step(prs="7 New version: irsync.irsync version 1.3.0\n")
+        self.assertEqual(left, ["irsync.irsync.alpha", "irsync.irsync.beta"])
+
+    def test_any_open_pull_request_for_the_package_counts(self):
+        # Not only ours: one pull request per package at a time.
+        left, _ = self.run_step(
+            prs="8 Remove version: irsync.irsync.beta version 1.0.0 (Automated)\n")
+        self.assertEqual(left, ["irsync.irsync", "irsync.irsync.alpha"])
+
+    def test_another_package_does_not_count(self):
+        left, _ = self.run_step(
+            prs="9 New version: someone.irsync.irsync version 1.0\n"
+                "10 Update irsync.irsync.beta docs\n")
+        self.assertEqual(left, sorted(self.IDS))
 
 
 class PrereleaseTests(unittest.TestCase):

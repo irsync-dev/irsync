@@ -435,9 +435,15 @@ on a `v*` tag:
   request per package from it. A stable release goes to `irsync.irsync`, `irsync.irsync.beta` and
   `irsync.irsync.alpha`, a beta to the last two, an alpha to the last one,
   as `install.sh --beta` and `--alpha` pick releases. winget's moderators
-  and bots check and merge the pull requests, usually within a day or two;
-  watch them for questions. Each package links to the book of the release's
-  channel, since the zips have no man pages.
+  and bots check and merge the pull requests; watch them for questions. A
+  package's first version waits in a long queue, oldest first (about two
+  months in December 2026); later versions are usually merged within a day
+  or two. While a package has an open pull request, at any version, the job
+  leaves that package out, so the pull request keeps its place in the
+  queue: the release after the merge sends the version it has then. Don't
+  close an open pull request to make room for a newer one. Each package
+  links to the book of the release's channel, since the zips have no man
+  pages.
 - **crates.io** (every release). This job waits for the same approval of
   `release`. [`publish-crates.yml`](../../../.github/workflows/publish-crates.yml)
   publishes every workspace crate at the release's version, from the tag's
@@ -588,7 +594,7 @@ run, or start a new distribute run. Both are safe to run again. If the packages
 repo already has this version, the packages job builds nothing and changes
 nothing there. If the tap already has the formula, the Homebrew job pushes
 nothing. The winget job leaves out each package that `winget-pkgs` already
-has at this version, or has an open pull request for. The crates.io job
+has at this version, or has an open pull request for at any version. The crates.io job
 leaves out each crate that crates.io already has at this version.
 
 **The notes step failed.** Re-run that job, or start a new distribute run. It
