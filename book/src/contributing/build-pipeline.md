@@ -278,7 +278,7 @@ fmt: "1. Formatting and lock files (seconds)" {
 }
 py: "2. The Python tests" {
   grid-rows: 1
-  a: "python3 -m unittest discover -s tools/tests\n(dev-setup, man pages, uv programs)" {style.stroke-dash: 3}
+  a: "python3 tools/run-unittests.py -s tools/tests\n(dev-setup, man pages, uv programs;\none worker per core)" {style.stroke-dash: 3}
 }
 lint: "3. Lint" {
   grid-rows: 1

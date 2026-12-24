@@ -826,7 +826,8 @@ def job_check():
         # where it installs that pandoc.
         if not os.environ.get("CI") and os_name in ("Linux", "Darwin"):
             env.setdefault("MAN_TEXT_REQUIRED", "1")
-        run(["python3", "-m", "unittest", "discover", "-s", "tools/tests"], env=env)
+        # On every core (#1078): the tests mostly wait for the programs they start.
+        run(["python3", "tools/run-unittests.py", "-s", "tools/tests"], env=env)
     # The workflow rules and the release script tests, which the workflows
     # job runs on Linux. Here on macOS and Windows too, so CI runs them on
     # every system a developer may run them on, in jobs that run anyway
@@ -926,9 +927,10 @@ def job_deny_license_check():
 
 # The tests of the workflows and of the release scripts in .github/scripts.
 # PyYAML comes from .github/scripts/tests/uv.lock, pinned by hash. --locked:
-# a lock out of date fails the run; it is never resolved afresh.
+# a lock out of date fails the run; it is never resolved afresh. On every
+# core, in that project's Python, which has PyYAML (#1078).
 SCRIPT_TESTS = ["uv", "run", "--locked", "--project", ".github/scripts/tests",
-                "python", "-m", "unittest", "discover", "-s", ".github/scripts/tests"]
+                "python", "tools/run-unittests.py", "-s", ".github/scripts/tests"]
 
 
 def job_script_tests():
