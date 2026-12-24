@@ -508,8 +508,9 @@ works: `irsync -av ./ls myserver:`.
 - `-v` asks for the command's own extra output. Where a command has none,
   `-v` shows nothing more. `-vv` gives info logs, `-vvv` debug, `-vvvv`
   trace, and `-vvvvv` trace plus every protocol message. These are irsync's
-  own levels; the libraries it uses, such as iroh, log one step lower
-  (warnings at `-vv`, info at `-vvv`, debug from `-vvvv`).
+  own levels. The libraries it uses, such as iroh, always show their
+  warnings, unless `-q`; their info logs start at `-vvv` and their debug
+  logs at `-vvvv`.
 - Up to `-v`, a warning or error prints like irsync's own messages,
   `irsync: warning: …` or `irsync: error: …`, whether irsync or a library
   logged it. From `-vv`, and whenever `RUST_LOG` is set, each log line
@@ -620,9 +621,9 @@ it is interrupted. At start it prints `endpoint id: <EndpointId>` and one
 warning level, counted like the sync's `-v`: `-vv` gives info, `-vvv` debug,
 `-vvvv` trace, `-vvvvv` trace plus every protocol message, `-q` errors only,
 and `RUST_LOG` overrides all of them. These are irsync's own levels; the
-libraries it uses, such as iroh, log one step lower (warnings at `-vv`, info
-at `-vvv`, debug from `-vvvv`). When stdout is a terminal, the daemon
-first prints a banner with its version, relay and discovery settings.
+libraries it uses, such as iroh, always show their warnings, unless `-q`;
+their info logs start at `-vvv` and their debug logs at `-vvvv`. When stdout
+is a terminal, the daemon first prints a banner with its version, relay and discovery settings.
 
 On Windows, Ctrl-C, Ctrl-Break or closing its console window stops the
 daemon. It has no SIGHUP there and does not reload: restart it to apply a
