@@ -215,6 +215,18 @@ class CheckTagTests(unittest.TestCase):
 class BumpVersionTests(unittest.TestCase):
     """bump-version.sh, in a temporary git repo holding a tiny Cargo workspace."""
 
+    @classmethod
+    def setUpClass(cls):
+        # The first cargo here installs the repo's toolchain (rust-toolchain.toml)
+        # where the runner lacks it, as the script-test runners do. Once, before
+        # any test: rustup fails when two installs of it run at once. A
+        # setUpClass also keeps this class in one worker of
+        # tools/run-unittests.py, so its tests never run cargo side by side
+        # (#1078).
+        r = run_program(["cargo", "--version"], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise AssertionError(r.stdout + r.stderr)
+
     def setUp(self):
         d = self.dir = tempfile.mkdtemp(prefix="bump-")
         self.addCleanup(remove_tree, d)
