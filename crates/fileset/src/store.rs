@@ -45,7 +45,8 @@ pub struct Meta {
     pub tool_version: String,
     /// Unix seconds.
     pub created_at: i64,
-    /// Unix seconds.
+    /// Unix seconds when the last finished `init` or `update` began. Its start, not its
+    /// end: an entry read during the run may have changed in the same clock tick.
     pub updated_at: i64,
     /// Being created by an `init` that has not finished; such a manifest holds nothing
     /// worth keeping.

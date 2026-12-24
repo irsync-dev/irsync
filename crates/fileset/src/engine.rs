@@ -152,6 +152,8 @@ pub fn walk_config(common: &CommonOpts, root: &Path, loc: &Location) -> WalkConf
         builtin_excludes: common.builtin_excludes,
         threads: common.walk_threads,
         force_xattr_reads: false,
+        // Unknown until the manifest's meta is read: trust no stored xattrs.
+        last_update_started: i64::MAX,
     }
 }
 

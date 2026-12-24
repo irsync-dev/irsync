@@ -68,6 +68,7 @@ for_every_backend! {
     #[cfg(unix)]
     update_rewrites_a_row_whose_xattrs_changed => update_rewrites_a_row_whose_xattrs_changed_sqlite, update_rewrites_a_row_whose_xattrs_changed_redb;
     update_reuses_stored_xattrs_while_ctime_is_unchanged => update_reuses_stored_xattrs_while_ctime_is_unchanged_sqlite, update_reuses_stored_xattrs_while_ctime_is_unchanged_redb;
+    update_rereads_xattrs_of_entries_changed_as_the_last_update_began => update_rereads_xattrs_of_entries_changed_as_the_last_update_began_sqlite, update_rereads_xattrs_of_entries_changed_as_the_last_update_began_redb;
     update_force_xattr_reads_reads_every_entry => update_force_xattr_reads_reads_every_entry_sqlite, update_force_xattr_reads_reads_every_entry_redb;
     update_rereads_xattrs_it_could_not_read_in_full => update_rereads_xattrs_it_could_not_read_in_full_sqlite, update_rereads_xattrs_it_could_not_read_in_full_redb;
     update_warns_on_unreadable => update_warns_on_unreadable_sqlite, update_warns_on_unreadable_redb;
@@ -324,6 +325,20 @@ fn plant_xattrs(root: &Path, b: Backend, rel: &str, flags: Flags) {
     st.close().unwrap();
 }
 
+/// Records the last update as begun an hour from now, so every ctime in the tree is
+/// well before it and the stored xattrs count as current.
+fn age_tree(root: &Path, b: Backend) {
+    let mut st = store::open(&root.join(store_name(b)), b, OpenMode::ReadWrite).unwrap();
+    let mut meta = st.meta().unwrap();
+    meta.updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 3600;
+    st.set_meta(&meta).unwrap();
+    st.close().unwrap();
+}
+
 fn planted() -> Vec<(Vec<u8>, Vec<u8>)> {
     vec![(b"user.planted".to_vec(), b"1".to_vec())]
 }
@@ -331,6 +346,7 @@ fn planted() -> Vec<(Vec<u8>, Vec<u8>)> {
 fn update_reuses_stored_xattrs_while_ctime_is_unchanged(b: Backend) {
     let dir = tree(&[("f", "x"), ("d/g", "y")]);
     run_update(dir.path(), b, false, false);
+    age_tree(dir.path(), b);
     plant_xattrs(dir.path(), b, "f", Flags::default());
     plant_xattrs(dir.path(), b, "d", Flags::default());
     let (outcome, err) = run_update(dir.path(), b, false, false);
@@ -341,9 +357,31 @@ fn update_reuses_stored_xattrs_while_ctime_is_unchanged(b: Backend) {
     assert_eq!(st.get(b"d").unwrap().unwrap().xattrs, planted());
 }
 
+/// #1123: with coarse timestamps, an xattr set in the clock tick the last update read
+/// the entry in leaves its ctime unchanged. An entry whose ctime is that close to when
+/// the last update began has its xattrs read again. Planting stands in for such a
+/// change: the ctime here is as recent as the last update.
+fn update_rereads_xattrs_of_entries_changed_as_the_last_update_began(b: Backend) {
+    let dir = tree(&[("f", "x"), ("d/g", "y")]);
+    run_update(dir.path(), b, false, false);
+    plant_xattrs(dir.path(), b, "f", Flags::default());
+    plant_xattrs(dir.path(), b, "d", Flags::default());
+    run_update(dir.path(), b, false, false);
+    let st = open_ro(dir.path(), b);
+    for rel in ["f", "d"] {
+        let on_disk = platform::read_xattrs(&dir.path().join(rel)).0;
+        assert_eq!(
+            st.get(rel.as_bytes()).unwrap().unwrap().xattrs,
+            on_disk,
+            "{rel}"
+        );
+    }
+}
+
 fn update_force_xattr_reads_reads_every_entry(b: Backend) {
     let dir = tree(&[("f", "x"), ("d/g", "y")]);
     run_update(dir.path(), b, false, false);
+    age_tree(dir.path(), b);
     plant_xattrs(dir.path(), b, "f", Flags::default());
     plant_xattrs(dir.path(), b, "d", Flags::default());
     let mut opts = update_opts(dir.path(), b, false, false);
@@ -366,6 +404,7 @@ fn update_force_xattr_reads_reads_every_entry(b: Backend) {
 fn update_rereads_xattrs_it_could_not_read_in_full(b: Backend) {
     let dir = tree(&[("f", "x")]);
     run_update(dir.path(), b, false, false);
+    age_tree(dir.path(), b);
     plant_xattrs(dir.path(), b, "f", Flags::XATTRS_PARTIAL);
     run_update(dir.path(), b, false, false);
     let e = open_ro(dir.path(), b).get(b"f").unwrap().unwrap();

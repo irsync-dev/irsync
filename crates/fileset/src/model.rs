@@ -174,13 +174,18 @@ impl Entry {
     }
 
     /// Whether `stored`, the manifest's record of this path, still holds its xattrs: the
-    /// same object, unchanged since. Changing an xattr updates the ctime.
-    pub fn xattrs_current_in(&self, stored: &Entry) -> bool {
+    /// same object, unchanged since. Changing an xattr updates the ctime, but only to the
+    /// file system's clock tick: on a kernel with coarse timestamps, an xattr set in the
+    /// tick the last update read the entry in leaves the ctime as it was. So a ctime that
+    /// is not well before `last_update_started` (Unix seconds) proves nothing, and the
+    /// xattrs are read again, as Git does with its "racy" index entries.
+    pub fn xattrs_current_in(&self, stored: &Entry, last_update_started: i64) -> bool {
         stored.kind == self.kind
             && stored.ino == self.ino
             && stored.size == self.size
             && stored.mtime == self.mtime
             && stored.ctime == self.ctime
+            && stored.ctime.sec < last_update_started.saturating_sub(1)
             && !stored.flags.contains(Flags::XATTRS_PARTIAL)
     }
 }
