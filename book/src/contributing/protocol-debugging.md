@@ -450,6 +450,47 @@ Two things the hex is not:
 
 With `--no-unwrap`, a block is the whole packet, and so is its hex.
 
+### Plain protobuf data
+
+`pbwalk` also reads protobuf data that is not in a capture. `--input` says
+what the file holds, and `--type` names the message:
+
+```sh
+cargo run -p pbwalk -- --proto-path protos --type shop.Order --input message order.bin
+cargo run -p pbwalk -- --proto-path protos --type shop.Order --input stream orders.bin
+```
+
+- `message`: the whole file is one message.
+- `stream`: messages one after the other, each after its length as a varint.
+  This is what protobuf's own "delimited" functions write.
+- `capture`, the default: a capture file, as above.
+
+A stream of two orders:
+
+```text
+#1  Order  16 B + 1 B prefix
+  id = 7                                                   2 B  (tag 1, value 1)
+  customer = "Ada"                                         5 B  (tag 1, len 1, value 3)
+  items: Item                                              9 B  (tag 1, len 1, value 7)
+    name = "nut"                                           5 B  (tag 1, len 1, value 3)
+    count = 12                                             2 B  (tag 1, value 1)
+#2  Order  2 B + 1 B prefix
+  id = 8                                                   2 B  (tag 1, value 1)
+
+Totals: 2 messages read; 20 B, length prefixes (2 B) included
+```
+
+There is no time, address or direction, because the file does not hold them.
+The prefix is counted with the bytes it takes in the file, but `-C` does not
+show it. `--where`, `--group-by`, `--message-type` and `--no-unwrap` work on
+captures only.
+
+`pbwalk` does not guess the format: the first bytes of a capture can also
+start a protobuf message. When bytes do not parse, the message is marked
+`DOES NOT ADD UP`. The usual cause is the wrong `--type` or `--input`. A
+wrong type can also parse by chance, and then shows field numbers without
+names. Protobuf groups, an old feature, do not parse either.
+
 ### Other protocols
 
 `pbwalk` has no messages built in. `--proto-path DIR` loads every `.proto`
@@ -474,8 +515,8 @@ format and the envelope are in [`crates/pbcap`](../../../crates/pbcap).
 ### Exit status
 
 `pbwalk` exits with 0 when every message adds up, 1 when a message does not
-(what is present, cut and missing does not equal its size on the wire) or
-when it stops reading early, because the file is cut off or a block in it
+(what is present, cut and missing does not equal its size on the wire, or
+plain data does not parse) or when it stops reading early, because the file is cut off or a block in it
 is broken, and 2 when it cannot read the file or the protos. With status 1
 it still prints its listing and totals, and says on stderr which problem
 it found.

@@ -34,7 +34,8 @@ pub enum Kind {
     Message,
     /// Something the recorder saw that was never on the wire.
     Event,
-    /// The packet as it is in the file, not unwrapped.
+    /// The packet as it is in the file, not unwrapped; or a message from a
+    /// file that is not a capture.
     Raw,
 }
 
@@ -287,6 +288,34 @@ pub fn raw<'a>(desc: &MessageDescriptor, body: &'a [u8]) -> Entry<'a> {
         unexplained: 0,
         mismatch: None,
     }
+}
+
+/// One message from a file that is not a capture, after a length prefix of
+/// `prefix` bytes. Bytes that do not parse are a mismatch: nothing else
+/// says that the type is wrong or the file damaged.
+pub fn plain<'a>(desc: &MessageDescriptor, body: &'a [u8], prefix: u64) -> Entry<'a> {
+    let mut entry = raw(desc, body);
+    entry.prefix = prefix;
+    let lost = undecodable(&entry.fields);
+    if lost > 0 {
+        entry.mismatch = Some(format!(
+            "{} not parse; check --type and --input",
+            crate::render::plural(lost, "byte does", "bytes do")
+        ));
+    }
+    entry
+}
+
+/// The bytes that do not parse, at any depth.
+fn undecodable(fields: &[Field]) -> u64 {
+    fields
+        .iter()
+        .map(|f| match &f.value {
+            Value::Undecodable(raw) => raw.len() as u64,
+            Value::Message { fields, .. } => undecodable(fields),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// A wrapper field the header lists: its own, except encoded_len and trimmed.
