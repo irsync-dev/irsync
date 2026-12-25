@@ -28,11 +28,11 @@
   the `T/a.iso` that was just copied. rsync merges the sources into one list
   and does not. The same happens with `a/ b/`.
 - **Tab completes nothing on a server.** [`irsync completions`](command-line.md#irsync-completions)
-  completes commands, flags and the files on this machine. It never asks a
-  server, so `myserver:/srv/pho<Tab>` completes nothing: type the path in
+  completes commands, flags, the files on this machine and the names in its
+  config file. It never asks a server, so `myserver:/srv/pho<Tab>` completes nothing: type the path in
   full, or look it up with `irsync ls myserver:/srv/`. This is on purpose:
   completing there would connect to the server on every Tab, and hang while
-  it is out of reach. Saved server names are not completed either.
+  it is out of reach.
 - **Linux, macOS and Windows**, on x86_64 and aarch64, as client and as
   daemon. Windows has limits of its own; see [Windows](#windows).
 - **No extended attributes or ACLs.** `irsync` copies neither; see

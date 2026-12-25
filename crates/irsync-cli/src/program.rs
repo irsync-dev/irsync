@@ -64,6 +64,11 @@ mod setup;
 mod update;
 
 pub fn main() {
+    // A Tab in the user's shell, before anything is parsed or set up.
+    let mut words = std::env::args_os().skip(1);
+    if words.next().is_some_and(|w| w == crate::complete::FLAG) {
+        std::process::exit(crate::complete::run(words.collect()));
+    }
     let mut args = Args::parse();
     args.local_paths();
     // The receiver holds a descriptor per file in flight; see
@@ -456,7 +461,10 @@ fn combine_exit_codes(outcomes: &[Outcome], failed: usize, total: usize) -> i32 
 /// not an error.
 fn run_completions(shell: CompletionShell) -> i32 {
     use std::io::Write;
-    match std::io::stdout().lock().write_all(&shell.script()) {
+    match std::io::stdout()
+        .lock()
+        .write_all(shell.script().as_bytes())
+    {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
             eprintln!("irsync: completions: {e}");
             1

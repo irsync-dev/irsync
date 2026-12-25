@@ -1235,6 +1235,14 @@ def system_tools():
     else:
         warn("node and npx, for site/build.sh, site/serve.sh and site/deploy.sh", hint("node"))
 
+    # The shells Tab is pressed in (crates/irsync/tests/press_tab.rs), besides
+    # bash. A test skips without its shell, and fails in CI.
+    for shell in ["zsh", "fish"]:
+        if have(shell):
+            ok(shell)
+        else:
+            warn(f"{shell}, for the tab completion tests", hint(shell))
+
     # minisign signs releases (.github/scripts/sign-release.sh) and makes the
     # signature test files. 0.10 is the first to hash the file before signing
     # by default; irsync refuses the older format. It prints "minisign 0.11",

@@ -1,5 +1,6 @@
 //! `irsync completions SHELL` (#367, ADR-0054): a tab completion script
-//! for bash, zsh or fish, made from irsync's own command line.
+//! for bash, zsh, fish or PowerShell. What they do in their shells is in
+//! press_tab.rs, and what irsync answers them in tab_complete.rs.
 
 mod common;
 
@@ -44,7 +45,7 @@ fn parses_in(shell: &str, script: &str) {
 #[test]
 fn bash_script_registers_irsync() {
     let s = script("bash");
-    assert!(s.contains("complete -F _irsync"), "{s}");
+    assert!(s.contains("-F _irsync irsync"), "{s}");
     parses_in("bash", &s);
 }
 
@@ -63,75 +64,26 @@ fn fish_script_completes_irsync() {
 }
 
 #[test]
-fn powershell_script_completes_irsync() {
+fn powershell_script_registers_irsync() {
     let s = script("powershell");
     assert!(
         s.contains("Register-ArgumentCompleter -Native -CommandName 'irsync'"),
         "{s}"
     );
-    // In PowerShell, when it is installed here: load the script and ask
-    // what Tab offers after `irsync pa`.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("irsync.ps1");
-    std::fs::write(&path, &s).unwrap();
-    let ask = format!(
-        ". '{}'; (TabExpansion2 'irsync pa' 9).CompletionMatches.CompletionText",
-        path.display()
-    );
-    match Command::new("pwsh")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ask])
-        .output()
-    {
-        Ok(out) => {
-            assert!(
-                out.status.success(),
-                "pwsh: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let offered = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(offered.trim(), "pair", "{offered}");
-        }
-        Err(e) => eprintln!("skipping: pwsh: {e}"),
-    }
 }
 
+/// A flag first: an older irsync refuses it, where it would take any other
+/// word for a path and could start a sync (ADR-0070).
 #[test]
-fn offers_the_commands_and_their_flags() {
-    for shell in ["bash", "zsh", "fish"] {
-        let s = script(shell);
-        // fish names a long flag without its dashes: `-l dry-run`.
-        let flag = |f: &str| match shell {
-            "fish" => format!("-l {f}"),
-            _ => format!("--{f}"),
-        };
-        for word in [
-            "pair".into(),
-            "setup".into(),
-            "update".into(),
-            "completions".into(),
-            flag("dry-run"),
-            flag("modify-window"),
-        ] {
-            assert!(s.contains(&word), "{shell}: {word} is missing");
-        }
-    }
-}
-
-#[test]
-fn hides_the_hidden_commands() {
+fn every_script_asks_with_the_flag_first() {
     for shell in ["bash", "zsh", "fish", "powershell"] {
         let s = script(shell);
-        // `id generate` is the older form of `id add`; `show --debug` is
-        // for bug reports.
-        for word in [
-            "ssh-setup",
-            "ssh-info",
-            "verify-signature",
-            "generate",
-            "--debug=",
-        ] {
-            assert!(!s.contains(word), "{shell} offers {word}");
-        }
+        let calls: Vec<&str> = s
+            .lines()
+            .filter(|l| !l.starts_with('#') && l.contains("--tab-complete"))
+            .collect();
+        assert_eq!(calls.len(), 1, "{shell}: {calls:?}");
+        assert!(calls[0].contains("irsync --tab-complete "), "{}", calls[0]);
     }
 }
 
