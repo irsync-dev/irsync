@@ -2,7 +2,9 @@
 
 - **Status:** Accepted. Since
   [#1139](https://github.com/irsync-dev/irsync/issues/1139) these runners keep
-  Rust's folders on their own disks and use no `rust-cache`.
+  Rust's folders on their own disks and use no `rust-cache`. Amended by
+  [ADR-0069-dedicated-arm64-runners](ADR-0069-dedicated-arm64-runners.md): the
+  arm64 Linux, Mac and FreeBSD jobs move to dedicated runners too.
 - **Date:** 2026-12-23
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:ci`
