@@ -34,9 +34,17 @@ after each (see Decision for the order and the target):
 
 ### What was measured
 
-`/usr` of an Ubuntu machine: 87,482 files, 2.4 GB, most of them small.
-Pushed from eowyn (32 CPUs) to a receiver on one CPU, with 128 data
-streams. Measured in December 2026 for #1111.
+`/usr` of an Ubuntu machine: 87,482 files, 2.48 GB, most of them small
+(84,644 files, 97%, are under 64 KiB). Pushed from eowyn (32 CPUs) to a
+receiver on one CPU, with 128 data streams. Measured in December 2026 for
+#1111.
+
+The rows come from different builds and days, so they show sizes, not exact
+ratios; step 0 of the decision takes clean numbers from one build. The
+simulated loss is a stress test: it spreads bursts of about 50 packets over
+the whole push, while the real path to gimli loses packets in a few large
+bursts when a new path opens
+([#1167](https://github.com/irsync-dev/irsync/issues/1167)).
 
 | Link | Time |
 | --- | --- |
@@ -51,7 +59,7 @@ On the push to gimli:
 
 - The path does not lose plain UDP up to 60 MB/s, even in bursts of 500
   packets. irsync's losses come in a few bursts when noq opens a new path
-  with a large window, not as a steady trickle.
+  with a large window, not as a steady trickle (#1167).
 - gimli acknowledges promptly (about 2 ms on average). A finished data
   stream waits about one round trip for its acknowledgement.
 - Both sides are mostly idle: the sender runs in 16% of samples, the
@@ -85,10 +93,15 @@ files in flight slowed the control messages instead (ADR-0024, decision 19).
 Giving a slot back once its data is sent, before the acknowledgement, was
 at most 10% faster on gimli, within its run-to-run noise.
 
+The limit of 4,096 files in flight is not what holds a push back: at 3.5
+round trips of 170 ms it allows about 6,900 files a second.
+
 All per-file messages share one ordered control stream. When one of its
 packets is lost, everything behind it waits for the resend, at least one more
 round trip. With thousands of files in flight, that stalls thousands of
-files at once, which is why 1% loss makes the push 2.7 times slower.
+files at once. This is one of two likely reasons why 1% loss makes the push
+2.7 times slower; the other is the sender slowing down after each loss,
+which hits every stream alike. The two are not yet told apart (see D).
 
 ## Options
 
@@ -116,8 +129,11 @@ Why one chunk, and not a size in bytes:
   share part of itself with other files, so it waits.
 - **The chunker sets the line.** Chunks are at least 64 KiB, about 256 KiB on
   average and at most 1 MiB, and every chunk but a file's last is at least
-  64 KiB. Every file under 128 KiB is one chunk, and many up to 1 MiB are. The
-  most a missed reuse can cost is one chunk, at most 1 MiB.
+  64 KiB; only a file's last chunk may be shorter. So every file up to
+  64 KiB is one chunk, and a larger one is one chunk only when the chunker
+  finds no cut point before its end (up to 1 MiB). In `/usr`, 97% of the
+  files are under 64 KiB. The most a missed reuse can cost is one chunk, at
+  most 1 MiB.
 - **Framing sets no line.** A `DataChunk` holds at most 64 KiB, so a larger
   file takes more of them, at about 10 to 20 bytes each. Packet and
   encryption overhead is a few percent at every size.
@@ -239,7 +255,8 @@ for example. The stream's header names each file. Then:
 **Rejected: small files' data on the control stream.** It removes the stream
 and its slot, but:
 
-- In `/usr`, files under 128 KiB hold about 500 MB, a fifth of the bytes.
+- In `/usr`, files under 128 KiB, roughly the small files C is about, hold
+  about 500 MB, a fifth of the bytes.
   All of it would share the one ordered stream with every `PlanItem`,
   `NeedChunks` and `FileAck`, so a lost packet would hold back data and
   every file's control messages: the problem D sets out to fix.
@@ -301,6 +318,19 @@ what A to C try to avoid for small files.
 Measured: at most 10% on gimli, before A and B. Cheap. It is the first part
 of C, with a higher stream limit on the receiver.
 
+### G. Send chunk lists before they are asked for
+
+The sender sends each file's chunk list right after its listing entry,
+without waiting for `PlanItem`. That saves a round trip for every file,
+those of several chunks too, and keeps all reuse: the receiver still asks for
+exactly the chunks it lacks.
+
+Rejected: the receiver decides from the listing which files are unchanged and
+skips them. With G the sender has to hash every file first, unchanged ones
+included. On a repeat sync, where most files have not changed, that reads the
+whole tree for nothing. It may be worth a look for a first push into an empty
+destination, where every file is new; that is not part of this decision.
+
 ## Decision
 
 Proposed. The steps run in this order, each measured before the next, and
@@ -337,7 +367,8 @@ Each step is a pull request of its own; each that changes the wire format
 bumps `PROTOCOL_VERSION`.
 
 E is not chosen: it costs too much for small files. Small files' data on the
-control stream is rejected (see C).
+control stream is rejected (see C), and so is G, which would hash unchanged
+files for nothing.
 
 Outside these steps: duplicates within one push
 ([#1163](https://github.com/irsync-dev/irsync/issues/1163)), and the loss
