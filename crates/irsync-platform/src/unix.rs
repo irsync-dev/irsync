@@ -159,8 +159,22 @@ pub fn check_root_dir(dir: &Dir, _shown: &Path) -> io::Result<crate::Volume> {
         } else {
             crate::Times::Fine
         },
+        rewrites_forms: rewrites_forms(&dir.0),
         ..crate::Volume::default()
     })
+}
+
+/// See [`crate::Volume::rewrites_forms`]. On macOS only APFS is known to
+/// keep each name as it was made; a network share may do either.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn rewrites_forms(fd: &OwnedFd) -> bool {
+    nix::sys::statfs::fstatfs(fd).is_ok_and(|fs| fs.filesystem_type_name() != "apfs")
+}
+
+/// Other systems list a name as it was made.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn rewrites_forms(_: &OwnedFd) -> bool {
+    false
 }
 
 /// What to note about the volume `fd` lies on when it is FAT or exFAT,
@@ -195,6 +209,7 @@ fn fat_volume(fd: &OwnedFd) -> Option<crate::Volume> {
     };
     Some(crate::Volume {
         side_files: cfg!(not(target_os = "freebsd")),
+        rewrites_forms: rewrites_forms(fd),
         ..crate::Volume::fat(times)
     })
 }
@@ -451,11 +466,24 @@ impl Dir {
     /// as far as this system can tell; `None` when it cannot. macOS says
     /// so per volume (`_PC_CASE_SENSITIVE`). On Linux it is a flag of the
     /// directory (`chattr +F`), read only on the file systems that have
-    /// it (ext4, f2fs, tmpfs); btrfs always keeps case apart. Any other
-    /// file system is `None`: vfat, exFAT, CIFS and others can ignore
-    /// case for the whole mount, which no flag shows.
+    /// it (ext4, f2fs, tmpfs); btrfs always keeps case apart, FAT32 and
+    /// exFAT never do. Any other file system is `None`: CIFS and others can
+    /// ignore case for the whole mount, which no flag shows.
     pub fn ignores_case(&self) -> Option<bool> {
         ignores_case(&self.0)
+    }
+
+    /// Which names this directory takes for one, as far as this system can
+    /// tell (what it cannot tell counts as kept apart). macOS takes the
+    /// Unicode forms of a name for one on every volume; so does Linux in a
+    /// directory whose flag says it ignores case.
+    pub fn folding(&self) -> crate::Folding {
+        let case = self.ignores_case() == Some(true);
+        crate::Folding {
+            case,
+            forms: cfg!(any(target_os = "macos", target_os = "ios"))
+                || (case && fat_volume(&self.0).is_none()),
+        }
     }
 
     /// The target of the link `name`, as stored.
@@ -1199,6 +1227,9 @@ fn ignores_case(fd: &OwnedFd) -> Option<bool> {
     let kind = fstatfs(fd).ok()?.filesystem_type();
     if kind == BTRFS_SUPER_MAGIC {
         return Some(false);
+    }
+    if fat_volume(fd).is_some() {
+        return Some(true);
     }
     if ![EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, TMPFS_MAGIC].contains(&kind) {
         return None;

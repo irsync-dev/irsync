@@ -488,56 +488,94 @@ fn views(
         })
 }
 
-/// On a system whose directories fold case ([`Platform::folds_case`]): the
-/// names in each directory this pass creates a name in. A directory is
-/// listed once, the first time a new name is to be made in it, and its
-/// names are kept up to date with what the pass itself makes (a name is
-/// added once it is made, or, for a file or hard link the receiver places
-/// later, once it is requested) and deletes. Keyed by the directory's path
-/// below the base (the index key's parent), as the names are made there;
-/// within a directory by [`case_key`], so a check is one lookup.
+/// Where directories take different names for one ([`Folding`]): the names
+/// in each directory this pass creates a name in. A directory is asked how
+/// it folds, and listed if it does, the first time a new name is to be made
+/// in it, and its names are kept up to date with what the pass itself makes
+/// (a name is added once it is made, or, for a file or hard link the
+/// receiver places later, once it is requested) and deletes. Keyed by the
+/// directory's path below the base (the index key's parent), as the names
+/// are made there; within a directory by [`name_key`], so a check is one
+/// lookup.
 ///
-/// [`Platform::folds_case`]: crate::platform::Platform::folds_case
-/// [`case_key`]: crate::fs::names::case_key
+/// [`Folding`]: crate::platform::Folding
+/// [`name_key`]: crate::fs::names::name_key
 #[derive(Default)]
-struct CaseNames {
-    dirs: HashMap<RelPath, HashMap<Vec<u8>, Vec<Vec<u8>>>>,
+struct FoldedNames {
+    dirs: HashMap<RelPath, DirNames>,
+    /// On a volume that may list a name in another form than it was made
+    /// with ([`Volume::rewrites_forms`]): the paths below the base that are
+    /// the source's in this pass. Of the names already there only those not
+    /// ASCII are noted: no other has a second form.
+    ///
+    /// [`Volume::rewrites_forms`]: crate::platform::Volume::rewrites_forms
+    sources: HashSet<RelPath>,
 }
 
-impl CaseNames {
-    /// Whether the names of `dir` are known.
-    fn listed(&self, dir: &RelPath) -> bool {
-        self.dirs.contains_key(dir)
+/// What [`FoldedNames`] knows of one directory.
+struct DirNames {
+    folding: crate::platform::Folding,
+    /// Empty where nothing folds.
+    by_key: HashMap<Vec<u8>, Vec<Vec<u8>>>,
+}
+
+impl FoldedNames {
+    /// How `dir` folds names, if it is known.
+    fn folding(&self, dir: &RelPath) -> Option<crate::platform::Folding> {
+        self.dirs.get(dir).map(|d| d.folding)
     }
 
-    /// Takes `names` as what `dir` holds.
-    fn insert_listing(&mut self, dir: RelPath, names: Vec<Vec<u8>>) {
+    /// Takes `names` as what `dir`, which folds as `folding` says, holds.
+    fn insert_listing(
+        &mut self,
+        dir: RelPath,
+        folding: crate::platform::Folding,
+        names: Vec<Vec<u8>>,
+    ) {
         let mut by_key: HashMap<Vec<u8>, Vec<Vec<u8>>> = HashMap::with_capacity(names.len());
         for n in names {
             by_key
-                .entry(crate::fs::names::case_key(&n))
+                .entry(crate::fs::names::name_key(&n, folding))
                 .or_default()
                 .push(n);
         }
-        self.dirs.insert(dir, by_key);
+        self.dirs.insert(dir, DirNames { folding, by_key });
     }
 
-    /// A name in `dir` that differs from `name` only by case, if any.
-    fn clash(&self, dir: &RelPath, name: &[u8]) -> Option<&[u8]> {
+    /// The other names in `dir` that it takes for `name`.
+    fn clashes<'a>(&'a self, dir: &RelPath, name: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
         self.dirs
-            .get(dir)?
-            .get(&crate::fs::names::case_key(name))?
-            .iter()
-            .find(|n| *n != name && crate::fs::names::same_ignoring_case(n, name))
-            .map(Vec::as_slice)
+            .get(dir)
+            .filter(|d| d.folding.any())
+            .and_then(|d| {
+                let same = d.by_key.get(&crate::fs::names::name_key(name, d.folding))?;
+                Some((d.folding, same))
+            })
+            .into_iter()
+            .flat_map(move |(folding, same)| {
+                same.iter()
+                    .map(Vec::as_slice)
+                    .filter(move |n| *n != name && crate::fs::names::same_name(n, name, folding))
+            })
     }
 
-    /// Notes `name` as made in `dir` (a listed directory).
+    /// Notes `name` as made in `dir` (a directory already asked).
     fn made(&mut self, dir: &RelPath, name: &[u8]) {
-        if let Some(by_key) = self.dirs.get_mut(dir) {
-            let spellings = by_key.entry(crate::fs::names::case_key(name)).or_default();
+        if let Some(d) = self.dirs.get_mut(dir).filter(|d| d.folding.any()) {
+            let key = crate::fs::names::name_key(name, d.folding);
+            let spellings = d.by_key.entry(key).or_default();
             if !spellings.iter().any(|n| n == name) {
                 spellings.push(name.to_vec());
+            }
+        }
+    }
+
+    /// Notes the directory `name` as made in `dir`: where `dir` folds
+    /// nothing, neither does a new directory in it, so it is not asked.
+    fn made_dir(&mut self, dir: &RelPath, name: &[u8]) {
+        if self.folding(dir).is_some_and(|f| !f.any()) {
+            if let Ok(new) = dir.join(name) {
+                self.insert_listing(new, crate::platform::Folding::default(), Vec::new());
             }
         }
     }
@@ -545,27 +583,29 @@ impl CaseNames {
     /// Forgets the name at `key` (below the base): this session deleted it.
     fn deleted(&mut self, key: &RelPath) {
         if let Ok((dir, name)) = crate::fs::safe::split_last(key) {
-            if let Some(spellings) = self
-                .dirs
-                .get_mut(&dir)
-                .and_then(|by_key| by_key.get_mut(&crate::fs::names::case_key(&name)))
-            {
-                spellings.retain(|n| *n != name);
+            if let Some(d) = self.dirs.get_mut(&dir).filter(|d| d.folding.any()) {
+                let key = crate::fs::names::name_key(&name, d.folding);
+                if let Some(spellings) = d.by_key.get_mut(&key) {
+                    spellings.retain(|n| *n != name);
+                }
             }
         }
     }
 }
 
-/// A new name the planner checked against the case of its directory:
+/// A new name the planner checked against the names in its directory:
 /// noted as made once it is ([`Planner::made`]).
 struct NewName {
     dir: RelPath,
     name: Vec<u8>,
+    /// Names there (session paths) that are this one in the form the volume
+    /// gave it on an earlier run: written over, and not deleted.
+    own: Vec<RelPath>,
 }
 
-/// Why a new name is refused where case folds: the message, and the
+/// Why a new name is refused where names fold: the message, and the
 /// existing name (a session path) it clashes with, if that is the reason.
-struct CaseRefusal {
+struct NameRefusal {
     msg: String,
     existing: Option<RelPath>,
 }
@@ -596,8 +636,8 @@ struct Planner {
     regular_ok: HashSet<RelPath>,
     /// Slots for files in flight (see [`MAX_INFLIGHT`]).
     inflight: Arc<Semaphore>,
-    /// The names of the directories new names go into, where case folds.
-    case: CaseNames,
+    /// The names of the directories new names go into, where names fold.
+    names: FoldedNames,
     /// `Done::Planned` events still on their way (test hook, see
     /// `SideHooks::delay_planned`); all arrive before `PlannerFinished`.
     #[cfg(feature = "test-hooks")]
@@ -843,19 +883,25 @@ impl Planner {
             }
         }
         let mut new_name = None;
-        if decision != Decision::Skip
-            && dst.is_none()
-            && !path.as_bytes().is_empty()
-            && crate::platform::Platform::CURRENT.folds_case()
-        {
-            // A new name in a directory that folds case: one that differs
-            // from it only by case would be written over instead.
-            match self.case_clash(&path).await {
-                Ok(n) => new_name = Some(n),
+        if dst.is_some() && self.ctx.families.volume.rewrites_forms && !path.as_bytes().is_ascii() {
+            self.names.sources.insert(self.ctx.key(&path));
+        }
+        if decision != Decision::Skip && dst.is_none() && !path.as_bytes().is_empty() {
+            // A new name, where the directory may take one already in it for
+            // the same: that one would be written over instead.
+            match self.name_clash(&path).await {
+                Ok(n) => {
+                    if let Some(pass) = self.deletes.as_mut() {
+                        for own in &n.own {
+                            pass.protect_tree(own);
+                        }
+                    }
+                    new_name = Some(n);
+                }
                 Err(refusal) => {
                     // The name there is kept whole this run, whatever the
                     // delete mode: it is all the destination holds of the
-                    // entry the source has under another case.
+                    // entry the source has under another spelling.
                     if let (Some(existing), Some(pass)) = (&refusal.existing, self.deletes.as_mut())
                     {
                         pass.protect_tree(existing);
@@ -1011,6 +1057,9 @@ impl Planner {
                 match res {
                     Ok(()) => {
                         self.made(&new_name);
+                        if let Some(n) = &new_name {
+                            self.names.made_dir(&n.dir, &n.name);
+                        }
                         if creates {
                             let _ = self.events.send(Ev::Recv(Done::Created));
                         }
@@ -1174,49 +1223,84 @@ impl Planner {
         .unwrap_or(false)
     }
 
-    /// Notes a checked new name as made (see [`CaseNames`]).
+    /// Notes a checked new name as made (see [`FoldedNames`]).
     fn made(&mut self, new: &Option<NewName>) {
         if let Some(n) = new {
-            self.case.made(&n.dir, &n.name);
+            self.names.made(&n.dir, &n.name);
+            if self.ctx.families.volume.rewrites_forms {
+                if let Ok(key) = n.dir.join(&n.name) {
+                    self.names.sources.insert(key);
+                }
+            }
         }
     }
 
-    /// Where directories fold case: refuses the new name `path` when it
-    /// differs only by case from a name in its directory (there before, or
-    /// made by this pass), with the message and that name; else the name to
-    /// note once it is made. The directory is listed the first time, off
-    /// the async threads (see [`CaseNames`]).
-    async fn case_clash(&mut self, path: &RelPath) -> Result<NewName, CaseRefusal> {
-        let refused = |msg: String| CaseRefusal {
+    /// Where a directory takes different names for one: refuses the new
+    /// name `path` when its directory takes it for another in it (there
+    /// before, or made by this pass), with the message and that name; else
+    /// the name to note once it is made. The directory is asked and listed
+    /// the first time, off the async threads (see [`FoldedNames`]).
+    ///
+    /// On a volume that may list a name in another Unicode form than it was
+    /// made with, a name there that differs only in form and is not itself
+    /// the source's is no clash: it is this name, from an earlier run.
+    async fn name_clash(&mut self, path: &RelPath) -> Result<NewName, NameRefusal> {
+        let refused = |msg: String| NameRefusal {
             msg,
             existing: None,
         };
         let at = self.ctx.place(path);
         let (dir, name) =
             crate::fs::safe::split_last(&at.rel).map_err(|e| refused(e.to_string()))?;
-        if !self.case.listed(&dir) {
-            let listed = blocking(move || match at.parent() {
-                Ok((d, _)) => d.list(),
-                // Not made yet (a dry run): nothing in it to clash with.
-                Err(e) if cause(&e) == Cause::NotThere => Ok(Vec::new()),
+        if self.names.folding(&dir).is_none() {
+            // For a directory not made yet (a dry run): nothing in it to
+            // clash with, and it will fold as the one it is made in.
+            let unmade = crate::fs::safe::split_last(&dir)
+                .ok()
+                .and_then(|(above, _)| self.names.folding(&above))
+                .unwrap_or(crate::platform::Folding::USUAL);
+            #[cfg(feature = "test-hooks")]
+            let hooked = self.ctx.hooks.folding;
+            #[cfg(not(feature = "test-hooks"))]
+            let hooked = None;
+            let (folding, listed) = blocking(move || match at.parent() {
+                Ok((d, _)) => {
+                    let folding = hooked.unwrap_or_else(|| d.folding());
+                    let names = if folding.any() { d.list()? } else { Vec::new() };
+                    Ok((folding, names))
+                }
+                Err(e) if cause(&e) == Cause::NotThere => {
+                    Ok((hooked.unwrap_or(unmade), Vec::new()))
+                }
                 Err(e) => Err(e),
             })
             .await
             .map_err(|e| refused(format!("listing its directory: {e}")))?;
-            self.case.insert_listing(dir.clone(), listed);
+            self.names.insert_listing(dir.clone(), folding, listed);
         }
-        if let Some(other) = self.case.clash(&dir, &name) {
+        let rewrites = self.ctx.families.volume.rewrites_forms;
+        let mut own = Vec::new();
+        for other in self.names.clashes(&dir, &name) {
             let existing = parent_of(path).join(other).ok();
+            let form_only = crate::fs::names::same_but_form(other, &name);
+            let sources = dir
+                .join(other)
+                .is_ok_and(|key| self.names.sources.contains(&key));
+            if rewrites && form_only && !sources {
+                own.extend(existing);
+                continue;
+            }
             let shown = existing
                 .as_ref()
                 .map(|p| crate::fs::paths::escape_path(p.as_bytes()))
                 .unwrap_or_else(|| crate::fs::paths::escape_path(other));
-            return Err(CaseRefusal {
-                msg: format!("differs only by case from {shown}"),
+            let what = if form_only { "Unicode form" } else { "case" };
+            return Err(NameRefusal {
+                msg: format!("differs only by {what} from {shown}"),
                 existing,
             });
         }
-        Ok(NewName { dir, name })
+        Ok(NewName { dir, name, own })
     }
 
     /// The id for a planned path: kept from an earlier connection of this
@@ -1334,10 +1418,8 @@ impl Planner {
         if let Ok(deleted) = rx.await {
             for p in &deleted {
                 self.touch_parent(p);
-                if crate::platform::Platform::CURRENT.folds_case() {
-                    let key = self.ctx.key(p);
-                    self.case.deleted(&key);
-                }
+                let key = self.ctx.key(p);
+                self.names.deleted(&key);
             }
         }
     }
@@ -1356,10 +1438,8 @@ impl Planner {
         if let Ok(deleted) = rx.await {
             for p in &deleted {
                 self.touch_parent(p);
-                if crate::platform::Platform::CURRENT.folds_case() {
-                    let key = self.ctx.key(p);
-                    self.case.deleted(&key);
-                }
+                let key = self.ctx.key(p);
+                self.names.deleted(&key);
             }
         }
     }
@@ -1538,7 +1618,7 @@ async fn plan_listings(
         kept_inodes: HashMap::new(),
         regular_ok: HashSet::new(),
         inflight,
-        case: CaseNames::default(),
+        names: FoldedNames::default(),
         #[cfg(feature = "test-hooks")]
         delayed: Vec::new(),
     };
@@ -1613,27 +1693,37 @@ mod tests {
     use crate::fs::meta::ApplyOpts;
     use crate::platform::testutil::symlink;
 
-    /// The case names of one directory: each check is one lookup, so
+    /// The folded names of one directory: each check is one lookup, so
     /// 20 000 new names (and a case variant of each) take a moment, not
     /// the quadratic time a scan of every name per check would.
     #[test]
     fn twenty_thousand_new_names_in_one_directory_are_checked_quickly() {
-        let mut case = CaseNames::default();
+        for forms in [false, true] {
+            twenty_thousand_new_names(crate::platform::Folding { case: true, forms });
+        }
+    }
+
+    fn twenty_thousand_new_names(folding: crate::platform::Folding) {
+        let mut names = FoldedNames::default();
         let dir = RelPath::new(b"d").unwrap();
-        case.insert_listing(dir.clone(), vec![b"Existing".to_vec()]);
+        names.insert_listing(dir.clone(), folding, vec![b"Existing".to_vec()]);
+        let clash = |names: &FoldedNames, name: &str| {
+            let other = names.clashes(&dir, name.as_bytes()).next();
+            other.map(|n| String::from_utf8(n.to_vec()).unwrap())
+        };
         let started = std::time::Instant::now();
         for i in 0..20_000 {
             let name = format!("File{i:05}");
-            assert!(case.clash(&dir, name.as_bytes()).is_none());
-            case.made(&dir, name.as_bytes());
+            assert_eq!(clash(&names, &name), None);
+            names.made(&dir, name.as_bytes());
             let other = name.to_lowercase();
-            assert_eq!(case.clash(&dir, other.as_bytes()), Some(name.as_bytes()));
+            assert_eq!(clash(&names, &other), Some(name.clone()));
             // The exact spelling is no clash.
-            assert!(case.clash(&dir, name.as_bytes()).is_none());
+            assert_eq!(clash(&names, &name), None);
         }
-        assert_eq!(case.clash(&dir, b"EXISTING"), Some(&b"Existing"[..]));
-        case.deleted(&RelPath::new(b"d/Existing").unwrap());
-        assert!(case.clash(&dir, b"EXISTING").is_none());
+        assert_eq!(clash(&names, "EXISTING"), Some("Existing".into()));
+        names.deleted(&RelPath::new(b"d/Existing").unwrap());
+        assert_eq!(clash(&names, "EXISTING"), None);
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     }
