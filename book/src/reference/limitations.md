@@ -16,8 +16,10 @@
   relays are much slower. When one end sits behind a symmetric NAT and the
   other behind a symmetric or port-restricted NAT, hole punching fails. Then
   run a self-hosted relay and point `relay` in `[defaults]` and `[daemon]`
-  at it, or set `relay = "transfer"` to accept n0's relays. A few packets
-  may cross n0's relay before a sync notices a path change and stops.
+  at it, or set `relay = "transfer"` to accept n0's relays. When the direct
+  path dies during a sync, the sync stops after 10 seconds without a
+  packet, before iroh would send its data over n0's relay; iroh's own
+  messages still pass through the relay.
   [Configuration](configuration.md#defaults) has the keys, and
   [Connections](../explanation/connections.md#relays) explains relays.
 - **Several sources with `--delete` can delete what an earlier source

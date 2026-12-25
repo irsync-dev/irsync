@@ -47,10 +47,11 @@ closes the connection, and the client prints:
 the daemon closed the connection: this daemon allows syncs only over a direct path, and none was found; its owner can set relay to transfer or to a relay of their own
 ```
 
-The stricter side wins. If the path moves onto one of n0's relays during a
-sync, the sync closes the connection and dials again, as after a network
-drop. Run the same command again to resume. A few packets may still cross
-n0's relay before the close.
+The stricter side wins. If the direct path goes quiet for 10 seconds during
+a sync, with only n0's relays left, or the path moves onto one of them, the
+sync closes the connection and dials again, as after a network drop. It
+closes before iroh would send the sync's data over n0's relay. Run the same
+command again to resume.
 
 ## Wait longer for a direct path
 

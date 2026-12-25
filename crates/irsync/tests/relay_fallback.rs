@@ -2,8 +2,8 @@
 //! relay (#458). Each endpoint has two ways to the other: a netsim
 //! switchboard, which counts as a direct path and which the test can cut,
 //! and iroh's test relay, which both guards take for n0's. It runs on the
-//! real clock: the relay is a real server, and iroh moves off a dead path
-//! only after its path idle timeout (15 s).
+//! real clock: the relay is a real server, and a guarded session gives up
+//! a silent direct path only after 10 s.
 #![cfg(feature = "netsim")]
 
 mod common;
@@ -24,7 +24,9 @@ use irsync_engine::config::settings::{DaemonSettings, Relay};
 use irsync_engine::net::netsim::{self, custom_addr, ProfileName, Spec, Switchboard, WireChoice};
 use irsync_engine::net::relay_guard::{PublicRelays, RelayGuard};
 use irsync_engine::net::retry_relay_until_online;
-use irsync_engine::session::reconnect::{run_with_reconnect, ConnState, ReconnectOpts};
+use irsync_engine::session::reconnect::{
+    close_on_public, run_with_reconnect, ConnState, ReconnectOpts,
+};
 use irsync_engine::session::{HoldHook, Outcome, SideHooks, Step};
 use irsync_engine::side::Side;
 use tokio::sync::Notify;
@@ -224,9 +226,8 @@ impl Rig {
 const BIG: usize = 4 << 20;
 
 /// What may cross the relay between the cut and the redial: iroh's own
-/// traffic and the session's control frames (about 18 KiB over 15 s), and
-/// the few data packets a sender may resend in the moment between iroh
-/// moving onto the relay and the close. Far less than `b.bin`.
+/// traffic on its backup relay path (about 18 KiB). Far less than
+/// `b.bin`; `no_stream_data_crosses_the_relay` checks for data itself.
 const RELAY_ALLOWANCE: u64 = 64 << 10;
 
 /// A client hook that holds the sending of `b.bin`'s data, the daemon
@@ -253,10 +254,10 @@ async fn within<F: std::future::Future>(limit: Duration, what: &str, fut: F) -> 
         .unwrap_or_else(|_| panic!("{what}: gave up after {limit:?}"))
 }
 
-/// The direct path drops just as `b.bin`'s data starts out. Once iroh
-/// moves the connection onto the relay, the client closes it rather than
-/// send over it, and redials; when the direct path is back, the push
-/// resumes its session and finishes.
+/// The direct path drops just as `b.bin`'s data starts out. Once it has
+/// heard nothing for 10 s, the client closes the connection, before iroh
+/// would move it onto the relay (15 s), and redials; when the direct path
+/// is back, the push resumes its session and finishes.
 #[tokio::test(flavor = "multi_thread")]
 async fn push_resumes_after_its_direct_path_returns() {
     let rig = Rig::new().await;
@@ -284,19 +285,21 @@ async fn push_resumes_after_its_direct_path_returns() {
         })
         .await;
         let relayed = rig.daemon_relay_bytes() - relay_before;
-        eprintln!(
-            "cut at {cut_at:?}, redialled at {:?}; {relayed} bytes over the relay",
-            start.elapsed()
-        );
+        let redial_at = start.elapsed();
+        eprintln!("cut at {cut_at:?}, redialled at {redial_at:?}; {relayed} bytes over the relay");
         rig.heal();
-        relayed
+        (relayed, redial_at - cut_at)
     };
-    let (out, relayed) = within(Duration::from_secs(120), "the push", async {
+    let (out, (relayed, closed_after)) = within(Duration::from_secs(120), "the push", async {
         tokio::join!(push, watch)
     })
     .await;
     let out = out.expect("the push resumes over the direct path");
     assert!(out.reconnects >= 1, "{out:?}");
+    assert!(
+        closed_after < Duration::from_secs(14),
+        "closed {closed_after:?} after the cut: not before iroh's move to the relay"
+    );
     assert!(
         relayed < RELAY_ALLOWANCE,
         "{relayed} bytes crossed the relay: b.bin's data did"
@@ -315,7 +318,7 @@ async fn push_resumes_after_its_direct_path_returns() {
 }
 
 /// The direct path drops and never comes back: the client closes the
-/// connection once it is on the relay, then redials until the outage limit,
+/// connection once the path has gone silent, then redials until the outage limit,
 /// each connection over the relay failing its wait for a direct path.
 #[tokio::test(flavor = "multi_thread")]
 async fn push_fails_at_the_outage_limit_when_no_direct_path_returns() {
@@ -356,4 +359,82 @@ async fn push_fails_at_the_outage_limit_when_no_direct_path_returns() {
         !rig.export.path().join("b.bin").exists(),
         "b.bin was pushed"
     );
+}
+
+/// A connection whose direct path dies while it sends carries none of its
+/// stream data over the relay: `close_on_public` closes it before iroh
+/// gives the path up, which is when noq would resend what was in flight on
+/// the relay (#1169). Counted by noq on each end's relay path.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_stream_data_crosses_the_relay() {
+    const ALPN: &[u8] = b"irsync-test/relay-fallback";
+    let relay = StallableRelay::start();
+    let board = Switchboard::new();
+    let (server, server_port) = on_both(&relay.map, &board, vec![ALPN.to_vec()]).await;
+    let (client, client_port) = on_both(&relay.map, &board, Vec::new()).await;
+    let addr = EndpointAddr::new(server.id()).with_addrs([
+        TransportAddr::Custom(custom_addr(server_port)),
+        TransportAddr::Relay(relay.url.clone()),
+    ]);
+    // The stream frames the server received over the relay.
+    let served = tokio::spawn(async move {
+        let conn = server.accept().await.unwrap().await.unwrap();
+        let mut recv = conn.accept_uni().await.unwrap();
+        let mut buf = vec![0u8; 1 << 16];
+        while let Ok(Some(_)) = recv.read(&mut buf).await {}
+        let relayed = relay_stream_frames(&conn, |s| s.frame_rx.stream);
+        drop(server);
+        relayed
+    });
+    relay.stall(Duration::from_secs(1));
+    let conn = client.connect(addr, ALPN).await.unwrap();
+    let mut send = conn.open_uni().await.unwrap();
+    send.write_all(b"before the cut").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for port in [server_port, client_port] {
+        board.cut(port, Duration::from_secs(3600));
+    }
+    let guard = RelayGuard {
+        public: PublicRelays::with([relay.url.clone()]),
+        direct_timeout: DIRECT_TIMEOUT,
+    };
+    let write = async {
+        send.write_all(&vec![7u8; BIG]).await?;
+        std::future::pending::<anyhow::Result<()>>().await
+    };
+    let start = Instant::now();
+    let err = within(
+        Duration::from_secs(30),
+        "the close",
+        close_on_public(&conn, &guard, write),
+    )
+    .await
+    .expect_err("the direct path is gone: the connection must close");
+    assert!(format!("{err:#}").contains("went silent"), "{err:#}");
+    assert!(
+        start.elapsed() < Duration::from_secs(14),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        relay_stream_frames(&conn, |s| s.frame_tx.stream),
+        0,
+        "sent over the relay"
+    );
+    let received = within(Duration::from_secs(30), "the server", served)
+        .await
+        .unwrap();
+    assert_eq!(received, 0, "received over the relay");
+}
+
+/// The stream frames `count` gives for `conn`'s relay paths.
+fn relay_stream_frames(
+    conn: &iroh::endpoint::Connection,
+    count: impl Fn(&iroh::endpoint::PathStats) -> u64,
+) -> u64 {
+    conn.paths()
+        .iter()
+        .filter(|p| p.is_relay())
+        .map(|p| count(&p.stats()))
+        .sum()
 }

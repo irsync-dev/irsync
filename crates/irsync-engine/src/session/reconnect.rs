@@ -20,7 +20,8 @@ use super::engine::{
 };
 use super::{control::hex, LocalSide, Outcome, SessionRecord, SyncHello, CLOSE_SUPERSEDED};
 use crate::net::relay_guard::{
-    selected_classes, until_public, wait_allowed, PathClass, RelayGuard,
+    selected_classes, until_direct_silent, until_public, wait_allowed, PathClass, RelayGuard,
+    DIRECT_SILENCE,
 };
 use crate::options::SyncOptions;
 use crate::platform::local_time;
@@ -581,26 +582,31 @@ async fn guard_path(
     }
 }
 
-/// Runs the session `run` until it ends or `conn`'s path moves onto one
-/// of `guard`'s relays. Then it closes the connection, to be redialled,
-/// and lets the session wind down through its own error path (the index
-/// is flushed, its tasks stopped) rather than dropping it mid-flight.
+/// Runs the session `run` until it ends, or until `conn`'s path moves
+/// onto one of `guard`'s relays or is about to: its direct path has heard
+/// nothing for [`DIRECT_SILENCE`] with one of them the only way left.
+/// Then it closes the connection, to be redialled, and lets the session
+/// wind down through its own error path (the index is flushed, its tasks
+/// stopped) rather than dropping it mid-flight.
 pub async fn close_on_public<T>(
     conn: &Connection,
     guard: &RelayGuard,
     run: impl std::future::Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
     let mut run = std::pin::pin!(run);
-    tokio::select! {
+    let why = tokio::select! {
         out = &mut run => return out,
-        () = until_public(selected_classes(conn, &guard.public)) => {}
-    }
-    tracing::warn!("the path moved to n0's relay; closing the connection");
+        () = until_public(selected_classes(conn, &guard.public)) => "the path moved to n0's relay",
+        () = until_direct_silent(conn, &guard.public, DIRECT_SILENCE) => {
+            "the direct path went silent, n0's relay the only way left"
+        }
+    };
+    tracing::warn!("{why}; closing the connection");
     conn.close(0u32.into(), b"path moved to a public relay");
     // A session that finished in the meantime stands; any error is the close.
     run.await.map_err(|e| {
         tracing::debug!(error = %format!("{e:#}"), "the session wound down after the close");
-        anyhow::Error::new(TransportError("the path moved to n0's relay".into()))
+        anyhow::Error::new(TransportError(why.into()))
     })
 }
 
