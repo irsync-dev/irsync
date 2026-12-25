@@ -202,6 +202,26 @@ pub fn link(p: ProfileName, d: Dir) -> LinkParams {
             duplicate: 0.0,
             cross: None,
         },
+        // For measurements only: `test-far` with loss in bursts, about 1%
+        // in all. A burst lasts about 50 packets (1 / to_good) and loses 60%
+        // of them; bursts take about 1.7% of the packets (to_bad / (to_bad +
+        // to_good)). Both directions. For the small-file work of #1111.
+        ProfileName::TestFarLoss => LinkParams {
+            rate_bps: (1_000_000_000, 1_000_000_000),
+            rate_change_ms: (0, 0),
+            queue_bytes: 40 * KIB * KIB,
+            base_delay_ms: 85,
+            jitter_ms: 0,
+            loss: GilbertElliott {
+                to_bad: 0.00034,
+                to_good: 0.02,
+                loss_good: 0.0,
+                loss_bad: 0.6,
+            },
+            reorder: 0.0,
+            duplicate: 0.0,
+            cross: None,
+        },
         ProfileName::TestWan => LinkParams {
             rate_bps: (100_000_000, 100_000_000),
             rate_change_ms: (0, 0),
@@ -250,7 +270,8 @@ pub fn outages(p: ProfileName) -> Option<OutageParams> {
         | ProfileName::TestSlow
         | ProfileName::LongRtt
         | ProfileName::TestWan
-        | ProfileName::TestFar => None,
+        | ProfileName::TestFar
+        | ProfileName::TestFarLoss => None,
         ProfileName::TestBlackout => Some(OutageParams {
             handover_every_ms: (0, 0),
             handover_ms: (0, 0),

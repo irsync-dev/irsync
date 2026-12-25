@@ -364,6 +364,64 @@ slower than rsync. irsync now warns when that happens; see
 The drops that remain at 16 MB are
 [#381](https://github.com/irsync-dev/irsync/issues/381).
 
+
+## Compare over a simulated link
+
+[`bench-sim.sh`](../../../tools/bench-sim.sh) times a push on one Linux
+machine, between a daemon and a client of this checkout, through irsync's
+network simulator. The link is the same on every run, so a change can be
+measured against the one before it without a second machine. Build irsync
+with the simulator first:
+
+```sh
+cargo build --release -p irsync --features netsim
+```
+
+Two profiles are made for it: `test-far`, a clean 1 Gbit/s link with a
+170 ms round trip, and `test-far-loss`, the same link losing about 1% of the
+packets in bursts of about 50. `run` uses both unless `--profile` names
+others.
+
+Make the trees to push, besides one of your own such as a copy of `/usr`:
+
+```sh
+tools/bench-sim.sh tree big /dev/shm/big --like ~/bench/usr
+tools/bench-sim.sh tree photos /dev/shm/photos
+```
+
+`big` is one file of random bytes, as large as the tree it is `--like`
+(or `--size` bytes). It has almost no cost per file, so its time is what the
+link, congestion control and the receiver's CPU allow: a tree's time divided
+by it shows what the files themselves cost. `photos` is a made-up photo
+library, the same on every machine: 60 random 6 MiB photos, 30 of them stored
+twice, and 330 thumbnails. It shows whether duplicates are reused.
+
+Then run them, three times each by default:
+
+```sh
+tools/bench-sim.sh run ~/bench/usr /dev/shm/big /dev/shm/photos
+tools/bench-sim.sh show --ref big ~/.local/state/irsync-bench-sim/results.tsv
+```
+
+The runs go in rounds, every tree over every profile and then again, so a
+slow spell of the machine spreads over all of them. Runs with loss vary a
+lot; give them more with `-n 5`. Each run:
+
+- starts a daemon pinned to one CPU (`--receiver-cpus` picks others), like
+  a small server, and pins the client to the other CPUs;
+- keeps the daemon's state and the destination in `/dev/shm`, so the disk
+  adds no noise, and starts both sides cold: no index, no session to resume;
+- waits until the machine is quiet, its load below a quarter of its CPUs
+  (`--quiet LOAD`), for at most half an hour, and records the load and the
+  disk pressure it started with;
+- checks that the destination has as many entries and bytes as the source,
+  and stops with a clear message when the build does not simulate the link.
+
+`show` prints the median and range of each tree and profile as Markdown,
+with `--ref` each median as a multiple of that tree's on the same profile.
+Flags after `--` go to irsync, and `--label` names a try. Each run's logs
+are kept next to the results.
+
 ## Known costs
 
 - **SQLite re-preparing a statement.** A statement whose plan depends on a
