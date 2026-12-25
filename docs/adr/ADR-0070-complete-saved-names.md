@@ -42,9 +42,10 @@ and their call can start a real sync when it reaches an older irsync.
 On an M4 Max with macOS, with throwaway builds:
 
 - **Speed:** a Tab takes about 8 ms with a release build, of which 2 ms is
-  starting any program. The binary grows by 0.1 MB. On
-  GitHub's runners, with a debug build, a Tab took about 25 ms on Windows
-  and 13 ms on Linux (x86_64), the average of 19 in a row.
+  starting any program. The binary grows by 0.1 MB. On GitHub's runners,
+  with a debug build, irsync's answer took about 13 ms on Linux and 25 ms on
+  Windows, both x86_64, and 55 ms on arm64 Windows: the average of 19 in a
+  row.
 - **The crate's scripts:** in bash, Tab after `myserver:` lists every flag,
   because bash splits words at `:`. In zsh a space is added after
   `myserver:`, and a file name in quotes does not complete.
@@ -200,8 +201,8 @@ replaces the script as it does today.
   single Tab. It also adds no space after a file name in quotes. The book
   names the first.
 - **Slow starts on Windows,** where a virus scanner may check the program.
-  GitHub's Windows runner took about 25 ms. A machine with a stricter
-  scanner may take longer.
+  On GitHub's Windows runners it took 25 to 55 ms with a debug build. A
+  machine with a stricter scanner may take longer.
 - **Names outside ASCII in Windows PowerShell,** which may read irsync's
   output in an old character set. A test covers it.
 
@@ -218,7 +219,8 @@ replaces the script as it does today.
 - **Dependencies:** the `unstable-dynamic` feature of `clap_complete`,
   which brings in `is_executable` and `shlex`. `cargo deny` checks their
   licences.
-- **Performance:** about 8 ms for a Tab on an M4 Max, 25 ms on a Windows runner.
+- **Performance:** about 8 ms for a Tab on an M4 Max. The trials above have
+  the other systems.
 - **Documentation:** `book/src/reference/command-line.md` (irsync
   completions), `book/src/reference/limitations.md`, the Windows text man
   pages and `CHANGELOG.md`.

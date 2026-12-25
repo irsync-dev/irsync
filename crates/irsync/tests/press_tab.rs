@@ -245,7 +245,7 @@ fn powershell(program: &str) {
     let path = std::env::join_paths(path).unwrap();
     // Where nothing fits the word stays as it is, and no file is offered.
     // Percent-encoded, so that only ASCII comes back through the console.
-    for (typed, want) in [
+    let cases = [
         ("mys", "myserver%3A"),
         ("server remove b", "b%C3%BCro"),
         ("myserver:", "myserver%3A"),
@@ -257,45 +257,51 @@ fn powershell(program: &str) {
         ("client remove ", "%27%24%28touch%20pwned%29%27"),
         ("--modi", "--modify-window"),
         ("pai", "pair"),
-    ] {
-        let line = format!("irsync {typed}");
-        let ask = format!(
-            ". ./irsync.ps1; [uri]::EscapeDataString(\
-             (TabExpansion2 '{line}' {}).CompletionMatches.CompletionText -join '|')",
-            line.len()
-        );
-        let mut cmd = Command::new(program);
-        cmd.args(["-NoProfile", "-NonInteractive"]);
-        cmd.args(["-ExecutionPolicy", "Bypass", "-Command", &ask])
-            .envs(real.get_envs().filter_map(|(k, v)| Some((k, v?))))
-            .env("PATH", &path)
-            .current_dir(home);
-        let out = cmd.output().unwrap();
-        // Windows PowerShell leaves these three as they are.
-        let got = String::from_utf8_lossy(&out.stdout)
-            .replace('\'', "%27")
-            .replace('(', "%28")
-            .replace(')', "%29");
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(got.trim(), want, "{program}: {typed:?}: {err}");
+    ];
+    // One PowerShell for all of them: in a new home its first Tab is slow,
+    // whatever the command, as it looks through all its modules. So the first
+    // one here is not irsync's. Each answer starts with the time it took.
+    let mut ask = String::from(
+        ". ./irsync.ps1\n\
+         function Ask($line) {\n\
+         $watch = [Diagnostics.Stopwatch]::StartNew()\n\
+         $found = (TabExpansion2 $line $line.Length).CompletionMatches.CompletionText -join '|'\n\
+         \"$($watch.ElapsedMilliseconds) \" + [uri]::EscapeDataString($found)\n\
+         }\n\
+         Ask 'another-program rea'\n",
+    );
+    for (typed, _) in cases {
+        ask += &format!("Ask 'irsync {typed}'\n");
     }
     // Files, by PowerShell itself: how it spells them is its own.
-    let ask = ". ./irsync.ps1; (TabExpansion2 'irsync rea' 10).CompletionMatches.CompletionText";
+    ask += "Ask 'irsync rea'\n";
+    std::fs::write(home.join("ask.ps1"), ask).unwrap();
     let out = Command::new(program)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-        ])
-        .args(["-Command", ask])
+        .args(["-NoProfile", "-NonInteractive"])
+        .args(["-ExecutionPolicy", "Bypass", "-File", "ask.ps1"])
         .envs(real.get_envs().filter_map(|(k, v)| Some((k, v?))))
         .env("PATH", &path)
         .current_dir(home)
         .output()
         .unwrap();
     let got = String::from_utf8_lossy(&out.stdout);
-    assert!(got.contains("readme.txt"), "{program}: {got}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    eprintln!("{program}, the milliseconds and the answer of each Tab:\n{got}{err}");
+    let answers: Vec<&str> = got
+        .lines()
+        .map(|l| l.split_once(' ').map_or(l, |(_, answer)| answer))
+        .collect();
+    assert_eq!(answers.len(), cases.len() + 2, "{program}: {got}{err}");
+    for ((typed, want), answer) in cases.iter().zip(&answers[1..]) {
+        // Windows PowerShell leaves these three as they are.
+        let answer = answer
+            .replace('\'', "%27")
+            .replace('(', "%28")
+            .replace(')', "%29");
+        assert_eq!(answer, *want, "{program}: {typed:?}: {err}");
+    }
+    let files = answers[answers.len() - 1];
+    assert!(files.contains("readme.txt"), "{program}: {files}");
     assert!(!home.join("pwned").exists(), "Tab ran a name");
 }
 
