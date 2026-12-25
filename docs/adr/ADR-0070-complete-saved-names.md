@@ -1,6 +1,6 @@
-# DRAFT: Let irsync answer Tab, through shell scripts of our own
+# ADR-0070: Let irsync answer Tab, through shell scripts of our own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `area:client`
@@ -141,8 +141,8 @@ matcher, called by scripts that we write.
 - A name with a control character is left out, since it could break the
   lines apart. The scripts quote every match for their shell, so a name
   such as `$(x)` is never run.
-- On any error the script offers nothing, and drops what irsync printed on
-  stderr.
+- On any error the script offers files alone, and drops what irsync printed
+  on stderr.
 
 ### 3. What is completed
 
@@ -153,10 +153,11 @@ matcher, called by scripts that we write.
 | `remote`, `server remove`, `server rename` | servers |
 | `client remove`, `client rename`, `client set` | clients |
 | `export remove`, `export rename`, `export set`, `index --export` | exports |
-| `grant add`, `grant remove` | exports, then clients |
+| `grant add`, `grant remove` | exports, then clients and files (a client can be a `.pub` file) |
 | `grant list` | exports and clients |
 | `config get`, `config set`, `config remove` | keys, those of each saved server, client and export included |
 
+- An argument that takes a path offers files, as before.
 - `rename` completes the old name only.
 - The names come from the file that `--config` names on the line, else from
   the usual one.
@@ -182,7 +183,7 @@ replaces the script as it does today.
 
 - Each Tab starts irsync. Opening a shell still does not.
 - We look after four shell scripts, and bash 3.2 needs care of its own.
-- Without `irsync` on `PATH`, nothing completes. The fixed script still
+- Without `irsync` on `PATH`, only files complete. The fixed script still
   completed flags then.
 
 ### Risks
@@ -195,7 +196,8 @@ replaces the script as it does today.
   or offer nothing.
 - **bash 3.2 offers local files where none fit,** such as
   `irsync server remove zz<Tab>`. It has no way to turn them off for a
-  single Tab. The book says so.
+  single Tab. It also adds no space after a file name in quotes. The book
+  names the first.
 - **Slow starts on Windows,** where a virus scanner may check the program.
   Not measured yet; to be done before the merge.
 - **Names outside ASCII in Windows PowerShell,** which may read irsync's
@@ -227,9 +229,6 @@ replaces the script as it does today.
 
 All in one pull request. No migration, and no flag to turn it on.
 
-One flaw of the trial scripts is still to fix: in bash, a second Tab after
-`myserver:` adds `''`.
-
 ### How we will know it works
 
 - Tests of `--tab-complete` alone, on every platform: each row of the
@@ -239,8 +238,9 @@ One flaw of the trial scripts is still to fix: in bash, a second Tab after
   one fails instead of silently offering nothing.
 - Tests that press Tab in a real bash, zsh, fish and PowerShell:
   `myserver:` without a space, a second Tab after it, a file name with a
-  space, one in quotes, and a server name with `$(...)` in it. In CI a
-  missing shell fails the test instead of skipping it.
+  space, one in quotes, and a client name with `$(...)` in it. In CI a
+  missing shell fails the test instead of skipping it, except PowerShell
+  on Unix.
 - The existing installer and package tests pass unchanged.
 
 ### When to revisit
