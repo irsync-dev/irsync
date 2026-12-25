@@ -45,7 +45,7 @@ impl Routes {
                 PROMETHEUS,
                 self.prometheus
                     .as_ref()
-                    .map_or_else(|| "# no metrics recorder\n".into(), |h| h.render()),
+                    .map_or_else(|| "# no metrics recorder\n".into(), super::init::render),
             ),
             "/debug/timing" => (200, PLAIN, self.timing.render()),
             "/debug/flame" => (200, PLAIN, self.flame.render()),

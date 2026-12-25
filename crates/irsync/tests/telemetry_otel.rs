@@ -97,6 +97,33 @@ fn bridge_mixes_increments_with_absolute_values_and_forwards_gauges() {
     assert_eq!(points[0].value(), 6.0);
 }
 
+#[test]
+fn bridge_sends_a_gauge_named_total_as_a_counter_with_a_fraction() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(exporter.clone()).build())
+        .build();
+    let recorder = OtelRecorder::new(provider.meter("test"));
+    metrics::with_local_recorder(&recorder, || {
+        let g = metrics::gauge!("cpu_seconds_total", "mode" => "user");
+        g.set(1.5);
+        g.set(2.25);
+        // A counter never falls.
+        g.set(2.0);
+        g.decrement(1.0);
+    });
+    provider.force_flush().unwrap();
+    let rm = exporter.get_finished_metrics().unwrap();
+
+    let AggregatedMetrics::F64(MetricData::Sum(sum)) = find(&rm, "cpu_seconds_total") else {
+        panic!("cpu_seconds_total is not an f64 sum");
+    };
+    assert!(sum.is_monotonic());
+    let points: Vec<_> = sum.data_points().collect();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].value(), 2.25);
+}
+
 /// A collector that answers every request `200` and records `METHOD PATH`.
 fn fake_collector() -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

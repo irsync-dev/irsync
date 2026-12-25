@@ -41,6 +41,7 @@ column.
 | `irsync_deleted_entries_total` | count | | Entries the receiver deleted. |
 | `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
 | `irsync_piece_buffers_freed_total` | count | | Buffers freed after use because the pool already held as many idle ones as it keeps. |
+| `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. Always 0 on Windows. |
 | `process_minor_page_faults_total` | count | | Page faults served without reading from disk, mostly memory the process touches for the first time. Always 0 on Windows. |
 | `irsync_reconnects_total` | count | `reason` | Client reconnects: `dial` (no connection yet) or `lost`. |
 | `irsync_quic_lost_packets_total` | count | | QUIC packets lost, sampled once a second. |
@@ -67,7 +68,6 @@ series. The times use bounds from 1 ms to 5 min, and the sizes from 1 KiB to
 | `irsync_sessions_active` | count | | Sessions the daemon is serving. |
 | `irsync_streams_open` | count | | Open data streams. |
 | `irsync_hash_queue_depth` | count | | Hash jobs waiting for a worker. |
-| `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. Always 0 on Windows. |
 | `process_max_resident_memory_bytes` | bytes | | Peak resident set size. Always 0 on Windows. |
 | `process_open_fds` | count | | Open file descriptors. |
 

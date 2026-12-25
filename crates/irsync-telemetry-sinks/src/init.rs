@@ -107,6 +107,28 @@ pub fn trace_files_from_env() -> bool {
     std::env::var_os("IRSYNC_TRACE_FILES").is_some_and(|v| v == "1")
 }
 
+/// The debug port's `/metrics` text. A gauge that is a counter holding a
+/// fraction ([`fraction_counter`](crate::kinds::fraction_counter)) is typed
+/// `counter`, which the exporter cannot do itself.
+pub fn render(handle: &PrometheusHandle) -> String {
+    let text = handle.render();
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let name = line
+            .strip_prefix("# TYPE ")
+            .and_then(|rest| rest.trim_end().strip_suffix(" gauge"));
+        match name {
+            Some(name) if crate::kinds::fraction_counter(name) => {
+                out.push_str("# TYPE ");
+                out.push_str(name);
+                out.push_str(" counter\n");
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
 /// Which metrics recorder the sinks need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecorderKind {
@@ -410,6 +432,25 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("quantile"), "{text}");
+    }
+
+    #[test]
+    fn the_debug_port_types_a_gauge_named_total_as_a_counter() {
+        let recorder = prometheus_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::gauge!("process_cpu_seconds_total").set(1.5);
+            metrics::gauge!("irsync_streams_open").set(3.0);
+        });
+        let text = render(&recorder.handle());
+        assert!(
+            text.contains("# TYPE process_cpu_seconds_total counter\n"),
+            "{text}"
+        );
+        assert!(text.contains("process_cpu_seconds_total 1.5\n"), "{text}");
+        assert!(
+            text.contains("# TYPE irsync_streams_open gauge\n"),
+            "{text}"
+        );
     }
 
     #[test]

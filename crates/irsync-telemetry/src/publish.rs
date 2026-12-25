@@ -154,6 +154,7 @@ pub fn describe() {
         Unit::Count,
         "Hash jobs waiting for a worker"
     );
+    // A counter that holds a fraction: the sinks send it as a counter.
     describe_gauge!(
         "process_cpu_seconds_total",
         Unit::Seconds,

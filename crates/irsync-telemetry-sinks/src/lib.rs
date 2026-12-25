@@ -9,6 +9,7 @@ mod buckets;
 pub mod flame;
 pub mod http;
 pub mod init;
+mod kinds;
 mod mdns;
 pub mod one_line;
 #[cfg(feature = "otel")]
