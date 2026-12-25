@@ -23,7 +23,7 @@ random 6 MiB "photos" in albums, 20 of them stored again in a later album and
 thumbnails, 30 of them twice. Random bytes do not compress.
 
 run pushes each SOURCE (a directory) over each profile (default: test-far
-and test-far-loss), RUNS times (default 3), in rounds: every source and
+and test-far-loss-even), RUNS times (default 3), in rounds: every source and
 profile once, then again, so a slow spell of the machine is spread over all of
 them. The netsim seed is the run's number, so runs with loss lose different
 packets; --seed N gives every run the same seed, to repeat one. Each run starts a daemon of BIN (default: target/release/irsync of
@@ -47,7 +47,8 @@ $XDG_STATE_HOME/irsync-bench-sim/results.tsv): the commit, the label (default:
 the commit and the flags), the source, the profile, the wall time, the
 daemon's CPU time, the bytes the client sent, the packets netsim dropped for
 loss on both sides, the load, the disk pressure and whether it was
-complete. Each run's logs are kept next to the results, in logs/.
+complete. Each run's logs are kept next to the results, in a folder named
+after them: RESULTS-logs/ for RESULTS.tsv.
 
 show prints the results as Markdown: per label, source and profile, the
 number of complete runs and the median wall time with the range, and with
@@ -74,7 +75,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILES = ["test-far", "test-far-loss"]
+PROFILES = ["test-far", "test-far-loss-even"]
 COLUMNS = ["run", "started", "commit", "label", "source", "profile", "wall_s",
            "daemon_cpu_s", "sent_bytes", "loss_drops", "load1", "psi_io_some10",
            "complete"]
@@ -393,7 +394,7 @@ def cmd_run(a):
     results.parent.mkdir(parents=True, exist_ok=True)
     if not results.exists():
         results.write_text("\t".join(COLUMNS) + "\n")
-    logs = results.parent / "logs"
+    logs = results.parent / f"{results.stem}-logs"
     logs.mkdir(exist_ok=True)
     label = a.label or " ".join([commit(), *flags])
     if a.quiet is None:

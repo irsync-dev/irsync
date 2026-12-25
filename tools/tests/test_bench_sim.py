@@ -139,6 +139,8 @@ class RunTest(unittest.TestCase):
             self.assertEqual(row[8], "1234")
             self.assertEqual(row[9], "43")  # 3 by the daemon, 40 by the client
             self.assertEqual(row[12], "yes")
+        logs = os.path.join(self.dir, "out", "r-logs")
+        self.assertTrue(os.path.exists(os.path.join(logs, "2-client.log")))
 
     def test_a_missing_file_makes_the_run_incomplete(self):
         r = self.bench(env={"FAKE_PARTIAL": "1"}, check=False)
