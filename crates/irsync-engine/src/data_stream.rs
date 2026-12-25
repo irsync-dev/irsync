@@ -47,6 +47,30 @@ use crate::telemetry::meter::{Activity, Counter, Meter};
 pub const DEFAULT_PARALLEL: usize = 256;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
 
+/// A `--parallel` slot, held while a stream sends; dropping it frees the
+/// slot.
+struct Slot {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    inner: Arc<Inner>,
+}
+
+impl Slot {
+    fn new(permit: tokio::sync::OwnedSemaphorePermit, inner: Arc<Inner>) -> Self {
+        let now = inner.sending.fetch_add(1, Ordering::SeqCst) + 1;
+        inner.max_sending.fetch_max(now, Ordering::SeqCst);
+        Self {
+            _permit: permit,
+            inner,
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.inner.sending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// The most a bucket saves up while idle (and never more than one second
 /// of its rate, so a low limit does not burst far past it after a pause).
 const MAX_BURST: u64 = 1024 * 1024;
@@ -107,7 +131,9 @@ struct Inner {
     sem: Arc<Semaphore>,
     bucket: Option<Mutex<Bucket>>,
     active: AtomicU32,
-    max_active: AtomicU32,
+    /// Streams holding a `--parallel` slot, sending; and their high-water mark.
+    sending: AtomicU32,
+    max_sending: AtomicU32,
     /// Sends waiting for the peer to allow another stream.
     opening: AtomicU32,
     /// Sends waiting for the peer to acknowledge every byte.
@@ -211,7 +237,8 @@ impl Sender {
                 sem: Arc::new(Semaphore::new(parallel.max(1))),
                 bucket: bwlimit.map(|b| Mutex::new(Bucket::new(b))),
                 active: AtomicU32::new(0),
-                max_active: AtomicU32::new(0),
+                sending: AtomicU32::new(0),
+                max_sending: AtomicU32::new(0),
                 opening: AtomicU32::new(0),
                 acking: AtomicU32::new(0),
                 progress: std::sync::OnceLock::new(),
@@ -277,10 +304,11 @@ impl Sender {
         let _ = self.inner.before_reset.set(hook);
     }
 
-    /// High-water mark of simultaneously open data streams.
+    /// High-water mark of data streams sending at once, each holding a
+    /// `--parallel` slot.
     #[cfg(feature = "test-hooks")]
     pub fn max_concurrency(&self) -> u32 {
-        self.inner.max_active.load(Ordering::SeqCst)
+        self.inner.max_sending.load(Ordering::SeqCst)
     }
 
     /// Sends the chunks `idxs` of `digest` as one stream per contiguous range,
@@ -400,12 +428,11 @@ impl Sender {
                 sent.clone(),
             );
             tasks.spawn(async move {
-                let mut permit = Some(permit);
+                let mut permit = Some(Slot::new(permit, inner.clone()));
                 if cancelled.load(Ordering::SeqCst) {
                     return Ok(());
                 }
                 let active = Counted::new(&inner.active);
-                inner.max_active.fetch_max(active.now, Ordering::SeqCst);
                 let res = inner
                     .send_range(
                         file_id,
@@ -566,7 +593,7 @@ impl Inner {
         r: Range,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
-        permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         // Never follow a symlink swapped in since the file was listed, as
@@ -627,7 +654,7 @@ impl Inner {
         first: Vec<u8>,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
-        permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         let skip = u64::from(r.skip);
