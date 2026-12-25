@@ -10,10 +10,15 @@ use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 
 use irsync_engine::build_info::BuildInfo;
+use irsync_engine::platform::Platform;
 use irsync_engine::signature::{release_keys, verify_file};
 
 /// Where GitHub serves a release's files, without the tag.
 const RELEASES: &str = "https://github.com/irsync-dev/irsync/releases/download";
+
+/// Where GitHub lists the releases, newest first, as JSON.
+#[cfg(not(feature = "test-hooks"))]
+const RELEASE_LIST: &str = "https://api.github.com/repos/irsync-dev/irsync/releases?per_page=100";
 
 /// The checksum list every release carries.
 const SUMS: &str = "sha256.sum";
@@ -23,6 +28,9 @@ const SUMS_SIG: &str = "sha256.sum.minisig";
 
 /// The shell installer every release carries, with its checksums filled in.
 const INSTALLER: &str = "irsync-installer.sh";
+
+/// The same for Windows, a PowerShell script.
+const INSTALLER_WINDOWS: &str = "irsync-installer.ps1";
 
 /// The release target for a server platform, as `parse_uname` names it.
 pub fn target_for(os: Option<&str>, arch: Option<&str>) -> Option<&'static str> {
@@ -64,6 +72,35 @@ pub(crate) fn test_url() -> Option<String> {
     std::env::var("IRSYNC_TEST_RELEASE_URL")
         .ok()
         .filter(|u| !u.is_empty())
+}
+
+/// The URL of the list of releases, and whether `file://` is allowed. A
+/// test build reads the list `IRSYNC_TEST_RELEASES_URL` names, never GitHub's.
+fn list_source() -> Result<(String, bool)> {
+    #[cfg(feature = "test-hooks")]
+    return match std::env::var("IRSYNC_TEST_RELEASES_URL") {
+        Ok(url) => Ok((url, true)),
+        Err(_) => bail!("a test build reads no list of releases without IRSYNC_TEST_RELEASES_URL"),
+    };
+    #[cfg(not(feature = "test-hooks"))]
+    Ok((RELEASE_LIST.to_owned(), false))
+}
+
+/// GitHub's list of irsync's releases, as JSON. It is not signed: it only
+/// says which release to look at, and that release's files are checked.
+pub fn list() -> Result<String> {
+    let (url, allow_file) = list_source()?;
+    let to = tempfile::Builder::new()
+        .prefix("irsync-releases.")
+        .tempfile()
+        .context("cannot make a temporary file for the list of releases")?;
+    if try_download(&url, to.path(), allow_file)?.is_some() {
+        bail!(
+            "could not get the list of releases from GitHub. Check the network; GitHub also \
+             limits how often it answers, so try again later"
+        );
+    }
+    std::fs::read_to_string(to.path()).context("cannot read the list of releases")
 }
 
 /// Test builds only: the keys a release must be signed with, from the
@@ -202,7 +239,7 @@ pub struct Installer {
 }
 
 impl Installer {
-    /// The checked `irsync-installer.sh`.
+    /// The checked installer script.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -212,20 +249,30 @@ impl Installer {
 /// with the checksums of that release's tarballs inside, and its signature,
 /// made for exactly `tag` and checked here before the script is used.
 pub fn fetch_installer(tag: &str) -> Result<Installer> {
+    fetch_script(tag, INSTALLER)
+}
+
+/// As [`fetch_installer`], the installer for this machine's own system.
+pub fn fetch_installer_here(tag: &str) -> Result<Installer> {
+    fetch_script(
+        tag,
+        match Platform::CURRENT {
+            Platform::Unix => INSTALLER,
+            Platform::Windows => INSTALLER_WINDOWS,
+        },
+    )
+}
+
+fn fetch_script(tag: &str, name: &str) -> Result<Installer> {
     let (base, allow_file) = source(tag);
     let dir = tempfile::Builder::new()
         .prefix("irsync-installer.")
         .tempdir()
         .context("cannot make a temporary directory for the download")?;
-    let script = dir.path().join(INSTALLER);
-    let sig = dir.path().join(format!("{INSTALLER}.minisig"));
-    download(&format!("{base}/{INSTALLER}"), &script, tag, allow_file)?;
-    download(
-        &format!("{base}/{INSTALLER}.minisig"),
-        &sig,
-        tag,
-        allow_file,
-    )?;
+    let script = dir.path().join(name);
+    let sig = dir.path().join(format!("{name}.minisig"));
+    download(&format!("{base}/{name}"), &script, tag, allow_file)?;
+    download(&format!("{base}/{name}.minisig"), &sig, tag, allow_file)?;
     let keys = keys()?;
     if let Err(e) = verify_file(&script, &sig, &keys, Some(&format!("irsync {tag}"))) {
         bail!("the installer of release {tag} failed the signature check: {e}");
@@ -294,7 +341,7 @@ fn try_download(url: &str, to: &Path, allow_file: bool) -> Result<Option<(Tool, 
             }
         }
     }
-    bail!("need curl or wget on this machine to download the release binary")
+    bail!("need curl or wget on this machine to download irsync's releases")
 }
 
 /// Whether `tool`'s exit `code` says the file is not there: the server

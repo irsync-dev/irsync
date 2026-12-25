@@ -187,6 +187,12 @@ Examples:
   irsync pair me@myserver --export photos=rw
   irsync pair myserver --no-service";
 
+    pub const UPDATE: &str = "\
+Examples:
+  irsync update                           # this machine
+  irsync update myserver                  # a server, over ssh
+  irsync update --yes myserver            # without a question";
+
     pub const REMOTE: &str = "\
 Examples:
   irsync remote nas export list
@@ -880,6 +886,12 @@ pub enum Command {
     /// an upgrade: it keeps the roles and restarts the daemon on the new
     /// build.
     Setup(SetupArgs),
+    /// Update irsync on this machine, or on a server over ssh, to the
+    /// newest stable release, or to this irsync's own version when that is
+    /// newer. Asks first, keeps the machine's roles and restarts its
+    /// daemon on the new build.
+    #[command(after_help = examples::UPDATE)]
+    Update(UpdateArgs),
     /// Show the config files, identities, servers, clients and exports.
     Show(ShowArgs),
     /// Show the manual: irsync(1), or the page named, irsync.toml(5) or
@@ -1591,6 +1603,28 @@ pub struct PairArgs {
     /// How the check at the end reaches the daemon, as for a sync.
     #[command(flatten)]
     pub conn: ConnArgs,
+}
+
+/// `irsync update`.
+#[derive(Debug, clap::Args)]
+pub struct UpdateArgs {
+    /// The server to update: a server name, or an ssh destination
+    /// (`[user@]host`). Without it, this machine.
+    #[arg(value_name = "HOST")]
+    pub host: Option<String>,
+    /// The remote shell (default: IRSYNC_RSH, else `ssh`); split on
+    /// whitespace like rsync's `-e`.
+    #[arg(long, value_name = "CMD", requires = "host")]
+    pub rsh: Option<String>,
+    /// Update without asking. Without a terminal, and without --yes,
+    /// update stops and changes nothing.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+    /// Install even when irsync is up to date there, or newer (a
+    /// downgrade), or when this irsync did not come from the install
+    /// script. Still asks.
+    #[arg(long, short = 'f')]
+    pub force: bool,
 }
 
 #[derive(Debug, clap::Args)]

@@ -107,6 +107,7 @@ fn offers_the_commands_and_their_flags() {
         for word in [
             "pair".into(),
             "setup".into(),
+            "update".into(),
             "completions".into(),
             flag("dry-run"),
             flag("modify-window"),

@@ -157,8 +157,13 @@ pub fn put_extras(dir: &Path) {
 /// URL leads nowhere: the server reads the tarballs from `dir` through
 /// `IRSYNC_INSTALLER_ARCHIVE_DIR`, or fails to download.
 pub fn signed_installer(dir: &Path, key: &str) {
+    signed_installer_of(dir, key, env!("CARGO_PKG_VERSION"));
+}
+
+/// [`signed_installer`] for the release of irsync `version`.
+pub fn signed_installer_of(dir: &Path, key: &str, version: &str) {
     let mut text = irsync_cli::ssh::installer::TEMPLATE
-        .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+        .replace("@VERSION@", version)
         .replace("@BASE_URL@", "https://127.0.0.1:9/irsync-test-no-download");
     for (placeholder, target) in [
         ("@SHA256_AARCH64_APPLE_DARWIN@", "aarch64-apple-darwin"),
@@ -187,6 +192,6 @@ pub fn signed_installer(dir: &Path, key: &str) {
         &script,
         &dir.join("irsync-installer.sh.minisig"),
         key,
-        &format!("irsync {}", tag()),
+        &format!("irsync v{version}"),
     );
 }
