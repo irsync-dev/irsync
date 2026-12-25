@@ -34,7 +34,8 @@
   completing there would connect to the server on every Tab, and hang while
   it is out of reach.
 - **Linux, macOS and Windows**, on x86_64 and aarch64, as client and as
-  daemon. Windows has limits of its own; see [Windows](#windows).
+  daemon. Windows and macOS have limits of their own; see [Windows](#windows)
+  and [macOS](#macos).
 - **No extended attributes or ACLs.** `irsync` copies neither; see
   [rsync options irsync does not have](#rsync-options-irsync-does-not-have).
 - **Some volumes keep times only to the second.** ext4 made with 128-byte
@@ -225,7 +226,17 @@ side does with each thing a sync carries:
   a file is not sent again because NTFS dropped the last digits of its time.
 - **Symlink targets.** A relative target has its `/` turned into `\` on the
   way to Windows, and its `\` into `/` on the way back. An absolute target
-  is kept as it is.
+  of Windows, such as `C:\x`, is kept as it is. An absolute target of Unix,
+  such as `/Users/me/x`, has no drive letter, so Windows reads it as a path
+  from the top of the drive the link is on: it arrives as `\Users\me\x`, and
+  goes back to Unix as `/Users/me/x`.
+- **A `\` shows as `\134` on Unix.** irsync shows a character it cannot print
+  as `\` and three octal digits, so on Unix it shows a `\` in a name or a
+  link target that way too: a link to `C:\Windows` is listed as
+  `C:\134Windows`. Only what is printed changes; the name stays as it is.
+- **Attributes and streams stay behind.** A file's Windows attributes, such
+  as read-only or hidden, and its alternate data streams are not sent. Only
+  the main content arrives.
 - **Special files.** The skipped FIFOs and devices do not make the session
   fail. The warning, `skipped N special files: this system has none`, comes
   once per session. When a session whose plan was complete resumes after a
@@ -233,3 +244,29 @@ side does with each thing a sync carries:
   shows it again.
 
 The same rules hold between two Windows machines.
+
+## macOS
+
+- **Names that differ only by case, or only by Unicode form, clash.** A Mac
+  volume ignores case by default, and it always takes the two Unicode forms
+  of a name as the same name: `é` written as one character, or as `e`
+  followed by an accent. A source that holds both names of such a pair, such
+  as a case-sensitive folder on Windows or Linux, sends both, and on the Mac
+  they land in one file. One name is lost and its content may be the
+  other's, without an error, and every later run sends the pair again.
+  Rename one name of the pair at the source.
+- **Names that are not valid text fail.** A Mac volume holds only names that
+  are valid UTF-8. A name that Windows allows but that is not valid text,
+  one with half of a UTF-16 pair, fails by itself with
+  `Illegal byte sequence (os error 92)`, and the rest of the sync goes on.
+- **`-p` makes symlinks again on every run.** macOS gives a symlink
+  permissions of its own, usually `0755`, where Linux and Windows send
+  `0777`. With `-p` (or `-a`, which includes it), irsync sees the
+  difference and makes each symlink from such a source again on every run,
+  and `-v` lists them each time. The links themselves are right. Sync with
+  `-rlt` instead of `-a` to stop it.
+- **macOS's own files are synced like any other.** `.DS_Store`, `._NAME`
+  files and folders such as `.Trashes` and `.Spotlight-V100` are sent like
+  other files, also to Linux and Windows. At the top of a volume, so is
+  `.fseventsd`. Leave them out with `--exclude`. File flags such as `uchg`
+  (locked) and the creation time are not sent.
