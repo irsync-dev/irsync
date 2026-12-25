@@ -420,7 +420,10 @@ lot; give them more with `-n 5`. Each run:
 `show` prints the median and range of each tree and profile as Markdown,
 with `--ref` each median as a multiple of that tree's on the same profile.
 Flags after `--` go to irsync, and `--label` names a try. Each run's logs
-are kept next to the results.
+are kept next to the results. The netsim seed is the run's number, so runs
+with loss lose different packets; `--seed N` gives every run the same one, to
+repeat a run that was slow. The results count the packets dropped for loss on
+both sides.
 
 ## Known costs
 

@@ -26,7 +26,7 @@ run pushes each SOURCE (a directory) over each profile (default: test-far
 and test-far-loss), RUNS times (default 3), in rounds: every source and
 profile once, then again, so a slow spell of the machine is spread over all of
 them. The netsim seed is the run's number, so runs with loss lose different
-packets. Each run starts a daemon of BIN (default: target/release/irsync of
+packets; --seed N gives every run the same seed, to repeat one. Each run starts a daemon of BIN (default: target/release/irsync of
 this checkout, which must be built with --features netsim) on 127.0.0.1,
 pinned to the CPUs in --receiver-cpus (default 0, one CPU, like a small
 server), and runs the client pinned to the other CPUs:
@@ -46,7 +46,7 @@ incomplete. Each run adds a row to --results (default
 $XDG_STATE_HOME/irsync-bench-sim/results.tsv): the commit, the label (default:
 the commit and the flags), the source, the profile, the wall time, the
 daemon's CPU time, the bytes the client sent, the packets netsim dropped for
-loss on the daemon's side, the load, the disk pressure and whether it was
+loss on both sides, the load, the disk pressure and whether it was
 complete. Each run's logs are kept next to the results, in logs/.
 
 show prints the results as Markdown: per label, source and profile, the
@@ -290,13 +290,23 @@ def netsim_value(profile, side, seed):
     return f"profile={profile},side={side},seed={seed},stream=0"
 
 
-def last_counts(log_text):
-    m = re.findall(r"netsim: counts .*?loss_drops=(\d+)", log_text)
-    return m[-1] if m else "-"
+def last_counts(*logs):
+    """Packets netsim dropped for loss, both sides together: each side's last
+    counts line covers what it sent. On a push the client sends the data and
+    the daemon mostly acknowledgements, so the daemon's count alone says
+    little."""
+    total, seen = 0, False
+    for text in logs:
+        m = re.findall(r"netsim: counts .*?loss_drops=(\d+)", text)
+        if m:
+            total += int(m[-1])
+            seen = True
+    return str(total) if seen else "-"
 
 
 def run_once(bench, a, n, source, profile, flags, label, results, logs):
     bench.reset()
+    seed = a.seed if a.seed is not None else n
     wait_quiet(a.quiet)
     load, psi = "%.1f" % load1(), psi_io()
     receiver = cpu_list(a.receiver_cpus)
@@ -306,7 +316,7 @@ def run_once(bench, a, n, source, profile, flags, label, results, logs):
     say(f"run {n}: {source.name} over {profile} ({label})")
     with open(dlog_path, "w") as dlog:
         daemon = subprocess.Popen(
-            [bench.binary, "daemon", "-vv"], env=bench.env("d", netsim_value(profile, "daemon", n)),
+            [bench.binary, "daemon", "-vv"], env=bench.env("d", netsim_value(profile, "daemon", seed)),
             stdout=dlog, stderr=dlog, preexec_fn=lambda: os.sched_setaffinity(0, receiver))
         try:
             for _ in range(300):
@@ -325,7 +335,7 @@ def run_once(bench, a, n, source, profile, flags, label, results, logs):
                 try:
                     rc = subprocess.run(
                         [bench.binary, "-a", "-v", *flags, f"{source}/", "bench:bench/"],
-                        env=bench.env("c", netsim_value(profile, "client", n)),
+                        env=bench.env("c", netsim_value(profile, "client", seed)),
                         stdout=clog, stderr=clog, timeout=a.timeout,
                         preexec_fn=lambda: os.sched_setaffinity(0, others)).returncode
                 except subprocess.TimeoutExpired:
@@ -353,7 +363,7 @@ def run_once(bench, a, n, source, profile, flags, label, results, logs):
         complete = "yes"
     row = [str(n), datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
            commit(), label, source.name, profile, "%.1f" % wall, "%.1f" % cpu, sent,
-           last_counts(dlog_path.read_text()), load, psi, complete]
+           last_counts(dlog_path.read_text(), ctext), load, psi, complete]
     with open(results, "a") as f:
         f.write("\t".join(c.replace("\t", " ") for c in row) + "\n")
     say(f"  {wall:.1f} s, daemon CPU {cpu:.1f} s, complete: {complete}")
@@ -458,6 +468,7 @@ def main():
     r.add_argument("--work", metavar="DIR")
     r.add_argument("--quiet", type=float, metavar="LOAD")
     r.add_argument("--timeout", type=float, default=3600)
+    r.add_argument("--seed", type=int, help="the netsim seed of every run")
     r.add_argument("sources", nargs="+", metavar="SOURCE")
     s = sub.add_parser("show", help="print the results as Markdown")
     s.add_argument("--ref", metavar="SOURCE")
