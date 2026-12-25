@@ -4,11 +4,12 @@
 # prerelease-extra.yml calls this, and a red FreeBSD run blocks nothing. GitHub has no FreeBSD
 # runners, so the VM runs inside a Linux one (vmactions/freebsd-vm).
 #
-# Not arm64 (#696): no GitHub runner can run an arm64 VM on its own CPU
-# (the arm64 runners have no KVM), and emulated it took over two hours.
-# prerelease-extra.yml cross-builds it on Linux instead (tools/ci.sh
-# freebsd-cross, #718); on an arm64 FreeBSD machine, tools/ci.sh
-# freebsd-build builds it natively.
+# In GitHub's VM not arm64 (#696): no GitHub runner can run an arm64 VM on
+# its own CPU (the arm64 runners have no KVM), and emulated it took over two
+# hours. prerelease-extra.yml cross-builds the released arm64 tarball on
+# Linux instead (tools/ci.sh freebsd-cross, #718). On the dedicated runners
+# this workflow builds arm64 too, natively on our arm64 FreeBSD runners
+# (ADR-0069-dedicated-arm64-runners).
 #
 # It also starts by hand, to check FreeBSD alone:
 #
@@ -83,6 +84,7 @@ jobs:
     outputs:
       dedicated: ${{ steps.runners.outputs.dedicated }}
       freebsd: ${{ steps.runners.outputs.freebsd }}
+      freebsd_arm64: ${{ steps.runners.outputs.freebsd_arm64 }}
     steps:
       # The rule of this workflow's own commit, not of the ref it builds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,16 +108,18 @@ jobs:
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
     needs: [book, runners]
-    # On GitHub, the VM uses the runner's CPU directly (KVM).
-    runs-on: ${{ needs.runners.outputs.dedicated == 'true' && fromJSON(needs.runners.outputs.freebsd) || 'ubuntu-26.04' }}
+    # On GitHub, the VM uses the runner's CPU directly (KVM). On the
+    # dedicated runners each arch builds on a FreeBSD runner of its own CPU.
+    runs-on: ${{ needs.runners.outputs.dedicated == 'true' && (matrix.arch == 'x86_64' && fromJSON(needs.runners.outputs.freebsd) || matrix.arch == 'aarch64' && fromJSON(needs.runners.outputs.freebsd_arm64)) || 'ubuntu-26.04' }}
     continue-on-error: ${{ inputs.allow-failure || false }}
     # Nothing is cached in the VM, so every run builds from scratch.
     timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
+      # arm64 only on the dedicated runners, where it builds natively; in
+      # GitHub's VM, and so in a call from prerelease-extra.yml, x86_64 only.
       matrix:
-        include:
-          - {arch: x86_64, target: x86_64-unknown-freebsd, minutes: 60}
+        include: ${{ fromJSON(needs.runners.outputs.dedicated == 'true' && '[{"arch":"x86_64","target":"x86_64-unknown-freebsd","minutes":60},{"arch":"aarch64","target":"aarch64-unknown-freebsd","minutes":60}]' || '[{"arch":"x86_64","target":"x86_64-unknown-freebsd","minutes":60}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

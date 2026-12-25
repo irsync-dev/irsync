@@ -97,13 +97,19 @@ impl Staged {
         }
     }
 
-    /// A plain tar holding `files/…` (the staged files) and `installer.sh`.
+    /// A plain tar holding `files/…` (the staged files) and `installer.sh`,
+    /// the installer built into this irsync.
     pub fn pack(&self) -> Result<Packed> {
+        self.pack_with(&installer::script())
+    }
+
+    /// As [`Staged::pack`], with the installer `script`.
+    pub fn pack_with(&self, script: &str) -> Result<Packed> {
         let script_dir = tempfile::Builder::new()
             .prefix("irsync-installer.")
             .tempdir()
             .context("cannot make a temporary directory for the installer")?;
-        std::fs::write(script_dir.path().join("installer.sh"), installer::script())
+        std::fs::write(script_dir.path().join("installer.sh"), script)
             .context("cannot write the installer script")?;
         let out = tempfile::Builder::new()
             .prefix("irsync-payload.")

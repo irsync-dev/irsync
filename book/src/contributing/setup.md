@@ -369,7 +369,9 @@ and refuses a program that still needs its DLLs.
 
 The `freebsd-build` job builds the FreeBSD tarball with the same build
 script. It runs on FreeBSD x86_64 and arm64, and CI does not run it. GitHub
-runs it, for x86_64 only, in a workflow you start by hand: see
+runs it, for x86_64 only, in a workflow you start by hand; a core
+maintainer's run builds arm64 too, on a dedicated arm64 FreeBSD runner
+(ADR-0069-dedicated-arm64-runners). See
 [Building a version on FreeBSD](releasing.md#building-a-version-on-freebsd).
 
 The `freebsd-cross` job builds the arm64 FreeBSD tarball on Linux, since

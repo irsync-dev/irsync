@@ -108,7 +108,7 @@ pub(crate) fn wait_start(m: &Meter) -> Option<std::time::Instant> {
 /// Records how long a role waited on its hasher.
 pub(crate) fn record_hash_wait(m: &Meter, since: Option<std::time::Instant>) {
     if let Some(t) = since {
-        metrics::histogram!("irsync_hash_wait_seconds", m.labels())
+        metrics::histogram!("irsync_hash_wait_duration_seconds", m.labels())
             .record(t.elapsed().as_secs_f64());
     }
 }
@@ -127,7 +127,7 @@ pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 pub(crate) fn record_file(m: &Meter, since: Option<std::time::Instant>, size: u64) {
     let Some(t) = since else { return };
-    metrics::histogram!("irsync_file_transfer_seconds", m.labels())
+    metrics::histogram!("irsync_file_transfer_duration_seconds", m.labels())
         .record(t.elapsed().as_secs_f64());
     metrics::histogram!("irsync_file_size_bytes", m.labels()).record(size as f64);
 }

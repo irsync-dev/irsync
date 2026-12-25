@@ -637,12 +637,12 @@ What is true now, where the code settled or differs:
   path change and irsync closing the connection, and iroh may resend a
   lost packet over the relay on its own. The maintainer accepted this:
   the bar is "almost none", and patching iroh to rule it out is not part
-  of this work.
-- **The mid-sync close has no end-to-end test** ([#458](https://github.com/irsync-dev/irsync/issues/458), open). The
-  wait and the classification are unit-tested, and the redial is the
-  existing lost-connection path. iroh's test relay cannot take away a
-  direct path once iroh has chosen it, and the simulated network has no
-  relay.
+  of this work. The main case is closed since [#1169](https://github.com/irsync-dev/irsync/issues/1169): when iroh gave
+  up a dead direct path after 15 s, noq resent the data in flight on the
+  relay (about 7 KB) before irsync saw the switch. A guarded session now
+  closes once its direct path has heard nothing for 10 s with only n0's
+  relay left, and `tests/relay_fallback.rs` checks that no stream data
+  crosses.
 - **The n0 check depends on n0's naming.** A public relay of n0's outside
   `n0.iroh.link` and outside iroh's default list would not be held back.
 - **Relay-only records rest on iroh's default.** irsync sets no address
@@ -779,8 +779,9 @@ settings clean-up is [#309](https://github.com/irsync-dev/irsync/pull/309) and [
   an endpoint came online after 27.8 s, against 0.25 s normally.
   [#556](https://github.com/irsync-dev/irsync/pull/556) makes the tests ask for a new report every 2 s; the endpoint
   then comes online after about 4.2 s.
-- Not covered: the mid-sync move onto n0's relay, end to end
-  ([#458](https://github.com/irsync-dev/irsync/issues/458)).
+- `tests/relay_fallback.rs` covers the mid-sync loss of the direct path
+  end to end ([#458](https://github.com/irsync-dev/irsync/issues/458)): a netsim switchboard stands in for the direct
+  path beside the test relay, and the test cuts it.
 
 ### When to revisit
 

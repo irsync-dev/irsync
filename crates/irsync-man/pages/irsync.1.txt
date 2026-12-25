@@ -130,9 +130,9 @@ irsync pair
 
 With --code, pair uses an invite instead of ssh: see Pair with a code below.
 
-pair sets a server up over ssh. It is the only command that uses ssh: a sync,
-push, pull or listing never does. HOST is an ssh destination, such as myserver
-or me@myserver, or a saved server name. pair then:
+pair sets a server up over ssh. Only pair and irsync update HOST use ssh: a
+sync, push, pull or listing never does. HOST is an ssh destination, such as
+myserver or me@myserver, or a saved server name. pair then:
 
 - asks the irsync on the server, if there is one, what it speaks, and uses it
   as it is when this client can talk to it;
@@ -773,6 +773,10 @@ irsync setup
 
   Set this machine up as a client, a daemon or both. See irsync setup.
 
+irsync update
+
+  Update irsync on this machine, or on a server over ssh. See irsync update.
+
 irsync remote
 
   Manage a server's exports, clients and grants from this client. See
@@ -997,6 +1001,56 @@ passphrase.
 
   Start the daemon in the background, not as a user service, and do not start
   the web admin.
+
+irsync update
+
+    irsync update [--yes] [--force] [-q]
+    irsync update [--yes] [--force] [--rsh CMD] [-q] HOST
+
+Updates irsync: on this machine, or with HOST on that server, over ssh. HOST
+is a saved server name or an ssh destination, as for irsync pair.
+irsync update HOST is not available on Windows yet.
+
+It installs the newest stable release. When the irsync you run is newer than
+that, a beta for example, it takes the version of that irsync instead: this
+machine is then up to date, and a server gets the same version as this
+machine. It never moves this machine to a newer beta; run the install script
+with --beta for that.
+
+Before it changes anything it says which version is there and asks. --yes
+skips the question. With no terminal to ask on and no --yes, it stops and
+changes nothing. A machine that has the version already is up to date and left
+alone.
+
+The update runs the release's own installer, once its signature is checked on
+this machine. The installer runs irsync setup, which keeps the roles the
+machine has and restarts its daemon on the new build. A server downloads the
+release itself; when it cannot, this machine downloads the files and sends
+them.
+
+- An irsync that came from Homebrew, apt, dnf, winget or cargo install is not
+  touched: update stops and names the file. Update it the way you installed
+  it.
+- A server that has a newer version is not downgraded.
+- A server without irsync in ~/.local/bin is not set up: use irsync pair.
+
+After an update a server can be newer than this machine. update says so:
+update this machine too, or the two may not be able to talk.
+
+--yes, -y
+
+  Do not ask.
+
+--force, -f
+
+  Install even when that version is there already, or a newer one (a
+  downgrade). On this machine, also when the install script did not put this
+  irsync there: the release then goes beside it, where the install script puts
+  it. Still asks, unless --yes is given.
+
+--rsh CMD
+
+  The remote shell, as for irsync pair. Only with HOST.
 
 irsync daemon
 
@@ -1904,7 +1958,8 @@ IRSYNC_PASSPHRASE
 
 IRSYNC_RSH
 
-  The remote shell for irsync pair, when no --rsh is given.
+  The remote shell for irsync pair and irsync update HOST, when no --rsh is
+  given.
 
 RUST_LOG
 
@@ -2245,9 +2300,11 @@ LIMITATIONS
   relays are much slower. When one end sits behind a symmetric NAT and the
   other behind a symmetric or port-restricted NAT, hole punching fails. Then
   run a self-hosted relay and point relay in [defaults] and [daemon] at it, or
-  set relay = "transfer" to accept n0's relays. A few packets may cross n0's
-  relay before a sync notices a path change and stops. irsync.toml(5) has the
-  keys, and “Connections” in the book explains relays.
+  set relay = "transfer" to accept n0's relays. When the direct path dies
+  during a sync, the sync stops after 10 seconds without a packet, before iroh
+  would send its data over n0's relay; iroh's own messages still pass through
+  the relay. irsync.toml(5) has the keys, and “Connections” in the book
+  explains relays.
 - Several sources with --delete can delete what an earlier source copied. Each
   source is its own session, one after the other. In
   irsync --delete a.iso photos/ myserver:T/, the photos/ session deletes the

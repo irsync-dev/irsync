@@ -15,6 +15,7 @@ use super::setup::Limited;
 use super::setup::SetupReport;
 use irsync_engine::build_info::{build_id, BuildInfo, BUILD_ID_SED, LONG_VERSION};
 use irsync_engine::config::names::short_host_name;
+use irsync_engine::platform::Platform;
 
 /// irsync on the server, relative to the remote home: where the release
 /// installer puts it.
@@ -220,11 +221,82 @@ pub enum Install {
 /// and only to the same platform. Whether to install at all is
 /// [`super::compat::plan`]'s call.
 pub fn install(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result<Install> {
+    install_this(rsh, dest, probe, installer_flags(no_service))
+}
+
+/// What the installer passes to `irsync setup` under `irsync update`: the
+/// server keeps the roles it has, and its daemon restarts on the new
+/// build; one with no role gets none, so no key is made.
+const UPDATE_FLAGS: &str = "--client=no --yes";
+
+/// Install irsync `version` on the server for `irsync update`, whatever
+/// version is there: the server downloads that release itself, or gets its
+/// files from here. This build's own version goes the way `pair` sends
+/// it, so a development build works too.
+pub fn install_version(rsh: &Rsh, dest: &str, probe: &Probe, version: &str) -> Result<Install> {
+    if version == BuildInfo::current().version {
+        return install_this(rsh, dest, probe, UPDATE_FLAGS);
+    }
+    let Some(target) = release::target_for(probe.os, probe.arch) else {
+        bail!(
+            "{dest} runs {} {}, and there is no release binary for that platform. Nothing was \
+             changed there.",
+            probe.os.unwrap_or("an unknown OS"),
+            probe.arch.unwrap_or("an unknown CPU")
+        );
+    };
+    let tag = format!("v{version}");
+    let want = Want::Version(version.to_owned());
+    match install_on_server(rsh, dest, &tag, &want, UPDATE_FLAGS)? {
+        Ok(()) => {
+            return Ok(Install::Fetched {
+                replaced: probe.installed.clone(),
+            })
+        }
+        Err(reason) => eprintln!("irsync: {reason}; sending the files from here"),
+    }
+    install_release(rsh, dest, probe, target, &tag, false, &want, UPDATE_FLAGS)?
+        .map_err(|reason| anyhow!(reason))
+}
+
+/// The irsync an install puts on the server, as the check there knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Want {
+    /// Exactly this build.
+    ThisBuild,
+    /// The release of this version, whose commit is not known here.
+    Version(String),
+}
+
+impl Want {
+    /// What the checked part of its `--version` line reads.
+    fn text(&self) -> String {
+        let text = match self {
+            // Compared without the commit date (`build_id`).
+            Want::ThisBuild => build_id(&format!("irsync {}", *LONG_VERSION)),
+            Want::Version(v) => format!("irsync {v}"),
+        };
+        // It sits in double quotes in the remote sh command.
+        debug_assert!(!text.contains(['"', '$', '`']), "{text}");
+        text
+    }
+
+    /// The remote command that cuts a `--version` line down to that part.
+    fn filter(&self) -> String {
+        match self {
+            Want::ThisBuild => format!("sed \"{BUILD_ID_SED}\""),
+            Want::Version(_) => "cut -d \" \" -f 1,2".to_owned(),
+        }
+    }
+}
+
+/// [`install`], with `setup` as the installer's flags for `irsync setup`.
+fn install_this(rsh: &Rsh, dest: &str, probe: &Probe, setup: &str) -> Result<Install> {
     let (my_os, my_arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let same = probe.os == Some(my_os) && probe.arch == Some(my_arch);
     let target = release::target_for(probe.os, probe.arch);
     if let (Some(_), Some(tag)) = (target, release_tag()) {
-        match install_on_server(rsh, dest, &tag, no_service)? {
+        match install_on_server(rsh, dest, &tag, &Want::ThisBuild, setup)? {
             Ok(()) => {
                 return Ok(Install::Fetched {
                     replaced: probe.installed.clone(),
@@ -234,7 +306,16 @@ pub fn install(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result
         }
     }
     if let (Some(target), Some(tag)) = (target, release_tag()) {
-        match install_release(rsh, dest, probe, target, &tag, same, no_service)? {
+        match install_release(
+            rsh,
+            dest,
+            probe,
+            target,
+            &tag,
+            same,
+            &Want::ThisBuild,
+            setup,
+        )? {
             Ok(install) => return Ok(install),
             Err(reason) => eprintln!(
                 "irsync: no release files for this build ({reason}); \
@@ -243,7 +324,7 @@ pub fn install(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result
         }
     }
     if same {
-        return install_local(rsh, dest, probe, no_service);
+        return install_local(rsh, dest, probe, setup);
     }
     let os = probe.os.unwrap_or("an unknown OS");
     let arch = probe.arch.unwrap_or("an unknown CPU");
@@ -274,27 +355,25 @@ fn install_on_server(
     rsh: &Rsh,
     dest: &str,
     tag: &str,
-    no_service: bool,
+    want: &Want,
+    setup: &str,
 ) -> Result<std::result::Result<(), String>> {
     let installer = match release::fetch_installer(tag) {
         Ok(i) => i,
         Err(e) => return Ok(Err(format!("no installer of release {tag}: {e:#}"))),
     };
     let file = std::fs::File::open(installer.path()).context("cannot read the installer")?;
-    // As in `install_remote`, the versions are compared without the commit date.
-    let want = build_id(&format!("irsync {}", *LONG_VERSION));
-    debug_assert!(!want.contains(['"', '$', '`']), "{want}");
-    // Exit 6: the installer failed with this build in place (its setup
+    let (want, filter) = (want.text(), want.filter());
+    // Exit 6: the installer failed with the wanted irsync in place (its setup
     // failed); 7: no work directory; 8: it failed before that, in the
     // download or its check.
-    let setup = installer_flags(no_service);
     let cmd = format!(
         "w=; clean() {{ [ -z \"$w\" ] || rm -rf \"$w\"; }}; \
          trap clean EXIT; trap \"exit 129\" HUP; trap \"exit 130\" INT; trap \"exit 143\" TERM; \
          w=$(mktemp -d \"$HOME/.irsync-install.XXXXXX\") || exit 7; \
          cat > \"$w/installer.sh\" || exit 7; \
          sh \"$w/installer.sh\" {setup} </dev/null && exit 0; \
-         v=$(\"$HOME/{REMOTE_BIN}\" --version 2>/dev/null | head -n 1 | sed \"{BUILD_ID_SED}\"); \
+         v=$(\"$HOME/{REMOTE_BIN}\" --version 2>/dev/null | head -n 1 | {filter}); \
          [ \"$v\" = \"{want}\" ] && exit 6; exit 8"
     );
     let status = rsh
@@ -327,21 +406,47 @@ impl std::fmt::Display for ClientUpgraded {
 
 impl std::error::Error for ClientUpgraded {}
 
+/// Runs the installer from `IRSYNC_UPDATE_INSTALLER` in PowerShell, as
+/// `install.ps1` does: as a script block, which no execution policy stops.
+const RUN_PS1: &str =
+    "& ([scriptblock]::Create([IO.File]::ReadAllText($env:IRSYNC_UPDATE_INSTALLER)))";
+
+/// The command that runs the checked installer `script` on `platform`;
+/// `yes` has its `irsync setup` ask nothing.
+fn installer_command(platform: Platform, script: &std::path::Path, yes: bool) -> Command {
+    let mut cmd;
+    match platform {
+        Platform::Unix => {
+            cmd = Command::new("sh");
+            cmd.arg(script);
+            if yes {
+                cmd.arg("--yes");
+            }
+        }
+        Platform::Windows => {
+            cmd = Command::new("powershell");
+            let flag = if yes { " -Yes" } else { "" };
+            cmd.args(["-NoProfile", "-Command", &format!("{RUN_PS1}{flag}")])
+                .env("IRSYNC_UPDATE_INSTALLER", script);
+        }
+    }
+    cmd
+}
+
 /// Upgrade this machine to irsync `version` (as `ssh-info` reports it:
-/// the version, then maybe the build in brackets), with the shell
-/// installer of that release, its signature checked here first. The
+/// the version, then maybe the build in brackets), with the installer of
+/// that release for this system, its signature checked here first. The
 /// installer runs on this terminal, then runs `irsync setup`, which keeps
-/// the roles this machine has.
-pub fn upgrade_this_machine(version: &str) -> Result<()> {
+/// the roles this machine has and, with `yes`, asks nothing.
+pub fn upgrade_this_machine(version: &str, yes: bool) -> Result<()> {
     let v = version.split_whitespace().next().unwrap_or(version);
     let tag = format!("v{v}");
-    let installer = release::fetch_installer(&tag).with_context(|| {
+    let installer = release::fetch_installer_here(&tag).with_context(|| {
         format!("cannot upgrade this machine to irsync {v}; install that version by hand")
     })?;
-    let status = std::process::Command::new("sh")
-        .arg(installer.path())
+    let status = installer_command(Platform::CURRENT, installer.path(), yes)
         .status()
-        .context("cannot run sh for the installer")?;
+        .context("cannot start the installer")?;
     if !status.success() {
         bail!(
             "the installer of irsync {v} failed on this machine ({status}); see its message above"
@@ -351,10 +456,10 @@ pub fn upgrade_this_machine(version: &str) -> Result<()> {
 }
 
 /// This machine's own files, for a server of the same OS and CPU.
-fn install_local(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Result<Install> {
+fn install_local(rsh: &Rsh, dest: &str, probe: &Probe, setup: &str) -> Result<Install> {
     let staged = Staged::from_local(&exe_path()?)?;
     let contents = staged.contents();
-    match install_remote(rsh, dest, &staged.pack()?, no_service)? {
+    match install_remote(rsh, dest, &staged.pack()?, &Want::ThisBuild, setup)? {
         Upload::Done => {}
         Upload::NotThisVersion | Upload::DoesNotRun => bail!(
             "the copied irsync does not run on {dest}. Nothing was changed there. \
@@ -372,6 +477,7 @@ fn install_local(rsh: &Rsh, dest: &str, probe: &Probe, no_service: bool) -> Resu
 /// `same`: the server has this machine's OS and CPU, so a missing download
 /// or a release of another build is no error; the inner `Err` says why,
 /// and the caller sends this machine's own files instead.
+#[allow(clippy::too_many_arguments)]
 fn install_release(
     rsh: &Rsh,
     dest: &str,
@@ -379,7 +485,8 @@ fn install_release(
     target: &str,
     tag: &str,
     same: bool,
-    no_service: bool,
+    want: &Want,
+    setup: &str,
 ) -> Result<std::result::Result<Install, String>> {
     let os = probe.os.unwrap_or("an unknown OS");
     let arch = probe.arch.unwrap_or("an unknown CPU");
@@ -398,8 +505,21 @@ fn install_release(
     };
     let staged = Staged::from_release(fetched)?;
     let contents = staged.contents();
-    match install_remote(rsh, dest, &staged.pack()?, no_service)? {
+    let packed = match want {
+        Want::ThisBuild => staged.pack()?,
+        // Another version comes with its own installer.
+        Want::Version(_) => {
+            let installer = release::fetch_installer(tag)?;
+            let script =
+                std::fs::read_to_string(installer.path()).context("cannot read the installer")?;
+            staged.pack_with(&script)?
+        }
+    };
+    match install_remote(rsh, dest, &packed, want, setup)? {
         Upload::Done => {}
+        Upload::NotThisVersion if matches!(want, Want::Version(_)) => bail!(
+            "the irsync in release {tag} reports another version. Nothing was changed on {dest}."
+        ),
         Upload::NotThisVersion if same => {
             return Ok(Err(format!("release {tag} is another build")))
         }
@@ -425,7 +545,7 @@ fn install_release(
 /// The release tag of this build, or `None` for a development build. A
 /// test build is a release build only when a test points the download at
 /// its own files, so no test ever downloads from GitHub.
-fn release_tag() -> Option<String> {
+pub fn release_tag() -> Option<String> {
     let info = BuildInfo::current();
     #[cfg(feature = "test-hooks")]
     let tag = release::test_url().map(|_| format!("v{}", info.version));
@@ -441,7 +561,7 @@ enum Upload {
     /// Fewer bytes arrived than were sent.
     Short,
     /// The files arrived whole and irsync runs on the server, but reports
-    /// another version than this build's.
+    /// another version than the one sent.
     NotThisVersion,
     /// The files arrived whole, but on the server irsync prints no
     /// version: it does not run there (wrong libc, a `noexec` home).
@@ -508,21 +628,23 @@ pub fn add_daemon_role(rsh: &Rsh, dest: &str, client: bool, no_service: bool) ->
 
 /// Send `packed` to the server and run its installer there. Nothing is
 /// installed unless every byte arrived and the unpacked irsync's
-/// `--version` is ours. The work directory in the home is removed on
+/// `--version` is the one in `want`. The work directory in the home is removed on
 /// every exit, a signal included.
-fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed, no_service: bool) -> Result<Upload> {
+fn install_remote(
+    rsh: &Rsh,
+    dest: &str,
+    packed: &Packed,
+    want: &Want,
+    setup: &str,
+) -> Result<Upload> {
     let file = std::fs::File::open(packed.path()).context("cannot read the packed files")?;
     let len = packed.len();
-    // `--version` prints the program name, then LONG_VERSION. Both sides
-    // are compared without the commit date (`build_id`). The text sits in
-    // double quotes in the remote sh command.
-    let want = build_id(&format!("irsync {}", *LONG_VERSION));
-    debug_assert!(!want.contains(['"', '$', '`']), "{want}");
+    // `--version` prints the program name, then LONG_VERSION.
+    let (want, filter) = (want.text(), want.filter());
     // Exit 3 marks a short upload, 4 an irsync that reports another
     // version, 5 one that prints no version at all (it does not run), 6 a
     // failed installer, 7 files that could not be stored or unpacked.
     // `sh_quote` takes no `'`, so the EXIT trap calls a function.
-    let setup = installer_flags(no_service);
     let cmd = format!(
         "w=; clean() {{ [ -z \"$w\" ] || rm -rf \"$w\"; }}; \
          trap clean EXIT; trap \"exit 129\" HUP; trap \"exit 130\" INT; trap \"exit 143\" TERM; \
@@ -530,7 +652,7 @@ fn install_remote(rsh: &Rsh, dest: &str, packed: &Packed, no_service: bool) -> R
          cat > \"$w/in.tar\" || exit 7; \
          [ \"$(wc -c < \"$w/in.tar\")\" -eq {len} ] || exit 3; \
          tar -xf \"$w/in.tar\" -C \"$w\" || exit 7; \
-         v=$(\"$w/files/irsync\" --version 2>/dev/null | head -n 1 | sed \"{BUILD_ID_SED}\"); \
+         v=$(\"$w/files/irsync\" --version 2>/dev/null | head -n 1 | {filter}); \
          [ -n \"$v\" ] || exit 5; \
          [ \"$v\" = \"{want}\" ] || exit 4; \
          sh \"$w/installer.sh\" --from \"$w/files\" {setup} || exit 6"

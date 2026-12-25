@@ -184,7 +184,11 @@ class TimeoutTests(unittest.TestCase):
             """The job's limits: its own, or each of its matrix's
             `minutes` when it takes it from there."""
             if job["timeout-minutes"] == "${{ matrix.minutes }}":
-                return [e.get("minutes") for e in job["strategy"]["matrix"]["include"]]
+                include = job["strategy"]["matrix"]["include"]
+                if isinstance(include, str):
+                    # fromJSON(COND && '[...]' || '[...]'): every list.
+                    include = [e for g in re.findall(r"'(\[.*?\])'", include) for e in json.loads(g)]
+                return [e.get("minutes") for e in include]
             return [job["timeout-minutes"]]
 
         bad = [f"{name}: {job_id}: {m!r}"
@@ -423,7 +427,7 @@ class CiWorkflowTests(unittest.TestCase):
         job = jobs(mac)["check"]
         self.assertEqual((job["needs"], job["if"]), ("changes", "needs.changes.outputs.code == 'true'"))
         self.assertEqual(job["uses"], "./.github/workflows/check.yml")
-        self.assertEqual(job["with"], {"target": "aarch64-apple-darwin", "runner": self.TIER1["aarch64-apple-darwin"],
+        self.assertEqual(job["with"], {"target": "aarch64-apple-darwin", "runner": DedicatedRunnerTests.MAC_RUNNER,
                                        "script-tests": "${{ needs.changes.outputs.scripts == 'true' }}"})
 
     def test_ci_result_asks_how_the_mac_ended(self):
@@ -1115,15 +1119,24 @@ class DedicatedRunnerTests(unittest.TestCase):
     MOVED = {"fuzz-build": ("large", "ubuntu-latest"), "typecheck": ("large", "ubuntu-26.04"),
              "workflows": ("small", "ubuntu-latest"), "deny": ("small", "ubuntu-latest"),
              "web-app": ("small", "ubuntu-latest")}
-    # The matrix jobs move their x86_64 Linux entry only.
-    X86_64 = ("needs.changes.outputs.dedicated == 'true' && "
-              "matrix.target == 'x86_64-unknown-linux-musl'")
-    CHECK_RUNNER = f"${{{{ {X86_64} && needs.changes.outputs.large || matrix.runner }}}}"
-    RELEASE_BUILD_RUNS_ON = (f"${{{{ {X86_64} && fromJSON(needs.changes.outputs.large) "
-                             "|| matrix.runner }}")
+    # The matrix jobs move their two musl Linux entries only: x86_64 to a
+    # large runner, arm64 to an arm64 one. A prerelease run's other entries
+    # (gnu, the Mac) stay on GitHub, as dedicated is false there.
+    CHECK_RUNNER = ("${{ needs.changes.outputs.dedicated == 'true' && ("
+                    "matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || "
+                    "matrix.target == 'aarch64-unknown-linux-musl' && needs.changes.outputs.arm64"
+                    ") || matrix.runner }}")
+    RELEASE_BUILD_RUNS_ON = ("${{ needs.changes.outputs.dedicated == 'true' && ("
+                             "matrix.target == 'x86_64-unknown-linux-musl' && "
+                             "fromJSON(needs.changes.outputs.large) || "
+                             "matrix.target == 'aarch64-unknown-linux-musl' && "
+                             "fromJSON(needs.changes.outputs.arm64)"
+                             ") || matrix.runner }}")
+    # macos.yml's check: our Mac's labels, else GitHub's.
+    MAC_RUNNER = "${{ needs.changes.outputs.dedicated == 'true' && needs.changes.outputs.macos || 'macos-26' }}"
     CHECK_YML_RUNS_ON = ("${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) "
                          "|| inputs.runner }}")
-    WORDS = re.compile(r"self-hosted|outputs\.(dedicated|large|small|freebsd)\b")
+    WORDS = re.compile(r"self-hosted|macosx-26|outputs\.(dedicated|large|small|freebsd|freebsd_arm64|arm64|macos)\b")
 
     def setUp(self):
         self.ci = load_workflows()["ci.yml"]
@@ -1142,8 +1155,34 @@ class DedicatedRunnerTests(unittest.TestCase):
                                      "github.event_name == 'push'")
         ids = [s.get("id") for s in changes["steps"]]
         self.assertLess(ids.index("runners"), ids.index("changes"))
-        for name in ("dedicated", "large", "small"):
+        for name in ("dedicated", "large", "small", "arm64"):
             self.assertEqual(changes["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
+
+    def test_macos_yml_runs_the_rule(self):
+        # As ci.yml's changes job, but without NOT_DEDICATED: macos.yml is
+        # never part of a prerelease run, which has its Mac in ci.yml.
+        changes = jobs(load_workflows()["macos.yml"])["changes"]
+        self.assertEqual(changes["runs-on"], "ubuntu-latest")
+        (step,) = [s for s in changes["steps"] if s.get("id") == "runners"]
+        self.assertEqual(step["run"].strip(),
+                         '.github/scripts/dedicated-runners.sh >> "$GITHUB_OUTPUT"')
+        self.assertEqual(step["env"], {
+            "DEDICATED_RUNNERS": "${{ vars.DEDICATED_RUNNERS }}",
+            "DEDICATED_RUNNER_USERS": "${{ vars.DEDICATED_RUNNER_USERS }}"})
+        ids = [s.get("id") for s in changes["steps"]]
+        self.assertLess(ids.index("runners"), ids.index("changes"))
+        self.assertEqual(set(changes["outputs"]), {"code", "scripts", "dedicated", "macos"})
+        for name in ("dedicated", "macos"):
+            self.assertEqual(changes["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
+        self.assertEqual(jobs(load_workflows()["macos.yml"])["check"]["with"]["runner"], self.MAC_RUNNER)
+
+    def test_prerelease_runs_stay_on_github(self):
+        # Only ci.yml is part of a prerelease run, and there the rule is told.
+        for name, wf in load_workflows().items():
+            for job_name, job in jobs(wf).items():
+                for s in job.get("steps", []):
+                    if "dedicated-runners.sh" in s.get("run", "") and name == "ci.yml":
+                        self.assertEqual(s["env"]["NOT_DEDICATED"], "${{ inputs.plan && '1' || '' }}")
 
     def test_changes_and_ci_result_stay_on_github(self):
         # They must run when the dedicated runners are down.
@@ -1158,7 +1197,7 @@ class DedicatedRunnerTests(unittest.TestCase):
                 self.assertIn("changes", job["needs"] if isinstance(job["needs"], list)
                               else [job["needs"]])
 
-    def test_matrix_jobs_move_x86_64_linux_only(self):
+    def test_matrix_jobs_move_musl_linux_only(self):
         self.assertEqual(jobs(self.ci)["check"]["with"]["runner"], self.CHECK_RUNNER)
         self.assertEqual(jobs(self.ci)["release-build"]["runs-on"], self.RELEASE_BUILD_RUNS_ON)
 
@@ -1176,14 +1215,40 @@ class DedicatedRunnerTests(unittest.TestCase):
         linux = make["run"].split('if [ "$RUNNER_OS" = "macOS" ]')[1].split("else", 1)[1]
         self.assertLess(linux.index("unmount_volumes"), linux.index("mkdir irfat32 irexfat"))
         (done,) = [s for s in steps if s.get("name") == "Unmount the FAT32 and exFAT volumes"]
-        self.assertEqual(done["if"], "always() && runner.os == 'Linux'")
+        # On GitHub's Macs, which are wiped, nothing changes.
+        self.assertEqual(done["if"], "always() && (runner.os == 'Linux' || runner.environment == 'self-hosted')")
         self.assertGreater(steps.index(done), names.index("Format, clippy and tests"))
         for run in (make["run"], done["run"]):
             self.assertIn("sudo umount", run)
 
+    def test_mac_volumes_are_detached_on_a_long_lived_mac(self):
+        # A dedicated Mac is not wiped either: a volume a job that died left
+        # attached would take /Volumes/IRFAT32, and the new one would get
+        # "/Volumes/IRFAT32 1", so the tests would run on the old one.
+        steps = jobs(load_workflows()["check.yml"])["check"]["steps"]
+        names = [s.get("name") for s in steps]
+        make = steps[names.index("Make FAT32 and exFAT volumes for the tests on them")]
+        mac = make["run"].split('if [ "$RUNNER_OS" = "macOS" ]')[1].split("else", 1)[0]
+        self.assertLess(mac.index("detach_volumes"), mac.index("hdiutil create"))
+        self.assertIn('hdiutil detach -force "$v"', mac)
+        self.assertLess(mac.index("rm -f irfat32.dmg irexfat.dmg"), mac.index("hdiutil create"))
+        (done,) = [s for s in steps if s.get("name") == "Unmount the FAT32 and exFAT volumes"]
+        self.assertIn('hdiutil detach -force "$v"', done["run"])
+
+    def test_tool_installs_work_on_a_long_lived_mac(self):
+        steps = {s.get("name"): s for s in jobs(load_workflows()["check.yml"])["check"]["steps"]}
+        # Homebrew's rsync stays on a dedicated Mac: no reinstall, which
+        # would update Homebrew and maybe rsync in the middle of a job.
+        rsync = steps["Install rsync (reference implementation for the comparison test)"]["run"]
+        self.assertIn("brew list --versions rsync > /dev/null || brew install rsync", rsync)
+        # pandoc unpacks over a copy an earlier job left, without asking.
+        pandoc = steps["Install pandoc and mandoc (to build the man pages)"]["run"]
+        self.assertIn('unzip -oq "$RUNNER_TEMP/$f" -d "$RUNNER_TEMP"', pandoc)
+
     def test_no_other_job_uses_the_dedicated_runners(self):
         allowed = {("ci.yml", name) for name in (*self.MOVED, "changes", "check", "release-build")}
-        allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd")}
+        allowed |= {("check.yml", "check"), ("freebsd.yml", "runners"), ("freebsd.yml", "freebsd"),
+                    ("macos.yml", "changes"), ("macos.yml", "check")}
         for wf_name, wf in load_workflows().items():
             for name, job in jobs(wf).items():
                 if (wf_name, name) in allowed:
@@ -1938,14 +2003,39 @@ class FreeBsdTests(unittest.TestCase):
         self.assertEqual(caller["uses"], "./.github/workflows/freebsd.yml")
         self.assertIs(caller["with"]["allow-failure"], True)
 
-    def test_x86_64_only(self):
-        # Not arm64: no GitHub runner runs an arm64 VM without emulating
-        # it (#696, ADR-0043).
+    def matrices(self):
+        """The build's two lists, (on the dedicated runners, in GitHub's VM)."""
+        include = jobs(load_workflows()["freebsd.yml"])["freebsd"]["strategy"]["matrix"]["include"]
+        m = re.fullmatch(r"\$\{\{ fromJSON\(needs\.runners\.outputs\.dedicated == 'true' && "
+                         r"'(.*)' \|\| '(.*)'\) \}\}", include)
+        self.assertIsNotNone(m, include)
+        return [json.loads(g) for g in m.groups()]
+
+    def test_arm64_only_on_the_dedicated_runners(self):
+        # In GitHub's VM x86_64 only: no GitHub runner runs an arm64 VM
+        # without emulating it (#696, ADR-0043). So a call from
+        # prerelease-extra.yml, which always takes the VM, builds what it
+        # did; the released arm64 tarball stays cross-built there. Our arm64
+        # FreeBSD runners build it natively, at full speed
+        # (ADR-0069-dedicated-arm64-runners).
+        dedicated, github = self.matrices()
+        self.assertEqual({e["arch"]: e["target"] for e in github}, {"x86_64": "x86_64-unknown-freebsd"})
+        self.assertEqual({e["arch"]: e["target"] for e in dedicated},
+                         {"x86_64": "x86_64-unknown-freebsd", "aarch64": "aarch64-unknown-freebsd"})
+        self.assertEqual(dedicated[0], github[0])
         job = jobs(self.wf())["freebsd"]
-        self.assertEqual({e["arch"]: e["target"] for e in job["strategy"]["matrix"]["include"]},
-                         {"x86_64": "x86_64-unknown-freebsd"})
-        self.assertEqual(job["runs-on"], dedicated_runs_on("freebsd", "ubuntu-26.04", "runners"))
+        self.assertEqual(job["runs-on"], (
+            "${{ needs.runners.outputs.dedicated == 'true' && ("
+            "matrix.arch == 'x86_64' && fromJSON(needs.runners.outputs.freebsd) || "
+            "matrix.arch == 'aarch64' && fromJSON(needs.runners.outputs.freebsd_arm64)"
+            ") || 'ubuntu-26.04' }}"))
         self.assertIs(job["strategy"]["fail-fast"], False)
+        # Each arch has its own job name and artifacts.
+        self.assertIn("${{ matrix.arch }}", job["name"])
+        names = [s["with"]["name"] for s in job["steps"] if step_uses(s, "actions/upload-artifact")]
+        self.assertTrue(names)
+        for name in names:
+            self.assertRegex(name, r"\$\{\{ matrix\.(arch|target) \}\}")
         self.assertEqual(job["continue-on-error"], "${{ inputs.allow-failure || false }}")
 
     def test_read_only_and_time_limited(self):
@@ -1953,7 +2043,7 @@ class FreeBsdTests(unittest.TestCase):
         job = jobs(self.wf())["freebsd"]
         self.assertNotIn("permissions", job)
         self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
-        for e in job["strategy"]["matrix"]["include"]:
+        for e in [e for m in self.matrices() for e in m]:
             self.assertIsInstance(e["minutes"], int)
             self.assertLessEqual(e["minutes"], 60)
 
@@ -1982,7 +2072,9 @@ class FreeBsdTests(unittest.TestCase):
         self.assertEqual(job["runs-on"], "ubuntu-latest")
         self.assertNotIn("permissions", job)  # the workflow's: contents: read
         self.assertLessEqual(job["timeout-minutes"], 10)
-        self.assertEqual(set(job["outputs"]), {"dedicated", "freebsd"})
+        self.assertEqual(set(job["outputs"]), {"dedicated", "freebsd", "freebsd_arm64"})
+        for name in job["outputs"]:
+            self.assertEqual(job["outputs"][name], f"${{{{ steps.runners.outputs.{name} }}}}")
         (checkout,) = [s for s in job["steps"] if step_uses(s, "actions/checkout")]
         # The rule of this workflow's own commit, not of the ref it builds.
         self.assertEqual(checkout["with"], {"persist-credentials": False})
@@ -2010,7 +2102,8 @@ class FreeBsdTests(unittest.TestCase):
         for s in self.steps():
             self.assertNotRegex(s.get("run", ""), r"\b(sudo|chown|su)\b", s.get("name"))
 
-    def run_here(self, installed, uid="1001", build="exit 0"):
+    def run_here(self, installed, uid="1001", build="exit 0", machine="amd64",
+                 target="x86_64-unknown-freebsd"):
         """Runs `freebsd-vm.sh --here` in a small checkout, with stand-ins for
         FreeBSD's programs. Returns the result, the checkout and the calls."""
         d = tempfile.mkdtemp()
@@ -2028,7 +2121,7 @@ class FreeBsdTests(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh"), script)
         shutil.copy(os.path.join(ROOT, "rust-toolchain.toml"), checkout)
         calls = os.path.join(d, "calls")
-        program(os.path.join(bin_, "uname"), "echo amd64")
+        program(os.path.join(bin_, "uname"), f"echo {machine}")
         program(os.path.join(bin_, "id"), f"echo {uid}")
         program(os.path.join(bin_, "pkg"), f'echo "pkg $*" >> "{calls}"\n'
                 f'[ "$1 $2" = "info -e" ] || exit 9\ncase " {" ".join(installed)} " in *" $3 "*) ;; *) exit 1 ;; esac')
@@ -2036,7 +2129,7 @@ class FreeBsdTests(unittest.TestCase):
             program(os.path.join(bin_, name), "exit 0")
         for name in ("sudo", "su", "chown", "pw", "kldload", "sysctl"):
             program(os.path.join(bin_, name), f'echo "{name} $*" >> "{calls}"; exit 9')
-        tarball = "target/distrib/irsync-x86_64-unknown-freebsd.tar.xz"
+        tarball = f"target/distrib/irsync-{target}.tar.xz"
         program(os.path.join(checkout, "tools", "ci.sh"),
                 'mkdir -p target/distrib "$IRSYNC_CI_MONITOR_DIR"\n'
                 f'echo tarball > {tarball}; echo sum > {tarball}.sha256\n'
@@ -2069,6 +2162,17 @@ class FreeBsdTests(unittest.TestCase):
             with open(os.path.join(checkout, "freebsd-monitor", name)) as f:
                 self.assertEqual(f.read(), want)
         # Every package is looked for, and nothing else is asked of the system.
+        self.assertEqual(calls.splitlines(), [f"pkg info -e {p}" for p in self.packages()])
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_here_builds_arm64(self):
+        # FreeBSD calls aarch64 arm64 (uname -m).
+        r, checkout, calls = self.run_here(self.packages(), machine="arm64",
+                                           target="aarch64-unknown-freebsd")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(checkout, "freebsd-out"))),
+                         ["irsync-aarch64-unknown-freebsd.tar.xz",
+                          "irsync-aarch64-unknown-freebsd.tar.xz.sha256"])
         self.assertEqual(calls.splitlines(), [f"pkg info -e {p}" for p in self.packages()])
 
     @unittest.skipIf(os.name == "nt", "a POSIX shell script")
@@ -2443,7 +2547,8 @@ class ReleaseExtraTests(unittest.TestCase):
         upload = bsd["steps"][names.index("Upload the tarball")]
         self.assertNotIn("if", upload)
         kept.add(upload["with"]["name"].removeprefix("irsync-"))
-        matrix = jobs(load_workflows()["freebsd.yml"])["freebsd"]["strategy"]["matrix"]["include"]
+        # A call from here always takes GitHub's VM: x86_64 only.
+        _, matrix = FreeBsdTests.matrices(self)
         kept |= {m["target"] for m in matrix}
         self.assertEqual(kept, self.extra_targets())
 

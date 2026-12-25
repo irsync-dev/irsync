@@ -5,6 +5,7 @@ pub mod bin;
 pub use bin::{irsync_command, StateHome};
 pub mod fixture;
 pub mod limit;
+pub mod relay;
 #[allow(unused_imports)] // used by most test files, not all
 pub use limit::within30;
 

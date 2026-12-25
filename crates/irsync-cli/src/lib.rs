@@ -9,5 +9,6 @@ pub mod cli;
 pub mod program;
 pub mod service;
 pub mod ssh;
+pub mod update;
 
 pub use program::main;

@@ -61,6 +61,7 @@ macro_rules! say_out {
 
 // After the macros above, which it uses.
 mod setup;
+mod update;
 
 pub fn main() {
     let mut args = Args::parse();
@@ -108,6 +109,15 @@ pub fn main() {
         }
         Some(Command::Show(s)) => std::process::exit(show::run(s, log, files)),
         Some(Command::Setup(a)) => std::process::exit(setup::run(a, log, files)),
+        Some(Command::Update(a)) => {
+            if a.host.is_some() {
+                refuse_unless(
+                    Platform::CURRENT.onboards_over_ssh(),
+                    "updating a server over ssh",
+                );
+            }
+            std::process::exit(update::run(a, log, files))
+        }
         Some(Command::Man(m)) => {
             std::process::exit(irsync_man::run(m, irsync_man::Page::Irsync, "irsync"))
         }
@@ -714,6 +724,16 @@ fn run_pair_code(
     )
 }
 
+/// Asks `question` on the terminal; `yes` (`--yes`) agrees to it unasked.
+/// `None`: there is no terminal to ask on.
+fn offer(question: &str, yes: bool) -> Option<bool> {
+    if yes {
+        return Some(true);
+    }
+    let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    terminal.then(|| setup::ask_yes_no(&format!("{question} [y/n] "), None))
+}
+
 /// `irsync pair HOST`: sets the server up over ssh and saves it.
 fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs) -> i32 {
     let log = LogWriter::new();
@@ -760,17 +780,7 @@ fn run_pair(a: &PairArgs, opts: &SyncOptions, quiet: LogArgs, files: &FilesArgs)
                 )?,
             };
             let host = &t.host;
-            // An offer is a question on the terminal; --yes agrees to it.
-            let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-            let mut ask = |q: &str| {
-                if a.yes {
-                    Some(true)
-                } else if terminal {
-                    Some(setup::ask_yes_no(&format!("{q} [y/n] "), None))
-                } else {
-                    None
-                }
-            };
+            let mut ask = |q: &str| offer(q, a.yes);
             let o = crate::ssh::onboard::onboard(
                 &paths,
                 &rsh,
