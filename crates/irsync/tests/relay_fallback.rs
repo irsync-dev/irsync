@@ -35,6 +35,9 @@ use tokio::sync::Notify;
 /// connection.
 const DIRECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long the first connection has to come up on the direct path.
+const DIRECT_LIMIT: Duration = Duration::from_secs(20);
+
 /// The test relay, a daemon and a client that reach each other over both
 /// it and a switchboard, and the push's directories.
 struct Rig {
@@ -168,10 +171,10 @@ impl Rig {
         redials: Arc<AtomicU32>,
     ) -> anyhow::Result<Outcome> {
         // The first dial goes to both addresses, and the first answer
-        // decides the path: hold the relay back, so that it is the
-        // switchboard's. A first connection on the relay would fail for
-        // good, as no session was acknowledged yet.
-        self.relay.stall(Duration::from_secs(1));
+        // decides the path: hold the relay back until the switchboard's is
+        // up. A first connection on the relay would fail for good, as no
+        // session was acknowledged yet.
+        let mut held = Some(self.relay.hold(DIRECT_LIMIT));
         let hello = Harness::hello(Flow::Push);
         let mut local = Harness::side_for(self.local.path(), self.client_state.path());
         local.hooks = hooks;
@@ -197,10 +200,12 @@ impl Rig {
             local,
             &archive_opts(),
             ropts,
-            move |s| {
-                if matches!(s, ConnState::Reconnecting { .. }) {
+            move |s| match s {
+                ConnState::Direct => drop(held.take()),
+                ConnState::Reconnecting { .. } => {
                     redials.fetch_add(1, SeqCst);
                 }
+                _ => {}
             },
         )
         .await
@@ -254,6 +259,39 @@ async fn within<F: std::future::Future>(limit: Duration, what: &str, fut: F) -> 
         .unwrap_or_else(|_| panic!("{what}: gave up after {limit:?}"))
 }
 
+/// Runs `push` while `watch` acts on it, and returns what both gave. A push
+/// that ends before `watch` is done with it fails the test at once, with its
+/// result: `watch` would only run into its own limit, and hide it.
+async fn alongside<T>(
+    push: impl std::future::Future<Output = anyhow::Result<Outcome>>,
+    watch: impl std::future::Future<Output = T>,
+) -> (anyhow::Result<Outcome>, T) {
+    let mut push = std::pin::pin!(push);
+    let seen = tokio::select! {
+        biased;
+        seen = watch => seen,
+        out = &mut push => panic!("the push ended too early: {out:?}"),
+    };
+    (push.await, seen)
+}
+
+/// The rig's first connection comes up on the direct path even where that
+/// takes long, as on a busy machine (#1182).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_direct_path_still_comes_first() {
+    let rig = Rig::new().await;
+    rig.seed();
+    for port in rig.ports {
+        rig.board.cut(port, Duration::from_secs(2));
+    }
+    let redials = Arc::new(AtomicU32::new(0));
+    let push = rig.push(SideHooks::default(), Duration::from_secs(60), redials);
+    let out = within(Duration::from_secs(60), "the push", push)
+        .await
+        .expect("the push runs over the direct path");
+    assert_eq!(out.reconnects, 0, "{out:?}");
+}
+
 /// The direct path drops just as `b.bin`'s data starts out. Once it has
 /// heard nothing for 10 s, the client closes the connection, before iroh
 /// would move it onto the relay (15 s), and redials; when the direct path
@@ -291,7 +329,7 @@ async fn push_resumes_after_its_direct_path_returns() {
         (relayed, redial_at - cut_at)
     };
     let (out, (relayed, closed_after)) = within(Duration::from_secs(120), "the push", async {
-        tokio::join!(push, watch)
+        alongside(push, watch).await
     })
     .await;
     let out = out.expect("the push resumes over the direct path");
@@ -340,7 +378,7 @@ async fn push_fails_at_the_outage_limit_when_no_direct_path_returns() {
         Instant::now()
     };
     let (out, cut_at) = within(Duration::from_secs(120), "the push", async {
-        tokio::join!(push, cut)
+        alongside(push, cut).await
     })
     .await;
     let err = format!("{:#}", out.expect_err("no direct path: the push must fail"));
@@ -386,8 +424,9 @@ async fn no_stream_data_crosses_the_relay() {
         drop(server);
         relayed
     });
-    relay.stall(Duration::from_secs(1));
+    let held = relay.hold(DIRECT_LIMIT);
     let conn = client.connect(addr, ALPN).await.unwrap();
+    drop(held);
     let mut send = conn.open_uni().await.unwrap();
     send.write_all(b"before the cut").await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -421,7 +460,9 @@ async fn no_stream_data_crosses_the_relay() {
         0,
         "sent over the relay"
     );
-    let received = within(Duration::from_secs(30), "the server", served)
+    // The close is lost on the dead path, so the server sees the connection
+    // end only by its idle limit, 30 s after the last packet.
+    let received = within(Duration::from_secs(60), "the server", served)
         .await
         .unwrap();
     assert_eq!(received, 0, "received over the relay");
