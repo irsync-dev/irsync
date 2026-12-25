@@ -626,7 +626,7 @@ These have no rsync counterpart.
 
 --parallel N
 
-  Data streams a push keeps open at once, across all files. Default: parallel
+  Data streams a push sends on at once, across all files. Default: parallel
   from the server entry, else from [defaults], else 256. A pull uses the
   daemon's 256. See “Files in flight and streams” in the book.
 

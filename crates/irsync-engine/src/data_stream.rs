@@ -38,12 +38,12 @@ use crate::platform::clone::Cloned;
 use crate::scan::ScanItem;
 use crate::telemetry::meter::{Activity, Counter, Meter};
 
-/// Data streams a sender keeps open at once. Each waits a round trip for
-/// the peer's acknowledgement after its last byte, so on a long link this
-/// bounds files per round trip; from a cold spinning disk it is also the
-/// reads in flight (decisions 8 and 19 of
-/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`). The receiver
-/// accepts 256 at once (`net::endpoint`), so more would only wait.
+/// Data streams a sender keeps sending on at once. A stream gives its slot
+/// back once its data is sent, without waiting the round trip for the peer's
+/// acknowledgement; the peer allows up to `net::endpoint::MAX_UNI_STREAMS`
+/// open streams, which covers those still waiting. From a cold spinning disk
+/// this is also the reads in flight (decisions 8 and 19 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const DEFAULT_PARALLEL: usize = 256;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
 
@@ -400,7 +400,7 @@ impl Sender {
                 sent.clone(),
             );
             tasks.spawn(async move {
-                let _permit = permit;
+                let mut permit = Some(permit);
                 if cancelled.load(Ordering::SeqCst) {
                     return Ok(());
                 }
@@ -417,6 +417,7 @@ impl Sender {
                         r,
                         &bases,
                         &sent,
+                        &mut permit,
                     )
                     .await;
                 drop(active);
@@ -565,6 +566,7 @@ impl Inner {
         r: Range,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         // Never follow a symlink swapped in since the file was listed, as
@@ -585,7 +587,7 @@ impl Inner {
         let _open = self.meter.get().map(|m| m.hold("irsync_streams_open"));
         let res = self
             .write_range(
-                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent,
+                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent, permit,
             )
             .await;
         match res {
@@ -625,6 +627,7 @@ impl Inner {
         first: Vec<u8>,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         let skip = u64::from(r.skip);
@@ -706,6 +709,13 @@ impl Inner {
         // peer that answers anything acknowledges this data too; a dead one
         // ends the connection (QUIC idle timeout, `--idle-timeout`), which ends
         // this wait with an error.
+        // The data is sent: give the slot back now, not once it is
+        // acknowledged. Waiting for the acknowledgement held each slot about a
+        // round trip longer than the sending took, which on a long link capped
+        // a push of small files at about `--parallel` files per round trip
+        // (#1111). The stream itself stays open until the wait below ends; the
+        // peer's stream limit (`MAX_UNI_STREAMS`) bounds those.
+        permit.take();
         let acking = Counted::new(&self.acking);
         let stopped = send.stopped().await;
         drop(acking);

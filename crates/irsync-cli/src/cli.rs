@@ -1409,7 +1409,7 @@ pub struct ServerAddArgs {
     /// stored list).
     #[arg(long, value_name = "ADDR")]
     pub address: Vec<HostPort>,
-    /// Data streams a push to this server keeps open at once (default:
+    /// Data streams a push to this server sends on at once (default:
     /// `[defaults]`'s, else 256).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub parallel: Option<u32>,
@@ -1942,7 +1942,7 @@ pub struct SyncArgs {
     /// Print rsync's per-file change summary (the itemize codes).
     #[arg(short = 'i', long)]
     pub itemize_changes: bool,
-    /// Data streams a push keeps open at once (default: `parallel` from the
+    /// Data streams a push sends on at once (default: `parallel` from the
     /// server entry or `[defaults]`, else 256).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub parallel: Option<u32>,

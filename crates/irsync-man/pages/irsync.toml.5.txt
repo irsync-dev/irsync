@@ -215,7 +215,7 @@ identity
 
 parallel
 
-  Default: 256. Data streams a push keeps open at once; at least 1. Flag:
+  Default: 256. Data streams a push sends on at once; at least 1. Flag:
   --parallel.
 
 reconnect
@@ -375,8 +375,8 @@ pq_key_exchange
 
 parallel
 
-  Default: [defaults]'s. Data streams a push to this server keeps open at
-  once; at least 1.
+  Default: [defaults]'s. Data streams a push to this server sends on at once;
+  at least 1.
 
 reconnect
 

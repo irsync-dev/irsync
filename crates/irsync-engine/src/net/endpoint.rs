@@ -255,6 +255,12 @@ fn ack_frequency_for(
 /// Bytes each stream may receive ahead of what the application has read.
 const STREAM_WINDOW: u32 = 8 * MIB;
 
+/// Data streams a peer may have open towards us at once. A sender frees a
+/// `--parallel` slot once a stream's data is sent, while the stream itself
+/// stays open about a round trip longer, until we acknowledge it; this limit,
+/// four times the default of `--parallel`, leaves room for those (#1111).
+pub const MAX_UNI_STREAMS: u32 = 1024;
+
 /// QUIC transport tuned for bulk transfer: 60 s idle, 5 s keep-alive, large
 /// windows, the congestion controller `congestion`, and an ACK for every
 /// packet asked of the peer (see [`acks`]).
@@ -281,7 +287,7 @@ fn transport_config_with(
         .receive_window(VarInt::from_u32(64 * MIB))
         .stream_receive_window(VarInt::from_u32(stream_window))
         .send_window(64 * u64::from(MIB))
-        .max_concurrent_uni_streams(VarInt::from_u32(256))
+        .max_concurrent_uni_streams(VarInt::from_u32(MAX_UNI_STREAMS))
         .max_concurrent_bidi_streams(VarInt::from_u32(8))
         .congestion_controller_factory(controller)
         .ack_frequency_config(acks)
