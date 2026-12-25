@@ -13,7 +13,7 @@ use irsync_engine::platform::Platform;
 use super::{file_paths, finish, offer};
 use crate::cli::{FilesArgs, LogArgs, UpdateArgs};
 use crate::ssh::{client, onboard, pair, release};
-use crate::update::{judge, newest_stable, pick, Verdict, Version};
+use crate::update::{judge, newest, pick, Channel, Verdict, Version};
 
 pub fn run(a: &UpdateArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     finish(
@@ -25,14 +25,29 @@ pub fn run(a: &UpdateArgs, log: LogArgs, files: &FilesArgs) -> i32 {
     )
 }
 
-/// This irsync's version, and the version to install.
-fn versions() -> anyhow::Result<(Version, Version)> {
+/// The channel flag given, as typed.
+fn channel_flag(a: &UpdateArgs) -> &'static str {
+    match (a.beta, a.alpha) {
+        (_, true) => " --alpha",
+        (true, _) => " --beta",
+        _ => "",
+    }
+}
+
+/// This irsync's version, the version to install, and the channel it was
+/// looked for on: the flag's, else the one this irsync came from.
+fn versions(a: &UpdateArgs) -> anyhow::Result<(Version, Version, Channel)> {
     let mine = BuildInfo::current().version;
     let mine = Version::parse(&mine).with_context(|| format!("{mine} is not a version"))?;
-    let stable = newest_stable(&release::list()?)
+    let channel = match (a.beta, a.alpha) {
+        (_, true) => Channel::Alpha,
+        (true, _) => Channel::Beta,
+        _ => Channel::of(&mine),
+    };
+    let newest = newest(&release::list()?, channel)
         .map_err(|e| anyhow!("GitHub's list of releases cannot be read: {e}"))?;
-    let target = pick(&mine, stable);
-    Ok((mine, target))
+    let target = pick(&mine, newest);
+    Ok((mine, target, channel))
 }
 
 /// Asks before anything changes; an error unless the answer is yes.
@@ -73,12 +88,13 @@ fn here(a: &UpdateArgs, log: LogArgs) -> anyhow::Result<()> {
             place.display()
         );
     }
-    let (mine, target) = versions()?;
+    let (mine, target, channel) = versions(a)?;
     if judge(Some(&mine), &target, true, a.force) == Verdict::UpToDate {
         say!(
             log,
-            "irsync: this machine is up to date: it runs irsync {}, and no stable release is newer",
-            *LONG_VERSION
+            "irsync: this machine is up to date: it runs irsync {}, and no {} is newer",
+            *LONG_VERSION,
+            channel.releases()
         );
         return Ok(());
     }
@@ -118,7 +134,7 @@ fn server(a: &UpdateArgs, host: &str, log: LogArgs, files: &FilesArgs) -> anyhow
         None => onboard::check_dest(&t.dest)?,
     }
     let (host, dest) = (&t.host, &t.dest);
-    let (mine, target) = versions()?;
+    let (mine, target, _) = versions(a)?;
     let rsh = client::Rsh::from_opts(a.rsh.as_deref());
     let p = client::probe(&rsh, dest)?;
     let Some(there) = &p.installed else {
@@ -157,8 +173,9 @@ fn server(a: &UpdateArgs, host: &str, log: LogArgs, files: &FilesArgs) -> anyhow
     if target > mine {
         say!(
             log,
-            "irsync: {host} is now newer than this irsync ({mine}): run `irsync update` here too, \
-             or the two may not be able to talk"
+            "irsync: {host} is now newer than this irsync ({mine}): run `irsync update{}` here \
+             too, or the two may not be able to talk",
+            channel_flag(a)
         );
     }
     Ok(())

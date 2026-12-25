@@ -611,8 +611,9 @@ a passphrase.
 ### irsync update
 
 ```text
-irsync update [--yes] [--force] [-q]
-irsync update [--yes] [--force] [--rsh CMD] [-q] HOST
+irsync update [--beta | --alpha] [--yes] [--force] [-q]
+irsync update [--beta | --alpha] [--yes] [--force] [-q]
+              [--rsh CMD] HOST
 ```
 
 Updates irsync: on this machine, or with `HOST` on that server, over ssh.
@@ -620,11 +621,18 @@ Updates irsync: on this machine, or with `HOST` on that server, over ssh.
 [irsync pair](#irsync-pair). `irsync update HOST` is not available on
 Windows yet.
 
-It installs the newest stable release. When the irsync you run is newer
-than that, a beta for example, it takes the version of that irsync instead:
-this machine is then up to date, and a server gets the same version as this
-machine. It never moves this machine to a newer beta; run the install
-script with `--beta` for that.
+It installs the newest release on a channel, the same three the install
+script has. Without a flag, that is the channel of the irsync you run:
+
+- a stable irsync looks at stable releases only;
+- a beta looks at betas and stable releases, so it moves to the stable
+  release once that is the newest, and stays on stable from then on;
+- an alpha looks at every release.
+
+`--beta` and `--alpha` choose the channel instead. For a server, too, the
+irsync you run decides, not the one on the server. When no release on the
+channel is newer than the irsync you run, this machine is up to date, and a
+server gets the same version as this machine.
 
 Before it changes anything it says which version is there and asks.
 `--yes` skips the question. With no terminal to ask on and no `--yes`, it
@@ -649,6 +657,8 @@ update this machine too, or the two may not be able to talk.
 
 | Flag | Meaning |
 | --- | --- |
+| `--beta` | Take the newest beta or stable release. |
+| `--alpha` | Take the newest release of any kind. |
 | `--yes`, `-y` | Do not ask. |
 | `--force`, `-f` | Install even when that version is there already, or a newer one (a downgrade). On this machine, also when the install script did not put this irsync there: the release then goes beside it, where the install script puts it. Still asks, unless `--yes` is given. |
 | `--rsh CMD` | The remote shell, as for `irsync pair`. Only with `HOST`. |

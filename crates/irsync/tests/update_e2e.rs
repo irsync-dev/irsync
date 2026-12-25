@@ -168,7 +168,7 @@ fn setups(home: &Path) -> Vec<String> {
 #[test]
 fn a_newer_stable_release_is_installed_here() {
     let Some(target) = this_target() else { return };
-    let w = World::new(&["v100.0.0-beta.1", "v99.0.0", "v0.0.1"]);
+    let w = World::new(&["v100.0.0-alpha.1", "v99.0.0", "v0.0.1"]);
     w.publish(NEW, target, "a");
     let err = w.ok(&["--yes"]);
     assert!(has(w.here.path(), NEW), "{err}");
@@ -189,13 +189,41 @@ fn without_a_terminal_and_yes_nothing_changes_here() {
 }
 
 #[test]
-fn no_newer_stable_release_is_up_to_date() {
-    for tags in [&[][..], &["v0.0.1", "v99.0.0-beta.1"]] {
+fn no_newer_release_is_up_to_date() {
+    for tags in [&[][..], &["v0.0.1", "v99.0.0-alpha.1"]] {
         let w = World::new(tags);
         let err = w.ok(&[]);
         assert!(err.contains("up to date"), "{tags:?}: {err}");
         assert!(setups(w.here.path()).is_empty());
     }
+}
+
+/// `--beta` and `--alpha` look at more releases, here and for a server.
+#[test]
+fn a_channel_flag_picks_a_newer_pre_release() {
+    let Some(target) = this_target() else { return };
+    for (flag, version) in [("--beta", "100.0.0-beta.1"), ("--alpha", "101.0.0-alpha.1")] {
+        let w = World::new(&["v101.0.0-alpha.1", "v100.0.0-beta.1", "v99.0.0"]);
+        w.publish(version, target, "a");
+        w.server_has("irsync 0.0.1 (old)");
+        let err = w.ok(&[flag, "--yes"]);
+        assert!(has(w.here.path(), version), "{flag}: {err}");
+        // The stand-in is no irsync to run: go on with the real one.
+        let mut w = w;
+        w.program = built(w.here.path());
+        let err = w.ok(&[flag, "--yes", "myserver"]);
+        assert!(has(w.server.path(), version), "{flag}: {err}");
+    }
+}
+
+/// The message names the releases it looked at.
+#[test]
+fn up_to_date_names_the_channel() {
+    let w = World::new(&["v0.0.1"]);
+    let err = w.ok(&["--beta"]);
+    assert!(err.contains("no beta or stable release is newer"), "{err}");
+    let err = w.ok(&["--alpha"]);
+    assert!(err.contains("no release is newer"), "{err}");
 }
 
 #[test]

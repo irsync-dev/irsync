@@ -191,7 +191,8 @@ Examples:
 Examples:
   irsync update                           # this machine
   irsync update myserver                  # a server, over ssh
-  irsync update --yes myserver            # without a question";
+  irsync update --yes myserver            # without a question
+  irsync update --beta                    # from a stable release to a beta";
 
     pub const REMOTE: &str = "\
 Examples:
@@ -887,8 +888,8 @@ pub enum Command {
     /// build.
     Setup(SetupArgs),
     /// Update irsync on this machine, or on a server over ssh, to the
-    /// newest stable release, or to this irsync's own version when that is
-    /// newer. Asks first, keeps the machine's roles and restarts its
+    /// newest release on this irsync's channel (stable, beta or alpha), or
+    /// to its own version when that is newer. Asks first, keeps the machine's roles and restarts its
     /// daemon on the new build.
     #[command(after_help = examples::UPDATE)]
     Update(UpdateArgs),
@@ -1616,6 +1617,13 @@ pub struct UpdateArgs {
     /// whitespace like rsync's `-e`.
     #[arg(long, value_name = "CMD", requires = "host")]
     pub rsh: Option<String>,
+    /// Take the newest beta or stable release. Default: the channel of
+    /// this irsync, so a beta follows betas without it.
+    #[arg(long)]
+    pub beta: bool,
+    /// Take the newest release of any kind, alphas included.
+    #[arg(long, conflicts_with = "beta")]
+    pub alpha: bool,
     /// Update without asking. Without a terminal, and without --yes,
     /// update stops and changes nothing.
     #[arg(long, short = 'y')]
