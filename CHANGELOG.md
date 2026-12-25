@@ -31,6 +31,9 @@ the next release is prepared: then rename it to that version, such as
   and `fileset completions SHELL` print the script, the install scripts turn
   it on, and the deb, rpm and Homebrew packages install it for bash, zsh and
   fish. [#367]
+- Tab in `irsync` also completes the names in your config file: saved
+  servers (`my<Tab>` gives `myserver:`), clients and exports, and the keys
+  of `irsync config`. Flags are offered once you type a `-`. [#967]
 
 ## v0.1.0-beta.11
 
