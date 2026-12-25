@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-cli`, `area:client`
 - **Issues:** [#967](https://github.com/irsync-dev/irsync/issues/967)
-- **Pull requests:** none yet
+- **Pull requests:** [#1178](https://github.com/irsync-dev/irsync/pull/1178)
 - **Supersedes:** none. It extends decision 1 of
   [ADR-0054](ADR-0054-shell-path-and-completion.md), which left this for
   later.
