@@ -5,6 +5,33 @@ what to do when upgrading, and what was fixed. The newest release is on top.
 Each section is also the top of that release's notes on GitHub, where the
 full list of changes follows it.
 
+## Next release
+
+<!-- A temporary heading. Notes that must not be forgotten collect here until
+the next release is prepared: then rename it to that version, such as
+`## v1.2.3`, and write the rest of the section. -->
+
+### Upgrading
+
+- The install scripts now change your shell's startup files. `install.sh`,
+  and the copy `irsync pair` runs on a server, adds one line, below a note,
+  to `~/.bashrc` (`~/.bash_profile` on macOS) or `.zshrc`; fish gets files
+  of its own under `~/.config/fish`. `install.ps1` adds a line to your
+  PowerShell profiles. The line puts `~/.local/bin` on `PATH` and turns on
+  tab completion. To leave the files alone, add `--no-modify-path`
+  (`-NoModifyPath` on Windows) or set `IRSYNC_NO_MODIFY_PATH=1`: the
+  installer then prints the line instead. `--uninstall` (`-Uninstall`) takes
+  it out again. [#367]
+- `irsync pair` has no flag for this. To keep a server's startup files
+  untouched, install irsync there by hand with `--no-modify-path`. [#367]
+
+### New
+
+- Tab completion for bash, zsh, fish and PowerShell. `irsync completions SHELL`
+  and `fileset completions SHELL` print the script, the install scripts turn
+  it on, and the deb, rpm and Homebrew packages install it for bash, zsh and
+  fish. [#367]
+
 ## v0.1.0-beta.11
 
 This release adds `irsync setup`, which makes a machine a client, a server

@@ -207,7 +207,9 @@ branch, before you open the pull request:
    defaults, anything that now refuses to start or fails where it worked
    before, security fixes, and changes to the protocol or to stored state.
 3. Add a section to `CHANGELOG.md`, above the older ones, under the
-   heading `## vX.Y.Z` exactly as the version is written. Start with one or
+   heading `## vX.Y.Z` exactly as the version is written. When the file
+   starts with a `## Next release` section, rename that one instead and keep
+   its lines: notes collect there between releases. Start with one or
    two sentences on what the release is about. Then, each only when it has
    something in it: `### Upgrading` (what to do or know before upgrading,
    first because it matters most), `### New`, `### Fixed`, and one short
