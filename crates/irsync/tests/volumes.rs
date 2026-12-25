@@ -302,6 +302,113 @@ async fn links_onto_exfat_and_fat32() {
     }
 }
 
+/// Two names that differ only by case, from a source that holds both (here
+/// a crafted listing), onto volumes that ignore case: the first arrives and
+/// the second fails against it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_case_pair_onto_refs_exfat_and_fat32() {
+    for (fs, base) in test_volumes() {
+        let h = Harness::new_in(&base).await;
+        let src = tempfile::tempdir().unwrap();
+        fs::write(src.path().join("README"), b"first").unwrap();
+        let mut side = Harness::side_for(src.path(), h.client_state.path());
+        side.hooks.inject_listing = Some(std::sync::Arc::new(|e| {
+            if e.path != b"README" {
+                return Vec::new();
+            }
+            let mut other = e.clone();
+            other.path = b"readme".to_vec();
+            vec![other]
+        }));
+        let out = within60(h.run_side(&opts(&[]), Flow::Push, side))
+            .await
+            .expect("session");
+        let got: Vec<_> = out
+            .errors
+            .iter()
+            .map(|(p, m)| (p.as_bytes(), m.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [(&b"readme"[..], "receiver: differs only by case from README")],
+            "{fs}"
+        );
+        let held = files(h.export.path());
+        assert_eq!(held.len(), 1, "{fs}: {held:?}");
+        assert_eq!((&held[0].0[..], &held[0].1[..]), ("README", &b"first"[..]));
+    }
+}
+
+/// A name with an accent onto exFAT and FAT32 on macOS, which lists it in
+/// another Unicode form (NFD) than it was made with (NFC). The next run
+/// with `--delete` takes the listed name for the source's own: no error,
+/// and nothing is lost, in any mode. A source with both forms: the second
+/// fails, on both runs.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_accent_onto_exfat_and_fat32() {
+    const NFC: &str = "\u{e9}t\u{e9}";
+    const NFD: &str = "e\u{301}te\u{301}";
+    for (fs, base) in test_volumes() {
+        for mode in ["--delete-before", "--delete-during", "--delete-after"] {
+            let h = Harness::new_in(&base).await;
+            let src = tempfile::tempdir().unwrap();
+            fs::create_dir(src.path().join(NFC)).unwrap();
+            fs::write(src.path().join(NFC).join(NFC), b"inside").unwrap();
+            fs::write(src.path().join(format!("{NFC}.txt")), b"text").unwrap();
+            for run in 1..=3 {
+                let side = Harness::side_for(src.path(), h.client_state.path());
+                let out = within60(h.run_side(&opts(&[mode]), Flow::Push, side))
+                    .await
+                    .expect("session");
+                assert!(out.errors.is_empty(), "{fs} {mode} {run}: {:?}", out.errors);
+                let held: Vec<_> = files(h.export.path())
+                    .into_iter()
+                    .map(|(p, b, _)| (p, b))
+                    .collect();
+                assert_eq!(
+                    held,
+                    [
+                        (format!("{NFD}.txt"), b"text".to_vec()),
+                        (format!("{NFD}/{NFD}"), b"inside".to_vec()),
+                    ],
+                    "{fs} {mode} {run}"
+                );
+            }
+        }
+        let h = Harness::new_in(&base).await;
+        let src = tempfile::tempdir().unwrap();
+        fs::write(src.path().join(NFD), b"nfd").unwrap();
+        for run in 1..=2 {
+            let mut side = Harness::side_for(src.path(), h.client_state.path());
+            side.hooks.inject_listing = Some(std::sync::Arc::new(|e| {
+                if e.path != NFD.as_bytes() {
+                    return Vec::new();
+                }
+                let mut other = e.clone();
+                other.path = NFC.as_bytes().to_vec();
+                vec![other]
+            }));
+            let out = within60(h.run_side(&opts(&["--delete"]), Flow::Push, side))
+                .await
+                .expect("session");
+            let got: Vec<_> = out
+                .errors
+                .iter()
+                .map(|(p, m)| (p.as_bytes().to_vec(), m.clone()))
+                .collect();
+            assert_eq!(
+                got,
+                [(
+                    NFC.as_bytes().to_vec(),
+                    format!("receiver: differs only by Unicode form from {NFD}")
+                )],
+                "{fs} {run}"
+            );
+        }
+    }
+}
+
 /// Deletion onto exFAT and FAT32 on macOS, which keeps the extended
 /// attributes of `NAME` in `._NAME` there (#938). In every mode, and both
 /// ways, they stay while `NAME` does and go with it; a stray one goes; with

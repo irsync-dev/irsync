@@ -433,6 +433,10 @@ pub struct SideHooks {
     /// as the one it runs on. Product code never sets it.
     #[cfg(feature = "test-hooks")]
     pub local_family: Option<crate::platform::Platform>,
+    /// Receiver: every directory folds names as this says, not as it does
+    /// (see `Dir::folding`).
+    #[cfg(feature = "test-hooks")]
+    pub folding: Option<crate::platform::Folding>,
     /// Receiver: counts the metadata applications asked to set a mode, an
     /// owner or a group (see `Ctx::apply_opts`).
     #[cfg(feature = "test-hooks")]

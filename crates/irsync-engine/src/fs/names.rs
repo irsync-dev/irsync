@@ -7,8 +7,10 @@
 //! `/`, NUL, `.`, `..` and empty components are refused on every system by
 //! [`RelPath`] itself; this adds what a platform cannot hold beyond that.
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::fs::paths::RelPath;
-use crate::platform::Platform;
+use crate::platform::{Folding, Platform};
 
 /// Why `name` (stored bytes, one component) cannot exist on `platform`, if
 /// it cannot.
@@ -124,6 +126,62 @@ pub fn case_key(name: &[u8]) -> Vec<u8> {
     key
 }
 
+/// A key for the names a directory takes for one (see [`Folding`]): equal
+/// for two such names. Where only case is folded it may be coarser, as
+/// [`case_key`] is, so a match is confirmed with [`same_name`].
+pub fn name_key(name: &[u8], folding: Folding) -> Vec<u8> {
+    if folding.forms && name.is_ascii() {
+        // One form only, and a case fold of single characters.
+        return if folding.case {
+            name.to_ascii_lowercase()
+        } else {
+            name.to_vec()
+        };
+    }
+    match (folding.forms, std::str::from_utf8(name)) {
+        (true, Ok(s)) if folding.case => s
+            .nfd()
+            .flat_map(fold_full)
+            .nfd()
+            .collect::<String>()
+            .into_bytes(),
+        (true, Ok(s)) => s.nfd().collect::<String>().into_bytes(),
+        (false, _) if folding.case => case_key(name),
+        _ => name.to_vec(),
+    }
+}
+
+/// Whether a directory that folds names as `folding` says takes `a` and
+/// `b` for one name.
+pub fn same_name(a: &[u8], b: &[u8], folding: Folding) -> bool {
+    if folding.case && !folding.forms {
+        same_ignoring_case(a, b)
+    } else {
+        a == b || name_key(a, folding) == name_key(b, folding)
+    }
+}
+
+/// Whether `a` and `b` are the same but for their Unicode form.
+pub fn same_but_form(a: &[u8], b: &[u8]) -> bool {
+    let forms = Folding {
+        case: false,
+        forms: true,
+    };
+    same_name(a, b, forms)
+}
+
+/// `c` with its case folded in full, as APFS does: `ß` and `ẞ` become
+/// `ss`. A dotless `ı` stays apart from `i`, whose uppercase it shares.
+fn fold_full(c: char) -> impl Iterator<Item = char> {
+    let dotless = (c == 'ı').then_some(c);
+    let folded = c
+        .to_lowercase()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .filter(move |_| dotless.is_none());
+    dotless.into_iter().chain(folded)
+}
+
 /// A UTF-16 unit as the character it is by itself; `None` for a surrogate.
 fn unit(u: u16) -> Option<char> {
     char::from_u32(u32::from(u))
@@ -171,6 +229,20 @@ pub const NOT_VALID: &str = "not a valid name on this system";
 /// [`refused`] for the first component of `path` it refuses, on `platform`.
 pub fn refused_path(path: &RelPath, platform: Platform) -> Option<&'static str> {
     path.components().find_map(|c| refused(c, platform))
+}
+
+/// Where a volume holds only names that are UTF-8 ([`names_are_utf8`]):
+/// [`NOT_VALID`] for a `path` a receiver is about to make that is not.
+///
+/// [`names_are_utf8`]: crate::platform::names_are_utf8
+pub fn not_text_here(path: &RelPath) -> Option<&'static str> {
+    (crate::platform::names_are_utf8() && !is_utf8(path)).then_some(NOT_VALID)
+}
+
+/// Whether every component of `path` is UTF-8. (A `/` never occurs inside
+/// a character, so the path is as a whole when each component is.)
+fn is_utf8(path: &RelPath) -> bool {
+    std::str::from_utf8(path.as_bytes()).is_ok()
 }
 
 /// `bytes` from a peer as a path inside a tree: a canonical [`RelPath`]
@@ -266,6 +338,54 @@ mod tests {
         }
     }
 
+    /// The pairs were tried on macOS 26 on APFS, with and without case.
+    #[test]
+    fn names_are_one_as_a_mac_takes_them() {
+        let one = |a: &str, b: &str, case| {
+            let f = Folding { case, forms: true };
+            same_name(a.as_bytes(), b.as_bytes(), f)
+        };
+        for (a, b) in [
+            ("r\u{e9}sum\u{e9}", "re\u{301}sume\u{301}"),
+            ("\u{212b}", "A\u{30a}"),
+            ("\u{ac00}", "\u{1100}\u{1161}"),
+        ] {
+            assert!(one(a, b, true), "{a} {b}");
+            assert!(one(a, b, false), "{a} {b}");
+            assert!(same_but_form(a.as_bytes(), b.as_bytes()), "{a} {b}");
+        }
+        for (a, b) in [
+            ("Readme", "readme"),
+            ("\u{e9}", "E\u{301}"),
+            ("stra\u{df}e", "STRASSE"),
+            ("\u{1e9e}", "ss"),
+            ("\u{17f}", "s"),
+            ("\u{fb01}", "FI"),
+            ("\u{3c3}", "\u{3c2}"),
+            ("\u{1fb3}", "\u{1fbc}"),
+        ] {
+            assert!(one(a, b, true), "{a} {b}");
+            assert!(!one(a, b, false), "{a} {b}");
+            assert!(!same_but_form(a.as_bytes(), b.as_bytes()), "{a} {b}");
+        }
+        for (a, b) in [
+            ("\u{131}", "i"),
+            ("\u{130}", "i"),
+            ("a", "b"),
+            ("e", "\u{e9}"),
+        ] {
+            assert!(!one(a, b, true), "{a} {b}");
+        }
+        // Bytes that are not UTF-8 are only themselves.
+        let f = Folding {
+            case: true,
+            forms: true,
+        };
+        assert!(!same_name(b"a\xff", b"A\xff", f));
+        assert!(same_name(b"a\xff", b"a\xff", f));
+        assert!(!same_name(b"a", b"A", Folding::default()));
+    }
+
     #[test]
     fn windows_makes_no_link_to_a_network_or_device_path() {
         let w = Platform::Windows;
@@ -320,6 +440,25 @@ mod tests {
             refused_path(&RelPath::new(b"a/b").unwrap(), Platform::Windows),
             None
         );
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_refused_where_names_are() {
+        // Not text at all, and half of a UTF-16 pair as Windows sends it.
+        for bad in [&b"a\xff"[..], b"d/\xed\xb8\xafp", b"\xed\xa0\x80/f"] {
+            let p = RelPath::new(bad).unwrap();
+            assert!(!is_utf8(&p), "{bad:?}");
+            assert_eq!(
+                not_text_here(&p),
+                crate::platform::names_are_utf8().then_some(NOT_VALID),
+                "{bad:?}"
+            );
+        }
+        for good in ["", "a/b", "r\u{e9}sum\u{e9}", "e\u{301}", "\u{1f600}"] {
+            let p = RelPath::new(good.as_bytes()).unwrap();
+            assert!(is_utf8(&p), "{good:?}");
+            assert_eq!(not_text_here(&p), None, "{good:?}");
+        }
     }
 
     #[test]

@@ -60,7 +60,9 @@
   `this volume cannot hold symlinks (exFAT and FAT32 have none)`. Windows
   rounds times up to 2 seconds on both, so the first sync after a stick
   moves between Windows and another system can set times again;
-  `--modify-window=2` prevents that. macOS keeps extended attributes there
+  `--modify-window=2` prevents that. Both ignore case, so of two names that
+  differ only by case the second fails with `differs only by case from
+  NAME`. macOS keeps extended attributes there
   in files of its own, named `._NAME`. On a Mac, `--delete` leaves one alone
   as long as `NAME` is there, unless you add `--delete-system-files`. On
   Linux and Windows they are files like any other, so a sync there with
@@ -250,15 +252,21 @@ The same rules hold between two Windows machines.
 - **Names that differ only by case, or only by Unicode form, clash.** A Mac
   volume ignores case by default, and it always takes the two Unicode forms
   of a name as the same name: `é` written as one character, or as `e`
-  followed by an accent. A source that holds both names of such a pair, such
-  as a case-sensitive folder on Windows or Linux, sends both, and on the Mac
-  they land in one file. One name is lost and its content may be the
-  other's, without an error, and every later run sends the pair again.
-  Rename one name of the pair at the source.
+  followed by an accent. When a source holds both names of such a pair, such
+  as a case-sensitive folder on Windows or Linux, the first arrives. The
+  second fails with `differs only by case from NAME` or `differs only by
+  Unicode form from NAME`, and the one there stays as it is. This also holds
+  for a file renamed by case only; see [Windows](#windows) for what to do
+  then. Rename one name of a pair at the source.
+- **HFS+, FAT32 and exFAT change the form of accented names.** On these
+  volumes a Mac stores `é` as `e` followed by an accent, whichever form
+  arrives. A source with the one-character form, as is usual on Linux and
+  Windows, then never matches: irsync sends such a file again on every run,
+  over the one there. APFS keeps names as they arrive.
 - **Names that are not valid text fail.** A Mac volume holds only names that
   are valid UTF-8. A name that Windows allows but that is not valid text,
-  one with half of a UTF-16 pair, fails by itself with
-  `Illegal byte sequence (os error 92)`, and the rest of the sync goes on.
+  one with half of a UTF-16 pair, fails by itself with `not a valid name on
+  this system`, and the rest of the sync goes on.
 - **`-p` makes symlinks again on every run.** macOS gives a symlink
   permissions of its own, usually `0755`, where Linux and Windows send
   `0777`. With `-p` (or `-a`, which includes it), irsync sees the

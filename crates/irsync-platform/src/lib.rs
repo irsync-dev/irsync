@@ -92,18 +92,6 @@ impl Platform {
         }
     }
 
-    /// Whether a directory takes two names that differ only in case for one
-    /// (NTFS does by default). Where it does, a receiver refuses a new name
-    /// that differs only by case from one already in its directory, instead
-    /// of writing over that one; on Unix it makes no such check and lists
-    /// no directory for it.
-    pub const fn folds_case(self) -> bool {
-        match self {
-            Platform::Unix => false,
-            Platform::Windows => true,
-        }
-    }
-
     /// Whether resolving a path by name says less than it does on Unix:
     /// on Windows `..` is taken away with the name before it by the text
     /// alone (`missing\..\x` is `x`, whether `missing` is there or not),
@@ -219,6 +207,13 @@ pub fn daemon_log_dir(
 /// and callers walk the path component by component.
 pub const fn opens_beneath_in_one_call() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
+}
+
+/// Whether a volume of this system holds only names that are valid UTF-8:
+/// on macOS one that is not fails with "Illegal byte sequence". Other Unix
+/// systems store any bytes; Windows has a rule of its own (WTF-8).
+pub const fn names_are_utf8() -> bool {
+    cfg!(target_os = "macos")
 }
 
 /// How many files and directories a process opens at once below a root
@@ -414,6 +409,34 @@ pub struct OsInfo {
     pub kernel: String,
 }
 
+/// Which names that are not the same bytes a directory takes for one name
+/// ([`Dir::folding`]). Where it does so, a receiver refuses a new name that
+/// is the same as one already in its directory, instead of writing over
+/// that one. The default: none, each name is its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Folding {
+    /// Names that differ only in case.
+    pub case: bool,
+    /// Names that differ only in Unicode form: `é` as one character (NFC)
+    /// or as `e` and an accent (NFD). With `case` too, case is then folded
+    /// in full, as APFS does: `ß` is `ss`.
+    pub forms: bool,
+}
+
+impl Folding {
+    /// What directories of this system do unless they say otherwise: for
+    /// one that is not there yet.
+    pub const USUAL: Folding = Folding {
+        case: cfg!(any(windows, target_os = "macos")),
+        forms: cfg!(target_os = "macos"),
+    };
+
+    /// Whether any two different names are one.
+    pub const fn any(self) -> bool {
+        self.case || self.forms
+    }
+}
+
 /// What a session needs to know about the volume its tree lies on, as
 /// [`check_root`] finds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -431,6 +454,11 @@ pub struct Volume {
     /// in a file `._NAME` next to each file or directory `NAME` that has
     /// some (the AppleDouble format): macOS on FAT32 and exFAT.
     pub side_files: bool,
+    /// The volume may list a name in another Unicode form than it was made
+    /// with: macOS on HFS+, FAT32 and exFAT turns `é` into `e` and an
+    /// accent. A name there in another form than the source's may then be
+    /// the source's own, from an earlier run.
+    pub rewrites_forms: bool,
 }
 
 impl Volume {
@@ -441,6 +469,7 @@ impl Volume {
             no_links: true,
             no_perms: true,
             side_files: false,
+            rewrites_forms: false,
         }
     }
 }

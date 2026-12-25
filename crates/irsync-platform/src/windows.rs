@@ -704,6 +704,13 @@ impl Dir {
         None
     }
 
+    /// Which names this directory takes for one: those that differ only in
+    /// case. Not asked: a directory set to keep case apart is taken for one
+    /// that does not.
+    pub fn folding(&self) -> crate::Folding {
+        crate::Folding::USUAL
+    }
+
     /// The target of the link `name`, as stored: a symlink's, or a
     /// junction's. Anything else is an error (`ERROR_NOT_A_REPARSE_POINT`
     /// for a plain file, which [`cause`] reads as [`Cause::Other`], as
