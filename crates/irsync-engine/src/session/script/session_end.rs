@@ -521,14 +521,19 @@ async fn an_error_from_the_receiver_ends_the_session() {
         ..Default::default()
     }))
     .await;
-    let err = peer
-        .role_end(&mut rig)
-        .await
-        .expect_err("the session fails");
+    let (outcome, rest) = peer.role_end_and_rest(&mut rig).await;
+    let err = outcome.expect_err("the session fails");
     assert!(
         err.downcast_ref::<PeerError>()
             .is_some_and(|e| e.0 == "boom"),
         "{err:#}"
+    );
+    // Not answered with an `Error` of its own: the peer has given up.
+    assert!(
+        !rest
+            .iter()
+            .any(|m| matches!(m, sender_frame::Msg::Error(_))),
+        "{rest:?}"
     );
 }
 
@@ -1076,14 +1081,19 @@ async fn an_error_from_the_sender_ends_the_session() {
         ..Default::default()
     }))
     .await;
-    let err = peer
-        .role_end(&mut rig)
-        .await
-        .expect_err("the session fails");
+    let (outcome, rest) = peer.role_end_and_rest(&mut rig).await;
+    let err = outcome.expect_err("the session fails");
     assert!(
         err.downcast_ref::<PeerError>()
             .is_some_and(|e| e.0 == "boom"),
         "{err:#}"
+    );
+    // Not answered with an `Error` of its own: the peer has given up.
+    assert!(
+        !rest
+            .iter()
+            .any(|m| matches!(m, receiver_frame::Msg::Error(_))),
+        "{rest:?}"
     );
 }
 
