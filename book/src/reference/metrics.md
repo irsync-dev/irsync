@@ -225,3 +225,34 @@ collector's own work is not. Against sinks off, the median wall time with
 everything on is 3.3% lower (pooled) and the CPU time 6.8% higher (10 runs).
 The extra CPU is the once-a-second sampler, the 22,000 per-file lines and the
 exporters, running on otherwise idle cores.
+
+### The metrics alone
+
+Most of that extra CPU is not the metrics. A second measurement, of
+2026-12-25, turned on only the debug port, on the client and the daemon, so
+that every metric is recorded and published and nothing else is added: no
+`-vv`, no OTLP. It is the same push of the same tree, with one binary and
+three configurations: the debug port off, on, and on while a client fetched
+`/metrics` from both sides every 5 seconds.
+
+On the shared machine the CPU time of identical runs differed by 10% and
+more, which is more than the effect. The table therefore counts CPU
+instructions (`perf stat -e instructions`, client plus daemon), which differ
+by about 3% between identical runs. It gives medians of 10 rounds, each round
+running the three configurations in random order.
+
+| Configuration | Instructions, median | vs off |
+| --- | --- | --- |
+| debug port off | 117.3 billion | |
+| debug port on | 117.7 billion | +0.4% |
+| debug port on, scraped | 117.9 billion | +0.6% |
+
+Recording and publishing every metric costs less than 1% of the CPU, at the
+edge of what this setup can measure: with the port on, a round took more
+instructions than with it off in 7 rounds of 10. A run lasted 7 to 9 seconds,
+so a scraped run answered one or two requests on each side, of about 19 KB
+each.
+
+No single metric was measured apart
+([#443](https://github.com/irsync-dev/irsync/issues/443)): all 32 together
+cost less than the runs differ by.
