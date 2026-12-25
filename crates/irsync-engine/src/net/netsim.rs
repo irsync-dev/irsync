@@ -36,6 +36,7 @@ pub enum ProfileName {
     TestWan,
     TestFar,
     TestFarLoss,
+    TestFarLossEven,
 }
 
 impl FromStr for ProfileName {
@@ -52,6 +53,7 @@ impl FromStr for ProfileName {
             "test-wan" => Ok(Self::TestWan),
             "test-far" => Ok(Self::TestFar),
             "test-far-loss" => Ok(Self::TestFarLoss),
+            "test-far-loss-even" => Ok(Self::TestFarLossEven),
             _ => bail!("unknown profile {s:?}"),
         }
     }
@@ -69,6 +71,7 @@ impl std::fmt::Display for ProfileName {
             Self::TestWan => "test-wan",
             Self::TestFar => "test-far",
             Self::TestFarLoss => "test-far-loss",
+            Self::TestFarLossEven => "test-far-loss-even",
         })
     }
 }

@@ -377,10 +377,14 @@ with the simulator first:
 cargo build --release -p irsync --features netsim
 ```
 
-Two profiles are made for it: `test-far`, a clean 1 Gbit/s link with a
-170 ms round trip, and `test-far-loss`, the same link losing about 1% of the
-packets in bursts of about 50. `run` uses both unless `--profile` names
-others.
+Three profiles are made for it: `test-far`, a clean 1 Gbit/s link with a
+170 ms round trip; `test-far-loss-even`, the same link losing 1% of the
+packets one at a time; and `test-far-loss`, losing about 1% in bursts of
+about 50. `run` uses the first two unless `--profile` names others. Compare
+changes on those: the bursts can leave congestion control with a small
+window for minutes, so the same push over `test-far-loss` takes one minute
+or fifteen ([#1167](https://github.com/irsync-dev/irsync/issues/1167)). Use
+it as a stress test.
 
 Make the trees to push, besides one of your own such as a copy of `/usr`:
 
@@ -420,7 +424,7 @@ lot; give them more with `-n 5`. Each run:
 `show` prints the median and range of each tree and profile as Markdown,
 with `--ref` each median as a multiple of that tree's on the same profile.
 Flags after `--` go to irsync, and `--label` names a try. Each run's logs
-are kept next to the results. The netsim seed is the run's number, so runs
+are kept next to the results, in `results-logs/` for `results.tsv`. The netsim seed is the run's number, so runs
 with loss lose different packets; `--seed N` gives every run the same one, to
 repeat a run that was slow. The results count the packets dropped for loss on
 both sides.

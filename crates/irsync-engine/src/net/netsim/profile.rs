@@ -222,6 +222,26 @@ pub fn link(p: ProfileName, d: Dir) -> LinkParams {
             duplicate: 0.0,
             cross: None,
         },
+        // For measurements only: `test-far` losing 1% of the packets one at a
+        // time, both directions. Steadier than `test-far-loss`, whose bursts
+        // can leave BBR's window small for minutes (#1167), so it is the one
+        // to compare changes on.
+        ProfileName::TestFarLossEven => LinkParams {
+            rate_bps: (1_000_000_000, 1_000_000_000),
+            rate_change_ms: (0, 0),
+            queue_bytes: 40 * KIB * KIB,
+            base_delay_ms: 85,
+            jitter_ms: 0,
+            loss: GilbertElliott {
+                to_bad: 0.0,
+                to_good: 1.0,
+                loss_good: 0.01,
+                loss_bad: 0.0,
+            },
+            reorder: 0.0,
+            duplicate: 0.0,
+            cross: None,
+        },
         ProfileName::TestWan => LinkParams {
             rate_bps: (100_000_000, 100_000_000),
             rate_change_ms: (0, 0),
@@ -271,7 +291,8 @@ pub fn outages(p: ProfileName) -> Option<OutageParams> {
         | ProfileName::LongRtt
         | ProfileName::TestWan
         | ProfileName::TestFar
-        | ProfileName::TestFarLoss => None,
+        | ProfileName::TestFarLoss
+        | ProfileName::TestFarLossEven => None,
         ProfileName::TestBlackout => Some(OutageParams {
             handover_every_ms: (0, 0),
             handover_ms: (0, 0),
