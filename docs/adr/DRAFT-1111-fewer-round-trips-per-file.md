@@ -341,8 +341,8 @@ control stream is rejected (see C).
 
 Outside these steps: duplicates within one push
 ([#1163](https://github.com/irsync-dev/irsync/issues/1163)), and the loss
-bursts when noq opens a new path with a large window, which are a question
-for noq.
+bursts when noq opens a new path with a large window
+([#1167](https://github.com/irsync-dev/irsync/issues/1167)).
 
 ## Consequences
 
@@ -354,17 +354,44 @@ for noq.
   in `protocol.md` and the receiver's planner change with them.
 - Resume and crash safety must stay as they are: a file is still placed
   only after it is verified and the source is unchanged.
+- **A dry run sends no data.** Today it never asks for any; with A the sender
+  would send single-chunk files unasked. A is off in a dry run, which the
+  sender knows from the handshake.
+- **What the receiver decides after the chunk list costs bytes.** The list
+  carries the source's stat. If an option makes the receiver skip a file
+  after reading it, A has already sent the data. Each such decision moves
+  before `PlanItem`, or that file keeps `NeedChunks`.
+- **A resumed `.part`.** On resume the receiver names the bytes it holds
+  (`held`). A single-chunk file sent unasked repeats them, at most 1 MiB;
+  the unasked stream replaces what the `.part` held.
+- **QUIC's windows bound the unasked data, not the receiver's requests.** Up
+  to 4,096 files are in flight; the connection's 64 MiB window and the stream
+  limit bound what is on its way. The receiver writes it straight into
+  `.part` files and never holds it in memory.
+- **Unasked data only where invited.** It is allowed only for a single-chunk
+  `WHOLE` file the receiver planned, once per chunk list; anything else is
+  a protocol error. Data for a file no longer in flight is ignored, as today.
+- **Retries stay as they are.** A source that keeps changing, or a hash
+  mismatch, gets one re-offer, then `SourceError`; a re-offer may again go
+  unasked.
+- **A slot freed early still reports errors (F).** Its stream is still awaited
+  in the background, and a refusal by the receiver still fails the file.
+- **Work that comes with it:** new frame kinds in the wire trace, fuzz
+  targets for the new frames, netsim tests for lost streams that carry a
+  verdict, and updates to `protocol.md`, `transfer-algorithm.md` and the
+  per-file exchange in ADR-0024.
 - The netsim profile `test-far` (from #1118) gets a loss setting, so each
   step can be measured with loss.
 
 ## Open questions
 
-- Where do the loss bursts on the real path to gimli come from, when noq
-  opens a new path with a large window? That is a noq question, separate from
-  this design.
-- Whether A needs a byte cap (256 KiB) on top of the one-chunk rule, the
-  receiver's stream limit and the bundle size for C, and the right N for D.
-- Whether A should cover every `WHOLE` file when the receiver's index is
-  empty.
+- **Answered by the measurements, at their step:** a byte cap of 256 KiB on
+  top of A's one-chunk rule, and whether A should cover every `WHOLE` file
+  when the receiver's index is empty (step 3); the receiver's stream limit
+  (step 1); the bundle size (step 4); the number of lanes (step 5).
+- Which options make the receiver decide about a file after its chunk list
+  arrives; each must move before `PlanItem` or keep `NeedChunks` (step 3).
 - Whether a `DELTA` file with no data to send should get its verdict right
   after its chunk list.
+- Whether a bundle (step 4) carries one verdict per file. Proposed: yes, so
+  one changed file does not fail the whole bundle.
