@@ -1,4 +1,4 @@
-# DRAFT: Fewer round trips per file, and control messages that survive loss
+# DRAFT: Small files over a long link: fewer round trips per file
 
 - **Status:** Draft
 - **Date:** 2026-12-24
@@ -11,24 +11,34 @@
 
 ## Summary
 
-Over a long link, a push of many small files is limited by round trips,
-not by bandwidth, CPU or disk. Each file takes three and a half round trips
-from `PlanItem` to `FileAck`, and holds a data stream slot for at least one
-of them. One lost packet on the control stream also holds back every
-file's next message.
+Over a long link, a push of many small files is limited by round trips, not
+by bandwidth, CPU or disk. `/usr` (87,482 files) takes 29 s on loopback, but
+144 s over a simulated 170 ms link to a one-CPU receiver, and 150–200 s to a
+real server that far away (rsync: 216 s). Each file takes 3.5 round trips
+from `PlanItem` to `FileAck` and holds a data stream slot for about one of
+them. Loss makes it worse: 1% loss makes a push 2.7 times slower, partly
+because one lost packet on the shared control stream holds back every file's
+next message.
 
-This draft proposes these changes, made one step at a time and measured
-after each (see Decision for the order and the target):
+This draft proposes, one step at a time, measured after each, and stopping
+once `/usr` takes under 60 s on the simulated link and 1% loss costs at most
+1.5 times that:
 
-1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For a `WHOLE`
-   file of a single chunk the sender sends the data without waiting for
-   `NeedChunks`. When a file's data travels on one stream, the sender ends
-   it with the place verdict, so the receiver need not ask with `MayPlace`.
-2. **Stop small files from needing a stream slot each:** first more slots,
-   freed once their data is sent; if that is not enough, several small files
-   bundled on one data stream.
-3. **If still needed, spread the per-file control messages over several
-   ordered streams**, so a lost packet stalls only the files on its stream.
+1. **Free a data stream's slot once its data is sent**, and let the receiver
+   accept more streams. No protocol change.
+2. **End the data stream with the place verdict**, so the receiver doesn't
+   ask with `MayPlace`: one round trip less for every file whose data goes on
+   one stream.
+3. **Send a single-chunk new file's chunk list and data without waiting for
+   `NeedChunks`**: with step 2, 3.5 round trips become 1.5 for such files.
+   Files of more chunks keep `NeedChunks`, and with it all reuse.
+4. **Bundle small files on shared data streams**, only if the slots are still
+   the limit.
+5. **Spread per-file control messages over several streams**, only if lost
+   packets on the control stream still hold the push up.
+
+Large files keep today's exchange. Rejected: a stream per file, small files'
+data on the control stream, and chunk lists sent before they are asked for.
 
 ## Context
 
