@@ -38,14 +38,41 @@ use crate::platform::clone::Cloned;
 use crate::scan::ScanItem;
 use crate::telemetry::meter::{Activity, Counter, Meter};
 
-/// Data streams a sender keeps open at once. Each waits a round trip for
-/// the peer's acknowledgement after its last byte, so on a long link this
-/// bounds files per round trip; from a cold spinning disk it is also the
-/// reads in flight (decisions 8 and 19 of
-/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`). The receiver
-/// accepts 256 at once (`net::endpoint`), so more would only wait.
+/// Data streams a sender keeps sending on at once. A stream gives its slot
+/// back once its data is sent, without waiting the round trip for the peer's
+/// acknowledgement; the peer allows up to `net::endpoint::MAX_UNI_STREAMS`
+/// open streams, which covers those still waiting. From a cold spinning disk
+/// this is also the reads in flight (decisions 8 and 19 of
+/// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const DEFAULT_PARALLEL: usize = 256;
+/// The send priority of data streams: below the default of 0 that the
+/// control and listing streams keep, so their messages go first.
+const DATA_PRIORITY: i32 = -1;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
+
+/// A `--parallel` slot, held while a stream sends; dropping it frees the
+/// slot.
+struct Slot {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    inner: Arc<Inner>,
+}
+
+impl Slot {
+    fn new(permit: tokio::sync::OwnedSemaphorePermit, inner: Arc<Inner>) -> Self {
+        let now = inner.sending.fetch_add(1, Ordering::SeqCst) + 1;
+        inner.max_sending.fetch_max(now, Ordering::SeqCst);
+        Self {
+            _permit: permit,
+            inner,
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.inner.sending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// The most a bucket saves up while idle (and never more than one second
 /// of its rate, so a low limit does not burst far past it after a pause).
@@ -107,7 +134,9 @@ struct Inner {
     sem: Arc<Semaphore>,
     bucket: Option<Mutex<Bucket>>,
     active: AtomicU32,
-    max_active: AtomicU32,
+    /// Streams holding a `--parallel` slot, sending; and their high-water mark.
+    sending: AtomicU32,
+    max_sending: AtomicU32,
     /// Sends waiting for the peer to allow another stream.
     opening: AtomicU32,
     /// Sends waiting for the peer to acknowledge every byte.
@@ -211,7 +240,8 @@ impl Sender {
                 sem: Arc::new(Semaphore::new(parallel.max(1))),
                 bucket: bwlimit.map(|b| Mutex::new(Bucket::new(b))),
                 active: AtomicU32::new(0),
-                max_active: AtomicU32::new(0),
+                sending: AtomicU32::new(0),
+                max_sending: AtomicU32::new(0),
                 opening: AtomicU32::new(0),
                 acking: AtomicU32::new(0),
                 progress: std::sync::OnceLock::new(),
@@ -277,10 +307,11 @@ impl Sender {
         let _ = self.inner.before_reset.set(hook);
     }
 
-    /// High-water mark of simultaneously open data streams.
+    /// High-water mark of data streams sending at once, each holding a
+    /// `--parallel` slot.
     #[cfg(feature = "test-hooks")]
     pub fn max_concurrency(&self) -> u32 {
-        self.inner.max_active.load(Ordering::SeqCst)
+        self.inner.max_sending.load(Ordering::SeqCst)
     }
 
     /// Sends the chunks `idxs` of `digest` as one stream per contiguous range,
@@ -400,12 +431,11 @@ impl Sender {
                 sent.clone(),
             );
             tasks.spawn(async move {
-                let _permit = permit;
+                let mut permit = Some(Slot::new(permit, inner.clone()));
                 if cancelled.load(Ordering::SeqCst) {
                     return Ok(());
                 }
                 let active = Counted::new(&inner.active);
-                inner.max_active.fetch_max(active.now, Ordering::SeqCst);
                 let res = inner
                     .send_range(
                         file_id,
@@ -417,6 +447,7 @@ impl Sender {
                         r,
                         &bases,
                         &sent,
+                        &mut permit,
                     )
                     .await;
                 drop(active);
@@ -481,14 +512,12 @@ fn split_ranges(
 /// it waits is uncounted too.
 struct Counted<'a> {
     counter: &'a AtomicU32,
-    /// The count with this task in it.
-    now: u32,
 }
 
 impl<'a> Counted<'a> {
     fn new(counter: &'a AtomicU32) -> Counted<'a> {
-        let now = counter.fetch_add(1, Ordering::SeqCst) + 1;
-        Counted { counter, now }
+        counter.fetch_add(1, Ordering::SeqCst);
+        Counted { counter }
     }
 }
 
@@ -565,6 +594,7 @@ impl Inner {
         r: Range,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         // Never follow a symlink swapped in since the file was listed, as
@@ -581,11 +611,21 @@ impl Inner {
         let opened = self.conn.open_uni().await;
         drop(opening);
         let mut send = opened.map_err(io::Error::other)?;
+        // Send data streams one after another, oldest first, and after
+        // everything else. A stream frees its `--parallel` slot once its data
+        // is in QUIC's send buffer, which holds up to the connection's send
+        // window: sent side by side, a dropped connection would leave every
+        // file in that window partial and none whole. In order, the files
+        // still complete one by one, and control messages never wait behind
+        // the buffered data. A stream closed already shows up at the first
+        // write.
+        let _ = send.set_priority(DATA_PRIORITY);
+        let _ = send.set_incremental(false);
         let tap = ConnTap::of(&self.conn).stream(TapStream::Data, u64::from(send.id()));
         let _open = self.meter.get().map(|m| m.hold("irsync_streams_open"));
         let res = self
             .write_range(
-                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent,
+                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent, permit,
             )
             .await;
         match res {
@@ -625,6 +665,7 @@ impl Inner {
         first: Vec<u8>,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
         let skip = u64::from(r.skip);
@@ -706,6 +747,13 @@ impl Inner {
         // peer that answers anything acknowledges this data too; a dead one
         // ends the connection (QUIC idle timeout, `--idle-timeout`), which ends
         // this wait with an error.
+        // The data is sent: give the slot back now, not once it is
+        // acknowledged. Waiting for the acknowledgement held each slot about a
+        // round trip longer than the sending took, which on a long link capped
+        // a push of small files at about `--parallel` files per round trip
+        // (#1111). The stream itself stays open until the wait below ends; the
+        // peer's stream limit (`MAX_UNI_STREAMS`) bounds those.
+        permit.take();
         let acking = Counted::new(&self.acking);
         let stopped = send.stopped().await;
         drop(acking);

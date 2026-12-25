@@ -176,6 +176,18 @@ fn twenty_files(root: &Path) {
     }
 }
 
+/// Drops the connection partway through. On a push the daemon receives and
+/// counts bytes that arrived. On a pull it sends, and bytes it has written
+/// may all still sit in QUIC's send buffer, since a data stream frees its
+/// `--parallel` slot once its data is buffered (#1111): count placed files
+/// there instead, so the resumed run has some to skip.
+fn drop_midway(h: &Harness, flow: Flow) {
+    match flow {
+        Flow::Push => h.daemon.fault.drop_after_bytes(10 * MIB as u64),
+        Flow::Pull => h.daemon.fault.drop_after_files(5),
+    }
+}
+
 /// No reconnects: the first failure ends the run.
 fn no_reconnect() -> ReconnectOpts {
     ReconnectOpts {
@@ -200,7 +212,7 @@ async fn connection_drop_mid_transfer_completes_byte_exact() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
 
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
@@ -366,7 +378,7 @@ async fn resumed_pull_keeps_inflight_cap() {
         let h = Harness::new().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -395,7 +407,7 @@ async fn client_restart_resumes_same_session() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
 
             // First "process": the connection drops and it gives up.
             let (first, reconnects) = h
@@ -485,7 +497,7 @@ async fn foreign_client_cannot_resume_session() {
         let (h, guest) = Harness::with_guest().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -620,7 +632,7 @@ async fn unknown_session_falls_back_to_fresh() {
         let h = Harness::new().await;
         twenty_files(h.src(flow));
         h.daemon.sender_parallel(4);
-        h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+        drop_midway(&h, flow);
         let (first, _) = h
             .run_reconnect(&opts, flow, no_reconnect(), h.local_side())
             .await;
@@ -938,7 +950,7 @@ async fn resumed_session_reports_the_listed_totals() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert_eq!(reconnects, 1, "{flow:?}");
@@ -973,7 +985,7 @@ async fn resumed_session_reports_the_created_count() {
             let h = Harness::new().await;
             twenty_files(h.src(flow));
             h.daemon.sender_parallel(4);
-            h.daemon.fault.drop_after_bytes(10 * MIB as u64);
+            drop_midway(&h, flow);
             let (out, reconnects) = h.run_reconnect(&opts, flow, fast(), h.local_side()).await;
             let out = out.unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
             assert_eq!(reconnects, 1, "{flow:?}");

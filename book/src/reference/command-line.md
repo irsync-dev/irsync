@@ -387,7 +387,7 @@ These have no rsync counterpart.
 
 | Flag | Meaning |
 | --- | --- |
-| `--parallel N` | Data streams a push keeps open at once, across all files. Default: `parallel` from the server entry, else from `[defaults]`, else 256. A pull uses the daemon's 256. See [Files in flight and streams](../explanation/transfer-algorithm.md#files-in-flight-and-streams). |
+| `--parallel N` | Data streams a push sends on at once, across all files. Default: `parallel` from the server entry, else from `[defaults]`, else 256. A pull uses the daemon's 256. See [Files in flight and streams](../explanation/transfer-algorithm.md#files-in-flight-and-streams). |
 | `--reconnect DUR` | How long to keep redialling after a dropped connection, as `N[s\|m\|h\|d]`. `0` gives up at once, like rsync. Default: `reconnect` from the server entry, else from `[defaults]`, else 24h. This window applies only once the server has answered; before that, `--dial-retries` applies. |
 | `--idle-timeout DUR` | Drop a connection that moves no data and no control message for this long; the session then reconnects. `DUR` is written as for `--reconnect`; a bare number is seconds. `0` never drops one. Default: `idle_timeout` from `[defaults]`, else `0`. rsync's `--timeout SECS`, which ends the run instead, is not accepted. |
 | `--dial-retries N` | How often to retry a server that has not answered yet, before the run gives up. The waits grow: about 1, 2, 4, 8 seconds and so on, capped at a minute. `0` gives up on the first failure. Default: `dial_retries` from the server entry, else from `[defaults]`, else 4. For a server `irsync pair` saved (one with `ssh`), the default is 0 instead of 4; each try there waits at most 15 seconds. |

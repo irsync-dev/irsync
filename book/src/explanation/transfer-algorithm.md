@@ -176,9 +176,12 @@ Two numbers bound how much a session has going at once.
   the hard limit is at least 12,544 (16,640 with `--partial-dir`). A fresh
   file's `.part` is opened by its first write, so files waiting for the
   sender's data hold only their directory.
-- **Data streams**: the sender keeps at most `--parallel` QUIC streams open at
-  once, across all files of the session, 256 by default (`DEFAULT_PARALLEL` in
-  [`data_stream.rs`](../../../crates/irsync-engine/src/data_stream.rs)). A daemon that sends always uses 256. A run of
+- **Data streams**: the sender keeps at most `--parallel` QUIC streams sending
+  at once, across all files of the session, 256 by default (`DEFAULT_PARALLEL` in
+  [`data_stream.rs`](../../../crates/irsync-engine/src/data_stream.rs)). A daemon that sends always uses 256. A
+  stream gives its place back once its data is sent, without waiting a round
+  trip for the acknowledgement, so on a long link the files per round trip are
+  not held to `--parallel`. A run of
   contiguous chunks longer than 64 MiB is split, so one large file spreads
   over several streams.
 
