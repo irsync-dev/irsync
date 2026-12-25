@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
 - **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756), [#801](https://github.com/irsync-dev/irsync/issues/801)
-- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787)
+- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787), [#1172](https://github.com/irsync-dev/irsync/pull/1172)
 - **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
 
 ## Summary
