@@ -77,6 +77,7 @@ fn names_come_from_the_config() {
     for (words, want) in [
         (&["list", ""][..], &["-", "myserver:", "nas:"][..]),
         (&["remote", ""], servers),
+        (&["update", ""], servers),
         (&["server", "remove", ""], servers),
         (&["server", "rm", ""], servers),
         (&["server", "rename", ""], servers),

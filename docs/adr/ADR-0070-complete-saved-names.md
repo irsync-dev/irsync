@@ -150,7 +150,7 @@ matcher, called by scripts that we write.
 | ----- | ------- |
 | the paths of a sync | `SERVER:` and files |
 | `list` | `SERVER:` |
-| `remote`, `server remove`, `server rename` | servers |
+| `remote`, `update`, `server remove`, `server rename` | servers |
 | `client remove`, `client rename`, `client set` | clients |
 | `export remove`, `export rename`, `export set`, `index --export` | exports |
 | `grant add`, `grant remove` | exports, then clients and files (a client can be a `.pub` file) |

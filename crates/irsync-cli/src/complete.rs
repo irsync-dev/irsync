@@ -63,6 +63,7 @@ const TABLE: &[(&str, &str, What)] = &[
     ("sync", "paths", What::Operand),
     ("list", "operand", What::Listing),
     ("remote", "server", What::ServerFirst),
+    ("update", "host", What::Server),
     ("server remove", "name", What::Server),
     ("server rename", "old", What::Server),
     ("client remove", "name", What::Client),
