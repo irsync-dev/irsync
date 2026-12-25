@@ -509,14 +509,12 @@ fn split_ranges(
 /// it waits is uncounted too.
 struct Counted<'a> {
     counter: &'a AtomicU32,
-    /// The count with this task in it.
-    now: u32,
 }
 
 impl<'a> Counted<'a> {
     fn new(counter: &'a AtomicU32) -> Counted<'a> {
-        let now = counter.fetch_add(1, Ordering::SeqCst) + 1;
-        Counted { counter, now }
+        counter.fetch_add(1, Ordering::SeqCst);
+        Counted { counter }
     }
 }
 
