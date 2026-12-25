@@ -2635,11 +2635,6 @@ macOS
   valid UTF-8. A name that Windows allows but that is not valid text, one with
   half of a UTF-16 pair, fails by itself with not a valid name on this system,
   and the rest of the sync goes on.
-- -p makes symlinks again on every run. macOS gives a symlink permissions of
-  its own, usually 0755, where Linux and Windows send 0777. With -p (or -a,
-  which includes it), irsync sees the difference and makes each symlink from
-  such a source again on every run, and -v lists them each time. The links
-  themselves are right. Sync with -rlt instead of -a to stop it.
 - macOS's own files are synced like any other. .DS_Store, ._NAME files and
   folders such as .Trashes and .Spotlight-V100 are sent like other files, also
   to Linux and Windows. At the top of a volume, so is .fseventsd. Leave them
