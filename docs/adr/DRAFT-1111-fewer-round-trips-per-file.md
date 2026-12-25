@@ -17,7 +17,8 @@ from `PlanItem` to `FileAck`, and holds a data stream slot for at least one
 of them. One lost packet on the control stream also holds back every
 file's next message.
 
-This draft proposes three steps, each measured before the next:
+This draft proposes these changes, made one step at a time and measured
+after each (see Decision for the order and the target):
 
 1. **Cut the per-file exchange from 3.5 round trips to 1.5.** For a `WHOLE`
    file of a single chunk the sender sends the data without waiting for
@@ -302,23 +303,52 @@ of C, with a higher stream limit on the receiver.
 
 ## Decision
 
-Proposed, step by step, measuring each on `test-far` with and without 1%
-loss and on the push to gimli before the next:
+Proposed. The steps run in this order, each measured before the next, and
+stop once the target is met.
 
-1. A and B together: 3.5 round trips per single-chunk new file become 1.5;
-   other files on one data stream save one with B.
-2. C, if step 1 leaves the slots as the limit: first F with a higher
-   stream limit on the receiver, then bundling if that is not enough.
-3. D, only if after steps 1 and 2 the 1% loss test still shows the control
+**Target**, for `/usr` on a receiver with one CPU and 128 streams:
+
+- on `test-far` without loss, under 60 s: about twice the time with no
+  delay (29 s);
+- with 1% loss in bursts, at most 1.5 times the time without loss.
+
+**Steps:**
+
+0. **A fixed baseline.** One build, one set of runs, recorded here:
+   `test-far` with no loss and with 1% loss; `/usr` to gimli, three runs
+   alternating, since gimli varies by about 15%; the photo library, first
+   and second push, to show reuse is kept; one large file, so large files
+   do not get slower; and a push over the LAN, so short links do not get
+   slower. This needs `test-far` (from #1118) with its loss setting in the
+   tree. Every later step runs the same set.
+1. **F with a higher stream limit on the receiver.** No protocol change, a
+   few lines. It shows early whether the slots are the limit now.
+2. **B: the verdict at the end of the data stream.** It helps every file
+   whose data goes on one stream, `DELTA` files too, and brings the new
+   format: per-file messages carried on the data stream.
+3. **A: single-chunk new files sent without waiting, their chunk list on
+   the data stream.** It builds on B's format. With B, 3.5 round trips per
+   such file become 1.5.
+4. **Bundling small files (C)**, only if the slots are still the limit.
+5. **Control lanes (D)**, only if the 1% loss test still shows the control
    stream's stalls taking a large share of the time.
 
-E is not chosen: it costs too much for small files. F is the first part of
-C. Small files' data on the control stream is rejected (see C).
+Each step is a pull request of its own; each that changes the wire format
+bumps `PROTOCOL_VERSION`.
+
+E is not chosen: it costs too much for small files. Small files' data on the
+control stream is rejected (see C).
+
+Outside these steps: duplicates within one push
+([#1163](https://github.com/irsync-dev/irsync/issues/1163)), and the loss
+bursts when noq opens a new path with a large window, which are a question
+for noq.
 
 ## Consequences
 
-- A new protocol version: older peers keep today's exchange. Both sides
-  must support both until the old version is dropped.
+- A new protocol version for each step that changes the wire format. Until
+  the first release there are no compatibility paths: a peer of another
+  version is refused with `VERSION_MISMATCH` (see `protocol.md`).
 - The receiver's file states change: data can arrive before `NeedChunks`
   would have been sent, and the verdict before `MayPlace`. The state tables
   in `protocol.md` and the receiver's planner change with them.
