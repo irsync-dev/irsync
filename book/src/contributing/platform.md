@@ -37,7 +37,7 @@ refused, not there, in use and so on), not as error numbers. A caller asks
 `platform::cause(&e)` and never looks at `raw_os_error`.
 
 `Platform` answers what the rest of the code asks about the system it runs
-on, such as whether names fold case (`folds_case`). The other end of a
+on, such as whether files carry permissions (`has_modes`). The other end of a
 session states its own kind in the handshake, and the engine's
 [`session/family.rs`](../../../crates/irsync-engine/src/session/family.rs)
 decides what to do when the two differ.
@@ -68,7 +68,7 @@ make their own system calls, and stand outside irsync's crates on purpose.
 The `target_os` ban means that code which behaves differently by system
 asks a question of the platform crate, by name, instead of testing the
 system itself: `platform::tar_writes_xattrs()`, `platform::FD_COUNT`,
-`Platform::folds_case`. The name says what the difference is, so the code
+`Platform::has_modes`. The name says what the difference is, so the code
 that uses it reads as a reason, and the next system only has to answer the
 question. Tests may still be switched on or off by system with
 `#[cfg(target_os = ...)]`.

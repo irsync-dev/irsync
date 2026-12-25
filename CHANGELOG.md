@@ -39,6 +39,13 @@ the next release is prepared: then rename it to that version, such as
 
 - On a Mac, a name that is not valid text now fails with `not a valid name on
   this system` instead of `Illegal byte sequence (os error 92)`. [#1188]
+- On a Mac, two names that differ only by case or only by Unicode form (`é`
+  as one character, or as `e` and an accent) no longer land in one file. The
+  second fails by itself with `differs only by case from NAME` or `differs
+  only by Unicode form from NAME`, and the first stays. The same holds for
+  case on FAT32 and exFAT sticks on Linux. [#1186]
+- On a Mac, a repeated sync with `--delete` onto an HFS+ or FAT32 volume
+  no longer deletes files with an accent in their name. [#1186]
 
 ## v0.1.0-beta.11
 

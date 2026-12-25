@@ -109,7 +109,7 @@ async fn the_second_name_of_a_pair_fails() {
                 .unwrap()
                 .map(|e| e.unwrap().path())
                 .collect();
-            assert_eq!(there, [p.clone()], "{run}");
+            assert_eq!(there, std::slice::from_ref(&p), "{run}");
             assert_eq!(fs::read_to_string(p).unwrap(), first, "{run}");
         }
     }

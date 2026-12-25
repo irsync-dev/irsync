@@ -79,8 +79,8 @@ pub struct DeletePass {
     /// Directories that hold a protected (excluded) path: never removed.
     kept: HashSet<RelPath>,
     /// Paths kept whole, with everything below them (see
-    /// [`DeletePass::protect_tree`]). Empty unless a case clash put one
-    /// there, which happens only where case folds (not on Unix). Held as
+    /// [`DeletePass::protect_tree`]). Empty unless a new name that is the
+    /// same to the directory put one there (see `Dir::folding`). Held as
     /// bytes, so that [`Self::in_kept_tree`] can look up each parent of a
     /// path without building a `RelPath` for it.
     trees: HashSet<Vec<u8>>,
@@ -188,9 +188,9 @@ impl DeletePass {
 
     /// A destination path that must survive this pass whole: the path
     /// itself, everything below it and the directories above it. A new
-    /// name the receiver refused because it differs only by case from this
-    /// one protects it so: the destination keeps what it has of that entry
-    /// instead of losing both names. Holds whatever the delete mode and
+    /// name that the directory takes for this one protects it so, refused
+    /// (the destination keeps what it has of that entry instead of losing
+    /// both names) or written over it (they are one file). Holds whatever the delete mode and
     /// `delete_excluded`.
     pub fn protect_tree(&mut self, path: &RelPath) {
         self.protect(path);
@@ -341,7 +341,7 @@ impl DeletePass {
                 if !self.trees.is_empty() && self.in_kept_tree(&path) {
                     tracing::info!(
                         ?path,
-                        "not deleting: a new name differs from it only by case"
+                        "not deleting: its directory takes a new name for this one"
                     );
                     break 'one;
                 }
