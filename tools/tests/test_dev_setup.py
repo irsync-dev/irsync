@@ -258,6 +258,16 @@ class DevSetupCheckTests(unittest.TestCase):
         self.assertRegex(out, r"missing  minisign 0\.10 or newer, to sign releases \(optional\)\n"
                               r" {15}(sudo apt install minisign|brew install minisign|sudo pkg install minisign)\n")
 
+    def test_the_shells_of_the_tab_tests_are_optional(self):
+        r, out = self.check(zsh=None, fish=None)
+        self.assertEqual(r.returncode, 0, out)
+        for shell in ["zsh", "fish"]:
+            self.assertRegex(out, rf"missing  {shell}, for the tab completion tests \(optional\)\n"
+                                  rf" {{15}}(sudo apt install|brew install|sudo pkg install) {shell}\n")
+        r, out = self.check(zsh="exit 0", fish="exit 0")
+        self.assertRegex(out, r"ok +zsh\n")
+        self.assertRegex(out, r"ok +fish\n")
+
     def test_old_minisign_is_reported(self):
         r, out = self.check(minisign="echo minisign 0.9")
         self.assertEqual(r.returncode, 0, out)

@@ -58,6 +58,10 @@ checks other things; see [Windows](#windows).
   the `CI` environment variable set, the test fails instead of skipping. On
   macOS the bundled rsync (2.6.9 or openrsync) is too old:
   `brew install rsync`.
+- **zsh and fish**, for [`press_tab.rs`](../../../crates/irsync/tests/press_tab.rs),
+  which presses Tab in each shell irsync completes in. Without one of them
+  its test prints a line and passes; with the `CI` environment variable set,
+  it fails instead.
 - **`curl`, and a `tar` that writes and reads `.tar.xz`**, for
   [`ssh_release.rs`](../../../crates/irsync/tests/ssh_release.rs), which builds a small release
   tarball and downloads it from a local directory. GNU tar needs the `xz`

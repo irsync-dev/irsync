@@ -967,14 +967,14 @@ def first_line(path):
 
 
 def job_shell_scripts():
-    """Every tracked shell script: the ones named *.sh, and any other file
+    """Every tracked shell script: the ones named *.sh or *.bash, and any other file
     whose first line starts sh, bash or dash (the git hooks, test fixtures,
     the installer template). A deliberate exception is turned off on its own
     line, with the reason next to it."""
     listed = subprocess.run(["git", "ls-files", "-z"], stdout=subprocess.PIPE).stdout
     files = []
     for name in (os.fsdecode(n) for n in listed.split(b"\0") if n):
-        if name.endswith(".sh"):
+        if name.endswith((".sh", ".bash")):
             files.append(name)
         elif os.path.isfile(name) and not os.path.islink(name) and SHEBANG.search(first_line(name)):
             files.append(name)

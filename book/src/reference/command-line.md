@@ -829,10 +829,21 @@ through `more` on a terminal. `irsync man > irsync.txt` saves it.
 irsync completions bash | zsh | fish | powershell
 ```
 
-Prints a tab completion script for that shell. It completes commands,
-flags, the values of flags that take a fixed list, and file names where a
-path goes. It does not complete server names, exports or paths on a
-server. `fileset completions` does the same for `fileset`.
+Prints a tab completion script for that shell. It completes:
+
+- commands, flags (after a `-`), the values of flags that take a fixed
+  list, and file names where a path goes;
+- the servers you have saved: `irsync -av ~/Photos/ my<Tab>` gives
+  `myserver:`;
+- the names of the clients and exports in this machine's config file, in
+  commands such as `irsync export remove` and `irsync grant add`;
+- the keys of the config file, in `irsync config get`, `set` and `remove`.
+
+On each Tab the script runs the `irsync` on your `PATH`, which reads the
+config file and never uses the network. So nothing on a server is
+completed: no path after `myserver:`, and no name after
+`irsync remote myserver`. The bash 3.2 of macOS may offer local files where
+none fit. `fileset completions` prints a script for `fileset`.
 
 The install script writes these scripts into
 `~/.local/share/irsync/shell` and loads them from your shell's startup

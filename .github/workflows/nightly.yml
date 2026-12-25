@@ -192,6 +192,8 @@ jobs:
             sudo apt-get update && sudo apt-get install -y rsync
           fi
           rsync --version | sed -n 1p
+      - name: Install zsh and fish (for the tab completion tests)
+        run: sudo apt-get update && sudo apt-get install -y zsh fish
       # Writes the summary to the run's page too. A low number fails
       # nothing; a failing test does.
       - name: Run the tests and count what they cover

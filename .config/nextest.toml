@@ -18,6 +18,12 @@ failure-output = "immediate-final"
 filter = "test(=ctrl_break_stops_a_daemon_cleanly)"
 success-output = "immediate"
 
+# Their output says how long each Tab took, the one number about Tab in
+# PowerShell that only CI can tell (ADR-0070).
+[[profile.ci.overrides]]
+filter = "binary(press_tab) & test(powershell)"
+success-output = "immediate"
+
 [profile.ci.junit]
 # In nextest/ci under the build folder (nextest/ci-macos for that profile, and
 # so on). tools/ci-monitor.py reads the time of each test from it.

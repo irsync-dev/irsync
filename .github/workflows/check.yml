@@ -77,12 +77,12 @@ jobs:
           rustc --version
       # The Debian packages of the steps below, in one apt-get run (#1076):
       # musl-tools for a musl target, GNU rsync for the comparison test,
-      # mandoc for the man pages, and the FAT32 and exFAT tools for the
-      # volume tests.
+      # mandoc for the man pages, the FAT32 and exFAT tools for the volume
+      # tests, and zsh and fish for the tab completion tests.
       - name: Install the Linux packages
         if: runner.os == 'Linux'
         run: |
-          packages=(rsync mandoc dosfstools exfatprogs)
+          packages=(rsync mandoc dosfstools exfatprogs zsh fish)
           case "$TARGET" in *-musl) packages+=(musl-tools) ;; esac
           sudo apt-get update
           sudo apt-get install -y "${packages[@]}"
@@ -115,6 +115,10 @@ jobs:
             brew list --versions rsync > /dev/null || brew install rsync
             echo "$(brew --prefix rsync)/bin" >> "$GITHUB_PATH"
           fi
+      # macOS ships bash 3.2 and zsh. Kept on a dedicated Mac, as rsync is.
+      - name: Install fish (for the tab completion tests)
+        if: runner.os == 'macOS'
+        run: brew list --versions fish > /dev/null || brew install fish
       - name: Show rsync version the tests will use
         run: rsync --version | head -1
       - name: Install pandoc and mandoc (to build the man pages)

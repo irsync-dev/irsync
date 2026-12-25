@@ -390,6 +390,11 @@ impl Args {
         c.mut_subcommands(apply)
     }
 
+    /// The commands and flags that are not hidden, for completion.
+    pub(crate) fn visible_tree() -> clap::Command {
+        without_hidden(&Args::command_tree())
+    }
+
     /// Like `Parser::try_parse_from`, but also records the command-line order
     /// of the include/exclude options, which clap keeps per option.
     pub fn try_parse_from<I, T>(it: I) -> Result<Args, clap::Error>
@@ -2283,18 +2288,14 @@ pub enum CompletionShell {
 }
 
 impl CompletionShell {
-    /// The completion script for irsync's whole command line.
-    pub fn script(self) -> Vec<u8> {
-        let shell = match self {
-            CompletionShell::Bash => clap_complete::Shell::Bash,
-            CompletionShell::Zsh => clap_complete::Shell::Zsh,
-            CompletionShell::Fish => clap_complete::Shell::Fish,
-            CompletionShell::PowerShell => clap_complete::Shell::PowerShell,
-        };
-        let mut out = Vec::new();
-        let mut cmd = without_hidden(&Args::command_tree());
-        clap_complete::generate(shell, &mut cmd, "irsync", &mut out);
-        out
+    /// The completion script: it asks `irsync --tab-complete` on each Tab.
+    pub fn script(self) -> &'static str {
+        match self {
+            CompletionShell::Bash => include_str!("completions/irsync.bash"),
+            CompletionShell::Zsh => include_str!("completions/irsync.zsh"),
+            CompletionShell::Fish => include_str!("completions/irsync.fish"),
+            CompletionShell::PowerShell => include_str!("completions/irsync.ps1"),
+        }
     }
 }
 
