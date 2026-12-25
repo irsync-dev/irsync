@@ -72,9 +72,12 @@ fn same_mtime(a: &FileEntry, b: &FileEntry, f: Families) -> bool {
 /// Whether `-p` asks for the permission bits and they differ. A receiver
 /// on a system without modes (see [`Families::modes`]) sets none, so its
 /// own entries' mode (0) is never a difference: a second run is not a
-/// metadata update for every file.
+/// metadata update for every file. Nor is a symlink's mode, which is never
+/// set either: Linux keeps every link at 0777, macOS gives one the umask's
+/// mode, and a link that differs only there would be made again on every
+/// run (#1187).
 fn perms_differ(src: &FileEntry, dst: &FileEntry, p: &Preserve, f: Families) -> bool {
-    p.perms && f.modes() && src.mode & 0o7777 != dst.mode & 0o7777
+    p.perms && f.modes() && src.kind() != Kind::Symlink && src.mode & 0o7777 != dst.mode & 0o7777
 }
 
 /// Whether the metadata selected by `p` differs between the two entries.
@@ -435,5 +438,35 @@ mod tests {
             o.families,
         );
         assert_eq!(code, ".f...p.....");
+    }
+
+    /// A symlink's mode is never set (`apply_metadata_at`), so with `-p`
+    /// it is no difference either: a Mac link (0755) is up to date with a
+    /// sender's 0777, and is not made again on every run (#1187).
+    #[test]
+    fn a_symlinks_mode_is_no_difference() {
+        let link = |mode: u32| PathView {
+            entry: FileEntry {
+                path: b"l".to_vec(),
+                kind: Kind::Symlink as i32,
+                link_target: b"sub".to_vec(),
+                mtime_sec: 1,
+                mode,
+                ..FileEntry::default()
+            },
+            digest: None,
+        };
+        let (s, d, o) = (link(0o120777), link(0o120755), with_perms());
+        assert!(!meta_differs(&s.entry, &d.entry, &o.preserve, o.families));
+        assert_eq!(decide(Some(&s), Some(&d), &o), Decision::Skip);
+        let code = itemize(
+            &Decision::Symlink,
+            Some(&s),
+            Some(&d),
+            '>',
+            &o.preserve,
+            o.families,
+        );
+        assert_eq!(code, "cL.........");
     }
 }
