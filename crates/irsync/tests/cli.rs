@@ -80,6 +80,9 @@ fn update_parses_its_host_and_flags() {
         }
         c => panic!("not Update: {c:?}"),
     }
+    // One channel at a time.
+    let e = parse_err(&["update", "--beta", "--alpha"]);
+    assert!(e.contains("cannot be used with"), "{e}");
     // Without a host there is nothing to log in to.
     let e = parse_err(&["update", "--rsh", "ssh"]);
     assert!(e.contains("HOST"), "{e}");

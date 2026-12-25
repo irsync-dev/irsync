@@ -83,10 +83,11 @@ curl --proto '=https' --tlsv1.2 -LsSf https://irsync.org/install.sh | sh -s -- -
 With no terminal, over ssh without one say, it asks nothing: it sets up a
 client without a daemon and says so.
 
-To upgrade, run `irsync update`, which installs the newest stable release
-(see [irsync update](reference/command-line.md#irsync-update)), or run the
-script again, for a newer beta say. Either way the machine keeps its roles,
-and a daemon restarts on the new build.
+To upgrade, run `irsync update` (see
+[irsync update](reference/command-line.md#irsync-update)), or run the script
+again. `irsync update` stays on the channel you installed from: a beta gets
+newer betas, and the stable release once that is out. Either way the machine
+keeps its roles, and a daemon restarts on the new build.
 
 To remove what it installed (your config, keys and state stay), run it with
 `--uninstall`. It first stops a daemon that `irsync setup` set up and

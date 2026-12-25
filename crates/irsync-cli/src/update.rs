@@ -1,4 +1,4 @@
-//! What `irsync update` installs: versions, the newest stable release, and
+//! What `irsync update` installs: versions, channels, the newest release, and
 //! whether a machine needs it (ADR-0046 decision 5). Runs nothing itself.
 
 use std::cmp::Ordering;
@@ -55,6 +55,15 @@ impl Version {
         Version::parse(line.strip_prefix("irsync ")?.split_whitespace().next()?)
     }
 
+    /// Spelled as a release: `X.Y.Z`, `X.Y.Z-beta.N` or `X.Y.Z-alpha.N`.
+    fn is_release(&self) -> bool {
+        match self.pre.as_slice() {
+            [] => true,
+            [Part::Word(w), Part::Number(_)] => w == "beta" || w == "alpha",
+            _ => false,
+        }
+    }
+
     /// A build between releases, of which there may be many with one version.
     pub fn is_dev(&self) -> bool {
         self.pre.contains(&Part::Word("dev".into()))
@@ -93,21 +102,53 @@ impl fmt::Display for Version {
     }
 }
 
-/// The newest stable release in GitHub's list of releases (JSON), `None`
-/// when it has none; an error when the text is no such list.
-pub fn newest_stable(list: &str) -> Result<Option<Version>, String> {
+/// Which releases `update` looks at, as the install script's flags do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Channel {
+    /// Stable releases.
+    Stable,
+    /// Betas and stable releases.
+    Beta,
+    /// All releases.
+    Alpha,
+}
+
+impl Channel {
+    /// The channel `version` came from. A development build counts as the
+    /// release before it: `0.1.0-beta.11.dev` is a beta, `0.1.1-dev` stable.
+    pub fn of(version: &Version) -> Channel {
+        match version.pre.first() {
+            Some(Part::Word(w)) if w == "alpha" => Channel::Alpha,
+            Some(Part::Word(w)) if w == "beta" => Channel::Beta,
+            _ => Channel::Stable,
+        }
+    }
+
+    /// The releases it holds, for a message: "no beta or stable release".
+    pub fn releases(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable release",
+            Channel::Beta => "beta or stable release",
+            Channel::Alpha => "release",
+        }
+    }
+}
+
+/// The newest release on `channel` in GitHub's list of releases (JSON),
+/// `None` when it has none; an error when the text is no such list.
+pub fn newest(list: &str, channel: Channel) -> Result<Option<Version>, String> {
     let list: Vec<serde_json::Value> = serde_json::from_str(list).map_err(|e| e.to_string())?;
     Ok(list
         .iter()
         .filter_map(|r| Version::parse(r.get("tag_name")?.as_str()?.strip_prefix('v')?))
-        .filter(|v| v.pre.is_empty())
+        .filter(|v| v.is_release() && Channel::of(v) <= channel)
         .max())
 }
 
-/// What to install: the newest stable release, unless the irsync that runs
-/// the command (`mine`) is newer; then that version.
-pub fn pick(mine: &Version, stable: Option<Version>) -> Version {
-    stable.filter(|s| s >= mine).unwrap_or_else(|| mine.clone())
+/// What to install: the `newest` release, unless the irsync that runs the
+/// command (`mine`) is newer; then that version.
+pub fn pick(mine: &Version, newest: Option<Version>) -> Version {
+    newest.filter(|n| n >= mine).unwrap_or_else(|| mine.clone())
 }
 
 /// Whether to install `target` over what is there.
@@ -189,18 +230,44 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_stable_release_is_found_in_any_order() {
-        let list = r#"[{"tag_name":"v0.9.0"},{"tag_name":"v0.10.0"},{"tag_name":"v0.11.0-beta.1"},
-            {"tag_name":"nightly"},{"name":"no tag"},{"tag_name":"v0.2.0"}]"#;
-        assert_eq!(newest_stable(list), Ok(Some(v("0.10.0"))));
-        assert_eq!(newest_stable("[]"), Ok(None));
-        assert_eq!(newest_stable(r#"[{"tag_name":"v0.1.0-beta.1"}]"#), Ok(None));
-        assert!(newest_stable(r#"{"message":"rate limit"}"#).is_err());
-        assert!(newest_stable("<html>").is_err());
+    fn a_version_names_its_channel() {
+        for (version, channel) in [
+            ("0.1.0", Channel::Stable),
+            ("0.1.1-dev", Channel::Stable),
+            ("0.1.0-beta.11", Channel::Beta),
+            ("0.1.0-beta.11.dev", Channel::Beta),
+            ("0.2.0-alpha.1", Channel::Alpha),
+            ("0.2.0-alpha.1.dev", Channel::Alpha),
+        ] {
+            assert_eq!(Channel::of(&v(version)), channel, "{version}");
+        }
     }
 
     #[test]
-    fn a_newer_irsync_is_never_taken_back_to_stable() {
+    fn the_newest_release_of_a_channel_is_found_in_any_order() {
+        let list = r#"[{"tag_name":"v0.9.0"},{"tag_name":"v0.10.0"},{"tag_name":"v0.11.0-beta.2"},
+            {"tag_name":"v0.11.0-beta.10"},{"tag_name":"v0.12.0-alpha.1"},{"tag_name":"nightly"},
+            {"tag_name":"v1.0.0-rc.1"},{"tag_name":"v1.0.0-dev"},{"tag_name":"v1.0.0-beta.1.dev"},
+            {"name":"no tag"},{"tag_name":"v0.2.0"}]"#;
+        for (channel, want) in [
+            (Channel::Stable, "0.10.0"),
+            (Channel::Beta, "0.11.0-beta.10"),
+            (Channel::Alpha, "0.12.0-alpha.1"),
+        ] {
+            assert_eq!(newest(list, channel), Ok(Some(v(want))));
+            assert_eq!(newest("[]", channel), Ok(None));
+            assert!(newest(r#"{"message":"rate limit"}"#, channel).is_err());
+            assert!(newest("<html>", channel).is_err());
+        }
+        let beta = r#"[{"tag_name":"v0.1.0-beta.1"}]"#;
+        assert_eq!(newest(beta, Channel::Stable), Ok(None));
+        // A stable release ends its betas on every channel.
+        let done = r#"[{"tag_name":"v0.1.0-beta.1"},{"tag_name":"v0.1.0"}]"#;
+        assert_eq!(newest(done, Channel::Alpha), Ok(Some(v("0.1.0"))));
+    }
+
+    #[test]
+    fn a_newer_irsync_is_never_taken_back() {
         assert_eq!(pick(&v("0.1.0"), Some(v("0.2.0"))), v("0.2.0"));
         assert_eq!(
             pick(&v("0.3.0-beta.1"), Some(v("0.2.0"))),

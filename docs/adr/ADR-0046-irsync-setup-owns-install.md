@@ -4,8 +4,8 @@
 - **Date:** 2026-12-14
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
-- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756), [#801](https://github.com/irsync-dev/irsync/issues/801)
-- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787), [#1172](https://github.com/irsync-dev/irsync/pull/1172)
+- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756), [#801](https://github.com/irsync-dev/irsync/issues/801), [#1175](https://github.com/irsync-dev/irsync/issues/1175)
+- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787), [#1172](https://github.com/irsync-dev/irsync/pull/1172), [#1179](https://github.com/irsync-dev/irsync/pull/1179)
 - **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
 
 ## Summary
@@ -279,15 +279,21 @@ to an irsync that is there, and upgrade this client.
 
 ### 5. `irsync update` upgrades on request
 
-Added 2026-12-25 for [#801](https://github.com/irsync-dev/irsync/issues/801).
+Added 2026-12-25 for [#801](https://github.com/irsync-dev/irsync/issues/801);
+the channels for [#1175](https://github.com/irsync-dev/irsync/issues/1175).
 `pair` leaves a server it can talk to at its version (decision 4), so
 upgrading one, or this machine, needs a command of its own:
-`irsync update [HOST] [--yes] [--force] [--rsh CMD]`.
+`irsync update [HOST] [--beta | --alpha] [--yes] [--force] [--rsh CMD]`.
 
-- **Version.** The newest stable release when it is the same as or newer
-  than the irsync that runs the command, else that irsync's own version. A
-  machine on a newer beta gives a server that beta, not an older stable
-  release. GitHub's list of releases, which is not signed, only says which
+- **Version.** The newest release on a channel when it is the same as or
+  newer than the irsync that runs the command, else that irsync's own
+  version. A machine on a newer beta gives a server that beta, not an older
+  stable release.
+- **Channel.** Stable, beta (betas and stable releases) or alpha (all), as
+  in the install scripts. `--beta` and `--alpha` choose it; without them it
+  is the channel of the irsync that runs the command, also for a server. So
+  a beta follows betas, and ends on stable once the stable release is out.
+- **The list.** GitHub's list of releases, which is not signed, only says which
   release to look at: the release's files are checked as in `pair`, and an
   older version is refused, so a false list cannot bring back an old one.
 - **This machine.** The release's own installer runs here, its signature
