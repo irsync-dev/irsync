@@ -4,6 +4,8 @@
 #![cfg(windows)]
 
 mod common;
+#[path = "common/signing.rs"]
+mod signing;
 
 use irsync_cli::cli::FromArgs;
 use std::fs;
@@ -903,7 +905,7 @@ fn the_key_is_made_under_dot_irsync_and_dot_ssh_is_not_touched() {
     assert_eq!(common::bin::locations(&home).identity, Some(key));
 }
 
-/// `irsync pair` and `irsync ssh-setup` stop at once with a usage error
+/// `irsync pair`, `irsync update HOST` and `irsync ssh-setup` stop at once with a usage error
 /// (exit 2) that says so, before they read or write anything.
 #[test]
 fn ssh_commands_are_refused() {
@@ -913,6 +915,7 @@ fn ssh_commands_are_refused() {
     for (args, what) in [
         (vec!["pair", "box"], "ssh onboarding"),
         (vec!["pair", "me@box.example"], "ssh onboarding"),
+        (vec!["update", "box"], "updating a server over ssh"),
         (
             vec!["ssh-setup", "--client", &client, "--client-name-hex", "6c"],
             "ssh setup",
@@ -1127,4 +1130,56 @@ fn setup_makes_the_client_key_and_refuses_a_daemon() {
     let out = bin_ok(&home, &["setup", "--yes"]);
     assert!(home.join(".irsync").join("id_ed25519").is_file());
     assert!(out.starts_with("client "), "{out}");
+}
+
+/// `irsync update` runs the release's own PowerShell installer, once its
+/// signature is checked, and hands it `--yes` as `-Yes`.
+#[test]
+fn update_runs_the_signed_powershell_installer() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let rel = d.path().join("rel");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&rel).unwrap();
+    let marker = d.path().join("ran.txt");
+    let script = rel.join("irsync-installer.ps1");
+    fs::write(
+        &script,
+        "[CmdletBinding()]\nparam([switch]$Yes)\n\
+         [IO.File]::WriteAllText($env:UPDATE_MARKER, \"yes=$Yes\")\n\
+         if ($env:UPDATE_FAILS) { throw 'stopped' }\n",
+    )
+    .unwrap();
+    let url = |p: &Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
+    let list = rel.join("releases.json");
+    fs::write(&list, r#"[{"tag_name": "v99.0.0"}]"#).unwrap();
+    let sig = rel.join("irsync-installer.ps1.minisig");
+    let update = |key: &str, fails: bool| {
+        signing::sign(&script, &sig, key, "irsync v99.0.0");
+        let _ = fs::remove_file(&marker);
+        let mut cmd = common::irsync_command(&home);
+        // This irsync is not where the installer puts one, hence --force.
+        cmd.args(["update", "--yes", "--force"])
+            .env("IRSYNC_TEST_RELEASES_URL", url(&list))
+            .env("IRSYNC_TEST_RELEASE_URL", url(&rel))
+            .env("IRSYNC_TEST_RELEASE_KEYS", signing::keys_file(&rel))
+            .env("UPDATE_MARKER", &marker);
+        if fails {
+            cmd.env("UPDATE_FAILS", "1");
+        }
+        let o = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), err)
+    };
+    let (code, err) = update("a", false);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "yes=True", "{err}");
+    assert!(err.contains("updated irsync here to 99.0.0"), "{err}");
+    let (code, err) = update("a", true);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(marker.exists() && !err.contains("updated irsync"), "{err}");
+    let (code, err) = update("b", false);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("signature check"), "{err}");
+    assert!(!marker.exists(), "an unsigned installer ran");
 }

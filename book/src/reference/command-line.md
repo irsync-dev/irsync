@@ -144,8 +144,9 @@ irsync pair --code CODE [NAME]
 With `--code`, `pair` uses an invite instead of ssh: see
 [Pair with a code](#pair-with-a-code) below.
 
-`pair` sets a server up over ssh. It is the only command that uses ssh: a
-sync, push, pull or listing never does. `HOST` is an ssh destination, such as
+`pair` sets a server up over ssh. Only `pair` and
+[`irsync update HOST`](#irsync-update) use ssh: a sync, push, pull or
+listing never does. `HOST` is an ssh destination, such as
 `myserver` or `me@myserver`, or a saved server name. `pair` then:
 
 - asks the irsync on the server, if there is one, what it speaks, and uses
@@ -423,6 +424,7 @@ the value can be changed back later the same way.
 | `irsync list` | List a host's exports, or the files under `HOST:PATH`. `irsync ls` is the same command. See [Operands](#operands). |
 | `irsync pair` | Set a server up over ssh and save it as a server. See [irsync pair](#irsync-pair). |
 | `irsync setup` | Set this machine up as a client, a daemon or both. See [irsync setup](#irsync-setup). |
+| `irsync update` | Update irsync on this machine, or on a server over ssh. See [irsync update](#irsync-update). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
 | `irsync web-admin` | Run the web admin of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
@@ -605,6 +607,51 @@ a passphrase.
 | `--reset-web-password` | Forget the web admin's password. A running web admin is restarted and prints a new one-time code; the page then asks for a new password. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
 | `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin. |
+
+### irsync update
+
+```text
+irsync update [--yes] [--force] [-q]
+irsync update [--yes] [--force] [--rsh CMD] [-q] HOST
+```
+
+Updates irsync: on this machine, or with `HOST` on that server, over ssh.
+`HOST` is a saved server name or an ssh destination, as for
+[irsync pair](#irsync-pair). `irsync update HOST` is not available on
+Windows yet.
+
+It installs the newest stable release. When the irsync you run is newer
+than that, a beta for example, it takes the version of that irsync instead:
+this machine is then up to date, and a server gets the same version as this
+machine. It never moves this machine to a newer beta; run the install
+script with `--beta` for that.
+
+Before it changes anything it says which version is there and asks.
+`--yes` skips the question. With no terminal to ask on and no `--yes`, it
+stops and changes nothing. A machine that has the version already is up to
+date and left alone.
+
+The update runs the release's own installer, once its signature is checked
+on this machine. The installer runs `irsync setup`, which keeps the roles
+the machine has and restarts its daemon on the new build. A server downloads
+the release itself; when it cannot, this machine downloads the files and
+sends them.
+
+- An irsync that came from Homebrew, apt, dnf, winget or `cargo install` is
+  not touched: `update` stops and names the file. Update it the way you
+  installed it.
+- A server that has a newer version is not downgraded.
+- A server without irsync in `~/.local/bin` is not set up: use
+  `irsync pair`.
+
+After an update a server can be newer than this machine. `update` says so:
+update this machine too, or the two may not be able to talk.
+
+| Flag | Meaning |
+| --- | --- |
+| `--yes`, `-y` | Do not ask. |
+| `--force`, `-f` | Install even when that version is there already, or a newer one (a downgrade). On this machine, also when the install script did not put this irsync there: the release then goes beside it, where the install script puts it. Still asks, unless `--yes` is given. |
+| `--rsh CMD` | The remote shell, as for `irsync pair`. Only with `HOST`. |
 
 ### irsync daemon
 
@@ -810,7 +857,7 @@ irsync completions powershell | Out-String | Invoke-Expression
 | Variable | Effect |
 | --- | --- |
 | `IRSYNC_PASSPHRASE` | The passphrase of an encrypted key, when no `--passphrase-file` is given. |
-| `IRSYNC_RSH` | The remote shell for `irsync pair`, when no `--rsh` is given. |
+| `IRSYNC_RSH` | The remote shell for `irsync pair` and `irsync update HOST`, when no `--rsh` is given. |
 | `RUST_LOG` | The log filter, in place of the one `-v` and `-q` choose. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Export traces and metrics over OpenTelemetry to this endpoint. Overrides `[telemetry]` in the config file. |
 | `TERM` | `dumb` turns the live progress block off. |

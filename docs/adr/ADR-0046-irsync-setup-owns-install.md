@@ -4,8 +4,8 @@
 - **Date:** 2026-12-14
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:packaging`, `area:client`, `area:daemon`, `area:security`
-- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756)
-- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787)
+- **Issues:** [#751](https://github.com/irsync-dev/irsync/issues/751), [#283](https://github.com/irsync-dev/irsync/issues/283), [#756](https://github.com/irsync-dev/irsync/issues/756), [#801](https://github.com/irsync-dev/irsync/issues/801)
+- **Pull requests:** [#764](https://github.com/irsync-dev/irsync/pull/764), [#787](https://github.com/irsync-dev/irsync/pull/787), [#1172](https://github.com/irsync-dev/irsync/pull/1172)
 - **Supersedes:** in [ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md), the parts of decisions 4 and 5 that make `pair` require the client's exact build on the server and set the daemon's service up inside `irsync ssh-setup`; in [ADR-0002](ADR-0002-peer-identity-and-grants.md), decision 4 (the client's key looked up like an ssh key, ending with a generated key); every "generated when missing" for the daemon's key
 
 ## Summary
@@ -277,6 +277,36 @@ and otherwise stops, naming `--yes`. `--no-ssh-install` (and
 `pair` pairs with what is there or stops. It may still add the daemon role
 to an irsync that is there, and upgrade this client.
 
+### 5. `irsync update` upgrades on request
+
+Added 2026-12-25 for [#801](https://github.com/irsync-dev/irsync/issues/801).
+`pair` leaves a server it can talk to at its version (decision 4), so
+upgrading one, or this machine, needs a command of its own:
+`irsync update [HOST] [--yes] [--force] [--rsh CMD]`.
+
+- **Version.** The newest stable release when it is the same as or newer
+  than the irsync that runs the command, else that irsync's own version. A
+  machine on a newer beta gives a server that beta, not an older stable
+  release. GitHub's list of releases, which is not signed, only says which
+  release to look at: the release's files are checked as in `pair`, and an
+  older version is refused, so a false list cannot bring back an old one.
+- **This machine.** The release's own installer runs here, its signature
+  checked first: `irsync-installer.sh`, or `irsync-installer.ps1` on
+  Windows. An irsync that the installer did not place (Homebrew, apt,
+  winget, cargo) is refused, as a second copy beside it would leave two.
+- **A server.** The routes of decision 4 step 6, for any release and not
+  only this build: the server downloads it, or gets the files from here with
+  that release's own installer. The check there compares the version, as this
+  build does not know another release's commit. The installer runs
+  `irsync setup --client=no --yes`, which keeps the roles, makes no key and
+  restarts the daemon. A server with no irsync is left to `pair`.
+- **Questions.** It asks first; `--yes` agrees. With no terminal and no
+  `--yes` it stops, naming `--yes`.
+- **`--force`** installs over the same version, over a newer one, and beside
+  an irsync the installer did not place.
+- **`ssh_install = false`** does not stop it: that setting is about what
+  `pair` does unasked.
+
 ### Calls made in building it
 
 - The version check is a hidden `irsync ssh-info`, which prints
@@ -327,7 +357,7 @@ to an irsync that is there, and upgrade this client.
 
 ## Impact
 
-- **Users:** new command `irsync setup`. The installers end by running it.
+- **Users:** new commands `irsync setup` and `irsync update`. The installers end by running it.
   Keys are no longer made on first use, and `~/.ssh/id_ed25519` is no
   longer read. `pair` keeps a server it can talk to at its version, and
   upgrades either side only when the user agrees. New flag `pair --yes`.
