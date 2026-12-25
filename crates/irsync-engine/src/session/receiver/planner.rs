@@ -709,9 +709,11 @@ impl Planner {
             return;
         }
         // A name this system cannot hold fails its entry, before any join
-        // or conversion (`a:b`, `a\b` on Windows). On Unix `refused_path`
-        // is `None` for every path.
+        // or conversion: `a:b`, `a\b` on Windows; on macOS bytes that are
+        // not UTF-8, in the name it gets here (a single file may get
+        // another than it is sent under). Elsewhere every name passes.
         if let Some(why) = crate::fs::names::refused_path(&path, crate::platform::Platform::CURRENT)
+            .or_else(|| crate::fs::names::not_text_here(&self.ctx.key(&path)))
         {
             self.error(&path, why);
             if is_dir {

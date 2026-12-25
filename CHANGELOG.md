@@ -35,6 +35,11 @@ the next release is prepared: then rename it to that version, such as
   servers (`my<Tab>` gives `myserver:`), clients and exports, and the keys
   of `irsync config`. Flags are offered once you type a `-`. [#967]
 
+### Fixed
+
+- On a Mac, a name that is not valid text now fails with `not a valid name on
+  this system` instead of `Illegal byte sequence (os error 92)`. [#1188]
+
 ## v0.1.0-beta.11
 
 This release adds `irsync setup`, which makes a machine a client, a server

@@ -173,6 +173,20 @@ pub fn refused_path(path: &RelPath, platform: Platform) -> Option<&'static str> 
     path.components().find_map(|c| refused(c, platform))
 }
 
+/// Where a volume holds only names that are UTF-8 ([`names_are_utf8`]):
+/// [`NOT_VALID`] for a `path` a receiver is about to make that is not.
+///
+/// [`names_are_utf8`]: crate::platform::names_are_utf8
+pub fn not_text_here(path: &RelPath) -> Option<&'static str> {
+    (crate::platform::names_are_utf8() && !is_utf8(path)).then_some(NOT_VALID)
+}
+
+/// Whether every component of `path` is UTF-8. (A `/` never occurs inside
+/// a character, so the path is as a whole when each component is.)
+fn is_utf8(path: &RelPath) -> bool {
+    std::str::from_utf8(path.as_bytes()).is_ok()
+}
+
 /// `bytes` from a peer as a path inside a tree: a canonical [`RelPath`]
 /// whose every component exists on this system. On Unix that is
 /// `RelPath::new(bytes)`. `Err` holds why not.
@@ -320,6 +334,25 @@ mod tests {
             refused_path(&RelPath::new(b"a/b").unwrap(), Platform::Windows),
             None
         );
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_refused_where_names_are() {
+        // Not text at all, and half of a UTF-16 pair as Windows sends it.
+        for bad in [&b"a\xff"[..], b"d/\xed\xb8\xafp", b"\xed\xa0\x80/f"] {
+            let p = RelPath::new(bad).unwrap();
+            assert!(!is_utf8(&p), "{bad:?}");
+            assert_eq!(
+                not_text_here(&p),
+                crate::platform::names_are_utf8().then_some(NOT_VALID),
+                "{bad:?}"
+            );
+        }
+        for good in ["", "a/b", "r\u{e9}sum\u{e9}", "e\u{301}", "\u{1f600}"] {
+            let p = RelPath::new(good.as_bytes()).unwrap();
+            assert!(is_utf8(&p), "{good:?}");
+            assert_eq!(not_text_here(&p), None, "{good:?}");
+        }
     }
 
     #[test]

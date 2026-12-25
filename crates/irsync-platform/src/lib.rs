@@ -221,6 +221,13 @@ pub const fn opens_beneath_in_one_call() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
+/// Whether a volume of this system holds only names that are valid UTF-8:
+/// on macOS one that is not fails with "Illegal byte sequence". Other Unix
+/// systems store any bytes; Windows has a rule of its own (WTF-8).
+pub const fn names_are_utf8() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// How many files and directories a process opens at once below a root
 /// when the config does not say (`concurrent_opens`); 0: no limit. On
 /// macOS concurrent opens wait on locks the process shares, and a few at

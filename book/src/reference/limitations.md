@@ -257,8 +257,8 @@ The same rules hold between two Windows machines.
   Rename one name of the pair at the source.
 - **Names that are not valid text fail.** A Mac volume holds only names that
   are valid UTF-8. A name that Windows allows but that is not valid text,
-  one with half of a UTF-16 pair, fails by itself with
-  `Illegal byte sequence (os error 92)`, and the rest of the sync goes on.
+  one with half of a UTF-16 pair, fails by itself with `not a valid name on
+  this system`, and the rest of the sync goes on.
 - **`-p` makes symlinks again on every run.** macOS gives a symlink
   permissions of its own, usually `0755`, where Linux and Windows send
   `0777`. With `-p` (or `-a`, which includes it), irsync sees the
