@@ -271,7 +271,11 @@ fn powershell(program: &str) {
             .env("PATH", &path)
             .current_dir(home);
         let out = cmd.output().unwrap();
-        let got = String::from_utf8_lossy(&out.stdout);
+        // Windows PowerShell leaves these three as they are.
+        let got = String::from_utf8_lossy(&out.stdout)
+            .replace('\'', "%27")
+            .replace('(', "%28")
+            .replace(')', "%29");
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(got.trim(), want, "{program}: {typed:?}: {err}");
     }
