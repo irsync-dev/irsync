@@ -144,6 +144,100 @@ pub async fn wait_allowed(
     }
 }
 
+/// How long the selected direct path may hear nothing, while n0's relay is
+/// its only alternative, before a guarded session gives the connection up.
+///
+/// iroh drops a dead path only after 15 s without a packet, and in that
+/// instant noq resends the data it had in flight on the next path, n0's
+/// relay, before the switch can be seen and the connection closed (#1169).
+/// Closing first keeps that data off the relay. Each side asks for a packet
+/// every 5 s, so a quiet but healthy path still hears something about every
+/// 5 s: 10 s is two of those gone.
+pub const DIRECT_SILENCE: Duration = Duration::from_secs(10);
+
+/// One look at a connection's paths, for [`SilenceWatch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathLook {
+    /// The selected path's address and the datagrams it has received; `None`
+    /// when the selected path is not direct, or there is none.
+    pub direct: Option<(String, u64)>,
+    /// Whether n0's relay is the only other path.
+    pub only_n0_besides: bool,
+}
+
+impl PathLook {
+    /// What `conn`'s paths show now.
+    pub fn of(conn: &Connection, public: &PublicRelays) -> PathLook {
+        let paths = conn.paths();
+        let selected = paths.iter().find(|p| p.is_selected());
+        let direct = selected
+            .filter(|p| classify(p.remote_addr(), public) == PathClass::Direct)
+            .map(|p| (format!("{:?}", p.remote_addr()), p.stats().udp_rx.datagrams));
+        let others: Vec<_> = paths
+            .iter()
+            .filter(|p| !p.is_selected())
+            .map(|p| classify(p.remote_addr(), public))
+            .collect();
+        PathLook {
+            direct,
+            only_n0_besides: !others.is_empty()
+                && others.iter().all(|c| *c == PathClass::PublicRelay),
+        }
+    }
+}
+
+/// Tells when the selected direct path has heard nothing for a while, with
+/// n0's relay as its only alternative.
+#[derive(Debug)]
+pub struct SilenceWatch {
+    silence: Duration,
+    /// The direct path watched, its datagram count, and since when that count stands.
+    last: Option<(String, u64, tokio::time::Instant)>,
+}
+
+impl SilenceWatch {
+    pub fn new(silence: Duration) -> SilenceWatch {
+        SilenceWatch {
+            silence,
+            last: None,
+        }
+    }
+
+    /// Takes a look made at `now`; true once the same direct path has
+    /// received nothing for the whole silence, n0's relay its only
+    /// alternative. Any other look starts the count afresh.
+    pub fn look(&mut self, look: PathLook, now: tokio::time::Instant) -> bool {
+        let Some((addr, rx)) = look.direct.filter(|_| look.only_n0_besides) else {
+            self.last = None;
+            return false;
+        };
+        match &self.last {
+            Some((a, r, since)) if *a == addr && *r == rx => now - *since >= self.silence,
+            _ => {
+                self.last = Some((addr, rx, now));
+                false
+            }
+        }
+    }
+}
+
+/// How often [`until_direct_silent`] looks at the paths.
+const SILENCE_TICK: Duration = Duration::from_millis(500);
+
+/// Resolves when `conn`'s selected direct path has heard nothing for
+/// `silence` while n0's relay is its only alternative.
+pub async fn until_direct_silent(conn: &Connection, public: &PublicRelays, silence: Duration) {
+    let mut watch = SilenceWatch::new(silence);
+    let mut tick = tokio::time::interval(SILENCE_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let now = tick.tick().await;
+        if watch.look(PathLook::of(conn, public), now) {
+            return;
+        }
+    }
+}
+
 /// Resolves when the path moves onto n0's relay; stays pending for ever
 /// when the stream ends.
 pub async fn until_public(classes: impl Stream<Item = PathClass>) {
@@ -272,6 +366,53 @@ mod tests {
         timeout(Duration::from_secs(60), until_public(s))
             .await
             .unwrap();
+    }
+
+    fn look(addr: &str, rx: u64, only_n0: bool) -> PathLook {
+        PathLook {
+            direct: Some((addr.to_string(), rx)),
+            only_n0_besides: only_n0,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_fires_after_the_whole_quiet_spell() {
+        let mut w = SilenceWatch::new(Duration::from_secs(10));
+        let t = Instant::now();
+        assert!(!w.look(look("a", 5, true), t));
+        assert!(!w.look(look("a", 5, true), t + Duration::from_millis(9_999)));
+        assert!(w.look(look("a", 5, true), t + Duration::from_secs(10)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_packet_starts_the_count_afresh() {
+        let mut w = SilenceWatch::new(Duration::from_secs(10));
+        let t = Instant::now();
+        w.look(look("a", 5, true), t);
+        assert!(!w.look(look("a", 6, true), t + Duration::from_secs(8)));
+        assert!(!w.look(look("a", 6, true), t + Duration::from_secs(17)));
+        assert!(w.look(look("a", 6, true), t + Duration::from_secs(18)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_counts_only_with_n0_the_only_way_out() {
+        let mut w = SilenceWatch::new(Duration::from_secs(10));
+        let t = Instant::now();
+        // Another direct path or relay: iroh may move there, no harm done.
+        w.look(look("a", 5, false), t);
+        assert!(!w.look(look("a", 5, false), t + Duration::from_secs(20)));
+        // On n0's relay, or no path selected: nothing to watch.
+        let off = PathLook {
+            direct: None,
+            only_n0_besides: true,
+        };
+        assert!(!w.look(off.clone(), t + Duration::from_secs(21)));
+        // A new direct path, or the same after a break, starts afresh.
+        w.look(look("a", 5, true), t + Duration::from_secs(22));
+        assert!(!w.look(look("b", 5, true), t + Duration::from_secs(31)));
+        assert!(!w.look(off, t + Duration::from_secs(40)));
+        assert!(!w.look(look("b", 5, true), t + Duration::from_secs(41)));
+        assert!(w.look(look("b", 5, true), t + Duration::from_secs(51)));
     }
 
     #[test]

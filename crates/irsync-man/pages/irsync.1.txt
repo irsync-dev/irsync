@@ -2245,9 +2245,11 @@ LIMITATIONS
   relays are much slower. When one end sits behind a symmetric NAT and the
   other behind a symmetric or port-restricted NAT, hole punching fails. Then
   run a self-hosted relay and point relay in [defaults] and [daemon] at it, or
-  set relay = "transfer" to accept n0's relays. A few packets may cross n0's
-  relay before a sync notices a path change and stops. irsync.toml(5) has the
-  keys, and “Connections” in the book explains relays.
+  set relay = "transfer" to accept n0's relays. When the direct path dies
+  during a sync, the sync stops after 10 seconds without a packet, before iroh
+  would send its data over n0's relay; iroh's own messages still pass through
+  the relay. irsync.toml(5) has the keys, and “Connections” in the book
+  explains relays.
 - Several sources with --delete can delete what an earlier source copied. Each
   source is its own session, one after the other. In
   irsync --delete a.iso photos/ myserver:T/, the photos/ session deletes the
