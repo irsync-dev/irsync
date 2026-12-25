@@ -50,7 +50,7 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       scripts: ${{ steps.changes.outputs.scripts }}
       # Whether this run may use our dedicated Macs, and their labels
-      # (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners).
+      # (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners).
       dedicated: ${{ steps.runners.outputs.dedicated }}
       macos: ${{ steps.runners.outputs.macos }}
     steps:

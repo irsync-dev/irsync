@@ -169,7 +169,7 @@ jobs:
     with:
       target: ${{ matrix.target }}
       # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
-      # run (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners);
+      # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners);
       # check.yml takes the JSON list. A prerelease run's other targets stay
       # on GitHub, as dedicated is false there.
       runner: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && needs.changes.outputs.large || matrix.target == 'aarch64-unknown-linux-musl' && needs.changes.outputs.arm64) || matrix.runner }}
@@ -443,7 +443,7 @@ jobs:
     needs: [changes, book]
     if: ${{ !inputs.plan && needs.changes.outputs.release == 'true' }}
     # x86_64 and arm64 Linux on a dedicated runner for a core maintainer's
-    # run (ADR-0066-dedicated-runners, ADR-0068-dedicated-arm64-runners).
+    # run (ADR-0066-dedicated-runners, ADR-0069-dedicated-arm64-runners).
     runs-on: ${{ needs.changes.outputs.dedicated == 'true' && (matrix.target == 'x86_64-unknown-linux-musl' && fromJSON(needs.changes.outputs.large) || matrix.target == 'aarch64-unknown-linux-musl' && fromJSON(needs.changes.outputs.arm64)) || matrix.runner }}
     timeout-minutes: 40
     strategy:

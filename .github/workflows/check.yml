@@ -177,7 +177,7 @@ jobs:
             # A dedicated Mac is not wiped between jobs: detach what a job
             # that died left attached, or the new volume would be mounted
             # as "/Volumes/IRFAT32 1" and the tests would use the old one
-            # (ADR-0068-dedicated-arm64-runners).
+            # (ADR-0069-dedicated-arm64-runners).
             detach_volumes() {
               for v in /Volumes/IRFAT32* /Volumes/IREXFAT*; do
                 if [ -d "$v" ]; then hdiutil detach -force "$v"; fi

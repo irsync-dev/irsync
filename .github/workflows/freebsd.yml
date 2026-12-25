@@ -9,7 +9,7 @@
 # hours. prerelease-extra.yml cross-builds the released arm64 tarball on
 # Linux instead (tools/ci.sh freebsd-cross, #718). On the dedicated runners
 # this workflow builds arm64 too, natively on our arm64 FreeBSD runners
-# (ADR-0068-dedicated-arm64-runners).
+# (ADR-0069-dedicated-arm64-runners).
 #
 # It also starts by hand, to check FreeBSD alone:
 #

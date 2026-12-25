@@ -690,7 +690,7 @@ restores `main`'s cache but never saves its own, because those would push
 `main`'s out of the repository's 10 GB.
 
 A core maintainer's runs use dedicated runners of our own (ADR-0066 and
-ADR-0068-dedicated-arm64-runners) for the x86_64 and arm64 Linux jobs, the
+ADR-0069-dedicated-arm64-runners) for the x86_64 and arm64 Linux jobs, the
 short checks, the Mac and `freebsd.yml` started by hand, which there builds
 arm64 FreeBSD natively too; Windows, the prerelease runs and the releases
 stay on GitHub's. Our Mac's label is `macosx-26`, not `macos-26`, which is

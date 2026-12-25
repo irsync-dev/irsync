@@ -1,4 +1,4 @@
-# ADR-0068: Core maintainers' arm64 Linux, Mac and FreeBSD jobs on dedicated runners too
+# ADR-0069: Core maintainers' arm64 Linux, Mac and FreeBSD jobs on dedicated runners too
 
 - **Status:** Accepted
 - **Date:** 2026-12-24

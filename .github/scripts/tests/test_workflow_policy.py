@@ -2017,7 +2017,7 @@ class FreeBsdTests(unittest.TestCase):
         # prerelease-extra.yml, which always takes the VM, builds what it
         # did; the released arm64 tarball stays cross-built there. Our arm64
         # FreeBSD runners build it natively, at full speed
-        # (ADR-0068-dedicated-arm64-runners).
+        # (ADR-0069-dedicated-arm64-runners).
         dedicated, github = self.matrices()
         self.assertEqual({e["arch"]: e["target"] for e in github}, {"x86_64": "x86_64-unknown-freebsd"})
         self.assertEqual({e["arch"]: e["target"] for e in dedicated},

@@ -5,7 +5,7 @@
 # ///
 """Says whether this run may use the dedicated runners
 (docs/adr/ADR-0066-dedicated-runners.md and
-docs/adr/ADR-0068-dedicated-arm64-runners.md), as seven lines ready for
+docs/adr/ADR-0069-dedicated-arm64-runners.md), as seven lines ready for
 $GITHUB_OUTPUT:
 
     dedicated=true or dedicated=false
