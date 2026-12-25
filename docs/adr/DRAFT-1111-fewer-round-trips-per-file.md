@@ -16,13 +16,15 @@ by bandwidth, CPU or disk. `/usr` (87,482 files) takes 29 s on loopback, but
 144 s over a simulated 170 ms link to a one-CPU receiver, and 150–200 s to a
 real server that far away (rsync: 216 s). Each file takes 3.5 round trips
 from `PlanItem` to `FileAck` and holds a data stream slot for about one of
-them. Loss makes it worse: 1% loss makes a push 2.7 times slower, partly
-because one lost packet on the shared control stream holds back every file's
-next message.
+them. Loss makes it much worse: with 1% loss `/usr` is 4 times slower, while
+one file of the same size is only 1.3 times slower. So loss hurts the
+per-file exchange, where one lost packet on the shared control stream holds
+back every file's next message.
 
 This draft proposes, one step at a time, measured after each, and stopping
-once `/usr` takes under 60 s on the simulated link and 1% loss costs at most
-1.5 times that:
+once `/usr` takes at most 1.5 times as long as one file of the same size over
+the same simulated link, with and without 1% loss, and a push to the real
+server is at least twice as fast as rsync:
 
 1. **Free a data stream's slot once its data is sent**, and let the receiver
    accept more streams. No protocol change.
@@ -62,6 +64,8 @@ bursts when a new path opens
 | Simulated, 170 ms round trip, 1 Gbit/s, no loss (`test-far`) | 144 s |
 | Same, about 1% loss in bursts of about 50 packets | 385 s |
 | Same, about 3% loss in bursts | 2,223 s |
+| One file of the same size (2.48 GB), `test-far`, no loss | 42 s |
+| Same file, 1% loss in bursts | 56 s |
 | Real: eowyn to gimli (1 vCPU, about 170 ms round trip) | 150–200 s |
 | rsync over ssh, eowyn to gimli | 216 s |
 
@@ -103,15 +107,22 @@ files in flight slowed the control messages instead (ADR-0024, decision 19).
 Giving a slot back once its data is sent, before the acknowledgement, was
 at most 10% faster on gimli, within its run-to-run noise.
 
+Next to one file of the same size, the per-file cost shows plainly. Measured
+the same night on one build: `/usr` took 141 s without loss and 571 s with
+1% (3.3 and 10 times the large file's 42 s and 56 s). The large file slows
+down by only 1.3 times with loss, so congestion control is not what costs:
+the loss cost of `/usr` is in the per-file exchange. Runs with loss vary a
+lot: `/usr` with 1% took 385 s on another run of the same build.
+
 The limit of 4,096 files in flight is not what holds a push back: at 3.5
 round trips of 170 ms it allows about 6,900 files a second.
 
 All per-file messages share one ordered control stream. When one of its
 packets is lost, everything behind it waits for the resend, at least one more
 round trip. With thousands of files in flight, that stalls thousands of
-files at once. This is one of two likely reasons why 1% loss makes the push
-2.7 times slower; the other is the sender slowing down after each loss,
-which hits every stream alike. The two are not yet told apart (see D).
+files at once. That is the likely reason why 1% loss makes `/usr` 4 times
+slower: the sender slowing down after each loss hits every stream alike, and
+it costs one large file only 1.3 times.
 
 ## Options
 
@@ -310,12 +321,13 @@ the control stream:
   `FileAck` only delays the sender's count of files in flight, which
   matters only when the 4,096-file limit is full.
 
-Also, the 2.7 times slowdown at 1% loss has two causes that are not yet told
-apart: messages waiting behind a lost packet, which lanes help with, and the
-sender slowing down after each loss, which hits every stream alike and which
-lanes do not help with. So after A, B and C, the 1% loss test is run again
-with a count of the control stream's stalls. Lanes are built only if those
-stalls still take a large share of the time.
+The large-file runs show that loss costs `/usr` mostly through messages
+waiting behind a lost packet, which lanes help with, not through the sender
+slowing down, which they do not. So lanes are likely to be needed. They
+still come last: A, B and C take most per-file messages off the control
+stream first, and after them the 1% loss test is run again with a count of
+the control stream's stalls. Lanes are built if those stalls still take a
+large share of the time.
 
 ### E. Per-file messages on a stream of the file's own
 
@@ -346,16 +358,23 @@ destination, where every file is new; that is not part of this decision.
 Proposed. The steps run in this order, each measured before the next, and
 stop once the target is met.
 
-**Target**, for `/usr` on a receiver with one CPU and 128 streams:
+**Target**, with 128 streams:
 
-- on `test-far` without loss, under 60 s: about twice the time with no
-  delay (29 s);
-- with 1% loss in bursts, at most 1.5 times the time without loss.
+- **The design's own:** on `test-far`, with a receiver on one CPU, `/usr`
+  takes at most 1.5 times as long as one file of the same size (2.48 GB),
+  both without loss and with 1% loss. Measured now: 3.3 and 10 times
+  (141 s and 571 s against 42 s and 56 s); the target is about 64 s and
+  85 s. The large file is the yardstick because it has almost no per-file
+  cost: its time is what the link, congestion control and the receiver's CPU
+  allow, and it moves with them across builds and machines.
+- **The real world:** `/usr` to gimli at least twice as fast as rsync (216 s),
+  so under about 110 s, the middle of three runs. Today: 150–200 s.
 
 **Steps:**
 
 0. **A fixed baseline.** One build, one set of runs, recorded here:
-   `test-far` with no loss and with 1% loss; `/usr` to gimli, three runs
+   `/usr` and one file of the same size on `test-far`, with no loss and with
+   1% loss, three runs each with loss since those vary; `/usr` to gimli, three runs
    alternating, since gimli varies by about 15%; the photo library, first
    and second push, to show reuse is kept; one large file, so large files
    do not get slower; and a push over the LAN, so short links do not get
