@@ -45,6 +45,9 @@ use crate::telemetry::meter::{Activity, Counter, Meter};
 /// this is also the reads in flight (decisions 8 and 19 of
 /// `docs/adr/ADR-0024-performance-and-durability-defaults.md`).
 pub const DEFAULT_PARALLEL: usize = 256;
+/// The send priority of data streams: below the default of 0 that the
+/// control and listing streams keep, so their messages go first.
+const DATA_PRIORITY: i32 = -1;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
 
 /// A `--parallel` slot, held while a stream sends; dropping it frees the
@@ -608,6 +611,16 @@ impl Inner {
         let opened = self.conn.open_uni().await;
         drop(opening);
         let mut send = opened.map_err(io::Error::other)?;
+        // Send data streams one after another, oldest first, and after
+        // everything else. A stream frees its `--parallel` slot once its data
+        // is in QUIC's send buffer, which holds up to the connection's send
+        // window: sent side by side, a dropped connection would leave every
+        // file in that window partial and none whole. In order, the files
+        // still complete one by one, and control messages never wait behind
+        // the buffered data. A stream closed already shows up at the first
+        // write.
+        let _ = send.set_priority(DATA_PRIORITY);
+        let _ = send.set_incremental(false);
         let tap = ConnTap::of(&self.conn).stream(TapStream::Data, u64::from(send.id()));
         let _open = self.meter.get().map(|m| m.hold("irsync_streams_open"));
         let res = self
