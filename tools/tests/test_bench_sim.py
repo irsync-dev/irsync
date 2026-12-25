@@ -18,6 +18,7 @@ case "$1 $2" in
     "id list") case $XDG_CONFIG_HOME in */d/cfg) echo "daemon DID" ;; *) echo "client CID" ;; esac; exit 0 ;;
     "server add") exit 0 ;;
 esac
+[ -n "${FAKE_SEED_LOG:-}" ] && echo "$IRSYNC_NETSIM" | tr , '\n' | grep seed= >> "$FAKE_SEED_LOG"
 if [ "$1" = daemon ]; then
     echo "listening on: 127.0.0.1:1"
     p=${IRSYNC_NETSIM#profile=}; p=${p%%,*}
@@ -30,6 +31,7 @@ for a; do src=$prev; prev=$a; done
 dest=$XDG_CONFIG_HOME/../../dest
 cp -R "$src". "$dest"
 [ -n "${FAKE_PARTIAL:-}" ] && rm -f "$dest/f1"
+echo "irsync: warning: netsim: counts sent=99 queue_drops=0 loss_drops=40 outage_drops=0" >&2
 echo "sent 1,234 bytes  received 5 bytes  10.00 bytes/sec"
 """
 
@@ -119,10 +121,10 @@ class RunTest(unittest.TestCase):
     def tearDown(self):
         self.t.cleanup()
 
-    def bench(self, env=None, check=True):
+    def bench(self, env=None, check=True, extra=()):
         return run("run", "-n", "2", "--profile", "test-far", "--irsync", self.bin,
                    "--results", self.results, "--work", os.path.join(self.dir, "work"),
-                   "--quiet", "1000", "--label", "L", self.src, env=env, check=check)
+                   "--quiet", "1000", "--label", "L", *extra, self.src, env=env, check=check)
 
     def rows(self):
         with open(self.results) as f:
@@ -135,13 +137,19 @@ class RunTest(unittest.TestCase):
         for row in rows:
             self.assertEqual(row[3:6], ["L", "src", "test-far"])
             self.assertEqual(row[8], "1234")
-            self.assertEqual(row[9], "3")
+            self.assertEqual(row[9], "43")  # 3 by the daemon, 40 by the client
             self.assertEqual(row[12], "yes")
 
     def test_a_missing_file_makes_the_run_incomplete(self):
         r = self.bench(env={"FAKE_PARTIAL": "1"}, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertTrue(self.rows()[0][12].startswith("no (entries and bytes"))
+
+    def test_a_seed_is_passed_to_both_sides(self):
+        self.bench(extra=["--seed", "77"], env={"FAKE_SEED_LOG": os.path.join(self.dir, "seeds")})
+        with open(os.path.join(self.dir, "seeds")) as f:
+            seeds = sorted(set(f.read().split()))
+        self.assertEqual(seeds, ["seed=77"])
 
     def test_refuses_a_build_without_netsim(self):
         r = self.bench(env={"FAKE_NO_NETSIM": "1"}, check=False)
