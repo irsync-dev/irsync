@@ -214,8 +214,10 @@ async fn parallel_bound_respected() {
     })
     .await;
     within(rx).await.unwrap();
+    // At most the bound. A stream's data goes into QUIC's send buffer at
+    // once, so on a fast machine one may finish before the next starts.
     let max = s.max_concurrency();
-    assert_eq!(max, 2, "max concurrency");
+    assert!((1..=2).contains(&max), "max concurrency {max}");
 }
 
 #[tokio::test]
