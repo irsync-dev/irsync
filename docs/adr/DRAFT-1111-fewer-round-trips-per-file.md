@@ -358,23 +358,44 @@ destination, where every file is new; that is not part of this decision.
 Proposed. The steps run in this order, each measured before the next, and
 stop once the target is met.
 
-**Target**, with 128 streams:
+**Target**, with the default of 256 data streams:
 
 - **The design's own:** on `test-far`, with a receiver on one CPU, `/usr`
   takes at most 1.5 times as long as one file of the same size (2.48 GB),
-  both without loss and with 1% loss. Measured now: 3.3 and 10 times
-  (141 s and 571 s against 42 s and 56 s); the target is about 64 s and
-  85 s. The large file is the yardstick because it has almost no per-file
+  both without loss and with 1% loss (`test-far` and `test-far-loss`).
+  At the baseline: 1.79 and 5.98 times. The large file is the yardstick because it has almost no per-file
   cost: its time is what the link, congestion control and the receiver's CPU
   allow, and it moves with them across builds and machines.
-- **The real world:** `/usr` to gimli at least twice as fast as rsync (216 s),
-  so under about 110 s, the middle of three runs. Today: 150–200 s.
+- **The real world:** `/usr` to gimli at least twice as fast as rsync, so
+  under about 107 s, the middle of three runs. At the baseline: 163 s.
+
+**Baseline** (step 0), taken on 2026-12-25 from `main` with the
+`test-far-loss` profile ([#1170](https://github.com/irsync-dev/irsync/pull/1170)), with
+`tools/bench-sim.sh` on eowyn and `tools/bench-link.sh` from eowyn to gimli:
+
+| On `test-far`, receiver on one CPU, 3 runs each | Without loss | With 1% loss |
+| --- | --- | --- |
+| One 2.48 GB file | 48.4 s (43.1–53.4) | 90.5 s (88.4–344.2) |
+| `/usr` | 86.5 s (86.2–86.7) | 541.2 s (347.2–541.6) |
+| `/usr` against the file | **1.79×** | **5.98×** |
+| Photo library | 11.4 s (11.4–12.2) | 12.5 s (11.9–14.4) |
+
+| eowyn to gimli, `/usr`, 3 runs each | Median | Range |
+| --- | --- | --- |
+| rsync over ssh | 214.8 s | 214.5–214.9 |
+| irsync | 163.2 s (0.76× rsync's time) | 151.5–173.2 |
+
+Medians, with the range in brackets. Without loss the runs agree within a few
+seconds; with loss they vary a lot, even for the one file (88 s twice, 344 s
+once), so later steps take 5 runs with loss. The numbers in Context are
+older, from 128 streams and other builds; these replace them for comparing
+steps.
 
 **Steps:**
 
 0. **A fixed baseline.** One build, one set of runs, recorded here:
-   `/usr` and one file of the same size on `test-far`, with no loss and with
-   1% loss, three runs each with loss since those vary; `/usr` to gimli, three runs
+   `/usr` and one file of the same size on `test-far` and `test-far-loss`,
+   five runs each with loss since those vary; `/usr` to gimli, three runs
    alternating, since gimli varies by about 15%; the photo library, first
    and second push, to show reuse is kept; one large file, so large files
    do not get slower; and a push over the LAN, so short links do not get
