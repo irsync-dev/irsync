@@ -12,9 +12,6 @@ use std::time::Duration;
 use common::{archive_opts, Flow, Harness};
 use irsync_proto::v1::FileEntry;
 
-const NFC: &str = "r\u{e9}sum\u{e9}";
-const NFD: &str = "re\u{301}sume\u{301}";
-
 async fn within60<F: std::future::Future>(f: F) -> F::Output {
     tokio::time::timeout(Duration::from_secs(60), f)
         .await
@@ -65,58 +62,55 @@ async fn names_that_are_not_utf8_fail_by_themselves() {
 /// the next run changes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_second_name_of_a_pair_fails() {
+    // Each pair in a folder of its own, the name that sorts first first.
+    let pairs = [
+        ("a/Readme", "a/readme", "case"),
+        ("b/STRASSE", "b/stra\u{df}e", "case"),
+        (
+            "c/re\u{301}sume\u{301}",
+            "c/r\u{e9}sum\u{e9}",
+            "Unicode form",
+        ),
+    ];
     let h = Harness::new().await;
-    for name in ["Readme", NFD, "STRASSE"] {
-        fs::write(h.local.path().join(name), name).unwrap();
+    for (first, _, _) in pairs {
+        let p = h.local.path().join(first);
+        fs::create_dir(p.parent().unwrap()).unwrap();
+        fs::write(p, first).unwrap();
     }
     for run in ["first", "second"] {
         let mut local = h.local_side();
-        local.hooks.inject_listing = Some(Arc::new(|e: &FileEntry| {
-            // Each sorts right after the name it is the other spelling of.
-            let other = match &e.path[..] {
-                b"Readme" => "readme",
-                b"STRASSE" => "stra\u{df}e",
-                p if p == NFD.as_bytes() => NFC,
-                _ => return Vec::new(),
-            };
-            vec![FileEntry {
-                path: other.as_bytes().to_vec(),
-                ..e.clone()
-            }]
+        local.hooks.inject_listing = Some(Arc::new(move |e: &FileEntry| {
+            pairs
+                .iter()
+                .filter(|(first, _, _)| e.path == first.as_bytes())
+                .map(|(_, second, _)| FileEntry {
+                    path: second.as_bytes().to_vec(),
+                    ..e.clone()
+                })
+                .collect()
         }));
         let out = within60(h.run_side(&archive_opts(), Flow::Push, local))
             .await
             .expect("session");
-        let mut got: Vec<(String, String)> = out
+        let got: Vec<(&[u8], String)> = out
             .errors
             .iter()
-            .map(|(p, m)| (String::from_utf8(p.as_bytes().to_vec()).unwrap(), m.clone()))
+            .map(|(p, m)| (p.as_bytes(), m.clone()))
             .collect();
-        got.sort();
-        let case = "receiver: differs only by case from";
-        assert_eq!(
-            got,
-            [
-                ("readme".into(), format!("{case} Readme")),
-                (
-                    NFC.to_string(),
-                    format!("receiver: differs only by Unicode form from {NFD}")
-                ),
-                ("stra\u{df}e".into(), format!("{case} STRASSE")),
-            ],
-            "{run}"
-        );
-        let mut names: Vec<String> = fs::read_dir(h.export.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["Readme", "STRASSE", NFD], "{run}");
-        for name in names {
-            assert_eq!(
-                fs::read_to_string(h.export.path().join(&name)).unwrap(),
-                name
-            );
+        let want = pairs.map(|(first, second, what)| {
+            let msg = format!("receiver: differs only by {what} from {first}");
+            (second.as_bytes(), msg)
+        });
+        assert_eq!(got, want, "{run}");
+        for (first, _, _) in pairs {
+            let p = h.export.path().join(first);
+            let there: Vec<_> = fs::read_dir(p.parent().unwrap())
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            assert_eq!(there, [p.clone()], "{run}");
+            assert_eq!(fs::read_to_string(p).unwrap(), first, "{run}");
         }
     }
 }
