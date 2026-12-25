@@ -1955,10 +1955,14 @@ where
                 drop(listing_gate);
                 return Err(e);
             }
-            out.send(F::error(Error {
-                code: Code::Internal as i32,
-                message: format!("{e:#}"),
-            }));
+            // The peer's own `Error` ended the session: it has given up, and
+            // the protocol has no answer to an `Error` (#877).
+            if !e.chain().any(|c| c.is::<PeerError>()) {
+                out.send(F::error(Error {
+                    code: Code::Internal as i32,
+                    message: format!("{e:#}"),
+                }));
+            }
             out.finish();
             // Aborted, not detached, on expiry: a peer that does not read
             // would otherwise keep the writer, its backlog and the

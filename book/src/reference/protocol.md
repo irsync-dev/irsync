@@ -299,7 +299,7 @@ export.
 | `LinkChanged` | sender to receiver | A name that is no longer exactly the file its target was hashed as: its stat differs (inode, size, times, mode, owner or group), or it is gone or no longer a regular file the walk would list. The receiver does not link it. If it is still a regular file, `entry` holds it as it is now, and the receiver plans it as a file of its own, as for `RecheckChanged`. Otherwise `failed` holds the name, which fails. |
 | `LinksChecked` | sender to receiver | The link check is over. The receiver makes the other links, then sends `SessionDone`. |
 | `SessionDone` | receiver to sender | The session's totals (`files_placed`, `placed_size`, `bytes_received`, `created`), errors and deletions (`deleted_paths`, `would_delete_paths`, capped, with counts of the rest), and what the sender's listing held (`listed`, with the `foreign_links` it left out): a sender that resumed from the receiver's stored plan listed nothing itself and reports these counts. `warnings` holds what the receiver warned about without failing the session (special files it cannot make), once each, for the sender's user to see. |
-| `Error` | either | The session failed on this side, with `INTERNAL` and why; it ends the session. |
+| `Error` | either | The session failed on this side, with `INTERNAL` and why; it ends the session. Never sent in answer to the other side's `Error`. |
 
 Every message on the control stream is one frame with exactly one of these
 set: a `SenderFrame` for those the sender sends, a `ReceiverFrame` for those
@@ -711,7 +711,7 @@ any -> failed: "protocol error,\nError, lost"
 | Checking links | `LinksChecked` | Nothing. | Links checked |
 | Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has closed cleanly), and waits up to 10 s for the sender to close. | Done |
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
-| Any state but Done | `Error` from the sender | Ends the session; the client does not redial. | Failed |
+| Any state but Done | `Error` from the sender | Ends the session, with no `Error` back; the client does not redial. | Failed |
 | Any state but Done | A protocol error, or a bug on this side, such as the planner panicking | Sends `Error` (`INTERNAL`). A client does not redial. | Failed |
 | Any state but Done | The connection is lost, the sender ends its control stream, or the inactivity watchdog fires (close code 4) | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Drops every open `.part` writer and saves its progress. Waits up to 10 s for file tasks; a file they placed meanwhile is recorded as done. A file waiting for its `PlaceVerdict` is not. Saves the session. | (end of the connection) |
@@ -819,7 +819,7 @@ any -> failed: "protocol error,\nError, lost"
 | Any state | `SessionDone`, with `-H`, before `LinksChecked` went out | Protocol error. | Failed |
 | Any state | `SessionDone` while a file is in flight: asked for and not yet at an end | Protocol error. | Failed |
 | Any state | `SessionDone` | Takes the receiver's totals, errors and deletions; from the plan, also its `listed` counts. Waits briefly for its last data streams. Deletes the stored session. | Done |
-| Any state | `Error` from the receiver | Ends the session; the client does not redial. | Failed |
+| Any state | `Error` from the receiver | Ends the session, with no `Error` back; the client does not redial. | Failed |
 | Any state | A protocol error | Sends `Error` (`INTERNAL`). | Failed |
 | Any state | The connection is lost, the receiver ends its control stream, or the watchdog fires | Transport error: closes the connection with code 0 `stream failed`, no `Error`. A client redials and resumes. | Failed |
 | Failed | (on the way out) | Saves the session. | (end of the connection) |
