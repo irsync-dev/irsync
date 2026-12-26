@@ -86,7 +86,7 @@ pub fn describe() {
     describe_counter!(
         "irsync_files_total",
         Unit::Count,
-        "Files by result (transferred/skipped/failed/created)"
+        "Regular files by result (transferred/skipped)"
     );
     describe_counter!(
         "irsync_entries_listed_total",
@@ -97,6 +97,16 @@ pub fn describe() {
         "irsync_wire_bytes_total",
         Unit::Bytes,
         "Bytes on the QUIC connection, by direction (tx/rx)"
+    );
+    describe_counter!(
+        "irsync_created_entries_total",
+        Unit::Count,
+        "Entries of any kind created new at the destination"
+    );
+    describe_counter!(
+        "irsync_failed_entries_total",
+        Unit::Count,
+        "Entries of any kind with at least one error"
     );
     describe_counter!(
         "irsync_deleted_entries_total",

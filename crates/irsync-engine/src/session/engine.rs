@@ -2160,7 +2160,7 @@ fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
         return;
     };
     let l = &o.listed;
-    let rows: [(&'static str, &'static str, &'static str, u64); 8] = [
+    let rows: [(&'static str, &'static str, &'static str, u64); 6] = [
         (
             "irsync_files_total",
             "result",
@@ -2168,13 +2168,6 @@ fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
             o.files_transferred,
         ),
         ("irsync_files_total", "result", "skipped", o.files_skipped),
-        (
-            "irsync_files_total",
-            "result",
-            "failed",
-            failed_entries(&o.errors),
-        ),
-        ("irsync_files_total", "result", "created", o.created),
         ("irsync_entries_listed_total", "kind", "regular", l.reg),
         ("irsync_entries_listed_total", "kind", "directory", l.dir),
         ("irsync_entries_listed_total", "kind", "symlink", l.link),
@@ -2183,6 +2176,9 @@ fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
     }
+    metrics::counter!("irsync_created_entries_total", m.labels()).increment(o.created);
+    metrics::counter!("irsync_failed_entries_total", m.labels())
+        .increment(failed_entries(&o.errors));
     metrics::counter!("irsync_deleted_entries_total", m.labels()).increment(o.deleted_count());
 }
 
@@ -2511,6 +2507,34 @@ mod tests {
         assert_eq!(value("irsync_deleted_entries_total", ""), Some(4));
         // The sampler counts the wire bytes.
         assert!(rows.iter().all(|r| r.0 != "irsync_wire_bytes_total"));
+    }
+
+    /// `irsync_files_total` holds files alone, so that its values add up to
+    /// a number of files. What counts entries of any kind has counters of its
+    /// own, since one entry can be both created and failed (#1157).
+    #[test]
+    fn files_and_entries_are_counted_apart() {
+        let rel = |s: &[u8]| RelPath::new(s).unwrap();
+        let out = Outcome {
+            files_transferred: 5,
+            files_skipped: 7,
+            created: 6,
+            errors: vec![(rel(b"d"), "chmod: denied".to_string())],
+            ..Outcome::default()
+        };
+        let rows = recorded(&Tally::default(), Some(&out));
+        let of = |name: &str| -> Vec<(&str, u64)> {
+            rows.iter()
+                .filter(|r| r.0 == name)
+                .map(|r| (r.1.as_str(), r.2))
+                .collect()
+        };
+        assert_eq!(
+            of("irsync_files_total"),
+            [("skipped", 7), ("transferred", 5)]
+        );
+        assert_eq!(of("irsync_created_entries_total"), [("", 6)]);
+        assert_eq!(of("irsync_failed_entries_total"), [("", 1)]);
     }
 
     #[test]
