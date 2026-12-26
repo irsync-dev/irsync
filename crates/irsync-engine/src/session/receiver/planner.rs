@@ -580,6 +580,19 @@ impl FoldedNames {
         }
     }
 
+    /// The source's own name, handled earlier in this pass, that the
+    /// directory takes for the one at `key` (below the base). Only for a
+    /// directory already asked: before that no new name was made in it, nor
+    /// one found there in another form.
+    fn taken(&self, key: &RelPath) -> Option<Vec<u8>> {
+        let (dir, name) = crate::fs::safe::split_last(key).ok()?;
+        let other = self.clashes(&dir, &name).find(|other| {
+            dir.join(other)
+                .is_ok_and(|other| self.sources.contains(&other))
+        });
+        other.map(<[u8]>::to_vec)
+    }
+
     /// Forgets the name at `key` (below the base): this session deleted it.
     fn deleted(&mut self, key: &RelPath) {
         if let Ok((dir, name)) = crate::fs::safe::split_last(key) {
@@ -598,9 +611,6 @@ impl FoldedNames {
 struct NewName {
     dir: RelPath,
     name: Vec<u8>,
-    /// Names there (session paths) that are this one in the form the volume
-    /// gave it on an earlier run: written over, and not deleted.
-    own: Vec<RelPath>,
 }
 
 /// Why a new name is refused where names fold: the message, and the
@@ -608,6 +618,26 @@ struct NewName {
 struct NameRefusal {
     msg: String,
     existing: Option<RelPath>,
+}
+
+/// The refusal of `path`, whose directory takes its name for `other`.
+fn refused_for(path: &RelPath, other: &[u8]) -> NameRefusal {
+    let existing = parent_of(path).join(other).ok();
+    let shown = existing
+        .as_ref()
+        .map(|p| crate::fs::paths::escape_path(p.as_bytes()))
+        .unwrap_or_else(|| crate::fs::paths::escape_path(other));
+    let b = path.as_bytes();
+    let name = &b[b.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..];
+    let what = if crate::fs::names::same_but_form(other, name) {
+        "Unicode form"
+    } else {
+        "case"
+    };
+    NameRefusal {
+        msg: format!("differs only by {what} from {shown}"),
+        existing,
+    }
 }
 
 struct Planner {
@@ -727,7 +757,7 @@ impl Planner {
         }
     }
 
-    async fn one(&mut self, path: RelPath, src: PathView, dst: Option<PathView>) {
+    async fn one(&mut self, path: RelPath, src: PathView, mut dst: Option<PathView>) {
         #[cfg(feature = "test-hooks")]
         if let Some(d) = self.ctx.hooks.slow_plan {
             tokio::time::sleep(d).await;
@@ -845,6 +875,24 @@ impl Planner {
             }
             return;
         }
+        // Listed here under another Unicode form: compared like any other.
+        let mut other_form = false;
+        if self.ctx.families.volume.rewrites_forms && !path.as_bytes().is_ascii() {
+            if dst.is_none() {
+                dst = self.there_in_another_form(&path).await;
+                other_form = dst.is_some();
+            } else {
+                let key = self.ctx.key(&path);
+                if let Some(other) = self.names.taken(&key) {
+                    // The source's other form of this name came first, and
+                    // what is listed here is that one.
+                    let refusal = refused_for(&path, &other);
+                    self.refuse(path, is_dir, refusal);
+                    return;
+                }
+                self.names.sources.insert(key);
+            }
+        }
         let mut decision = decide(Some(&src), dst.as_ref(), &self.popts);
         if decision == Decision::Skip
             && src.entry.kind() == Kind::Symlink
@@ -883,36 +931,22 @@ impl Planner {
             }
         }
         let mut new_name = None;
-        if dst.is_some() && self.ctx.families.volume.rewrites_forms && !path.as_bytes().is_ascii() {
-            self.names.sources.insert(self.ctx.key(&path));
-        }
-        if decision != Decision::Skip && dst.is_none() && !path.as_bytes().is_empty() {
+        if other_form
+            || (decision != Decision::Skip && dst.is_none() && !path.as_bytes().is_empty())
+        {
             // A new name, where the directory may take one already in it for
             // the same: that one would be written over instead.
             match self.name_clash(&path).await {
-                Ok(n) => {
-                    if let Some(pass) = self.deletes.as_mut() {
-                        for own in &n.own {
-                            pass.protect_tree(own);
-                        }
-                    }
-                    new_name = Some(n);
-                }
+                Ok(n) => new_name = Some(n),
                 Err(refusal) => {
-                    // The name there is kept whole this run, whatever the
-                    // delete mode: it is all the destination holds of the
-                    // entry the source has under another spelling.
-                    if let (Some(existing), Some(pass)) = (&refusal.existing, self.deletes.as_mut())
-                    {
-                        pass.protect_tree(existing);
-                    }
-                    self.error(&path, refusal.msg);
-                    if is_dir {
-                        self.fail_dir(path);
-                    }
+                    self.refuse(path, is_dir, refusal);
                     return;
                 }
             }
+        }
+        if other_form {
+            // There already, whatever is decided for it.
+            self.made(&new_name);
         }
         if src.entry.kind() == Kind::Regular {
             // Withdrawn again if applying its metadata fails below.
@@ -1223,6 +1257,37 @@ impl Planner {
         .unwrap_or(false)
     }
 
+    /// What is at `path`, which this side's listing does not have: on a
+    /// volume that may list a name in another Unicode form than it was made
+    /// with, it may still be there, listed in that form (or below a
+    /// directory that is). The volume finds it by either.
+    async fn there_in_another_form(&self, path: &RelPath) -> Option<PathView> {
+        let (base, key, rel) = (self.ctx.base.clone(), self.ctx.key(path), path.clone());
+        // From the base, with no symlink followed on the way. What cannot
+        // be asked is planned as new, and fails there if it has to.
+        let (mut entry, _) = blocking(move || crate::fs::meta::lstat_beneath(&base, &key))
+            .await
+            .ok()?;
+        entry.path = rel.as_bytes().to_vec();
+        Some(PathView {
+            entry,
+            digest: None,
+        })
+    }
+
+    /// Fails the entry `path` for its name. The name there is kept whole
+    /// this run, whatever the delete mode: it is all the destination holds
+    /// of the entry the source has under another spelling.
+    fn refuse(&mut self, path: RelPath, is_dir: bool, refusal: NameRefusal) {
+        if let (Some(existing), Some(pass)) = (&refusal.existing, self.deletes.as_mut()) {
+            pass.protect_tree(existing);
+        }
+        self.error(&path, refusal.msg);
+        if is_dir {
+            self.fail_dir(path);
+        }
+    }
+
     /// Notes a checked new name as made (see [`FoldedNames`]).
     fn made(&mut self, new: &Option<NewName>) {
         if let Some(n) = new {
@@ -1279,28 +1344,17 @@ impl Planner {
             self.names.insert_listing(dir.clone(), folding, listed);
         }
         let rewrites = self.ctx.families.volume.rewrites_forms;
-        let mut own = Vec::new();
         for other in self.names.clashes(&dir, &name) {
-            let existing = parent_of(path).join(other).ok();
             let form_only = crate::fs::names::same_but_form(other, &name);
             let sources = dir
                 .join(other)
                 .is_ok_and(|key| self.names.sources.contains(&key));
             if rewrites && form_only && !sources {
-                own.extend(existing);
                 continue;
             }
-            let shown = existing
-                .as_ref()
-                .map(|p| crate::fs::paths::escape_path(p.as_bytes()))
-                .unwrap_or_else(|| crate::fs::paths::escape_path(other));
-            let what = if form_only { "Unicode form" } else { "case" };
-            return Err(NameRefusal {
-                msg: format!("differs only by {what} from {shown}"),
-                existing,
-            });
+            return Err(refused_for(path, other));
         }
-        Ok(NewName { dir, name, own })
+        Ok(NewName { dir, name })
     }
 
     /// The id for a planned path: kept from an earlier connection of this
@@ -1372,6 +1426,9 @@ impl Planner {
             .or(src)
             .is_some_and(|s| s.entry.kind() == Kind::Directory);
         let excluded = self.excluded(path, is_dir);
+        if let (Some(_), None, Some(pass)) = (src, dst, self.deletes.as_mut()) {
+            pass.claim(path);
+        }
         if let (None, Some(d)) = (src, dst) {
             self.extraneous(path.clone(), d, excluded);
         }
@@ -1406,6 +1463,8 @@ impl Planner {
         };
         let first_gap = gap.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let incomplete = match (first_gap, ready.last_candidate()) {
+            // Another form of a name sorts elsewhere: any gap may hide it.
+            (Some(_), _) if ready.waited_for_forms() => true,
             (Some(g), Some(last)) => g <= *last,
             _ => false,
         };
@@ -1590,6 +1649,9 @@ async fn plan_listings(
         );
         if ctx.families.volume.side_files && !o.delete_system_files {
             pass.keep_side_files();
+        }
+        if ctx.families.volume.rewrites_forms {
+            pass.match_forms();
         }
         pass
     });

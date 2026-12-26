@@ -260,9 +260,9 @@ The same rules hold between two Windows machines.
   then. Rename one name of a pair at the source.
 - **HFS+, FAT32 and exFAT change the form of accented names.** On these
   volumes a Mac stores `é` as `e` followed by an accent, whichever form
-  arrives. A source with the one-character form, as is usual on Linux and
-  Windows, then never matches: irsync sends such a file again on every run,
-  over the one there. APFS keeps names as they arrive.
+  arrives. irsync takes the two for the same name, so a repeated sync onto
+  such a volume sends nothing again. A sync from it sends the names in the
+  changed form. APFS keeps names as they arrive.
 - **Names that are not valid text fail.** A Mac volume holds only names that
   are valid UTF-8. A name that Windows allows but that is not valid text,
   one with half of a UTF-16 pair, fails by itself with `not a valid name on

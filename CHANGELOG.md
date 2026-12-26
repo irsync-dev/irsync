@@ -46,6 +46,10 @@ the next release is prepared: then rename it to that version, such as
   case on FAT32 and exFAT sticks on Linux. [#1186]
 - On a Mac, a repeated sync with `--delete` onto an HFS+ or FAT32 volume
   no longer deletes files with an accent in their name. [#1186]
+- On a Mac, a repeated sync onto an HFS+, FAT32 or exFAT volume no longer
+  sends unchanged files with an accent in their name again. With `--delete`,
+  files the source no longer has now also go from folders with an accent in
+  their name. [#1194]
 
 ## v0.1.0-beta.11
 
