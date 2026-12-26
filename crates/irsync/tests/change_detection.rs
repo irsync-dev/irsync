@@ -370,7 +370,10 @@ async fn change_before_mark_is_retried_for(flow: Flow) {
 }
 
 /// The same change on every try: given up with exit 23, the destination
-/// untouched.
+/// untouched. The retry needs the rewritten head too, and may get it on a
+/// stream of its own beside the middle's. When the middle's stream ends
+/// first, the hook changes the head before the other stream has read it, so
+/// either the stat for the mark or the check of chunk 0 reports the change.
 async fn change_before_mark_twice_fails_for(flow: Flow) {
     let h = Harness::new().await;
     let before = seed_delta(&h, flow);
@@ -381,7 +384,8 @@ async fn change_before_mark_twice_fails_for(flow: Flow) {
     let (path, msg) = &out.errors[0];
     assert_eq!(path.as_bytes(), b"x.bin");
     assert!(
-        msg.contains("changed after it was hashed (after retry)"),
+        msg.contains("changed after it was hashed (after retry)")
+            || msg.contains("chunk 0 changed since it was hashed (after retry)"),
         "{msg}"
     );
     // A `.part` may stay: the sender gave up while the receiver was still
