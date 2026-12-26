@@ -67,6 +67,10 @@ pub enum Event {
     FileSent(RelPath),
     /// A file was placed (receiver) or acknowledged (sender); its size.
     FileDone(RelPath, u64),
+    /// The receiver found this file's content unchanged and left it in
+    /// place (sender). Not a transfer: its bytes are in the receiver's
+    /// skipped count (`PeerSkipped`), so it only ends the file's row.
+    FileInPlace(RelPath),
     /// A dry run (`-n`) found this file would be transferred; listed for
     /// `-v`, counted nowhere.
     WouldTransfer(RelPath),
@@ -219,6 +223,9 @@ pub struct Busy {
     pub received: std::sync::atomic::AtomicU64,
     /// On a daemon that can tell: how full its UDP receive buffers are.
     pub udp: Option<crate::net::udp_watch::UdpWatch>,
+    /// Receiver: what the session listed, skipped and created so far, over
+    /// every connection (see `session::counts`).
+    pub(crate) counts: super::counts::LiveCounts,
 }
 
 impl Busy {
@@ -243,6 +250,9 @@ impl Busy {
                 .as_ref()
                 .and_then(|w| w.current())
                 .map(|u| u.to_wire()),
+            counts: Some(self.counts.get())
+                .filter(|c| !c.is_zero())
+                .map(|c| c.to_wire()),
         }
     }
 }

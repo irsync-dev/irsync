@@ -54,6 +54,9 @@ the next release is prepared: then rename it to that version, such as
   when it stops, and marks each line of their output with which one wrote
   it. `--setup` first sets up both, without starting them as a service.
   [#963]
+- The metrics now say which irsync they come from: `irsync_build_info` is
+  always 1 and carries the `version` and the `commit` as labels, so a
+  dashboard can tell the numbers before an upgrade from those after. [#1158]
 
 ### Fixed
 
@@ -71,6 +74,15 @@ the next release is prepared: then rename it to that version, such as
 - On the sending side, `irsync_file_transfer_duration_seconds` and
   `irsync_file_size_bytes` no longer get a sample for a file the receiver
   found unchanged and left in place. [#1213]
+- On a push, the progress percent no longer counts a file twice when the
+  server finds its content unchanged and leaves it in place. Such a file is
+  no longer counted as transferred in the progress display or listed by
+  `-v`, as on a pull. [#1221]
+- A session that fails and is never resumed now also counts the entries it
+  listed, the files it skipped and the entries it created. A session spread
+  over several connections counts each of these once: a file an earlier
+  connection transferred is no longer also counted as `skipped`, and the
+  sending side now counts skipped files too. [#1203]
 - `irsync_files_total` now counts regular files only, as `transferred` or
   `skipped`. Its `created` and `failed` values also counted directories and
   links, and moved to counters of their own: `irsync_created_entries_total`

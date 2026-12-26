@@ -400,7 +400,7 @@ earlier connections placed when a resumed session plans again
 (`placed_before`). The side tag is called
 `Party` (`Local` or `Peer`). Unchanged files are reported by `Skipped`
 and `PeerSkipped` rather than by `FileDone`, and later work added
-`FileOpened`, `FileHashed`, `FileSent`, `Settled`, `PlacedBefore`,
+`FileOpened`, `FileHashed`, `FileSent`, `FileInPlace`, `Settled`, `PlacedBefore`,
 `SessionStart`, `SessionEnd`, `Failed` and `SocketBuffers`.
 
 ### 6. Failed files show in the block, not as log lines (2026-10-26)

@@ -45,6 +45,27 @@ fn percent_counts_skipped_matched_and_done_files() {
     assert_eq!(l.in_flight(), 0);
 }
 
+/// On a push, a file the receiver left in place is in its skipped bytes:
+/// the sender's event for it ends the row and counts nothing more (#1221).
+#[test]
+fn a_file_left_in_place_counts_as_skipped_alone() {
+    let (mut l, t) = (live(), Instant::now());
+    l.apply(
+        &Event::Total {
+            party: Party::Local,
+            files: 2,
+            bytes: 1000,
+        },
+        t,
+    );
+    l.apply(&Event::FileHashing(rp("a"), 400), t);
+    l.apply(&Event::PeerSkipped(400), t);
+    l.apply(&Event::FileInPlace(rp("a")), t);
+    assert_eq!(l.transfer_fraction(), (400, 1000));
+    assert_eq!(l.xfr, 0);
+    assert!(l.rows.is_empty());
+}
+
 #[test]
 fn percent_is_none_before_a_total_and_capped_after() {
     let (mut l, t) = (live(), Instant::now());

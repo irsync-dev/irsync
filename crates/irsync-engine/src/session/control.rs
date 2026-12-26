@@ -603,6 +603,13 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     tally
                         .deleted
                         .fetch_max(h.deleted_here, std::sync::atomic::Ordering::Relaxed);
+                    // Only a receiver sends them: the session's counts for
+                    // the metrics, which only it can know (#1203).
+                    if let Some(c) = &h.counts {
+                        tally
+                            .peer_counts
+                            .raise(&super::counts::Counts::from_wire(c));
+                    }
                     if h.deleted_count > 0 || h.delete_total > 0 {
                         bus.emit(Event::Delete {
                             party: Party::Peer,
@@ -1077,8 +1084,9 @@ fn list_single(
     sum
 }
 
-/// Deletes session `id`'s row: the session finished.
-pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
+/// Deletes session `id`'s row: the session finished. A failure is logged
+/// here; it is returned for the caller that wants to tell it on.
+pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) -> io::Result<()> {
     let res = tokio::task::spawn_blocking(move || {
         index
             .lock()
@@ -1089,9 +1097,10 @@ pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
     .await
     .map_err(io::Error::other)
     .and_then(|r| r);
-    if let Err(e) = res {
+    if let Err(e) = &res {
         tracing::warn!(error = %e, "removing the finished session failed");
     }
+    res.map(|_| ())
 }
 
 /// Keeps the session row in the index current, writing at most every 2 s.
@@ -1117,6 +1126,9 @@ pub(super) struct Persister {
     last: Instant,
     /// The daemon's side of the session (see [`Self::finish`]).
     daemon: bool,
+    /// Receiver: where the created count goes as it grows, for the metrics
+    /// (see [`Self::report_created`]).
+    busy: Option<Arc<super::Busy>>,
 }
 
 impl Persister {
@@ -1164,6 +1176,7 @@ impl Persister {
             dirty: true,
             daemon: ctx.owner.is_some(),
             last: Instant::now(),
+            busy: None,
         };
         p.flush().await;
         p
@@ -1202,7 +1215,7 @@ impl Persister {
         &mut self,
         dirs: Vec<FileEntry>,
         errors: Vec<PathError>,
-        skipped: u64,
+        (skipped, skipped_before): (u64, u64),
         peer_listing_incomplete: bool,
         listed: &crate::scan::ListStats,
         created: u64,
@@ -1212,6 +1225,7 @@ impl Persister {
         p.dirs = dirs;
         p.errors = errors;
         p.skipped = skipped;
+        p.skipped_before = skipped_before;
         p.peer_listing_incomplete = peer_listing_incomplete;
         p.listed = Some(listed.to_wire());
         p.created = created;
@@ -1270,6 +1284,7 @@ impl Persister {
             let i = self.planned.get(&file_id);
             if i.is_some_and(|&i| self.rec.plan.entries[i].created) {
                 self.rec.progress.created += 1;
+                self.note_created();
             }
             self.dirty = true;
         }
@@ -1288,7 +1303,22 @@ impl Persister {
     /// directory, a link or a special file).
     pub fn made(&mut self) {
         self.rec.progress.created += 1;
+        self.note_created();
         self.dirty = true;
+    }
+
+    /// Receiver: from now on, the session's created count, earlier
+    /// connections' included, goes to `busy` as it grows, for the metrics
+    /// (`session::counts`).
+    pub fn report_created(&mut self, busy: Arc<super::Busy>) {
+        self.busy = Some(busy);
+        self.note_created();
+    }
+
+    fn note_created(&self) {
+        if let Some(b) = &self.busy {
+            b.counts.created(self.rec.progress.created);
+        }
     }
 
     /// What earlier connections of this session created: a connection that
@@ -1317,7 +1347,7 @@ impl Persister {
             self.flush().await;
             return;
         }
-        forget_session(self.index.clone(), self.rec.id).await;
+        let _ = forget_session(self.index.clone(), self.rec.id).await;
         self.dirty = false;
     }
 
@@ -1663,6 +1693,49 @@ mod tests {
                 "received_bytes {received_bytes}"
             );
         }
+    }
+
+    /// A receiver's heartbeat tells the sender the session's counts for the
+    /// metrics, which the sender adds when its connection ends, also when the
+    /// session fails (#1203). They never go back, and a heartbeat without
+    /// them changes nothing.
+    #[tokio::test]
+    async fn a_heartbeat_carries_the_session_counts() {
+        use super::super::counts::Counts;
+        use irsync_proto::v1::Heartbeat;
+        let (mut w, r) = tokio::io::duplex(1 << 16);
+        let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
+        let tally: Arc<super::super::engine::Tally> = Arc::default();
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
+            r,
+            tx,
+            Arc::default(),
+            super::super::EventBus::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            tally.clone(),
+            StreamTap::off(),
+        ));
+        let at = |reg, skipped, created| {
+            let listed = crate::scan::ListStats {
+                reg,
+                ..Default::default()
+            };
+            Counts::new(&listed, skipped, created)
+        };
+        for counts in [Some(at(5, 2, 0)), Some(at(9, 1, 3)), None] {
+            let hb = ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Heartbeat(Heartbeat {
+                    counts: counts.map(Counts::to_wire),
+                    ..Heartbeat::default()
+                })),
+            };
+            crate::net::frame::write_msg(&mut w, &hb).await.unwrap();
+        }
+        drop(w);
+        reader.await.unwrap();
+        assert_eq!(tally.peer_counts.get(), at(9, 2, 3));
     }
 
     /// A receiver's heartbeat tells the sender what it deleted on this

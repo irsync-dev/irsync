@@ -800,7 +800,7 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         run: .github/scripts/kept-rust.sh keep fuzz-build fuzz/target
 
-  # The web admin's page (web/, ADR-0059): its checks, and a fresh build
+  # The web admin panel's app (web/, ADR-0059): its checks, and a fresh build
   # compared with the one checked in under crates/irsync-web/app. Linux and
   # macOS build it to the same bytes (#1040); one runner is enough. dx
   # downloads the wasm-bindgen and binaryen versions it is built for.

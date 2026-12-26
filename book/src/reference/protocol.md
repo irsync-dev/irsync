@@ -405,7 +405,9 @@ progress: hashing, writing, finalizing, deleting, or traffic. It carries what
 the other side cannot otherwise see: the directory this side's walk is in,
 the bytes its planner found up to date, its deletion count for the session
 (`deleted_count`) and for this connection alone (`deleted_here`),
-and on the receiver the file data it took in on this connection. A daemon on
+and on the receiver the file data it took in on this connection and the
+session's counts for the metrics (`counts`): the entries listed, the files
+found up to date and the entries created so far, over every connection. A daemon on
 Linux or macOS adds how full its UDP receive buffer is (`udp`), for the
 client's display only. An idle side sends none,
 so a stuck side still times out. The receiver sends none after `SessionDone`,

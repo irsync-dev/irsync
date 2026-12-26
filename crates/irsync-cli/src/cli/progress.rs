@@ -426,6 +426,7 @@ impl Reporter {
             | Event::FileBytes(..)
             | Event::FileMatched(..)
             | Event::FileSent(_)
+            | Event::FileInPlace(_)
             | Event::Skipped(..)
             | Event::PeerSkipped(_)
             | Event::Settled(_)

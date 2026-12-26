@@ -301,6 +301,17 @@ message Heartbeat {
   // deleted_count is the whole session's. The sender counts them in its
   // metrics when the session fails before SessionDone.
   uint64 deleted_here = 7;
+  // The receiver's count of the session's work so far, over every
+  // connection, for the metrics. The sender counts it when its connection
+  // ends, also when the session fails before SessionDone.
+  SessionCounts counts = 8;
+}
+// What a session did so far, over every connection, as the metrics count
+// it: each entry once, however many connections listed, skipped or made it.
+message SessionCounts {
+  ListTotals listed = 1; // source entries listed; only reg, dir, link and special are set
+  uint64 skipped = 2; // regular files found up to date, without those an earlier connection placed
+  uint64 created = 3; // entries created new at the destination
 }
 // How full a side's UDP receive buffer is, the fullest of its sockets. All
 // sessions of a daemon share its sockets, so the figures are theirs

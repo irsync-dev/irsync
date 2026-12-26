@@ -32,6 +32,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use super::control::{self, Ev};
+use super::counts::Counts;
 use super::family::{self, Families};
 use super::limits::{out_ceiling, LISTING_QUEUE};
 use super::listing_stream::{self, ListingSink};
@@ -384,6 +385,9 @@ pub(super) struct Tally {
     /// Paths the receiver's deletion passes removed: counted by the
     /// receiver, and by the sender from the receiver's heartbeats.
     pub deleted: AtomicU64,
+    /// Sender: what the session listed, skipped and created so far, as the
+    /// receiver's heartbeats report it (see `session::counts`).
+    pub(crate) peer_counts: super::counts::LiveCounts,
 }
 
 /// Everything a role works with.
@@ -1908,7 +1912,11 @@ where
     .await;
     ctx.meter.finish();
     let sampled = sampler.map(|s| s.stop());
-    record_session(&ctx.meter, &ctx.tally, res.as_ref().ok());
+    let now = ctx.busy.counts.get().max(ctx.tally.peer_counts.get());
+    let counted = counted_before(ctx.record.as_ref());
+    if let Some(mark) = record_session(&ctx.meter, &ctx.tally, now, counted, res.as_ref().ok()) {
+        store_counted(ctx.index(), ctx.session_id, mark).await;
+    }
     match res {
         Ok(mut o) => {
             drop(listing_gate);
@@ -1935,10 +1943,23 @@ where
             // `SessionDone`. Otherwise it stays for the client to resume,
             // or for the dormant sessions' trim.
             if side == Side::Daemon {
-                if closed_done(&ctx.conn) {
-                    control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                let close = ctx.conn.close_reason();
+                if closed_done(close.as_ref()) {
+                    let removed =
+                        control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                    if let Err(e) = removed {
+                        ctx.hooks
+                            .kept(|| format!("removing the record failed: {e}"));
+                    }
                 } else {
-                    tracing::info!("the client did not close after SessionDone; keeping the session for a resume");
+                    // How the connection ended says which it was: lost, not
+                    // closed yet (`None`), or closed for another reason.
+                    tracing::info!(
+                        ?close,
+                        "the client did not close after SessionDone; keeping the session for a resume"
+                    );
+                    ctx.hooks
+                        .kept(|| format!("the connection ended with {close:?}"));
                 }
             }
             stop(reader).await;
@@ -2067,9 +2088,9 @@ const CLOSE_QUIET: Duration = Duration::from_secs(30);
 /// Whether the peer closed `conn` as a client does once its run is done
 /// (code 0, `done`): not lost, and not a close for a redial (code 0 for a
 /// path that moved onto n0's relay).
-fn closed_done(conn: &Connection) -> bool {
+fn closed_done(close: Option<&iroh::endpoint::ConnectionError>) -> bool {
     matches!(
-        conn.close_reason(),
+        close,
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
             if c.error_code == 0u32.into() && &c.reason[..] == b"done"
     )
@@ -2135,15 +2156,25 @@ fn failed_entries(errors: &[(RelPath, String)]) -> u64 {
 ///
 /// A failed session has no [`Outcome`]. It adds what `tally` holds: the
 /// files and deletions of this connection, which no later connection
-/// reports. Its listing, and what it skipped and created, are left to the
-/// connection that finishes the session: that one reports them for the
-/// whole session, from the stored plan or from planning again, so counting
-/// them here too would count them twice. The wire bytes are not counted
-/// here at all: the sampler adds them as they move
-/// (`telemetry::sampler`).
-fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
+/// reports. The wire bytes are not counted here at all: the sampler adds
+/// them as they move (`telemetry::sampler`).
+///
+/// The entries listed, the files skipped and the entries created count the
+/// session's work, each entry once however many connections dealt with it:
+/// `now` is the session's count so far, `counted` what the metrics hold of
+/// it from earlier connections. Only what goes beyond `counted` is added,
+/// finished or failed, so a session that is never finished still counts
+/// what it did (#1203). Returns the new mark to store with the session, or
+/// `None` when it has not moved.
+fn record_session(
+    m: &Meter,
+    tally: &Tally,
+    now: Counts,
+    counted: Counts,
+    out: Option<&Outcome>,
+) -> Option<Counts> {
     if !m.is_enabled() {
-        return;
+        return None;
     }
     let outcome = match out {
         None => "failed",
@@ -2152,34 +2183,73 @@ fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
         Some(_) => "ok",
     };
     metrics::counter!("irsync_sessions_total", m.labels_with("outcome", outcome)).increment(1);
-    let Some(o) = out else {
-        metrics::counter!("irsync_files_total", m.labels_with("result", "transferred"))
-            .increment(tally.files_placed.load(Ordering::Relaxed));
-        metrics::counter!("irsync_deleted_entries_total", m.labels())
-            .increment(tally.deleted.load(Ordering::Relaxed));
-        return;
-    };
-    let l = &o.listed;
-    let rows: [(&'static str, &'static str, &'static str, u64); 6] = [
-        (
-            "irsync_files_total",
-            "result",
-            "transferred",
-            o.files_transferred,
-        ),
-        ("irsync_files_total", "result", "skipped", o.files_skipped),
-        ("irsync_entries_listed_total", "kind", "regular", l.reg),
-        ("irsync_entries_listed_total", "kind", "directory", l.dir),
-        ("irsync_entries_listed_total", "kind", "symlink", l.link),
-        ("irsync_entries_listed_total", "kind", "special", l.special),
+    let new = now.beyond(counted);
+    let [reg, dir, link, special] = new.listed();
+    let rows: [(&'static str, &'static str, &'static str, u64); 5] = [
+        ("irsync_files_total", "result", "skipped", new.skipped()),
+        ("irsync_entries_listed_total", "kind", "regular", reg),
+        ("irsync_entries_listed_total", "kind", "directory", dir),
+        ("irsync_entries_listed_total", "kind", "symlink", link),
+        ("irsync_entries_listed_total", "kind", "special", special),
     ];
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
     }
-    metrics::counter!("irsync_created_entries_total", m.labels()).increment(o.created);
-    metrics::counter!("irsync_failed_entries_total", m.labels())
-        .increment(failed_entries(&o.errors));
-    metrics::counter!("irsync_deleted_entries_total", m.labels()).increment(o.deleted_count());
+    metrics::counter!("irsync_created_entries_total", m.labels()).increment(new.created());
+    let (transferred, failed, deleted) = match out {
+        None => (
+            tally.files_placed.load(Ordering::Relaxed),
+            0,
+            tally.deleted.load(Ordering::Relaxed),
+        ),
+        Some(o) => (
+            o.files_transferred,
+            failed_entries(&o.errors),
+            o.deleted_count(),
+        ),
+    };
+    metrics::counter!("irsync_files_total", m.labels_with("result", "transferred"))
+        .increment(transferred);
+    if out.is_some() {
+        metrics::counter!("irsync_failed_entries_total", m.labels()).increment(failed);
+    }
+    metrics::counter!("irsync_deleted_entries_total", m.labels()).increment(deleted);
+    let mark = now.max(counted);
+    (mark != counted).then_some(mark)
+}
+
+/// What this side's metrics counted of session `record` before this
+/// connection (see [`record_session`]).
+fn counted_before(record: Option<&SessionRecord>) -> Counts {
+    record
+        .and_then(|r| r.progress.counted.as_ref())
+        .map(Counts::from_wire)
+        .unwrap_or_default()
+}
+
+/// Stores `mark` as what the metrics counted of session `id`, so that a
+/// later connection adds only what goes beyond it. Only the session's
+/// progress is changed, and only while its row is there: a client forgets
+/// a finished session.
+async fn store_counted(index: &IndexHandle, id: [u8; 16], mark: Counts) {
+    let index = index.clone();
+    let res = blocking(move || {
+        let mut ix = index
+            .lock()
+            .map_err(|_| io::Error::other("index poisoned"))?;
+        let Some(row) = ix.load_session_by_id(&id).map_err(io::Error::other)? else {
+            return Ok(());
+        };
+        let mut progress = irsync_proto::index::v1::SessionProgress::decode(&row.progress[..])
+            .map_err(io::Error::other)?;
+        progress.counted = Some(mark.to_wire());
+        ix.set_session_progress(&id, &progress.encode_to_vec())
+            .map_err(io::Error::other)
+    })
+    .await;
+    if let Err(e) = res {
+        tracing::warn!(error = %e, "storing what the metrics counted of the session failed");
+    }
 }
 
 /// How long a daemon session may go without activity before the daemon
@@ -2437,14 +2507,23 @@ pub(super) async fn test_ctx_with(
 mod tests {
     use super::*;
 
-    /// What `record_session` counts for `out`: each counter's name, its
-    /// `outcome` or `result` label if it has one, and its value.
-    fn recorded(tally: &Tally, out: Option<&Outcome>) -> Vec<(String, String, u64)> {
+    /// What `record_session` counts for `out` with the session's counts
+    /// `now` and `counted`: each counter with a value, its `outcome`,
+    /// `result` or `kind` label if it has one, and the value; then the mark
+    /// it returns.
+    fn recorded(
+        tally: &Tally,
+        now: Counts,
+        counted: Counts,
+        out: Option<&Outcome>,
+    ) -> (Vec<(String, String, u64)>, Option<Counts>) {
         use metrics_util::debugging::{DebugValue, DebuggingRecorder};
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let meter = Meter::new(Side::Client, crate::telemetry::Role::Receiver, None, true);
-        metrics::with_local_recorder(&recorder, || record_session(&meter, tally, out));
+        let mark = metrics::with_local_recorder(&recorder, || {
+            record_session(&meter, tally, now, counted, out)
+        });
         let mut rows: Vec<_> = snapshotter
             .snapshot()
             .into_vec()
@@ -2461,9 +2540,22 @@ mod tests {
                 };
                 (k.key().name().to_owned(), label, n)
             })
+            .filter(|r| r.2 > 0)
             .collect();
         rows.sort();
-        rows
+        (rows, mark)
+    }
+
+    fn row(name: &str, label: &str, n: u64) -> (String, String, u64) {
+        (name.to_owned(), label.to_owned(), n)
+    }
+
+    fn counts(reg: u64, skipped: u64, created: u64) -> Counts {
+        let listed = crate::scan::ListStats {
+            reg,
+            ..Default::default()
+        };
+        Counts::new(&listed, skipped, created)
     }
 
     /// A failed session has no outcome: it still counts the files it placed
@@ -2473,19 +2565,73 @@ mod tests {
         let tally = Tally::default();
         tally.files_placed.store(3, Ordering::Relaxed);
         tally.deleted.store(2, Ordering::Relaxed);
-        let row = |name: &str, label: &str, n| (name.to_owned(), label.to_owned(), n);
+        let (rows, mark) = recorded(&tally, Counts::default(), Counts::default(), None);
         assert_eq!(
-            recorded(&tally, None),
+            rows,
             [
                 row("irsync_deleted_entries_total", "", 2),
                 row("irsync_files_total", "transferred", 3),
                 row("irsync_sessions_total", "failed", 1),
             ]
         );
+        assert_eq!(mark, None, "nothing listed, skipped or created");
     }
 
-    /// A session that ends counts from its outcome, not from the tally as
-    /// well.
+    /// A session that is never finished still counts what it listed,
+    /// skipped and created; the connection that resumes it adds only what
+    /// goes beyond, finished or failed (#1203).
+    #[test]
+    fn each_connection_adds_what_goes_beyond_the_earlier_ones() {
+        let tally = Tally::default();
+        // The first connection listed 600, skipped 300, created 50, and failed.
+        let (rows, mark) = recorded(&tally, counts(600, 300, 50), Counts::default(), None);
+        assert_eq!(
+            rows,
+            [
+                row("irsync_created_entries_total", "", 50),
+                row("irsync_entries_listed_total", "regular", 600),
+                row("irsync_files_total", "skipped", 300),
+                row("irsync_sessions_total", "failed", 1),
+            ]
+        );
+        assert_eq!(mark, Some(counts(600, 300, 50)));
+        // The next one listed again and is only at 400 of the listing when
+        // it fails too: it adds none of it.
+        let (rows, mark) = recorded(&tally, counts(400, 100, 60), counts(600, 300, 50), None);
+        assert_eq!(
+            rows,
+            [
+                row("irsync_created_entries_total", "", 10),
+                row("irsync_sessions_total", "failed", 1),
+            ]
+        );
+        assert_eq!(mark, Some(counts(600, 300, 60)));
+        // The last one finishes: the session listed 1000, skipped 500 and
+        // created 80, which the three connections add up to.
+        let out = Outcome::default();
+        let (rows, mark) = recorded(
+            &tally,
+            counts(1000, 500, 80),
+            counts(600, 300, 60),
+            Some(&out),
+        );
+        assert_eq!(
+            rows,
+            [
+                row("irsync_created_entries_total", "", 20),
+                row("irsync_entries_listed_total", "regular", 400),
+                row("irsync_files_total", "skipped", 200),
+                row("irsync_sessions_total", "ok", 1),
+            ]
+        );
+        assert_eq!(mark, Some(counts(1000, 500, 80)));
+        // A connection with nothing new keeps the mark.
+        let (_, mark) = recorded(&tally, counts(10, 0, 0), counts(1000, 500, 80), Some(&out));
+        assert_eq!(mark, None);
+    }
+
+    /// A session that ends counts its files from its outcome, not from the
+    /// tally as well.
     #[test]
     fn a_finished_session_counts_its_outcome_alone() {
         let tally = Tally::default();
@@ -2496,7 +2642,7 @@ mod tests {
             deleted_omitted: 4,
             ..Outcome::default()
         };
-        let rows = recorded(&tally, Some(&out));
+        let (rows, _) = recorded(&tally, Counts::default(), Counts::default(), Some(&out));
         let value = |name: &str, label: &str| {
             rows.iter()
                 .find(|(n, l, _)| n == name && l == label)
@@ -2517,12 +2663,15 @@ mod tests {
         let rel = |s: &[u8]| RelPath::new(s).unwrap();
         let out = Outcome {
             files_transferred: 5,
-            files_skipped: 7,
-            created: 6,
             errors: vec![(rel(b"d"), "chmod: denied".to_string())],
             ..Outcome::default()
         };
-        let rows = recorded(&Tally::default(), Some(&out));
+        let (rows, _) = recorded(
+            &Tally::default(),
+            counts(12, 7, 6),
+            Counts::default(),
+            Some(&out),
+        );
         let of = |name: &str| -> Vec<(&str, u64)> {
             rows.iter()
                 .filter(|r| r.0 == name)
@@ -2535,6 +2684,26 @@ mod tests {
         );
         assert_eq!(of("irsync_created_entries_total"), [("", 6)]);
         assert_eq!(of("irsync_failed_entries_total"), [("", 1)]);
+    }
+
+    /// The mark is stored with the session and read back by the next
+    /// connection; a session with no row is left alone (#1203).
+    #[tokio::test]
+    async fn the_mark_is_stored_with_the_session() {
+        let t = test_ctx().await;
+        let mut p = control::Persister::start(&t.ctx).await;
+        p.flush().await;
+        let mark = counts(1000, 500, 80);
+        store_counted(t.ctx.index(), t.ctx.session_id, mark).await;
+        let rec = load_record(t.ctx.index(), t.ctx.session_id, &t.ctx.key)
+            .await
+            .expect("the stored session");
+        assert_eq!(counted_before(Some(&rec)), mark);
+        assert_eq!(counted_before(None), Counts::default());
+        // Gone: nothing is written.
+        store_counted(t.ctx.index(), [9; 16], mark).await;
+        let ix = t.ctx.index().lock().unwrap();
+        assert!(ix.load_session_by_id(&[9; 16]).unwrap().is_none());
     }
 
     #[test]
