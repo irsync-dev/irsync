@@ -373,6 +373,17 @@ impl TransferPhase {
     }
 }
 
+/// What this connection did so far that otherwise only a session's
+/// [`Outcome`] reports: a session that fails has none, and adds these to
+/// the metrics instead (see `record_session`).
+#[derive(Default)]
+pub(super) struct Tally {
+    /// Files placed (receiver) or acknowledged as placed (sender).
+    pub files_placed: AtomicU64,
+    /// Paths this side's deletion passes removed.
+    pub deleted: AtomicU64,
+}
+
 /// Everything a role works with.
 pub(super) struct Ctx {
     pub conn: Connection,
@@ -395,6 +406,8 @@ pub(super) struct Ctx {
     pub busy: Arc<super::Busy>,
     /// The bytes of the frames this side wrote and read on this connection.
     pub stream_bytes: Arc<crate::net::frame::StreamBytes>,
+    /// What a failed session still counts in the metrics.
+    pub tally: Tally,
     /// Drop the connection after this long without activity.
     pub idle_timeout: Option<Duration>,
     #[cfg(feature = "test-hooks")]
@@ -894,6 +907,7 @@ pub(super) async fn run_client_inner(
         meter,
         busy: Arc::default(),
         stream_bytes: Arc::default(),
+        tally: Tally::default(),
         idle_timeout: opts.idle_timeout.filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
         fault: None,
@@ -1626,6 +1640,7 @@ fn daemon_ctx(
             ..super::Busy::default()
         }),
         stream_bytes: Arc::default(),
+        tally: Tally::default(),
         idle_timeout: Some(shared.idle_timeout.unwrap_or(DAEMON_IDLE_TIMEOUT))
             .filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
@@ -1890,7 +1905,7 @@ where
     .await;
     ctx.meter.finish();
     let sampled = sampler.map(|s| s.stop());
-    record_session(&ctx.meter, res.as_ref().ok());
+    record_session(&ctx.meter, &ctx.tally, res.as_ref().ok());
     match res {
         Ok(mut o) => {
             drop(listing_gate);
@@ -2114,7 +2129,16 @@ fn failed_entries(errors: &[(RelPath, String)]) -> u64 {
 }
 
 /// Counts a finished session (`None`: it failed) in the session-level metrics.
-fn record_session(m: &Meter, out: Option<&Outcome>) {
+///
+/// A failed session has no [`Outcome`]. It adds what `tally` holds: the
+/// files and deletions of this connection, which no later connection
+/// reports. Its listing, and what it skipped and created, are left to the
+/// connection that finishes the session: that one reports them for the
+/// whole session, from the stored plan or from planning again, so counting
+/// them here too would count them twice. The wire bytes are not counted
+/// here at all: the sampler adds them as they move
+/// (`telemetry::sampler`).
+fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
     if !m.is_enabled() {
         return;
     }
@@ -2125,9 +2149,18 @@ fn record_session(m: &Meter, out: Option<&Outcome>) {
         Some(_) => "ok",
     };
     metrics::counter!("irsync_sessions_total", m.labels_with("outcome", outcome)).increment(1);
-    let Some(o) = out else { return };
+    let Some(o) = out else {
+        // On a sender this is every file the receiver acknowledged, also
+        // one it found identical and left in place: only `SessionDone`
+        // tells them apart.
+        metrics::counter!("irsync_files_total", m.labels_with("result", "transferred"))
+            .increment(tally.files_placed.load(Ordering::Relaxed));
+        metrics::counter!("irsync_deleted_entries_total", m.labels())
+            .increment(tally.deleted.load(Ordering::Relaxed));
+        return;
+    };
     let l = &o.listed;
-    let rows: [(&'static str, &'static str, &'static str, u64); 10] = [
+    let rows: [(&'static str, &'static str, &'static str, u64); 8] = [
         (
             "irsync_files_total",
             "result",
@@ -2146,13 +2179,6 @@ fn record_session(m: &Meter, out: Option<&Outcome>) {
         ("irsync_entries_listed_total", "kind", "directory", l.dir),
         ("irsync_entries_listed_total", "kind", "symlink", l.link),
         ("irsync_entries_listed_total", "kind", "special", l.special),
-        ("irsync_wire_bytes_total", "direction", "tx", o.wire_sent),
-        (
-            "irsync_wire_bytes_total",
-            "direction",
-            "rx",
-            o.wire_received,
-        ),
     ];
     for (name, key, value, n) in rows {
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
@@ -2355,6 +2381,7 @@ pub(super) async fn test_ctx_with(
         meter,
         busy: Arc::default(),
         stream_bytes: Arc::default(),
+        tally: Tally::default(),
         idle_timeout: None,
         #[cfg(feature = "test-hooks")]
         fault: None,
@@ -2413,6 +2440,78 @@ pub(super) async fn test_ctx_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `record_session` counts for `out`: each counter's name, its
+    /// `outcome` or `result` label if it has one, and its value.
+    fn recorded(tally: &Tally, out: Option<&Outcome>) -> Vec<(String, String, u64)> {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let meter = Meter::new(Side::Client, crate::telemetry::Role::Receiver, None, true);
+        metrics::with_local_recorder(&recorder, || record_session(&meter, tally, out));
+        let mut rows: Vec<_> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(k, _, _, v)| {
+                let label = k
+                    .key()
+                    .labels()
+                    .find(|l| matches!(l.key(), "outcome" | "result" | "kind"))
+                    .map(|l| l.value().to_owned())
+                    .unwrap_or_default();
+                let DebugValue::Counter(n) = v else {
+                    panic!("not a counter: {v:?}")
+                };
+                (k.key().name().to_owned(), label, n)
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    /// A failed session has no outcome: it still counts the files it placed
+    /// and the entries it deleted, which no later connection reports (#1155).
+    #[test]
+    fn a_failed_session_counts_its_files_and_deletions() {
+        let tally = Tally::default();
+        tally.files_placed.store(3, Ordering::Relaxed);
+        tally.deleted.store(2, Ordering::Relaxed);
+        let row = |name: &str, label: &str, n| (name.to_owned(), label.to_owned(), n);
+        assert_eq!(
+            recorded(&tally, None),
+            [
+                row("irsync_deleted_entries_total", "", 2),
+                row("irsync_files_total", "transferred", 3),
+                row("irsync_sessions_total", "failed", 1),
+            ]
+        );
+    }
+
+    /// A session that ends counts from its outcome, not from the tally as
+    /// well.
+    #[test]
+    fn a_finished_session_counts_its_outcome_alone() {
+        let tally = Tally::default();
+        tally.files_placed.store(3, Ordering::Relaxed);
+        tally.deleted.store(2, Ordering::Relaxed);
+        let out = Outcome {
+            files_transferred: 5,
+            deleted_omitted: 4,
+            ..Outcome::default()
+        };
+        let rows = recorded(&tally, Some(&out));
+        let value = |name: &str, label: &str| {
+            rows.iter()
+                .find(|(n, l, _)| n == name && l == label)
+                .map(|r| r.2)
+        };
+        assert_eq!(value("irsync_sessions_total", "ok"), Some(1));
+        assert_eq!(value("irsync_files_total", "transferred"), Some(5));
+        assert_eq!(value("irsync_deleted_entries_total", ""), Some(4));
+        // The sampler counts the wire bytes.
+        assert!(rows.iter().all(|r| r.0 != "irsync_wire_bytes_total"));
+    }
 
     #[test]
     fn hello_wait_outlasts_the_direct_timeout() {

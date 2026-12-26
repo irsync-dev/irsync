@@ -37,6 +37,10 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- A session that failed, for example because the connection was lost, no
+  longer leaves the metrics without its wire bytes, the files it transferred
+  and the entries it deleted. `irsync_wire_bytes_total` now also moves once
+  a second during a transfer, not only at its end. [#1155]
 - On a Mac, a name that is not valid text now fails with `not a valid name on
   this system` instead of `Illegal byte sequence (os error 92)`. [#1188]
 - On a Mac, two names that differ only by case or only by Unicode form (`é`

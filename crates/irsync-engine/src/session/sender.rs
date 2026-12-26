@@ -1445,6 +1445,10 @@ impl SenderRole {
                     self.ctx.bus.emit(super::Event::FileDone(f.path, size));
                 }
                 self.files_placed += 1;
+                self.ctx
+                    .tally
+                    .files_placed
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.persist.done(file_id);
                 #[cfg(feature = "test-hooks")]
                 if let Some(f) = &self.ctx.fault {

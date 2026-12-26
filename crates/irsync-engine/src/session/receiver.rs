@@ -1448,6 +1448,7 @@ impl Receiver {
                     self.placed_size += size;
                     self.ctx.bus.emit(super::Event::FileDone(path, size));
                     self.files_placed += 1;
+                    self.ctx.tally.files_placed.fetch_add(1, Ordering::Relaxed);
                 }
                 // What this session did not take from the sender: local
                 // copies, earlier sessions' progress, or all of a file

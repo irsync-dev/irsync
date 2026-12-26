@@ -2467,6 +2467,7 @@ dependencies = [
  "irsync-telemetry",
  "jwalk",
  "metrics",
+ "metrics-util",
  "minisign-verify",
  "n0-watcher",
  "noq-proto",
