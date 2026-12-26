@@ -1,4 +1,4 @@
-//! The calls the web admin's page makes to the web admin, as JSON over
+//! The calls the panel's page in the browser makes to its server, as JSON over
 //! HTTP. The server (`irsync-web`) and the page (`web/irsync-web-app`)
 //! both use these types, so the two cannot drift apart.
 //!
@@ -47,7 +47,7 @@ pub const INDEXING: &str = "/api/indexing";
 /// The run goes on in the daemon; [`INDEXING`] says how it stands.
 pub const INDEX_START: &str = "/api/index/start";
 
-/// The shortest password the web admin takes, in characters.
+/// The shortest password the panel takes, in characters.
 pub const MIN_PASSWORD_CHARS: usize = 12;
 /// The longest, in bytes: hashing is slow on purpose, and must stay so
 /// for one try, not for a megabyte of it.
@@ -70,7 +70,7 @@ pub struct StateReply {
     pub state: Stage,
 }
 
-/// The first visit: the code the web admin printed, and a new password.
+/// The first visit: the code the panel printed, and a new password.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupRequest {
     pub code: String,
@@ -90,7 +90,7 @@ pub enum Access {
     Rw,
 }
 
-/// The daemon the web admin manages: its folders and the devices it knows.
+/// The daemon the panel manages: its folders and the devices it knows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewReply {
     /// The daemon's id, as `irsync id` prints it.
@@ -125,9 +125,9 @@ pub struct Device {
     /// Its id, as `irsync id` prints it.
     pub id: String,
     pub rights: Rights,
-    /// The web admin's own key: removing it, or taking its `admin` right,
-    /// would lock this page out, so the web admin refuses both.
-    pub this_web_admin: bool,
+    /// The panel's own key: removing it, or taking its `admin` right,
+    /// would lock this panel out, so the panel refuses both.
+    pub this_panel: bool,
 }
 
 /// A client's server-wide rights; `None` for a right it does not have.
@@ -291,7 +291,7 @@ pub struct ErrorReply {
     pub error: String,
 }
 
-/// Why `password` cannot be the web admin's password, or `None`.
+/// Why `password` cannot be the panel's password, or `None`.
 pub fn password_problem(password: &str) -> Option<String> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
         return Some(format!(

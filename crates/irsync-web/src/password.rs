@@ -1,5 +1,5 @@
-//! The web admin's one password: stored as an argon2 hash in a file
-//! next to the web admin's key, readable only by its account, never in
+//! The panel's one password: stored as an argon2 hash in a file
+//! next to the panel's key, readable only by its account, never in
 //! `irsync.toml` (which every admin may read).
 
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use argon2::{Argon2, PasswordHash};
 
 pub use irsync_web_api::{password_problem as problem, MAX_PASSWORD_BYTES as MAX_BYTES};
 
-/// The hash file for the web admin whose key is `identity`.
+/// The hash file for the panel whose key is `identity`.
 pub fn path_for(identity: &Path) -> PathBuf {
-    identity.with_file_name("web_admin_password")
+    identity.with_file_name("panel_password")
 }
 
 /// The hash of `password`, with a fresh salt, as the file holds it.

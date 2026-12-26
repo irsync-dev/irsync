@@ -1,7 +1,7 @@
-//! The web admin's certificate: self-signed, made by `irsync setup
-//! --web-admin=yes` with the web admin's other files. The browser warns
-//! once; the fingerprint the web admin prints lets the user check what the
-//! warning is about. A user may point `[web_admin] cert` and `cert_key`
+//! The panel's certificate: self-signed, made by `irsync setup
+//! --panel=yes` with the panel's other files. The browser warns
+//! once; the fingerprint the panel prints lets the user check what the
+//! warning is about. A user may point `[panel] cert` and `cert_key`
 //! at a certificate of their own.
 
 use std::path::Path;
@@ -56,7 +56,7 @@ pub fn make(cert: &Path, key: &Path) -> anyhow::Result<String> {
     params.distinguished_name = rcgen::DistinguishedName::new();
     params
         .distinguished_name
-        .push(rcgen::DnType::CommonName, "irsync web admin");
+        .push(rcgen::DnType::CommonName, "irsync web admin panel");
     let now = time::OffsetDateTime::now_utc();
     params.not_before = now - time::Duration::days(1);
     let until = now + time::Duration::seconds(VALID.as_secs() as i64);

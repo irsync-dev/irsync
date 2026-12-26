@@ -475,7 +475,7 @@ cargo test -p irsync-netstress -- --include-ignored
   from the landing page.
 - **Formatting is checked on push** by `.githooks/pre-push`. Install it once
   per clone: `git config core.hooksPath .githooks`.
-- **The web admin's page is checked in** (`crates/irsync-web/app`), built
+- **The web admin panel's app is checked in** (`crates/irsync-web/app`), built
   from the workspace in `web/` (ADR-0059), which has a `Cargo.lock` of its
   own and is not part of `cargo test --workspace`. After a change under
   `web/`, to `crates/irsync-web-api`, or to `site/tokens.json` or

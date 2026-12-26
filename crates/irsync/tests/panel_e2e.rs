@@ -1,7 +1,7 @@
-//! `irsync web-admin` (ADR-0059): the first visit with its one-time code,
+//! `irsync panel` (ADR-0059): the first visit with its one-time code,
 //! the password, the session cookie, the slow-down after failures, the
 //! call through to the daemon, and the certificate `irsync setup` makes.
-//! A daemon and a web admin on loopback; the browser is a few lines of
+//! A daemon and a panel on loopback; the browser is a few lines of
 //! HTTP/1.1 below.
 #![cfg(unix)]
 
@@ -75,11 +75,11 @@ impl Home {
         (out, err)
     }
 
-    /// Starts `irsync web-admin --listen 127.0.0.1:0` and reads its
+    /// Starts `irsync panel --listen 127.0.0.1:0` and reads its
     /// stderr until it says where it serves.
-    fn web_admin(&mut self) -> WebAdmin {
+    fn panel(&mut self) -> Panel {
         let mut child = self
-            .cmd(&["web-admin", "--listen", "127.0.0.1:0"])
+            .cmd(&["panel", "--listen", "127.0.0.1:0"])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -95,9 +95,9 @@ impl Home {
         let url = loop {
             let line = rx
                 .recv_timeout(Duration::from_secs(30))
-                .unwrap_or_else(|_| panic!("the web admin said nothing more: {lines:?}"));
+                .unwrap_or_else(|_| panic!("the panel said nothing more: {lines:?}"));
             lines.push(line.clone());
-            if let Some(url) = line.strip_prefix("irsync web-admin: serving ") {
+            if let Some(url) = line.strip_prefix("irsync panel: serving ") {
                 break url.to_string();
             }
         };
@@ -115,7 +115,7 @@ impl Home {
                 .iter()
                 .find_map(|l| l.trim().strip_prefix(p).map(|v| v.trim().to_string()))
         };
-        WebAdmin {
+        Panel {
             pid,
             url,
             port,
@@ -124,7 +124,7 @@ impl Home {
         }
     }
 
-    fn stop(&mut self, w: &WebAdmin) {
+    fn stop(&mut self, w: &Panel) {
         Command::new("kill")
             .arg(w.pid.to_string())
             .status()
@@ -152,7 +152,7 @@ impl Drop for Home {
     }
 }
 
-struct WebAdmin {
+struct Panel {
     pid: u32,
     url: String,
     port: u16,
@@ -191,7 +191,7 @@ impl Answer {
     }
 }
 
-/// How to reach the web admin: plain on loopback, or TLS checked against
+/// How to reach the panel: plain on loopback, or TLS checked against
 /// the fingerprint it printed.
 #[derive(Clone)]
 enum Via {
@@ -404,7 +404,7 @@ fn tls(port: u16, fp: &str) -> rustls::StreamOwned<rustls::ClientConnection, Tcp
 }
 
 /// A home with a running daemon that exports `photos`, set up with the
-/// web admin role.
+/// panel role.
 fn set_up(extra: &str) -> (Home, String) {
     let h = Home::new(extra);
     let photos = h.path().join("photos");
@@ -414,10 +414,10 @@ fn set_up(extra: &str) -> (Home, String) {
         "setup",
         "--client=no",
         "--daemon=yes",
-        "--web-admin=yes",
+        "--panel=yes",
         "--no-service",
     ]);
-    assert!(err.contains("`irsync web-admin` runs it"), "{err}");
+    assert!(err.contains("`irsync panel` runs it"), "{err}");
     let daemon = out
         .lines()
         .find_map(|l| l.strip_prefix("daemon "))
@@ -430,8 +430,8 @@ const PASSWORD: &str = "a long enough password";
 
 #[test]
 fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
-    let (mut h, daemon) = set_up("[web_admin]\ntls = false\n");
-    let w = h.web_admin();
+    let (mut h, daemon) = set_up("[panel]\ntls = false\n");
+    let w = h.panel();
     assert!(w.url.starts_with("http://127.0.0.1:"), "{}", w.url);
     let code = w.code.clone().expect("a one-time code");
     assert_eq!(code.len(), 9, "{code}");
@@ -510,7 +510,7 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     );
     assert!(!set.contains("Secure"), "plain HTTP on loopback: {set}");
     let cookie = done.cookie();
-    let hash = h.config_dir().join("web_admin_password");
+    let hash = h.config_dir().join("panel_password");
     let stored = std::fs::read_to_string(&hash).unwrap();
     assert!(stored.starts_with("$argon2id$"), "{stored}");
     assert!(!stored.contains(PASSWORD));
@@ -526,7 +526,7 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(a.json()["state"], "in");
     assert_eq!(get(&via, "/api/state", None).json()["state"], "login");
 
-    // Through the admin service, with the web admin's own key.
+    // Through the admin service, with the panel's own key.
     let s = get(&via, "/api/view", Some(&cookie));
     assert_eq!(s.status, 200, "{}", s.body);
     assert_eq!(s.json()["daemon_id"], daemon);
@@ -557,7 +557,7 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
 
     // A restart keeps the password and prints no code.
     h.stop(&w);
-    let w = h.web_admin();
+    let w = h.panel();
     assert_eq!(w.code, None);
     let via = Via::Plain(w.port);
     assert_eq!(get(&via, "/api/state", None).json()["state"], "login");
@@ -570,12 +570,12 @@ fn the_first_visit_sets_a_password_and_the_page_reaches_the_daemon() {
     assert_eq!(back.status, 200, "{}", back.body);
 
     // A forgotten password: the next start prints a new code.
-    let (_, err) = h.ok(&["setup", "--reset-web-password"]);
-    assert!(err.contains("removed the web admin's password"), "{err}");
+    let (_, err) = h.ok(&["setup", "--reset-panel-password"]);
+    assert!(err.contains("removed the panel's password"), "{err}");
     assert!(err.contains("next start"), "{err}");
     assert!(!hash.exists());
     h.stop(&w);
-    let w = h.web_admin();
+    let w = h.panel();
     assert!(w.code.is_some());
 }
 
@@ -593,9 +593,9 @@ fn json(code: &str, password: &str) -> serde_json::Value {
     serde_json::json!({ "code": code, "password": password })
 }
 
-/// Sets up the web admin of `h` and logs in: the session cookie.
+/// Sets up the panel of `h` and logs in: the session cookie.
 fn logged_in(h: &mut Home) -> (Via, String) {
-    let w = h.web_admin();
+    let w = h.panel();
     let via = Via::Plain(w.port);
     let code = w.code.expect("a one-time code");
     let done = post(&via, "/api/setup", None, json(&code, PASSWORD));
@@ -635,22 +635,22 @@ fn device<'a>(v: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Va
 
 #[test]
 fn the_pages_share_folders_set_rights_make_codes_and_index() {
-    let (mut h, _) = set_up("[web_admin]\ntls = false\n");
+    let (mut h, _) = set_up("[panel]\ntls = false\n");
     let laptop = iroh::SecretKey::from_bytes(&[3; 32]).public().to_string();
     h.ok(&["client", "add", "laptop", &laptop]);
     let (via, cookie) = logged_in(&mut h);
 
-    // The web admin is a device too, and is marked as this page.
+    // The panel is a device too, and is marked as this page.
     let v = view(&via, &cookie);
     let me = v["devices"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|d| d["this_web_admin"] == true)
-        .expect("the web admin among the devices")
+        .find(|d| d["this_panel"] == true)
+        .expect("the panel among the devices")
         .clone();
     assert_eq!(me["rights"]["admin"], "rw", "{me}");
-    assert_eq!(device(&v, "laptop").unwrap()["this_web_admin"], false);
+    assert_eq!(device(&v, "laptop").unwrap()["this_panel"], false);
 
     // Picking a folder: the roots, then the folders inside one.
     let b = post(
@@ -735,7 +735,7 @@ fn the_pages_share_folders_set_rights_make_codes_and_index() {
         (serde_json::json!([]), serde_json::json!([]))
     );
 
-    // A device's rights; the web admin cannot take its own away, or
+    // A device's rights; the panel cannot take its own away, or
     // remove itself.
     change(
         &via,
@@ -879,9 +879,9 @@ fn the_pages_share_folders_set_rights_make_codes_and_index() {
 #[test]
 fn https_serves_the_certificate_setup_made_and_marks_the_cookie_secure() {
     let (mut h, _) = set_up("");
-    let cert = h.config_dir().join("web_admin_cert.pem");
-    assert!(cert.exists() && h.config_dir().join("web_admin_cert_key.pem").exists());
-    let w = h.web_admin();
+    let cert = h.config_dir().join("panel_cert.pem");
+    assert!(cert.exists() && h.config_dir().join("panel_cert_key.pem").exists());
+    let w = h.panel();
     assert!(w.url.starts_with("https://127.0.0.1:"), "{}", w.url);
     let fp = w.fingerprint.clone().expect("a fingerprint");
     assert_eq!(fp, irsync_web::cert::fingerprint_of(&cert).unwrap());
@@ -894,13 +894,13 @@ fn https_serves_the_certificate_setup_made_and_marks_the_cookie_secure() {
 
     // Taken away: the key, the password and the certificate go.
     h.stop(&w);
-    let (_, err) = h.ok(&["setup", "--web-admin=no"]);
-    assert!(err.contains("removed the web admin's certificate"), "{err}");
+    let (_, err) = h.ok(&["setup", "--panel=no"]);
+    assert!(err.contains("removed the panel's certificate"), "{err}");
     for f in [
-        "web_admin_ed25519",
-        "web_admin_password",
-        "web_admin_cert.pem",
-        "web_admin_cert_key.pem",
+        "panel_ed25519",
+        "panel_password",
+        "panel_cert.pem",
+        "panel_cert_key.pem",
     ] {
         assert!(!h.config_dir().join(f).exists(), "{f}: {err}");
     }
@@ -908,16 +908,16 @@ fn https_serves_the_certificate_setup_made_and_marks_the_cookie_secure() {
 
 #[test]
 fn plain_http_is_refused_off_loopback_and_a_missing_key_is_named() {
-    let h = Home::new("[web_admin]\ntls = false\n");
-    let o = h.run(&["web-admin", "--listen", "0.0.0.0:0"]);
+    let h = Home::new("[panel]\ntls = false\n");
+    let o = h.run(&["panel", "--listen", "0.0.0.0:0"]);
     assert!(!o.status.success());
     assert!(
         text(&o.stderr).contains("only on a loopback address"),
         "{}",
         text(&o.stderr)
     );
-    let o = h.run(&["web-admin", "--listen", "127.0.0.1:0"]);
+    let o = h.run(&["panel", "--listen", "127.0.0.1:0"]);
     assert!(!o.status.success());
     let err = text(&o.stderr);
-    assert!(err.contains("irsync setup --web-admin=yes"), "{err}");
+    assert!(err.contains("irsync setup --panel=yes"), "{err}");
 }

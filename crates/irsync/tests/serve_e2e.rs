@@ -1,4 +1,4 @@
-//! `irsync serve` (ADR-0059): sets up the daemon and the web admin with
+//! `irsync serve` (ADR-0059): sets up the daemon and the panel with
 //! `--setup`, runs both, marks their lines, starts one that stopped
 //! again, passes SIGHUP on to the daemon, and stops both on SIGTERM.
 #![cfg(unix)]
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use common::bin::irsync_command;
 
-/// A home with an offline daemon config, the web admin on loopback.
+/// A home with an offline daemon config, the panel on loopback.
 fn home() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join(".config/irsync");
@@ -22,7 +22,7 @@ fn home() -> tempfile::TempDir {
     irsync_engine::fs::private::write(
         cfg.join("irsync.toml"),
         "[daemon]\nrelay = \"disabled\"\nportmap = false\nlisten = [\"127.0.0.1:0\"]\n\
-         dht = false\ndns = false\nmdns = false\n[web_admin]\nlisten = \"127.0.0.1:0\"\n",
+         dht = false\ndns = false\nmdns = false\n[panel]\nlisten = \"127.0.0.1:0\"\n",
     )
     .unwrap();
     dir
@@ -122,7 +122,7 @@ impl Serve {
         rest.trim_end_matches(')').parse().unwrap()
     }
 
-    /// The pids of the daemon and the web admin, started in either order.
+    /// The pids of the daemon and the panel, started in either order.
     fn started_both(&mut self) -> (u32, u32) {
         let (mut daemon, mut web) = (None, None);
         let mut passed = Vec::new();
@@ -146,7 +146,7 @@ impl Serve {
             let pid = Some(pid.trim_end_matches(')').parse().unwrap());
             match part {
                 "daemon" => daemon = pid,
-                "web admin" => web = pid,
+                "panel" => web = pid,
                 _ => panic!("started what? {rest}"),
             }
         }
@@ -216,7 +216,7 @@ fn serve_without_its_roles_is_refused_and_names_setup() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(
-        err.contains("the daemon and the web admin are not set up here")
+        err.contains("the daemon and the panel are not set up here")
             && err.contains("irsync serve --setup"),
         "{err}"
     );
@@ -229,13 +229,13 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
     let home = home();
     let mut s = Serve::start(home.path(), &["--setup", "-vv"]);
     s.until("irsync: made the daemon identity ");
-    s.until("irsync: made the web admin identity ");
+    s.until("irsync: made the panel identity ");
     let (daemon, web) = s.started_both();
-    let code = s.until("web-admin:   one-time code: ");
+    let code = s.until("panel:   one-time code: ");
     assert_eq!(code.len(), 9, "{code}");
     s.until("daemon: endpoint id: ");
 
-    // The daemon dies: it is started again, the web admin left alone.
+    // The daemon dies: it is started again, the panel left alone.
     signal("-9", daemon);
     s.until("irsync serve: the daemon stopped (");
     let again = s.started("the daemon");
@@ -264,7 +264,7 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
     // A second start makes no key and runs both again.
     let mut s = Serve::start(home.path(), &["--setup", "-vv"]);
     s.started_both();
-    s.until("web-admin:   one-time code: ");
+    s.until("panel:   one-time code: ");
     assert!(
         !s.seen.iter().any(|l| l.starts_with("irsync: made")),
         "{}",

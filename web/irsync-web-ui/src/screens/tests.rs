@@ -110,15 +110,15 @@ fn folder(name: &str, rw: &[&str], ro: &[&str]) -> Folder {
     }
 }
 
-fn device(name: &str, this_web_admin: bool) -> Device {
+fn device(name: &str, this_panel: bool) -> Device {
     Device {
         name: name.to_string(),
         id: format!("{name}-id"),
         rights: Rights {
-            admin: this_web_admin.then_some(Access::Rw),
+            admin: this_panel.then_some(Access::Rw),
             ..Rights::default()
         },
-        this_web_admin,
+        this_panel,
     }
 }
 
@@ -157,7 +157,7 @@ fn settle(mut dom: VirtualDom) -> String {
     dioxus::ssr::render(&dom)
 }
 
-/// The whole page, as the web admin's state says.
+/// The whole page, as the panel's state says.
 fn render(fake: Fake) -> String {
     let data = Data(Rc::new(fake));
     settle(VirtualDom::new_with_props(Admin, AdminProps { data }))
@@ -208,7 +208,7 @@ fn logged_in_it_opens_on_the_folders_with_who_may_use_each() {
         Stage::In,
         server(
             vec![f],
-            vec![device("web-admin", true), device("laptop", false)],
+            vec![device("panel", true), device("laptop", false)],
         ),
     ));
     assert!(html.contains("Shared folders"), "{html}");
@@ -255,18 +255,18 @@ fn a_refusal_is_announced() {
 }
 
 #[test]
-fn the_web_admin_cannot_remove_itself_from_the_devices() {
+fn the_panel_cannot_remove_itself_from_the_devices() {
     let html = render_at(
         fake(
             Stage::In,
             server(
                 vec![folder("photos", &["laptop"], &[])],
-                vec![device("web-admin", true), device("laptop", false)],
+                vec![device("panel", true), device("laptop", false)],
             ),
         ),
         Section::Devices,
     );
-    assert!(html.contains("This web admin"), "{html}");
+    assert!(html.contains("This panel"), "{html}");
     assert!(html.contains("laptop-id"), "{html}");
     assert!(html.contains("photos: Read and write"), "{html}");
     // Only the laptop may be removed.
@@ -287,7 +287,7 @@ fn open_codes_are_listed_with_what_they_give() {
             folder: "photos".to_string(),
             access: Access::Ro,
         }],
-        created_by: "web-admin".to_string(),
+        created_by: "panel".to_string(),
         created_at: 9_700,
         expires_at: 13_600,
     }];
@@ -317,7 +317,7 @@ fn a_running_index_shows_its_progress_and_cannot_start_twice() {
     f.runs = vec![IndexRunInfo {
         folder: "photos".to_string(),
         path: "/srv/photos".to_string(),
-        started_by: "web-admin".to_string(),
+        started_by: "panel".to_string(),
         started_at: 9_700,
         ended_at: 0,
         examined: 1200,

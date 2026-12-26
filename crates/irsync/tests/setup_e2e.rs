@@ -115,7 +115,7 @@ impl Drop for Home {
         if let Some(pid) = self.daemon_pid() {
             let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
         }
-        for f in [".fake-service.pid", ".fake-service-irsync-web-admin.pid"] {
+        for f in [".fake-service.pid", ".fake-service-irsync-panel.pid"] {
             if let Ok(pid) = std::fs::read_to_string(self.path().join(f)) {
                 let _ = Command::new("kill").args(["-9", pid.trim()]).status();
             }
@@ -408,7 +408,7 @@ fn the_daemon_role_is_refused_as_root_before_any_key() {
 
 impl Home {
     fn web_key(&self) -> PathBuf {
-        self.path().join(".config/irsync/web_admin_ed25519")
+        self.path().join(".config/irsync/panel_ed25519")
     }
 
     fn config(&self) -> toml::Table {
@@ -431,34 +431,31 @@ fn daemon_addr(h: &Home) -> String {
 }
 
 #[test]
-fn the_web_admin_role_gets_a_key_and_admin_on_the_daemon_and_goes_again() {
+fn the_panel_role_gets_a_key_and_admin_on_the_daemon_and_goes_again() {
     let h = Home::new();
     let (out, err) = h.ok(&[
         "setup",
         "--client=no",
         "--daemon=yes",
-        "--web-admin=yes",
+        "--panel=yes",
         "--no-service",
     ]);
-    assert!(err.contains("made the web admin identity"), "{err}");
-    assert!(
-        err.contains("[clients.web-admin] with admin = \"rw\""),
-        "{err}"
-    );
+    assert!(err.contains("made the panel identity"), "{err}");
+    assert!(err.contains("[clients.panel] with admin = \"rw\""), "{err}");
     let web_id = out
         .lines()
-        .find_map(|l| l.strip_prefix("web-admin "))
-        .expect("a web-admin line")
+        .find_map(|l| l.strip_prefix("panel "))
+        .expect("a panel line")
         .to_string();
     assert!(out.contains("daemon "), "{out}");
-    assert!(h.web_key().exists() && h.web_key().with_file_name("web_admin_ed25519.pub").exists());
+    assert!(h.web_key().exists() && h.web_key().with_file_name("panel_ed25519.pub").exists());
     let config = h.config();
-    let entry = &config["clients"]["web-admin"];
+    let entry = &config["clients"]["panel"];
     assert_eq!(entry["client_id"].as_str(), Some(web_id.as_str()));
     assert_eq!(entry["admin"].as_str(), Some("rw"));
     assert!(entry.get("all_paths").is_none() && entry.get("all_exports").is_none());
     let (list, _) = h.ok(&["id", "list"]);
-    assert!(list.contains(&format!("web-admin {web_id}")), "{list}");
+    assert!(list.contains(&format!("panel {web_id}")), "{list}");
 
     // Its key manages the daemon, like any admin client.
     let daemon_id = id_of(&h, "daemon");
@@ -476,41 +473,38 @@ fn the_web_admin_role_gets_a_key_and_admin_on_the_daemon_and_goes_again() {
 
     // Again with no flags: kept, nothing made or changed.
     let (out, err) = h.ok(&["setup", "--no-service"]);
-    assert!(out.contains(&format!("web-admin {web_id}")), "{out}");
-    assert!(!err.contains("made the web admin identity"), "{err}");
+    assert!(out.contains(&format!("panel {web_id}")), "{out}");
+    assert!(!err.contains("made the panel identity"), "{err}");
     assert!(!err.contains("may manage this daemon"), "{err}");
 
-    // The daemon cannot go while the web admin stays.
+    // The daemon cannot go while the panel stays.
     let o = h.irsync(&["setup", "--daemon=no"]);
     assert!(!o.status.success());
     assert!(
-        text(&o.stderr).contains("--web-admin=no removes it too"),
+        text(&o.stderr).contains("--panel=no removes it too"),
         "{}",
         text(&o.stderr)
     );
     assert!(h.daemon_pid().is_some());
 
     // Taken away: the entry and the key go, the daemon stays.
-    let (out, err) = h.ok(&["setup", "--web-admin=no", "--no-service"]);
-    assert!(err.contains("removed client web-admin"), "{err}");
-    assert!(err.contains("removed the web admin identity"), "{err}");
-    assert!(!out.contains("web-admin"), "{out}");
+    let (out, err) = h.ok(&["setup", "--panel=no", "--no-service"]);
+    assert!(err.contains("removed client panel"), "{err}");
+    assert!(err.contains("removed the panel identity"), "{err}");
+    assert!(!out.contains("panel"), "{out}");
     assert!(!h.web_key().exists());
-    assert!(!h.web_key().with_file_name("web_admin_ed25519.pub").exists());
+    assert!(!h.web_key().with_file_name("panel_ed25519.pub").exists());
     let config = h.config();
-    assert!(config
-        .get("clients")
-        .and_then(|c| c.get("web-admin"))
-        .is_none());
+    assert!(config.get("clients").and_then(|c| c.get("panel")).is_none());
     assert!(h.daemon_pid().is_some());
-    let (_, err) = h.ok(&["setup", "--web-admin=no", "--no-service"]);
-    assert!(err.contains("no web admin was set up here"), "{err}");
+    let (_, err) = h.ok(&["setup", "--panel=no", "--no-service"]);
+    assert!(err.contains("no panel was set up here"), "{err}");
 }
 
 #[test]
-fn the_web_admin_needs_the_daemon_and_makes_nothing_without_it() {
+fn the_panel_needs_the_daemon_and_makes_nothing_without_it() {
     let h = Home::new();
-    let o = h.irsync(&["setup", "--client=no", "--daemon=no", "--web-admin=yes"]);
+    let o = h.irsync(&["setup", "--client=no", "--daemon=no", "--panel=yes"]);
     assert!(!o.status.success());
     assert!(
         text(&o.stderr).contains("add --daemon=yes"),
@@ -522,75 +516,70 @@ fn the_web_admin_needs_the_daemon_and_makes_nothing_without_it() {
 }
 
 #[test]
-fn a_client_of_the_name_web_admin_with_another_key_is_left_alone() {
+fn a_client_of_the_name_panel_with_another_key_is_left_alone() {
     let h = Home::new();
     let other = iroh::SecretKey::from_bytes(&[3; 32]).public().to_string();
-    h.ok(&["client", "add", "web-admin", &other]);
+    h.ok(&["client", "add", "panel", &other]);
     let o = h.irsync(&[
         "setup",
         "--client=no",
         "--daemon=yes",
-        "--web-admin=yes",
+        "--panel=yes",
         "--no-service",
     ]);
     assert!(!o.status.success());
     let err = text(&o.stderr);
     assert!(
-        err.contains("a client named web-admin with another id"),
+        err.contains("a client named panel with another id"),
         "{err}"
     );
     assert_eq!(
-        h.config()["clients"]["web-admin"]["client_id"].as_str(),
+        h.config()["clients"]["panel"]["client_id"].as_str(),
         Some(other.as_str())
     );
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_web_admin_runs_as_a_service_beside_the_daemon_and_says_where_to_finish() {
+fn the_panel_runs_as_a_service_beside_the_daemon_and_says_where_to_finish() {
     let mut h = Home::new();
     h.systemd = true;
     let config = h.path().join(".config/irsync/irsync.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
-    text.push_str("[web_admin]\nlisten = \"127.0.0.1:0\"\n");
+    text.push_str("[panel]\nlisten = \"127.0.0.1:0\"\n");
     std::fs::write(&config, text).unwrap();
-    let (_, err) = h.ok(&["setup", "--client=no", "--daemon=yes", "--web-admin=yes"]);
-    let unit = h
-        .path()
-        .join(".config/systemd/user/irsync-web-admin.service");
+    let (_, err) = h.ok(&["setup", "--client=no", "--daemon=yes", "--panel=yes"]);
+    let unit = h.path().join(".config/systemd/user/irsync-panel.service");
     let text = std::fs::read_to_string(&unit).unwrap_or_else(|e| panic!("{e}: {err}"));
-    assert!(text.contains("\"web-admin\" \"--config\""), "{text}");
+    assert!(text.contains("\"panel\" \"--config\""), "{text}");
     assert!(
         h.service_log()
-            .contains("systemctl --user enable --now irsync-web-admin"),
+            .contains("systemctl --user enable --now irsync-panel"),
         "{}",
         h.service_log()
     );
     assert!(
-        err.contains("made the web admin's self-signed certificate"),
+        err.contains("made the panel's self-signed certificate"),
         "{err}"
     );
-    assert!(
-        err.contains("started the web admin as a user service"),
-        "{err}"
-    );
+    assert!(err.contains("started the panel as a user service"), "{err}");
     assert!(err.contains("Finish setup at https://127.0.0.1:"), "{err}");
     assert!(err.contains("one-time code: "), "{err}");
     assert!(err.contains("certificate:   SHA-256 "), "{err}");
 
     // Again: restarted on this build, with a new code.
     let (_, err) = h.ok(&["setup"]);
-    assert!(err.contains("restarted the web admin"), "{err}");
+    assert!(err.contains("restarted the panel"), "{err}");
     assert!(err.contains("one-time code: "), "{err}");
 
-    let (_, err) = h.ok(&["setup", "--web-admin=no"]);
+    let (_, err) = h.ok(&["setup", "--panel=no"]);
     assert!(
         h.service_log()
-            .contains("systemctl --user disable --now irsync-web-admin"),
+            .contains("systemctl --user disable --now irsync-panel"),
         "{}",
         h.service_log()
     );
-    assert!(err.contains("stopped the web admin"), "{err}");
+    assert!(err.contains("stopped the panel"), "{err}");
     assert!(!unit.exists(), "{err}");
     // The daemon's service stays.
     assert!(h

@@ -899,7 +899,7 @@ def rust():
             warn(f"target {musl}, for release builds", f"rustup target add --toolchain {channel} {musl}")
 
     if rust_ready and OS in ("Linux", "Darwin"):
-        # The web admin's page is WebAssembly (tools/build-web-app.sh).
+        # The web admin panel is WebAssembly (tools/build-web-app.sh).
         wasm = "wasm32-unknown-unknown"
 
         def wasm_installed():
@@ -1010,7 +1010,7 @@ def release_tools(rust_ready):
         d2_v = tool_version("d2 --version")
     pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams, also for release builds", d2_how)
 
-    # dx builds the web admin's page; only where that is built.
+    # dx builds the web admin panel; only where that is built.
     if OS in ("Linux", "Darwin"):
         dx_how = "tools/dev-setup.sh" if DX_SHA256.get(tool_target()) else f"cargo install --locked dioxus-cli@{DX_PIN}"
         dx_v = tool_version("dx --version")

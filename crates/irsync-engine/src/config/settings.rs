@@ -397,45 +397,45 @@ impl OtlpProtocol {
 
 spelled!(OtlpProtocol, OtlpProtocol, "otlp_protocol", Grpc => "grpc", Http => "http");
 
-/// `[web_admin]`: the web admin of this machine's daemon (ADR-0059).
+/// `[panel]`: the panel of this machine's daemon (ADR-0059).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebAdminSettings {
-    /// Its key, `identity`: `irsync id add web-admin` or `irsync setup
-    /// --web-admin=yes` makes it, beside the config by default.
+pub struct PanelSettings {
+    /// Its key, `identity`: `irsync id add panel` or `irsync setup
+    /// --panel=yes` makes it, beside the config by default.
     pub identity: PathBuf,
     /// Where it serves the page, `listen`.
     pub listen: SocketAddr,
     /// HTTPS, `tls`; plain HTTP only on a loopback address.
     pub tls: bool,
     /// Its certificate and the certificate's private key, in PEM:
-    /// `irsync setup --web-admin=yes` makes a self-signed one when they
+    /// `irsync setup --panel=yes` makes a self-signed one when they
     /// are missing.
     pub cert: PathBuf,
     pub cert_key: PathBuf,
 }
 
-/// Where the web admin serves the page when `[web_admin] listen` is unset.
+/// Where the panel serves the page when `[panel] listen` is unset.
 pub const DEFAULT_WEB_LISTEN: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8443);
 
-/// The web admin's address: `IP:PORT`, or a bare port on every address.
+/// The panel's address: `IP:PORT`, or a bare port on every address.
 pub fn parse_web_listen(s: &str) -> Result<SocketAddr, String> {
     if let Ok(port) = s.parse::<u16>() {
         return Ok(SocketAddr::new(DEFAULT_WEB_LISTEN.ip(), port));
     }
     s.parse()
-        .map_err(|_| format!("bad web admin address {s:?}: expected PORT or IP:PORT"))
+        .map_err(|_| format!("bad panel address {s:?}: expected PORT or IP:PORT"))
 }
 
-impl Default for WebAdminSettings {
+impl Default for PanelSettings {
     fn default() -> Self {
         let dir = paths::config_dir();
-        WebAdminSettings {
-            identity: paths::beside_config(&dir, "web_admin_ed25519"),
+        PanelSettings {
+            identity: paths::beside_config(&dir, "panel_ed25519"),
             listen: DEFAULT_WEB_LISTEN,
             tls: true,
-            cert: paths::beside_config(&dir, "web_admin_cert.pem"),
-            cert_key: paths::beside_config(&dir, "web_admin_cert_key.pem"),
+            cert: paths::beside_config(&dir, "panel_cert.pem"),
+            cert_key: paths::beside_config(&dir, "panel_cert_key.pem"),
         }
     }
 }
@@ -488,7 +488,7 @@ pub struct Settings {
     pub defaults: Defaults,
     pub daemon: DaemonSettings,
     pub telemetry: TelemetrySettings,
-    pub web_admin: WebAdminSettings,
+    pub panel: PanelSettings,
 }
 
 impl Default for Settings {
@@ -501,7 +501,7 @@ impl Default for Settings {
             defaults: Defaults::default(),
             daemon: DaemonSettings::default(),
             telemetry: TelemetrySettings::default(),
-            web_admin: WebAdminSettings::default(),
+            panel: PanelSettings::default(),
         }
     }
 }
@@ -671,17 +671,17 @@ impl Settings {
                 .transpose()
                 .map_err(in_table("telemetry"))?
                 .unwrap_or_default(),
-            web_admin: {
-                let w = msg.web_admin.clone().unwrap_or_default();
-                let d = defaults.web_admin;
-                WebAdminSettings {
+            panel: {
+                let w = msg.panel.clone().unwrap_or_default();
+                let d = defaults.panel;
+                PanelSettings {
                     identity: w.identity.map_or(d.identity, PathBuf::from),
                     listen: w
                         .listen
                         .as_deref()
                         .map(parse_web_listen)
                         .transpose()
-                        .map_err(in_table("web_admin"))?
+                        .map_err(in_table("panel"))?
                         .unwrap_or(d.listen),
                     tls: w.tls.unwrap_or(d.tls),
                     cert: w.cert.map_or(d.cert, PathBuf::from),
@@ -694,9 +694,9 @@ impl Settings {
             ("[defaults] identity", &mut settings.identity),
             ("state_dir", &mut settings.state_dir),
             ("[daemon] identity", &mut settings.daemon.identity),
-            ("[web_admin] identity", &mut settings.web_admin.identity),
-            ("[web_admin] cert", &mut settings.web_admin.cert),
-            ("[web_admin] cert_key", &mut settings.web_admin.cert_key),
+            ("[panel] identity", &mut settings.panel.identity),
+            ("[panel] cert", &mut settings.panel.cert),
+            ("[panel] cert_key", &mut settings.panel.cert_key),
         ] {
             let written = p.to_string_lossy().into_owned();
             let expanded = expand_tilde_with(&written, home.as_deref())

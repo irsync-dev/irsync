@@ -21,8 +21,8 @@ fn short_and_huge_passwords_are_refused() {
 #[test]
 fn the_file_sits_beside_the_key_and_is_private() {
     let dir = tempfile::tempdir().unwrap();
-    let p = path_for(&dir.path().join("web_admin_ed25519"));
-    assert_eq!(p, dir.path().join("web_admin_password"));
+    let p = path_for(&dir.path().join("panel_ed25519"));
+    assert_eq!(p, dir.path().join("panel_password"));
     assert_eq!(read(&p).unwrap(), None);
     write(&p, "$argon2id$x").unwrap();
     assert_eq!(read(&p).unwrap().as_deref(), Some("$argon2id$x"));

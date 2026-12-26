@@ -1,4 +1,4 @@
-# The web admin's page (ADR-0059): Dioxus, built to WebAssembly by dx.
+# The web admin panel (ADR-0059): Dioxus, built to WebAssembly by dx.
 #
 # A workspace of its own, with its own Cargo.lock, like fuzz/: in the main
 # workspace, features and crate hashes differ by host system, and the page

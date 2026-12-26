@@ -1,4 +1,4 @@
-//! `irsync serve` (ADR-0059): the daemon and the web admin as two child
+//! `irsync serve` (ADR-0059): the daemon and the panel as two child
 //! processes of one, for a container, where no service manager runs them.
 //! Either one that stops is started again, after a wait that doubles from
 //! 1 s up to a minute; SIGTERM or Ctrl-C stops both, and SIGHUP is passed
@@ -38,7 +38,7 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Daemon,
-    WebAdmin,
+    Panel,
 }
 
 impl Part {
@@ -46,14 +46,14 @@ impl Part {
     fn command(self) -> &'static str {
         match self {
             Part::Daemon => "daemon",
-            Part::WebAdmin => "web-admin",
+            Part::Panel => "panel",
         }
     }
 
     fn name(self) -> &'static str {
         match self {
             Part::Daemon => "the daemon",
-            Part::WebAdmin => "the web admin",
+            Part::Panel => "the panel",
         }
     }
 }
@@ -95,13 +95,13 @@ pub fn run(a: &ServeArgs, log: LogArgs, f: &FilesArgs) -> i32 {
     0
 }
 
-/// Refuses to start when the daemon or the web admin has no key, or when
+/// Refuses to start when the daemon or the panel has no key, or when
 /// a daemon runs already: the child would only stop again, over and over.
 fn ready(f: &FilesArgs) -> anyhow::Result<()> {
     let settings = Config::load(&file_paths(f))?.settings;
     let missing: Vec<&str> = [
         (IdRole::Daemon, Part::Daemon),
-        (IdRole::WebAdmin, Part::WebAdmin),
+        (IdRole::Panel, Part::Panel),
     ]
     .into_iter()
     .filter(|(role, _)| id_path(f, &settings, *role).symlink_metadata().is_err())
@@ -171,7 +171,7 @@ async fn supervise(exe: PathBuf, words: Vec<OsString>, quiet: bool) {
             },
         ))
     };
-    let children: Vec<_> = [Part::Daemon, Part::WebAdmin]
+    let children: Vec<_> = [Part::Daemon, Part::Panel]
         .into_iter()
         .map(|part| {
             let pid = (part == Part::Daemon).then(|| daemon.clone());
@@ -187,7 +187,7 @@ async fn supervise(exe: PathBuf, words: Vec<OsString>, quiet: bool) {
         .collect();
     signal.await;
     reload.abort();
-    note(quiet, "stopping the daemon and the web admin");
+    note(quiet, "stopping the daemon and the panel");
     stop.cancel();
     for child in children {
         let _ = child.await;
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn mark_prefixes_and_ends_each_line_once() {
         assert_eq!(mark(Part::Daemon, b"ready\n"), "daemon: ready\n");
-        assert_eq!(mark(Part::WebAdmin, b"x\r\n"), "web-admin: x\n");
+        assert_eq!(mark(Part::Panel, b"x\r\n"), "panel: x\n");
         assert_eq!(mark(Part::Daemon, b"no newline"), "daemon: no newline\n");
         assert_eq!(mark(Part::Daemon, b"\xff\n"), "daemon: \u{fffd}\n");
     }

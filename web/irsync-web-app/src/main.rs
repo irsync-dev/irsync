@@ -1,5 +1,5 @@
-//! The web admin's page in the browser: the screens of `irsync-web-ui`,
-//! with their data from the web admin's JSON calls (`irsync-web-api`).
+//! The web admin panel in the browser: the screens of `irsync-web-ui`,
+//! with their data from the panel's JSON calls (`irsync-web-api`).
 
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ fn Root() -> Element {
     }
 }
 
-/// The web admin's JSON calls, on the page's own origin.
+/// The panel's JSON calls, on the page's own origin.
 struct Http;
 
 impl AdminData for Http {
@@ -171,7 +171,7 @@ async fn call<T: DeserializeOwned>(
     let window = web_sys::window().ok_or_else(|| Failure::Said("no window".to_string()))?;
     let res: Response = JsFuture::from(window.fetch_with_request(&req))
         .await
-        .map_err(|_| Failure::Said("the web admin does not answer".to_string()))?
+        .map_err(|_| Failure::Said("the panel does not answer".to_string()))?
         .dyn_into()
         .map_err(js)?;
     let text = JsFuture::from(res.text().map_err(js)?)
@@ -181,7 +181,7 @@ async fn call<T: DeserializeOwned>(
         .unwrap_or_default();
     if res.ok() {
         return serde_json::from_str(&text)
-            .map_err(|e| Failure::Said(format!("the web admin's answer does not read: {e}")));
+            .map_err(|e| Failure::Said(format!("the panel's answer does not read: {e}")));
     }
     let needs_session = path != api::SETUP && path != api::LOGIN;
     if res.status() == 401 && needs_session {
@@ -190,6 +190,6 @@ async fn call<T: DeserializeOwned>(
     Err(Failure::Said(
         serde_json::from_str::<api::ErrorReply>(&text)
             .map(|e| e.error)
-            .unwrap_or_else(|_| format!("the web admin answered {}", res.status())),
+            .unwrap_or_else(|_| format!("the panel answered {}", res.status())),
     ))
 }

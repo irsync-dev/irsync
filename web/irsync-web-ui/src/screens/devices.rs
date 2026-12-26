@@ -81,8 +81,8 @@ fn DeviceCard(device: Device, folders: Vec<Folder>, allow_all_paths: bool) -> El
         section { class: "bg-base-200 rounded-box p-5 mb-6", aria_labelledby: "device-{slug}",
             h2 { id: "device-{slug}", class: "font-display font-semibold text-heading",
                 "{device.name}"
-                if device.this_web_admin {
-                    span { class: "badge badge-outline ml-2 align-middle font-condensed", "This web admin" }
+                if device.this_panel {
+                    span { class: "badge badge-outline ml-2 align-middle font-condensed", "This panel" }
                 }
             }
             p { class: "font-mono text-small break-all mb-4", "{device.id}" }
@@ -105,7 +105,7 @@ fn DeviceCard(device: Device, folders: Vec<Folder>, allow_all_paths: bool) -> El
                 if allow_all_paths || device.rights.all_paths.is_some() {
                     RightRow { id: "paths-{slug}", label: "Any path", hint: "Use any folder on the server, shared or not.", value: all_paths(), disabled: busy(), onchange: move |a| all_paths.set(a) }
                 }
-                if device.this_web_admin {
+                if device.this_panel {
                     div { class: "py-2 border-b border-base-300 mb-2",
                         span { class: "font-semibold", "Admin" }
                         p { class: "text-small text-muted", "Read and write: this page manages the server with it, so it keeps it." }
@@ -121,7 +121,7 @@ fn DeviceCard(device: Device, folders: Vec<Folder>, allow_all_paths: bool) -> El
                 }
                 button { class: "btn btn-outline h-11 mb-4", r#type: "submit", disabled: busy(), "Rename" }
             }
-            if !device.this_web_admin {
+            if !device.this_panel {
                 Confirm {
                     button: "Remove",
                     question: "Remove {device.name}? It can no longer reach this server, and its access to folders goes with it. To connect it again, make a new code.",

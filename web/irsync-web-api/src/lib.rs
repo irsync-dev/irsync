@@ -1,4 +1,4 @@
-//! The web admin's JSON calls, from `crates/irsync-web-api`: the same
+//! The panel's JSON calls, from `crates/irsync-web-api`: the same
 //! source file, so the server and the page still share one set of types.
 //!
 //! It is built from here, inside this workspace, so that the page builds to

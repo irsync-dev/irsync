@@ -1,10 +1,10 @@
-//! The web admin's screens (ADR-0059): the first visit's setup, the login,
+//! The panel's screens (ADR-0059): the first visit's setup, the login,
 //! and the pages of a logged-in browser: folders, devices, connecting a
 //! device, and indexing.
 //!
 //! The components never call the server themselves. They get their data
 //! through [`AdminData`], which the page in the browser implements with
-//! the web admin's JSON calls, and which a desktop or mobile app can later
+//! the panel's JSON calls, and which a desktop or mobile app can later
 //! implement with `irsync-client` directly, reusing these screens.
 
 use std::fmt;
@@ -27,7 +27,7 @@ pub use screens::{Admin, Section};
 /// Why a call gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// The session is gone (it timed out, or the web admin restarted):
+    /// The session is gone (it timed out, or the panel restarted):
     /// the page goes back to the login.
     LoggedOut,
     /// Anything else, in words for the person at the page.

@@ -1,7 +1,7 @@
-//! The web admin as a user service beside the daemon's (ADR-0059):
-//! `irsync setup --web-admin=yes` writes and starts it, `--web-admin=no`
+//! The panel as a user service beside the daemon's (ADR-0059):
+//! `irsync setup --panel=yes` writes and starts it, `--panel=no`
 //! stops and removes it. Outside a service manager, or with
-//! `--no-service`, it is not started: `irsync web-admin` runs it.
+//! `--no-service`, it is not started: `irsync panel` runs it.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use anyhow::Context;
 
 use super::{Existing, Manager, Which};
 
-/// What became of the web admin's service.
+/// What became of the panel's service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebOutcome {
     /// Started now, by `m`.
@@ -26,16 +26,16 @@ pub enum WebOutcome {
     Failed(String),
 }
 
-/// Where launchd's agent writes the web admin's output.
+/// Where launchd's agent writes the panel's output.
 pub fn log_path(state: &Path) -> PathBuf {
-    state.join("web-admin.log")
+    state.join("panel.log")
 }
 
 fn home() -> Option<PathBuf> {
     super::daemon::usable_home(irsync_engine::config::paths::home_dir())
 }
 
-/// Runs the web admin for `config` as a user service, restarting one
+/// Runs the panel for `config` as a user service, restarting one
 /// that runs, so it runs this build. `state` is the state directory.
 pub fn run(config: &Path, state: &Path, no_service: bool) -> anyhow::Result<WebOutcome> {
     if no_service {
@@ -47,14 +47,14 @@ pub fn run(config: &Path, state: &Path, no_service: bool) -> anyhow::Result<WebO
     let exe = std::env::current_exe().context("finding this executable")?;
     let config =
         std::path::absolute(config).with_context(|| format!("finding {}", config.display()))?;
-    let file = super::unit_path(Which::WebAdmin, &h, m);
+    let file = super::unit_path(Which::Panel, &h, m);
     let text = std::fs::read_to_string(&file).ok();
-    if super::classify(Which::WebAdmin, text.as_deref(), m, &exe, &h) == Existing::Foreign {
+    if super::classify(Which::Panel, text.as_deref(), m, &exe, &h) == Existing::Foreign {
         return Ok(WebOutcome::Foreign(file));
     }
-    let active = super::is_active(Which::WebAdmin, m);
-    let result = super::prepare(Which::WebAdmin, m, &h, &exe, &config, &log_path(state))
-        .and_then(|()| super::activate(Which::WebAdmin, m, &h, active));
+    let active = super::is_active(Which::Panel, m);
+    let result = super::prepare(Which::Panel, m, &h, &exe, &config, &log_path(state))
+        .and_then(|()| super::activate(Which::Panel, m, &h, active));
     Ok(match result {
         Ok(()) if active => WebOutcome::Restarted(m),
         Ok(()) => WebOutcome::Started(m),
@@ -62,20 +62,20 @@ pub fn run(config: &Path, state: &Path, no_service: bool) -> anyhow::Result<WebO
     })
 }
 
-/// Restarts the web admin's service when it runs: after its password
+/// Restarts the panel's service when it runs: after its password
 /// was reset, so it prints a new code. Returns whether it did.
 pub fn restart() -> anyhow::Result<bool> {
     let Some((m, h)) = super::detect().zip(home()) else {
         return Ok(false);
     };
-    if !super::is_active(Which::WebAdmin, m) {
+    if !super::is_active(Which::Panel, m) {
         return Ok(false);
     }
-    super::activate(Which::WebAdmin, m, &h, true).map_err(anyhow::Error::msg)?;
+    super::activate(Which::Panel, m, &h, true).map_err(anyhow::Error::msg)?;
     Ok(true)
 }
 
-/// Stops the web admin's service and removes the file irsync wrote for
+/// Stops the panel's service and removes the file irsync wrote for
 /// it. Returns that file, when there was one; a file irsync did not
 /// write is left alone, with a line saying so.
 pub fn remove() -> anyhow::Result<(Option<PathBuf>, Vec<String>)> {
@@ -83,12 +83,12 @@ pub fn remove() -> anyhow::Result<(Option<PathBuf>, Vec<String>)> {
     let Some((m, h)) = irsync_engine::platform::service_manager().zip(home()) else {
         return Ok((None, left));
     };
-    let file = super::unit_path(Which::WebAdmin, &h, m);
+    let file = super::unit_path(Which::Panel, &h, m);
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Ok((None, left));
     };
     let exe = std::env::current_exe().context("finding this executable")?;
-    if super::classify(Which::WebAdmin, Some(&text), m, &exe, &h) != Existing::Ours {
+    if super::classify(Which::Panel, Some(&text), m, &exe, &h) != Existing::Ours {
         left.push(format!(
             "{} was not written by irsync; left it alone",
             file.display()
@@ -97,12 +97,12 @@ pub fn remove() -> anyhow::Result<(Option<PathBuf>, Vec<String>)> {
     }
     if super::detect().is_none() {
         left.push(format!(
-            "no systemd or launchd user session to stop the web admin in; left {} in place",
+            "no systemd or launchd user session to stop the panel in; left {} in place",
             file.display()
         ));
         return Ok((None, left));
     }
-    super::deactivate(Which::WebAdmin, m).map_err(anyhow::Error::msg)?;
+    super::deactivate(Which::Panel, m).map_err(anyhow::Error::msg)?;
     std::fs::remove_file(&file).with_context(|| format!("removing {}", file.display()))?;
     super::forget(m).map_err(anyhow::Error::msg)?;
     Ok((Some(file), left))

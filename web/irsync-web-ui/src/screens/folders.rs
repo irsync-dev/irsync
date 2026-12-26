@@ -25,7 +25,7 @@ pub(super) fn Folders(view: ViewReply) -> Element {
 
 /// The folder entries that grants name: each device by its name, then
 /// any entry naming no device (an id or a key the file does not name).
-/// The web admin needs no folder, and is left out unless it has one.
+/// The panel needs no folder, and is left out unless it has one.
 fn who_rows(folder: &Folder, devices: &[Device]) -> Vec<(String, Option<Access>, bool)> {
     let access = |who: &str| {
         if folder.rw.iter().any(|w| w == who) {
@@ -38,7 +38,7 @@ fn who_rows(folder: &Folder, devices: &[Device]) -> Vec<(String, Option<Access>,
     };
     let mut rows: Vec<(String, Option<Access>, bool)> = devices
         .iter()
-        .filter(|d| !d.this_web_admin || access(&d.name).is_some())
+        .filter(|d| !d.this_panel || access(&d.name).is_some())
         .map(|d| {
             (
                 d.name.clone(),
@@ -326,7 +326,7 @@ mod tests {
                 all_exports: all.then_some(Access::Ro),
                 ..Rights::default()
             },
-            this_web_admin: false,
+            this_panel: false,
         }
     }
 
@@ -340,8 +340,8 @@ mod tests {
             rw: vec!["laptop".to_string()],
             ro: vec!["4f2a…".to_string()],
         };
-        let mut me = device("web-admin", false);
-        me.this_web_admin = true;
+        let mut me = device("panel", false);
+        me.this_panel = true;
         let rows = who_rows(&f, &[device("laptop", false), device("phone", true), me]);
         assert_eq!(
             rows,
