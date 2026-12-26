@@ -299,9 +299,14 @@ pub fn bytes_to_os(bytes: &[u8]) -> io::Result<OsString> {
 /// [`needs_extended`]) below a root not in that form: the path would name
 /// another entry, or a device. filegen's root is canonical, and so in the
 /// extended form.
+///
+/// The components are collected first and joined to `root` in one step:
+/// `PathBuf::push` on a path in the extended form reads the whole path again
+/// and rebuilds it, so a push for each component took time with the square
+/// of the depth.
 pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
     let extended = is_extended(root);
-    let mut path = root.to_path_buf();
+    let mut below = PathBuf::new();
     for part in rel.split(|&b| b == b'/') {
         if ntfs_refuses(part) {
             return Err(io::Error::new(
@@ -323,7 +328,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
                         ),
                     ));
                 }
-                path.push(&name);
+                below.push(&name);
             }
             _ => {
                 return Err(io::Error::new(
@@ -333,7 +338,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
             }
         }
     }
-    Ok(path)
+    Ok(root.join(below))
 }
 
 /// Whether the stored name `part` holds a character NTFS refuses in a

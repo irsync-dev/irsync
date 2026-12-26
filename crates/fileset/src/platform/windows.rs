@@ -241,8 +241,14 @@ pub fn bytes_to_os(bytes: &[u8]) -> io::Result<OsString> {
 /// Each component must name exactly one entry: a stored name that Windows
 /// would read as a drive, a root, `.`, `..` or more than one component is an
 /// error, and so is one NTFS cannot hold (see [`ntfs_refuses`]).
+///
+/// The components are collected first and joined to `root` in one step. A
+/// canonical root is a verbatim path (`\\?\C:\…`), and `PathBuf::push` on one
+/// of those reads the whole path again and rebuilds it, so a push for each
+/// component took time with the square of the depth: 30 ms for one path 2000
+/// levels deep, where this takes a fraction of one.
 pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
-    let mut path = root.to_path_buf();
+    let mut below = PathBuf::new();
     for part in rel.split(|&b| b == b'/') {
         if ntfs_refuses(part) {
             return Err(io::Error::new(
@@ -253,7 +259,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
         let name = bytes_to_os(part)?;
         let mut components = Path::new(&name).components();
         match (components.next(), components.next()) {
-            (Some(Component::Normal(n)), None) if n == name.as_os_str() => path.push(&name),
+            (Some(Component::Normal(n)), None) if n == name.as_os_str() => below.push(&name),
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -262,7 +268,7 @@ pub fn rel_to_path(root: &Path, rel: &[u8]) -> io::Result<PathBuf> {
             }
         }
     }
-    Ok(path)
+    Ok(root.join(below))
 }
 
 /// Whether the stored name `part` holds a character NTFS refuses in a
@@ -673,6 +679,26 @@ mod tests {
             assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{bad:?}");
         }
         assert!(rel_to_path(root, b"a b/c.d").is_ok());
+    }
+
+    /// A canonical root is in the extended form, where nothing is normalized: the
+    /// components are appended as they are, however many there are.
+    #[test]
+    fn rel_paths_below_an_extended_root_are_appended_as_they_are() {
+        let root = Path::new(r"\\?\C:\root");
+        assert_eq!(
+            rel_to_path(root, b"a/b. /c").unwrap().as_os_str(),
+            r"\\?\C:\root\a\b. \c"
+        );
+        let deep = vec!["d"; 2000];
+        assert_eq!(
+            rel_to_path(root, deep.join("/").as_bytes())
+                .unwrap()
+                .as_os_str()
+                .to_str()
+                .unwrap(),
+            format!(r"\\?\C:\root\{}", deep.join("\\"))
+        );
     }
 
     #[test]
