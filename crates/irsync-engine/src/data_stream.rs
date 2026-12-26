@@ -50,6 +50,18 @@ pub const DEFAULT_PARALLEL: usize = 256;
 const DATA_PRIORITY: i32 = -1;
 pub const DEFAULT_SPLIT_THRESHOLD: u64 = 64 * 1024 * 1024;
 
+/// How a file's data streams end (`DataChunk.unchanged_list`): once a
+/// stream's chunks are written, the source's stat is taken again, and the
+/// stream ends with the mark for chunk list `list` when it is still
+/// `hashed`. A changed stat fails the range as `InvalidData`, like a
+/// chunk that no longer matches. `hashed` `None`: the mark without the stat
+/// (tests that skip the checks before placing).
+#[derive(Clone, Copy, Debug)]
+pub struct StreamEnd {
+    pub list: u32,
+    pub hashed: Option<Freshness>,
+}
+
 /// A `--parallel` slot, held while a stream sends; dropping it frees the
 /// slot.
 struct Slot {
@@ -154,6 +166,9 @@ struct Inner {
     /// Runs before a stream is reset (see `SideHooks::before_stream_reset`).
     #[cfg(feature = "test-hooks")]
     before_reset: std::sync::OnceLock<crate::session::PathHook>,
+    /// Runs before a stream's mark (see `SideHooks::before_stream_mark`).
+    #[cfg(feature = "test-hooks")]
+    before_mark: std::sync::OnceLock<crate::session::PathHook>,
 }
 
 /// Test hook: finishes a data stream early, after `after_chunks` chunks,
@@ -252,6 +267,8 @@ impl Sender {
                 truncate: std::sync::OnceLock::new(),
                 #[cfg(feature = "test-hooks")]
                 before_reset: std::sync::OnceLock::new(),
+                #[cfg(feature = "test-hooks")]
+                before_mark: std::sync::OnceLock::new(),
             }),
         };
         report_sends(Arc::downgrade(&s.inner));
@@ -307,6 +324,12 @@ impl Sender {
         let _ = self.inner.before_reset.set(hook);
     }
 
+    /// Installs (once) a hook that runs before a stream's mark.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn set_before_mark(&self, hook: crate::session::PathHook) {
+        let _ = self.inner.before_mark.set(hook);
+    }
+
     /// High-water mark of data streams sending at once, each holding a
     /// `--parallel` slot.
     #[cfg(feature = "test-hooks")]
@@ -349,6 +372,7 @@ impl Sender {
             &BTreeMap::new(),
             &sent,
             None,
+            None,
         )
         .await
     }
@@ -358,7 +382,8 @@ impl Sender {
     /// went. Returns the bytes this call sent. With `clone`, the chunks are
     /// read from that clone of the file (`--paranoid`), not from the file.
     /// `held`: chunks the receiver holds the first bytes of (index ->
-    /// bytes); they start there, raw.
+    /// bytes); they start there, raw. With `end`, each stream ends with the
+    /// mark that the source is unchanged (see [`StreamEnd`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn send_chunks_counted(
         &self,
@@ -370,6 +395,7 @@ impl Sender {
         held: &BTreeMap<u32, u32>,
         sent: &Arc<AtomicU64>,
         clone: Option<Arc<Cloned>>,
+        end: Option<StreamEnd>,
     ) -> io::Result<u64> {
         let before = sent.load(Ordering::SeqCst);
         let mut sorted: Vec<usize> = idxs.iter().map(|&i| i as usize).collect();
@@ -447,6 +473,7 @@ impl Sender {
                         r,
                         &bases,
                         &sent,
+                        end,
                         &mut permit,
                     )
                     .await;
@@ -594,6 +621,7 @@ impl Inner {
         r: Range,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        end: Option<StreamEnd>,
         permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
@@ -625,7 +653,8 @@ impl Inner {
         let _open = self.meter.get().map(|m| m.hold("irsync_streams_open"));
         let res = self
             .write_range(
-                &mut send, &tap, file_id, &file, name, rel, digest, &r, first, bases, sent, permit,
+                &mut send, &tap, file_id, &file, root, name, rel, digest, &r, first, bases, sent,
+                end, permit,
             )
             .await;
         match res {
@@ -658,6 +687,7 @@ impl Inner {
         tap: &StreamTap,
         file_id: u64,
         file: &Arc<File>,
+        root: &Path,
         name: &str,
         rel: &RelPath,
         digest: &FileDigest,
@@ -665,6 +695,7 @@ impl Inner {
         first: Vec<u8>,
         bases: &Arc<HashMap<u32, Basis>>,
         sent: &AtomicU64,
+        end: Option<StreamEnd>,
         permit: &mut Option<Slot>,
     ) -> io::Result<()> {
         let chunks = &digest.chunks[r.first..=r.last];
@@ -736,6 +767,24 @@ impl Inner {
                 }
             }
         }
+        if let Some(end) = end {
+            // Read to the end of the range: the receiver may place the file
+            // on this mark without asking (step 2 of
+            // `docs/adr/DRAFT-1111-fewer-round-trips-per-file.md`).
+            #[cfg(feature = "test-hooks")]
+            if let Some(h) = self.before_mark.get() {
+                h(rel).await;
+            }
+            if let Some(hashed) = end.hashed {
+                unchanged_since(root, rel, name, hashed).await?;
+            }
+            let mark = DataChunk {
+                unchanged_list: Some(end.list),
+                ..DataChunk::default()
+            };
+            let _send = timed();
+            write_msg_tapped(send, &mark, tap).await?;
+        }
         {
             let _send = timed();
             send.finish().map_err(io::Error::other)?;
@@ -772,6 +821,28 @@ impl Inner {
     }
 }
 
+/// Fails with `InvalidData` unless the source file at `rel` is still as it
+/// was hashed (`hashed`): the stat the checks before placing compare too
+/// (`PlaceCheck` in `session/sender.rs`).
+async fn unchanged_since(
+    root: &Path,
+    rel: &RelPath,
+    name: &str,
+    hashed: Freshness,
+) -> io::Result<()> {
+    let (root, rel2) = (root.to_path_buf(), rel.clone());
+    let now = tokio::task::spawn_blocking(move || crate::fs::meta::lstat_beneath(&root, &rel2))
+        .await
+        .map_err(io::Error::other)?;
+    match now {
+        Ok((entry, ctime)) if crate::hasher::freshness_of_entry(&entry, ctime) == hashed => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{name}: changed after it was hashed"),
+        )),
+    }
+}
+
 /// Whether a write failed because the receiver stopped the stream with
 /// code 0: it is not receiving the file now (it has every chunk and is
 /// placing it, or it dropped the file), and asks again for anything it
@@ -800,6 +871,7 @@ async fn payload(
                 data: Default::default(),
                 compression: None,
                 ops: ops.iter().map(Op::to_wire).collect(),
+                unchanged_list: None,
             };
             vec![(frame, n as u64)]
         } else {
@@ -827,6 +899,7 @@ fn pieces(data: Vec<u8>) -> Vec<(DataChunk, u64)> {
                     data: p,
                     compression: None,
                     ops: Vec::new(),
+                    unchanged_list: None,
                 },
                 n,
             )
@@ -868,6 +941,7 @@ async fn compressed_pieces(data: Vec<u8>, c: Compression) -> io::Result<Vec<(Dat
                         data: packed.into(),
                         ops: Vec::new(),
                         compression: Some(c as i32),
+                        unchanged_list: None,
                     };
                     (frame, n)
                 } else {

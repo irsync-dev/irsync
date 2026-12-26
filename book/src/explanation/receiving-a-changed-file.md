@@ -252,11 +252,13 @@ three re-requests fails with `WRITE_ERROR`.
 Finalizing comes in two halves, with a question to the sender between them.
 `file_io::verify` runs `fsync` (only with `--fsync`, or on a push into an
 export with `fsync = true`) and compares the whole-file hash with the
-sender's; nothing is at the final name yet. The receiver then sends
-`MayPlace`, and the sender checks that its source is still as it was hashed.
-On an unchanged `PlaceVerdict`, `file_io::commit` applies metadata through
+sender's; nothing is at the final name yet. The sender checks that its source
+is still as it was hashed: at the end of each data stream, which then ends
+with its mark (`DataChunk.unchanged_list`), or when the receiver sends
+`MayPlace`. The receiver asks only when a stream of the file ended without
+the mark. On the marks, or an unchanged `PlaceVerdict`, `file_io::commit` applies metadata through
 the descriptor, renames the `.part` over the destination and records the file
-in the index, and the receiver sends `FileAck DONE`. From that verdict on, the
+in the index, and the receiver sends `FileAck DONE`. From then on, the
 sender may no longer give the file up: a `SourceError` while the file is
 being placed is a protocol error. On a changed verdict the
 receiver discards the verified `.part` and waits for the sender's new chunk

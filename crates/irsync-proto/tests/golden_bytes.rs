@@ -10,7 +10,7 @@ use prost::Message;
 
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(irsync_proto::PROTOCOL_VERSION, 15);
+    assert_eq!(irsync_proto::PROTOCOL_VERSION, 16);
 }
 
 fn sent(m: sender_frame::Msg) -> Vec<u8> {
@@ -262,7 +262,7 @@ fn admin_nack_golden_bytes() {
 }
 
 #[test]
-fn hello_golden_bytes_carry_protocol_version_15() {
+fn hello_golden_bytes_carry_protocol_version_16() {
     use irsync_proto::v1::{hello, Hello, OpenAdmin, PlatformFamily};
     // protocol_version = 1, admin = 9 (an empty OpenAdmin), platform = 10
     let h = Hello {
@@ -271,7 +271,7 @@ fn hello_golden_bytes_carry_protocol_version_15() {
         platform: PlatformFamily::Windows as i32,
         ..Default::default()
     };
-    assert_eq!(h.encode_to_vec(), [0x08, 0x0F, 0x4A, 0x00, 0x50, 0x02]);
+    assert_eq!(h.encode_to_vec(), [0x08, 0x10, 0x4A, 0x00, 0x50, 0x02]);
 }
 
 #[test]
@@ -289,7 +289,7 @@ fn pair_hello_golden_bytes() {
     };
     assert_eq!(
         h.encode_to_vec(),
-        [0x08, 0x0F, 0x5A, 0x06, 0x0A, 0x01, 0xAB, 0x12, 0x01, 0x61, 0x50, 0x01]
+        [0x08, 0x10, 0x5A, 0x06, 0x0A, 0x01, 0xAB, 0x12, 0x01, 0x61, 0x50, 0x01]
     );
 }
 
@@ -356,9 +356,21 @@ fn compression_golden_bytes() {
         data: vec![0xAB].into(),
         ops: vec![],
         compression: zstd,
+        unchanged_list: None,
     };
     assert_eq!(d.encode_to_vec(), [0x0A, 0x01, 0xAB, 0x18, 0x00]);
     assert_eq!(DataChunk::default().encode_to_vec(), [0u8; 0]);
+}
+
+#[test]
+fn stream_mark_golden_bytes() {
+    use irsync_proto::v1::DataChunk;
+    // DataChunk.unchanged_list = 4, alone: the mark that ends a data stream.
+    let d = DataChunk {
+        unchanged_list: Some(3),
+        ..Default::default()
+    };
+    assert_eq!(d.encode_to_vec(), [0x20, 0x03]);
 }
 
 #[test]

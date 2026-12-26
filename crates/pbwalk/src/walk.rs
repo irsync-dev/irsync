@@ -700,6 +700,7 @@ mod tests {
                             })),
                         },
                     ],
+                    unchanged_list: None,
                 }
                 .encode_to_vec(),
             ),

@@ -126,6 +126,9 @@ pub(super) enum Done {
         file_id: u64,
         gen: u32,
         writer: Box<FileWriter>,
+        /// Every data stream ended with the mark that the source is
+        /// unchanged (`Marks::all`).
+        marked: bool,
     },
     /// The file's `.part` is verified (or failed to be).
     Verified {
@@ -195,6 +198,9 @@ struct RFile {
     hashed: Option<SourceStat>,
     /// In [`St::Confirming`]: what to place on the sender's verdict.
     held: Option<Held>,
+    /// From `Done::Ready` to the end of verifying: every data stream ended
+    /// with the sender's mark that the source is unchanged.
+    marked: bool,
     /// The current chunk list as native records (set once opened).
     digest: Option<Arc<FileDigest>>,
     /// The planner's in-flight slot (none for a resumed plan), released
@@ -595,6 +601,7 @@ impl Receiver {
                 assembly: None,
                 hashed: None,
                 held: None,
+                marked: false,
                 digest: None,
                 _slot: slot,
                 span,
@@ -1066,6 +1073,7 @@ impl Receiver {
                 file_id,
                 gen,
                 writer,
+                marked,
             } => {
                 let Some(f) = self.files.get_mut(&file_id) else {
                     return;
@@ -1073,6 +1081,7 @@ impl Receiver {
                 if !matches!(f.m.step(FileEvent::Ready { gen }), FileStep::Verify) {
                     return;
                 }
+                f.marked = marked;
                 f.recv = None;
                 self.routes
                     .lock()
@@ -1235,6 +1244,7 @@ impl Receiver {
             gate,
             idx_base,
             list: f.m.list(),
+            marks: Arc::default(),
         };
         // Routed before the request goes out, so no data stream can miss it.
         self.routes
@@ -1346,12 +1356,30 @@ impl Receiver {
             Err(FinalizeError::HashMismatch { .. }) => VerifyEnd::HashMismatch,
             Err(_) => VerifyEnd::Failed,
         };
+        // Set by this writer's `Done::Ready` only: a writer verified without
+        // one (it adopted every chunk from an earlier `.part`) received no
+        // marked stream.
+        let marked = std::mem::take(&mut f.marked);
         match (f.m.step(FileEvent::Verified { gen, end }), result) {
             // The sender has started a newer list meanwhile (it retried
             // the file): this one is stale, not worth asking about.
             (FileStep::Discard { then }, Ok(v)) => {
                 self.drop_held(file_id, Some(Held::Writer(v, received)), then)
                     .await;
+            }
+            // Every stream ended with the sender's word that the source is
+            // unchanged: placed without asking. Not after a re-request, whose
+            // streams may cover only part of the file.
+            (FileStep::Confirm, Ok(v)) if marked && !f.m.rerequested() => {
+                f.held = Some(Held::Writer(v, received));
+                self.ctx.hooks.event("marked", &f.path);
+                let list = f.m.list();
+                self.on_verdict(PlaceVerdict {
+                    file_id,
+                    changed: false,
+                    gen: list,
+                })
+                .await;
             }
             (FileStep::Confirm, Ok(v)) => self.confirm(file_id, Held::Writer(v, received)),
             // The same for a mismatch: nothing is held, and the `.part`

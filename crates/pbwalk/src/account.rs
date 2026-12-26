@@ -453,6 +453,7 @@ mod tests {
                 data: Default::default(),
                 compression: None,
                 ops: Vec::new(),
+                unchanged_list: None,
             })),
             ..Default::default()
         }

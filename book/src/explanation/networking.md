@@ -396,8 +396,6 @@ data: "data streams 2 and 6" {
   client -> daemon: "DataChunk: a.txt and b.txt, side by side" {class: route}
 }
 place: "control stream" {
-  daemon -> client: "MayPlace a.txt, b.txt"
-  client -> daemon: "PlaceVerdict: unchanged"
   daemon -> client: "FileAck DONE, for each"
   daemon -> client: "SessionDone: 2 files, 18 bytes"
 }
@@ -484,22 +482,22 @@ DataStreamHeader { session_id: 0x88f83bf9…, file_id: 2, length: 12 } dir="SENT
 StreamEvent { kind: OPENED } dir="UNSPECIFIED" stream="DATA" quic_stream=6 file=-
 DataChunk { data: <12 bytes, blake3 07c6fb3c62e3e041> } dir="SENT" stream="DATA" quic_stream=2 file=2
 DataStreamHeader { session_id: 0x88f83bf9…, file_id: 1, length: 6 } dir="SENT" stream="DATA" quic_stream=6 file=1
+DataChunk { unchanged_list: 1 } dir="SENT" stream="DATA" quic_stream=2 file=2
 StreamEvent { kind: FINISHED } dir="SENT" stream="DATA" quic_stream=2 file=2
 DataChunk { data: <6 bytes, blake3 8e4c7c1b99dbfd50> } dir="SENT" stream="DATA" quic_stream=6 file=1
+DataChunk { unchanged_list: 1 } dir="SENT" stream="DATA" quic_stream=6 file=1
 StreamEvent { kind: FINISHED } dir="SENT" stream="DATA" quic_stream=6 file=1
 ```
 
+Each stream ends with the mark (`unchanged_list: 1`): after reading the
+chunks, the client found the source still as it was hashed for chunk list 1.
+
 **Placing the files.** The daemon has verified each file against its chunk
-list and asks whether it may place it. The client checks that the source has
-not changed since it was hashed and says yes (`changed: false`, the default,
-so not printed). The daemon then places the file and acknowledges it, and
-gives back the room the chunk list took.
+list. Every stream of each file carried the mark, so it does not need to ask
+whether it may place it (`MayPlace`): it places the file and acknowledges
+it, and gives back the room the chunk list took.
 
 ```text
-ReceiverFrame { may_place: MayPlace { file_id: 1, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
-ReceiverFrame { may_place: MayPlace { file_id: 2, gen: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
-SenderFrame { place_verdict: PlaceVerdict { file_id: 1, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=1
-SenderFrame { place_verdict: PlaceVerdict { file_id: 2, gen: 1 } } dir="SENT" stream="CONTROL" quic_stream=0 file=2
 ReceiverFrame { ack: FileAck { file_id: 1, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=1
 ReceiverFrame { list_room: ListRoom { records: 1 } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=-
 ReceiverFrame { ack: FileAck { file_id: 2, status: DONE } } dir="RECEIVED" stream="CONTROL" quic_stream=0 file=2
