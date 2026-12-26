@@ -1,5 +1,5 @@
 //! The one-time setup code: what proves, on the first visit, that the
-//! person at the page can read the web admin's log. Eight characters
+//! person at the page can read the panel's log. Eight characters
 //! from an alphabet without look-alikes, shown as `XXXX-XXXX`.
 
 /// The characters of a code: digits and capitals, without 0, O, 1, I

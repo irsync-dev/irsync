@@ -36,7 +36,7 @@ package manager. It runs as the user `nonroot`, uid 65532, never as root.
 Without a command it starts [`irsync serve --setup -vv`](../reference/command-line.md#irsync-serve):
 on the first start it makes the keys of the daemon and of the web admin panel,
 then it runs both and logs to the container's output, each line marked
-`daemon:` or `web-admin:`. With a command, it runs that `irsync`
+`daemon:` or `panel:`. With a command, it runs that `irsync`
 command instead: `docker run --rm ghcr.io/irsync-dev/irsync:beta --version`.
 
 The web admin panel, an app in the browser for managing the daemon, listens
@@ -90,8 +90,8 @@ IMAGE=ghcr.io/irsync-dev/irsync:beta
    say where to finish its setup in a browser, with a one-time code:
 
    ```text
-   web-admin: Finish setup at https://mynas:8443/
-   web-admin:   one-time code: 4F7K-92QD
+   panel: Finish setup at https://mynas:8443/
+   panel:   one-time code: 4F7K-92QD
    ```
 
    The page is one way to manage the daemon; the commands in the next step

@@ -27,8 +27,8 @@ docker and its buildx plugin.
   image.sh smoke REF VERSION
       Checks the image REF: it runs as uid 65532, prints VERSION, and
       started with no command on fresh volumes, sets up and runs the daemon
-      and the web admin: the daemon must print its endpoint id and the web
-      admin its one-time setup code. Removes what it made.
+      and the panel: the daemon must print its endpoint id and the
+      panel its one-time setup code. Removes what it made.
 """
 import hashlib
 import json
@@ -50,8 +50,8 @@ FILES = ["irsync", "fileset", "LICENSE"]
 VOLUMES = ["config", "state", "data"]
 UID = "65532"
 # What a fresh container without a command must print (`irsync serve` marks
-# each child's lines): the daemon's id, and the web admin's setup code.
-SMOKE_LINES = ["daemon: endpoint id:", "web-admin:   one-time code:"]
+# each child's lines): the daemon's id, and the panel's setup code.
+SMOKE_LINES = ["daemon: endpoint id:", "panel:   one-time code:"]
 TITLE = "irsync"
 DESCRIPTION = ("rsync-style file sync that survives network drops and needs no open ports. "
                "Runs the irsync daemon.")
@@ -227,7 +227,7 @@ def smoke(argv):
             missing = [w for w in SMOKE_LINES if w not in logs]
             die(f"no {missing} in the container's output within 60 s:\n{logs}")
         listed = docker("exec", suffix, "/usr/local/bin/irsync", "id", "list").stdout
-        for role in ("daemon", "web-admin"):
+        for role in ("daemon", "panel"):
             if role not in listed:
                 die(f"irsync id list in the container shows no {role} key:\n{listed}")
         endpoint = next(l for l in logs.splitlines() if SMOKE_LINES[0] in l)

@@ -203,7 +203,7 @@ D2_SHA256 = {
 }
 
 # dx, Dioxus's build tool, for tools/build-web-app.sh: it builds the web
-# admin's page (web/) to WebAssembly. Linux and macOS only, where that page
+# admin panel (web/) to WebAssembly. Linux and macOS only, where that panel
 # is built. The release archive (.tar.gz, with dx at its top) is downloaded,
 # checked against the SHA-256 below and its dx put next to the cargo tools.
 # Linux takes Dioxus's own release. A Mac takes irsync's build of the same
@@ -899,7 +899,7 @@ def rust():
             warn(f"target {musl}, for release builds", f"rustup target add --toolchain {channel} {musl}")
 
     if rust_ready and OS in ("Linux", "Darwin"):
-        # The web admin's page is WebAssembly (tools/build-web-app.sh).
+        # The web admin panel is WebAssembly (tools/build-web-app.sh).
         wasm = "wasm32-unknown-unknown"
 
         def wasm_installed():
@@ -1010,7 +1010,7 @@ def release_tools(rust_ready):
         d2_v = tool_version("d2 --version")
     pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams, also for release builds", d2_how)
 
-    # dx builds the web admin's page; only where that is built.
+    # dx builds the web admin panel; only where that is built.
     if OS in ("Linux", "Darwin"):
         dx_how = "tools/dev-setup.sh" if DX_SHA256.get(tool_target()) else f"cargo install --locked dioxus-cli@{DX_PIN}"
         dx_v = tool_version("dx --version")

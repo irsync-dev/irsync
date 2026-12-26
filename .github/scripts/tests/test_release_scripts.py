@@ -1865,7 +1865,7 @@ class CodeChangedTests(unittest.TestCase):
             self.assertEqual(self.changed(base, self.commit())["code"], "true", path)
 
     def test_web_app_inputs_in_the_site_are_code(self):
-        # tools/build-web-app.sh builds the web admin's page with these, and
+        # tools/build-web-app.sh builds the web admin panel's app with these, and
         # CI compares it.
         for path in ["site/tokens.json", "site/package-lock.json", "site/tools/gen_tokens.py"]:
             base = self.git("rev-parse", "HEAD")

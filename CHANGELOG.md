@@ -29,8 +29,8 @@ the next release is prepared: then rename it to that version, such as
   file whose data goes over the network now takes one round trip less to
   finish, which speeds up many small files over a long link. [#1111]
 - The container image now starts `irsync serve --setup -vv` when you give it
-  no command, instead of `irsync daemon -vv`. It runs the web admin beside
-  the daemon, on port 8443, and makes the keys it needs on the first start,
+  no command, instead of `irsync daemon -vv`. It runs the web admin panel
+  beside the daemon, on port 8443, and makes the keys it needs on the first start,
   so `id add daemon` is no longer a step of its own. A container that keeps
   its `/config` volume keeps its daemon key. [#963]
 
@@ -43,7 +43,13 @@ the next release is prepared: then rename it to that version, such as
 - Tab in `irsync` also completes the names in your config file: saved
   servers (`my<Tab>` gives `myserver:`), clients and exports, and the keys
   of `irsync config`. Flags are offered once you type a `-`. [#967]
-- `irsync serve` runs the daemon and the web admin together, for a
+- The web admin panel: an app in the browser that manages a server's
+  daemon. Share folders, connect a new device with a one-time code, and
+  see and change what each device may use. `irsync setup --panel=yes`
+  sets it up beside the daemon, on port 8443, and `irsync pair --code`
+  connects a device with the code it makes. See "Manage a server with the
+  web admin panel" in the book. [#358]
+- `irsync serve` runs the daemon and the web admin panel together, for a
   container, where no service manager runs them. It starts either one again
   when it stops, and marks each line of their output with which one wrote
   it. `--setup` first sets up both, without starting them as a service.

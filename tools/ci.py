@@ -56,7 +56,7 @@ local run and CI run the same commands.
   typecheck      clippy for every platform in tools/typecheck-targets, from
                  this machine (tools/typecheck-target.sh): finds code that
                  does not compile there before CI does; only when named
-  web-app        the web admin's page (web/, ADR-0059): formatting, clippy
+  web-app        the web admin panel (web/, ADR-0059): formatting, clippy
                  (also for WebAssembly), its tests, cargo deny on its
                  dependencies, and tools/build-web-app.sh --check, which
                  builds it and compares it with crates/irsync-web/app;
@@ -1007,7 +1007,7 @@ def fuzz_target_triple():
 
 
 def job_web_app():
-    """The web admin's page, a workspace of its own in web/: formatting,
+    """The web admin panel, a workspace of its own in web/: formatting,
     clippy for the host (the tests) and for WebAssembly (the page), its
     tests, its dependencies against deny.toml (duplicate versions aside:
     Dioxus brings its own, and none of them reach the irsync binary), and

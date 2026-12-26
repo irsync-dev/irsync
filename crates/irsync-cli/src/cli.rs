@@ -835,19 +835,19 @@ pub enum Command {
     /// stderr at warning level (-vv: info, -vvv: debug, -vvvv: trace, -q:
     /// errors only; RUST_LOG overrides).
     Daemon(DaemonArgs),
-    /// Run the web admin: serve the page for managing this machine's
+    /// Run the panel: serve the page for managing this machine's
     /// daemon, until interrupted.
     ///
-    /// `irsync setup --web-admin=yes` sets it up and runs it as a user
+    /// `irsync setup --panel=yes` sets it up and runs it as a user
     /// service. While no password is set it prints the page's address, a
     /// one-time setup code and its certificate's fingerprint.
-    WebAdmin(WebAdminArgs),
-    /// Run the daemon and the web admin together, until interrupted: for a
+    Panel(PanelArgs),
+    /// Run the daemon and the panel together, until interrupted: for a
     /// container, where no service manager runs them.
     ///
-    /// Starts `irsync daemon` and `irsync web-admin` as two child
+    /// Starts `irsync daemon` and `irsync panel` as two child
     /// processes and starts either again when it stops. Their output goes
-    /// to this command's, each line marked `daemon:` or `web-admin:`.
+    /// to this command's, each line marked `daemon:` or `panel:`.
     /// SIGTERM or Ctrl-C stops both. -v, -vv and -q pass on to both.
     Serve(ServeArgs),
     /// Garbage-collect resume state.
@@ -1168,7 +1168,7 @@ pub struct IdArgs {
 #[derive(Debug, Subcommand)]
 pub enum IdCmd {
     /// List the identities this machine has, one line each: `client`,
-    /// `daemon` or `web-admin`, then its EndpointId. Makes none. -v adds the id in
+    /// `daemon` or `panel`, then its EndpointId. Makes none. -v adds the id in
     /// z-base-32, as the daemon's DNS record spells it.
     #[command(visible_alias = "ls")]
     List,
@@ -1176,7 +1176,7 @@ pub enum IdCmd {
     /// beside it. Prints its line as `list` does. Refuses to replace an
     /// identity that exists unless --force is given.
     Add {
-        /// `client` (the default), `daemon` or `web-admin`.
+        /// `client` (the default), `daemon` or `panel`.
         #[arg(value_enum, default_value_t = IdName::Client)]
         name: IdName,
         /// Replace an existing key. The old key is gone for good: every
@@ -1188,7 +1188,7 @@ pub enum IdCmd {
     /// the one there: to move an identity from another machine or a
     /// backup. The file is copied as it is, encrypted or not.
     Set {
-        /// `client`, `daemon` or `web-admin`.
+        /// `client`, `daemon` or `panel`.
         #[arg(value_enum)]
         name: IdName,
         /// The OpenSSH Ed25519 private key to copy.
@@ -1199,7 +1199,7 @@ pub enum IdCmd {
     /// --force, as the key is gone for good.
     #[command(visible_alias = "rm")]
     Remove {
-        /// `client`, `daemon` or `web-admin`.
+        /// `client`, `daemon` or `panel`.
         #[arg(value_enum)]
         name: IdName,
         /// Delete it: every grant made for it stops working.
@@ -1245,9 +1245,9 @@ pub enum IdName {
     Client,
     /// The key this machine's daemon serves with.
     Daemon,
-    /// The key the web admin manages this machine's daemon with
-    /// (`irsync setup --web-admin=yes` makes it).
-    WebAdmin,
+    /// The key the panel manages this machine's daemon with
+    /// (`irsync setup --panel=yes` makes it).
+    Panel,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1567,7 +1567,7 @@ pub struct PairArgs {
     pub host: Option<String>,
     /// Pair with an invite's code instead of over ssh: the code an admin
     /// of the server made (`irsync remote SERVER invite add`, or the web
-    /// admin). It works once. Needs a client key (`irsync setup
+    /// admin panel). It works once. Needs a client key (`irsync setup
     /// --client=yes`).
     #[arg(
         long,
@@ -1724,11 +1724,11 @@ pub struct DaemonArgs {
     pub log_size: Option<u64>,
 }
 
-/// `irsync web-admin`.
+/// `irsync panel`.
 #[derive(Debug, clap::Args)]
-pub struct WebAdminArgs {
+pub struct PanelArgs {
     /// Serve the page on this address (`ip:port`, or a port on every
-    /// address; port 0 = pick one) instead of `[web_admin] listen`.
+    /// address; port 0 = pick one) instead of `[panel] listen`.
     #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
     pub listen: Option<std::net::SocketAddr>,
 }
@@ -1736,8 +1736,8 @@ pub struct WebAdminArgs {
 /// `irsync serve`.
 #[derive(Debug, clap::Args)]
 pub struct ServeArgs {
-    /// First set up the daemon and the web admin where they are not yet,
-    /// as `irsync setup --daemon=yes --web-admin=yes` does, but start
+    /// First set up the daemon and the panel where they are not yet,
+    /// as `irsync setup --daemon=yes --panel=yes` does, but start
     /// neither: this command runs them. Makes their keys on the first
     /// run; does nothing on the next.
     #[arg(long)]
@@ -1756,17 +1756,17 @@ pub struct SetupArgs {
     /// service irsync wrote; the keys stay. Asked when not given.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
     pub daemon: Option<bool>,
-    /// Set up the web admin of this machine's daemon: make its key and let
-    /// it manage the daemon (`[clients.web-admin]`, `admin = "rw"`).
+    /// Set up the panel of this machine's daemon: make its key and let
+    /// it manage the daemon (`[clients.panel]`, `admin = "rw"`).
     /// Needs the daemon here. `no` removes that entry and the key. Never
     /// asked; a machine that has it keeps it.
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
-    pub web_admin: Option<bool>,
-    /// Forget the web admin's password: its next start prints a new
-    /// one-time code, and the page asks for a new password. A running web
-    /// admin is restarted.
+    pub panel: Option<bool>,
+    /// Forget the panel's password: its next start prints a new
+    /// one-time code, and the panel asks for a new password. A running
+    /// panel is restarted.
     #[arg(long)]
-    pub reset_web_password: bool,
+    pub reset_panel_password: bool,
     /// Ask nothing: the defaults for what the flags leave (a client, no
     /// daemon).
     #[arg(long)]

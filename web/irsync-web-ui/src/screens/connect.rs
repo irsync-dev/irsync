@@ -222,7 +222,7 @@ mod tests {
                     access: Access::Ro,
                 },
             ],
-            created_by: "web-admin".to_string(),
+            created_by: "panel".to_string(),
             created_at: 0,
             expires_at: 3600,
         };

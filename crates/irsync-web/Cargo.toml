@@ -1,6 +1,6 @@
 [package]
 name = "irsync-web"
-description = "irsync's web admin: the HTTPS server, its certificate, the setup code and the login"
+description = "irsync's panel: the HTTPS server, its certificate, the setup code and the login"
 version.workspace = true
 rust-version.workspace = true
 edition.workspace = true

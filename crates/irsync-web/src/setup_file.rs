@@ -1,8 +1,8 @@
-//! `web-admin.setup` in the state directory: the lines the web admin
-//! printed for the first visit (the page's address, the one-time code and
+//! `panel.setup` in the state directory: the lines the panel
+//! printed for the first visit (the panel's address, the one-time code and
 //! the certificate's fingerprint), so `irsync setup` can print them too.
-//! Readable only by the account; gone once a password is set, or the web
-//! admin stops.
+//! Readable only by the account; gone once a password is set, or the panel
+//! stops.
 
 use std::path::{Path, PathBuf};
 
@@ -51,7 +51,7 @@ impl SetupLines {
 }
 
 pub fn path(state: &Path) -> PathBuf {
-    state.join("web-admin.setup")
+    state.join("panel.setup")
 }
 
 pub(crate) fn write(state: &Path, lines: &SetupLines) -> std::io::Result<()> {
@@ -63,7 +63,7 @@ pub(crate) fn remove(state: &Path) {
     let _ = std::fs::remove_file(path(state));
 }
 
-/// The lines of the web admin running with state directory `state`,
+/// The lines of the panel running with state directory `state`,
 /// while it waits for its first visit.
 pub fn read(state: &Path) -> Option<SetupLines> {
     std::fs::read_to_string(path(state))

@@ -104,15 +104,15 @@ pub fn run(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> i32 {
     finish("setup", setup(a, log, f))
 }
 
-/// `irsync serve --setup`: makes or keeps the daemon and the web admin,
+/// `irsync serve --setup`: makes or keeps the daemon and the panel,
 /// without starting either, since `irsync serve` runs them itself. Does
 /// nothing when both are set up already.
 pub fn for_serve(log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
     let a = SetupArgs {
         client: Some(false),
         daemon: Some(true),
-        web_admin: Some(true),
-        reset_web_password: false,
+        panel: Some(true),
+        reset_panel_password: false,
         yes: true,
         no_service: true,
     };
@@ -155,8 +155,8 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
         None
     };
     let choice = choose(wanted, present, daemon_here, ask).map_err(anyhow::Error::msg)?;
-    let web_key = id_path(f, &settings, IdRole::WebAdmin);
-    let web_admin = web_admin_wanted(a.web_admin, exists(&web_key), choice.daemon, daemon_here)
+    let web_key = id_path(f, &settings, IdRole::Panel);
+    let panel = panel_wanted(a.panel, exists(&web_key), choice.daemon, daemon_here)
         .map_err(anyhow::Error::msg)?;
     if choice.defaulted {
         // Said even with -q: what was chosen for the user.
@@ -258,9 +258,9 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
         }
         ids.push(("daemon", public_id(&daemon_key)?));
     } else if a.daemon == Some(false) && daemon_here {
-        // The web admin goes first: it manages this daemon.
-        if a.web_admin == Some(false) {
-            remove_web_admin(&paths.config, &web_key, log)?;
+        // The panel goes first: it manages this daemon.
+        if a.panel == Some(false) {
+            remove_panel(&paths.config, &web_key, log)?;
         }
         let r = daemon::remove(&settings.state_dir)?;
         if r.stopped {
@@ -283,7 +283,7 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
             );
         }
     }
-    if web_admin {
+    if panel {
         if !exists(&web_key) {
             // Never encrypted: a service starts it with no one to type a
             // passphrase.
@@ -297,32 +297,28 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
                 quiet,
                 &settings,
                 &web_key,
-                IdRole::WebAdmin.comment(),
+                IdRole::Panel.comment(),
                 false,
             )?;
-            say!(
-                log,
-                "irsync: made the web admin identity {}",
-                web_key.display()
-            );
+            say!(log, "irsync: made the panel identity {}", web_key.display());
         }
         let id = public_id(&web_key)?;
-        if grant_web_admin(&paths.config, id)? {
+        if grant_panel(&paths.config, id)? {
             say!(
                 log,
-                "irsync: the web admin may manage this daemon: [clients.{WEB_ADMIN}] with admin = \"rw\""
+                "irsync: the panel may manage this daemon: [clients.{PANEL}] with admin = \"rw\""
             );
         }
-        ids.push(("web-admin", id));
-        start_web_admin(&paths.config, &settings, a, log, start)?;
-    } else if a.web_admin == Some(false) && a.daemon != Some(false) {
-        remove_web_admin(&paths.config, &web_key, log)?;
+        ids.push(("panel", id));
+        start_panel(&paths.config, &settings, a, log, start)?;
+    } else if a.panel == Some(false) && a.daemon != Some(false) {
+        remove_panel(&paths.config, &web_key, log)?;
     }
-    if a.reset_web_password {
-        if !web_admin {
-            anyhow::bail!("--reset-web-password: no web admin is set up here");
+    if a.reset_panel_password {
+        if !panel {
+            anyhow::bail!("--reset-panel-password: no panel is set up here");
         }
-        reset_web_password(&settings, log)?;
+        reset_panel_password(&settings, log)?;
     }
     for (role, id) in ids {
         println!("{role} {id}");
@@ -330,13 +326,13 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
     Ok(())
 }
 
-/// The name of the web admin's client entry on its daemon.
-pub const WEB_ADMIN: &str = "web-admin";
+/// The name of the panel's client entry on its daemon.
+pub const PANEL: &str = "panel";
 
-/// Whether to set up the web admin (ADR-0059): `--web-admin` decides; a
+/// Whether to set up the panel (ADR-0059): `--panel` decides; a
 /// machine that has its key keeps it. It needs the daemon on this machine
 /// (`daemon`), which needs a system that sets one up (`daemon_here`).
-pub fn web_admin_wanted(
+pub fn panel_wanted(
     flag: Option<bool>,
     present: bool,
     daemon: bool,
@@ -347,82 +343,82 @@ pub fn web_admin_wanted(
         return Ok(false);
     }
     if !daemon_here {
-        return Err("the web admin cannot be set up on Windows yet, as the daemon cannot".into());
+        return Err("the panel cannot be set up on Windows yet, as the daemon cannot".into());
     }
     if !daemon {
         return Err(if flag == Some(true) {
-            "the web admin needs the daemon on this machine: add --daemon=yes".into()
+            "the panel needs the daemon on this machine: add --daemon=yes".into()
         } else {
-            "the web admin needs the daemon on this machine: --web-admin=no removes it too".into()
+            "the panel needs the daemon on this machine: --panel=no removes it too".into()
         });
     }
     Ok(true)
 }
 
 /// Lets the key `id` manage the daemon of the config file `config`, as
-/// client [`WEB_ADMIN`] with `admin = "rw"`. Returns whether it changed
+/// client [`PANEL`] with `admin = "rw"`. Returns whether it changed
 /// anything. A client of that name with another id is the admin's own:
 /// refused, not replaced.
-fn grant_web_admin(config: &Path, id: iroh::EndpointId) -> anyhow::Result<bool> {
+fn grant_panel(config: &Path, id: iroh::EndpointId) -> anyhow::Result<bool> {
     use irsync_daemon::manage::clients::{client_add, client_set, parse_setting};
     let (changed, _) = manage::edit(config, |msg| -> anyhow::Result<bool> {
-        let entry = msg.clients.iter().find(|c| c.name == WEB_ADMIN);
+        let entry = msg.clients.iter().find(|c| c.name == PANEL);
         let same_id = entry.is_some_and(|c| irsync_daemon::manage::id_of(&c.client_id) == Some(id));
         if entry.is_some() && !same_id {
             anyhow::bail!(
-                "a client named {WEB_ADMIN} with another id is in the config; remove it first \
-                 (irsync client remove {WEB_ADMIN}), or give it another name (irsync client \
-                 rename {WEB_ADMIN} NAME)"
+                "a client named {PANEL} with another id is in the config; remove it first \
+                 (irsync client remove {PANEL}), or give it another name (irsync client \
+                 rename {PANEL} NAME)"
             );
         }
         let before = msg.clients.clone();
-        client_add(msg, WEB_ADMIN, id)?;
-        client_set(msg, WEB_ADMIN, &[parse_setting("admin=rw")?])?;
+        client_add(msg, PANEL, id)?;
+        client_set(msg, PANEL, &[parse_setting("admin=rw")?])?;
         Ok(msg.clients != before)
     })?;
     Ok(changed)
 }
 
-/// Gets the web admin running: its certificate first, when it has none,
+/// Gets the panel running: its certificate first, when it has none,
 /// then its service; and says where to finish the setup, when no password
 /// is set yet.
-fn start_web_admin(
+fn start_panel(
     config: &Path,
     settings: &irsync_engine::config::settings::Settings,
     a: &SetupArgs,
     log: LogArgs,
     start: Start,
 ) -> anyhow::Result<()> {
-    use crate::service::web_admin::{self, WebOutcome};
-    let w = &settings.web_admin;
+    use crate::service::panel::{self, WebOutcome};
+    let w = &settings.panel;
     if w.tls && !exists(&w.cert) {
         let fp = irsync_web::cert::make(&w.cert, &w.cert_key)?;
         say!(
             log,
-            "irsync: made the web admin's self-signed certificate {} (SHA-256 {fp})",
+            "irsync: made the panel's self-signed certificate {} (SHA-256 {fp})",
             w.cert.display()
         );
     }
     let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
-    // The lines of the web admin that starts now, not of an earlier one.
+    // The lines of the panel that starts now, not of an earlier one.
     let _ = std::fs::remove_file(irsync_web::setup_file::path(state));
     if start == Start::No {
         return Ok(());
     }
-    let outcome = web_admin::run(config, state, a.no_service)?;
+    let outcome = panel::run(config, state, a.no_service)?;
     let started = match &outcome {
         WebOutcome::Started(_) => {
-            say!(log, "irsync: started the web admin as a user service");
+            say!(log, "irsync: started the panel as a user service");
             true
         }
         WebOutcome::Restarted(_) => {
-            say!(log, "irsync: restarted the web admin on this build");
+            say!(log, "irsync: restarted the panel on this build");
             true
         }
         WebOutcome::Skipped | WebOutcome::Unavailable => {
             say!(
                 log,
-                "irsync: the web admin is not started as a service here: `irsync web-admin` runs it"
+                "irsync: the panel is not started as a service here: `irsync panel` runs it"
             );
             false
         }
@@ -435,7 +431,7 @@ fn start_web_admin(
             false
         }
         WebOutcome::Failed(e) => {
-            say!(log, "irsync: warning: could not start the web admin: {e}");
+            say!(log, "irsync: warning: could not start the panel: {e}");
             false
         }
     };
@@ -445,14 +441,14 @@ fn start_web_admin(
     Ok(())
 }
 
-/// The web admin's "Finish setup at" lines, once it has written them,
+/// The panel's "Finish setup at" lines, once it has written them,
 /// while no password is set.
 fn print_setup_lines(
     settings: &irsync_engine::config::settings::Settings,
     state: &Path,
     log: LogArgs,
 ) {
-    let hash = irsync_web::password::path_for(&settings.web_admin.identity);
+    let hash = irsync_web::password::path_for(&settings.panel.identity);
     if exists(&hash) {
         return;
     }
@@ -468,7 +464,7 @@ fn print_setup_lines(
         if std::time::Instant::now() >= deadline {
             say!(
                 log,
-                "irsync: the web admin has not said where to finish the setup yet; its log has it"
+                "irsync: the panel has not said where to finish the setup yet; its log has it"
             );
             return;
         }
@@ -476,44 +472,44 @@ fn print_setup_lines(
     }
 }
 
-/// `--reset-web-password`: forgets the password, and restarts a running
-/// web admin so it prints a new code.
-fn reset_web_password(
+/// `--reset-panel-password`: forgets the password, and restarts a running
+/// panel so it prints a new code.
+fn reset_panel_password(
     settings: &irsync_engine::config::settings::Settings,
     log: LogArgs,
 ) -> anyhow::Result<()> {
-    let hash = irsync_web::password::path_for(&settings.web_admin.identity);
+    let hash = irsync_web::password::path_for(&settings.panel.identity);
     match std::fs::remove_file(&hash) {
-        Ok(()) => say!(log, "irsync: removed the web admin's password"),
+        Ok(()) => say!(log, "irsync: removed the panel's password"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            say!(log, "irsync: the web admin has no password yet");
+            say!(log, "irsync: the panel has no password yet");
         }
         Err(e) => return Err(e).with_context(|| format!("removing {}", hash.display())),
     }
     let state = &settings.state_dir;
     let _ = std::fs::remove_file(irsync_web::setup_file::path(state));
-    if crate::service::web_admin::restart()? {
-        say!(log, "irsync: restarted the web admin");
+    if crate::service::panel::restart()? {
+        say!(log, "irsync: restarted the panel");
         print_setup_lines(settings, state, log);
     } else {
         say!(
             log,
-            "irsync: the next start of the web admin prints a new one-time code"
+            "irsync: the next start of the panel prints a new one-time code"
         );
     }
     Ok(())
 }
 
-/// `--web-admin=no`: stops and removes the web admin's service, removes
-/// client [`WEB_ADMIN`] from the config file `config`, the web admin's
+/// `--panel=no`: stops and removes the panel's service, removes
+/// client [`PANEL`] from the config file `config`, the panel's
 /// key at `key` and its password, and the certificate irsync made for
 /// it; says what it did.
-fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<()> {
-    let (file, left) = crate::service::web_admin::remove()?;
+fn remove_panel(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<()> {
+    let (file, left) = crate::service::panel::remove()?;
     if let Some(file) = file {
         say!(
             log,
-            "irsync: stopped the web admin and removed its service {}",
+            "irsync: stopped the panel and removed its service {}",
             file.display()
         );
     }
@@ -522,7 +518,7 @@ fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<(
     }
     let settings =
         Config::load(&irsync_engine::config::paths::Paths::resolve(Some(config)))?.settings;
-    let w = &settings.web_admin;
+    let w = &settings.panel;
     let _ = std::fs::remove_file(irsync_web::password::path_for(key));
     let _ = std::fs::remove_file(irsync_web::setup_file::path(&settings.state_dir));
     let ours =
@@ -533,21 +529,21 @@ fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<(
         }
         say!(
             log,
-            "irsync: removed the web admin's certificate {}",
+            "irsync: removed the panel's certificate {}",
             w.cert.display()
         );
     }
     let (removed, _) = manage::edit(config, |msg| -> anyhow::Result<bool> {
-        if !msg.clients.iter().any(|c| c.name == WEB_ADMIN) {
+        if !msg.clients.iter().any(|c| c.name == PANEL) {
             return Ok(false);
         }
-        irsync_daemon::manage::clients::client_remove(msg, WEB_ADMIN, true)?;
+        irsync_daemon::manage::clients::client_remove(msg, PANEL, true)?;
         Ok(true)
     })?;
     if removed {
         say!(
             log,
-            "irsync: removed client {WEB_ADMIN} from {}",
+            "irsync: removed client {PANEL} from {}",
             config.display()
         );
     }
@@ -561,14 +557,10 @@ fn remove_web_admin(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<(
                 Err(e) => return Err(e).with_context(|| format!("removing {}", p.display())),
             }
         }
-        say!(
-            log,
-            "irsync: removed the web admin identity {}",
-            key.display()
-        );
+        say!(log, "irsync: removed the panel identity {}", key.display());
     }
     if !removed && !had_key {
-        say!(log, "irsync: no web admin was set up here");
+        say!(log, "irsync: no panel was set up here");
     }
     Ok(())
 }
@@ -805,20 +797,20 @@ mod tests {
     }
 
     #[test]
-    fn the_web_admin_is_kept_by_default_and_needs_the_daemon() {
+    fn the_panel_is_kept_by_default_and_needs_the_daemon() {
         // Not asked: a flag adds it, a machine that has it keeps it.
-        assert_eq!(web_admin_wanted(None, false, true, true), Ok(false));
-        assert_eq!(web_admin_wanted(None, true, true, true), Ok(true));
-        assert_eq!(web_admin_wanted(Some(true), false, true, true), Ok(true));
-        assert_eq!(web_admin_wanted(Some(false), true, true, true), Ok(false));
-        let e = web_admin_wanted(Some(true), false, false, true).unwrap_err();
+        assert_eq!(panel_wanted(None, false, true, true), Ok(false));
+        assert_eq!(panel_wanted(None, true, true, true), Ok(true));
+        assert_eq!(panel_wanted(Some(true), false, true, true), Ok(true));
+        assert_eq!(panel_wanted(Some(false), true, true, true), Ok(false));
+        let e = panel_wanted(Some(true), false, false, true).unwrap_err();
         assert!(e.contains("add --daemon=yes"), "{e}");
-        let e = web_admin_wanted(None, true, false, true).unwrap_err();
-        assert!(e.contains("--web-admin=no removes it too"), "{e}");
-        let e = web_admin_wanted(Some(true), false, false, false).unwrap_err();
+        let e = panel_wanted(None, true, false, true).unwrap_err();
+        assert!(e.contains("--panel=no removes it too"), "{e}");
+        let e = panel_wanted(Some(true), false, false, false).unwrap_err();
         assert!(e.contains("Windows"), "{e}");
         // Taking it away needs no daemon.
-        assert_eq!(web_admin_wanted(Some(false), true, false, false), Ok(false));
+        assert_eq!(panel_wanted(Some(false), true, false, false), Ok(false));
     }
 
     #[test]

@@ -1,6 +1,6 @@
-//! The web admin (ADR-0059): a program of its own, `irsync web-admin`,
+//! The panel (ADR-0059): a program of its own, `irsync panel`,
 //! that serves a page for managing the daemon on its machine. It has its
-//! own key, which the daemon knows as the client `web-admin` with
+//! own key, which the daemon knows as the client `panel` with
 //! `admin = "rw"`, and it reaches the daemon over the admin service, as
 //! `irsync remote` does.
 //!

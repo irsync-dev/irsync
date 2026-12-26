@@ -1,4 +1,4 @@
-/* The web admin page's stylesheet: tools/build-web-app.sh compiles it with
+/* The panel's stylesheet: tools/build-web-app.sh compiles it with
    the site's Tailwind CSS and daisyUI (the versions in
    site/package-lock.json) and links it from index.html. Not named tailwind.css: dx would then run a
    Tailwind of its own on it, downloaded and not pinned. The look is the site's: the same tokens
