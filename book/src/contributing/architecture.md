@@ -62,7 +62,7 @@ From the top down:
 | --- | --- |
 | [`irsync`](../../../crates/irsync) | The binary. Its `main.rs` calls `irsync_cli::main()` and nothing else. The package also holds the integration tests, in `tests/`. |
 | [`irsync-cli`](../../../crates/irsync-cli) | The command line: parsing the arguments, the output and `-P` progress, the exit codes, `irsync pair` and `irsync setup` over ssh, the user service that keeps the daemon running, and `irsync remote`. |
-| [`irsync-web`](../../../crates/irsync-web) | The web admin server, `irsync web-admin` ([ADR-0059](../../../docs/adr/ADR-0059-web-admin-with-dioxus.md)). It reaches the daemon over the admin service, as `irsync remote` does. |
+| [`irsync-web`](../../../crates/irsync-web) | The web admin panel server, `irsync web-admin` ([ADR-0059](../../../docs/adr/ADR-0059-web-admin-with-dioxus.md)). It reaches the daemon over the admin service, as `irsync remote` does. |
 | [`irsync-client`](../../../crates/irsync-client) | Starts the engine as a client: reaches a server, runs a sync of one or more sources, lists exports, and sends admin requests. |
 | [`irsync-daemon`](../../../crates/irsync-daemon) | Starts the engine as a server: accepts connections, checks the peer's key and grants, resolves the export a path names, and answers admin requests and invites. |
 | [`irsync-telemetry-sinks`](../../../crates/irsync-telemetry-sinks) | Where logs, metrics and traces go: the logging setup, Prometheus, OpenTelemetry and flame graphs. |

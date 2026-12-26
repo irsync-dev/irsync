@@ -319,7 +319,7 @@ the daemon is restarted.
 | `allow_all_paths` | `true` | Honour every client's `all_paths`. `false`: the daemon ignores `all_paths` and makes no automatic exports, so clients reach only the exports granted to them. |
 | `allow_root` | `false` | Let the daemon run as root. Without it, or the flag `--run-as-root-i-know-what-i-am-doing`, a daemon started as root exits at once. See [Do not run it as root](../how-to/run-the-daemon.md#do-not-run-it-as-root). Not checked on Windows, where an elevated daemon starts like any other. |
 | `log_size` | `10MiB` | When the daemon writes its own log (`--log-file`, as under `irsync setup` outside systemd), the size at which the log moves to `FILE.1` and a new one begins. A number of bytes, or with `KiB`, `MiB`, `GiB` (also `K`, `M`, `G`) or `KB`, `MB`, `GB`; at least `64KiB`. Flag: `--log-size`. |
-| `browse_roots` | `["~"]` | The folders that `irsync remote SERVER folders`, the folder picker of the web admin, may look into: each absolute, or `~` and what follows it, the daemon account's home. Folders under them, links followed, and nothing else. An empty list turns the picker off. It never shows irsync's own folders, a folder that holds them, or anything in the state directory. In a container (`IRSYNC_CONTAINER=1`) without this key, the picker starts at the folders mounted from outside instead, and shows only folders on them. |
+| `browse_roots` | `["~"]` | The folders that `irsync remote SERVER folders`, the folder picker of the web admin panel, may look into: each absolute, or `~` and what follows it, the daemon account's home. Folders under them, links followed, and nothing else. An empty list turns the picker off. It never shows irsync's own folders, a folder that holds them, or anything in the state directory. In a container (`IRSYNC_CONTAINER=1`) without this key, the picker starts at the folders mounted from outside instead, and shows only folders on them. |
 
 ### Ciphers
 
@@ -344,17 +344,17 @@ every connection. Every irsync from this version on prefers ChaCha20 to it. An
 older client gets AES-128 from a daemon set to `chacha20`: still secure, but
 not faster.
 
-## Web admin
+## Web admin panel
 
-`[web_admin]` is for the web admin of this machine's daemon, which
+`[web_admin]` is for the web admin panel of this machine's daemon, which
 `irsync setup --web-admin=yes` sets up.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `identity` | `~/.config/irsync/web_admin_ed25519` | The web admin's private key. `irsync setup --web-admin=yes` or `irsync id add web-admin` makes it. The daemon knows it as the client `web-admin`, with `admin = "rw"`. Its folder is one of irsync's own: no export may hold it. The password hash, `web_admin_password`, sits beside it. |
-| `listen` | `0.0.0.0:8443` | Where `irsync web-admin` serves the page: `IP:PORT`, or a port on every address. |
+| `identity` | `~/.config/irsync/web_admin_ed25519` | The web admin panel's private key. `irsync setup --web-admin=yes` or `irsync id add web-admin` makes it. The daemon knows it as the client `web-admin`, with `admin = "rw"`. Its folder is one of irsync's own: no export may hold it. The password hash, `web_admin_password`, sits beside it. |
+| `listen` | `0.0.0.0:8443` | Where `irsync web-admin` serves the panel: `IP:PORT`, or a port on every address. |
 | `tls` | `true` | HTTPS. `false` serves plain HTTP, and only on a loopback address, such as `127.0.0.1:8443`, for an HTTPS proxy of your own in front. |
-| `cert` | `~/.config/irsync/web_admin_cert.pem` | The page's certificate, PEM, the full chain. `irsync setup --web-admin=yes` makes a self-signed one when there is none, good for 820 days, and the web admin makes it again 30 days before it runs out. Name a certificate of your own here, and irsync leaves it alone. |
+| `cert` | `~/.config/irsync/web_admin_cert.pem` | The panel's certificate, PEM, the full chain. `irsync setup --web-admin=yes` makes a self-signed one when there is none, good for 820 days, and the web admin panel makes it again 30 days before it runs out. Name a certificate of your own here, and irsync leaves it alone. |
 | `cert_key` | `~/.config/irsync/web_admin_cert_key.pem` | The certificate's private key, PEM. Its folder is one of irsync's own, as the keys' folders are. |
 
 ## Telemetry

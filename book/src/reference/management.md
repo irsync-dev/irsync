@@ -208,7 +208,7 @@ export has one of them as its name.
 | --- | --- |
 A machine has up to three identities, each a key file: `client`, the key it
 connects to servers with, `daemon`, the key its daemon serves with, and
-`web-admin`, the key the web admin manages that daemon with (see
+`web-admin`, the key the web admin panel manages that daemon with (see
 `irsync setup --web-admin`). `NAME` is one of these words.
 
 | Command | Effect |

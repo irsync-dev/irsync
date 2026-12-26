@@ -2,8 +2,9 @@
 
 In this tutorial you push a photo library from a client to a server, resume
 an interrupted push, and pull the library back. First the quick way, over
-ssh; then the same setup by hand, for when ssh is not available or you want
-to share only named directories.
+ssh; then with a code from the server's web admin panel, for when someone
+else runs the server; then the same setup by hand, for when ssh is not
+available or you want to share only named directories.
 
 The quick way needs Linux or macOS on both machines: `irsync pair` does not
 run on Windows yet. If either machine runs Windows, go straight to
@@ -158,8 +159,52 @@ top level, as rsync does; add `-r` to list the whole tree:
 irsync myserver:/srv/photos/
 ```
 
-That is the whole quick way. The rest of this tutorial sets a server up by
-hand. It shows what the quick way does for you.
+That is the whole quick way. The next section connects without ssh, with a
+code. The last one sets a server up by hand, and shows what the quick way
+does for you.
+
+## With a code from the web admin panel
+
+A server that runs the [web admin panel](../how-to/web-admin-panel.md), an
+app in the browser for managing the server, can connect a client with a
+one-time code instead of ssh. Use this way when someone else runs the server,
+or you can't log in to it with ssh. Like the setup by hand, it is an
+alternative to the quick way, not a next step.
+
+Whoever runs the panel shares the photo library and makes a code for you:
+
+1. On **Folders**, they share the server's `/srv/photos` under the name
+   `photos`.
+2. On **Connect a device**, they choose **Make a code**, give the new device
+   read and write access to `photos`, and choose **Make the code**.
+3. They send you the code, a line that starts with `irsync-`.
+
+On the client, make a client key, then pair with the code and name the
+server `myserver`:
+
+```sh
+irsync setup --client=yes --daemon=no
+irsync pair --code irsync-aeaqcabpd2jy7bdtz4sk4p6vfgjd... myserver
+```
+
+```text
+irsync: pairing with 1a38e2fcee by invite code
+irsync: paired with myserver, which knows this machine as myclient
+irsync:   myserver:photos (rw)
+```
+
+The code works once. The server now knows the client, and the client may use
+`photos` and nothing else. Push to it by its name:
+
+```sh
+irsync -av ~/Photos/ myserver:photos/
+```
+
+Everything in [Run it again](#run-it-again) and the sections after it works
+the same way here, with `myserver:photos/` in place of
+`myserver:/srv/photos/`.
+[Pair a new device with a code](../how-to/pair-with-a-code.md) says more
+about codes.
 
 ## Set the server up by hand
 
@@ -347,7 +392,9 @@ whether it exists or not.
 ## What you did
 
 - `irsync pair` set the server up over ssh and saved a server; every sync
-  after that went over iroh.
+  after that went over iroh. With a code from the web admin panel,
+  `irsync pair --code` did the same without ssh, for the folders the code
+  named.
 - By hand, you copied two `EndpointId`s, one in each direction: the client's
   to the server, the daemon's to the client. That exchange is the whole of the
   trust setup.
@@ -364,6 +411,8 @@ The name is optional: the raw `EndpointId` works in its place, as in
   first-run errors mean.
 - [Pair with a server over ssh](../how-to/pair.md): the options of the
   quick way.
+- [Manage a server with the web admin panel](../how-to/web-admin-panel.md):
+  share folders and connect devices from a browser.
 - [Command line](../reference/command-line.md): every flag.
 - [Remote addresses](../reference/remote-addresses.md): how the daemon
   resolves `myserver:photos`, `myserver:Pictures` and `myserver:/backup`.

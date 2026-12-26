@@ -166,26 +166,26 @@ client's session, or exhaust the daemon.
   through `config get` and `config list`, every other setting in the file,
   such as `state_dir`, the ids and addresses of the saved `[servers.*]` and
   the `[defaults]` settings. None of it is a secret.
-- **The web admin's key** (`web_admin_ed25519`, made by `irsync setup
+- **The web admin panel's key** (`web_admin_ed25519`, made by `irsync setup
   --web-admin=yes`) is the client `web-admin` with `admin = "rw"`: as
   strong as the account, like any such key. It sits beside the daemon's key,
   never encrypted, so that a service can start with it; no export may hold
   its folder. `--web-admin=no` removes it and its entry.
-- **The web admin's login.** Whoever has its password has the daemon
+- **The web admin panel's login.** Whoever has its password has the daemon
   account's files, as with any `admin = "rw"` key. Until a password is
-  set, a one-time code printed in the web admin's log stands in for it,
+  set, a one-time code printed in the panel's log stands in for it,
   so someone else on the network cannot claim a fresh install first. The
   password needs 12 characters, is kept only as an argon2 hash beside the
   key, never in `irsync.toml`, and each wrong try from an address doubles
-  its wait. The page is HTTPS with a certificate irsync made itself, so
-  the browser warns once: compare the fingerprint in the log. The session
+  its wait. The panel is served over HTTPS with a certificate irsync made
+  itself, so the browser warns once: compare the fingerprint in the log. The session
   cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and a change
   must come as JSON, which a page on another site cannot make a browser
-  send. Sessions live in memory and end when the web admin restarts. The
-  page runs no code but its own: its content security policy lets the
-  browser load script only from the web admin, and no inline script.
-- **The folder picker.** `irsync remote SERVER folders` and the web
-  admin's picker show folder names, never files, and only to a client with
+  send. Sessions live in memory and end when the panel restarts. The
+  panel runs no code but its own: its content security policy lets the
+  browser load script only from the panel, and no inline script.
+- **The folder picker.** `irsync remote SERVER folders` and the panel's
+  picker show folder names, never files, and only to a client with
   `admin = "rw"`, which could export any folder anyway. They look only under
   `[daemon] browse_roots`, links followed, and never inside the state
   directory.
