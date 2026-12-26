@@ -436,7 +436,40 @@ differ. Even loss is steadier than bursts, but still has a rare slow run
 (371 s, 168 s) of the same kind. Even before step 1, `/usr` takes only about
 1.4 times as long as the file under even loss, against 6 times with bursts.
 So most of what bursty loss costs `/usr` comes from congestion control
-(#1167), not from the per-file exchange. Step 1 is not yet measured to gimli.
+(#1167), not from the per-file exchange.
+
+**Step 2** ([#1193](https://github.com/irsync-dev/irsync/pull/1193)), measured
+on eowyn on 2026-12-26 against `main` with step 1, 5 runs each, taking turns:
+
+| Receiver on one CPU | With step 1 | With step 2 |
+| --- | --- | --- |
+| `/usr`, `test-far` | 47.1 s (44.1–63.5) | 46.9 s (43.7–63.1) |
+| One 2.48 GB file, `test-far` | 43.3 s (42.9–43.5) | 43.6 s (42.6–52.2) |
+| `/usr` against the file, `test-far` | 1.09× | 1.08× |
+| `/usr`, `test-far-loss-even` | 72.7 s (60.2–81.4) | 68.8 s (51.0–981.6) |
+| One 2.48 GB file, `test-far-loss-even` | 48.9 s (47.2–65.0) | 51.4 s (48.0–61.9) |
+| Photo library, `test-far` | 11.1 s | 11.1 s |
+
+No change on the simulated link: since step 1, `/usr` there takes about as
+long as one file of the same size, so per-file round trips no longer set its
+time. The 981.6 s run is the trap from #1167. (`main` measured 1.09× here
+against 1.30× for step 1 the day before.)
+
+**Steps 1 and 2 to gimli**, measured on 2026-12-26, `/usr`, 3 runs each,
+taking turns, the daemon on gimli swapped to the matching build before each
+run:
+
+| eowyn to gimli, `/usr` | Median | Range |
+| --- | --- | --- |
+| Baseline (2026-12-25) | 163.2 s | 151.5–173.2 |
+| With step 1 | 139.0 s | 134.0–167.5 |
+| With step 2 | 149.7 s | 146.4–160.6 |
+
+Steps 1 and 2 together take about 15% off the baseline, about as much as
+gimli varies from run to run, and step 2 shows no gain of its own. The
+target, about 107 s, is not met. In a push of about 140 s gimli's daemon
+uses about 72 s of CPU in both builds, so it is still idle half the time;
+what it waits for is not the per-file round trips that steps 3 to 5 remove.
 
 **Steps:**
 
