@@ -301,7 +301,7 @@ export.
 | `NeedChunks` | receiver to sender | The chunks of chunk list number `list` to send; empty means none. A request about a list older than the sender's latest is dropped. |
 | `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? Not sent when every data stream of the file ended with the mark (see [Streams](#streams)). |
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
-| `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
+| `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender, and `in_place` when the receiver found the file identical and left it where it was. |
 | `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. Once the sender has answered `PlaceVerdict` unchanged, it may no longer give the file up: a `SourceError` then is a protocol error. The same holds once the receiver places a file on its streams' marks. |
 | `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
@@ -403,7 +403,8 @@ it against the chunk's hash like any other. How the receiver chooses and uses ba
 A `Heartbeat` means "I am busy". A side sends one every 500 ms in which it made
 progress: hashing, writing, finalizing, deleting, or traffic. It carries what
 the other side cannot otherwise see: the directory this side's walk is in,
-the bytes its planner found up to date, its deletion count (`deleted_count`),
+the bytes its planner found up to date, its deletion count for the session
+(`deleted_count`) and for this connection alone (`deleted_here`),
 and on the receiver the file data it took in on this connection. A daemon on
 Linux or macOS adds how full its UDP receive buffer is (`udp`), for the
 client's display only. An idle side sends none,
@@ -1104,7 +1105,7 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Waiting for room | `ListRoom` frees room for this list and every list queued before it | Sends the list | Listed |
 | Listed | `ChunkBasis` for a chunk of the list | Keeps it for the next request; drops a malformed one | Listed |
 | Listed | `NeedChunks` about the latest list, naming chunks | Sends them on data streams, each ended with the mark when the source's stat is unchanged (not with `--paranoid`); if a send is still running, sends them after it | Listed |
-| Listed | `FileAck` `DONE`, once chunks of the latest list went out on marked streams | Counts the file placed; stores it as done | Placed |
+| Listed | `FileAck` `DONE`, once chunks of the latest list went out on marked streams | Counts the file placed, and as transferred unless `in_place` is set; stores it as done | Placed |
 | Listed | `NeedChunks` about the latest list, empty (the receiver holds the content already) | Drops the bases; waits for `MayPlace` | Listed |
 | Listed | a send ends and more chunks were asked for meanwhile | Sends those | Listed |
 | Listed | a send finds the file changed, retry left | Sends `WithdrawChunkList`; hashes again | Hashing |
@@ -1117,7 +1118,7 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Checking | the source changed or is gone, retry spent | Sends `PlaceVerdict`, changed, then `SourceError` | Given up |
 | Checking | a send finds the file changed | Stops the checks; sends `PlaceVerdict`, changed; then as in Listed | Hashing or Given up |
 | Checking, Placing | a second `MayPlace` for the same list | Protocol error: sends `Error` | Session ends |
-| Placing | `FileAck` `DONE` | Counts the file placed; stores it as done | Placed |
+| Placing | `FileAck` `DONE` | Counts the file placed, and as transferred unless `in_place` is set; stores it as done | Placed |
 | Any but Placing or an end | `FileAck` `DONE`, except in the Listed row above: the receiver places only once `PlaceVerdict` or the marks say so | Protocol error: sends `Error` | Session ends |
 | Placing | a send fails | Nothing: the receiver has every chunk | Placing |
 | Any but an end | `NeedChunks` about an older list, or about the latest while a retry is under way | Drops it, with the bases sent before it | Same |

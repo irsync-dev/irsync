@@ -223,6 +223,9 @@ message FileAck {
   // (local copies, adopted progress, an identical file), for the sender's
   // matched count.
   uint64 matched = 4;
+  // DONE: the receiver found the file identical and left it in place, a
+  // metadata-only update. The sender does not count it as transferred.
+  bool in_place = 5;
 }
 // sender -> receiver: the sender cannot read the file; the receiver drops
 // it without a reply.
@@ -294,6 +297,10 @@ message Heartbeat {
   // How full this side's UDP receive buffer is. Only a daemon sends it;
   // absent where its system does not report it. For display only.
   UdpBufferUse udp = 6;
+  // Paths this side's deletion passes removed on this connection, where
+  // deleted_count is the whole session's. The sender counts them in its
+  // metrics when the session fails before SessionDone.
+  uint64 deleted_here = 7;
 }
 // How full a side's UDP receive buffer is, the fullest of its sockets. All
 // sessions of a daemon share its sockets, so the figures are theirs

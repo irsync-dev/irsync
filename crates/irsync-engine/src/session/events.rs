@@ -211,6 +211,8 @@ pub struct Busy {
     pub skipped_bytes: std::sync::atomic::AtomicU64,
     /// Paths this side's deletion pass removed so far.
     pub deleted: std::sync::atomic::AtomicU64,
+    /// Of those, the paths removed on this connection.
+    pub deleted_here: std::sync::atomic::AtomicU64,
     /// The deletion pass's candidate count once known, else 0.
     pub delete_total: std::sync::atomic::AtomicU64,
     /// File data this side's receiver took in on this connection.
@@ -233,6 +235,7 @@ impl Busy {
             walking,
             skipped_bytes: self.skipped_bytes.load(Relaxed),
             deleted_count: self.deleted.load(Relaxed),
+            deleted_here: self.deleted_here.load(Relaxed),
             delete_total: self.delete_total.load(Relaxed),
             received_bytes: self.received.load(Relaxed),
             udp: self

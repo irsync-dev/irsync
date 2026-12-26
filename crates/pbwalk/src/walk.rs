@@ -404,6 +404,7 @@ mod tests {
                     peak: 96,
                     dropped: Some(0),
                 }),
+                deleted_here: 4,
             }),
             sender_frame::Msg::ChunkListStart(v1::ChunkListStart {
                 file_id: 4,
@@ -473,6 +474,7 @@ mod tests {
                 status: 2,
                 message: "bad".into(),
                 matched: 10,
+                in_place: true,
             }),
             receiver_frame::Msg::Done(v1::SessionDone {
                 files_placed: 1,
@@ -509,6 +511,7 @@ mod tests {
                     peak: 96,
                     dropped: Some(0),
                 }),
+                deleted_here: 4,
             }),
             receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
                 file_id: 5,

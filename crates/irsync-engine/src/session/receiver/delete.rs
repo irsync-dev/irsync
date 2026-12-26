@@ -67,10 +67,12 @@ impl Receiver {
                     bus.emit(crate::session::Event::Deleted(p.clone()));
                 }
                 self.persist.add_deleted(rep.deleted.len() as u64);
-                self.ctx.tally.deleted.fetch_add(
-                    rep.deleted.len() as u64,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                // This connection's own count: for this side's metrics should
+                // the session fail, and in the heartbeat for the sender's.
+                let here = rep.deleted.len() as u64;
+                let relaxed = std::sync::atomic::Ordering::Relaxed;
+                self.ctx.tally.deleted.fetch_add(here, relaxed);
+                self.ctx.busy.deleted_here.fetch_add(here, relaxed);
                 self.max_delete_reached |= rep.stopped_at_max;
                 self.errors.extend(rep.errors);
                 for p in &rep.would_delete {

@@ -1472,10 +1472,14 @@ impl SenderRole {
                     self.ctx.bus.emit(super::Event::FileDone(f.path, size));
                 }
                 self.files_placed += 1;
-                self.ctx
-                    .tally
-                    .files_placed
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // A file left in place is not a transfer: `SessionDone`
+                // leaves it out of its count too.
+                if !a.in_place {
+                    self.ctx
+                        .tally
+                        .files_placed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.persist.done(file_id);
                 #[cfg(feature = "test-hooks")]
                 if let Some(f) = &self.ctx.fault {
@@ -2998,6 +3002,35 @@ mod tests {
         assert!(s.files[&1].verdicting.is_none(), "a repeat started checks");
         assert_eq!(s.files[&1].m.gen(), 0, "a repeat started a retry");
         assert!(placing(&s, 1));
+    }
+
+    /// A file the receiver left in place is acknowledged `DONE` but is not a
+    /// transfer: it stays out of the count a failed session adds to the
+    /// metrics, as `SessionDone` leaves it out of its own (#1202).
+    #[tokio::test]
+    async fn a_file_left_in_place_is_not_counted_as_transferred() {
+        let (mut s, _t, mut done) = role_with_events().await;
+        for (id, name, in_place) in [(1, "a", false), (2, "b", true)] {
+            let f = listed(&s, name);
+            plan(&mut s, id, f);
+            s.on_may_place(MayPlace {
+                file_id: id,
+                gen: 1,
+            })
+            .unwrap();
+            settle(&mut s, &mut done).await;
+            assert!(placing(&s, id));
+            s.on_ack(FileAck {
+                file_id: id,
+                status: Status::Done as i32,
+                in_place,
+                ..FileAck::default()
+            })
+            .unwrap();
+        }
+        assert_eq!(s.files_placed, 2, "both are acknowledged");
+        let counted = &s.ctx.tally.files_placed;
+        assert_eq!(counted.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     /// The digest of an empty file.

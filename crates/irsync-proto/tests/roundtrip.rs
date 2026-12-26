@@ -201,6 +201,7 @@ fn control_frames_roundtrip() {
             status: Status::HashMismatch as i32,
             message: "bad".into(),
             matched: 7,
+            in_place: true,
         }),
         receiver_frame::Msg::Done(SessionDone {
             files_placed: 1,

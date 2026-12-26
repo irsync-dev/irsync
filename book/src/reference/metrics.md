@@ -40,7 +40,7 @@ column.
 | `irsync_wire_bytes_total` | bytes | `direction` | Bytes on the QUIC connection: `tx` or `rx`. Added once a second while a session runs, so a session that fails has counted them too. |
 | `irsync_created_entries_total` | count | | Entries created new at the destination: files, directories, symlinks and special files. A new file is also `transferred` in `irsync_files_total`. Counted when a session ends: one that fails counts none, and the connection that finishes it counts them. |
 | `irsync_failed_entries_total` | count | | Entries of any kind with at least one error, each once. Errors about the session as a whole, such as an incomplete listing or a refused deletion pass, are not counted. A session that fails counts none. |
-| `irsync_deleted_entries_total` | count | | Entries the receiver deleted. The receiving side counts them also when the session fails later. The sending side learns of them at the session's end, and counts none for a session that fails. |
+| `irsync_deleted_entries_total` | count | | Entries the receiver deleted, also in a session that fails later. The sending side counts what the receiver's heartbeats report, at most half a second behind. |
 | `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
 | `irsync_piece_buffers_freed_total` | count | | Buffers freed after use because the pool already held as many idle ones as it keeps. |
 | `process_cpu_seconds_total` | seconds | `mode` (`user`, `sys`) | CPU time of the process. Always 0 on Windows. |

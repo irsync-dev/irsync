@@ -503,6 +503,7 @@ mod tests {
             status: Status::WriteError as i32,
             message,
             matched: u64::MAX,
+            in_place: true,
         })) + 3 * header
             + len(Msg::ListRoom(ListRoom { records: u64::MAX }));
         assert!(per_file <= FILE_WIRE, "{per_file}");

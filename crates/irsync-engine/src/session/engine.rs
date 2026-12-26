@@ -378,9 +378,11 @@ impl TransferPhase {
 /// the metrics instead (see `record_session`).
 #[derive(Default)]
 pub(super) struct Tally {
-    /// Files placed (receiver) or acknowledged as placed (sender).
+    /// Files placed (receiver) or acknowledged as placed (sender), without
+    /// those found identical and left in place.
     pub files_placed: AtomicU64,
-    /// Paths this side's deletion passes removed.
+    /// Paths the receiver's deletion passes removed: counted by the
+    /// receiver, and by the sender from the receiver's heartbeats.
     pub deleted: AtomicU64,
 }
 
@@ -407,7 +409,7 @@ pub(super) struct Ctx {
     /// The bytes of the frames this side wrote and read on this connection.
     pub stream_bytes: Arc<crate::net::frame::StreamBytes>,
     /// What a failed session still counts in the metrics.
-    pub tally: Tally,
+    pub tally: Arc<Tally>,
     /// Drop the connection after this long without activity.
     pub idle_timeout: Option<Duration>,
     #[cfg(feature = "test-hooks")]
@@ -907,7 +909,7 @@ pub(super) async fn run_client_inner(
         meter,
         busy: Arc::default(),
         stream_bytes: Arc::default(),
-        tally: Tally::default(),
+        tally: Arc::default(),
         idle_timeout: opts.idle_timeout.filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
         fault: None,
@@ -1640,7 +1642,7 @@ fn daemon_ctx(
             ..super::Busy::default()
         }),
         stream_bytes: Arc::default(),
-        tally: Tally::default(),
+        tally: Arc::default(),
         idle_timeout: Some(shared.idle_timeout.unwrap_or(DAEMON_IDLE_TIMEOUT))
             .filter(|t| !t.is_zero()),
         #[cfg(feature = "test-hooks")]
@@ -1857,6 +1859,7 @@ where
         ctx.activity.clone(),
         ctx.progress.clone(),
         scan,
+        ctx.tally.clone(),
         control_tap,
         &scope,
     );
@@ -2150,9 +2153,6 @@ fn record_session(m: &Meter, tally: &Tally, out: Option<&Outcome>) {
     };
     metrics::counter!("irsync_sessions_total", m.labels_with("outcome", outcome)).increment(1);
     let Some(o) = out else {
-        // On a sender this is every file the receiver acknowledged, also
-        // one it found identical and left in place: only `SessionDone`
-        // tells them apart.
         metrics::counter!("irsync_files_total", m.labels_with("result", "transferred"))
             .increment(tally.files_placed.load(Ordering::Relaxed));
         metrics::counter!("irsync_deleted_entries_total", m.labels())
@@ -2377,7 +2377,7 @@ pub(super) async fn test_ctx_with(
         meter,
         busy: Arc::default(),
         stream_bytes: Arc::default(),
-        tally: Tally::default(),
+        tally: Arc::default(),
         idle_timeout: None,
         #[cfg(feature = "test-hooks")]
         fault: None,
