@@ -25,9 +25,10 @@ docker and its buildx plugin.
       only and loads it into docker as NAME.
 
   image.sh smoke REF VERSION
-      Checks the image REF: it runs as uid 65532, prints VERSION, makes a
-      daemon key in a fresh volume and starts the daemon, which must print
-      its endpoint id. Removes what it made.
+      Checks the image REF: it runs as uid 65532, prints VERSION, and
+      started with no command on fresh volumes, sets up and runs the daemon
+      and the web admin: the daemon must print its endpoint id and the web
+      admin its one-time setup code. Removes what it made.
 """
 import hashlib
 import json
@@ -48,6 +49,9 @@ FILES = ["irsync", "fileset", "LICENSE"]
 # by the image's user.
 VOLUMES = ["config", "state", "data"]
 UID = "65532"
+# What a fresh container without a command must print (`irsync serve` marks
+# each child's lines): the daemon's id, and the web admin's setup code.
+SMOKE_LINES = ["daemon: endpoint id:", "web-admin:   one-time code:"]
 TITLE = "irsync"
 DESCRIPTION = ("rsync-style file sync that survives network drops and needs no open ports. "
                "Runs the irsync daemon.")
@@ -207,23 +211,27 @@ def smoke(argv):
     vols = [f"{suffix}-{v}" for v in ("config", "state")]
     mounts = ["-v", f"{vols[0]}:/config", "-v", f"{vols[1]}:/state"]
     try:
-        docker("run", "--rm", *mounts, ref, "id", "add", "daemon")
+        # No command: `serve --setup`, which makes the keys itself.
         docker("run", "-d", "--name", suffix, *mounts, ref)
         deadline = time.monotonic() + 60
         logs = ""
         while time.monotonic() < deadline:
-            logs = docker("logs", suffix).stdout
-            if "endpoint id:" in logs:
+            r = docker("logs", suffix)
+            logs = r.stdout + r.stderr
+            if all(want in logs for want in SMOKE_LINES):
                 break
             if docker("inspect", "--format", "{{.State.Running}}", suffix).stdout.strip() != "true":
-                die(f"the daemon stopped:\n{docker('logs', suffix).stderr}")
+                die(f"the container stopped:\n{logs}")
             time.sleep(1)
         else:
-            die(f"the daemon printed no endpoint id within 60 s:\n{docker('logs', suffix).stderr}")
+            missing = [w for w in SMOKE_LINES if w not in logs]
+            die(f"no {missing} in the container's output within 60 s:\n{logs}")
         listed = docker("exec", suffix, "/usr/local/bin/irsync", "id", "list").stdout
-        if "daemon" not in listed:
-            die(f"irsync id list in the container shows no daemon key:\n{listed}")
-        print(f"{ref}: ok ({logs.splitlines()[0]})")
+        for role in ("daemon", "web-admin"):
+            if role not in listed:
+                die(f"irsync id list in the container shows no {role} key:\n{listed}")
+        endpoint = next(l for l in logs.splitlines() if SMOKE_LINES[0] in l)
+        print(f"{ref}: ok ({endpoint.strip()})")
     finally:
         docker("rm", "-f", suffix, check=False)
         docker("volume", "rm", *vols, check=False)

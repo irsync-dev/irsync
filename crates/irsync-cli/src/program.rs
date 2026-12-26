@@ -60,6 +60,7 @@ macro_rules! say_out {
 }
 
 // After the macros above, which it uses.
+mod serve;
 mod setup;
 mod update;
 
@@ -96,6 +97,7 @@ pub fn main() {
         }
         Some(Command::Daemon(d)) => exit_after_capture(run_daemon(d, log, files)),
         Some(Command::WebAdmin(w)) => std::process::exit(run_web_admin(w, files)),
+        Some(Command::Serve(s)) => std::process::exit(serve::run(s, log, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),
         Some(Command::Index(ix)) => std::process::exit(run_index(ix, log, files)),
         Some(Command::Server(s)) => std::process::exit(run_server(s, log, files)),
