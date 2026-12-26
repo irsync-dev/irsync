@@ -1939,12 +1939,18 @@ where
                 stop(writer).await;
             }
             // The daemon kept the finished session (see `Persister::finish`):
-            // it goes once the client closed cleanly, so it read
-            // `SessionDone`. Otherwise it stays for the client to resume,
-            // or for the dormant sessions' trim.
+            // it goes once the client has read `SessionDone` (or sent it).
+            // A client ends its control stream only then, and QUIC sends
+            // that end again when it is lost. The close is one packet, sent
+            // once: without it the connection ends as a reset (#1219).
+            // Otherwise the session stays for the client to resume, or for
+            // the dormant sessions' trim.
+            let mut reader = reader;
             if side == Side::Daemon {
                 let close = ctx.conn.close_reason();
-                if closed_done(close.as_ref()) {
+                let ended = tokio::time::timeout(READER_END, &mut reader).await;
+                let ended = matches!(ended, Ok(Ok(true)));
+                if ended || closed_done(close.as_ref()) {
                     let removed =
                         control::forget_session(ctx.index().clone(), ctx.session_id).await;
                     if let Err(e) = removed {
@@ -1956,13 +1962,16 @@ where
                     // closed yet (`None`), or closed for another reason.
                     tracing::info!(
                         ?close,
-                        "the client did not close after SessionDone; keeping the session for a resume"
+                        "the client did not end the session after SessionDone; keeping it for a resume"
                     );
                     ctx.hooks
                         .kept(|| format!("the connection ended with {close:?}"));
                 }
             }
-            stop(reader).await;
+            // On the daemon it may have ended, already awaited.
+            if !reader.is_finished() {
+                stop(reader).await;
+            }
             // The sender's listing ended before the receiver could finish;
             // the receiver's last listing frames may still be on their way
             // (the sender, done, drops them).
@@ -2036,7 +2045,7 @@ where
 /// copy of the session span, which closes only then: a session that
 /// returned before would leave its span open past its end, missing from
 /// `/debug/timing` while the debug port waits (#638).
-async fn stop(task: tokio::task::JoinHandle<()>) {
+async fn stop<T>(task: tokio::task::JoinHandle<T>) {
     task.abort();
     let _ = task.await;
 }
@@ -2063,6 +2072,11 @@ pub fn hello_timeout(direct: Option<Duration>) -> Duration {
 /// for the client to close) while nothing moves on the connection (see
 /// [`await_end`]).
 const CLOSE_QUIET: Duration = Duration::from_secs(30);
+
+/// How long a daemon waits at a session's end for its control reader, the
+/// connection closed or given up on by then: the reader only has to take in
+/// what had already arrived.
+const READER_END: Duration = Duration::from_secs(1);
 
 /// At a session's end: waits for the control writer to write what it
 /// holds, then, on the daemon (`for_close`), for the client to close the

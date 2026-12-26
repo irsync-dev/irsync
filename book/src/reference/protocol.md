@@ -632,8 +632,8 @@ take -> closed: "BAD_SESSION,\nor 30 s"
 | Running | the connection is lost, or a stream from the client fails | saves progress; closes with code 0 `stream failed`, not an `Error`, so the client redials and resumes | Left for a resume |
 | Running | `Error` from the client | saves progress | Left for a resume |
 | Running | a protocol error, or a failure on this side | sends `Error` (`INTERNAL`); saves progress | Left for a resume |
-| Ending | the client closes the connection with code 0 `done`, so it read `SessionDone` | deletes the session's record | Closed |
-| Ending | the connection is lost, or closed another way | keeps the record: a client that lost the connection before it read `SessionDone` resumes the finished session | Closed |
+| Ending | the client ended its control stream, or closed the connection with code 0 `done`: either way it read `SessionDone` | deletes the session's record | Closed |
+| Ending | the connection is lost, or closed another way, without either | keeps the record: a client that lost the connection before it read `SessionDone` resumes the finished session | Closed |
 | Ending | nothing moves for 30 s, or the end takes longer than `idle_timeout` | stops waiting; keeps the record | Closed |
 
 Whenever a push or a pull ends, finished or not, the daemon drops the
@@ -728,7 +728,7 @@ any -> failed: "protocol error,\nError, lost"
 | Checking links | `LinkChanged` with `failed` | The name is not linked; it fails in the link pass. | Checking links |
 | Checking links | `LinkChanged` for a name not being linked, a second time for one name, for a name already sent again, or with an entry of another kind | Protocol error. | Failed |
 | Checking links | `LinksChecked` | Nothing. | Links checked |
-| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has closed cleanly), and waits up to 10 s for the sender to close. | Done |
+| Finishing | The passes are done | Unless a dry run: makes the hard links, but none to a failed target or to a name in `LinkChanged`. Runs the last deletion pass (`--delete-after`, and the rest of `--delete-during`), refused as above and stopped at `--max-delete`. Unless a dry run: makes links again as directory links where their target is now a directory, and sets directory metadata, deepest first. Sends a `Heartbeat` and `SessionDone`, deletes the stored session (the daemon: once the client has ended its control stream or closed cleanly), and waits up to 10 s for the sender to close. | Done |
 | Any state but Done | `RecheckChanged` or `RecheckDone` outside Re-checking; `LinkChanged` or `LinksChecked` outside Checking links | Protocol error. | Failed |
 | Any state but Done | `Error` from the sender | Ends the session, with no `Error` back; the client does not redial. | Failed |
 | Any state but Done | A protocol error, or a bug on this side, such as the planner panicking | Sends `Error` (`INTERNAL`). A client does not redial. | Failed |
@@ -896,8 +896,8 @@ dormant -> gone: "BAD_SESSION, trimmed,\ncollected, --no-resume"
 | Open | Receiver: `ListingEnd` is in and every path is planned | Marks the plan complete and writes it at once. | Complete |
 | Open, Complete | While in use | Writes the progress at most every 2 s: files planned and done, bytes, deletions. | Same state |
 | Open, Complete | Client: `SessionDone` sent (receiver) or received (sender) | Deletes the record. | Gone |
-| Open, Complete | Daemon: the session ended, and the client closed with code 0 `done` | Deletes the record. | Gone |
-| Open, Complete | Daemon: the session ended, but the connection was lost or closed another way before the client said `done` | Writes the record. A resume runs the session again: it finds every file done and sends `SessionDone` once more. | Dormant |
+| Open, Complete | Daemon: the session ended, and the client ended its control stream or closed with code 0 `done` | Deletes the record. | Gone |
+| Open, Complete | Daemon: the session ended, but the connection was lost or closed another way before the client did either | Writes the record. A resume runs the session again: it finds every file done and sends `SessionDone` once more. | Dormant |
 | Open, Complete | The connection fails | Writes the record. | Dormant |
 | Dormant | Client: the same command runs again, without `--no-resume` | Prints `resuming session <id> from <time>`. Sends `Hello` with the stored id. | (daemon decides) |
 | Dormant | Daemon: `Hello` with its id, from the key that started it, with the same export, path, direction and options | Closes an older connection still holding it (close code 3) and waits up to 30 s for it to let go. Answers `HelloAck` with `resumed`. | In use |

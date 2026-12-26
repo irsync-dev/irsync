@@ -94,6 +94,8 @@ the next release is prepared: then rename it to that version, such as
   sends unchanged files with an accent in their name again. With `--delete`,
   files the source no longer has now also go from folders with an accent in
   their name. [#1194]
+- The daemon no longer keeps the record of a finished sync when the last
+  packet of the connection is lost. [#1219]
 
 ## v0.1.0-beta.11
 

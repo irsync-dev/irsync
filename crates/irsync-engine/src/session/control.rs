@@ -507,7 +507,7 @@ pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     tally: Arc<super::engine::Tally>,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
-) -> JoinHandle<()> {
+) -> JoinHandle<bool> {
     scope.spawn(read_control::<P, _>(
         recv, events, bytes, bus, activity, progress, scan, tally, tap,
     ))
@@ -537,7 +537,8 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Counted<R> {
     }
 }
 
-/// The reader's loop; see [`spawn_reader`].
+/// The reader's loop; see [`spawn_reader`]. Returns whether the peer ended
+/// the stream itself, rather than the stream failing.
 #[allow(clippy::too_many_arguments)]
 async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::AsyncRead + Unpin>(
     recv: R,
@@ -549,7 +550,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
     scan: Arc<PeerScan>,
     tally: Arc<super::engine::Tally>,
     tap: StreamTap,
-) {
+) -> bool {
     let mut recv = Counted {
         inner: recv,
         activity,
@@ -660,7 +661,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
             }
             Ok(None) => {
                 events.send(Ev::PeerEof).await;
-                return;
+                return true;
             }
             // Not a frame of ours (undecodable, or longer than any frame):
             // the peer broke the protocol, which no reconnect mends. Read
@@ -675,7 +676,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                 events
                     .send(Ev::PeerFailed(format!("control stream: {e}")))
                     .await;
-                return;
+                return false;
             }
         }
     }
@@ -1337,9 +1338,9 @@ impl Persister {
     }
 
     /// The session finished: its row is no longer needed. A client deletes
-    /// it now. The daemon saves it and keeps it until the client has closed
-    /// the connection cleanly, having read `SessionDone` (see
-    /// `engine::drive_role`): a client that lost the connection before
+    /// it now. The daemon saves it and keeps it until the client has
+    /// ended its control stream or closed the connection cleanly, having
+    /// read `SessionDone` (see `engine::drive_role`): a client that lost the connection before
     /// then resumes the finished session, rather than being told
     /// `BAD_SESSION` and running a fresh one (#819).
     pub async fn finish(&mut self) {
