@@ -510,6 +510,9 @@ struct FoldedNames {
     ///
     /// [`Volume::rewrites_forms`]: crate::platform::Volume::rewrites_forms
     sources: HashSet<RelPath>,
+    /// How many names [`FoldedNames::clashes`] compared, for its test.
+    #[cfg(test)]
+    compared: std::sync::atomic::AtomicUsize,
 }
 
 /// What [`FoldedNames`] knows of one directory.
@@ -553,9 +556,12 @@ impl FoldedNames {
             })
             .into_iter()
             .flat_map(move |(folding, same)| {
-                same.iter()
-                    .map(Vec::as_slice)
-                    .filter(move |n| *n != name && crate::fs::names::same_name(n, name, folding))
+                same.iter().map(Vec::as_slice).filter(move |n| {
+                    #[cfg(test)]
+                    self.compared
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    *n != name && crate::fs::names::same_name(n, name, folding)
+                })
             })
     }
 
@@ -1755,17 +1761,18 @@ mod tests {
     use crate::fs::meta::ApplyOpts;
     use crate::platform::testutil::symlink;
 
-    /// The folded names of one directory: each check is one lookup, so
-    /// 20 000 new names (and a case variant of each) take a moment, not
-    /// the quadratic time a scan of every name per check would.
+    /// The folded names of one directory: each check is one lookup, so it
+    /// compares a new name with at most the one that has its key, not with
+    /// every name there, which would take quadratic time. Counted, not
+    /// timed: a time limit fails on a busy machine (#1222).
     #[test]
-    fn twenty_thousand_new_names_in_one_directory_are_checked_quickly() {
+    fn a_new_name_is_compared_only_with_the_names_of_its_key() {
         for forms in [false, true] {
-            twenty_thousand_new_names(crate::platform::Folding { case: true, forms });
+            compared_only_by_key(crate::platform::Folding { case: true, forms });
         }
     }
 
-    fn twenty_thousand_new_names(folding: crate::platform::Folding) {
+    fn compared_only_by_key(folding: crate::platform::Folding) {
         let mut names = FoldedNames::default();
         let dir = RelPath::new(b"d").unwrap();
         names.insert_listing(dir.clone(), folding, vec![b"Existing".to_vec()]);
@@ -1773,8 +1780,8 @@ mod tests {
             let other = names.clashes(&dir, name.as_bytes()).next();
             other.map(|n| String::from_utf8(n.to_vec()).unwrap())
         };
-        let started = std::time::Instant::now();
-        for i in 0..20_000 {
+        const NEW: usize = 1000;
+        for i in 0..NEW {
             let name = format!("File{i:05}");
             assert_eq!(clash(&names, &name), None);
             names.made(&dir, name.as_bytes());
@@ -1786,8 +1793,10 @@ mod tests {
         assert_eq!(clash(&names, "EXISTING"), Some("Existing".into()));
         names.deleted(&RelPath::new(b"d/Existing").unwrap());
         assert_eq!(clash(&names, "EXISTING"), None);
-        let took = started.elapsed();
-        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        // Of the three checks per name, the first finds nothing to compare
+        // with; so does the last check of "EXISTING".
+        let compared = names.compared.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(compared, 2 * NEW + 1);
     }
 
     /// What a link's target names from its directory decides its kind; a
