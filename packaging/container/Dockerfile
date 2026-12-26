@@ -34,8 +34,14 @@ ENV IRSYNC_CONTAINER=1
 USER 65532:65532
 WORKDIR /data
 
+# The web admin's page (ADR-0059), so a NAS's container screen offers to
+# map it. The daemon needs no open port.
+EXPOSE 8443/tcp
+
 # Any irsync command: `docker run IMAGE --version`, `docker exec NAME irsync
-# export add ...`. Without one, the daemon, logging at info level to stderr,
-# which docker keeps (`docker logs`).
+# export add ...`. Without one, `irsync serve --setup`: the daemon and the
+# web admin, set up on the first start (their keys are made because this
+# command asks for them, ADR-0046), logging at info level, which docker
+# keeps (`docker logs`).
 ENTRYPOINT ["/usr/local/bin/irsync"]
-CMD ["daemon", "-vv"]
+CMD ["serve", "--setup", "-vv"]

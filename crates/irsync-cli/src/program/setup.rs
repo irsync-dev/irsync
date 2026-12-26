@@ -104,7 +104,35 @@ pub fn run(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> i32 {
     finish("setup", setup(a, log, f))
 }
 
+/// `irsync serve --setup`: makes or keeps the daemon and the web admin,
+/// without starting either, since `irsync serve` runs them itself. Does
+/// nothing when both are set up already.
+pub fn for_serve(log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
+    let a = SetupArgs {
+        client: Some(false),
+        daemon: Some(true),
+        web_admin: Some(true),
+        reset_web_password: false,
+        yes: true,
+        no_service: true,
+    };
+    setup_roles(&a, log, f, Start::No)
+}
+
+/// Whether setup starts what it sets up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// As a user service, or in the background (`irsync setup`).
+    Yes,
+    /// Not at all (`irsync serve --setup`).
+    No,
+}
+
 fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
+    setup_roles(a, log, f, Start::Yes)
+}
+
+fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyhow::Result<()> {
     let paths = file_paths(f);
     let settings = Config::load(&paths)?.settings;
     let client_key = id_path(f, &settings, IdRole::Client);
@@ -216,15 +244,17 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
             );
         }
         let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
-        // A daemon that keeps running is told of the new setting.
-        let (outcome, service) = daemon::run(&paths, state, a.no_service, tuned)?;
-        for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
-            say!(log, "irsync: {line}");
-        }
-        // Raw, so the unit file and commands can be pasted.
-        let os = Some(std::env::consts::OS);
-        for line in crate::ssh::onboard::howto(os, &outcome, &service, state) {
-            say!(log, "{line}");
+        if start == Start::Yes {
+            // A daemon that keeps running is told of the new setting.
+            let (outcome, service) = daemon::run(&paths, state, a.no_service, tuned)?;
+            for line in daemon_lines(&outcome, &service, &daemon::log_path(state)) {
+                say!(log, "irsync: {line}");
+            }
+            // Raw, so the unit file and commands can be pasted.
+            let os = Some(std::env::consts::OS);
+            for line in crate::ssh::onboard::howto(os, &outcome, &service, state) {
+                say!(log, "{line}");
+            }
         }
         ids.push(("daemon", public_id(&daemon_key)?));
     } else if a.daemon == Some(false) && daemon_here {
@@ -284,7 +314,7 @@ fn setup(a: &SetupArgs, log: LogArgs, f: &FilesArgs) -> anyhow::Result<()> {
             );
         }
         ids.push(("web-admin", id));
-        start_web_admin(&paths.config, &settings, a, log)?;
+        start_web_admin(&paths.config, &settings, a, log, start)?;
     } else if a.web_admin == Some(false) && a.daemon != Some(false) {
         remove_web_admin(&paths.config, &web_key, log)?;
     }
@@ -361,6 +391,7 @@ fn start_web_admin(
     settings: &irsync_engine::config::settings::Settings,
     a: &SetupArgs,
     log: LogArgs,
+    start: Start,
 ) -> anyhow::Result<()> {
     use crate::service::web_admin::{self, WebOutcome};
     let w = &settings.web_admin;
@@ -375,6 +406,9 @@ fn start_web_admin(
     let state = irsync_engine::config::paths::require_state_dir(&settings.state_dir)?;
     // The lines of the web admin that starts now, not of an earlier one.
     let _ = std::fs::remove_file(irsync_web::setup_file::path(state));
+    if start == Start::No {
+        return Ok(());
+    }
     let outcome = web_admin::run(config, state, a.no_service)?;
     let started = match &outcome {
         WebOutcome::Started(_) => {

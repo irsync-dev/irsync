@@ -37,7 +37,8 @@ clap_complete = { workspace = true }
 url = { workspace = true }
 # Only to check a downloaded release tarball against sha256.sum.
 sha2 = { workspace = true }
-tokio = { workspace = true }
+# process: `irsync serve` runs the daemon and the web admin as children.
+tokio = { workspace = true, features = ["process"] }
 tokio-util = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 anyhow = { workspace = true }

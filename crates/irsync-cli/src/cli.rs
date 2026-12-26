@@ -842,6 +842,14 @@ pub enum Command {
     /// service. While no password is set it prints the page's address, a
     /// one-time setup code and its certificate's fingerprint.
     WebAdmin(WebAdminArgs),
+    /// Run the daemon and the web admin together, until interrupted: for a
+    /// container, where no service manager runs them.
+    ///
+    /// Starts `irsync daemon` and `irsync web-admin` as two child
+    /// processes and starts either again when it stops. Their output goes
+    /// to this command's, each line marked `daemon:` or `web-admin:`.
+    /// SIGTERM or Ctrl-C stops both. -v, -vv and -q pass on to both.
+    Serve(ServeArgs),
     /// Garbage-collect resume state.
     ///
     /// Removes abandoned partial files and dormant sessions older than 7
@@ -1723,6 +1731,17 @@ pub struct WebAdminArgs {
     /// address; port 0 = pick one) instead of `[web_admin] listen`.
     #[arg(long, value_name = "ADDR", value_parser = irsync_engine::config::settings::parse_web_listen)]
     pub listen: Option<std::net::SocketAddr>,
+}
+
+/// `irsync serve`.
+#[derive(Debug, clap::Args)]
+pub struct ServeArgs {
+    /// First set up the daemon and the web admin where they are not yet,
+    /// as `irsync setup --daemon=yes --web-admin=yes` does, but start
+    /// neither: this command runs them. Makes their keys on the first
+    /// run; does nothing on the next.
+    #[arg(long)]
+    pub setup: bool,
 }
 
 /// `irsync setup`.

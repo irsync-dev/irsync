@@ -3,7 +3,7 @@
 Every release of irsync comes as a container image too, for Docker,
 Podman and the NAS systems that install apps as containers, such as
 TrueNAS SCALE and Synology's Container Manager. The image runs the irsync
-daemon, so a server needs nothing else installed.
+daemon and its web admin, so a server needs nothing else installed.
 
 The image is `ghcr.io/irsync-dev/irsync`, on the GitHub Container
 Registry. It runs on 64-bit Intel and AMD (`linux/amd64`) and 64-bit ARM
@@ -33,15 +33,21 @@ version such as `0.1.0-beta.12`.
 The image holds `irsync` and `fileset`, taken unchanged from the
 release's Linux tarballs, and nothing else that runs: no shell and no
 package manager. It runs as the user `nonroot`, uid 65532, never as root.
-Without a command it starts `irsync daemon -vv`, which logs to the
-container's output. With one, it runs that `irsync` command:
-`docker run --rm ghcr.io/irsync-dev/irsync:beta --version`.
+Without a command it starts [`irsync serve --setup -vv`](../reference/command-line.md#irsync-serve):
+on the first start it makes the keys of the daemon and of the web admin,
+then it runs both and logs to the container's output, each line marked
+`daemon:` or `web-admin:`. With a command, it runs that `irsync`
+command instead: `docker run --rm ghcr.io/irsync-dev/irsync:beta --version`.
+
+The web admin serves a page for managing the daemon on port 8443, over
+HTTPS. The image declares that port, so a NAS's container screen offers to
+map it.
 
 It uses three folders, which you mount from outside:
 
 | Folder | Holds |
 | --- | --- |
-| `/config` | `irsync/irsync.toml` and the daemon's key, `irsync/daemon_ed25519` |
+| `/config` | `irsync/irsync.toml`, the keys of the daemon and the web admin, and the web admin's certificate and password |
 | `/state` | `irsync/`, the index of every export and the interrupted sessions |
 | `/data` | Your files. Export folders under it. |
 
@@ -69,15 +75,7 @@ Pick the tag in `IMAGE` first:
 IMAGE=ghcr.io/irsync-dev/irsync:beta
 ```
 
-1. Make the daemon's key, once. It goes into the `irsync-config` volume:
-
-   ```sh
-   docker run --rm -v irsync-config:/config $IMAGE id add daemon
-   ```
-
-   It prints the daemon's ID on the `daemon` line. Clients connect to it.
-
-2. Start the daemon. Put the folders you want to sync under `/data`, here
+1. Start it. Put the folders you want to sync under `/data`, here
    `/srv/photos` from the host:
 
    ```sh
@@ -86,6 +84,18 @@ IMAGE=ghcr.io/irsync-dev/irsync:beta
      -v /srv/photos:/data/photos \
      $IMAGE
    ```
+
+2. Read what it printed: `docker logs irsync`. The `daemon` line near the
+   top holds the daemon's ID; clients connect to it. The web admin's lines
+   say where to finish its setup in a browser, with a one-time code:
+
+   ```text
+   web-admin: Finish setup at https://mynas:8443/
+   web-admin:   one-time code: 4F7K-92QD
+   ```
+
+   The page is one way to manage the daemon; the commands in the next step
+   are the other.
 
 3. Export the folder and grant your client access, with the client's ID
    (the `client` line of `irsync id list` on the client):
@@ -121,7 +131,7 @@ container settings.
 
 Without it, the daemon still works: it reaches clients through a relay
 and makes a direct path where the routers allow. It needs no open port in
-either case. To publish a port anyway, fix it in `irsync.toml`
+either case. The web admin's page does: publish it with `-p 8443:8443`. To publish a port anyway, fix it in `irsync.toml`
 (`listen = ["0.0.0.0:4433"]` under `[daemon]`, see
 [Configuration](../reference/configuration.md#daemon)) and publish it with
 `-p 4433:4433/udp`.
@@ -145,8 +155,8 @@ volumes:
   irsync-state:
 ```
 
-Make the key first with `docker compose run --rm irsync id add daemon`,
-then `docker compose up -d`. Run the management commands with
+Start it with `docker compose up -d`; `docker compose logs irsync` shows the
+daemon's ID and the web admin's code. Run the management commands with
 `docker compose exec irsync irsync ...`.
 
 ## Run it as your own user
@@ -159,7 +169,6 @@ uid 65532; use folders on the host:
 
 ```sh
 mkdir -p /srv/irsync/config /srv/irsync/state
-docker run --rm --user 1000:1000 -v /srv/irsync/config:/config $IMAGE id add daemon
 docker run -d --name irsync --restart unless-stopped --network host --user 1000:1000 \
   -v /srv/irsync/config:/config -v /srv/irsync/state:/state \
   -v /srv/photos:/data/photos \
@@ -173,7 +182,8 @@ every command with the same `--user`.
 
 ## Look after it
 
-- **Logs:** `docker logs irsync`. The daemon logs at info level.
+- **Logs:** `docker logs irsync`. The daemon and the web admin log at info
+  level. When either one stops, `irsync serve` starts it again.
 - **Settings:** the [management commands](../reference/management.md) run
   with `docker exec irsync irsync ...`. To apply a change to `[daemon]`,
   send the daemon SIGHUP: `docker kill -s HUP irsync`. See
