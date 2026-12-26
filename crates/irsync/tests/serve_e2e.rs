@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -41,6 +42,8 @@ fn cmd(home: &Path, args: &[&str]) -> Command {
 struct Serve {
     child: Child,
     lines: mpsc::Receiver<String>,
+    /// Lines read ahead and put back, read before new ones.
+    back: VecDeque<String>,
     seen: Vec<String>,
 }
 
@@ -64,8 +67,19 @@ impl Serve {
         Serve {
             child,
             lines,
+            back: VecDeque::new(),
             seen: Vec::new(),
         }
+    }
+
+    /// The next line, put-back ones first; each new one goes into `seen`.
+    fn next(&mut self, within: Duration) -> Option<String> {
+        if let Some(line) = self.back.pop_front() {
+            return Some(line);
+        }
+        let line = self.lines.recv_timeout(within).ok()?;
+        self.seen.push(line.clone());
+        Some(line)
     }
 
     /// Reads lines until one starts with `prefix`; returns the rest of it.
@@ -73,13 +87,12 @@ impl Serve {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let line = self.lines.recv_timeout(left).unwrap_or_else(|_| {
+            let line = self.next(left).unwrap_or_else(|| {
                 panic!(
                     "no line starting {prefix:?}; it said:\n{}",
                     self.seen.join("\n")
                 )
             });
-            self.seen.push(line.clone());
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_string();
             }
@@ -91,13 +104,12 @@ impl Serve {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let line = self.lines.recv_timeout(left).unwrap_or_else(|_| {
+            let line = self.next(left).unwrap_or_else(|| {
                 panic!(
                     "no line with {needle:?}; it said:\n{}",
                     self.seen.join("\n")
                 )
             });
-            self.seen.push(line.clone());
             if line.contains(needle) {
                 return;
             }
@@ -108,6 +120,38 @@ impl Serve {
     fn started(&mut self, part: &str) -> u32 {
         let rest = self.until(&format!("irsync serve: started {part} (pid "));
         rest.trim_end_matches(')').parse().unwrap()
+    }
+
+    /// The pids of the daemon and the web admin, started in either order.
+    fn started_both(&mut self) -> (u32, u32) {
+        let (mut daemon, mut web) = (None, None);
+        let mut passed = Vec::new();
+        while daemon.is_none() || web.is_none() {
+            let left = Duration::from_secs(60);
+            let line = self.next(left).unwrap_or_else(|| {
+                panic!(
+                    "not both started; it said:
+{}",
+                    self.seen.join(
+                        "
+"
+                    )
+                )
+            });
+            let Some(rest) = line.strip_prefix("irsync serve: started the ") else {
+                passed.push(line);
+                continue;
+            };
+            let (part, pid) = rest.split_once(" (pid ").unwrap();
+            let pid = Some(pid.trim_end_matches(')').parse().unwrap());
+            match part {
+                "daemon" => daemon = pid,
+                "web admin" => web = pid,
+                _ => panic!("started what? {rest}"),
+            }
+        }
+        self.back.extend(passed);
+        (daemon.unwrap(), web.unwrap())
     }
 
     fn pids(&self) -> Vec<u32> {
@@ -186,8 +230,7 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
     let mut s = Serve::start(home.path(), &["--setup", "-vv"]);
     s.until("irsync: made the daemon identity ");
     s.until("irsync: made the web admin identity ");
-    let daemon = s.started("the daemon");
-    let web = s.started("the web admin");
+    let (daemon, web) = s.started_both();
     let code = s.until("web-admin:   one-time code: ");
     assert_eq!(code.len(), 9, "{code}");
     s.until("daemon: endpoint id: ");
@@ -220,7 +263,7 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
 
     // A second start makes no key and runs both again.
     let mut s = Serve::start(home.path(), &["--setup", "-vv"]);
-    s.started("the web admin");
+    s.started_both();
     s.until("web-admin:   one-time code: ");
     assert!(
         !s.seen.iter().any(|l| l.starts_with("irsync: made")),
