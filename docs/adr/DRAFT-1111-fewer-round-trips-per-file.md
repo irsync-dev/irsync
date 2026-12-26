@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:perf`, `area:protocol`
 - **Issues:** [#1111](https://github.com/irsync-dev/irsync/issues/1111), part of [#538](https://github.com/irsync-dev/irsync/issues/538)
-- **Pull requests:** step 1: [#1181](https://github.com/irsync-dev/irsync/pull/1181)
+- **Pull requests:** step 1: [#1181](https://github.com/irsync-dev/irsync/pull/1181); step 2: [#1193](https://github.com/irsync-dev/irsync/pull/1193)
 - **Supersedes:** none. Changes the per-file exchange in
   `book/src/reference/protocol.md` and needs a new protocol version.
 
@@ -28,9 +28,9 @@ server is at least twice as fast as rsync:
 
 1. **Free a data stream's slot once its data is sent**, and let the receiver
    accept more streams. No protocol change.
-2. **End the data stream with the place verdict**, so the receiver doesn't
-   ask with `MayPlace`: one round trip less for every file whose data goes on
-   one stream.
+2. **End each data stream with the place verdict**, so the receiver doesn't
+   ask with `MayPlace`: one round trip less for every file with data to
+   send.
 3. **Send a single-chunk new file's chunk list and data without waiting for
    `NeedChunks`**: with step 2, 3.5 round trips become 1.5 for such files.
    Files of more chunks keep `NeedChunks`, and with it all reuse.
@@ -204,11 +204,21 @@ Today the receiver verifies a file against its chunk list, then sends
 `PlaceVerdict`: `changed` if the stat differs from the one the file was
 hashed under. The receiver places the file only on `unchanged`.
 
-Instead, when a file's data travels on one data stream, the sender stats the
-source right after it has read the last byte, and ends the stream with the
-verdict as its last frame. The verdict names its chunk list (`gen`), as
-`MayPlace` does, so a stale one is ignored. The receiver places the file
-once it has verified the data and the stream's verdict is `unchanged`.
+Instead, the sender stats the source right after it has read a data
+stream's last byte, and ends every data stream with a mark that the source
+is unchanged: one more `DataChunk` holding only the number of the chunk list
+(`unchanged_list`), as `MayPlace` names it, so a mark for an older list is
+ignored. If the stat changed, the sender sends no mark and fails the stream,
+as for a chunk that no longer matches, and the file is retried as before:
+the mark only ever says `unchanged`. The receiver places the file once it has
+verified the data and every data stream of the file ended with the mark for
+its current list.
+
+Every stream gets the mark, not only a file that fits on one. The sender
+cannot tell which streams make up the whole file: the receiver may ask for
+a file's chunks in several `NeedChunks`. With a mark on every stream the
+receiver decides, and a large file sent on several streams saves its round
+trip too.
 
 **The guarantee stays the same.** The receiver's hash check already proves
 the bytes are the hashed content. The stat check adds that this content came
@@ -229,15 +239,15 @@ caught either. The limits of mtime precision (#1125) are the same for both.
 
 **Where `MayPlace` stays, as the fallback:**
 
-- **A file spread over several data streams.** Large files go in ranges on
-  several streams at once, and no one stream sees the end. They keep today's
-  exchange; one round trip matters little to them.
+- **A stream without the mark.** A stream that ended early, was reset, or
+  came from a peer that does not mark.
+- **`--paranoid`.** Its checks before placing hash the source again, which
+  a stat at the end of a stream cannot replace.
 - **Re-requests.** When a stream is reset or lost and the receiver asks again
   with `NeedChunks`, an early verdict counts only for the data of its own
   stream. Once anything is re-requested, the receiver ignores it and sends
-  `MayPlace` as today. So the rule that a sender may not give a file up
-  with `SourceError` after answering `unchanged` applies only to verdicts
-  given to `MayPlace`.
+  `MayPlace` as today. A file placed on the marks is held to the same rule
+  as one placed on `PlaceVerdict`: the sender may no longer give it up.
 - **A `DELTA` file whose content is already on the destination.** No data
   is sent, so no stream can carry the verdict. The sender could send it right
   after the chunk list instead; that is left open.
@@ -247,8 +257,11 @@ verdict and then goes straight to Placing. The state table in
 `protocol.md` changes with it.
 
 **What it saves.** With A, a single-chunk new file takes 1.5 round trips
-instead of 3.5. A `DELTA` file on one stream takes 2.5. Each such file
+instead of 3.5. A `DELTA` file takes 2.5. Each file with data to send
 sends two control messages fewer.
+
+Built in [#1193](https://github.com/irsync-dev/irsync/pull/1193), protocol
+version 16.
 
 ### C. Small files without a stream slot each
 
@@ -437,9 +450,9 @@ So most of what bursty loss costs `/usr` comes from congestion control
    tree. Every later step runs the same set.
 1. **F with a higher stream limit on the receiver.** No protocol change, a
    few lines. It shows early whether the slots are the limit now.
-2. **B: the verdict at the end of the data stream.** It helps every file
-   whose data goes on one stream, `DELTA` files too, and brings the new
-   format: per-file messages carried on the data stream.
+2. **B: the verdict at the end of each data stream.** It helps every file
+   with data to send, `DELTA` files too, and brings the new format:
+   per-file messages carried on the data stream.
 3. **A: single-chunk new files sent without waiting, their chunk list on
    the data stream.** It builds on B's format. With B, 3.5 round trips per
    such file become 1.5.
