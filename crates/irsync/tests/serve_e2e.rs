@@ -116,42 +116,43 @@ impl Serve {
         }
     }
 
-    /// The pid in a line ending `(pid N)`.
-    fn started(&mut self, part: &str) -> u32 {
-        let rest = self.until(&format!("irsync serve: started {part} (pid "));
-        rest.trim_end_matches(')').parse().unwrap()
+    /// Reads lines until each prefix has started one, in any order; returns
+    /// the rest of each. The other lines it passed are put back.
+    fn until_each<const N: usize>(&mut self, prefixes: [&str; N]) -> [String; N] {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut found = [const { None::<String> }; N];
+        let mut passed = Vec::new();
+        while found.iter().any(Option::is_none) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self.next(left).unwrap_or_else(|| {
+                panic!(
+                    "not a line for each of {prefixes:?}, found {found:?}; it said:\n{}",
+                    self.seen.join("\n")
+                )
+            });
+            let hit = (0..N).find_map(|i| {
+                let rest = line.strip_prefix(prefixes[i])?;
+                found[i].is_none().then(|| (i, rest.to_string()))
+            });
+            match hit {
+                Some((i, rest)) => found[i] = Some(rest),
+                None => passed.push(line),
+            }
+        }
+        // Ahead of what is still unread in `back`, so the order stays.
+        for line in passed.into_iter().rev() {
+            self.back.push_front(line);
+        }
+        found.map(Option::unwrap)
     }
 
     /// The pids of the daemon and the web admin, started in either order.
     fn started_both(&mut self) -> (u32, u32) {
-        let (mut daemon, mut web) = (None, None);
-        let mut passed = Vec::new();
-        while daemon.is_none() || web.is_none() {
-            let left = Duration::from_secs(60);
-            let line = self.next(left).unwrap_or_else(|| {
-                panic!(
-                    "not both started; it said:
-{}",
-                    self.seen.join(
-                        "
-"
-                    )
-                )
-            });
-            let Some(rest) = line.strip_prefix("irsync serve: started the ") else {
-                passed.push(line);
-                continue;
-            };
-            let (part, pid) = rest.split_once(" (pid ").unwrap();
-            let pid = Some(pid.trim_end_matches(')').parse().unwrap());
-            match part {
-                "daemon" => daemon = pid,
-                "web admin" => web = pid,
-                _ => panic!("started what? {rest}"),
-            }
-        }
-        self.back.extend(passed);
-        (daemon.unwrap(), web.unwrap())
+        let [daemon, web] = self.until_each([
+            "irsync serve: started the daemon (pid ",
+            "irsync serve: started the web admin (pid ",
+        ]);
+        (pid(&daemon), pid(&web))
     }
 
     fn pids(&self) -> Vec<u32> {
@@ -174,6 +175,11 @@ impl Drop for Serve {
                 .status();
         }
     }
+}
+
+/// The pid in `N)`, the end of a line that says `(pid N)`.
+fn pid(rest: &str) -> u32 {
+    rest.trim_end_matches(')').parse().unwrap()
 }
 
 fn signal(sig: &str, pid: u32) {
@@ -231,16 +237,20 @@ fn serve_runs_both_restarts_reloads_and_stops_on_sigterm() {
     s.until("irsync: made the daemon identity ");
     s.until("irsync: made the web admin identity ");
     let (daemon, web) = s.started_both();
-    let code = s.until("web-admin:   one-time code: ");
+    // Two processes print these, so either can come first.
+    let [code, _] = s.until_each(["web-admin:   one-time code: ", "daemon: endpoint id: "]);
     assert_eq!(code.len(), 9, "{code}");
-    s.until("daemon: endpoint id: ");
 
     // The daemon dies: it is started again, the web admin left alone.
     signal("-9", daemon);
     s.until("irsync serve: the daemon stopped (");
-    let again = s.started("the daemon");
+    // On stderr and stdout, so these too can come in either order.
+    let [again, _] = s.until_each([
+        "irsync serve: started the daemon (pid ",
+        "daemon: endpoint id: ",
+    ]);
+    let again = pid(&again);
     assert_ne!(again, daemon);
-    s.until("daemon: endpoint id: ");
     assert!(alive(web));
 
     // SIGHUP, as `docker kill -s HUP` sends it: the daemon re-reads its
