@@ -405,6 +405,7 @@ mod tests {
                     dropped: Some(0),
                 }),
                 deleted_here: 4,
+                counts: None,
             }),
             sender_frame::Msg::ChunkListStart(v1::ChunkListStart {
                 file_id: 4,
@@ -512,6 +513,15 @@ mod tests {
                     dropped: Some(0),
                 }),
                 deleted_here: 4,
+                counts: Some(v1::SessionCounts {
+                    listed: Some(v1::ListTotals {
+                        reg: 6,
+                        dir: 1,
+                        ..Default::default()
+                    }),
+                    skipped: 2,
+                    created: 3,
+                }),
             }),
             receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
                 file_id: 5,

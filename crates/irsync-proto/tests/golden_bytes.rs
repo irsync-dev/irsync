@@ -32,6 +32,7 @@ fn sender_heartbeat_golden_bytes() {
         received_bytes: 0,
         udp: None,
         deleted_here: 0,
+        counts: None,
     }));
     assert_eq!(hb, [0x52, 0x05, 0x0A, 0x01, 0x61, 0x10, 0x05]);
 }

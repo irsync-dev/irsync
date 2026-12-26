@@ -72,6 +72,11 @@ the next release is prepared: then rename it to that version, such as
   server finds its content unchanged and leaves it in place. Such a file is
   no longer counted as transferred in the progress display or listed by
   `-v`, as on a pull. [#1221]
+- A session that fails and is never resumed now also counts the entries it
+  listed, the files it skipped and the entries it created. A session spread
+  over several connections counts each of these once: a file an earlier
+  connection transferred is no longer also counted as `skipped`, and the
+  sending side now counts skipped files too. [#1203]
 - `irsync_files_total` now counts regular files only, as `transferred` or
   `skipped`. Its `created` and `failed` values also counted directories and
   links, and moved to counters of their own: `irsync_created_entries_total`

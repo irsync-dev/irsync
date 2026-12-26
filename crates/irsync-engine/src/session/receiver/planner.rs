@@ -156,6 +156,9 @@ pub(in crate::session) struct DirEntry {
 #[derive(Default)]
 pub(in crate::session) struct PlannerReport {
     pub skipped: u64,
+    /// Of `skipped`, the files an earlier connection of this session
+    /// placed: the metrics count those as transferred (#1203).
+    pub skipped_before: u64,
     /// Source entries by kind (`--stats`).
     pub listed: crate::scan::ListStats,
     /// Items planned that did not exist at the destination.
@@ -729,8 +732,10 @@ impl Planner {
     fn note_skipped(&mut self, path: &RelPath, size: u64) {
         self.report.skipped += 1;
         if matches!(self.prior.by_path.get(path), Some(&(_, true))) {
+            self.report.skipped_before += 1;
             return;
         }
+        self.ctx.busy.counts.skip();
         self.ctx
             .bus
             .emit(crate::session::Event::Skipped(path.clone(), size));
@@ -771,6 +776,7 @@ impl Planner {
         let meter = self.ctx.meter.clone();
         let planning = meter.start(Activity::Plan);
         self.report.listed.count(&src.entry);
+        self.ctx.busy.counts.list(&src.entry);
         let is_dir = src.entry.kind() == Kind::Directory;
         if is_own_temp(&path) {
             // Never a sender's real entry (listings leave them out): a peer

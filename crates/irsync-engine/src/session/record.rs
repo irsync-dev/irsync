@@ -64,6 +64,7 @@ impl SessionRecord {
             owner,
             listed,
             created,
+            skipped_before,
         } = &self.plan;
         SessionPlan {
             entries: Vec::new(),
@@ -75,6 +76,7 @@ impl SessionRecord {
             owner: owner.clone(),
             listed: *listed,
             created: *created,
+            skipped_before: *skipped_before,
         }
     }
 
@@ -186,6 +188,10 @@ mod tests {
                         ..Default::default()
                     }),
                 }],
+                counted: Some(irsync_proto::v1::SessionCounts {
+                    skipped: 4,
+                    ..Default::default()
+                }),
             },
             created_at: 1,
             updated_at: 2,

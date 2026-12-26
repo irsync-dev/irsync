@@ -34,6 +34,9 @@ message SessionPlan {
   // Receiver, once complete: items planned that the destination did not
   // have. A resumed session plans nothing, and reports this count.
   uint64 created = 9;
+  // Receiver, once complete: of `skipped`, the files an earlier connection
+  // of this session placed. The metrics count those as transferred.
+  uint64 skipped_before = 10;
 }
 message SessionProgress {
   repeated uint64 done_file_ids = 1; // files acknowledged DONE
@@ -47,6 +50,9 @@ message SessionProgress {
   // planned files once placed. A connection that plans again finds them
   // there, and counts them as created from this.
   uint64 created = 5;
+  // What this side's metrics have counted for this session so far, by the
+  // connections that ended: the next one adds only what goes beyond it.
+  irsync.v1.SessionCounts counted = 6;
 }
 message PlacedStat {
   bytes path = 1;
