@@ -65,6 +65,10 @@ the next release is prepared: then rename it to that version, such as
 - On the sending side, `irsync_file_transfer_duration_seconds` and
   `irsync_file_size_bytes` no longer get a sample for a file the receiver
   found unchanged and left in place. [#1213]
+- On a push, the progress percent no longer counts a file twice when the
+  server finds its content unchanged and leaves it in place. Such a file is
+  no longer counted as transferred in the progress display or listed by
+  `-v`, as on a pull. [#1221]
 - `irsync_files_total` now counts regular files only, as `transferred` or
   `skipped`. Its `created` and `failed` values also counted directories and
   links, and moved to counters of their own: `irsync_created_entries_total`

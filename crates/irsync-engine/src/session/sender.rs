@@ -1469,11 +1469,13 @@ impl SenderRole {
                     let size = f.digest.as_ref().map_or(0, |d| d.size);
                     // A file left in place is not a transfer: the receiver
                     // leaves it out of these too.
-                    if !a.in_place {
+                    if a.in_place {
+                        self.ctx.bus.emit(super::Event::FileInPlace(f.path));
+                    } else {
                         super::record_file(&self.ctx.meter, f.started, size);
                         self.placed_size += size;
+                        self.ctx.bus.emit(super::Event::FileDone(f.path, size));
                     }
-                    self.ctx.bus.emit(super::Event::FileDone(f.path, size));
                 }
                 self.files_placed += 1;
                 // `SessionDone` leaves such a file out of its count too.

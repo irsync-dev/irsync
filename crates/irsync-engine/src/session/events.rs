@@ -67,6 +67,10 @@ pub enum Event {
     FileSent(RelPath),
     /// A file was placed (receiver) or acknowledged (sender); its size.
     FileDone(RelPath, u64),
+    /// The receiver found this file's content unchanged and left it in
+    /// place (sender). Not a transfer: its bytes are in the receiver's
+    /// skipped count (`PeerSkipped`), so it only ends the file's row.
+    FileInPlace(RelPath),
     /// A dry run (`-n`) found this file would be transferred; listed for
     /// `-v`, counted nowhere.
     WouldTransfer(RelPath),

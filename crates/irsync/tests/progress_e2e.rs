@@ -745,6 +745,41 @@ async fn push_learns_peer_skipped_bytes_from_the_heartbeat() {
     .await;
 }
 
+/// A file whose content the receiver finds unchanged (only its time
+/// differs) is left in place and counted as skipped; the sender must not
+/// report its bytes as done as well, or the percent counts them twice
+/// (#1221).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_counts_a_file_left_in_place_once() {
+    within30(async {
+        let h = Harness::new().await;
+        tree(h.src(Flow::Push));
+        run(&h, &opts(&[]), Flow::Push).await;
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        common::set_modified(&h.src(Flow::Push).join("d/e/deep.bin"), later).unwrap();
+        let (out, events) = run(&h, &opts(&[]), Flow::Push).await;
+        let skipped = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::PeerSkipped(n) => Some(*n),
+                _ => None,
+            })
+            .max();
+        assert_eq!(skipped, Some(3 + 5000), "{events:?}");
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::FileDone(..))),
+            "{events:?}"
+        );
+        let deep = RelPath::new(b"d/e/deep.bin").unwrap();
+        assert!(
+            events.contains(&Event::FileInPlace(deep)),
+            "the file's row must end: {events:?}"
+        );
+        assert_eq!(out.files_transferred, 0);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_sees_the_peer_walk_position() {
     within30(async {
