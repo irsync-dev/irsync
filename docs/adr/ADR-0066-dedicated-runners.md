@@ -172,6 +172,11 @@ GitHub's VM whatever the rule says:
   build a branch on the dedicated runner, start the run on that branch
   (`gh workflow run freebsd.yml --ref BRANCH`) and leave `ref` empty.
 
+In those two cases `runners` does not run at all. When it runs and fails,
+for a hiccup at GitHub or a failed download of uv, the build still runs, in
+GitHub's VM: the build job asks only that the book was built
+([#1143](https://github.com/irsync-dev/irsync/issues/1143)).
+
 On a dedicated FreeBSD runner the build job does not start a VM. It runs
 `.github/scripts/freebsd-vm.sh --here` on the runner itself: the build runs
 as the runner's user, `runner`, in the checkout, and nothing runs as root

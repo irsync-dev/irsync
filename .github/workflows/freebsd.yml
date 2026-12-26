@@ -78,8 +78,14 @@ jobs:
 
   # A dedicated FreeBSD runner for a core maintainer's run by hand, else
   # GitHub's VM (ADR-0066-dedicated-runners).
+  # It runs only where its answer can be yes: started by hand, without ref.
+  # A call (it has the caller's workflow_ref) or a run with ref takes the VM
+  # without asking. When it fails, the build falls back to the VM too
+  # instead of being skipped (#1143).
   runners:
+    if: ${{ contains(github.workflow_ref, '/freebsd.yml@') && inputs.ref == '' }}
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 10
     outputs:
       dedicated: ${{ steps.runners.outputs.dedicated }}
@@ -108,6 +114,9 @@ jobs:
   freebsd:
     name: FreeBSD ${{ inputs.freebsd }} ${{ matrix.arch }}
     needs: [book, runners]
+    # Whatever became of runners: skipped or failed, its outputs are empty
+    # and the build takes GitHub's VM (#1143).
+    if: ${{ !cancelled() && needs.book.result == 'success' }}
     # On GitHub, the VM uses the runner's CPU directly (KVM). On the
     # dedicated runners each arch builds on a FreeBSD runner of its own CPU.
     runs-on: ${{ needs.runners.outputs.dedicated == 'true' && (matrix.arch == 'x86_64' && fromJSON(needs.runners.outputs.freebsd) || matrix.arch == 'aarch64' && fromJSON(needs.runners.outputs.freebsd_arm64)) || 'ubuntu-26.04' }}
