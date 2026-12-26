@@ -1935,10 +1935,23 @@ where
             // `SessionDone`. Otherwise it stays for the client to resume,
             // or for the dormant sessions' trim.
             if side == Side::Daemon {
-                if closed_done(&ctx.conn) {
-                    control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                let close = ctx.conn.close_reason();
+                if closed_done(close.as_ref()) {
+                    let removed =
+                        control::forget_session(ctx.index().clone(), ctx.session_id).await;
+                    if let Err(e) = removed {
+                        ctx.hooks
+                            .kept(|| format!("removing the record failed: {e}"));
+                    }
                 } else {
-                    tracing::info!("the client did not close after SessionDone; keeping the session for a resume");
+                    // How the connection ended says which it was: lost, not
+                    // closed yet (`None`), or closed for another reason.
+                    tracing::info!(
+                        ?close,
+                        "the client did not close after SessionDone; keeping the session for a resume"
+                    );
+                    ctx.hooks
+                        .kept(|| format!("the connection ended with {close:?}"));
                 }
             }
             stop(reader).await;
@@ -2067,9 +2080,9 @@ const CLOSE_QUIET: Duration = Duration::from_secs(30);
 /// Whether the peer closed `conn` as a client does once its run is done
 /// (code 0, `done`): not lost, and not a close for a redial (code 0 for a
 /// path that moved onto n0's relay).
-fn closed_done(conn: &Connection) -> bool {
+fn closed_done(close: Option<&iroh::endpoint::ConnectionError>) -> bool {
     matches!(
-        conn.close_reason(),
+        close,
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
             if c.error_code == 0u32.into() && &c.reason[..] == b"done"
     )

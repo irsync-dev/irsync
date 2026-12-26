@@ -305,6 +305,11 @@ pub struct SideHooks {
     /// connection lost just as the session ended.
     #[cfg(feature = "test-hooks")]
     pub drop_at_done: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Daemon: receives a line for each finished session whose record it
+    /// kept, saying why (how the connection ended, or that removing the
+    /// record failed), for a test to show when it expected none.
+    #[cfg(feature = "test-hooks")]
+    pub kept: Option<Arc<std::sync::Mutex<Vec<String>>>>,
     /// Receiver: the planner panics as it starts (a bug in it).
     #[cfg(feature = "test-hooks")]
     pub panic_planner: bool,
@@ -679,6 +684,16 @@ impl SideHooks {
                 "{what}:{}",
                 String::from_utf8_lossy(path.as_bytes())
             ));
+        }
+    }
+
+    /// Records why the daemon kept a finished session's record (test hook;
+    /// a no-op otherwise).
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
+    pub(crate) fn kept(&self, why: impl FnOnce() -> String) {
+        #[cfg(feature = "test-hooks")]
+        if let Some(log) = &self.kept {
+            log.lock().unwrap_or_else(|e| e.into_inner()).push(why());
         }
     }
 }
