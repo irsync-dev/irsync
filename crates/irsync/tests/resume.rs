@@ -278,6 +278,45 @@ async fn a_push_lost_at_session_done_resumes() {
     .await;
 }
 
+/// A session whose client read its end, but whose close never reached the
+/// daemon: a close is a single packet, sent once. The daemon forgets the
+/// session all the same, as the client ended its control stream (#1219).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_finished_session_whose_close_is_lost_is_forgotten() {
+    within60(async {
+        let opts = archive_opts();
+        for flow in [Flow::Push, Flow::Pull] {
+            let h = Harness::new().await;
+            fs::write(h.src(flow).join("f"), data(1024, 3)).unwrap();
+            let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            h.daemon.hooks.lock().unwrap().kept = Some(kept.clone());
+            let conn = h
+                .client
+                .connect(h.daemon.addr.clone(), irsync_proto::ALPN)
+                .await
+                .unwrap();
+            irsync_engine::net::tap::ConnTap::of(&conn).set_local_id(h.client.id());
+            let out = irsync_engine::session::engine::run_client(
+                conn.clone(),
+                Harness::hello(flow),
+                h.local_side(),
+                &opts,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{flow:?}: {e:#}"));
+            assert!(out.errors.is_empty(), "{flow:?}: {:?}", out.errors);
+            // Not the `done` a client closes with: the daemon sees the
+            // connection end another way, as when that packet is lost.
+            conn.close(99u32.into(), b"lost");
+            h.daemon.settle().await;
+            let kept = kept.lock().unwrap();
+            assert!(stored(&h).is_empty(), "{flow:?}: kept: {kept:#?}");
+            assert!(kept.is_empty(), "{flow:?}: {kept:#?}");
+        }
+    })
+    .await;
+}
+
 /// A push whose listing stream fails while the connection stays up: the
 /// daemon's session fails with a transport error, and the client redials
 /// and resumes it, rather than being sent an `Error` it must take as final
