@@ -1026,12 +1026,17 @@ async fn link_changed_for_a_name_not_being_linked_fails() {
 }
 
 /// Checking links: a second `LinkChanged` for one name → protocol error:
-/// a second `failed`; or anything after its entry, which took it off the
-/// names being linked.
+/// a second `failed`; an entry after a `failed`; or anything after its
+/// entry, which took it off the names being linked.
 #[tokio::test(start_paused = true)]
 async fn a_second_link_changed_for_one_name_fails() {
     let why = "a second LinkChanged for one name";
     link_check_fails(true, vec![failed("b"), failed("b")], why).await;
+    let (mut rig, mut peer, _) = link_check(&["b"], 59).await;
+    peer.link_changed_failed("b").await;
+    peer.link_changed_entry("b").await;
+    let (e, _) = peer.failed(&mut rig).await;
+    assert!(e.message.contains(why), "{e:?}");
     let (mut rig, mut peer, _) = link_check(&["b"], 59).await;
     peer.link_changed_entry("b").await;
     peer.link_changed_failed("b").await;
