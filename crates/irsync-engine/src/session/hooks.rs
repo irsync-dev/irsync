@@ -352,6 +352,15 @@ pub struct SideHooks {
     /// change).
     #[cfg(feature = "test-hooks")]
     pub skip_place_stat: bool,
+    /// Sender: end data streams without the mark that the source is
+    /// unchanged, so the receiver asks with `MayPlace` as it did before
+    /// the marks (protocol 16).
+    #[cfg(feature = "test-hooks")]
+    pub no_stream_marks: bool,
+    /// Sender: runs once a data stream's chunks are written, before the
+    /// source's stat is taken for its mark (a test changes the file there).
+    #[cfg(feature = "test-hooks")]
+    pub before_stream_mark: Option<PathHook>,
     /// Sender, `--paranoid`: make clone folders no higher than this folder
     /// (see [`crate::platform::clone::Clones::within`]). Unset, a test build makes
     /// no clones, so no test leaves a folder outside its own.

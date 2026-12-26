@@ -427,6 +427,7 @@ mod tests {
             data: vec![7u8; irsync_proto::DATA_PIECE].into(),
             compression: None,
             ops: vec![],
+            unchanged_list: None,
         };
         let (mut w, mut r) = tokio::io::duplex(1 << 20);
         let writer = tokio::spawn(async move { write_msg(&mut w, &m).await.unwrap() });
@@ -446,6 +447,7 @@ mod tests {
                 data: vec![7u8; n].into(),
                 compression: None,
                 ops: vec![],
+                unchanged_list: None,
             };
             let mut buf = Vec::new();
             write_msg(&mut buf, &m).await.unwrap();
@@ -459,6 +461,7 @@ mod tests {
             data: vec![7u8; 1000].into(),
             compression: None,
             ops: vec![],
+            unchanged_list: None,
         };
         let body = m.encode_to_vec();
         let frame = body.as_ptr_range();
@@ -498,6 +501,7 @@ mod tests {
             data: vec![7u8; irsync_proto::DATA_PIECE].into(),
             compression: None,
             ops: vec![],
+            unchanged_list: None,
         };
         let d = read_from(&m, pool).await;
         assert_eq!(d, m);

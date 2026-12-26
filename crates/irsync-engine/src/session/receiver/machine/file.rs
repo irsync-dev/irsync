@@ -204,6 +204,11 @@ impl<L> RecvFile<L> {
     }
 
     /// The number of the list the current writer was opened for.
+    /// Whether chunks of the current writer were asked for again.
+    pub(in super::super) fn rerequested(&self) -> bool {
+        self.rerequests > 0
+    }
+
     pub(in super::super) fn list(&self) -> u32 {
         self.list
     }

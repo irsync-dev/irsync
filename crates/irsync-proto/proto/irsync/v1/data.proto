@@ -30,10 +30,20 @@ message DataStreamHeader {
 // bytes. Absent: `data` is the piece as it is. A sender asked for
 // compression (`SyncRequest.compress`) sends a piece as it is when
 // compressing does not make it smaller. `ops` are never compressed.
+//
+// `unchanged_list`: the stream's last frame, after its chunks, with no
+// `data` and no `ops`. The sender read the range and then found the
+// source file's stat still the one it hashed it under, for chunk list
+// `unchanged_list` (`NeedChunks.list`): the same check `PlaceVerdict`
+// answers. A receiver that has the whole file from streams that all end
+// with it, for its current list, places the file without `MayPlace`. A
+// sender that finds the stat changed resets the stream instead. Never sent
+// with `--paranoid`, which checks more before placing.
 message DataChunk {
   bytes data = 1;
   repeated DeltaOp ops = 2;
   optional Compression compression = 3;
+  optional uint32 unchanged_list = 4;
 }
 // `len` bytes at `offset` of the receiver's old file, inside the region
 // the receiver signed for the chunk.

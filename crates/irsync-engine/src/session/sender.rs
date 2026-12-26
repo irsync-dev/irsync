@@ -46,7 +46,7 @@ use super::Outcome;
 type Events = super::engine::Events<In>;
 /// What the sender's main loop takes the receiver's frames from.
 type PeerEvents = super::engine::PeerEvents<In>;
-use crate::data_stream::{SendProgress, Sender, DEFAULT_SPLIT_THRESHOLD};
+use crate::data_stream::{SendProgress, Sender, StreamEnd, DEFAULT_SPLIT_THRESHOLD};
 use crate::delta::Basis;
 use crate::filter::{FilterSet, Verdict as FilterVerdict};
 use crate::fs::paths::RelPath;
@@ -1097,6 +1097,29 @@ impl SenderRole {
             self.events.clone(),
             f.cloned.clone(),
         );
+        // Each stream ends with the mark that the source is unchanged, so
+        // the receiver need not ask with `MayPlace`; not from a clone or
+        // with `--paranoid`, whose checks before placing hash again.
+        #[cfg(feature = "test-hooks")]
+        let compare_stat = !self.ctx.hooks.skip_place_stat && !self.ctx.hooks.no_change_checks();
+        #[cfg(not(feature = "test-hooks"))]
+        let compare_stat = !self.ctx.hooks.no_change_checks();
+        #[cfg(feature = "test-hooks")]
+        let marks = !self.ctx.hooks.no_stream_marks;
+        #[cfg(not(feature = "test-hooks"))]
+        let marks = true;
+        let end = match f.hash_stat {
+            Some(hashed) if marks && clone.is_none() && !self.ctx.opts.paranoid => {
+                Some(StreamEnd {
+                    list: f.m.lists_sent(),
+                    hashed: compare_stat.then_some(hashed),
+                })
+            }
+            _ => None,
+        };
+        if let Some(e) = end {
+            f.m.step(FileEvent::Marked { list: e.list });
+        }
         #[cfg(feature = "test-hooks")]
         let (path, hooks_ctx) = (f.path.clone(), self.ctx.clone());
         f.streams += 1;
@@ -1123,6 +1146,7 @@ impl SenderRole {
                                 &held,
                                 &sent,
                                 clone.clone(),
+                                end,
                             )
                             .await
                         {
@@ -1138,6 +1162,7 @@ impl SenderRole {
                                         &held,
                                         &sent,
                                         clone,
+                                        end,
                                     )
                                     .await
                                     .map(|m| n + m)
@@ -1148,14 +1173,16 @@ impl SenderRole {
                     _ => {
                         sender
                             .send_chunks_counted(
-                                file_id, &key, &digest, &idxs, bases, &held, &sent, clone,
+                                file_id, &key, &digest, &idxs, bases, &held, &sent, clone, end,
                             )
                             .await
                     }
                 };
                 #[cfg(not(feature = "test-hooks"))]
                 let result = sender
-                    .send_chunks_counted(file_id, &key, &digest, &idxs, bases, &held, &sent, clone)
+                    .send_chunks_counted(
+                        file_id, &key, &digest, &idxs, bases, &held, &sent, clone, end,
+                    )
                     .await;
                 let _ = events.send(Ev::Send(Done::Sent {
                     file_id,
@@ -2205,6 +2232,10 @@ pub(super) async fn run(
     #[cfg(feature = "test-hooks")]
     if let Some(h) = ctx.hooks.before_stream_reset.clone() {
         sender.set_before_reset(h);
+    }
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = ctx.hooks.before_stream_mark.clone() {
+        sender.set_before_mark(h);
     }
     let clones = clones_for(&ctx);
     // However the session ends, its clones go with it.

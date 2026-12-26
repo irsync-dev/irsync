@@ -45,7 +45,7 @@ pub static FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), 
 /// ALPN identifier for the irsync protocol.
 pub const ALPN: &[u8] = b"irsync/1";
 /// Current protocol version.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 /// Every protocol version this build speaks, oldest first. One today; a
 /// binary may speak several, and `pair` compares these lists, not single
 /// numbers (ADR-0046). The handshake still checks [`PROTOCOL_VERSION`].

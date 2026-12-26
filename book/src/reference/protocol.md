@@ -30,7 +30,7 @@ new version.
 | Item | Value |
 | --- | --- |
 | ALPN | `irsync/1` |
-| `PROTOCOL_VERSION` | `14`, carried in `Hello.protocol_version` |
+| `PROTOCOL_VERSION` | `16`, carried in `Hello.protocol_version` |
 | Framing | A protobuf varint length (at most 4 bytes for `MAX_FRAME`), then that many bytes of one protobuf message: protobuf's standard length-delimited form |
 | `MAX_FRAME` | 16 MiB. A longer length is refused before anything is allocated for it. |
 | Content hash | BLAKE3, 32 bytes, for chunks and whole files |
@@ -115,6 +115,19 @@ unidirectional ones.
   (a daemon that sends always uses 256). A stream stops counting once its data
   is sent, before the peer acknowledges it. Each side lets its peer have
   1,024 data streams open at once.
+
+  **The mark.** After a stream's last chunk, the sender stats the source file
+  again. If the stat is still the one the file was hashed under, it ends the
+  stream with one more `DataChunk` that holds only `unchanged_list`: the
+  number of the chunk list it sent the chunks for. If the stat changed, it
+  resets the stream instead, as for a chunk that no longer matches, and the
+  file is retried. This is the check `MayPlace` asks for, made once the
+  range has been read. A receiver that has every chunk of a file, all of it
+  from streams that ended with the mark for its current list, and has not
+  asked for any chunk again, places the file without `MayPlace`. Otherwise
+  it asks, as before. With `--paranoid` the sender never marks a stream,
+  since its checks before placing hash the source again. A frame after the
+  mark is a protocol error.
 
 ## Handshake
 
@@ -286,10 +299,10 @@ export.
 | `ListRoom` | receiver to sender | Room for this many more chunk records, freed by lists the receiver dropped. |
 | `ChunkBasis` | receiver to sender | Block signatures over a region of the receiver's old file, for one chunk. |
 | `NeedChunks` | receiver to sender | The chunks of chunk list number `list` to send; empty means none. A request about a list older than the sender's latest is dropped. |
-| `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? |
+| `MayPlace` | receiver to sender | The file is verified against chunk list number `gen`; may it be placed? Not sent when every data stream of the file ended with the mark (see [Streams](#streams)). |
 | `PlaceVerdict` | sender to receiver | The answer: `changed` if the source differs from the stat it was hashed under. The receiver places the file only when it is unchanged; otherwise it drops it and waits for the new chunk list, or for a `SourceError`. A `MayPlace` about a list older than the sender's latest is always answered `changed`. |
 | `FileAck` | receiver to sender | How the file ended: `DONE` or `WRITE_ERROR`. `HASH_MISMATCH` does not end it: the whole-file hash did not match, the receiver keeps the `.part` for a new chunk list, and the sender offers the file again once, then gives up with `SourceError`; the receiver gives up at the second mismatch (`UNSPECIFIED` is never sent; the sender takes it as a protocol error). `DONE` carries the bytes the receiver did not take from the sender. |
-| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. Once the sender has answered `PlaceVerdict` unchanged, it may no longer give the file up: a `SourceError` then is a protocol error. |
+| `SourceError` | sender to receiver | The sender cannot read the file, and says why. The receiver gives the file up without a `FileAck`: it returns the list's room in `ListRoom` and keeps what it wrote in the `.part` for a later run. Once the sender has answered `PlaceVerdict` unchanged, it may no longer give the file up: a `SourceError` then is a protocol error. The same holds once the receiver places a file on its streams' marks. |
 | `Itemized` | receiver to sender | One rsync `-i` line, for a client that pushes with `-i` or `-v`; for a symlink, with its target. |
 | `Heartbeat` | either | This side is busy; see below. |
 | `ResumeTotals` | receiver to sender | A resumed session's totals from earlier connections, once, before the first request; see below. |
@@ -308,9 +321,10 @@ set: a `SenderFrame` for those the sender sends, a `ReceiverFrame` for those
 the receiver sends (both carry `Heartbeat` and `Error`). Each side reads only
 the other role's kind, and the two kinds' field numbers do not overlap, so a
 frame of the wrong kind holds no message and is a protocol error. A file costs a `PlanItem`, a `ChunkListStart` (and
-`ChunkListMore`s for a long list), a `NeedChunks`, a `MayPlace`, a
-`PlaceVerdict` and a `FileAck`; the room its list took comes back in a
-`ListRoom`, which may cover several files.
+`ChunkListMore`s for a long list), a `NeedChunks` and a `FileAck`, and a
+`MayPlace` and a `PlaceVerdict` unless its data streams all ended with the
+mark; the room its list took comes back in a `ListRoom`, which may cover
+several files.
 
 ### Chunk lists
 
@@ -908,7 +922,7 @@ States:
 - **Receiving** (`St::Receiving`): chunks come from data streams and local copies. Each is written and checked against its hash.
 - **Verifying** (`St::Verifying`): every chunk is in; the receiver checks the whole-file hash.
 - **Confirming** (`St::Confirming`): `MayPlace` sent. The receiver holds either the verified `.part` or the destination, which already has the content. It waits for `PlaceVerdict`.
-- **Placing** (`St::Placing`): the sender has said to place the file. The `.part` is renamed over the destination, or the destination gets its new metadata (settled in place). The sender may no longer give the file up.
+- **Placing** (`St::Placing`): the sender has said to place the file, in `PlaceVerdict` or with the marks at the end of the file's data streams. The `.part` is renamed over the destination, or the destination gets its new metadata (settled in place). The sender may no longer give the file up.
 - **Placed** (end): placed or settled in place, and `FileAck` `DONE` sent.
 - **Failed** (end): this side gave up on the file. The receiver has sent `FileAck` with `WRITE_ERROR` or `HASH_MISMATCH`.
 - **Given up** (end): the sender gave up on the file (`SourceError`).
@@ -948,6 +962,7 @@ open -> ver: "every chunk\nthere"
 open -> conf: "destination\nhas it"
 recv -> ver: every chunk in
 ver -> conf: "hash matches:\nMayPlace"
+ver -> placing: "hash matches,\nstreams marked"
 req <- ver: "first hash\nmismatch"
 req <- conf: "PlaceVerdict\nchanged"
 conf -> placing: "PlaceVerdict\nunchanged"
@@ -977,7 +992,8 @@ placing -> failed: rename fails
 | Receiving | the same, after 3 re-requests | Sends `FileAck` `WRITE_ERROR`, "incomplete after retries" | Failed |
 | Receiving | writing a chunk fails (not a hash check: a disk error) | Sends `FileAck` `WRITE_ERROR` | Failed |
 | Receiving | a new chunk list is complete | Closes the writer and records its progress; opens for the new list | Opening |
-| Verifying | the `.part` is verified, and no newer list has started | Sends `MayPlace` with the list's number | Confirming |
+| Verifying | the `.part` is verified, no newer list has started, and every data stream of this writer ended with the mark for the current list, with no chunk asked for again | Starts placing, without `MayPlace` | Placing |
+| Verifying | the `.part` is verified, and no newer list has started, but a stream ended without the mark (or there was none, or chunks were asked for again) | Sends `MayPlace` with the list's number | Confirming |
 | Verifying | the `.part` is verified, but a newer list has started | Deletes the `.part`; opens for the newer list once it is complete | Opening, or Requested |
 | Verifying | the whole-file hash does not match, the first time, and no newer list has started | Sends `FileAck` `HASH_MISMATCH`; keeps the `.part` for the next list to adopt | Requested |
 | Verifying | the whole-file hash does not match, but a newer list has started | Sends nothing: `FileAck` names no list, and the sender would take it as a mismatch of the newer one. Not counted; keeps the `.part` for the newer list to adopt, and opens for it once it is complete | Opening, or Requested |
@@ -1012,7 +1028,8 @@ its `PlanItem` to its final `FileAck`, or until the sender gives up on it.
 It lives on the sending side only; the receiver keeps its own.
 
 A file gets one retry, for whatever reason: a change seen while hashing,
-while sending or at `MayPlace`, or a whole-file hash mismatch on the
+while sending (a chunk that no longer matches, or a changed stat when a
+stream ends) or at `MayPlace`, or a whole-file hash mismatch on the
 receiver. The next one makes the sender give up. A file planned again after
 `RecheckChanged` (`--paranoid`) has no retry left, since it already changed
 once in this run. The retry counts per connection: a later connection of
@@ -1032,7 +1049,9 @@ States:
   source is still as it was hashed: it stats it again, and with `--paranoid`
   hashes it again too.
 - **Placing**: the sender answered `PlaceVerdict`, unchanged. Only the
-  receiver's `FileAck` is left.
+  receiver's `FileAck` is left. A file whose streams all ended with the mark
+  needs no `MayPlace`: the receiver's `FileAck` `DONE` comes while it is
+  Listed.
 - **Placed** (end): `FileAck` `DONE`. The file counts as sent, and the
   stored progress marks it done.
 - **Failed** (end): `FileAck` `WRITE_ERROR`. The receiver could not write
@@ -1061,6 +1080,7 @@ room -> listed: ListRoom
 listed -> check: MayPlace
 check -> placing: "unchanged:\nPlaceVerdict"
 placing -> placed: FileAck DONE
+listed -> placed: "FileAck DONE,\nstreams marked"
 listed -> hash: "changed or\nHASH_MISMATCH,\nretry left"
 check -> hash: "changed,\nretry left"
 hash -> givenup: "unreadable,\nretry spent"
@@ -1083,7 +1103,8 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Hashing | the hash fails otherwise: unreadable, gone, no longer a regular file | Sends `SourceError` | Given up |
 | Waiting for room | `ListRoom` frees room for this list and every list queued before it | Sends the list | Listed |
 | Listed | `ChunkBasis` for a chunk of the list | Keeps it for the next request; drops a malformed one | Listed |
-| Listed | `NeedChunks` about the latest list, naming chunks | Sends them on data streams; if a send is still running, sends them after it | Listed |
+| Listed | `NeedChunks` about the latest list, naming chunks | Sends them on data streams, each ended with the mark when the source's stat is unchanged (not with `--paranoid`); if a send is still running, sends them after it | Listed |
+| Listed | `FileAck` `DONE`, once chunks of the latest list went out on marked streams | Counts the file placed; stores it as done | Placed |
 | Listed | `NeedChunks` about the latest list, empty (the receiver holds the content already) | Drops the bases; waits for `MayPlace` | Listed |
 | Listed | a send ends and more chunks were asked for meanwhile | Sends those | Listed |
 | Listed | a send finds the file changed, retry left | Sends `WithdrawChunkList`; hashes again | Hashing |
@@ -1097,7 +1118,7 @@ listed -> failed: "FileAck\nWRITE_ERROR"
 | Checking | a send finds the file changed | Stops the checks; sends `PlaceVerdict`, changed; then as in Listed | Hashing or Given up |
 | Checking, Placing | a second `MayPlace` for the same list | Protocol error: sends `Error` | Session ends |
 | Placing | `FileAck` `DONE` | Counts the file placed; stores it as done | Placed |
-| Any but Placing or an end | `FileAck` `DONE`: the receiver places only once `PlaceVerdict` says so | Protocol error: sends `Error` | Session ends |
+| Any but Placing or an end | `FileAck` `DONE`, except in the Listed row above: the receiver places only once `PlaceVerdict` or the marks say so | Protocol error: sends `Error` | Session ends |
 | Placing | a send fails | Nothing: the receiver has every chunk | Placing |
 | Any but an end | `NeedChunks` about an older list, or about the latest while a retry is under way | Drops it, with the bases sent before it | Same |
 | Any but an end | `MayPlace` about an older list, or about the latest while a retry is under way | Sends `PlaceVerdict`, changed; no new retry | Same |

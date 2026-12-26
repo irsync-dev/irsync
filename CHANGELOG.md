@@ -24,6 +24,10 @@ the next release is prepared: then rename it to that version, such as
   it out again. [#367]
 - `irsync pair` has no flag for this. To keep a server's startup files
   untouched, install irsync there by hand with `--no-modify-path`. [#367]
+- Both ends need this version: the protocol changed (version 16), and an
+  older irsync on the other end is refused with a version mismatch. Each
+  file whose data goes over the network now takes one round trip less to
+  finish, which speeds up many small files over a long link. [#1111]
 
 ### New
 

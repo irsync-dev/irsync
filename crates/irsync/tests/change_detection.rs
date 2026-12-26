@@ -1,6 +1,7 @@
 //! Source files that change while the sender works on them: a change during
-//! the hash pass, or after it (caught when the receiver asks before placing
-//! a file), is retried once, and given up with exit 23 if it happens again.
+//! the hash pass, or after it (caught when a data stream ends, or when the
+//! receiver asks before placing a file), is retried once, and given up with
+//! exit 23 if it happens again.
 
 mod common;
 
@@ -261,7 +262,8 @@ fn head_before_may_place(src: PathBuf, asked: Arc<AtomicU32>) -> ReceiverFrameHo
     })
 }
 
-/// The local side for `flow` with `head_before_may_place` on the receiver.
+/// The local side for `flow` with `head_before_may_place` on the receiver,
+/// and a sender whose streams carry no mark, so the receiver asks.
 fn changing_before_may_place(
     h: &Harness,
     flow: Flow,
@@ -270,10 +272,154 @@ fn changing_before_may_place(
     let hook = head_before_may_place(h.src(flow).to_path_buf(), asked);
     let mut local = h.local_side();
     match flow {
-        Flow::Push => h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook),
-        Flow::Pull => local.hooks.tamper_receiver_frames = Some(hook),
+        Flow::Push => {
+            h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(hook);
+            local.hooks.no_stream_marks = true;
+        }
+        Flow::Pull => {
+            local.hooks.tamper_receiver_frames = Some(hook);
+            h.daemon.hooks.lock().unwrap().no_stream_marks = true;
+        }
     }
     local
+}
+
+/// A sender's hook: once a data stream of `x.bin` has its chunks written,
+/// before the sender takes the stat for its mark, rewrites the file's first
+/// 256 KiB (which the destination copies locally), the first `times`
+/// times.
+fn head_before_mark(src: PathBuf, fired: Arc<AtomicU32>, times: u32) -> FirstChunkHook {
+    Arc::new(move |p: &RelPath| {
+        let hit = p.as_bytes() == b"x.bin";
+        let (src, fired) = (src.clone(), fired.clone());
+        Box::pin(async move {
+            if hit && fired.load(Ordering::SeqCst) < times {
+                let n = fired.fetch_add(1, Ordering::SeqCst) + 1;
+                rewrite_head(&src.join("x.bin"), 400 + n, 20 + n);
+            }
+        })
+    })
+}
+
+/// Runs `flow` with `head_before_mark` on the sender, counting the
+/// receiver's `MayPlace`s.
+async fn run_changing_before_mark(
+    h: &Harness,
+    flow: Flow,
+    times: u32,
+) -> (irsync_engine::session::Outcome, u32, u32) {
+    let (fired, asked) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+    let hook = head_before_mark(h.src(flow).to_path_buf(), fired.clone(), times);
+    let a = asked.clone();
+    let count: ReceiverFrameHook = Arc::new(move |m| {
+        if matches!(m, R::MayPlace(_)) {
+            a.fetch_add(1, Ordering::SeqCst);
+        }
+        vec![m]
+    });
+    let mut local = h.local_side();
+    match flow {
+        Flow::Push => {
+            local.hooks.before_stream_mark = Some(hook);
+            h.daemon.hooks.lock().unwrap().tamper_receiver_frames = Some(count);
+        }
+        Flow::Pull => {
+            h.daemon.hooks.lock().unwrap().before_stream_mark = Some(hook);
+            local.hooks.tamper_receiver_frames = Some(count);
+        }
+    }
+    let out = h.run_side(&archive_opts(), flow, local).await.unwrap();
+    (
+        out,
+        fired.load(Ordering::SeqCst),
+        asked.load(Ordering::SeqCst),
+    )
+}
+
+/// Every data stream ends with the sender's mark, so the receiver places
+/// the file without asking (`MayPlace`).
+async fn marked_streams_skip_may_place_for(flow: Flow) {
+    let h = Harness::new().await;
+    seed_delta(&h, flow);
+    let (out, _, asked) = run_changing_before_mark(&h, flow, 0).await;
+    assert_eq!(out.exit_code(), 0, "{:?}", out.errors);
+    assert_eq!(asked, 0, "the receiver asked before placing");
+    assert!(
+        fs::read(h.dst(flow).join("x.bin")).unwrap()
+            == fs::read(h.src(flow).join("x.bin")).unwrap(),
+        "the destination differs from the source"
+    );
+}
+
+/// A change after the sender read a stream's range, before the stat for its
+/// mark: the stream fails and the file is retried. (The receiver may have
+/// had every chunk of the failed stream already; without its mark it asks,
+/// and the sender answers `changed`.)
+async fn change_before_mark_is_retried_for(flow: Flow) {
+    let h = Harness::new().await;
+    seed_delta(&h, flow);
+    let (out, fired, _) = run_changing_before_mark(&h, flow, 1).await;
+    assert_eq!(fired, 1, "the hook did not fire once");
+    assert_eq!(out.exit_code(), 0, "{:?}", out.errors);
+    assert!(
+        fs::read(h.dst(flow).join("x.bin")).unwrap()
+            == fs::read(h.src(flow).join("x.bin")).unwrap(),
+        "the destination differs from the source"
+    );
+    assert!(!h.dst(flow).join(".irsync.x.bin.part").exists());
+}
+
+/// The same change on every try: given up with exit 23, the destination
+/// untouched.
+async fn change_before_mark_twice_fails_for(flow: Flow) {
+    let h = Harness::new().await;
+    let before = seed_delta(&h, flow);
+    let (out, fired, _) = run_changing_before_mark(&h, flow, u32::MAX).await;
+    assert!(fired >= 2, "fired {fired} times");
+    assert_eq!(out.exit_code(), 23, "{:?}", out.errors);
+    assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+    let (path, msg) = &out.errors[0];
+    assert_eq!(path.as_bytes(), b"x.bin");
+    assert!(
+        msg.contains("changed after it was hashed (after retry)"),
+        "{msg}"
+    );
+    // A `.part` may stay: the sender gave up while the receiver was still
+    // receiving, and its verified chunks are kept for the next run.
+    assert!(
+        fs::read(h.dst(flow).join("x.bin")).unwrap() == before,
+        "the destination changed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn marked_streams_skip_may_place() {
+    within30(marked_streams_skip_may_place_for(Flow::Push)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn marked_streams_skip_may_place_on_pull() {
+    within30(marked_streams_skip_may_place_for(Flow::Pull)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn change_before_mark_is_retried() {
+    within30(change_before_mark_is_retried_for(Flow::Push)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn change_before_mark_is_retried_on_pull() {
+    within30(change_before_mark_is_retried_for(Flow::Pull)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn change_before_mark_twice_fails_with_23() {
+    within30(change_before_mark_twice_fails_for(Flow::Push)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn change_before_mark_twice_fails_with_23_on_pull() {
+    within30(change_before_mark_twice_fails_for(Flow::Pull)).await;
 }
 
 async fn change_after_hash_is_retried_for(flow: Flow) {
@@ -380,6 +526,7 @@ async fn drop_while_waiting_for_verdict_resumes() {
         let fault = PartsFault::after(1);
         let mut local = h.local_side();
         local.hooks.drop_before_verdict = Some(fault.clone());
+        local.hooks.no_stream_marks = true;
         let ropts = ReconnectOpts {
             backoff_min: Duration::from_millis(100),
             ..ReconnectOpts::default()

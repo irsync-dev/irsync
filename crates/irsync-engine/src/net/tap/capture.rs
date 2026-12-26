@@ -504,6 +504,7 @@ mod tests {
                 data: secret.clone().into(),
                 compression: None,
                 ops: vec![],
+                unchanged_list: None,
             })),
             ..Default::default()
         });

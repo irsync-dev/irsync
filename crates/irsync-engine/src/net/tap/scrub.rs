@@ -262,6 +262,7 @@ mod tests {
             data: Default::default(),
             compression: None,
             ops: vec![lit(b"abc"), copy.clone(), lit(b"hello")],
+            unchanged_list: None,
         }));
         scrub(&mut r);
         let Some(Msg::DataChunk(c)) = &r.msg else {
