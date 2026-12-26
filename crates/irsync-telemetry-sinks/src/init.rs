@@ -4,6 +4,7 @@ use super::buckets;
 use super::flame::{FlameLayer, FlameState};
 use super::http::{self, Routes};
 use super::plain::LogStyle;
+use irsync_engine::build_info::build;
 use irsync_engine::config::settings::{OtlpProtocol, TelemetrySettings};
 use irsync_engine::side::Side;
 use irsync_engine::telemetry::publish;
@@ -311,6 +312,15 @@ fn warn_without_otel(cfg: &mut TelemetryConfig) {
     }
 }
 
+/// This binary's build, for `irsync_build_info`.
+const BUILD: publish::Build = publish::Build {
+    version: build::VERSION,
+    commit: match build::SHORT_COMMIT_ID {
+        Some(id) => id,
+        None => "unknown",
+    },
+};
+
 impl Telemetry {
     /// Starts the background work the sinks need: publishing the meters
     /// and the debug server. Returns the debug server's bound address, or
@@ -319,6 +329,7 @@ impl Telemetry {
         if self.recording {
             self.tasks.push(publish::spawn(
                 self.cfg.side,
+                BUILD,
                 irsync_engine::net::frame::piece_pool_use,
             ));
         }
@@ -342,7 +353,11 @@ impl Telemetry {
     /// Publishes the meters now, so the debug port shows the final values.
     pub fn flush(&self) {
         if self.recording {
-            publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
+            publish::once(
+                self.cfg.side,
+                BUILD,
+                irsync_engine::net::frame::piece_pool_use,
+            );
         }
     }
 
@@ -358,7 +373,11 @@ impl Telemetry {
                 t.abort();
             }
             if self.recording {
-                publish::once(self.cfg.side, irsync_engine::net::frame::piece_pool_use);
+                publish::once(
+                    self.cfg.side,
+                    BUILD,
+                    irsync_engine::net::frame::piece_pool_use,
+                );
             }
             #[cfg(feature = "otel")]
             if let Some(p) = self.otel {

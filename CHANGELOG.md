@@ -48,6 +48,9 @@ the next release is prepared: then rename it to that version, such as
   when it stops, and marks each line of their output with which one wrote
   it. `--setup` first sets up both, without starting them as a service.
   [#963]
+- The metrics now say which irsync they come from: `irsync_build_info` is
+  always 1 and carries the `version` and the `commit` as labels, so a
+  dashboard can tell the numbers before an upgrade from those after. [#1158]
 
 ### Fixed
 

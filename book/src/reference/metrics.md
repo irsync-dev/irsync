@@ -5,10 +5,10 @@ to collect them is in [Watch a transfer with telemetry](../how-to/telemetry.md).
 
 ## Labels
 
-Every `irsync_*` metric carries `side` (`client` or `daemon`) and `role`
-(`sender` or `receiver`). The daemon's per-session metrics also carry
-`export`. There are no path or session-id labels, to keep the number of series
-small; the session id is on the `session` span.
+Every `irsync_*` metric but the few named below carries `side` (`client` or
+`daemon`) and `role` (`sender` or `receiver`). The daemon's per-session
+metrics also carry `export`. There are no path or session-id labels, to keep
+the number of series small; the session id is on the `session` span.
 
 The busy-time and active-time counters, the literal, matched and hashed
 byte counters, `irsync_hashed_files_total` and the disk counters are process-wide meters,
@@ -17,7 +17,8 @@ serves and carry no `export` label.
 
 The `process_*` metrics carry only `side`, and `mode` for CPU: they describe
 the process, not a session. So do the `irsync_piece_buffers_*` counters, which
-count the buffers incoming data is read into, for every session together.
+count the buffers incoming data is read into, for every session together, and
+`irsync_build_info`, which names the build.
 
 The Prometheus names below are also the OTLP names. OTLP units follow the Unit
 column.
@@ -67,6 +68,7 @@ series. The times use bounds from 1 ms to 5 min, and the sizes from 1 KiB to
 
 | Name | Unit | Extra labels | Meaning |
 | --- | --- | --- | --- |
+| `irsync_build_info` | count | `version`, `commit` | Always 1. The labels name the `irsync` build that publishes the metrics: its version, and the short git commit it was built from (`unknown` when the build did not know it). |
 | `irsync_sessions_active` | count | | Sessions the daemon is serving. |
 | `irsync_streams_open` | count | | Open data streams. |
 | `irsync_hash_queue_depth` | count | | Hash jobs waiting for a worker. |
