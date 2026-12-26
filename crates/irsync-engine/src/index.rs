@@ -1519,6 +1519,15 @@ impl Index {
         ))
     }
 
+    /// Replaces the stored progress of session `id`; a session with no row
+    /// is left alone.
+    pub fn set_session_progress(&mut self, id: &[u8; 16], progress: &[u8]) -> Result<()> {
+        self.conn
+            .prepare_cached("UPDATE sessions SET progress = ?2 WHERE id = ?1")?
+            .execute(params![&id[..], progress])?;
+        Ok(())
+    }
+
     pub fn load_session_by_id(&self, id: &[u8; 16]) -> Result<Option<SessionRow>> {
         self.load_session(SessionBy::Id, &id[..])
     }

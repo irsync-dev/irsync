@@ -47,6 +47,7 @@ use super::engine::{blocking, Ctx, PeerError, TransferPhase, TransportError};
 type Events = super::engine::Events<In>;
 /// What the receiver's main loop takes the sender's frames from.
 type PeerEvents = super::engine::PeerEvents<In>;
+use super::counts::Counts;
 use super::limits::{
     basis_budget, list_budget, need_piece, need_pieces, ByteBudget, LISTING_QUEUE,
 };
@@ -533,7 +534,7 @@ impl Receiver {
         self.persist.complete(
             dirs,
             errors,
-            report.skipped,
+            (report.skipped, report.skipped_before),
             self.peer_listing_incomplete,
             &report.listed,
             report.created,
@@ -1759,7 +1760,8 @@ pub(super) async fn run(
     peer_listing: mpsc::Receiver<Listed>,
 ) -> anyhow::Result<Outcome> {
     let hashed_before = ctx.files_hashed();
-    let persist = Persister::start(&ctx).await;
+    let mut persist = Persister::start(&ctx).await;
+    persist.report_created(ctx.busy.clone());
     // Link targets placed by earlier connections of this session.
     let placed_from = persist
         .placed_stats()
@@ -2015,6 +2017,13 @@ pub(super) async fn run(
     let mut errors = std::mem::take(&mut r.walk_errors);
     errors.append(&mut report.errors);
     errors.append(&mut r.errors);
+    // The session's counts for the metrics, as this side's outcome has
+    // them: a dry run creates nothing, yet counts what it would create.
+    ctx.busy.counts.raise(&Counts::new(
+        &report.listed,
+        report.skipped.saturating_sub(report.skipped_before),
+        report.created,
+    ));
     // The final skipped and deletion counts, even for a session shorter
     // than one heartbeat interval.
     out.send(Msg::Heartbeat(ctx.busy.heartbeat()));

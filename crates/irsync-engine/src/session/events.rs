@@ -223,6 +223,9 @@ pub struct Busy {
     pub received: std::sync::atomic::AtomicU64,
     /// On a daemon that can tell: how full its UDP receive buffers are.
     pub udp: Option<crate::net::udp_watch::UdpWatch>,
+    /// Receiver: what the session listed, skipped and created so far, over
+    /// every connection (see `session::counts`).
+    pub(crate) counts: super::counts::LiveCounts,
 }
 
 impl Busy {
@@ -247,6 +250,9 @@ impl Busy {
                 .as_ref()
                 .and_then(|w| w.current())
                 .map(|u| u.to_wire()),
+            counts: Some(self.counts.get())
+                .filter(|c| !c.is_zero())
+                .map(|c| c.to_wire()),
         }
     }
 }

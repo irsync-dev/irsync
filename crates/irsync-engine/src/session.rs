@@ -8,6 +8,7 @@
 //! `sender`.
 
 mod control;
+mod counts;
 pub mod engine;
 mod events;
 pub mod family;

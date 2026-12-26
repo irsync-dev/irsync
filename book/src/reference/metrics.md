@@ -29,8 +29,8 @@ column.
 | `irsync_busy_microseconds_total` | microseconds | `activity` | Time spent per activity, summed over tasks: `walk`, `plan`, `hash`, `read`, `send`, `recv`, `write`, `place`, `delete`, `index_wait`, and `peer_wait`. See [Busy time and peer wait](#busy-time-and-peer-wait). |
 | `irsync_active_microseconds_total` | microseconds | `activity` | Wall time with at least one task doing each activity, without `peer_wait`, added when a session ends. |
 | `irsync_sessions_total` | count | `outcome` | Sessions ended: `ok`, `partial`, `failed`, `max_delete`. Counts connection attempts: a client session that reconnects counts `failed` and then `ok`. |
-| `irsync_files_total` | count | `result` | Regular files: `transferred`, or `skipped` because they were up to date. A session that fails still counts the files it `transferred`. What it skipped is counted by the connection that finishes the session. |
-| `irsync_entries_listed_total` | count | `kind` | Source entries listed: `regular`, `directory`, `symlink`, `special`. Counted when a session ends: one that fails counts none, and the connection that finishes it counts the listing. |
+| `irsync_files_total` | count | `result` | Regular files: `transferred`, or `skipped` because they were up to date. A session that fails still counts both. A file one connection transferred is not `skipped` when the session resumes. See [Sessions over several connections](#sessions-over-several-connections). |
+| `irsync_entries_listed_total` | count | `kind` | Source entries listed: `regular`, `directory`, `symlink`, `special`. Each entry once per session, also when a session that resumes lists again. See [Sessions over several connections](#sessions-over-several-connections). |
 | `irsync_literal_bytes_total` | bytes | | File data sent or received as literal chunk bytes. |
 | `irsync_matched_bytes_total` | bytes | | File data the receiver did not take from the sender (local copies, earlier progress, files already identical), counted when each file is placed; the sender counts what the receiver's acknowledgement reports. |
 | `irsync_hashed_bytes_total` | bytes | | Bytes the hashers read. |
@@ -38,7 +38,7 @@ column.
 | `irsync_disk_read_bytes_total` | bytes | | File data `irsync` read from disk. |
 | `irsync_disk_write_bytes_total` | bytes | | File data `irsync` wrote to disk. |
 | `irsync_wire_bytes_total` | bytes | `direction` | Bytes on the QUIC connection: `tx` or `rx`. Added once a second while a session runs, so a session that fails has counted them too. |
-| `irsync_created_entries_total` | count | | Entries created new at the destination: files, directories, symlinks and special files. A new file is also `transferred` in `irsync_files_total`. Counted when a session ends: one that fails counts none, and the connection that finishes it counts them. |
+| `irsync_created_entries_total` | count | | Entries created new at the destination: files, directories, symlinks and special files. A new file is also `transferred` in `irsync_files_total`. A session that fails counts what it created. See [Sessions over several connections](#sessions-over-several-connections). |
 | `irsync_failed_entries_total` | count | | Entries of any kind with at least one error, each once. Errors about the session as a whole, such as an incomplete listing or a refused deletion pass, are not counted. A session that fails counts none. |
 | `irsync_deleted_entries_total` | count | | Entries the receiver deleted, also in a session that fails later. The sending side counts what the receiver's heartbeats report, at most half a second behind. |
 | `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
@@ -72,6 +72,20 @@ series. The times use bounds from 1 ms to 5 min, and the sizes from 1 KiB to
 | `irsync_hash_queue_depth` | count | | Hash jobs waiting for a worker. |
 | `process_max_resident_memory_bytes` | bytes | | Peak resident set size. Always 0 on Windows. |
 | `process_open_fds` | count | | Open file descriptors. |
+
+## Sessions over several connections
+
+A session whose connection is lost carries on over a new one, and can take
+several. The entries listed, the files skipped and the entries created count
+the session, not its connections: each entry once, however many connections
+listed, skipped or made it.
+
+They are counted when a connection ends, finished or failed. Each side
+stores with the session what its metrics have counted so far, and the next
+connection adds only what goes beyond that. So a session that fails and is
+never resumed still counts what it did, and one that resumes and lists the
+whole tree again does not count it twice. The sending side counts what the
+receiver's heartbeats report, at most half a second behind.
 
 ## The buffer pool
 
