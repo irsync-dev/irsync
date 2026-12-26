@@ -52,6 +52,9 @@ the next release is prepared: then rename it to that version, such as
   longer leaves the metrics without its wire bytes, the files it transferred
   and the entries it deleted. `irsync_wire_bytes_total` now also moves once
   a second during a transfer, not only at its end. [#1155] [#1202]
+- On the sending side, `irsync_file_transfer_duration_seconds` and
+  `irsync_file_size_bytes` no longer get a sample for a file the receiver
+  found unchanged and left in place. [#1213]
 - `irsync_files_total` now counts regular files only, as `transferred` or
   `skipped`. Its `created` and `failed` values also counted directories and
   links, and moved to counters of their own: `irsync_created_entries_total`
