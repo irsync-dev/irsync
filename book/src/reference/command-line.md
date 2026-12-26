@@ -769,8 +769,7 @@ irsync serve [--setup] [--config PATH] [-v|-vv|-q]
 
 Runs the daemon and the web admin together, until it is stopped: for a
 container, where no service manager runs them. The container image runs
-`irsync serve --setup -vv` when you give it no command (see
-[Run the daemon in a container](../how-to/run-in-a-container.md)).
+`irsync serve --setup -vv` when you give it no command.
 
 It starts `irsync daemon` and `irsync web-admin` as two child processes,
 with the same `-v`, `-q` and `--config`. Their output becomes its own,
