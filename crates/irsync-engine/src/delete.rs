@@ -18,6 +18,9 @@
 //! - where macOS keeps a file's extended attributes in a file beside it
 //!   (`._NAME`), that one stays as long as `NAME` does, unless asked
 //!   otherwise (see [`DeletePass::keep_side_files`]);
+//! - where a volume lists a name in another Unicode form than it was made
+//!   with, a path that is the source's in another form stays (see
+//!   [`DeletePass::match_forms`]);
 //! - it stops at `max_delete` (rsync exit code 25);
 //! - on a dry run it only lists what it would delete.
 
@@ -29,6 +32,7 @@ use std::sync::Arc;
 
 use irsync_proto::v1::file_entry::Kind;
 
+use crate::fs::names::form_key;
 use crate::fs::paths::RelPath;
 use crate::fs::safe::{open_dir_beneath, split_last};
 use crate::fs::temp_name::is_temp_name;
@@ -86,6 +90,9 @@ pub struct DeletePass {
     trees: HashSet<Vec<u8>>,
     /// See [`DeletePass::keep_side_files`].
     keep_side_files: bool,
+    /// See [`DeletePass::match_forms`]: the claimed paths, each as its
+    /// [`form_key`]. `None` where a name is listed as it was made.
+    claimed: Option<HashSet<Vec<u8>>>,
     /// Bumped per path handled (the session's inactivity watchdogs read it).
     activity: Arc<AtomicU64>,
     /// Told (handled, total) before the first candidate and after each one.
@@ -127,6 +134,7 @@ impl DeletePass {
             kept: HashSet::new(),
             trees: HashSet::new(),
             keep_side_files: false,
+            claimed: None,
             activity: Arc::default(),
             progress: None,
             meter: None,
@@ -188,9 +196,9 @@ impl DeletePass {
 
     /// A destination path that must survive this pass whole: the path
     /// itself, everything below it and the directories above it. A new
-    /// name that the directory takes for this one protects it so, refused
-    /// (the destination keeps what it has of that entry instead of losing
-    /// both names) or written over it (they are one file). Holds whatever the delete mode and
+    /// name that is refused because the directory takes it for this one
+    /// protects it so: the destination keeps what it has of that entry
+    /// instead of losing both names. Holds whatever the delete mode and
     /// `delete_excluded`.
     pub fn protect_tree(&mut self, path: &RelPath) {
         self.protect(path);
@@ -217,6 +225,35 @@ impl DeletePass {
         self.keep_side_files = true;
     }
 
+    /// The volume may list a name in another Unicode form than it was made
+    /// with ([`Volume::rewrites_forms`](crate::platform::Volume::rewrites_forms)):
+    /// a candidate that is a path of the source in another form
+    /// ([`Self::claim`]) is that entry, and stays.
+    pub(crate) fn match_forms(&mut self) {
+        self.claimed = Some(HashSet::new());
+    }
+
+    /// Notes `path` as the source's, where this side's listing does not
+    /// have it as it is written there (see [`Self::match_forms`]).
+    pub(crate) fn claim(&mut self, path: &RelPath) {
+        // An ASCII path has one form.
+        if let Some(claimed) = self.claimed.as_mut().filter(|_| !is_ascii(path)) {
+            claimed.insert(form_key(path.as_bytes()));
+        }
+    }
+
+    /// Takes the claimed paths out of `candidates`.
+    fn without_claimed(&self, candidates: &mut Vec<(RelPath, Kind)>) {
+        if let Some(claimed) = self.claimed.as_ref().filter(|c| !c.is_empty()) {
+            candidates.retain(|(p, _)| is_ascii(p) || !claimed.contains(&form_key(p.as_bytes())));
+        }
+    }
+
+    /// Whether a candidate may have waited for its other form to come by.
+    pub(crate) fn waited_for_forms(&self) -> bool {
+        self.claimed.is_some() && self.candidates.iter().any(|(p, _)| !is_ascii(p))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.candidates.is_empty()
     }
@@ -231,8 +268,12 @@ impl DeletePass {
     /// neither `current` nor an ancestor of it, since listings are in path
     /// order and nothing below those candidates can still come. A `._NAME`
     /// to be kept with its `NAME` also waits until the merge is past that,
-    /// and it is known whether `NAME` goes. The rest stay here. The new pass shares this one's settings and protected
-    /// directories; `None` when nothing is ready.
+    /// and it is known whether `NAME` goes. Where names change form
+    /// ([`Self::match_forms`]), one that has several waits, with everything
+    /// below it, until the merge has left its directory: the source's form
+    /// may sort anywhere in that. The rest stay here. The new pass shares
+    /// this one's settings and protected directories; `None` when nothing is
+    /// ready.
     pub(crate) fn split_ready(&mut self, current: &RelPath) -> Option<DeletePass> {
         let under = |p: &RelPath| {
             let (c, p) = (current.as_bytes(), p.as_bytes());
@@ -241,10 +282,32 @@ impl DeletePass {
         let keep = self.keep_side_files;
         let waits =
             |p: &RelPath| keep && side_file_of(p).is_some_and(|of| of >= *current || under(&of));
-        let (ready, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.candidates)
+        let forms = self.claimed.is_some();
+        // The last candidate that lies below no other, and whether it waits
+        // for its other form. Below one that does not, nothing is the
+        // source's.
+        let mut top: Option<(RelPath, bool)> = None;
+        let mut form_waits = |p: &RelPath| {
+            if !forms {
+                return false;
+            }
+            if let Some((t, w)) = &top {
+                if p.as_bytes()
+                    .strip_prefix(t.as_bytes())
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+                {
+                    return *w;
+                }
+            }
+            let w = !is_ascii(p) && under(&p.parent());
+            top = Some((p.clone(), w));
+            w
+        };
+        let (mut ready, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.candidates)
             .into_iter()
-            .partition(|(p, _)| !under(p) && !waits(p));
+            .partition(|(p, _)| !form_waits(p) && !under(p) && !waits(p));
         self.candidates = pending;
+        self.without_claimed(&mut ready);
         if ready.is_empty() {
             return None;
         }
@@ -259,6 +322,8 @@ impl DeletePass {
             kept: self.kept.clone(),
             trees: self.trees.clone(),
             keep_side_files: self.keep_side_files,
+            // Those claimed are out already.
+            claimed: self.claimed.as_ref().map(|_| HashSet::new()),
             activity: self.activity.clone(),
             progress: self.progress.clone(),
             meter: self.meter.clone(),
@@ -322,7 +387,8 @@ impl DeletePass {
         let mut rep = DeleteReport::default();
         let mut count = self.spent;
         let mut parent: ParentCache = None;
-        let candidates = std::mem::take(&mut self.candidates);
+        let mut candidates = std::mem::take(&mut self.candidates);
+        self.without_claimed(&mut candidates);
         let total = candidates.len() as u64;
         let report = |handled: u64| {
             if let Some(p) = &self.progress {
@@ -400,6 +466,10 @@ impl DeletePass {
 /// The parent directory last opened by [`remove_one`]: candidates come
 /// deepest first in reverse path order, so siblings share it.
 type ParentCache = Option<(RelPath, Dir)>;
+
+fn is_ascii(path: &RelPath) -> bool {
+    path.as_bytes().is_ascii()
+}
 
 /// The path whose extended attributes macOS would keep in `path`, by its
 /// name: `a/NAME` for `a/._NAME`, and the root for `._.` in it (a volume's
@@ -884,6 +954,64 @@ mod tests {
         assert!(p.split_ready(&rel("m")).is_none());
         assert!(p.split_ready(&rel("m/x")).is_none());
         assert_eq!(p.split_ready(&rel("n")).unwrap().candidates.len(), 1);
+    }
+
+    fn candidates(p: &DeletePass) -> Vec<&str> {
+        let bytes = p.candidates.iter().map(|(p, _)| p.as_bytes());
+        bytes.map(|b| std::str::from_utf8(b).unwrap()).collect()
+    }
+
+    /// Where names change form, a candidate that is the source's in another
+    /// form stays, and what only the destination has goes, below an
+    /// accented directory too.
+    #[tokio::test]
+    async fn a_claimed_path_stays_in_any_form() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("e\u{301}")).unwrap();
+        for f in ["e\u{301}/kept", "e\u{301}/old", "o\u{301}"] {
+            std::fs::write(t.path().join(f), b"x").unwrap();
+        }
+        let mut p = pass(None, false, false);
+        p.match_forms();
+        p.plan(rel("e\u{301}"), Kind::Directory);
+        p.plan(rel("e\u{301}/kept"), Kind::Regular);
+        p.plan(rel("e\u{301}/old"), Kind::Regular);
+        p.plan(rel("o\u{301}"), Kind::Regular);
+        p.claim(&rel("\u{e9}"));
+        p.claim(&rel("\u{e9}/kept"));
+        let rep = p.execute(t.path().to_path_buf(), false).await.unwrap();
+        assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+        assert_eq!(rep.deleted, [rel("e\u{301}/old"), rel("o\u{301}")]);
+        assert!(t.path().join("e\u{301}/kept").exists());
+    }
+
+    /// `--delete-during`: an accented candidate waits, with all below it,
+    /// until the merge has left its directory, as the source's form may
+    /// still come by. Others do not wait, nor does an accented one below a
+    /// directory the source does not have.
+    #[test]
+    fn split_ready_waits_for_other_forms() {
+        let mut p = pass(None, false, false);
+        p.match_forms();
+        for (path, kind) in [
+            ("a/b", Kind::Directory),
+            ("a/b/e\u{301}", Kind::Regular),
+            ("a/e\u{301}", Kind::Directory),
+            ("a/e\u{301}/x", Kind::Regular),
+            ("a/f", Kind::Regular),
+        ] {
+            p.plan(rel(path), kind);
+        }
+        let ready = p.split_ready(&rel("a/z")).unwrap();
+        assert_eq!(candidates(&ready), ["a/b", "a/b/e\u{301}", "a/f"]);
+        assert!(p.split_ready(&rel("a/z/y")).is_none());
+        p.claim(&rel("a/\u{e9}"));
+        let ready = p.split_ready(&rel("b")).unwrap();
+        assert!(ready.waited_for_forms());
+        assert_eq!(candidates(&ready), ["a/e\u{301}/x"]);
+        // At the top, until the listings end.
+        p.plan(rel("e\u{301}"), Kind::Regular);
+        assert!(p.split_ready(&rel("z")).is_none());
     }
 
     #[tokio::test]

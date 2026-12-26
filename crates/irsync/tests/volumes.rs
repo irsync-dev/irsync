@@ -339,72 +339,160 @@ async fn a_case_pair_onto_refs_exfat_and_fat32() {
     }
 }
 
-/// A name with an accent onto exFAT and FAT32 on macOS, which lists it in
-/// another Unicode form (NFD) than it was made with (NFC). The next run
-/// with `--delete` takes the listed name for the source's own: no error,
-/// and nothing is lost, in any mode. A source with both forms: the second
-/// fails, on both runs.
+/// An HFS+ volume in a disk image of its own, detached when dropped.
+#[cfg(target_os = "macos")]
+struct HfsVolume {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(target_os = "macos")]
+impl HfsVolume {
+    fn new() -> HfsVolume {
+        let v = HfsVolume {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let image = v.dir.path().join("hfs.dmg");
+        let hdiutil = |args: &[&str], p: &Path| {
+            let out = std::process::Command::new("/usr/bin/hdiutil")
+                .args(args)
+                .arg(p)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "hdiutil {args:?}: {out:?}");
+        };
+        hdiutil(&["create", "-quiet", "-size", "20m", "-fs", "HFS+"], &image);
+        let at = v.mount();
+        fs::create_dir(&at).unwrap();
+        let at = at.to_str().unwrap();
+        hdiutil(
+            &["attach", "-quiet", "-nobrowse", "-mountpoint", at],
+            &image,
+        );
+        v
+    }
+
+    fn mount(&self) -> PathBuf {
+        self.dir.path().join("mnt")
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for HfsVolume {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-quiet", "-force"])
+            .arg(self.mount())
+            .status();
+    }
+}
+
+/// Names with an accent onto HFS+, exFAT and FAT32 on macOS, which list
+/// them in another Unicode form (NFD) than they were made with (NFC). The
+/// next run takes each listed name for the source's own (#1194): it sends
+/// nothing and deletes nothing, in any mode; what only the destination has
+/// goes, and a changed file is updated. A source with both forms: the
+/// second fails, on both runs.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_accent_onto_exfat_and_fat32() {
+async fn an_accent_onto_hfs_exfat_and_fat32() {
     const NFC: &str = "\u{e9}t\u{e9}";
     const NFD: &str = "e\u{301}te\u{301}";
-    for (fs, base) in test_volumes() {
-        for mode in ["--delete-before", "--delete-during", "--delete-after"] {
+    // This one sorts before its NFD form, the other after.
+    const GREEK: (&str, &str) = ("\u{3ac}", "\u{3b1}\u{301}");
+    let hfs = HfsVolume::new();
+    let mut volumes = test_volumes();
+    volumes.push(("HFS+", hfs.mount()));
+    for (fs, base) in volumes {
+        for mode in [
+            "--no-delete",
+            "--delete-before",
+            "--delete-during",
+            "--delete-after",
+        ] {
+            let extra: &[&str] = if mode == "--no-delete" { &[] } else { &[mode] };
             let h = Harness::new_in(&base).await;
             let src = tempfile::tempdir().unwrap();
             fs::create_dir(src.path().join(NFC)).unwrap();
             fs::write(src.path().join(NFC).join(NFC), b"inside").unwrap();
+            fs::write(src.path().join(NFC).join("plain"), b"plain").unwrap();
             fs::write(src.path().join(format!("{NFC}.txt")), b"text").unwrap();
-            for run in 1..=3 {
+            fs::write(src.path().join(GREEK.0), b"greek").unwrap();
+            let want = |text: &str| {
+                let mut v = vec![
+                    (format!("{NFD}.txt"), text.as_bytes().to_vec()),
+                    (format!("{NFD}/{NFD}"), b"inside".to_vec()),
+                    (format!("{NFD}/plain"), b"plain".to_vec()),
+                    (GREEK.1.to_string(), b"greek".to_vec()),
+                ];
+                v.sort();
+                v
+            };
+            // Files sent and entries deleted, for each run.
+            for (run, sent, deleted) in [(1, 4, 0), (2, 0, 0), (3, 0, 2), (4, 1, 0), (5, 0, 0)] {
+                let what = format!("{fs} {mode} {run}");
+                let deletes = !extra.is_empty();
+                if run == 3 && deletes {
+                    fs::write(h.export.path().join(NFD).join("old"), b"old").unwrap();
+                    fs::write(h.export.path().join("o\u{301}"), b"old").unwrap();
+                }
+                if run == 4 {
+                    fs::write(src.path().join(format!("{NFC}.txt")), b"new text").unwrap();
+                }
                 let side = Harness::side_for(src.path(), h.client_state.path());
-                let out = within60(h.run_side(&opts(&[mode]), Flow::Push, side))
+                let out = within60(h.run_side(&opts(extra), Flow::Push, side))
                     .await
                     .expect("session");
-                assert!(out.errors.is_empty(), "{fs} {mode} {run}: {:?}", out.errors);
-                let held: Vec<_> = files(h.export.path())
+                assert!(out.errors.is_empty(), "{what}: {:?}", out.errors);
+                assert_eq!(out.files_transferred, sent, "{what}");
+                let deleted = if deletes { deleted } else { 0 };
+                assert_eq!(out.deleted.len(), deleted, "{what}: {:?}", out.deleted);
+                if run > 1 {
+                    assert_eq!(out.created, 0, "{what}");
+                }
+                let mut held: Vec<_> = files(h.export.path())
                     .into_iter()
                     .map(|(p, b, _)| (p, b))
                     .collect();
-                assert_eq!(
-                    held,
-                    [
-                        (format!("{NFD}.txt"), b"text".to_vec()),
-                        (format!("{NFD}/{NFD}"), b"inside".to_vec()),
-                    ],
-                    "{fs} {mode} {run}"
-                );
+                held.sort();
+                let text = if run >= 4 { "new text" } else { "text" };
+                assert_eq!(held, want(text), "{what}");
             }
         }
-        let h = Harness::new_in(&base).await;
-        let src = tempfile::tempdir().unwrap();
-        fs::write(src.path().join(NFD), b"nfd").unwrap();
-        for run in 1..=2 {
-            let mut side = Harness::side_for(src.path(), h.client_state.path());
-            side.hooks.inject_listing = Some(std::sync::Arc::new(|e| {
-                if e.path != NFD.as_bytes() {
-                    return Vec::new();
-                }
-                let mut other = e.clone();
-                other.path = NFC.as_bytes().to_vec();
-                vec![other]
-            }));
-            let out = within60(h.run_side(&opts(&["--delete"]), Flow::Push, side))
-                .await
-                .expect("session");
-            let got: Vec<_> = out
-                .errors
-                .iter()
-                .map(|(p, m)| (p.as_bytes().to_vec(), m.clone()))
-                .collect();
-            assert_eq!(
-                got,
-                [(
-                    NFC.as_bytes().to_vec(),
-                    format!("receiver: differs only by Unicode form from {NFD}")
-                )],
-                "{fs} {run}"
-            );
+        // The form that sorts first arrives, whichever the volume lists.
+        for (first, second) in [(NFD, NFC), GREEK] {
+            let h = Harness::new_in(&base).await;
+            let src = tempfile::tempdir().unwrap();
+            fs::write(src.path().join(first), b"first").unwrap();
+            for run in 1..=2 {
+                let mut side = Harness::side_for(src.path(), h.client_state.path());
+                side.hooks.inject_listing = Some(std::sync::Arc::new(|e| {
+                    if e.path != first.as_bytes() {
+                        return Vec::new();
+                    }
+                    let mut other = e.clone();
+                    other.path = second.as_bytes().to_vec();
+                    vec![other]
+                }));
+                let out = within60(h.run_side(&opts(&["--delete"]), Flow::Push, side))
+                    .await
+                    .expect("session");
+                let got: Vec<_> = out
+                    .errors
+                    .iter()
+                    .map(|(p, m)| (p.as_bytes().to_vec(), m.clone()))
+                    .collect();
+                assert_eq!(
+                    got,
+                    [(
+                        second.as_bytes().to_vec(),
+                        format!("receiver: differs only by Unicode form from {first}")
+                    )],
+                    "{fs} {run}"
+                );
+                let held = files(h.export.path());
+                assert_eq!(held.len(), 1, "{fs} {run}: {held:?}");
+                assert_eq!(held[0].1, b"first", "{fs} {run}");
+            }
         }
     }
 }

@@ -170,6 +170,15 @@ pub fn same_but_form(a: &[u8], b: &[u8]) -> bool {
     same_name(a, b, forms)
 }
 
+/// A key for a name or path that is the same for all its Unicode forms.
+pub(crate) fn form_key(name: &[u8]) -> Vec<u8> {
+    let forms = Folding {
+        case: false,
+        forms: true,
+    };
+    name_key(name, forms)
+}
+
 /// `c` with its case folded in full, as APFS does: `ß` and `ẞ` become
 /// `ss`. A dotless `ı` stays apart from `i`, whose uppercase it shares.
 fn fold_full(c: char) -> impl Iterator<Item = char> {
