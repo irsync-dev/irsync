@@ -2129,9 +2129,9 @@ fn setup_waits_for_the_new_daemons_own_lock_record() {
         "FAKE_SERVICE_SLOW_LOCK".into(),
         lock.to_str().unwrap().into(),
     ));
-    ok(&w.on_server(&["setup", "--client=no", "--daemon=yes"]));
+    let err = ok(&w.on_server(&["setup", "--client=no", "--daemon=yes"]));
     assert!(!alive(old), "the background daemon {old} still runs");
-    assert_eq!(Some(w.lock_pid()), w.service_pid());
+    assert_eq!(Some(w.lock_pid()), w.service_pid(), "{err}");
 }
 
 #[test]
