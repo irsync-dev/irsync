@@ -504,11 +504,12 @@ pub(super) fn spawn_reader<P: CtrlFrame + crate::net::tap::WireMsg>(
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
     scan: Arc<PeerScan>,
+    tally: Arc<super::engine::Tally>,
     tap: StreamTap,
     scope: &super::span_scope::SpanScope,
 ) -> JoinHandle<()> {
     scope.spawn(read_control::<P, _>(
-        recv, events, bytes, bus, activity, progress, scan, tap,
+        recv, events, bytes, bus, activity, progress, scan, tally, tap,
     ))
 }
 
@@ -546,6 +547,7 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
     activity: Arc<std::sync::atomic::AtomicU64>,
     progress: Arc<std::sync::atomic::AtomicBool>,
     scan: Arc<PeerScan>,
+    tally: Arc<super::engine::Tally>,
     tap: StreamTap,
 ) {
     let mut recv = Counted {
@@ -595,6 +597,12 @@ async fn read_control<P: CtrlFrame + crate::net::tap::WireMsg, R: tokio::io::Asy
                     if h.skipped_bytes > 0 {
                         bus.emit(Event::PeerSkipped(h.skipped_bytes));
                     }
+                    // Only a receiver deletes: what it removed on this
+                    // connection, which a sender whose session fails
+                    // would otherwise never count (#1202).
+                    tally
+                        .deleted
+                        .fetch_max(h.deleted_here, std::sync::atomic::Ordering::Relaxed);
                     if h.deleted_count > 0 || h.delete_total > 0 {
                         bus.emit(Event::Delete {
                             party: Party::Peer,
@@ -1516,6 +1524,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
             StreamTap::off(),
         ));
         let ev = rx.recv().await.expect("an event");
@@ -1600,6 +1609,7 @@ mod tests {
             activity.clone(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
             StreamTap::off(),
         ));
         // The length prefix of a 400 KB frame and the first part of its body.
@@ -1634,6 +1644,7 @@ mod tests {
                 Arc::default(),
                 progress.clone(),
                 Arc::default(),
+                Arc::default(),
                 StreamTap::off(),
             ));
             let hb = ReceiverFrame {
@@ -1652,6 +1663,43 @@ mod tests {
                 "received_bytes {received_bytes}"
             );
         }
+    }
+
+    /// A receiver's heartbeat tells the sender what it deleted on this
+    /// connection: the sender's count for its metrics should the session
+    /// fail (#1202). It never goes back, and a heartbeat without it changes
+    /// nothing.
+    #[tokio::test]
+    async fn a_heartbeat_carries_the_deletions_of_this_connection() {
+        use irsync_proto::v1::Heartbeat;
+        let (mut w, r) = tokio::io::duplex(1 << 16);
+        let (tx, _rx) = PeerTx::channel(&super::super::SideHooks::default());
+        let tally: Arc<super::super::engine::Tally> = Arc::default();
+        let reader = tokio::spawn(read_control::<ReceiverFrame, _>(
+            r,
+            tx,
+            Arc::default(),
+            super::super::EventBus::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            tally.clone(),
+            StreamTap::off(),
+        ));
+        for deleted_here in [3, 7, 0] {
+            let hb = ReceiverFrame {
+                msg: Some(receiver_frame::Msg::Heartbeat(Heartbeat {
+                    // The whole session's count is not this connection's.
+                    deleted_count: 100,
+                    deleted_here,
+                    ..Heartbeat::default()
+                })),
+            };
+            crate::net::frame::write_msg(&mut w, &hb).await.unwrap();
+        }
+        drop(w);
+        reader.await.unwrap();
+        assert_eq!(tally.deleted.load(std::sync::atomic::Ordering::Relaxed), 7);
     }
 
     #[test]

@@ -701,6 +701,7 @@ impl Receiver {
             status: status as i32,
             message,
             matched: 0,
+            in_place: false,
         }));
     }
 
@@ -1502,6 +1503,7 @@ impl Receiver {
                     status: Status::Done as i32,
                     message: String::new(),
                     matched,
+                    in_place: placed.as_ref().is_some_and(|f| f.identical),
                 }));
                 drop(placed);
             }
