@@ -6,7 +6,10 @@ new device pastes its code.
 
 ## 1. Make the invite
 
-On a machine with `admin = "rw"` on the server (see
+In the server's web admin panel, choose **Make a code** on **Connect a
+device** (see
+[Manage a server with the web admin panel](web-admin-panel.md#4-connect-a-device)).
+Or, on a machine with `admin = "rw"` on the server (see
 [Manage a server from your client](remote-admin.md)), name the exports the
 new device may use and how:
 

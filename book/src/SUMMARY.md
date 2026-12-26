@@ -15,6 +15,7 @@
 - [Pair a new device with a code](how-to/pair-with-a-code.md)
 - [Change exports and settings](how-to/change-exports.md)
 - [Manage a server from your client](how-to/remote-admin.md)
+- [Manage a server with the web admin panel](how-to/web-admin-panel.md)
 - [Connect directly or through a relay](how-to/direct-and-relay.md)
 - [Seed the index](how-to/seed-the-index.md)
 - [Clean up state](how-to/clean-up.md)

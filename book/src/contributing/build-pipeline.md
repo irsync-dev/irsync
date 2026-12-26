@@ -443,7 +443,7 @@ fb: "fuzz-build (Linux)" {
 | `script-tests` | the tests of `workflows` alone, for Windows | when the change touches `.github/`, `tools/` or `packaging/`, as `windows-scripts` |
 | `shell-scripts` | shellcheck findings in any shell script | always, as a step of `workflows` |
 | `fuzz-build` | a fuzz target that no longer compiles, or a fixed crash that is back | when code changed |
-| `web-app` | a web admin page in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
+| `web-app` | a web admin panel in `crates/irsync-web/app` that is not what `web/` builds to; lint, test and dependency findings in `web/` | when code changed |
 | `release-build` | a broken release build or archive | when a pull request touches what it is made from; on `main`, after every push with code |
 | `fuzz` | new crashes, from a longer run (`FUZZ_SECONDS`) | no: nightly |
 | `miri` | undefined behaviour in the code Miri can run (`MIRI_PACKAGES`) | no: nightly |

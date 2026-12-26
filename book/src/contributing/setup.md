@@ -82,7 +82,7 @@ checks other things; see [Windows](#windows).
   out of date, and `tools/ci.sh check` fails. Without that pandoc
   (FreeBSD has no download) the comparison is skipped, and CI makes it.
 - **dx, npm and the `wasm32-unknown-unknown` target**, for the web
-  admin's page (ADR-0059). Its source is the workspace in
+  admin panel (ADR-0059). Its source is the workspace in
   [`web/`](../../../web), and the built page is checked in under
   [`crates/irsync-web/app`](../../../crates/irsync-web/app), so a build of
   irsync needs none of them. After a change under `web/`, or to the

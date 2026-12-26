@@ -427,8 +427,8 @@ the value can be changed back later the same way.
 | `irsync update` | Update irsync on this machine, or on a server over ssh. See [irsync update](#irsync-update). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
-| `irsync web-admin` | Run the web admin of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
-| `irsync serve` | Run the daemon and the web admin together, as in a container. See [irsync serve](#irsync-serve). |
+| `irsync web-admin` | Run the web admin panel of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
+| `irsync serve` | Run the daemon and the web admin panel together, as in a container. See [irsync serve](#irsync-serve). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
@@ -565,12 +565,12 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   the background, until the machine reboots. On a CPU without AES
   instructions it also sets [`ciphers = "chacha20"`](configuration.md#ciphers)
   in the config file, unless `ciphers` is there already.
-- **As the web admin's host** (`--web-admin=yes`, never asked) it makes the
-  web admin's key, `web_admin_ed25519` beside the config, when there is
+- **As the web admin panel's host** (`--web-admin=yes`, never asked) it
+  makes the panel's key, `web_admin_ed25519` beside the config, when there is
   none, and lets that key manage this daemon: a client `web-admin` with
   `admin = "rw"` and no exports. It needs the daemon role too. A client
   named `web-admin` with another key is left alone, and setup stops.
-  It also makes a self-signed certificate for the page, when there is
+  It also makes a self-signed certificate for the panel, when there is
   none, and starts [`irsync web-admin`](#irsync-web-admin) as a user
   service beside the daemon's. Until a password is set, it ends with the
   lines that say where to finish the setup. With no service manager, or
@@ -586,9 +586,9 @@ what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away:
 `--daemon=no` stops the daemon and removes the service file irsync wrote.
 `--client=no` and `--daemon=no` never remove a key. `--web-admin=no`
-stops the web admin and removes its service, the `web-admin` client, the
-web admin's key and password, and the certificate irsync made for it;
-while the web admin stays, `--daemon=no` is refused. On Windows
+stops the web admin panel and removes its service, the `web-admin` client, the
+web admin panel's key and password, and the certificate irsync made for it;
+while the web admin panel stays, `--daemon=no` is refused. On Windows
 `--daemon=yes` is refused: the daemon runs there, but you start it
 yourself with `irsync daemon`, as irsync cannot set it up as a service
 yet.
@@ -597,17 +597,17 @@ It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
 `client`, `daemon` or `web-admin`, a space, then the `EndpointId`. A new client key is
 encrypted with `--passphrase-file` when that is given; the daemon's key never
-is, nor is the web admin's, since a service starts them with no one to type
+is, nor is the panel's, since a service starts them with no one to type
 a passphrase.
 
 | Flag | Meaning |
 | --- | --- |
 | `--client=yes\|no` | Set this machine up as a client, or not. Asked when not given. |
 | `--daemon=yes\|no` | Run a daemon here, or stop the one irsync set up. Asked when not given. |
-| `--web-admin=yes\|no` | Let a web admin manage this machine's daemon: its key and its `web-admin` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
-| `--reset-web-password` | Forget the web admin's password. A running web admin is restarted and prints a new one-time code; the page then asks for a new password. |
+| `--web-admin=yes\|no` | Let a web admin panel manage this machine's daemon: its key and its `web-admin` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
+| `--reset-web-password` | Forget the web admin panel's password. A running web admin panel is restarted and prints a new one-time code; the panel then asks for a new password. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
-| `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin. |
+| `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin panel. |
 
 ### irsync update
 
@@ -704,16 +704,16 @@ change to the `[daemon]` settings.
 irsync web-admin [--config PATH] [--listen ADDR] [-q]
 ```
 
-Serves the page for managing the daemon on this machine, until it is
-interrupted. `irsync setup --web-admin=yes` sets it up and runs it as a
-user service; this is the command that service runs. It reaches the daemon
+Serves the web admin panel, an app in the browser for managing the daemon
+on this machine, until it is interrupted. `irsync setup --web-admin=yes`
+sets it up and runs it as a user service; this is the command that service runs. It reaches the daemon
 over the admin service with its own key, as the client `web-admin`, at
 the loopback address in the daemon's `daemon.addr`.
 
 It serves HTTPS with the certificate in `[web_admin] cert`, on
 `[web_admin] listen` (port 8443 on every address by default). Plain HTTP
 (`tls = false`) only works on a loopback address, for a proxy of your own
-in front. It refuses to start without the web admin's key or certificate,
+in front. It refuses to start without the web admin panel's key or certificate,
 and says to run `irsync setup --web-admin=yes`.
 
 When no password is set yet, it prints where to finish the setup:
@@ -725,17 +725,17 @@ Finish setup at https://mynas:8443/
 ```
 
 The browser warns about the certificate, since irsync made it itself;
-the fingerprint lets you check that the page is this web admin's. The page
+the fingerprint lets you check that it is this machine's panel. The panel
 asks for the code, then for a password of at least 12 characters. The code
 works until a password is set. Each start without a password makes a new
 code. The password is kept as an argon2 hash in `web_admin_password`,
-beside the web admin's key, never in `irsync.toml`.
+beside the web admin panel's key, never in `irsync.toml`.
 `irsync setup --reset-web-password` forgets it.
 
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
-the web admin restarts. After a wrong code or password, an address waits 1
+the web admin panel restarts. After a wrong code or password, an address waits 1
 second before its next try counts, then 2, 4 and so on, up to an hour.
-Logged in, the page has four sections:
+Logged in, the panel has four sections:
 
 - **Folders**: share a folder (typed, or picked from the server's
   folders), set it read-only or to index when the daemon starts, rename
@@ -744,17 +744,17 @@ Logged in, the page has four sections:
 - **Devices**: the clients the daemon knows, with their ids, the folders
   each may use, and their rights: `admin`, every folder, and any path
   when `daemon.allow_all_paths` is on. Rename or remove a device; removing
-  it also takes away its access to folders. The web admin's own entry is
-  marked, and the page can neither remove it nor take its `admin = "rw"`.
+  it also takes away its access to folders. The web admin panel's own entry is
+  marked, and the panel can neither remove it nor take its `admin = "rw"`.
 - **Connect a device**: make a one-time code that gives a new device the
-  folders picked, for 1 hour, 1 day or 7 days. The page shows the code
+  folders picked, for 1 hour, 1 day or 7 days. The panel shows the code
   once, with the command to run on the new device
   (`irsync pair --code CODE`), and lists the open codes to cancel.
 - **Indexing**: start indexing a folder, and see how the latest run of
-  each went. A run goes on when the page is closed.
+  each went. A run goes on when the panel is closed.
 
 Each change is one change on the daemon, as with `irsync remote`; when the
-daemon refuses one, the page says why.
+daemon refuses one, the panel says why.
 
 | Flag | Meaning |
 | --- | --- |
@@ -767,7 +767,7 @@ daemon refuses one, the page says why.
 irsync serve [--setup] [--config PATH] [-v|-vv|-q]
 ```
 
-Runs the daemon and the web admin together, until it is stopped: for a
+Runs the daemon and the web admin panel together, until it is stopped: for a
 container, where no service manager runs them. The container image runs
 `irsync serve --setup -vv` when you give it no command.
 
@@ -790,13 +790,13 @@ each gets SIGTERM and 10 seconds to finish, then is killed. `irsync serve`
 then exits 0. SIGHUP goes on to the daemon, which re-reads its settings,
 as `docker kill -s HUP` expects.
 
-It refuses to start when the daemon or the web admin has no key, or when
+It refuses to start when the daemon or the web admin panel has no key, or when
 a daemon already runs with this config. It refuses to run as root, and on
 Windows.
 
 | Flag | Meaning |
 | --- | --- |
-| `--setup` | First set up the daemon and the web admin where they are not yet, as `irsync setup --daemon=yes --web-admin=yes` does: their keys, the `web-admin` client and the web admin's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --web-admin=yes` does: their keys, the `web-admin` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
 | `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
 ### irsync index
