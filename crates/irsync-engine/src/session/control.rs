@@ -1077,8 +1077,9 @@ fn list_single(
     sum
 }
 
-/// Deletes session `id`'s row: the session finished.
-pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
+/// Deletes session `id`'s row: the session finished. A failure is logged
+/// here; it is returned for the caller that wants to tell it on.
+pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) -> io::Result<()> {
     let res = tokio::task::spawn_blocking(move || {
         index
             .lock()
@@ -1089,9 +1090,10 @@ pub(super) async fn forget_session(index: IndexHandle, id: [u8; 16]) {
     .await
     .map_err(io::Error::other)
     .and_then(|r| r);
-    if let Err(e) = res {
+    if let Err(e) = &res {
         tracing::warn!(error = %e, "removing the finished session failed");
     }
+    res.map(|_| ())
 }
 
 /// Keeps the session row in the index current, writing at most every 2 s.
@@ -1317,7 +1319,7 @@ impl Persister {
             self.flush().await;
             return;
         }
-        forget_session(self.index.clone(), self.rec.id).await;
+        let _ = forget_session(self.index.clone(), self.rec.id).await;
         self.dirty = false;
     }
 

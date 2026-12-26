@@ -245,7 +245,14 @@ async fn a_push_lost_at_session_done_resumes() {
         let h = Harness::new().await;
         twenty_files(h.src(Flow::Push));
         let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        h.daemon.hooks.lock().unwrap().drop_at_done = Some(armed.clone());
+        // Why the daemon kept a record, to show should it keep the wrong
+        // one (#1219).
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let mut hooks = h.daemon.hooks.lock().unwrap();
+            hooks.drop_at_done = Some(armed.clone());
+            hooks.kept = Some(kept.clone());
+        }
         let (out, reconnects) = h
             .run_reconnect(&opts, Flow::Push, fast(), h.local_side())
             .await;
@@ -259,7 +266,14 @@ async fn a_push_lost_at_session_done_resumes() {
         assert!(out.errors.is_empty(), "{:?}", out.errors);
         assert_trees_equal(h.local.path(), h.export.path(), &opts.preserve);
         // The resumed connection ended cleanly: the daemon forgot it.
-        assert!(stored(&h).is_empty(), "the finished session was kept");
+        // The first connection keeps it, lost at its end; the second must not.
+        let kept = kept.lock().unwrap();
+        assert!(
+            stored(&h).is_empty(),
+            "the finished session was kept; the daemon kept a record {} times: {kept:#?}",
+            kept.len()
+        );
+        assert_eq!(kept.len(), 1, "{kept:#?}");
     })
     .await;
 }
