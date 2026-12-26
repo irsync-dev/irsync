@@ -574,6 +574,8 @@ browse_roots
   it, the daemon account's home. Folders under them, links followed, and
   nothing else. An empty list turns the picker off. It never shows irsync's
   own folders, a folder that holds them, or anything in the state directory.
+  In a container (IRSYNC_CONTAINER=1) without this key, the picker starts at
+  the folders mounted from outside instead, and shows only folders on them.
 
 Do not run it as root:
 https://irsync.org/book/how-to/run-the-daemon#do-not-run-it-as-root

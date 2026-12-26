@@ -26,6 +26,11 @@ COPY --chown=65532:65532 --chmod=0700 volumes/ /
 ENV XDG_CONFIG_HOME=/config \
     XDG_STATE_HOME=/state
 
+# Tells irsync it runs in a container: it then exports only folders mounted
+# from outside, whose files outlive the container, and its folder picker
+# starts at them (#1199).
+ENV IRSYNC_CONTAINER=1
+
 USER 65532:65532
 WORKDIR /data
 

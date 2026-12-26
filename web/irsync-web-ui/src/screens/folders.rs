@@ -269,7 +269,11 @@ fn Picker(path: Signal<String>, picking: Signal<bool>) -> Element {
                             }
                             button { class: "btn btn-outline h-11", r#type: "button", onclick: move |_| picking.set(false), "Close" }
                         }
-                        if entries.is_empty() {
+                        if entries.is_empty() && here.is_empty() {
+                            p { class: "text-muted",
+                                "No folder to start from. If the server runs in a container, mount a folder from the host into it, such as /data/photos, and start the container again."
+                            }
+                        } else if entries.is_empty() {
                             p { class: "text-muted", "No folders inside." }
                         }
                         ul {

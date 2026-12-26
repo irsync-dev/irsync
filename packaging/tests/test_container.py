@@ -145,6 +145,10 @@ class DockerfileTests(unittest.TestCase):
         self.assertIn("XDG_CONFIG_HOME=/config", self.text)
         self.assertIn("XDG_STATE_HOME=/state", self.text)
 
+    def test_tells_irsync_it_runs_in_a_container(self):
+        # #1199: only folders mounted from outside are exported.
+        self.assertIn("ENV IRSYNC_CONTAINER=1", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

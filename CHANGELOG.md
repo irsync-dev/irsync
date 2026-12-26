@@ -41,6 +41,13 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- In the container image, irsync now exports only folders mounted from
+  outside the container. A folder in the container's own files was lost
+  when the container was replaced, as on an upgrade. `export add` now
+  refuses such a folder and says to mount one, the daemon no longer serves
+  one already in the config, and it warns at start when `/config` or
+  `/state` is not mounted. [#1199]
+
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred
   and the entries it deleted. `irsync_wire_bytes_total` now also moves once

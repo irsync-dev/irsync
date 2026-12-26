@@ -572,8 +572,19 @@ fn answer(
                 .map_err(|e| cannot_read(path, &e))
                 .ok()?;
             let own = irsync_engine::manage::own_folders::OwnFolders::of(path, &config.settings);
-            let roots = &config.settings.daemon.browse_roots;
-            match crate::manage::folders::list(&f.path, roots, home, &own) {
+            let d = &config.settings.daemon;
+            // In a container, the mounts from outside, unless the file
+            // names roots (#1199).
+            let roots: Vec<std::path::PathBuf> = match own.container() {
+                Some(mounts) if !d.browse_roots_set => mounts
+                    .points()
+                    .iter()
+                    .filter(|p| own.conflict(p).is_none())
+                    .cloned()
+                    .collect(),
+                _ => d.browse_roots.clone(),
+            };
+            match crate::manage::folders::list(&f.path, &roots, home, &own) {
                 Ok(folders) => admin_reply::Msg::Folders(folders),
                 Err(message) => refused(Code::BadPath, message),
             }

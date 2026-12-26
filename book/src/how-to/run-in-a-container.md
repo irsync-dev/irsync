@@ -49,7 +49,15 @@ It uses three folders, which you mount from outside:
 [Files and state](../reference/files-and-state.md), set with
 `XDG_CONFIG_HOME=/config` and `XDG_STATE_HOME=/state`. Keep both: without
 `/config` the daemon gets a new key, and every client loses it; without
-`/state` an interrupted sync starts again from scratch.
+`/state` an interrupted sync starts again from scratch. The daemon warns
+at start when either is not mounted.
+
+Mount each folder you want to sync from the host, under `/data`. A
+folder that is not mounted lives in the container's own files, which are
+lost when the container is replaced, as on every upgrade. So irsync
+exports only folders on a mount: `export add` refuses any other, and the
+web admin's folder picker shows only those. The image tells irsync it
+runs in a container with `IRSYNC_CONTAINER=1`.
 
 ## Set it up
 
