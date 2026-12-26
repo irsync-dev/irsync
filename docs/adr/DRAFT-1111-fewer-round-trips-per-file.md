@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:perf`, `area:protocol`
 - **Issues:** [#1111](https://github.com/irsync-dev/irsync/issues/1111), part of [#538](https://github.com/irsync-dev/irsync/issues/538)
-- **Pull requests:** none yet
+- **Pull requests:** step 1: [#1181](https://github.com/irsync-dev/irsync/pull/1181)
 - **Supersedes:** none. Changes the per-file exchange in
   `book/src/reference/protocol.md` and needs a new protocol version.
 
@@ -391,6 +391,40 @@ once), so later steps take 5 runs with loss. The numbers in Context are
 older, from 128 streams and other builds; these replace them for comparing
 steps.
 
+**Step 1** ([#1181](https://github.com/irsync-dev/irsync/pull/1181)), measured
+on eowyn on 2026-12-25, without loss:
+
+| On `test-far`, receiver on one CPU | Baseline | With step 1 |
+| --- | --- | --- |
+| One 2.48 GB file | 48.4 s | 43 s |
+| `/usr` | 86.5 s | 56.5 s (49.1–56.8) |
+| `/usr` against the file | 1.79× | **1.30×** |
+
+Without loss, step 1 meets the design's target.
+
+With loss, `test-far-loss` cannot compare steps. The one large file alone took
+anywhere from 59 to 961 s, and the same seed gave 62 s once and 353 s the next
+time. After a burst of losses, BBR can get stuck with a small window for
+minutes
+([#1167](https://github.com/irsync-dev/irsync/issues/1167)). So step 1 was
+compared on `test-far-loss-even`
+([#1185](https://github.com/irsync-dev/irsync/pull/1185)): the same link
+losing 1% of the packets one at a time. Both builds had that profile added,
+and they ran 5 rounds, taking turns:
+
+| On `test-far-loss-even`, 5 runs each | Before step 1 | With step 1 |
+| --- | --- | --- |
+| One 2.48 GB file | 47.0 s (46.2–74.2) | 61.8 s (47.5–168.3) |
+| `/usr` | 66.3 s (61.7–371.3) | 74.1 s (55.9–100.9) |
+| Photo library | 12.1 s (11.9–13.1) | 12.4 s (12.1–13.0) |
+
+Under even loss step 1 shows no gain: the runs vary more than the builds
+differ. Even loss is steadier than bursts, but still has a rare slow run
+(371 s, 168 s) of the same kind. Even before step 1, `/usr` takes only about
+1.4 times as long as the file under even loss, against 6 times with bursts.
+So most of what bursty loss costs `/usr` comes from congestion control
+(#1167), not from the per-file exchange. Step 1 is not yet measured to gimli.
+
 **Steps:**
 
 0. **A fixed baseline.** One build, one set of runs, recorded here:
@@ -466,6 +500,11 @@ bursts when noq opens a new path with a large window
 
 ## Open questions
 
+- **Which loss profile the target uses.** `test-far-loss` is too noisy to
+  compare steps (#1167), and over `test-far-loss-even` `/usr` is within
+  1.5 times the file already. Proposed: keep the target on `test-far` for
+  now, compare steps on `test-far-loss-even` with more runs, and set the
+  loss target once #1167 is understood.
 - **Answered by the measurements, at their step:** a byte cap of 256 KiB on
   top of A's one-chunk rule, and whether A should cover every `WHOLE` file
   when the receiver's index is empty (step 3); the receiver's stream limit
