@@ -300,11 +300,7 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
                 IdRole::Panel.comment(),
                 false,
             )?;
-            say!(
-                log,
-                "irsync: made the panel identity {}",
-                web_key.display()
-            );
+            say!(log, "irsync: made the panel identity {}", web_key.display());
         }
         let id = public_id(&web_key)?;
         if grant_panel(&paths.config, id)? {
@@ -561,11 +557,7 @@ fn remove_panel(config: &Path, key: &Path, log: LogArgs) -> anyhow::Result<()> {
                 Err(e) => return Err(e).with_context(|| format!("removing {}", p.display())),
             }
         }
-        say!(
-            log,
-            "irsync: removed the panel identity {}",
-            key.display()
-        );
+        say!(log, "irsync: removed the panel identity {}", key.display());
     }
     if !removed && !had_key {
         say!(log, "irsync: no panel was set up here");

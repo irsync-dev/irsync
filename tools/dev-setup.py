@@ -203,7 +203,7 @@ D2_SHA256 = {
 }
 
 # dx, Dioxus's build tool, for tools/build-web-app.sh: it builds the web
-# admin's page (web/) to WebAssembly. Linux and macOS only, where that page
+# admin panel (web/) to WebAssembly. Linux and macOS only, where that panel
 # is built. The release archive (.tar.gz, with dx at its top) is downloaded,
 # checked against the SHA-256 below and its dx put next to the cargo tools.
 # Linux takes Dioxus's own release. A Mac takes irsync's build of the same

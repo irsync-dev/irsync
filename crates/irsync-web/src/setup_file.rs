@@ -1,8 +1,8 @@
 //! `panel.setup` in the state directory: the lines the panel
-//! printed for the first visit (the page's address, the one-time code and
+//! printed for the first visit (the panel's address, the one-time code and
 //! the certificate's fingerprint), so `irsync setup` can print them too.
-//! Readable only by the account; gone once a password is set, or the web
-//! admin stops.
+//! Readable only by the account; gone once a password is set, or the panel
+//! stops.
 
 use std::path::{Path, PathBuf};
 

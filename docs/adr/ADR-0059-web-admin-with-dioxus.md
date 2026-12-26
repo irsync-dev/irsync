@@ -265,6 +265,15 @@ code" without new cryptography.
   like any client.
 - Removing the role (`--web-admin=no`) stops the service, removes its
   `[clients.web-admin]` entry and its key.
+- **Amended 2026-12-26, during #1215: the name is "web admin panel".**
+  "Web admin" names a person, not a thing you open. Before any release,
+  the app became the web admin panel, the panel for short, and every name
+  followed: `irsync panel`, `irsync setup --panel=yes|no` and
+  `--reset-panel-password`, the `[panel]` section, the files
+  `panel_ed25519`, `panel_password` and `panel_cert.pem`, the client
+  `panel`, the services `irsync-panel` and `org.irsync.panel`, and the
+  `IdRole` `panel`. This record keeps the old names where it describes
+  the decision as it was made.
 
 ### First visit
 

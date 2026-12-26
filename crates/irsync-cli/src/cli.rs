@@ -1567,7 +1567,7 @@ pub struct PairArgs {
     pub host: Option<String>,
     /// Pair with an invite's code instead of over ssh: the code an admin
     /// of the server made (`irsync remote SERVER invite add`, or the web
-    /// admin). It works once. Needs a client key (`irsync setup
+    /// admin panel). It works once. Needs a client key (`irsync setup
     /// --client=yes`).
     #[arg(
         long,
@@ -1763,8 +1763,8 @@ pub struct SetupArgs {
     #[arg(long, value_parser = parse_yes_no, value_name = "yes|no")]
     pub panel: Option<bool>,
     /// Forget the panel's password: its next start prints a new
-    /// one-time code, and the page asks for a new password. A running web
-    /// admin is restarted.
+    /// one-time code, and the panel asks for a new password. A running
+    /// panel is restarted.
     #[arg(long)]
     pub reset_panel_password: bool,
     /// Ask nothing: the defaults for what the flags leave (a client, no

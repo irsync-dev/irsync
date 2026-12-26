@@ -99,14 +99,11 @@ pub fn run(a: &ServeArgs, log: LogArgs, f: &FilesArgs) -> i32 {
 /// a daemon runs already: the child would only stop again, over and over.
 fn ready(f: &FilesArgs) -> anyhow::Result<()> {
     let settings = Config::load(&file_paths(f))?.settings;
-    let missing: Vec<&str> = [
-        (IdRole::Daemon, Part::Daemon),
-        (IdRole::Panel, Part::Panel),
-    ]
-    .into_iter()
-    .filter(|(role, _)| id_path(f, &settings, *role).symlink_metadata().is_err())
-    .map(|(_, part)| part.name())
-    .collect();
+    let missing: Vec<&str> = [(IdRole::Daemon, Part::Daemon), (IdRole::Panel, Part::Panel)]
+        .into_iter()
+        .filter(|(role, _)| id_path(f, &settings, *role).symlink_metadata().is_err())
+        .map(|(_, part)| part.name())
+        .collect();
     if !missing.is_empty() {
         bail!(
             "{} {} not set up here: `irsync serve --setup` sets {} up",
