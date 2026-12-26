@@ -1467,13 +1467,16 @@ impl SenderRole {
                 self.ctx.meter.add(Counter::BytesMatched, a.matched);
                 if let Some(f) = self.remove_file(file_id) {
                     let size = f.digest.as_ref().map_or(0, |d| d.size);
-                    super::record_file(&self.ctx.meter, f.started, size);
-                    self.placed_size += size;
+                    // A file left in place is not a transfer: the receiver
+                    // leaves it out of these too.
+                    if !a.in_place {
+                        super::record_file(&self.ctx.meter, f.started, size);
+                        self.placed_size += size;
+                    }
                     self.ctx.bus.emit(super::Event::FileDone(f.path, size));
                 }
                 self.files_placed += 1;
-                // A file left in place is not a transfer: `SessionDone`
-                // leaves it out of its count too.
+                // `SessionDone` leaves such a file out of its count too.
                 if !a.in_place {
                     self.ctx
                         .tally
@@ -3006,12 +3009,21 @@ mod tests {
 
     /// A file the receiver left in place is acknowledged `DONE` but is not a
     /// transfer: it stays out of the count a failed session adds to the
-    /// metrics, as `SessionDone` leaves it out of its own (#1202).
+    /// metrics, as `SessionDone` leaves it out of its own (#1202), and out
+    /// of the transferred size and the file histograms (#1213).
     #[tokio::test]
     async fn a_file_left_in_place_is_not_counted_as_transferred() {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
         let (mut s, _t, mut done) = role_with_events().await;
         for (id, name, in_place) in [(1, "a", false), (2, "b", true)] {
-            let f = listed(&s, name);
+            let mut f = listed(&s, name);
+            f.started = Some(std::time::Instant::now());
+            f.digest = Some(Arc::new(FileDigest {
+                size: 7,
+                ..empty_digest()
+            }));
             plan(&mut s, id, f);
             s.on_may_place(MayPlace {
                 file_id: id,
@@ -3020,17 +3032,35 @@ mod tests {
             .unwrap();
             settle(&mut s, &mut done).await;
             assert!(placing(&s, id));
-            s.on_ack(FileAck {
+            let ack = FileAck {
                 file_id: id,
                 status: Status::Done as i32,
                 in_place,
                 ..FileAck::default()
-            })
-            .unwrap();
+            };
+            metrics::with_local_recorder(&recorder, || s.on_ack(ack)).unwrap();
         }
         assert_eq!(s.files_placed, 2, "both are acknowledged");
         let counted = &s.ctx.tally.files_placed;
         assert_eq!(counted.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(s.placed_size, 7, "the size of the transferred file alone");
+        let mut samples: Vec<(String, usize)> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(k, _, _, v)| match v {
+                DebugValue::Histogram(h) => Some((k.key().name().to_owned(), h.len())),
+                _ => None,
+            })
+            .collect();
+        samples.sort();
+        assert_eq!(
+            samples,
+            [
+                ("irsync_file_size_bytes".to_owned(), 1),
+                ("irsync_file_transfer_duration_seconds".to_owned(), 1),
+            ]
+        );
     }
 
     /// The digest of an empty file.
