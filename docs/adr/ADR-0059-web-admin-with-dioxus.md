@@ -396,7 +396,24 @@ containers sharing the `/config` volume.
   already. The image's default command becomes `serve --setup`. The keys
   are made because the image's command asks for them, which keeps
   ADR-0046's rule that no key is made silently.
-- `browse_roots` defaults to `/data` in the image.
+- ~~`browse_roots` defaults to `/data` in the image.~~ See the amendment
+  below.
+- **Amended 2026-12-26, during #1199: in a container, only folders
+  mounted from outside.** A folder in the container's own layer is lost
+  when the container is replaced, on every upgrade, and `/data` holds
+  such folders whenever nothing is mounted there. So the image sets
+  `IRSYNC_CONTAINER=1`, and irsync then reads the mount table: a folder
+  mounted from outside is a directory on a mount other than `/` whose
+  type holds files (not `overlay`, `tmpfs`, `proc` and the like). In
+  a container an export must lie on one: `export add`, local or remote,
+  and an automatic export refuse any other, and one already in the file
+  is not served, as for the own-folders rule below. The folder picker
+  starts at those mounts, without irsync's own, unless the file names
+  `browse_roots`; with none mounted it says to mount one. The daemon
+  warns at start when the config folder or the state directory is not
+  mounted, since the keys or the index would be lost. irsync is told
+  that it runs in a container rather than guessing from files such as
+  `/.dockerenv`, which differ between Docker, Podman and NAS systems.
 - The image declares the web admin's port, so a NAS's container screen
   offers to map it.
 
@@ -477,8 +494,9 @@ A new admin read, for `rw` only: `ReadFolders` with a path, answered with
 the names of the folders directly inside it. Only folders, never files,
 never the folders an export may not hold (above), and only under the
 daemon's browse roots: a new `[daemon]` key,
-`browse_roots`, a list of folders, default the daemon account's home. The
-container image sets it to its data volume. A path outside the roots is
+`browse_roots`, a list of folders, default the daemon account's home. In
+the container image the picker starts at the folders mounted from outside
+instead (amended during #1199, above). A path outside the roots is
 refused like a path that does not exist.
 
 ## Consequences

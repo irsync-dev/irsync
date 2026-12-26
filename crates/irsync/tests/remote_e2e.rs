@@ -42,7 +42,11 @@ fn setup(admin: Option<Access>) -> Setup {
 
 /// [`setup`], the daemon started with the environment `env`.
 fn setup_env(admin: Option<Access>, env: &[(&str, &str)]) -> Setup {
-    let dir = tempfile::tempdir().unwrap();
+    setup_in(tempfile::tempdir().unwrap(), admin, env)
+}
+
+/// [`setup_env`] in `dir`: the server's home is `dir/server/home`.
+fn setup_in(dir: tempfile::TempDir, admin: Option<Access>, env: &[(&str, &str)]) -> Setup {
     let server = dir.path().join("server/home");
     let client = dir.path().join("client/home");
     std::fs::create_dir_all(server.join("Photos")).unwrap();
@@ -519,6 +523,53 @@ fn remote_folders_lists_the_servers_folders() {
     assert_eq!(
         ok(&s.client, &["remote", "myserver", "folders", "~/Photos"]),
         "2024\n"
+    );
+}
+
+/// In a container the picker starts at the folders mounted from outside,
+/// leaving out irsync's own (#1199); `browse_roots` in the file still wins.
+#[test]
+fn remote_folders_in_a_container_start_at_its_mounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = dir.path().join("server/home");
+    let photos = server.join("data/photos");
+    std::fs::create_dir_all(photos.join("2024")).unwrap();
+    std::fs::create_dir_all(server.join("data/scratch")).unwrap();
+    let config = server.join(".config");
+    let mounts = std::env::join_paths([&photos, &config]).unwrap();
+    let mounts = mounts.to_str().unwrap();
+    let s = setup_in(
+        dir,
+        Some(Access::ReadWrite),
+        &[("IRSYNC_CONTAINER", "1"), ("IRSYNC_TEST_MOUNTS", mounts)],
+    );
+    // One root: the photos; the config folder is irsync's own.
+    let roots = ok(&s.client, &["remote", "myserver", "folders"]);
+    assert_eq!(
+        roots.lines().map(PathBuf::from).collect::<Vec<_>>(),
+        [photos.canonicalize().unwrap()],
+        "{roots}"
+    );
+    assert_eq!(
+        ok(&s.client, &["remote", "myserver", "folders", roots.trim()]),
+        "2024\n"
+    );
+    // The home is no root here.
+    let o = irsync(&s.client, &["remote", "myserver", "folders", "~"]);
+    assert!(
+        stderr(&o).contains("no folder ~ to look into"),
+        "{}",
+        stderr(&o)
+    );
+    // Named in the file, the roots are the file's; a folder there that is
+    // not on a mount is not offered.
+    ok(
+        &s.server,
+        &["config", "set", "daemon.browse_roots", "~/data"],
+    );
+    assert_eq!(
+        ok(&s.client, &["remote", "myserver", "folders", "~/data"]),
+        "photos\n"
     );
 }
 

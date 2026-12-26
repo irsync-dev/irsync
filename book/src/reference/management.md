@@ -171,6 +171,12 @@ with `irsync config set` or sent by a remote admin. An export written into
 the file by hand that breaks the rule is not served; the daemon logs
 which one and serves the rest.
 
+In a container (`IRSYNC_CONTAINER=1`, as the image sets it), an export
+must also lie on a folder mounted from outside the container: a volume or
+a host folder. `export add` refuses any other folder, since its files
+would be lost when the container is replaced. Mount the folder first,
+such as `-v /srv/photos:/data/photos`, then export `/data/photos`.
+
 ## grant
 
 | Command | Effect |

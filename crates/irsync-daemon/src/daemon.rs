@@ -1920,6 +1920,7 @@ pub async fn run_from_settings(
             );
         }
     }
+    warn_of_unmounted_folders(&paths.config, &settings.state_dir);
     let opts = opts_from_settings(&settings, pass).await?;
     let endpoint = build_endpoint_on_own_thread(opts.clone()).await?;
     // Printed only once startup can no longer fail (and again after every
@@ -2074,5 +2075,27 @@ mod inner_export_tests {
             "{message}"
         );
         assert_eq!(check_answer(path, peer, Ok(None)), Ok(()));
+    }
+}
+
+/// In a container, warns when the config folder or the state directory
+/// lies in the container's own files, which are lost when it is replaced
+/// (#1199): the keys with the one, the index and interrupted syncs with
+/// the other.
+fn warn_of_unmounted_folders(config: &Path, state: &Path) {
+    let Some(mounts) = irsync_engine::manage::container::HostMounts::detect() else {
+        return;
+    };
+    let config_dir = config.parent().unwrap_or(config);
+    for (dir, what) in [
+        (config_dir, "the keys and the config file"),
+        (state, "the index and interrupted syncs"),
+    ] {
+        if mounts.holding(dir).is_none() {
+            tracing::warn!(
+                "{} is not mounted from outside the container: {what} kept there are lost when the container is replaced; mount a volume or a host folder there",
+                dir.display()
+            );
+        }
     }
 }

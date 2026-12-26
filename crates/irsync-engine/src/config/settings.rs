@@ -377,6 +377,9 @@ pub struct DaemonSettings {
     /// The folders the admin folder picker may look into, as written:
     /// absolute, or under `~`, the daemon's home (ADR-0059). Empty: none.
     pub browse_roots: Vec<PathBuf>,
+    /// `browse_roots` is in the file. When it is not, a container starts
+    /// the picker at its mounts from outside instead (#1199).
+    pub browse_roots_set: bool,
 }
 
 /// How OTLP export talks to the collector.
@@ -464,6 +467,7 @@ impl Default for DaemonSettings {
             allow_root: false,
             log_size: DEFAULT_LOG_SIZE,
             browse_roots: vec![PathBuf::from("~")],
+            browse_roots_set: false,
         }
     }
 }
@@ -605,6 +609,7 @@ impl DaemonSettings {
             } else {
                 defaults.browse_roots
             },
+            browse_roots_set: d.browse_roots_set,
             log_size: d
                 .log_size
                 .as_deref()

@@ -13,6 +13,7 @@
 //! is resolved (links followed, as the daemon follows them), and the rest
 //! is taken as written.
 
+use super::container::HostMounts;
 use super::ManageError;
 use crate::config::settings::Settings;
 use std::path::{Component, Path, PathBuf};
@@ -28,10 +29,13 @@ struct Own {
     state: bool,
 }
 
-/// irsync's own folders, from a config and its settings.
+/// irsync's own folders, from a config and its settings; in a container
+/// also the folders mounted from outside it, where every export must lie
+/// ([`super::container`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OwnFolders {
     folders: Vec<Own>,
+    container: Option<HostMounts>,
 }
 
 /// Why a folder may not be exported: the own folder in its way.
@@ -48,8 +52,19 @@ impl OwnFolders {
     /// The own folders of the config file `config` with `settings`:
     /// the folder of `config`, the folders of `[defaults] identity` and
     /// `[daemon] identity`, and `state_dir`. An empty path (the system
-    /// names no place for it) is left out.
+    /// names no place for it) is left out. In a container, also its mounts
+    /// from outside.
     pub fn of(config: &Path, settings: &Settings) -> OwnFolders {
+        OwnFolders::with_container(config, settings, HostMounts::detect())
+    }
+
+    /// As [`OwnFolders::of`], with `container` as the mounts from outside
+    /// (`None`: not in a container).
+    pub fn with_container(
+        config: &Path,
+        settings: &Settings,
+        container: Option<HostMounts>,
+    ) -> OwnFolders {
         let parent = |p: &Path| -> Option<PathBuf> {
             if p.as_os_str().is_empty() {
                 return None;
@@ -77,7 +92,12 @@ impl OwnFolders {
                 None => folders.push(Own { shown, real, state }),
             }
         }
-        OwnFolders { folders }
+        OwnFolders { folders, container }
+    }
+
+    /// The mounts from outside, when irsync runs in a container.
+    pub fn container(&self) -> Option<&HostMounts> {
+        self.container.as_ref()
     }
 
     /// The own folder that `folder` holds (or is), or, for the state
@@ -110,15 +130,22 @@ impl OwnFolders {
             .any(|o| o.state && real.starts_with(&o.real))
     }
 
-    /// [`ManageError::OwnFolder`] when `folder` may not be exported.
+    /// [`ManageError::OwnFolder`] when `folder` may not be exported;
+    /// in a container, [`ManageError::NotMounted`] when it is not on a
+    /// mount from outside.
     pub fn check(&self, folder: &Path) -> Result<(), ManageError> {
-        match self.conflict(folder) {
-            Some(c) => Err(ManageError::OwnFolder {
+        if let Some(c) = self.conflict(folder) {
+            return Err(ManageError::OwnFolder {
                 folder: folder.to_path_buf(),
                 own: c.own.to_path_buf(),
                 inside: c.inside,
+            });
+        }
+        match &self.container {
+            Some(m) if m.holding(folder).is_none() => Err(ManageError::NotMounted {
+                folder: folder.to_path_buf(),
             }),
-            None => Ok(()),
+            _ => Ok(()),
         }
     }
 }
@@ -134,7 +161,7 @@ fn absolute(p: &Path) -> PathBuf {
 /// the rest below it as written, `.` dropped and `..` taking the name
 /// before it away. A part that cannot be resolved for any reason moves on
 /// to the next shorter one; when none can, the path as written.
-fn real_place(path: &Path) -> PathBuf {
+pub(crate) fn real_place(path: &Path) -> PathBuf {
     let abs = absolute(path);
     for ancestor in abs.ancestors() {
         if ancestor.as_os_str().is_empty() {
