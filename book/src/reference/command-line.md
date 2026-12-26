@@ -428,6 +428,7 @@ the value can be changed back later the same way.
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
 | `irsync web-admin` | Run the web admin of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
+| `irsync serve` | Run the daemon and the web admin together, as in a container. See [irsync serve](#irsync-serve). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
 | `irsync man` | Show this page, or the page of the config file or of `fileset`. See [irsync man](#irsync-man). |
@@ -442,7 +443,7 @@ no command and no path, such as `irsync lsit`, which is reported as
 `unrecognized command 'lsit'`. `irsync` with nothing after it prints the
 same short help, but exits 0, as `irsync --help` does. A path
 alone, such as `irsync ./photos`, is still a sync that lacks its
-destination. `daemon`, `web-admin`, `gc` and `show` need no more words and run.
+destination. `daemon`, `web-admin`, `serve`, `gc` and `show` need no more words and run.
 
 #### Pair with a code
 
@@ -759,6 +760,45 @@ daemon refuses one, the page says why.
 | --- | --- |
 | `--config PATH` | The config file. |
 | `--listen ADDR` | Serve on this address (`ip:port`, or a port on every address; port 0 lets the system pick) instead of `[web_admin] listen`. |
+
+### irsync serve
+
+```text
+irsync serve [--setup] [--config PATH] [-v|-vv|-q]
+```
+
+Runs the daemon and the web admin together, until it is stopped: for a
+container, where no service manager runs them. The container image runs
+`irsync serve --setup -vv` when you give it no command (see
+[Run the daemon in a container](../how-to/run-in-a-container.md)).
+
+It starts `irsync daemon` and `irsync web-admin` as two child processes,
+with the same `-v`, `-q` and `--config`. Their output becomes its own,
+each line marked with which one wrote it:
+
+```text
+irsync serve: started the daemon (pid 12)
+irsync serve: started the web admin (pid 13)
+web-admin: Finish setup at https://mynas:8443/
+web-admin:   one-time code: 4F7K-92QD
+daemon: endpoint id: 3f2a...
+```
+
+When either one stops, it starts it again after a second. Each time it
+stops again soon after, the wait doubles, up to a minute; after it has run
+for a minute, the wait is back to a second. SIGTERM or Ctrl-C stops both:
+each gets SIGTERM and 10 seconds to finish, then is killed. `irsync serve`
+then exits 0. SIGHUP goes on to the daemon, which re-reads its settings,
+as `docker kill -s HUP` expects.
+
+It refuses to start when the daemon or the web admin has no key, or when
+a daemon already runs with this config. It refuses to run as root, and on
+Windows.
+
+| Flag | Meaning |
+| --- | --- |
+| `--setup` | First set up the daemon and the web admin where they are not yet, as `irsync setup --daemon=yes --web-admin=yes` does: their keys, the `web-admin` client and the web admin's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
 ### irsync index
 

@@ -148,6 +148,10 @@ class DockerfileTests(unittest.TestCase):
     def test_tells_irsync_it_runs_in_a_container(self):
         # #1199: only folders mounted from outside are exported.
         self.assertIn("ENV IRSYNC_CONTAINER=1", self.text)
+    def test_runs_serve_setup_and_declares_the_web_admins_port(self):
+        # ADR-0059: one container runs the daemon and the web admin.
+        self.assertIn('CMD ["serve", "--setup", "-vv"]', self.text)
+        self.assertIn("EXPOSE 8443/tcp", self.text)
 
 
 if __name__ == "__main__":
