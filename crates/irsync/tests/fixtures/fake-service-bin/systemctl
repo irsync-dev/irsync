@@ -54,11 +54,15 @@ start() {
     # The unit quotes each word in double quotes, as a shell would read them.
     eval "set -- $line"
     if [ -n "$FAKE_SERVICE_SLOW_LOCK" ]; then
-        # flock takes the lock here; the sleep inherits it and keeps it.
-        exec 9<"$FAKE_SERVICE_SLOW_LOCK"
-        flock 9
-        sleep 0.5 >/dev/null 2>&1 &
-        exec 9<&-
+        # The process that becomes the daemon holds the lock first, and lets
+        # go before the daemon starts. The daemon tries for a second only, so
+        # held beside it, a stalled machine could make it give up (#1205).
+        # shellcheck disable=SC2016 # the inner sh expands them
+        set -- sh -c 'exec 9<"$FAKE_SERVICE_SLOW_LOCK"
+            flock 9
+            sleep 0.5
+            exec 9<&-
+            exec "$@"' sh "$@"
     fi
     if command -v setsid >/dev/null 2>&1; then
         setsid "$@" </dev/null >>"$HOME/fake-service.log" 2>&1 &
