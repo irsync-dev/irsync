@@ -208,12 +208,12 @@ export has one of them as its name.
 | --- | --- |
 A machine has up to three identities, each a key file: `client`, the key it
 connects to servers with, `daemon`, the key its daemon serves with, and
-`web-admin`, the key the web admin panel manages that daemon with (see
-`irsync setup --web-admin`). `NAME` is one of these words.
+`panel`, the key the web admin panel manages that daemon with (see
+`irsync setup --panel`). `NAME` is one of these words.
 
 | Command | Effect |
 | --- | --- |
-| `irsync id list [-v] [--identity FILE] [--passphrase-file PATH]` | Print one line per identity this machine has, the client's first: `client`, `daemon` or `web-admin`, a space, then its `EndpointId`. With `-v`, a space and the same id in z-base-32 follow, as in `server list -v`. Makes no key: with none, it prints nothing and says on stderr how to make one. |
+| `irsync id list [-v] [--identity FILE] [--passphrase-file PATH]` | Print one line per identity this machine has, the client's first: `client`, `daemon` or `panel`, a space, then its `EndpointId`. With `-v`, a space and the same id in z-base-32 follow, as in `server list -v`. Makes no key: with none, it prints nothing and says on stderr how to make one. |
 | `irsync id add [-f] [NAME] [--passphrase-file PATH]` | Make identity `NAME` (default `client`): a new Ed25519 key at its configured path (for the client's, `--identity FILE` when given), with the public key beside it as `.pub`. Prints its line as `id list` does. Refuses when the identity exists, unless given `-f`/`--force`. With `--passphrase-file`, the private key is written encrypted with the passphrase on the first line of that file (its line ending, LF or CR+LF, is not part of it). A file that is missing or empty is an error and nothing is written. `IRSYNC_PASSPHRASE` does not encrypt a new key. |
 | `irsync id set NAME KEYFILE` | Copy the private key `KEYFILE` into place as identity `NAME`, replacing the one there, and write its `.pub`: to move an identity from another machine or a backup. The file is copied as it is, so an encrypted key stays encrypted; it is read first, with its passphrase if it has one, and a file that is no Ed25519 key changes nothing. Prints its line as `id list` does. |
 | `irsync id remove -f NAME` | Delete identity `NAME`: its key and `.pub` file. Without `-f`/`--force` it only says what it would delete. |

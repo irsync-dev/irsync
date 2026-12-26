@@ -427,7 +427,7 @@ the value can be changed back later the same way.
 | `irsync update` | Update irsync on this machine, or on a server over ssh. See [irsync update](#irsync-update). |
 | `irsync remote` | Manage a server's exports, clients and grants from this client. See [irsync remote](#irsync-remote). |
 | `irsync daemon` | Run the daemon. Its flags are under [irsync daemon](#irsync-daemon). |
-| `irsync web-admin` | Run the web admin panel of this machine's daemon. See [irsync web-admin](#irsync-web-admin). |
+| `irsync panel` | Run the web admin panel of this machine's daemon. See [irsync panel](#irsync-panel). |
 | `irsync serve` | Run the daemon and the web admin panel together, as in a container. See [irsync serve](#irsync-serve). |
 | `irsync index` | Hash the files under local roots, or of the daemon's exports, into their index. See [Seed the index](../how-to/seed-the-index.md). |
 | `irsync gc` | Remove abandoned partial files, dormant sessions, stale index entries and the index files of older irsync builds. See [Clean up state](../how-to/clean-up.md). |
@@ -443,7 +443,7 @@ no command and no path, such as `irsync lsit`, which is reported as
 `unrecognized command 'lsit'`. `irsync` with nothing after it prints the
 same short help, but exits 0, as `irsync --help` does. A path
 alone, such as `irsync ./photos`, is still a sync that lacks its
-destination. `daemon`, `web-admin`, `serve`, `gc` and `show` need no more words and run.
+destination. `daemon`, `panel`, `serve`, `gc` and `show` need no more words and run.
 
 #### Pair with a code
 
@@ -549,7 +549,7 @@ and `list` too: write `irsync sync -av …`, not `irsync -av sync …`.
 
 ```text
 irsync setup [--client=yes|no] [--daemon=yes|no]
-             [--web-admin=yes|no] [--reset-web-password]
+             [--panel=yes|no] [--reset-panel-password]
              [--yes] [--no-service] [--config PATH]
              [--identity FILE] [--passphrase-file PATH] [-q]
 ```
@@ -565,16 +565,16 @@ Sets this machine up as a client, a daemon or both, and keeps it set up.
   the background, until the machine reboots. On a CPU without AES
   instructions it also sets [`ciphers = "chacha20"`](configuration.md#ciphers)
   in the config file, unless `ciphers` is there already.
-- **As the web admin panel's host** (`--web-admin=yes`, never asked) it
-  makes the panel's key, `web_admin_ed25519` beside the config, when there is
-  none, and lets that key manage this daemon: a client `web-admin` with
+- **As the web admin panel's host** (`--panel=yes`, never asked) it
+  makes the panel's key, `panel_ed25519` beside the config, when there is
+  none, and lets that key manage this daemon: a client `panel` with
   `admin = "rw"` and no exports. It needs the daemon role too. A client
-  named `web-admin` with another key is left alone, and setup stops.
+  named `panel` with another key is left alone, and setup stops.
   It also makes a self-signed certificate for the panel, when there is
-  none, and starts [`irsync web-admin`](#irsync-web-admin) as a user
+  none, and starts [`irsync panel`](#irsync-panel) as a user
   service beside the daemon's. Until a password is set, it ends with the
   lines that say where to finish the setup. With no service manager, or
-  with `--no-service`, you start `irsync web-admin` yourself.
+  with `--no-service`, you start `irsync panel` yourself.
 
 It asks what the flags leave open: "Use this machine as a client?" (Enter
 means yes) and "Run a daemon on this machine?" (no default; answer y or n).
@@ -585,8 +585,8 @@ Run it again, after an upgrade say: a machine that has a role already keeps
 what it has and is asked nothing. A daemon that runs another build is
 restarted on this one. A flag still adds a role or takes one away:
 `--daemon=no` stops the daemon and removes the service file irsync wrote.
-`--client=no` and `--daemon=no` never remove a key. `--web-admin=no`
-stops the web admin panel and removes its service, the `web-admin` client, the
+`--client=no` and `--daemon=no` never remove a key. `--panel=no`
+stops the web admin panel and removes its service, the `panel` client, the
 web admin panel's key and password, and the certificate irsync made for it;
 while the web admin panel stays, `--daemon=no` is refused. On Windows
 `--daemon=yes` is refused: the daemon runs there, but you start it
@@ -595,7 +595,7 @@ yet.
 
 It says on stderr what it did, ending with how the daemon runs and where its
 log is. On stdout it prints one line per role, as `irsync id list` does:
-`client`, `daemon` or `web-admin`, a space, then the `EndpointId`. A new client key is
+`client`, `daemon` or `panel`, a space, then the `EndpointId`. A new client key is
 encrypted with `--passphrase-file` when that is given; the daemon's key never
 is, nor is the panel's, since a service starts them with no one to type
 a passphrase.
@@ -604,8 +604,8 @@ a passphrase.
 | --- | --- |
 | `--client=yes\|no` | Set this machine up as a client, or not. Asked when not given. |
 | `--daemon=yes\|no` | Run a daemon here, or stop the one irsync set up. Asked when not given. |
-| `--web-admin=yes\|no` | Let a web admin panel manage this machine's daemon: its key and its `web-admin` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
-| `--reset-web-password` | Forget the web admin panel's password. A running web admin panel is restarted and prints a new one-time code; the panel then asks for a new password. |
+| `--panel=yes\|no` | Let a web admin panel manage this machine's daemon: its key and its `panel` client entry, or remove both. Never asked; a machine that has it keeps it. Needs the daemon. |
+| `--reset-panel-password` | Forget the web admin panel's password. A running web admin panel is restarted and prints a new one-time code; the panel then asks for a new password. |
 | `--yes` | Ask nothing: a client and no daemon, for what the flags leave open. |
 | `--no-service` | Start the daemon in the background, not as a user service, and do not start the web admin panel. |
 
@@ -698,23 +698,23 @@ change to the `[daemon]` settings.
 | `-v`, `--verbose` | Nothing extra; `-vv` and up log more. See [Flags every command takes](#flags-every-command-takes). |
 | `-q`, `--quiet` | Log errors only. |
 
-### irsync web-admin
+### irsync panel
 
 ```text
-irsync web-admin [--config PATH] [--listen ADDR] [-q]
+irsync panel [--config PATH] [--listen ADDR] [-q]
 ```
 
 Serves the web admin panel, an app in the browser for managing the daemon
-on this machine, until it is interrupted. `irsync setup --web-admin=yes`
+on this machine, until it is interrupted. `irsync setup --panel=yes`
 sets it up and runs it as a user service; this is the command that service runs. It reaches the daemon
-over the admin service with its own key, as the client `web-admin`, at
+over the admin service with its own key, as the client `panel`, at
 the loopback address in the daemon's `daemon.addr`.
 
-It serves HTTPS with the certificate in `[web_admin] cert`, on
-`[web_admin] listen` (port 8443 on every address by default). Plain HTTP
+It serves HTTPS with the certificate in `[panel] cert`, on
+`[panel] listen` (port 8443 on every address by default). Plain HTTP
 (`tls = false`) only works on a loopback address, for a proxy of your own
 in front. It refuses to start without the web admin panel's key or certificate,
-and says to run `irsync setup --web-admin=yes`.
+and says to run `irsync setup --panel=yes`.
 
 When no password is set yet, it prints where to finish the setup:
 
@@ -728,9 +728,9 @@ The browser warns about the certificate, since irsync made it itself;
 the fingerprint lets you check that it is this machine's panel. The panel
 asks for the code, then for a password of at least 12 characters. The code
 works until a password is set. Each start without a password makes a new
-code. The password is kept as an argon2 hash in `web_admin_password`,
+code. The password is kept as an argon2 hash in `panel_password`,
 beside the web admin panel's key, never in `irsync.toml`.
-`irsync setup --reset-web-password` forgets it.
+`irsync setup --reset-panel-password` forgets it.
 
 A login lasts while the browser uses it, up to 12 hours idle, and ends when
 the web admin panel restarts. After a wrong code or password, an address waits 1
@@ -759,7 +759,7 @@ daemon refuses one, the panel says why.
 | Flag | Meaning |
 | --- | --- |
 | `--config PATH` | The config file. |
-| `--listen ADDR` | Serve on this address (`ip:port`, or a port on every address; port 0 lets the system pick) instead of `[web_admin] listen`. |
+| `--listen ADDR` | Serve on this address (`ip:port`, or a port on every address; port 0 lets the system pick) instead of `[panel] listen`. |
 
 ### irsync serve
 
@@ -771,15 +771,15 @@ Runs the daemon and the web admin panel together, until it is stopped: for a
 container, where no service manager runs them. The container image runs
 `irsync serve --setup -vv` when you give it no command.
 
-It starts `irsync daemon` and `irsync web-admin` as two child processes,
+It starts `irsync daemon` and `irsync panel` as two child processes,
 with the same `-v`, `-q` and `--config`. Their output becomes its own,
 each line marked with which one wrote it:
 
 ```text
 irsync serve: started the daemon (pid 12)
-irsync serve: started the web admin (pid 13)
-web-admin: Finish setup at https://mynas:8443/
-web-admin:   one-time code: 4F7K-92QD
+irsync serve: started the panel (pid 13)
+panel: Finish setup at https://mynas:8443/
+panel:   one-time code: 4F7K-92QD
 daemon: endpoint id: 3f2a...
 ```
 
@@ -796,7 +796,7 @@ Windows.
 
 | Flag | Meaning |
 | --- | --- |
-| `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --web-admin=yes` does: their keys, the `web-admin` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
+| `--setup` | First set up the daemon and the web admin panel where they are not yet, as `irsync setup --daemon=yes --panel=yes` does: their keys, the `panel` client and the web admin panel's certificate. It starts neither as a service: `irsync serve` runs them. On the next start it finds them set up and does nothing. It makes no client key. |
 | `-v`, `-vv`, `-q` | Passed on to both. `-q` also hides its own lines, except when one of them stopped. |
 
 ### irsync index

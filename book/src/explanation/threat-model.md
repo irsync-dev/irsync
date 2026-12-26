@@ -166,11 +166,11 @@ client's session, or exhaust the daemon.
   through `config get` and `config list`, every other setting in the file,
   such as `state_dir`, the ids and addresses of the saved `[servers.*]` and
   the `[defaults]` settings. None of it is a secret.
-- **The web admin panel's key** (`web_admin_ed25519`, made by `irsync setup
-  --web-admin=yes`) is the client `web-admin` with `admin = "rw"`: as
+- **The web admin panel's key** (`panel_ed25519`, made by `irsync setup
+  --panel=yes`) is the client `panel` with `admin = "rw"`: as
   strong as the account, like any such key. It sits beside the daemon's key,
   never encrypted, so that a service can start with it; no export may hold
-  its folder. `--web-admin=no` removes it and its entry.
+  its folder. `--panel=no` removes it and its entry.
 - **The web admin panel's login.** Whoever has its password has the daemon
   account's files, as with any `admin = "rw"` key. Until a password is
   set, a one-time code printed in the panel's log stands in for it,

@@ -8,25 +8,25 @@ the machine you use it from.
 
 The panel can do what [`irsync remote`](remote-admin.md) does from a
 client, for someone who would rather click than type. This guide calls it
-the panel for short. Its command is `irsync web-admin`.
+the panel for short. Its command is `irsync panel`.
 
 ## 1. Set it up on the server
 
 On the server, as the account the daemon runs as (never root):
 
 ```sh
-irsync setup --daemon=yes --web-admin=yes
+irsync setup --daemon=yes --panel=yes
 ```
 
 This sets up the daemon, if it isn't set up yet, and then the panel:
 
 - It makes the panel's own key and lets that key manage the daemon, as a
-  client named `web-admin` with `admin = "rw"`.
+  client named `panel` with `admin = "rw"`.
 - It makes a self-signed certificate, so the browser and the panel talk
   over HTTPS.
 - It starts the panel as a user service beside the daemon's: a systemd
-  service on Linux (`irsync-web-admin`), a launchd agent on macOS
-  (`org.irsync.web-admin`).
+  service on Linux (`irsync-panel`), a launchd agent on macOS
+  (`org.irsync.panel`).
 
 It ends with where to finish the setup:
 
@@ -37,11 +37,11 @@ Finish setup at https://myserver:8443/
 ```
 
 Keep these lines at hand for the first visit. Lost them before you set a
-password? `irsync setup --web-admin=yes` restarts the panel and prints new
+password? `irsync setup --panel=yes` restarts the panel and prints new
 ones; the old code no longer works.
 
 With no service manager, or with `--no-service`, setup doesn't start the
-panel: run `irsync web-admin` yourself, and it prints the same lines. In a
+panel: run `irsync panel` yourself, and it prints the same lines. In a
 container, see [Run the daemon in a container](run-in-a-container.md).
 
 ## 2. The first visit
@@ -66,7 +66,7 @@ password, your address has to wait before its next try: 1 second, then 2,
 Forgot the password? On the server, run:
 
 ```sh
-irsync setup --reset-web-password
+irsync setup --reset-panel-password
 ```
 
 It restarts the panel and prints a new one-time code. Then visit the panel
@@ -151,7 +151,7 @@ folders it may use. For each device you can:
   server, and loses its access to folders. To connect it again, make a new
   code.
 
-The panel's own entry is marked **This web admin**. The panel can't remove
+The panel's own entry is marked **This panel**. The panel can't remove
 it or take away its admin rights, since it manages the server with them.
 
 ## 6. Index a folder
@@ -171,12 +171,12 @@ server, and read and change every file the daemon's account can. So:
   panel:
 
   ```sh
-  irsync config set web_admin.listen 192.168.1.10:8443
-  systemctl --user restart irsync-web-admin
+  irsync config set panel.listen 192.168.1.10:8443
+  systemctl --user restart irsync-panel
   ```
 
   On macOS, restart it with
-  `launchctl kickstart -k gui/$(id -u)/org.irsync.web-admin`.
+  `launchctl kickstart -k gui/$(id -u)/org.irsync.panel`.
 
 - Choose a password you use nowhere else.
 
@@ -189,23 +189,23 @@ Where the panel's log is depends on how it runs:
 
 | How it runs | To follow its log |
 | --- | --- |
-| systemd user service (Linux) | `journalctl --user -u irsync-web-admin -f` |
-| launchd agent (macOS) | `tail -f ~/.local/state/irsync/web-admin.log` |
+| systemd user service (Linux) | `journalctl --user -u irsync-panel -f` |
+| launchd agent (macOS) | `tail -f ~/.local/state/irsync/panel.log` |
 | Started by you | It prints to the terminal. |
 
 ## Remove it
 
 ```sh
-irsync setup --web-admin=no
+irsync setup --panel=no
 ```
 
 This stops the panel and removes its service, its key, its password, its
-certificate and its `web-admin` entry on the daemon. The daemon, its
+certificate and its `panel` entry on the daemon. The daemon, its
 folders and its devices stay as they are.
 
 ## See also
 
-- [`irsync web-admin`](../reference/command-line.md#irsync-web-admin) and
+- [`irsync panel`](../reference/command-line.md#irsync-panel) and
   [`irsync setup`](../reference/command-line.md#irsync-setup) in the
   command-line reference.
 - [Manage a server from your client](remote-admin.md): the same changes from
