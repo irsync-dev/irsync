@@ -87,6 +87,8 @@ tracing-subscriber = { workspace = true }
 # (ADR-0062).
 proptest = "1.12.0"
 proptest-state-machine = "0.9.0"
+# The metrics tests read back what was counted.
+metrics-util = { workspace = true }
 
 [lints]
 workspace = true
