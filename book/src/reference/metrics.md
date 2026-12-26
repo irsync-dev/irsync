@@ -29,7 +29,7 @@ column.
 | `irsync_busy_microseconds_total` | microseconds | `activity` | Time spent per activity, summed over tasks: `walk`, `plan`, `hash`, `read`, `send`, `recv`, `write`, `place`, `delete`, `index_wait`, and `peer_wait`. See [Busy time and peer wait](#busy-time-and-peer-wait). |
 | `irsync_active_microseconds_total` | microseconds | `activity` | Wall time with at least one task doing each activity, without `peer_wait`, added when a session ends. |
 | `irsync_sessions_total` | count | `outcome` | Sessions ended: `ok`, `partial`, `failed`, `max_delete`. Counts connection attempts: a client session that reconnects counts `failed` and then `ok`. |
-| `irsync_files_total` | count | `result` | `transferred`, `skipped`, `failed`, `created`. `failed` counts the entries with at least one error, each once; errors about the session as a whole, such as an incomplete listing or a refused deletion pass, are not counted. A session that fails still counts the files it `transferred`. What it skipped and created is counted by the connection that finishes the session. |
+| `irsync_files_total` | count | `result` | Regular files: `transferred`, or `skipped` because they were up to date. A session that fails still counts the files it `transferred`. What it skipped is counted by the connection that finishes the session. |
 | `irsync_entries_listed_total` | count | `kind` | Source entries listed: `regular`, `directory`, `symlink`, `special`. Counted when a session ends: one that fails counts none, and the connection that finishes it counts the listing. |
 | `irsync_literal_bytes_total` | bytes | | File data sent or received as literal chunk bytes. |
 | `irsync_matched_bytes_total` | bytes | | File data the receiver did not take from the sender (local copies, earlier progress, files already identical), counted when each file is placed; the sender counts what the receiver's acknowledgement reports. |
@@ -38,6 +38,8 @@ column.
 | `irsync_disk_read_bytes_total` | bytes | | File data `irsync` read from disk. |
 | `irsync_disk_write_bytes_total` | bytes | | File data `irsync` wrote to disk. |
 | `irsync_wire_bytes_total` | bytes | `direction` | Bytes on the QUIC connection: `tx` or `rx`. Added once a second while a session runs, so a session that fails has counted them too. |
+| `irsync_created_entries_total` | count | | Entries created new at the destination: files, directories, symlinks and special files. A new file is also `transferred` in `irsync_files_total`. Counted when a session ends: one that fails counts none, and the connection that finishes it counts them. |
+| `irsync_failed_entries_total` | count | | Entries of any kind with at least one error, each once. Errors about the session as a whole, such as an incomplete listing or a refused deletion pass, are not counted. A session that fails counts none. |
 | `irsync_deleted_entries_total` | count | | Entries the receiver deleted. The receiving side counts them also when the session fails later. The sending side learns of them at the session's end, and counts none for a session that fails. |
 | `irsync_piece_buffers_total` | count | `source` | Data frames read, by where their 64 KiB buffer came from: `pool` (an idle buffer used again) or `new`. See [The buffer pool](#the-buffer-pool). |
 | `irsync_piece_buffers_freed_total` | count | | Buffers freed after use because the pool already held as many idle ones as it keeps. |
