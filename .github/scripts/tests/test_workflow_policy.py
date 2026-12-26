@@ -2070,6 +2070,12 @@ class FreeBsdTests(unittest.TestCase):
     def test_runners_job(self):
         job = jobs(self.wf())["runners"]
         self.assertEqual(job["runs-on"], "ubuntu-latest")
+        # Only where its answer can be yes: by hand, without ref. A call has
+        # the caller's workflow_ref and never waits on it (#1143).
+        self.assertEqual(job["if"], "${{ contains(github.workflow_ref, '/freebsd.yml@') "
+                                    "&& inputs.ref == '' }}")
+        # Its failure falls back to GitHub's VM, not a failed run.
+        self.assertIs(job["continue-on-error"], True)
         self.assertNotIn("permissions", job)  # the workflow's: contents: read
         self.assertLessEqual(job["timeout-minutes"], 10)
         self.assertEqual(set(job["outputs"]), {"dedicated", "freebsd", "freebsd_arm64"})
@@ -2088,7 +2094,10 @@ class FreeBsdTests(unittest.TestCase):
             # fork, and the runner's user has sudo: GitHub's VM.
             "NOT_DEDICATED": "${{ (!contains(github.workflow_ref, '/freebsd.yml@') "
                              "|| inputs.ref != '') && '1' || '' }}"})
-        self.assertEqual(set(jobs(self.wf())["freebsd"]["needs"]), {"book", "runners"})
+        build = jobs(self.wf())["freebsd"]
+        self.assertEqual(set(build["needs"]), {"book", "runners"})
+        # A skipped or failed runners job must not skip the build (#1143).
+        self.assertEqual(build["if"], "${{ !cancelled() && needs.book.result == 'success' }}")
 
     def test_two_build_forms(self):
         vm = self.step_using("vmactions/freebsd-vm")
