@@ -774,3 +774,38 @@ fn a_folder_that_takes_no_new_files_is_still_access_denied() {
     assert_eq!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32), "{e}");
     assert_eq!(refused, OPEN_TRIES);
 }
+
+#[test]
+fn a_file_id_is_folded_into_64_bits() {
+    let id = |high: u64, low: u64| {
+        fold_file_id(((u128::from(high) << 64) | u128::from(low)).to_le_bytes())
+    };
+    // NTFS: only the low half is used, and it stays.
+    for low in [0, 1, 0x0005_0000_0002_3974, u64::MAX] {
+        assert_eq!(id(0, low), low);
+    }
+    // ReFS: a directory's number above, a file's number in it below. A
+    // grid of both gives as many results.
+    let mut seen = std::collections::HashSet::new();
+    for high in (0..200).chain([1 << 20, 1 << 32, u64::MAX]) {
+        for low in (0..200).chain([1 << 12, 1 << 44, u64::MAX]) {
+            assert!(seen.insert(id(high, low)), "{high:#x} {low:#x}");
+        }
+    }
+}
+
+/// Where a volume uses only the low half of the 128-bit id (NTFS), a
+/// file keeps the number it had as its 64-bit index.
+#[test]
+fn the_folded_id_is_the_file_index_where_that_is_all_of_it() {
+    let t = tempfile::tempdir().unwrap();
+    let f = std::fs::File::create(t.path().join("f")).unwrap();
+    let h = f.as_handle();
+    let index: FILE_INTERNAL_INFORMATION = native::query(h).unwrap();
+    let id: FILE_ID_INFORMATION = native::query(h).unwrap();
+    if id.FileId.Identifier[8..] == [0; 8] {
+        assert_eq!(stat_of(h).unwrap().ino, index.IndexNumber as u64);
+    } else {
+        eprintln!("skipping: the temporary directory's volume uses all 128 bits");
+    }
+}

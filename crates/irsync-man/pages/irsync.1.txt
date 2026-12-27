@@ -2621,7 +2621,9 @@ Symlinks (-l)
 
 Hard links (-H)
 
-  Windows receives: Kept.
+  Windows receives: Kept, up to the 1024 names NTFS allows for one file. A
+  name beyond that fails with an error by itself; the rest of the sync goes
+  on.
   Windows sends: Found by file id and volume.
 
 FIFOs and devices (-D)

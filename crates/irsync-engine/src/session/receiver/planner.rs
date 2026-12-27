@@ -282,7 +282,8 @@ pub(super) fn place_via_temp(
 /// system would read as a network or device path
 /// ([`link_target_refused`]), one that is no name here, and one relative
 /// to a drive (`C:x`), which Windows would read from that drive's current
-/// directory, the process's, not anything of the link's. A relative
+/// directory, the process's, not anything of the link's; so is a relative
+/// one with a drive in the middle (`a\C:\b`). A relative
 /// target's `..` takes the name before it away, as Windows reads a link;
 /// one rooted without a drive (`\x`) is read on the volume of the session
 /// root, where the link is. On Windows `/` is read as `\`, as the link is
@@ -291,6 +292,9 @@ pub(super) fn place_via_temp(
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     use std::path::Component;
+    let has_prefix = |n: &std::ffi::OsStr| {
+        matches!(Path::new(n).components().next(), Some(Component::Prefix(_)))
+    };
     let not_looked_at = (LinkKind::File, false);
     if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
         return not_looked_at;
@@ -326,6 +330,11 @@ pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
                 match c {
                     Component::ParentDir => {
                         named.pop();
+                    }
+                    // A drive in the middle (`a\C:\b`) is no name:
+                    // pushed, it would take the place of all before it.
+                    Component::Normal(n) if Path::new(n).has_root() || has_prefix(n) => {
+                        return not_looked_at
                     }
                     Component::Normal(n) => named.push(n),
                     // `.` reads from here.
@@ -1828,6 +1837,18 @@ mod tests {
                 (LinkKind::File, false)
             );
             assert_eq!(link_kind(&at, b"C:sub"), (LinkKind::File, false));
+            // A drive in the middle is no name either. It must not be read
+            // from that drive's current directory: `src` is a directory
+            // in this process's.
+            let cwd = std::env::current_dir().unwrap();
+            assert!(cwd.join("src").is_dir(), "{cwd:?}");
+            let Some(std::path::Component::Prefix(drive)) = cwd.components().next() else {
+                panic!("{cwd:?}");
+            };
+            let mut middle = b"d\\".to_vec();
+            middle.extend_from_slice(&crate::platform::os_to_bytes(drive.as_os_str()));
+            middle.extend_from_slice(b"\\src");
+            assert_eq!(link_kind(&at, &middle), (LinkKind::File, false));
             // `\Users\...\sub`, on the drive the root is on.
             let full = t.path().join("sub");
             let rooted: std::path::PathBuf = full

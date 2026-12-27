@@ -11,6 +11,8 @@
 //! checked in and compiled into the binary. It talks to the server with
 //! the JSON calls of `irsync-web-api`.
 
+#![deny(unsafe_code)]
+
 pub mod cert;
 pub mod code;
 pub mod password;

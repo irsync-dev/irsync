@@ -22,6 +22,11 @@ the next release is prepared: then rename it to that version, such as
   (`-NoModifyPath` on Windows) or set `IRSYNC_NO_MODIFY_PATH=1`: the
   installer then prints the line instead. `--uninstall` (`-Uninstall`) takes
   it out again. [#367]
+- On a ReFS volume, irsync now tells files apart by their full 128-bit id.
+  The numbers it stored for files there no longer match, so the first run
+  after upgrading reads and hashes those files again, and a transfer that
+  was interrupted there may start over. NTFS, FAT32 and exFAT are not
+  affected. [#1235]
 - `irsync pair` has no flag for this. To keep a server's startup files
   untouched, install irsync there by hand with `--no-modify-path`. [#367]
 - Both ends need this version: the protocol changed (version 16), and an

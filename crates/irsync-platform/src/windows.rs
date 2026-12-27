@@ -446,8 +446,8 @@ fn is_dir(attributes: u32) -> bool {
 /// goes when `h` is closed, even while others have the file open) and the
 /// read-only attribute ignored. A directory with entries is
 /// [`Cause::NotEmpty`]. FAT32 and exFAT have neither: there the name goes
-/// when the last handle to the file is closed, and a read-only file is
-/// refused.
+/// when the last handle to the file is closed, and a read-only entry is
+/// refused ([`delete_plain`] clears the attribute first).
 fn delete(h: BorrowedHandle<'_>) -> io::Result<()> {
     match native::set(
         h,
@@ -463,19 +463,26 @@ fn delete(h: BorrowedHandle<'_>) -> io::Result<()> {
 }
 
 /// [`delete`] on a volume without the POSIX delete (FAT32, exFAT): the
-/// older one, which refuses a read-only file. As NTFS ignores the
-/// attribute, it is cleared first, through a second handle to the same
-/// file that may write attributes.
+/// older one, which refuses a read-only file or directory (Windows marks
+/// a folder with an icon of its own so). As NTFS ignores the
+/// attribute, it is cleared first: for a file through a second handle to
+/// the same file that may write attributes, for a directory, which
+/// `ReOpenFile` refuses, through `h` itself, which its opener asked that
+/// access for ([`Dir::remove_dir`]).
 fn delete_plain(h: BorrowedHandle<'_>) -> io::Result<()> {
     let (attributes, _) = attribute_tag(h)?;
-    if !is_dir(attributes) && attributes & FILE_ATTRIBUTE_READONLY != 0 {
-        let w = native::reopen(
-            h,
-            FILE_WRITE_ATTRIBUTES,
-            SHARE_ALL,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )?;
-        clear_read_only(w.as_handle(), attributes)?;
+    if attributes & FILE_ATTRIBUTE_READONLY != 0 {
+        if is_dir(attributes) {
+            clear_read_only(h, attributes)?;
+        } else {
+            let w = native::reopen(
+                h,
+                FILE_WRITE_ATTRIBUTES,
+                SHARE_ALL,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            )?;
+            clear_read_only(w.as_handle(), attributes)?;
+        }
     }
     native::set(h, &native::DispositionInfo { delete_file: 1 })
 }
@@ -771,7 +778,15 @@ impl Dir {
     /// Unix `rmdir` on a symlink: [`Dir::remove_file`] removes links.
     pub fn remove_dir(&self, name: &[u8]) -> io::Result<()> {
         let name = one_name(name)?;
-        let h = self.open_existing(&name, DELETE)?;
+        // Also to write attributes, which the delete of a read-only
+        // directory on FAT32 and exFAT needs ([`delete_plain`]); where
+        // the user may delete but not do that, to delete alone.
+        let h = match self.open_existing(&name, DELETE | FILE_WRITE_ATTRIBUTES) {
+            Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                self.open_existing(&name, DELETE)?
+            }
+            r => r?,
+        };
         let (a, _) = attribute_tag(h.as_handle())?;
         if is_reparse(a) || !is_dir(a) {
             return Err(not_a_directory());
@@ -1106,18 +1121,42 @@ fn kind_of(attributes: u32, tag: u32) -> Kind {
     }
 }
 
-/// What the open `h` is. `ino` is the 64-bit file index, `dev` the volume
-/// serial number; Windows has no mode, owner or device number (all 0), and
-/// sparse files are not reported.
+/// A 128-bit file id as the 64 bits of [`Stat::ino`]. NTFS fills only the
+/// low half, which is its 64-bit file index and stays as it is. ReFS uses
+/// both (the directory's number and the file's number in it), and its own
+/// 64-bit index packs the two into fewer bits, so two files may share
+/// one. Here the high half is mixed over all 64 bits first (the finalizer
+/// of MurmurHash3, which maps 0 to 0 and no two values to the same one):
+/// two ids that differ get the same result about once in 2^64 pairs.
+fn fold_file_id(id: [u8; 16]) -> u64 {
+    let id = u128::from_le_bytes(id);
+    let (low, mut high) = (id as u64, (id >> 64) as u64);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    high ^= high >> 33;
+    low ^ high
+}
+
+/// What the open `h` is. `ino` is the file id ([`fold_file_id`]), `dev`
+/// the volume serial number; Windows has no mode, owner or device number
+/// (all 0), and sparse files are not reported.
 fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
     let basic: FILE_BASIC_INFORMATION = native::query(h)?;
     let standard: native::StandardInfo = native::query(h)?;
     let (attributes, tag) = attribute_tag(h)?;
-    let index: FILE_INTERNAL_INFORMATION = native::query(h)?;
-    // FAT32 and exFAT lack the class that carries the volume's serial.
-    let dev = match native::query::<FILE_ID_INFORMATION>(h) {
-        Ok(id) => id.VolumeSerialNumber,
-        Err(e) if class_missing(&e) => u64::from(native::volume_serial(h)?),
+    // FAT32 and exFAT lack the class that carries the volume's serial and
+    // the 128-bit id; there the 64-bit index is all there is.
+    let (dev, ino) = match native::query::<FILE_ID_INFORMATION>(h) {
+        Ok(id) => (id.VolumeSerialNumber, fold_file_id(id.FileId.Identifier)),
+        Err(e) if class_missing(&e) => {
+            let index: FILE_INTERNAL_INFORMATION = native::query(h)?;
+            (
+                u64::from(native::volume_serial(h)?),
+                index.IndexNumber as u64,
+            )
+        }
         Err(e) => return Err(e),
     };
     let kind = kind_of(attributes, tag);
@@ -1132,7 +1171,7 @@ fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
             standard.end_of_file.max(0) as u64
         },
         nlink: u64::from(standard.number_of_links),
-        ino: index.IndexNumber as u64,
+        ino,
         dev,
         rdev: 0,
         mtime: unix_time(basic.LastWriteTime),
