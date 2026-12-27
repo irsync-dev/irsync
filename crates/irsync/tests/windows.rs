@@ -151,6 +151,57 @@ fn owned(v: &[(&str, &str)]) -> Vec<(String, String)> {
     v
 }
 
+/// A name from the peer that is the 8.3 short name of another entry in
+/// the destination fails by itself: the entry it would have been written
+/// through is unchanged, and nothing lands in the directory behind such a
+/// name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_name_of_another_entry_fails_that_entry() {
+    let h = Harness::new().await;
+    put(
+        h.export.path(),
+        &[
+            ("longfilename.txt", "old"),
+            ("longdirectoryname/keep", "keep"),
+        ],
+    );
+    if !h.export.path().join("LONGFI~1.TXT").exists() || !h.export.path().join("LONGDI~1").exists()
+    {
+        eprintln!("skipping: this volume makes no 8.3 short names");
+        return;
+    }
+    put(
+        h.local.path(),
+        &[
+            ("LONGFI~1.TXT", "new"),
+            ("LONGDI~1/x", "x"),
+            ("other", "other"),
+        ],
+    );
+    let out = within60(h.run(&archive_opts(), Flow::Push))
+        .await
+        .expect("session");
+    assert!(
+        has_error(&out, "LONGFI~1.TXT", "is another name of longfilename.txt"),
+        "{:?}",
+        out.errors
+    );
+    assert!(
+        has_error(&out, "LONGDI~1", "is another name of longdirectoryname"),
+        "{:?}",
+        out.errors
+    );
+    assert_eq!(
+        tree_of(h.export.path()),
+        owned(&[
+            ("longdirectoryname/", ""),
+            ("longdirectoryname/keep", "keep"),
+            ("longfilename.txt", "old"),
+            ("other", "other"),
+        ])
+    );
+}
+
 /// One push of `src` onto `dst` with `mode`; the outcome and what the
 /// destination holds after it.
 async fn case_rename(
