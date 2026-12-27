@@ -60,6 +60,10 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- On Windows, a name sent by the other end that is the 8.3 short name of a
+  file or folder already there, such as `LONGFI~1.TXT` for
+  `longfilename.txt`, no longer replaces that file or lands in that folder.
+  It fails by itself with `is another name of NAME`. [#1232]
 - In the container image, irsync now exports only folders mounted from
   outside the container. A folder in the container's own files was lost
   when the container was replaced, as on an upgrade. `export add` now

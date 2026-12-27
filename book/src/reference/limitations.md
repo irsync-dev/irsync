@@ -170,6 +170,11 @@ macOS in both directions. What is different there:
   with `--delete` the old name stays, and every run reports the clash. Sync
   once with `--delete-before`, which removes the old name first, or rename
   it by hand.
+- **A short name of another entry fails.** A volume that makes 8.3 short
+  names answers to `LONGFI~1.TXT` for `longfilename.txt`. A new name that
+  is such a second name of an entry already in its folder fails with `is
+  another name of NAME`, and the one there stays as it is. Rename it on the
+  sending side.
 - **Files in use.** When another program holds a file so that it cannot be
   replaced or removed, or a source file is held open with no sharing for
   reading, irsync tries again for about a second, then fails that file with
