@@ -606,10 +606,18 @@ fn a_short_sleep_is_short_after_raise_timer_resolution() {
         .enable_time()
         .build()
         .unwrap();
-    let median_sleep = || {
+    // A 2 ms sleep takes about 3.5 ms at a 1 ms resolution, 16 ms at the
+    // Windows default. A busy machine stretches most sleeps past any limit
+    // that tells the two apart, so the median fails there (#1244), but a
+    // good share still end on time: the 5th shortest of 100 was 3 to 7 ms
+    // under heavy load. Not the very shortest: at the default resolution a
+    // sleep that starts late within a tick ends early, as short as 3 ms,
+    // but too rarely to count: there the 5th shortest never fell below
+    // 11 ms. The best of a few rounds, for a burst of load.
+    let fifth_shortest = || {
         let mut took: Vec<Duration> = rt.block_on(async {
             let mut took = Vec::new();
-            for _ in 0..51 {
+            for _ in 0..100 {
                 let start = Instant::now();
                 tokio::time::sleep(Duration::from_millis(2)).await;
                 took.push(start.elapsed());
@@ -617,16 +625,12 @@ fn a_short_sleep_is_short_after_raise_timer_resolution() {
             took
         });
         took.sort();
-        took[took.len() / 2]
+        took[4]
     };
-    // A 2 ms sleep takes about 3.5 ms at a 1 ms resolution, 16 ms at the
-    // Windows default. The best median of a few rounds, so that a machine
-    // busy with the other tests does not fail it: at the default
-    // resolution no round comes near.
-    let best = (0..5).map(|_| median_sleep()).min().unwrap();
+    let best = (0..5).map(|_| fifth_shortest()).min().unwrap();
     assert!(
         best < Duration::from_millis(8),
-        "a 2 ms sleep took {best:?} (best median of 5 rounds): the timer resolution was not raised"
+        "the 5th shortest of 100 sleeps of 2 ms took {best:?} (best of 5 rounds): the timer resolution was not raised"
     );
 }
 
