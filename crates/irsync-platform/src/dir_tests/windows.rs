@@ -1055,6 +1055,21 @@ fn every_operation_on_refs_exfat_and_fat32() {
         } else {
             d.hard_link(b"h", &d, b"b").unwrap();
             assert_eq!(d.stat(b"h").unwrap().nlink, 2, "{fs}");
+            // Two names of one file have one id; the first files of two
+            // directories, which ReFS numbers alike, have two.
+            let id = |d: &Dir, name: &[u8]| {
+                let st = d.stat(name).unwrap();
+                (st.dev, st.ino)
+            };
+            assert_eq!(id(&d, b"h"), id(&d, b"b"), "{fs}");
+            let mut ids = std::collections::HashSet::new();
+            for name in [&b"p"[..], b"q", b"r"] {
+                d.create_dir(name, 0).unwrap();
+                let sub = d.open_dir(name).unwrap();
+                drop(sub.open_file(b"first", NEW).unwrap());
+                assert!(ids.insert(id(&sub, b"first")), "{fs}");
+                assert!(ids.insert(id(&d, name)), "{fs}");
+            }
         }
     }
 }

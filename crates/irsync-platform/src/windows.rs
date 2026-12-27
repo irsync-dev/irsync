@@ -1121,18 +1121,42 @@ fn kind_of(attributes: u32, tag: u32) -> Kind {
     }
 }
 
-/// What the open `h` is. `ino` is the 64-bit file index, `dev` the volume
-/// serial number; Windows has no mode, owner or device number (all 0), and
-/// sparse files are not reported.
+/// A 128-bit file id as the 64 bits of [`Stat::ino`]. NTFS fills only the
+/// low half, which is its 64-bit file index and stays as it is. ReFS uses
+/// both (the directory's number and the file's number in it), and its own
+/// 64-bit index packs the two into fewer bits, so two files may share
+/// one. Here the high half is mixed over all 64 bits first (the finalizer
+/// of MurmurHash3, which maps 0 to 0 and no two values to the same one):
+/// two ids that differ get the same result about once in 2^64 pairs.
+fn fold_file_id(id: [u8; 16]) -> u64 {
+    let id = u128::from_le_bytes(id);
+    let (low, mut high) = (id as u64, (id >> 64) as u64);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    high ^= high >> 33;
+    low ^ high
+}
+
+/// What the open `h` is. `ino` is the file id ([`fold_file_id`]), `dev`
+/// the volume serial number; Windows has no mode, owner or device number
+/// (all 0), and sparse files are not reported.
 fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
     let basic: FILE_BASIC_INFORMATION = native::query(h)?;
     let standard: native::StandardInfo = native::query(h)?;
     let (attributes, tag) = attribute_tag(h)?;
-    let index: FILE_INTERNAL_INFORMATION = native::query(h)?;
-    // FAT32 and exFAT lack the class that carries the volume's serial.
-    let dev = match native::query::<FILE_ID_INFORMATION>(h) {
-        Ok(id) => id.VolumeSerialNumber,
-        Err(e) if class_missing(&e) => u64::from(native::volume_serial(h)?),
+    // FAT32 and exFAT lack the class that carries the volume's serial and
+    // the 128-bit id; there the 64-bit index is all there is.
+    let (dev, ino) = match native::query::<FILE_ID_INFORMATION>(h) {
+        Ok(id) => (id.VolumeSerialNumber, fold_file_id(id.FileId.Identifier)),
+        Err(e) if class_missing(&e) => {
+            let index: FILE_INTERNAL_INFORMATION = native::query(h)?;
+            (
+                u64::from(native::volume_serial(h)?),
+                index.IndexNumber as u64,
+            )
+        }
         Err(e) => return Err(e),
     };
     let kind = kind_of(attributes, tag);
@@ -1147,7 +1171,7 @@ fn stat_of(h: BorrowedHandle<'_>) -> io::Result<Stat> {
             standard.end_of_file.max(0) as u64
         },
         nlink: u64::from(standard.number_of_links),
-        ino: index.IndexNumber as u64,
+        ino,
         dev,
         rdev: 0,
         mtime: unix_time(basic.LastWriteTime),
