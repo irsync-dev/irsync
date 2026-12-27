@@ -1201,7 +1201,11 @@ mod temp_names {
             assert!(t.len() <= NAME_MAX);
             let kept = &t[".irsync.".len()..t.len() - "~".len() - 16 - ".part".len()];
             assert!(name.starts_with(kept), "lead {lead}");
-            assert_eq!((kept.len() - lead) % 3, 0, "lead {lead}: cut inside a character");
+            assert_eq!(
+                (kept.len() - lead) % 3,
+                0,
+                "lead {lead}: cut inside a character"
+            );
             assert_eq!(t[".irsync.".len() + kept.len()], b'~');
         }
     }

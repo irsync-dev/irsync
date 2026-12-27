@@ -999,7 +999,8 @@ fn every_operation_on_refs_exfat_and_fat32() {
         drop(d.open_dir(b"x").unwrap().open_file(b"in", NEW).unwrap());
         d.create_dir(b"empty", 0).unwrap();
         read_only("empty");
-        d.rename(b"x", &d, b"empty").unwrap_or_else(|e| panic!("{fs}: {e}"));
+        d.rename(b"x", &d, b"empty")
+            .unwrap_or_else(|e| panic!("{fs}: {e}"));
         assert_eq!(
             d.open_dir(b"empty").unwrap().list().unwrap(),
             [b("in")],
