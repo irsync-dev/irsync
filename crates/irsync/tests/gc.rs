@@ -701,6 +701,30 @@ fn irsync_gc_exits_23_after_an_error() {
     assert!(err.contains(".irsync.stuck.part"), "{err}");
 }
 
+/// A nested root written another way than the tree lists it is still
+/// found, under the names the GC's walk meets: in another case on
+/// Windows, through a symlink on Unix.
+#[test]
+fn a_nested_root_is_found_whatever_its_spelling() {
+    use irsync_engine::gc::nested_roots;
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    std::fs::create_dir_all(r.join("Photos/Sub")).unwrap();
+    #[cfg(windows)]
+    let other = {
+        let upper = r.to_str().unwrap().to_uppercase();
+        assert_ne!(upper, r.to_str().unwrap());
+        std::path::PathBuf::from(upper).join("photos").join("SUB")
+    };
+    #[cfg(unix)]
+    let other = {
+        symlink(&r.join("Photos"), &r.join("link")).unwrap();
+        r.join("link/Sub")
+    };
+    let skip = nested_roots(r, [other.as_path()]);
+    assert!(skip.contains(&rel("Photos/Sub")), "{skip:?}");
+}
+
 /// An export whose tree holds another export's root (the home, exported
 /// automatically, around `/home/u/photos`) leaves that subtree to the
 /// inner export's own GC: its parts and their records stay.
