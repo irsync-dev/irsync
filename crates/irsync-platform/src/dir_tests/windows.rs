@@ -998,7 +998,8 @@ fn every_operation_on_refs_exfat_and_fat32() {
         d.create_dir(b"x", 0).unwrap();
         drop(d.open_dir(b"x").unwrap().open_file(b"in", NEW).unwrap());
         d.create_dir(b"empty", 0).unwrap();
-        d.rename(b"x", &d, b"empty").unwrap();
+        read_only("empty");
+        d.rename(b"x", &d, b"empty").unwrap_or_else(|e| panic!("{fs}: {e}"));
         assert_eq!(
             d.open_dir(b"empty").unwrap().list().unwrap(),
             [b("in")],
@@ -1021,14 +1022,16 @@ fn every_operation_on_refs_exfat_and_fat32() {
             "{fs}"
         );
         assert_eq!(read("b"), b"three", "{fs}");
-        // Removed: a read-only file, an empty directory; one with entries
+        // Removed: a read-only file, an empty directory, a read-only one
+        // too (a folder with an icon of its own is); one with entries
         // stays.
         put(b"c", b"c");
         read_only("c");
         d.remove_file(b"c").unwrap();
         assert_eq!(cause_of(d.stat(b"c")), Cause::NotThere, "{fs}");
         assert_eq!(cause_of(d.remove_dir(b"empty")), Cause::NotEmpty, "{fs}");
-        d.remove_dir(b"y").unwrap();
+        read_only("y");
+        d.remove_dir(b"y").unwrap_or_else(|e| panic!("{fs}: {e}"));
         assert_eq!(cause_of(d.stat(b"y")), Cause::NotThere, "{fs}");
         // Times: in steps of 100 ns, or of 2 s rounded up.
         d.set_mtime(b"b", (1_500_000_001, 500)).unwrap();
