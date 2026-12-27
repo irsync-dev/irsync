@@ -27,7 +27,7 @@ media that cannot be written to (see
 use unless you have a reason.
 
 `update` keeps a stored checksum while a file's size, modification time and
-inode (on Windows, file index) are unchanged. That is what makes it fast, and
+inode (on Windows, file id) are unchanged. That is what makes it fast, and
 why you [check before you update](keep-current.md#check-before-you-update).
 The change time is not part of that decision, on any system. A file whose
 modification time is within a second or so of when the last update began is
@@ -46,7 +46,7 @@ symlinks. A Windows manifest holds these values:
 | `size` | the size in bytes; 0 for a directory and for a symlink |
 | `mtime` | the last write time, in steps of 100 ns |
 | `blake3`, `target` | as on Unix |
-| `ino`, `dev`, `nlink` | the file index, the volume serial number and the link count |
+| `ino`, `dev`, `nlink` | the file id (64 bits; on ReFS its 128-bit id, folded into 64), the volume serial number and the link count |
 | `ctime` | the NTFS change time |
 | `mode`, `uid`, `gid`, `rdev`, extended attributes | zero or empty, so never a difference |
 

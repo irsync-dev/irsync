@@ -49,7 +49,7 @@ interrupted `init` (run `init` again). A manifest in a subdirectory is a
 warning, not an error.
 
 A regular file is hashed again only when its size, `mtime` or inode differ
-from the manifest (on Windows, the file index stands for the inode), or when
+from the manifest (on Windows, the file id stands for the inode), or when
 the manifest holds no hash for it. Otherwise the
 stored hash is kept. A file that cannot be read produces the warning
 `cannot hash <path>` and is recorded without a hash. Rows that have not changed are not rewritten. Whatever
@@ -533,7 +533,7 @@ with limits of its own (see
 | `mtime` | the last write time, in steps of 100 ns |
 | `blake3` | as on Unix |
 | `target` | the target as it was given when the link was made (its print name), which is what `irsync` writes and reads |
-| `ino`, `dev`, `nlink` | the file index, the volume serial number and the link count |
+| `ino`, `dev`, `nlink` | the file id (64 bits; on ReFS its 128-bit id, folded into 64), the volume serial number and the link count |
 | `ctime` | the NTFS change time |
 | `mode`, `uid`, `gid`, `rdev`, extended attributes | zero or empty, so never a difference |
 

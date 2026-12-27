@@ -27,6 +27,9 @@ the next release is prepared: then rename it to that version, such as
   after upgrading reads and hashes those files again, and a transfer that
   was interrupted there may start over. NTFS, FAT32 and exFAT are not
   affected. [#1235]
+- `fileset` does the same. A manifest of a tree on ReFS holds the old
+  numbers, so the first `fileset update` after upgrading hashes every file
+  there again. Run `fileset check` before that update, as always. [#1243]
 - `irsync pair` has no flag for this. To keep a server's startup files
   untouched, install irsync there by hand with `--no-modify-path`. [#367]
 - Both ends need this version: the protocol changed (version 16), and an
