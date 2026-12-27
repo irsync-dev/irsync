@@ -209,7 +209,7 @@ side does with each thing a sync carries:
 | Permissions (`-p`) | Ignored. | `0644` for a file, `0755` for a directory, `0777` for a symlink. |
 | Owner and group (`-o`, `-g`) | Never carried. | Never carried. |
 | Symlinks (`-l`) | Made where the user may (see [Windows](#windows)). | Sent with their target. |
-| Hard links (`-H`) | Kept. | Found by file id and volume. |
+| Hard links (`-H`) | Kept, up to the 1024 names NTFS allows for one file. A name beyond that fails with an error by itself; the rest of the sync goes on. | Found by file id and volume. |
 | FIFOs and devices (`-D`) | Skipped, with one warning. | None exist. |
 | Sparse files (`-S`) | The content arrives, but the file is not made sparse. | Never reported as sparse. |
 
