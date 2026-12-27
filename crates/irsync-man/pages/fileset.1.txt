@@ -55,7 +55,7 @@ init (run init again). A manifest in a subdirectory is a warning, not an
 error.
 
 A regular file is hashed again only when its size, mtime or inode differ from
-the manifest (on Windows, the file index stands for the inode), or when the
+the manifest (on Windows, the file id stands for the inode), or when the
 manifest holds no hash for it. Otherwise the stored hash is kept. A file that
 cannot be read produces the warning cannot hash <path> and is recorded without
 a hash. Rows that have not changed are not rewritten. Whatever the scan did
@@ -661,7 +661,8 @@ target
 
 ino, dev, nlink
 
-  the file index, the volume serial number and the link count
+  the file id (64 bits; on ReFS its 128-bit id, folded into 64), the volume
+  serial number and the link count
 
 ctime
 
