@@ -43,9 +43,12 @@ Large files keep today's exchange. Rejected: a stream per file, small files'
 data on the control stream, and chunk lists sent before they are asked for.
 
 Status: steps 1 and 2 are in. On the way, a bug in iroh turned up that made
-a busy receiver drop its own packets; with its fix, `/usr` to gimli takes
-76 s, and both targets are met. Whether steps 3 to 5 are still needed is
-open.
+a busy receiver drop its own packets. With its fix, `/usr` to gimli takes
+76 s, a third of rsync's time, and on the simulated link `/usr` takes 1.21
+times as long as one file of the same size without loss and 1.33 times with
+1% loss. Both targets are met, so this draft proposes to stop after step 2:
+steps 3 to 5 stay described here, to be built only if a later measurement
+calls for them.
 
 ## Context
 
@@ -376,7 +379,10 @@ destination, where every file is new; that is not part of this decision.
 ## Decision
 
 Proposed. The steps run in this order, each measured before the next, and
-stop once the target is met.
+stop once the target is met. With steps 1 and 2 and the iroh fix, the target
+is met (see "Step 0 again, with the iroh fix" below), so the work stops after
+step 2. Steps 3 to 5 are kept below as the plan for when a later measurement
+misses the target again.
 
 **Target**, with the default of 256 data streams:
 
@@ -513,6 +519,36 @@ counted lost from about 3,000 to 5–9, and the runs agree within a second.
 `/usr` to gimli now takes 0.36 times rsync's 214.8 s, so **the real-world
 target (under about 107 s) is met**.
 
+**Step 0 again, with the iroh fix**, measured on 2026-12-28 on `main` at
+14d97f77 (steps 1 and 2 and the fix), the same set as the baseline. On
+`test-far`, receiver on one CPU, 5 runs each:
+
+| Profile | `/usr` | One 2.48 GB file | `/usr` against the file | At the baseline |
+| --- | --- | --- | --- | --- |
+| `test-far` | 51.7 s (50.7–52.9) | 42.9 s (42.3–43.7) | **1.21×** | 1.79× |
+| `test-far-loss` | 164.2 s (71.5–500.5) | 123.2 s (94.0–301.4) | **1.33×** | 5.98× |
+| `test-far-loss-even` | 71.9 s (58.8–94.2) | 47.0 s (44.9–48.1) | 1.53× | not taken |
+
+The photo library took 10.9–11.8 s on every profile, as at the baseline.
+
+| eowyn to gimli, `/usr`, 3 runs each, taking turns | Median | Range |
+| --- | --- | --- |
+| rsync over ssh | 221.0 s | 220.8–236.0 |
+| irsync | **76.0 s** (0.34× rsync's time) | 75.5–77.7 |
+
+Both targets are met: the design's own on `test-far` and `test-far-loss`,
+and the real world's with room to spare. Bursty loss changed most: `/usr`
+went from 541 s to 164 s at the median. On the one-CPU receiver of the
+simulated link, part of what looked like the cost of the per-file exchange
+under loss was iroh's dropped sends. The runs with bursty loss still vary
+a lot, from the stuck window of #1167. Under even loss, `/usr` is where it
+was on 2026-12-26 (68.8 s).
+
+Without loss, `/usr` took 51.7 s here against 46.9 s with step 2 two days
+earlier, both with closely agreeing runs. Whether that is a cost of the fix
+on loopback or a difference between days is not settled; a same-day run of a
+build without the fix would tell.
+
 **Steps:**
 
 0. **A fixed baseline.** One build, one set of runs, recorded here:
@@ -590,22 +626,19 @@ back to upstream iroh once it has the fix for dropped sends
 
 ## Open questions
 
-- **Whether steps 3 to 5 are still needed.** With steps 1 and 2 and the iroh
-  fix, both targets are met: `/usr` takes about 1.1 times the large file on
-  `test-far`, and 76 s to gimli. Steps 3 to 5 would still save round trips
-  per file, but the measurements no longer call for them. Proposed: take
-  step 0's full set again with the fix in, and stop here unless it shows a
-  gap.
-- **Whether the simulated loss runs were hit by the same drops.** The
-  receiver on one CPU in `bench-sim` is the same kind of busy receiver, and
-  part of what looked like loss in the per-file exchange may have been
-  iroh's drops. The loss profiles are worth a new run with the fix before
-  #1167's loss target is set.
+- **When steps 3 to 5 come back.** Proposed: when a push misses the target
+  on `test-far`, `test-far-loss` or to gimli, or a new kind of link (a
+  slower receiver, a longer round trip) shows the per-file round trips
+  setting the time again. Step 3 is the first to build then.
+- **Whether the iroh fix costs time without loss.** `/usr` on `test-far`
+  took 51.7 s with it, 46.9 s two days earlier without it. A same-day run
+  of both builds would tell.
 - **Which loss profile the target uses.** `test-far-loss` is too noisy to
-  compare steps (#1167), and over `test-far-loss-even` `/usr` is within
-  1.5 times the file already. Proposed: keep the target on `test-far` for
-  now, compare steps on `test-far-loss-even` with more runs, and set the
-  loss target once #1167 is understood.
+  compare steps (#1167), though with the iroh fix its medians meet the
+  target (1.33×). Over `test-far-loss-even` `/usr` is at 1.53 times the
+  file. Proposed: keep the target on `test-far` and `test-far-loss` as
+  written, compare changes on `test-far-loss-even` with more runs, and
+  look at the loss target again once #1167 is understood.
 - **Answered by the measurements, at their step:** a byte cap of 256 KiB on
   top of A's one-chunk rule, and whether A should cover every `WHOLE` file
   when the receiver's index is empty (step 3); the receiver's stream limit
