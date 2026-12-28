@@ -300,7 +300,7 @@ from a socket bound to one address
 ([#1106](https://github.com/irsync-dev/irsync/issues/1106)). Since then the
 client on a Mac also binds a socket in each local network. On 2026-12-28,
 three ISOs (2.3 GB) from the same Mac to a Linux machine on the LAN took
-22.4 s when found by discovery (median of 3), and 33.3 s without that
+22.2 s when found by discovery (median of 3), and 33.3 s without that
 change (2 runs).
 
 Two things to know when you measure on a Mac:
