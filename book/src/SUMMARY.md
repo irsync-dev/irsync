@@ -42,6 +42,7 @@
 - [Identity and trust](explanation/identity-and-trust.md)
 - [Threat model](explanation/threat-model.md)
 - [Connections](explanation/connections.md)
+- [Which outside servers irsync contacts](explanation/outside-servers.md)
 - [Networking](explanation/networking.md)
 - [How a transfer moves through its states](explanation/state-machines.md)
 - [The transfer algorithm](explanation/transfer-algorithm.md)
