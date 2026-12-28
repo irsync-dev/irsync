@@ -545,9 +545,34 @@ a lot, from the stuck window of #1167. Under even loss, `/usr` is where it
 was on 2026-12-26 (68.8 s).
 
 Without loss, `/usr` took 51.7 s here against 46.9 s with step 2 two days
-earlier, both with closely agreeing runs. Whether that is a cost of the fix
-on loopback or a difference between days is not settled; a same-day run of a
-build without the fix would tell.
+earlier. A same-day run settles that it is a difference between days, not a
+cost of the fix.
+
+**The fix alone, same day**, measured on 2026-12-28: the same commit of
+`main` built twice, once with plain iroh 1.7.0 from crates.io, taking turns
+over 5 rounds, both builds with the same netsim seed in each round, so they
+lost the same packets. Receiver on one CPU, medians with the range:
+
+| On the simulated link | Without the fix | With the fix |
+| --- | --- | --- |
+| `/usr`, `test-far` | 53.1 s (47.1–79.7) | 52.0 s (49.6–65.8) |
+| `/usr`, `test-far-loss` | **330.9 s** (69.3–1,746.9) | **76.5 s** (46.2–565.1) |
+| `/usr`, `test-far-loss-even` | 67.5 s (50.0–84.0) | 65.0 s (55.4–93.4) |
+| One 2.48 GB file, `test-far` | 42.4 s (41.9–50.5) | 43.4 s (41.4–53.6) |
+| One 2.48 GB file, `test-far-loss` | 61.2 s (57.4–121.2) | 81.0 s (48.3–339.9) |
+| One 2.48 GB file, `test-far-loss-even` | 48.8 s (47.5–93.7) | 47.9 s (38.5–50.5) |
+
+- **No cost without loss**, nor under even loss.
+- **`/usr` with bursty loss** was faster with the fix for every seed: 79
+  against 1,502 s, 565 against 1,747 s, 46 against 69 s, 77 against 321 s
+  and 75 against 331 s. In the slow runs without the fix the receiver also
+  used more CPU, up to 91 s against 25–45 s.
+- **The one large file** shows no clear difference: with bursty loss both
+  builds swing between about 50 and 340 s, the stuck window of #1167.
+
+So the drops hit the receiver hardest when it handles many small files
+under bursty loss: that is where most of the "per-file cost under loss" of
+Context came from.
 
 **Steps:**
 
@@ -630,9 +655,6 @@ back to upstream iroh once it has the fix for dropped sends
   on `test-far`, `test-far-loss` or to gimli, or a new kind of link (a
   slower receiver, a longer round trip) shows the per-file round trips
   setting the time again. Step 3 is the first to build then.
-- **Whether the iroh fix costs time without loss.** `/usr` on `test-far`
-  took 51.7 s with it, 46.9 s two days earlier without it. A same-day run
-  of both builds would tell.
 - **Which loss profile the target uses.** `test-far-loss` is too noisy to
   compare steps (#1167), though with the iroh fix its medians meet the
   target (1.33×). Over `test-far-loss-even` `/usr` is at 1.53 times the
