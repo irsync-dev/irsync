@@ -5,7 +5,7 @@
 //!
 //! MODE: iroh (a bare iroh endpoint, which looks again only after 20 to
 //! 26 s when its first network check finds no relay) or irsync (irsync's
-//! own endpoint, which asks iroh to look again at 2, 6, 14 and 30 s).
+//! own endpoint, which asks iroh to look again at 5, 15 and 35 s).
 //!
 //! Prints one line per run: the mode, the run, the milliseconds bind()
 //! took, the milliseconds from before bind() until online() (or "never"
