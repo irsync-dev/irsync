@@ -153,6 +153,46 @@ async fn binds_each_requested_socket_and_reports_real_ports() {
     ep.close().await;
 }
 
+/// A peer in the network of a `subnet_binds` address is dialled from the
+/// socket bound to that address, not from the one bound to all of them,
+/// which costs macOS several times the CPU (#1106). An address this machine
+/// does not have is left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_in_a_bound_network_is_dialled_from_its_socket() {
+    let server = irsync_engine::net::build_endpoint(common::offline_opts())
+        .await
+        .unwrap();
+    let mut opts = EndpointOpts::isolated(SecretKey::generate());
+    opts.subnet_binds = vec![
+        ("127.0.0.1".parse().unwrap(), 8),
+        ("192.0.2.1".parse().unwrap(), 24),
+    ];
+    let client = irsync_engine::net::build_endpoint(opts).await.unwrap();
+    let bound = client.bound_sockets();
+    assert!(
+        bound.iter().any(|a| a.is_ipv4() && a.ip().is_unspecified()),
+        "{bound:?}"
+    );
+    assert!(
+        !bound.iter().any(|a| a.ip().to_string() == "192.0.2.1"),
+        "{bound:?}"
+    );
+    let own = bound
+        .iter()
+        .find(|a| a.ip().is_loopback())
+        .copied()
+        .unwrap_or_else(|| panic!("no socket on 127.0.0.1: {bound:?}"));
+
+    let (_c, s) = connect_pair(&client, &server).await;
+    let from: Vec<_> = s.paths().iter().map(|p| p.remote_addr().clone()).collect();
+    assert!(
+        from.contains(&iroh::TransportAddr::Ip(own)),
+        "dialled from {from:?}, not {own}"
+    );
+    client.close().await;
+    server.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn isolated_opts_have_no_relay_and_no_lookup() {
     let opts = EndpointOpts::isolated(SecretKey::generate());

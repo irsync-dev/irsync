@@ -1,7 +1,7 @@
 //! Building the iroh endpoint used by both client and daemon.
 
 use std::ffi::OsStr;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use crate::config::settings::{Ciphers, Congestion, DaemonSettings, Relay};
 
 use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
 use iroh::endpoint::{
-    presets, AckFrequencyConfig, BindError, IdleTimeout, InvalidSocketAddr, PortmapperConfig,
-    QuicTransportConfig, VarInt,
+    presets, AckFrequencyConfig, BindError, BindOpts, IdleTimeout, InvalidSocketAddr,
+    PortmapperConfig, QuicTransportConfig, VarInt,
 };
 use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey};
 use iroh_mainline_address_lookup::DhtAddressLookup;
@@ -37,6 +37,11 @@ pub struct EndpointOpts {
     /// Bind exactly these instead of iroh's unspecified IPv4/IPv6 defaults
     /// (tests use loopback). Empty keeps the defaults.
     pub bind_addrs: Vec<SocketAddr>,
+    /// Local addresses to bind as well, each with the prefix length of its
+    /// network. What goes to an address in that network is sent from there;
+    /// everything else still leaves from the sockets above. An address that
+    /// cannot be bound is left out.
+    pub subnet_binds: Vec<(IpAddr, u8)>,
     /// iroh's UPnP/PCP/NAT-PMP port mapper.
     pub portmap: bool,
     /// The congestion controller for what this endpoint sends.
@@ -61,6 +66,7 @@ impl EndpointOpts {
             mdns: false,
             publish: false,
             bind_addrs: Vec::new(),
+            subnet_binds: Vec::new(),
             portmap: false,
             congestion: Congestion::default(),
             ciphers: Ciphers::default(),
@@ -79,6 +85,7 @@ impl EndpointOpts {
             mdns,
             publish,
             bind_addrs,
+            subnet_binds,
             portmap,
             congestion,
             ciphers,
@@ -88,6 +95,7 @@ impl EndpointOpts {
             && *relay == other.relay
             && (*dht, *dns, *mdns, *publish) == (other.dht, other.dns, other.mdns, other.publish)
             && *bind_addrs == other.bind_addrs
+            && *subnet_binds == other.subnet_binds
             && *portmap == other.portmap
             && *congestion == other.congestion
             && *ciphers == other.ciphers
@@ -312,6 +320,7 @@ pub fn client_endpoint_opts(secret: SecretKey, dial: &Dial) -> EndpointOpts {
         mdns: dial.mdns,
         publish: false,
         bind_addrs: Vec::new(),
+        subnet_binds: Vec::new(),
         portmap: true,
         congestion: dial.congestion,
         ciphers: Ciphers::default(),
@@ -334,6 +343,7 @@ pub fn daemon_endpoint_opts(
         mdns: cfg.discovery.mdns,
         publish: true,
         bind_addrs,
+        subnet_binds: Vec::new(),
         portmap: cfg.portmap,
         congestion: cfg.congestion,
         ciphers: cfg.ciphers,
@@ -552,6 +562,13 @@ async fn build(
         for addr in &opts.bind_addrs {
             builder = builder.bind_addr(*addr)?;
         }
+    }
+    for (ip, prefix_len) in &opts.subnet_binds {
+        let bind = BindOpts::default()
+            .set_prefix_len(*prefix_len)
+            .set_is_required(false)
+            .set_is_default_route(false);
+        builder = builder.bind_addr_with_opts(SocketAddr::new(*ip, 0), bind)?;
     }
     if !opts.portmap {
         builder = builder.portmapper_config(PortmapperConfig::Disabled);

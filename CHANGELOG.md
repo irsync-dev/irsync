@@ -129,6 +129,10 @@ the next release is prepared: then rename it to that version, such as
   their name. [#1194]
 - The daemon no longer keeps the record of a finished sync when the last
   packet of the connection is lost. [#1219]
+- On a Mac, a push to a server on the same local network is about as fast
+  when irsync finds the server by itself as with its `address` in the
+  config. In a test over a 1 Gbit/s network, 2.3 GB took 22 s instead of
+  33 s, with a third of the CPU time. [#1106]
 
 ## v0.1.0-beta.11
 

@@ -1625,7 +1625,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "iroh"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=012c1238928f8b4d94e1a27b3b33e2f73f21e836#012c1238928f8b4d94e1a27b3b33e2f73f21e836"
+source = "git+https://github.com/irsync-dev/iroh?rev=08aaec94c883b322e5635dce9245654d63502ed1#08aaec94c883b322e5635dce9245654d63502ed1"
 dependencies = [
  "backon",
  "blake3",
@@ -1674,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "iroh-base"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=012c1238928f8b4d94e1a27b3b33e2f73f21e836#012c1238928f8b4d94e1a27b3b33e2f73f21e836"
+source = "git+https://github.com/irsync-dev/iroh?rev=08aaec94c883b322e5635dce9245654d63502ed1#08aaec94c883b322e5635dce9245654d63502ed1"
 dependencies = [
  "curve25519-dalek",
  "data-encoding",
@@ -1693,7 +1693,7 @@ dependencies = [
 [[package]]
 name = "iroh-dns"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=012c1238928f8b4d94e1a27b3b33e2f73f21e836#012c1238928f8b4d94e1a27b3b33e2f73f21e836"
+source = "git+https://github.com/irsync-dev/iroh?rev=08aaec94c883b322e5635dce9245654d63502ed1#08aaec94c883b322e5635dce9245654d63502ed1"
 dependencies = [
  "arc-swap",
  "cfg_aliases",
@@ -1780,7 +1780,7 @@ dependencies = [
 [[package]]
 name = "iroh-relay"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=012c1238928f8b4d94e1a27b3b33e2f73f21e836#012c1238928f8b4d94e1a27b3b33e2f73f21e836"
+source = "git+https://github.com/irsync-dev/iroh?rev=08aaec94c883b322e5635dce9245654d63502ed1#08aaec94c883b322e5635dce9245654d63502ed1"
 dependencies = [
  "blake3",
  "bytes",
@@ -2292,6 +2292,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "metrics"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2599,6 +2608,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

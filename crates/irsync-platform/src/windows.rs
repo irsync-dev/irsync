@@ -1805,6 +1805,12 @@ pub use private::*;
 mod process;
 pub use process::*;
 
+/// Not read on Windows: nothing there needs it
+/// ([`crate::wildcard_send_is_slow`]).
+pub fn local_nets() -> io::Result<Vec<(std::net::IpAddr, u8)>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// `None`: Windows does not report how full a socket's buffer is.
 pub fn udp_socket_use(_addrs: &[std::net::SocketAddr]) -> Option<Vec<crate::UdpSocketUse>> {
     None
