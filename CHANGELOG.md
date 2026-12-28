@@ -86,6 +86,9 @@ the next release is prepared: then rename it to that version, such as
   refuses such a folder and says to mount one, the daemon no longer serves
   one already in the config, and it warns at start when `/config` or
   `/state` is not mounted. [#1199]
+- A folder very deep in a tree, whose path below the synced folder is
+  longer than 4096 bytes on Linux or 1024 on macOS, no longer fails with
+  `File name too long` on the receiving side. [#1239]
 
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred

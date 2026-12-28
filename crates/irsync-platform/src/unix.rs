@@ -360,7 +360,9 @@ impl Dir {
     ///
     /// `None` when the system has no `openat2` (or a filter refuses it):
     /// the answer is remembered, and the caller walks component by
-    /// component instead.
+    /// component instead. Also `None`, for this path only, when `rel` is
+    /// longer than one call takes (`PATH_MAX`): the walk has no limit on
+    /// the whole path, and reports a single name that is too long itself.
     #[cfg(target_os = "linux")]
     pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
         use std::sync::atomic::{AtomicU8, Ordering};
@@ -390,6 +392,7 @@ impl Dir {
                 }
                 None
             }
+            Err(nix::Error::ENAMETOOLONG) => None,
             // A way out of the directory (`..`, an absolute link) is a refusal.
             Err(nix::Error::EXDEV) => Some(Err(io::Error::from_raw_os_error(libc::ELOOP))),
             Err(e) => Some(Err(errno_of(e))),
@@ -405,6 +408,8 @@ impl Dir {
     ///
     /// `None` on a macOS older than 11, which may not know the flag and
     /// follow a link: the caller walks component by component instead.
+    /// Also `None` when `rel` is longer than one call takes (`PATH_MAX`),
+    /// as on Linux.
     #[cfg(target_os = "macos")]
     pub fn open_beneath(&self, rel: &[u8]) -> Option<io::Result<Dir>> {
         if !knows_nofollow_any() {
@@ -414,11 +419,11 @@ impl Dir {
             return Some(Err(io::Error::from_raw_os_error(libc::ELOOP)));
         }
         let flags = dir_flags() | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
-        Some(
-            openat(&self.0, OsStr::from_bytes(rel), flags, Mode::empty())
-                .map(Dir)
-                .map_err(errno_of),
-        )
+        match openat(&self.0, OsStr::from_bytes(rel), flags, Mode::empty()) {
+            Ok(fd) => Some(Ok(Dir(fd))),
+            Err(nix::Error::ENAMETOOLONG) => None,
+            Err(e) => Some(Err(errno_of(e))),
+        }
     }
 
     /// No single call does this here: always `None`, and the caller walks
