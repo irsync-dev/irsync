@@ -405,14 +405,19 @@ pub async fn build_endpoint_with_stream_window(
 
 /// How long [`retry_relay_until_online`] first waits for a home relay
 /// before it asks iroh to look again; each wait after doubles.
-const RELAY_RETRY_FIRST: Duration = Duration::from_secs(2);
+///
+/// Longer than the 3 s iroh gives its own look: on a slow link the relay
+/// often answers shortly after that, and asking again any sooner throws
+/// that answer away. Over simulated 3G a first wait of 2 s made a start
+/// 3 s slower on average; 5 s was the first that cost nothing (#1212).
+const RELAY_RETRY_FIRST: Duration = Duration::from_secs(5);
 
 /// Past this, [`retry_relay_until_online`] stops: iroh's own next look,
 /// 20 to 26 s after its first, has come by then.
 const RELAY_RETRY_UNTIL: Duration = Duration::from_secs(30);
 
-/// Asks iroh to look for a home relay again, at 2, 6, 14 and 30 s, until
-/// `ep` has one, closes, or 30 s have passed (#561).
+/// Asks iroh to look for a home relay again, at 5, 15 and 35 s, until
+/// `ep` has one or closes (#561).
 ///
 /// iroh picks the home relay from a network report, which gives each
 /// relay 3 s to answer. When none does, as on a busy machine or a slow

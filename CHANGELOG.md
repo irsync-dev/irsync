@@ -68,6 +68,10 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- On a slow link, such as 3G or weak 4G, irsync no longer gets in its own
+  way while it looks for a relay at startup. It asked again after 2 s,
+  before the first answer could arrive; now it waits 5 s. In tests over a
+  simulated 3G link that makes a start about 3 s faster. [#1212]
 - On Windows, a name sent by the other end that is the 8.3 short name of a
   file or folder already there, such as `LONGFI~1.TXT` for
   `longfilename.txt`, no longer replaces that file or lands in that folder.
