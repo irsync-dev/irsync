@@ -160,17 +160,19 @@ cpu-time = "1"
 noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
-# iroh 1.7.0 plus one fix, from irsync-dev's fork (branch
-# 1111-send-outside-coop-budget): iroh dropped a packet whenever tokio's
+# iroh 1.7.0 plus two fixes, from irsync-dev's fork (branch
+# 1106-skip-closed-sockets). iroh dropped a packet whenever tokio's
 # cooperative budget made the socket look full, and QUIC counted it lost.
 # On a busy one-CPU daemon that was one packet in eight it sent, which kept
-# its congestion window tiny (#1111). Drop this once an iroh release has the
-# fix. iroh-base, iroh-dns and iroh-relay come from the same commit, because
+# its congestion window tiny (#1111). And it kept sending on a socket whose
+# local address was gone, though another one could reach the peer; the
+# client's sockets on a Mac need that (#1106). Drop this once an iroh release
+# has both. iroh-base, iroh-dns and iroh-relay come from the same commit, because
 # iroh names them by path there.
-iroh = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
-iroh-base = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
-iroh-dns = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
-iroh-relay = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
+iroh = { git = "https://github.com/irsync-dev/iroh", rev = "08aaec94c883b322e5635dce9245654d63502ed1" }
+iroh-base = { git = "https://github.com/irsync-dev/iroh", rev = "08aaec94c883b322e5635dce9245654d63502ed1" }
+iroh-dns = { git = "https://github.com/irsync-dev/iroh", rev = "08aaec94c883b322e5635dce9245654d63502ed1" }
+iroh-relay = { git = "https://github.com/irsync-dev/iroh", rev = "08aaec94c883b322e5635dce9245654d63502ed1" }
 
 # Debug and test builds keep only what a backtrace needs: file names and
 # line numbers. Full debug info tripled the time to link the test binaries

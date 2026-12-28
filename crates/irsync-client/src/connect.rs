@@ -205,6 +205,12 @@ pub async fn connect(
         // that one.
         endpoint_opts.bind_addrs = irsync_engine::net::addr::source_binds(&resolved);
         tracing::debug!(binds = ?endpoint_opts.bind_addrs, "isolated mode: binding");
+    } else if irsync_engine::platform::wildcard_send_is_slow() {
+        // Bound to all addresses only, the client would send slowly to a
+        // server on a local network (#1106). Those sockets stay for every
+        // other server and for a change of network.
+        endpoint_opts.subnet_binds = irsync_engine::net::addr::subnet_binds();
+        tracing::debug!(binds = ?endpoint_opts.subnet_binds, "also binding");
     }
     let endpoint = build_endpoint(endpoint_opts).await?;
     // Direct addresses replace everything; else the daemon's own report,

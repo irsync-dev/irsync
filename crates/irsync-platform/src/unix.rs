@@ -1183,6 +1183,9 @@ pub fn local_time(secs: i64) -> String {
 // signals (`process.rs`); a daemon started in the background
 // (`daemonize.rs`).
 
+mod nets;
+pub use nets::*;
+
 mod private;
 pub use private::*;
 

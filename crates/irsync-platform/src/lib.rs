@@ -245,6 +245,13 @@ pub const fn may_block_local_network() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// Whether a send from a UDP socket bound to all addresses costs the kernel
+/// several times what it does from one bound to a single address: macOS,
+/// about five times (#1106).
+pub const fn wildcard_send_is_slow() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// How the count of this process's open descriptors that the `sysinfo`
 /// crate gives compares with the real count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

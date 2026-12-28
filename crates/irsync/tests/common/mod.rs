@@ -166,6 +166,7 @@ pub fn offline_opts() -> EndpointOpts {
         mdns: false,
         publish: false,
         bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        subnet_binds: vec![],
         portmap: false,
         congestion: Default::default(),
         ciphers: Default::default(),

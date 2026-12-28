@@ -450,6 +450,30 @@ What is true now, beyond the amendments:
 - A client with addresses has no relay guard (decision 3): there is no
   relay to guard against.
 
+**Amendment, 2026-12-28: on a Mac, one more socket per local network
+([#1106](https://github.com/irsync-dev/irsync/issues/1106)).** A client that finds the daemon by itself binds iroh's two
+sockets, `0.0.0.0` and `[::]`. On macOS each packet sent from such a
+socket costs the kernel about five times what it costs from a socket bound
+to one address. A 1 Gbit/s network was then out of reach. So:
+
+- On macOS the client also binds one socket in each local network,
+  IPv4 and IPv6 (`subnet_binds` in
+  `crates/irsync-engine/src/net/addr.rs`). iroh sends to an address in
+  that network from its socket, and everything else as before. The address
+  is the one the system itself would send from.
+- The two sockets bound to all addresses stay, so the client still
+  follows a change of network. Binding only fixed addresses was rejected
+  for that reason.
+- iroh kept choosing such a socket after its address was gone, and a client
+  without a relay then never reached the daemon again. A fix in our fork of
+  iroh skips a closed socket.
+- Apple's call for sending many packets at once (`sendmsg_x`) was measured
+  and does not help: it costs the same from a socket bound to all addresses.
+- Not covered: a server outside the local networks, and a daemon on a Mac
+  that sends (a pull). Both need a change in iroh: a socket for each path.
+- Linux shows no such difference, and keeps the two sockets. Windows was
+  not measured.
+
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 
 We will keep the relay's first job and drop its second, unless the user
