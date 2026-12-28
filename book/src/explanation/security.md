@@ -16,12 +16,14 @@ problem, and links to the pages that go into detail.
 - **Everything outside the sync.** A sync changes files only inside its
   destination directory, whatever the other side sends.
 
-Three pages go into this:
+Four pages go into this:
 
 - [Identity and trust](identity-and-trust.md): the keys, why a client
   trusts nothing it has not been given, and the grants.
 - [Connections](connections.md): how a client finds the daemon, what a relay
   can and cannot see, and what keeps a connection going.
+- [Which outside servers irsync contacts](outside-servers.md): what each can
+  see, and how to do without them.
 - [Threat model](threat-model.md): who can send irsync data, what stops each
   of them, and what irsync does not defend against.
 
