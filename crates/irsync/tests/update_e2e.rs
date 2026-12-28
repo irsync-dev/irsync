@@ -29,6 +29,20 @@ fn built(home: &Path) -> PathBuf {
     common::irsync_command(home).get_program().into()
 }
 
+/// Copies the program at `from` to `to`, in a `cp` of its own. A copy made
+/// in this process is open for writing while other tests' threads start
+/// children: each child holds the file open until it runs its own program,
+/// and Linux then refuses to run the copy ("Text file busy", #1270).
+fn copy_program(from: &Path, to: &Path) {
+    let status = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(
+        status.success(),
+        "cp {} {}: {status}",
+        from.display(),
+        to.display()
+    );
+}
+
 struct World {
     here: tempfile::TempDir,
     server: tempfile::TempDir,
@@ -50,7 +64,7 @@ impl World {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         let exe = built(here.path());
         if std::fs::hard_link(&exe, &program).is_err() {
-            std::fs::copy(&exe, &program).unwrap();
+            copy_program(&exe, &program);
         }
         let w = World {
             here,
