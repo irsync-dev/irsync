@@ -483,7 +483,7 @@ about one packet in eight that the daemon sent (acknowledgements and small
 replies), and QUIC counted each one as lost. The network lost nothing: a UDP
 probe on the same path during a push lost 0 of 100,000 packets, the NIC and
 kernel counters on both hosts showed no drops, and eowyn's iroh received
-99.6% of the bytes gimli's iroh sent, while gimli counted about 9% lost.
+over 99.5% of the bytes gimli's iroh sent, while gimli counted about 9% lost.
 
 The cause is in iroh 1.7.0. When the socket's send returns "not ready",
 iroh drops the packet instead of waiting. On a busy receiver, "not ready"
