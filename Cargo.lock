@@ -2347,6 +2347,7 @@ dependencies = [
  "irsync-telemetry-sinks",
  "irsync-web",
  "metrics",
+ "metrics-util",
  "minisign",
  "noq-proto",
  "opentelemetry",
