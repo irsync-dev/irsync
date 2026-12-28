@@ -1117,6 +1117,20 @@ pub fn short_name(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     (short.file_name() != dir.file_name()).then_some(short)
 }
 
+/// Says that a test returns early because its volume makes no 8.3 short
+/// names (Windows turns them off by default on every volume but the
+/// system's). With `CI` set that is a failure instead: a skip shows as a
+/// pass, and CI must run these tests (#1253).
+#[cfg(windows)]
+pub fn skip_without_short_names() {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "CI is set, but the volume of the temporary directory makes no 8.3 \
+         short names (fsutil 8dot3name query)"
+    );
+    eprintln!("skipping: this volume makes no 8.3 short names");
+}
+
 /// Gives `entry` the 8.3 short name `short` with `fsutil file
 /// setshortname`, which takes any short name, with no `~` too. False
 /// when it cannot: it needs admin rights and a volume that keeps short

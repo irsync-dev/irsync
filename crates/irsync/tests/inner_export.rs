@@ -174,7 +174,7 @@ fn short_name(dir: &std::path::Path) -> Option<String> {
 async fn the_short_name_is_refused_by_identity() {
     let h = harness().await;
     let Some(short) = short_name(&h.export.path().join(DIR)) else {
-        eprintln!("skipping: this volume makes no 8.3 short names");
+        common::skip_without_short_names();
         return;
     };
     let e = push_error(&h, &short).await;
@@ -317,7 +317,7 @@ async fn a_missing_inner_root_below_a_parent_reached_by_its_short_name_is_refuse
     let e = push_error_at(&h, &format!("{PARENT}/ro/x")).await;
     assert!(e.contains("read-only"), "{e}");
     let Some(short) = short_name(&parent) else {
-        eprintln!("skipping: this volume makes no 8.3 short names");
+        common::skip_without_short_names();
         return;
     };
     for dir in [

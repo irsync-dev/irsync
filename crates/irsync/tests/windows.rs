@@ -167,7 +167,7 @@ async fn a_short_name_of_another_entry_fails_that_entry() {
     );
     if !h.export.path().join("LONGFI~1.TXT").exists() || !h.export.path().join("LONGDI~1").exists()
     {
-        eprintln!("skipping: this volume makes no 8.3 short names");
+        common::skip_without_short_names();
         return;
     }
     put(
