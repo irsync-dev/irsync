@@ -2,7 +2,7 @@
 
 AI agents do much of the work on irsync. One person, the maintainer, decides
 what gets built and what gets released. This page says how that works, what
-is weak about it, and how you can check the result yourself.
+we want to improve, and how you can check the result yourself.
 
 ## What the agents do
 
@@ -11,11 +11,13 @@ They write code, tests and documentation, one
 public, and so are the agents' working rules, in
 [`AGENTS.md`](../../../AGENTS.md).
 
-## What the maintainer decides
+## What the maintainer does
 
-- **What irsync does, and how.** Larger choices are written down with their
+- **Reads the code that matters most.** That is all of the core algorithms and
+  everything that affects security.
+- **Decides what irsync does, and how.** Larger choices are written down with their
   reasons, as [design records](../contributing/design-records.md).
-- **When a release goes out.** The maintainer signs each release on their own
+- **Decides when a release goes out,** and signs each one on their own
   computer, with a key that never goes into GitHub. [Security](security.md#how-releases-are-built)
   says more.
 
@@ -31,13 +33,18 @@ simulated bad network, and check that the copy is exact.
 [Bugs the harness has found](../contributing/stress.md#bugs-the-harness-has-found)
 lists what they caught.
 
-## What is weak today
+## What we're looking to improve
 
-- irsync has one maintainer.
-- No second person reviews the changes. The
+- **More maintainers.** irsync has one today. We want a small group, so that
+  the project does not depend on one person.
+- **A second pair of eyes on every change.** With more maintainers, a second
+  person can review each change before it merges. That is also what the
   [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync),
-  which grades a project's security habits, marks irsync down for it.
-- irsync is young. Work on it began in October 2026.
+  which grades a project's security habits, marks irsync down for today.
+- **More use on real networks.** Work on irsync began in October 2026, so it
+  is still young. Every
+  [report](https://github.com/irsync-dev/irsync/issues) of a sync that got
+  stuck, or a copy that was not exact, makes it better.
 
 ## Check it yourself
 
