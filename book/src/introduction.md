@@ -26,6 +26,9 @@ states what a completed sync promises, and how you can check it yourself.
 
 Pick one way. Every package contains both `irsync` and `fileset`.
 
+Other tools are called irsync too, and have nothing to do with this one. To
+get this irsync, stick to the install instructions in this book.
+
 The install script puts both in `~/.local/bin`, the man pages in
 `~/.local/share/man` and this book, with the man pages as HTML inside it,
 in `~/.local/share/doc/irsync/book`:

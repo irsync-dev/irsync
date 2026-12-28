@@ -1,5 +1,6 @@
 [book]
 title = "irsync"
+description = "The manual of irsync, a file sync tool in the mould of rsync that connects through NATs and firewalls and survives dropped connections."
 src = "src"
 language = "en"
 
