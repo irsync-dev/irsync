@@ -75,7 +75,7 @@ unused-allowed-license = "allow"
 # Nothing else.
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/irsync-dev/noq-perf"]
+allow-git = ["https://github.com/irsync-dev/noq-perf", "https://github.com/irsync-dev/iroh"]
 
 [bans]
 # A second version of a crate fails the check. A crate may have more than one

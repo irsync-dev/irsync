@@ -25,11 +25,15 @@ tempfile = "3"
 # A workspace of its own.
 [workspace]
 
-# The same noq as the main workspace (see the patch in ../Cargo.toml).
+# The same noq and iroh as the main workspace (see the patch in ../Cargo.toml).
 [patch.crates-io]
 noq = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-proto = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
 noq-udp = { git = "https://github.com/irsync-dev/noq-perf", rev = "e2d89ecc6c66a707e760089f0d1cb9ee5f971a76" }
+iroh = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
+iroh-base = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
+iroh-dns = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
+iroh-relay = { git = "https://github.com/irsync-dev/iroh", rev = "012c1238928f8b4d94e1a27b3b33e2f73f21e836" }
 
 [profile.release]
 debug = 1
