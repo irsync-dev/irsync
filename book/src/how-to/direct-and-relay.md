@@ -141,6 +141,7 @@ over your relay. Only n0's relays are held back: a sync that would land on
 one of them is still stopped.
 
 1. Run `iroh-relay` on a host both sides can reach.
+   [Run your own relay](run-your-own-relay.md) shows how, step by step.
 
 2. Point the daemon at it, then [reload](change-exports.md#reload-the-daemon-settings):
 

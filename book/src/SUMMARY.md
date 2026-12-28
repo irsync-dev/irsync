@@ -17,6 +17,7 @@
 - [Manage a server from your client](how-to/remote-admin.md)
 - [Manage a server with the web admin panel](how-to/web-admin-panel.md)
 - [Connect directly or through a relay](how-to/direct-and-relay.md)
+- [Run your own relay](how-to/run-your-own-relay.md)
 - [Seed the index](how-to/seed-the-index.md)
 - [Clean up state](how-to/clean-up.md)
 - [Watch a transfer with telemetry](how-to/telemetry.md)

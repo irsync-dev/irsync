@@ -51,7 +51,7 @@ irsync config set defaults.dht false    # on the client
 
 ## Without n0
 
-This needs [a relay of your own](../how-to/direct-and-relay.md#use-your-own-relay),
+This needs [a relay of your own](../how-to/run-your-own-relay.md),
 on a machine both sides can reach. Name it on both sides and turn n0's DNS
 service off:
 
