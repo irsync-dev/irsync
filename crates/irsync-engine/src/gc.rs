@@ -101,17 +101,35 @@ fn remove_part(root: &Path, rel: &RelPath, cutoff: i64, dry_run: bool) -> io::Re
 /// The `others` (export or index roots) strictly inside `root`, relative
 /// to it, sorted. An export's GC leaves those subtrees to their own index
 /// (the home exported automatically holds every export below it).
+///
+/// Each path is compared twice: as written, and as the place it names now
+/// (`canonicalize`), when both it and `root` exist. The second finds a
+/// root written another way than the tree lists it: in another case or by
+/// a short name on Windows (`C:\Data` and `c:\data\PHOTOS`), or through
+/// a link. Its names are then those the GC's walk meets. Missing one here
+/// would let the outer GC remove parts the inner index still knows; one
+/// too many only leaves a subtree to a later run.
 pub fn nested_roots<'a>(root: &Path, others: impl IntoIterator<Item = &'a Path>) -> Vec<RelPath> {
-    let outer = crate::path_parts::parts_of(root);
+    use crate::path_parts::parts_of;
+    let real = |p: &Path| crate::platform::native_path(p).and_then(|p| std::fs::canonicalize(&*p));
+    let below = |outer: &[Vec<u8>], inner: &[Vec<u8>]| {
+        if inner.len() <= outer.len() || inner[..outer.len()] != outer[..] {
+            return None;
+        }
+        RelPath::new(&inner[outer.len()..].join(&b'/')).ok()
+    };
+    let outer = parts_of(root);
+    let outer_real = real(root).ok().map(|p| parts_of(&p));
     let mut out: Vec<RelPath> = others
         .into_iter()
-        .filter_map(|p| {
-            let inner = crate::path_parts::parts_of(p);
-            if inner.len() <= outer.len() || inner[..outer.len()] != outer[..] {
-                return None;
-            }
-            RelPath::new(&inner[outer.len()..].join(&b'/')).ok()
+        .flat_map(|p| {
+            let written = below(&outer, &parts_of(p));
+            let now = outer_real
+                .as_ref()
+                .and_then(|outer| below(outer, &parts_of(&real(p).ok()?)));
+            [written, now]
         })
+        .flatten()
         .collect();
     out.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     out.dedup();

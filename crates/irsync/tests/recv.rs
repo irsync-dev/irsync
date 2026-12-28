@@ -1188,6 +1188,28 @@ mod temp_names {
         assert!(std::str::from_utf8(&t).is_ok(), "{t:?}");
     }
 
+    /// A Windows name with a lone surrogate is WTF-8, not UTF-8. A cut
+    /// inside its three bytes would leave a name the system cannot hold.
+    #[test]
+    fn names_with_a_lone_surrogate_are_cut_on_a_character_boundary() {
+        let lone = [0xEDu8, 0xA0, 0x80];
+        for lead in [222, 223, 224, 225] {
+            let mut name = vec![b'a'; lead];
+            name.extend_from_slice(&lone.repeat(10));
+            assert!(name.len() <= NAME_MAX);
+            let t = temp_name(&name, b".part");
+            assert!(t.len() <= NAME_MAX);
+            let kept = &t[".irsync.".len()..t.len() - "~".len() - 16 - ".part".len()];
+            assert!(name.starts_with(kept), "lead {lead}");
+            assert_eq!(
+                (kept.len() - lead) % 3,
+                0,
+                "lead {lead}: cut inside a character"
+            );
+            assert_eq!(t[".irsync.".len() + kept.len()], b'~');
+        }
+    }
+
     #[test]
     fn non_utf8_names_are_cut_bytewise() {
         let name = vec![0xFFu8; NAME_MAX];

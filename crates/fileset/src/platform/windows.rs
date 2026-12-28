@@ -14,12 +14,15 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_PARAMETER, ERROR_LOCK_VIOLATION, HANDLE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    FileAttributeTagInfo, FileBasicInfo, FindClose, FindFirstFileW, GetFileInformationByHandleEx,
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-    FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, WIN32_FIND_DATAW,
+    FileAttributeTagInfo, FileBasicInfo, FileIdInfo, FindClose, FindFirstFileW,
+    GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES,
+    WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
@@ -44,6 +47,10 @@ impl InfoClass for FILE_ATTRIBUTE_TAG_INFO {
     const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileAttributeTagInfo;
 }
 
+impl InfoClass for FILE_ID_INFO {
+    const CLASS: FILE_INFO_BY_HANDLE_CLASS = FileIdInfo;
+}
+
 /// Reads one fixed-size information class of an open file.
 fn file_info<T: InfoClass>(file: &File) -> io::Result<T> {
     let mut buf = T::default();
@@ -52,10 +59,11 @@ fn file_info<T: InfoClass>(file: &File) -> io::Result<T> {
     // so it is valid for the whole call. The buffer is `buf`, a `T` built by
     // `Default`, every field zero, and the size the call is given is
     // `size_of::<T>()`, so it writes at most that many bytes, all inside
-    // `buf`. `T` is one of the two types `InfoClass` is implemented for (it
+    // `buf`. `T` is one of the three types `InfoClass` is implemented for (it
     // is sealed): FILE_BASIC_INFO with FileBasicInfo, FILE_ATTRIBUTE_TAG_INFO
-    // with FileAttributeTagInfo, each the struct its class fills. Both are
-    // `#[repr(C)]` structs of integer fields, valid for any bit pattern, so
+    // with FileAttributeTagInfo, FILE_ID_INFO with FileIdInfo, each the
+    // struct its class fills. All are `#[repr(C)]` structs of integer
+    // fields and byte arrays, valid for any bit pattern, so
     // whatever the call writes leaves `buf` a valid `T`.
     let ok = unsafe {
         GetFileInformationByHandleEx(
@@ -69,6 +77,36 @@ fn file_info<T: InfoClass>(file: &File) -> io::Result<T> {
         return Err(io::Error::last_os_error());
     }
     Ok(buf)
+}
+
+/// A 128-bit file id as the 64 bits of [`Stat`]'s `ino`. NTFS fills
+/// only the low half, which is its 64-bit file index and stays as it is.
+/// ReFS uses both (the directory's number and the file's number in it),
+/// and its own 64-bit index packs the two into fewer bits, so two files
+/// may share one. Here the high half is mixed over all 64 bits first (the
+/// finalizer of MurmurHash3, which maps 0 to 0 and no two values to the
+/// same one): two ids that differ get the same result about once in 2^64
+/// pairs. irsync folds the id the same way.
+fn fold_file_id(id: [u8; 16]) -> u64 {
+    let id = u128::from_le_bytes(id);
+    let (low, mut high) = (id as u64, (id >> 64) as u64);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    high ^= high >> 33;
+    high = high.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    high ^= high >> 33;
+    low ^ high
+}
+
+/// Which file the open `file` is, for `ino`: its 128-bit id, folded
+/// ([`fold_file_id`]). FAT32 and exFAT lack that class
+/// (`ERROR_INVALID_PARAMETER`): there the 64-bit `index` is all there is.
+fn file_id(file: &File, index: u64) -> io::Result<u64> {
+    match file_info::<FILE_ID_INFO>(file) {
+        Ok(id) => Ok(fold_file_id(id.FileId.Identifier)),
+        Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => Ok(index),
+        Err(e) => Err(e),
+    }
 }
 
 /// A FILETIME (100 ns steps since 1601) as a Unix time.
@@ -153,7 +191,7 @@ pub fn lstat(abs: &Path) -> io::Result<Stat> {
             info.file_size()
         },
         nlink: info.number_of_links(),
-        ino: info.file_index(),
+        ino: file_id(&file, info.file_index())?,
         dev: info.volume_serial_number(),
         rdev: 0,
         mtime: filetime_to_timespec(basic.LastWriteTime),
@@ -746,5 +784,61 @@ mod tests {
         assert_eq!(st2.nlink, 2);
         assert_eq!(st2.ino, lstat(&d.path().join("g")).unwrap().ino);
         assert_eq!(st2.dev, lstat(&d.path().join("g")).unwrap().dev);
+    }
+
+    #[test]
+    fn a_file_id_is_folded_into_64_bits() {
+        let id = |high: u64, low: u64| {
+            fold_file_id(((u128::from(high) << 64) | u128::from(low)).to_le_bytes())
+        };
+        // NTFS: only the low half is used, and it stays.
+        for low in [0, 1, 0x0005_0000_0002_3974, u64::MAX] {
+            assert_eq!(id(0, low), low);
+        }
+        // ReFS: a directory's number above, a file's number in it below.
+        let mut seen = std::collections::HashSet::new();
+        for high in (0..200).chain([1 << 20, 1 << 32, u64::MAX]) {
+            for low in (0..200).chain([1 << 12, 1 << 44, u64::MAX]) {
+                assert!(seen.insert(id(high, low)), "{high:#x} {low:#x}");
+            }
+        }
+    }
+
+    /// Where a volume uses only the low half of the 128-bit id (NTFS), a
+    /// file keeps the number it had as its 64-bit index.
+    #[test]
+    fn the_folded_id_is_the_file_index_where_that_is_all_of_it() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("f");
+        std::fs::write(&f, b"x").unwrap();
+        let file = File::open(&f).unwrap();
+        let index = winapi_util::file::information(&file).unwrap().file_index();
+        let id: FILE_ID_INFO = file_info(&file).unwrap();
+        if id.FileId.Identifier[8..] == [0; 8] {
+            assert_eq!(lstat(&f).unwrap().ino, index);
+        } else {
+            eprintln!("skipping: the temporary directory's volume uses all 128 bits");
+        }
+    }
+
+    /// On ReFS (`IRSYNC_TEST_REFS`), the first files of two directories,
+    /// which it numbers alike, are two files; two names of one are one.
+    #[test]
+    fn files_on_refs_are_told_apart_by_the_whole_id() {
+        let Some(base) = std::env::var_os("IRSYNC_TEST_REFS").filter(|p| !p.is_empty()) else {
+            eprintln!("skipping: IRSYNC_TEST_REFS names no directory on a ReFS volume");
+            return;
+        };
+        let d = tempfile::tempdir_in(base).unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for name in ["p", "q", "r"] {
+            let sub = d.path().join(name);
+            std::fs::create_dir(&sub).unwrap();
+            std::fs::write(sub.join("first"), b"x").unwrap();
+            assert!(ids.insert(lstat(&sub.join("first")).unwrap().ino));
+            assert!(ids.insert(lstat(&sub).unwrap().ino));
+        }
+        std::fs::hard_link(d.path().join("p/first"), d.path().join("link")).unwrap();
+        assert!(!ids.insert(lstat(&d.path().join("link")).unwrap().ino));
     }
 }

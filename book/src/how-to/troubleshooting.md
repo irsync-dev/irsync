@@ -464,6 +464,9 @@ on, apart from the first, which stops the sync. See
 - **`differs only by case from NAME`.** NTFS folders ignore case, so
   `readme` and `README` cannot both be there. For a file renamed by case
   only, sync once with `--delete-before`, or rename it by hand.
+- **`is another name of NAME`.** The name is the 8.3 short name of a
+  file or folder already there, such as `LONGFI~1.TXT` for
+  `longfilename.txt`. Rename it on the sending side.
 - **`in use by another program`.** Another program holds the file open.
   Close it and run the same command again.
 - **`holds a character Windows does not allow`.** The name has one of

@@ -22,6 +22,14 @@ the next release is prepared: then rename it to that version, such as
   (`-NoModifyPath` on Windows) or set `IRSYNC_NO_MODIFY_PATH=1`: the
   installer then prints the line instead. `--uninstall` (`-Uninstall`) takes
   it out again. [#367]
+- On a ReFS volume, irsync now tells files apart by their full 128-bit id.
+  The numbers it stored for files there no longer match, so the first run
+  after upgrading reads and hashes those files again, and a transfer that
+  was interrupted there may start over. NTFS, FAT32 and exFAT are not
+  affected. [#1235]
+- `fileset` does the same. A manifest of a tree on ReFS holds the old
+  numbers, so the first `fileset update` after upgrading hashes every file
+  there again. Run `fileset check` before that update, as always. [#1243]
 - `irsync pair` has no flag for this. To keep a server's startup files
   untouched, install irsync there by hand with `--no-modify-path`. [#367]
 - Both ends need this version: the protocol changed (version 16), and an
@@ -60,6 +68,10 @@ the next release is prepared: then rename it to that version, such as
 
 ### Fixed
 
+- On Windows, a name sent by the other end that is the 8.3 short name of a
+  file or folder already there, such as `LONGFI~1.TXT` for
+  `longfilename.txt`, no longer replaces that file or lands in that folder.
+  It fails by itself with `is another name of NAME`. [#1232]
 - In the container image, irsync now exports only folders mounted from
   outside the container. A folder in the container's own files was lost
   when the container was replaced, as on an upgrade. `export add` now

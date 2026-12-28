@@ -282,7 +282,8 @@ pub(super) fn place_via_temp(
 /// system would read as a network or device path
 /// ([`link_target_refused`]), one that is no name here, and one relative
 /// to a drive (`C:x`), which Windows would read from that drive's current
-/// directory, the process's, not anything of the link's. A relative
+/// directory, the process's, not anything of the link's; so is a relative
+/// one with a drive in the middle (`a\C:\b`). A relative
 /// target's `..` takes the name before it away, as Windows reads a link;
 /// one rooted without a drive (`\x`) is read on the volume of the session
 /// root, where the link is. On Windows `/` is read as `\`, as the link is
@@ -291,6 +292,9 @@ pub(super) fn place_via_temp(
 /// [`link_target_refused`]: crate::fs::names::link_target_refused
 pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
     use std::path::Component;
+    let has_prefix = |n: &std::ffi::OsStr| {
+        matches!(Path::new(n).components().next(), Some(Component::Prefix(_)))
+    };
     let not_looked_at = (LinkKind::File, false);
     if crate::fs::names::link_target_refused(target, crate::platform::Platform::CURRENT).is_some() {
         return not_looked_at;
@@ -326,6 +330,11 @@ pub(super) fn link_kind(at: &Beneath, target: &[u8]) -> (LinkKind, bool) {
                 match c {
                     Component::ParentDir => {
                         named.pop();
+                    }
+                    // A drive in the middle (`a\C:\b`) is no name:
+                    // pushed, it would take the place of all before it.
+                    Component::Normal(n) if Path::new(n).has_root() || has_prefix(n) => {
+                        return not_looked_at
                     }
                     Component::Normal(n) => named.push(n),
                     // `.` reads from here.
@@ -568,6 +577,15 @@ impl FoldedNames {
             })
     }
 
+    /// Whether `dir`'s kept names hold `name` in this very spelling.
+    fn holds(&self, dir: &RelPath, name: &[u8]) -> bool {
+        self.dirs.get(dir).is_some_and(|d| {
+            d.by_key
+                .get(&crate::fs::names::name_key(name, d.folding))
+                .is_some_and(|same| same.iter().any(|n| n == name))
+        })
+    }
+
     /// Notes `name` as made in `dir` (a directory already asked).
     fn made(&mut self, dir: &RelPath, name: &[u8]) {
         if let Some(d) = self.dirs.get_mut(dir).filter(|d| d.folding.any()) {
@@ -627,6 +645,47 @@ struct NewName {
 struct NameRefusal {
     msg: String,
     existing: Option<RelPath>,
+}
+
+/// The refusal of `path`, a name its directory does not list but answers
+/// to: a second name of `other` there (on Windows its 8.3 short name), or
+/// of an entry that could not be told.
+fn refused_alias(path: &RelPath, other: Option<&[u8]>) -> NameRefusal {
+    let existing = other.and_then(|o| parent_of(path).join(o).ok());
+    let shown = match (&existing, other) {
+        (Some(p), _) => crate::fs::paths::escape_path(p.as_bytes()),
+        (None, Some(o)) => crate::fs::paths::escape_path(o),
+        (None, None) => "an entry already there".into(),
+    };
+    NameRefusal {
+        msg: format!("is another name of {shown}"),
+        existing,
+    }
+}
+
+/// The entry in `at`'s directory that answers to `at`'s name without
+/// being listed under it: `None` when nothing answers, or the name is
+/// listed as it is. Else the listed name of that entry, if one is found.
+fn alias_of(at: &crate::fs::safe::Beneath) -> io::Result<Option<Option<Vec<u8>>>> {
+    let (d, name) = match at.parent() {
+        Ok(p) => p,
+        Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let st = match d.stat(&name) {
+        Ok(st) => st,
+        Err(e) if cause(&e) == Cause::NotThere => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let listed = d.list()?;
+    if listed.contains(&name) {
+        return Ok(None);
+    }
+    let other = listed.into_iter().find(|n| {
+        d.stat(n)
+            .is_ok_and(|o| (o.dev, o.ino, o.kind) == (st.dev, st.ino, st.kind))
+    });
+    Ok(Some(other))
 }
 
 /// The refusal of `path`, whose directory takes its name for `other`.
@@ -1356,15 +1415,32 @@ impl Planner {
             self.names.insert_listing(dir.clone(), folding, listed);
         }
         let rewrites = self.ctx.families.volume.rewrites_forms;
+        let mut there_in_another_form = false;
         for other in self.names.clashes(&dir, &name) {
             let form_only = crate::fs::names::same_but_form(other, &name);
             let sources = dir
                 .join(other)
                 .is_ok_and(|key| self.names.sources.contains(&key));
             if rewrites && form_only && !sources {
+                there_in_another_form = true;
                 continue;
             }
             return Err(refused_for(path, other));
+        }
+        // Where a directory may answer to a name it does not list (on
+        // Windows an 8.3 short name): such a name is another entry's, and
+        // would be written through into it.
+        if crate::platform::Platform::CURRENT.names_may_alias()
+            && !there_in_another_form
+            && !self.names.holds(&dir, &name)
+        {
+            let at = self.ctx.place(path);
+            let alias = blocking(move || alias_of(&at))
+                .await
+                .map_err(|e| refused(format!("looking its name up: {e}")))?;
+            if let Some(other) = alias {
+                return Err(refused_alias(path, other.as_deref()));
+            }
         }
         Ok(NewName { dir, name })
     }
@@ -1828,6 +1904,18 @@ mod tests {
                 (LinkKind::File, false)
             );
             assert_eq!(link_kind(&at, b"C:sub"), (LinkKind::File, false));
+            // A drive in the middle is no name either. It must not be read
+            // from that drive's current directory: `src` is a directory
+            // in this process's.
+            let cwd = std::env::current_dir().unwrap();
+            assert!(cwd.join("src").is_dir(), "{cwd:?}");
+            let Some(std::path::Component::Prefix(drive)) = cwd.components().next() else {
+                panic!("{cwd:?}");
+            };
+            let mut middle = b"d\\".to_vec();
+            middle.extend_from_slice(&crate::platform::os_to_bytes(drive.as_os_str()));
+            middle.extend_from_slice(b"\\src");
+            assert_eq!(link_kind(&at, &middle), (LinkKind::File, false));
             // `\Users\...\sub`, on the drive the root is on.
             let full = t.path().join("sub");
             let rooted: std::path::PathBuf = full

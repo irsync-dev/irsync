@@ -5,6 +5,8 @@
 //! Every change is a `POST` with `Content-Type: application/json`. A
 //! refusal answers with an HTTP error status and an [`ErrorReply`].
 
+#![deny(unsafe_code)]
+
 use serde::{Deserialize, Serialize};
 
 /// `GET`: [`StateReply`].

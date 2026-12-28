@@ -744,6 +744,12 @@ test bans `winapi_util` outside the platform crate.
   without one was still refused: safe, but wrong ([#395](https://github.com/irsync-dev/irsync/issues/395)). [#486](https://github.com/irsync-dev/irsync/pull/486)
   (2026-12-04) fixed that with `long_path_name` in the platform crate,
   and the limit left the book's limitations page.
+  The review of the whole port ([#418](https://github.com/irsync-dev/irsync/issues/418)) then found the same gap in the
+  receiver: a new name from the peer that was another entry's short
+  name was written through into that entry
+  ([#1232](https://github.com/irsync-dev/irsync/issues/1232)). The planner now looks a new name up in its directory
+  where names may alias, and refuses one the directory answers to but
+  does not list.
 - **The special-files warning is not repeated** when a session whose plan
   was complete resumes; the next run shows it.
 - **`process_cpu_seconds_total`, `process_max_resident_memory_bytes` and
