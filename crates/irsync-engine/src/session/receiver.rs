@@ -1479,6 +1479,7 @@ impl Receiver {
                     self.ctx.bus.emit(super::Event::FileDone(path, size));
                     self.files_placed += 1;
                     self.ctx.tally.files_placed.fetch_add(1, Ordering::Relaxed);
+                    self.persist.transferred();
                 }
                 // What this session did not take from the sender: local
                 // copies, earlier sessions' progress, or all of a file
@@ -1644,12 +1645,18 @@ impl Receiver {
                     .files
                     .get(&file_id)
                     .filter(|f| f.m.at(gen, St::Placing))
-                    .map(|f| (f.path.clone(), f.entry.nlink, f.hashed));
-                if let Some((path, nlink, hashed)) = placed {
+                    .map(|f| (f.path.clone(), f.entry.nlink, f.hashed, f.identical));
+                if let Some((path, nlink, hashed, identical)) = placed {
                     // As in `on_finalized`: the next connection does not
-                    // place it again, so its link check needs the stat now.
+                    // place it again, so its link check needs the stat now,
+                    // and the metrics must count it now (#1267).
                     self.note_placed(path, nlink, hashed);
                     self.persist.done(file_id);
+                    if !identical {
+                        self.files_placed += 1;
+                        self.ctx.tally.files_placed.fetch_add(1, Ordering::Relaxed);
+                        self.persist.transferred();
+                    }
                 }
             }
         }

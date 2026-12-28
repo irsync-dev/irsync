@@ -30,7 +30,7 @@ column.
 | `irsync_busy_microseconds_total` | microseconds | `activity` | Time spent per activity, summed over tasks: `walk`, `plan`, `hash`, `read`, `send`, `recv`, `write`, `place`, `delete`, `index_wait`, and `peer_wait`. See [Busy time and peer wait](#busy-time-and-peer-wait). |
 | `irsync_active_microseconds_total` | microseconds | `activity` | Wall time with at least one task doing each activity, without `peer_wait`, added when a session ends. |
 | `irsync_sessions_total` | count | `outcome` | Sessions ended: `ok`, `partial`, `failed`, `max_delete`. Counts connection attempts: a client session that reconnects counts `failed` and then `ok`. |
-| `irsync_files_total` | count | `result` | Regular files: `transferred`, or `skipped` because they were up to date. A session that fails still counts both. A file one connection transferred is not `skipped` when the session resumes. See [Sessions over several connections](#sessions-over-several-connections). |
+| `irsync_files_total` | count | `result` | Regular files: `transferred`, or `skipped` because they were up to date. A session that fails still counts both. A file one connection transferred is not `skipped` when the session resumes, and is `transferred` once. See [Sessions over several connections](#sessions-over-several-connections). |
 | `irsync_entries_listed_total` | count | `kind` | Source entries listed: `regular`, `directory`, `symlink`, `special`. Each entry once per session, also when a session that resumes lists again. See [Sessions over several connections](#sessions-over-several-connections). |
 | `irsync_literal_bytes_total` | bytes | | File data sent or received as literal chunk bytes. |
 | `irsync_matched_bytes_total` | bytes | | File data the receiver did not take from the sender (local copies, earlier progress, files already identical), counted when each file is placed; the sender counts what the receiver's acknowledgement reports. |
@@ -78,16 +78,18 @@ series. The times use bounds from 1 ms to 5 min, and the sizes from 1 KiB to
 ## Sessions over several connections
 
 A session whose connection is lost carries on over a new one, and can take
-several. The entries listed, the files skipped and the entries created count
-the session, not its connections: each entry once, however many connections
-listed, skipped or made it.
+several. The entries listed, the files skipped, the entries created and the
+files transferred count the session, not its connections: each entry once,
+however many connections listed, skipped, made or sent it.
 
 They are counted when a connection ends, finished or failed. Each side
 stores with the session what its metrics have counted so far, and the next
 connection adds only what goes beyond that. So a session that fails and is
 never resumed still counts what it did, and one that resumes and lists the
 whole tree again does not count it twice. The sending side counts what the
-receiver's heartbeats report, at most half a second behind.
+receiver's heartbeats report, at most half a second behind. A file placed
+just as the connection was lost, whose word never reached the sender, is
+counted by the next connection.
 
 ## The buffer pool
 

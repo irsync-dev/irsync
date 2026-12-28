@@ -156,23 +156,10 @@ fn no_reconnect() -> ReconnectOpts {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resumed_session_counts_its_entries_once() {
     let opts = archive_opts();
-    // Transferred files may fall short on either side: a file placed just
-    // as the connection drops can go uncounted by that connection, and the
-    // next one finds it already placed. Never more than the true number,
-    // though.
     let check = |case: &str, before: &Values| {
         let after = values();
         for side in ["client", "daemon"] {
-            let mut got = added(before, &after, side);
-            let mut want = expected();
-            let at = |rows: &[(String, String, u64)]| {
-                rows.iter()
-                    .position(|r| r.0 == "irsync_files_total" && r.1 == "transferred")
-            };
-            let sent = at(&got).map_or(0, |i| got.remove(i).2);
-            let all = want.remove(at(&want).unwrap()).2;
-            assert!(sent <= all, "{case}: {side} transferred {sent} of {all}");
-            assert_eq!(got, want, "{case}: {side}");
+            assert_eq!(added(before, &after, side), expected(), "{case}: {side}");
         }
     };
     tokio::time::timeout(Duration::from_secs(120), async {

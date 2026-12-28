@@ -1,6 +1,7 @@
 //! What a session did so far, over every connection, for the metrics that
 //! count each entry once however many connections dealt with it: the
-//! entries listed, the files skipped and the entries created (#1203).
+//! entries listed, the files skipped, the entries created (#1203) and the
+//! files transferred (#1267).
 //!
 //! The receiver keeps the counts as they grow ([`LiveCounts`] in
 //! [`Busy`](super::Busy)) and tells the sender in its heartbeats. When a
@@ -20,7 +21,8 @@ const LINK: usize = 2;
 const SPECIAL: usize = 3;
 const SKIPPED: usize = 4;
 const CREATED: usize = 5;
-const FIELDS: usize = 6;
+const TRANSFERRED: usize = 6;
+const FIELDS: usize = 7;
 
 /// A session's counts at one moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,7 +38,14 @@ impl Counts {
             listed.special,
             skipped,
             created,
+            0,
         ])
+    }
+
+    /// These counts with `n` files transferred.
+    pub fn with_transferred(mut self, n: u64) -> Counts {
+        self.0[TRANSFERRED] = n;
+        self
     }
 
     /// Source entries listed, by kind: regular, directory, symlink, special.
@@ -52,6 +61,11 @@ impl Counts {
     /// Entries created new at the destination.
     pub fn created(&self) -> u64 {
         self.0[CREATED]
+    }
+
+    /// Regular files transferred and placed, without those left in place.
+    pub fn transferred(&self) -> u64 {
+        self.0[TRANSFERRED]
     }
 
     /// Each count the larger of the two.
@@ -79,12 +93,21 @@ impl Counts {
             }),
             skipped: self.0[SKIPPED],
             created: self.0[CREATED],
+            transferred: self.0[TRANSFERRED],
         }
     }
 
     pub fn from_wire(c: &SessionCounts) -> Counts {
         let l = c.listed.unwrap_or_default();
-        Counts([l.reg, l.dir, l.link, l.special, c.skipped, c.created])
+        Counts([
+            l.reg,
+            l.dir,
+            l.link,
+            l.special,
+            c.skipped,
+            c.created,
+            c.transferred,
+        ])
     }
 }
 
@@ -112,6 +135,11 @@ impl LiveCounts {
     /// The session has created `n` entries so far.
     pub fn created(&self, n: u64) {
         self.0[CREATED].fetch_max(n, Relaxed);
+    }
+
+    /// The session has transferred `n` files so far.
+    pub fn transferred(&self, n: u64) {
+        self.0[TRANSFERRED].fetch_max(n, Relaxed);
     }
 
     /// Raises each count to `c`'s where that is larger.
@@ -154,7 +182,8 @@ mod tests {
         live.skip();
         live.created(4);
         live.created(2);
-        assert_eq!(live.get(), Counts::new(&stats, 1, 4));
+        live.transferred(3);
+        assert_eq!(live.get(), Counts::new(&stats, 1, 4).with_transferred(3));
         assert_eq!(live.get().listed(), [2, 1, 1, 1]);
     }
 
@@ -167,9 +196,15 @@ mod tests {
             ..ListStats::default()
         };
         let mark = Counts::new(&l(600), 300, 50);
-        let now = Counts::new(&l(1000), 200, 80);
-        assert_eq!(now.beyond(mark), Counts::new(&l(400), 0, 30));
-        assert_eq!(now.max(mark), Counts::new(&l(1000), 300, 80));
+        let now = Counts::new(&l(1000), 200, 80).with_transferred(9);
+        assert_eq!(
+            now.beyond(mark),
+            Counts::new(&l(400), 0, 30).with_transferred(9)
+        );
+        assert_eq!(
+            now.max(mark),
+            Counts::new(&l(1000), 300, 80).with_transferred(9)
+        );
         assert_eq!(Counts::from_wire(&now.to_wire()), now);
         assert!(Counts::default().is_zero());
         assert!(!now.is_zero());

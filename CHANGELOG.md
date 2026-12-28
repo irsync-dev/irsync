@@ -99,6 +99,10 @@ the next release is prepared: then rename it to that version, such as
   over several connections counts each of these once: a file an earlier
   connection transferred is no longer also counted as `skipped`, and the
   sending side now counts skipped files too. [#1203]
+- A file placed just as a connection was lost is no longer missing from
+  `irsync_files_total{result="transferred"}` once the session resumes. It
+  went uncounted on the side that did not hear of it in time, the sending
+  side or both. [#1267]
 - `irsync_files_total` now counts regular files only, as `transferred` or
   `skipped`. Its `created` and `failed` values also counted directories and
   links, and moved to counters of their own: `irsync_created_entries_total`

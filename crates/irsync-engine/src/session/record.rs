@@ -192,6 +192,7 @@ mod tests {
                     skipped: 4,
                     ..Default::default()
                 }),
+                transferred: 8,
             },
             created_at: 1,
             updated_at: 2,
