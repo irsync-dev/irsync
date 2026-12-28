@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:perf`, `area:protocol`
 - **Issues:** [#1111](https://github.com/irsync-dev/irsync/issues/1111), part of [#538](https://github.com/irsync-dev/irsync/issues/538)
-- **Pull requests:** step 1: [#1181](https://github.com/irsync-dev/irsync/pull/1181); step 2: [#1193](https://github.com/irsync-dev/irsync/pull/1193)
+- **Pull requests:** step 1: [#1181](https://github.com/irsync-dev/irsync/pull/1181); step 2: [#1193](https://github.com/irsync-dev/irsync/pull/1193); the iroh fix found on the way: [#1230](https://github.com/irsync-dev/irsync/pull/1230)
 - **Supersedes:** none. Changes the per-file exchange in
   `book/src/reference/protocol.md` and needs a new protocol version.
 
@@ -41,6 +41,11 @@ server is at least twice as fast as rsync:
 
 Large files keep today's exchange. Rejected: a stream per file, small files'
 data on the control stream, and chunk lists sent before they are asked for.
+
+Status: steps 1 and 2 are in. On the way, a bug in iroh turned up that made
+a busy receiver drop its own packets; with its fix, `/usr` to gimli takes
+76 s, and both targets are met. Whether steps 3 to 5 are still needed is
+open.
 
 ## Context
 
@@ -78,7 +83,9 @@ On the push to gimli:
   stream waits about one round trip for its acknowledgement.
 - Both sides are mostly idle: the sender runs in 16% of samples, the
   receiver in 36%. The rest of the time both wait for the network. The disk
-  waits are about 1%.
+  waits are about 1%. Much of that wait turned out to be iroh dropping the
+  daemon's own packets, not the network (see "What gimli's daemon waited
+  for" under the decision).
 - In the sender's log, all 128 data streams are waiting for their
   acknowledgement for most of the push.
 - Each direction of the control stream stalls 150–600 ms, 5 to 10 times every
@@ -471,6 +478,41 @@ target, about 107 s, is not met. In a push of about 140 s gimli's daemon
 uses about 72 s of CPU in both builds, so it is still idle half the time;
 what it waits for is not the per-file round trips that steps 3 to 5 remove.
 
+**What gimli's daemon waited for**, traced on 2026-12-26: iroh threw away
+about one packet in eight that the daemon sent (acknowledgements and small
+replies), and QUIC counted each one as lost. The network lost nothing: a UDP
+probe on the same path during a push lost 0 of 100,000 packets, the NIC and
+kernel counters on both hosts showed no drops, and eowyn's iroh received
+99.6% of the bytes gimli's iroh sent, while gimli counted about 9% lost.
+
+The cause is in iroh 1.7.0. When the socket's send returns "not ready",
+iroh drops the packet instead of waiting. On a busy receiver, "not ready"
+came from tokio's work limit per task (its cooperative budget), which the
+connection task had used up on the packets it read, not from a full socket:
+all 2,825 and 2,467 drops of two traced pushes happened with the budget
+used up. The daemon's congestion window then stayed at 6–20 KB, so its
+replies waited seconds in the queue. A one-CPU receiver taking in 12 MB/s
+hits this all the time; eowyn, sending, dropped 2 packets in a push.
+
+The fix runs the send outside the budget. irsync takes iroh from
+irsync-dev's fork with that fix
+([#1230](https://github.com/irsync-dev/irsync/pull/1230)), until iroh
+fixes it upstream
+([n0-computer/iroh#4809](https://github.com/n0-computer/iroh/issues/4809),
+tracked in [#1257](https://github.com/irsync-dev/irsync/issues/1257)).
+Measured on 2026-12-26, both builds from the same commit of `main` (steps
+1 and 2 in), 3 runs each, taking turns:
+
+| eowyn to gimli, `/usr` | Median | Range | gimli's CPU |
+| --- | --- | --- | --- |
+| `main` | 135.7 s | 130.3–140.2 | 71.6 s |
+| With the iroh fix | **76.3 s** | 76.2–76.8 | 67.3 s |
+
+With the fix the drops went from about 2,500 per push to 0, the packets
+counted lost from about 3,000 to 5–9, and the runs agree within a second.
+`/usr` to gimli now takes 0.36 times rsync's 214.8 s, so **the real-world
+target (under about 107 s) is met**.
+
 **Steps:**
 
 0. **A fixed baseline.** One build, one set of runs, recorded here:
@@ -501,9 +543,11 @@ control stream is rejected (see C), and so is G, which would hash unchanged
 files for nothing.
 
 Outside these steps: duplicates within one push
-([#1163](https://github.com/irsync-dev/irsync/issues/1163)), and the loss
+([#1163](https://github.com/irsync-dev/irsync/issues/1163)), the loss
 bursts when noq opens a new path with a large window
-([#1167](https://github.com/irsync-dev/irsync/issues/1167)).
+([#1167](https://github.com/irsync-dev/irsync/issues/1167)), and going
+back to upstream iroh once it has the fix for dropped sends
+([#1257](https://github.com/irsync-dev/irsync/issues/1257)).
 
 ## Consequences
 
@@ -546,6 +590,17 @@ bursts when noq opens a new path with a large window
 
 ## Open questions
 
+- **Whether steps 3 to 5 are still needed.** With steps 1 and 2 and the iroh
+  fix, both targets are met: `/usr` takes about 1.1 times the large file on
+  `test-far`, and 76 s to gimli. Steps 3 to 5 would still save round trips
+  per file, but the measurements no longer call for them. Proposed: take
+  step 0's full set again with the fix in, and stop here unless it shows a
+  gap.
+- **Whether the simulated loss runs were hit by the same drops.** The
+  receiver on one CPU in `bench-sim` is the same kind of busy receiver, and
+  part of what looked like loss in the per-file exchange may have been
+  iroh's drops. The loss profiles are worth a new run with the fix before
+  #1167's loss target is set.
 - **Which loss profile the target uses.** `test-far-loss` is too noisy to
   compare steps (#1167), and over `test-far-loss-even` `/usr` is within
   1.5 times the file already. Proposed: keep the target on `test-far` for
