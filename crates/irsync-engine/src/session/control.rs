@@ -1127,8 +1127,8 @@ pub(super) struct Persister {
     last: Instant,
     /// The daemon's side of the session (see [`Self::finish`]).
     daemon: bool,
-    /// Receiver: where the created count goes as it grows, for the metrics
-    /// (see [`Self::report_created`]).
+    /// Receiver: where the created and transferred counts go as they grow,
+    /// for the metrics (see [`Self::report_created`]).
     busy: Option<Arc<super::Busy>>,
 }
 
@@ -1285,7 +1285,7 @@ impl Persister {
             let i = self.planned.get(&file_id);
             if i.is_some_and(|&i| self.rec.plan.entries[i].created) {
                 self.rec.progress.created += 1;
-                self.note_created();
+                self.note_counts();
             }
             self.dirty = true;
         }
@@ -1300,25 +1300,33 @@ impl Persister {
         }
     }
 
+    /// A planned file was transferred and placed (not left in place).
+    pub fn transferred(&mut self) {
+        self.rec.progress.transferred += 1;
+        self.note_counts();
+        self.dirty = true;
+    }
+
     /// The planner made an item the destination did not have (a
     /// directory, a link or a special file).
     pub fn made(&mut self) {
         self.rec.progress.created += 1;
-        self.note_created();
+        self.note_counts();
         self.dirty = true;
     }
 
-    /// Receiver: from now on, the session's created count, earlier
-    /// connections' included, goes to `busy` as it grows, for the metrics
-    /// (`session::counts`).
+    /// Receiver: from now on, the session's created and transferred counts,
+    /// earlier connections' included, go to `busy` as they grow, for the
+    /// metrics (`session::counts`).
     pub fn report_created(&mut self, busy: Arc<super::Busy>) {
         self.busy = Some(busy);
-        self.note_created();
+        self.note_counts();
     }
 
-    fn note_created(&self) {
+    fn note_counts(&self) {
         if let Some(b) = &self.busy {
             b.counts.created(self.rec.progress.created);
+            b.counts.transferred(self.rec.progress.transferred);
         }
     }
 

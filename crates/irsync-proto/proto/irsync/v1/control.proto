@@ -312,6 +312,7 @@ message SessionCounts {
   ListTotals listed = 1; // source entries listed; only reg, dir, link and special are set
   uint64 skipped = 2; // regular files found up to date, without those an earlier connection placed
   uint64 created = 3; // entries created new at the destination
+  uint64 transferred = 4; // regular files transferred and placed, without those left in place
 }
 // How full a side's UDP receive buffer is, the fullest of its sockets. All
 // sessions of a daemon share its sockets, so the figures are theirs

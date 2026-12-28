@@ -32,7 +32,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use super::control::{self, Ev};
-use super::counts::Counts;
+use super::counts::{Counts, LiveCounts};
 use super::family::{self, Families};
 use super::limits::{out_ceiling, LISTING_QUEUE};
 use super::listing_stream::{self, ListingSink};
@@ -385,8 +385,8 @@ pub(super) struct Tally {
     /// Paths the receiver's deletion passes removed: counted by the
     /// receiver, and by the sender from the receiver's heartbeats.
     pub deleted: AtomicU64,
-    /// Sender: what the session listed, skipped and created so far, as the
-    /// receiver's heartbeats report it (see `session::counts`).
+    /// Sender: what the session listed, skipped, created and transferred so
+    /// far, as the receiver's heartbeats report it (see `session::counts`).
     pub(crate) peer_counts: super::counts::LiveCounts,
 }
 
@@ -1912,8 +1912,8 @@ where
     .await;
     ctx.meter.finish();
     let sampled = sampler.map(|s| s.stop());
-    let now = ctx.busy.counts.get().max(ctx.tally.peer_counts.get());
     let counted = counted_before(ctx.record.as_ref());
+    let now = session_counts(&ctx.busy.counts, &ctx.tally, counted);
     if let Some(mark) = record_session(&ctx.meter, &ctx.tally, now, counted, res.as_ref().ok()) {
         store_counted(ctx.index(), ctx.session_id, mark).await;
     }
@@ -2210,26 +2210,30 @@ fn record_session(
         metrics::counter!(name, m.labels_with(key, value)).increment(n);
     }
     metrics::counter!("irsync_created_entries_total", m.labels()).increment(new.created());
-    let (transferred, failed, deleted) = match out {
-        None => (
-            tally.files_placed.load(Ordering::Relaxed),
-            0,
-            tally.deleted.load(Ordering::Relaxed),
-        ),
-        Some(o) => (
-            o.files_transferred,
-            failed_entries(&o.errors),
-            o.deleted_count(),
-        ),
-    };
     metrics::counter!("irsync_files_total", m.labels_with("result", "transferred"))
-        .increment(transferred);
+        .increment(new.transferred());
+    let (failed, deleted) = match out {
+        None => (0, tally.deleted.load(Ordering::Relaxed)),
+        Some(o) => (failed_entries(&o.errors), o.deleted_count()),
+    };
     if out.is_some() {
         metrics::counter!("irsync_failed_entries_total", m.labels()).increment(failed);
     }
     metrics::counter!("irsync_deleted_entries_total", m.labels()).increment(deleted);
     let mark = now.max(counted);
     (mark != counted).then_some(mark)
+}
+
+/// The session's counts so far, as this side knows them: the receiver's
+/// own, or the sender's from the receiver's heartbeats. Transferred files
+/// are at least what earlier connections counted plus this connection's:
+/// a sender learns of a file from the receiver's word, and its last
+/// heartbeat can be older than that (#1267).
+fn session_counts(own: &LiveCounts, tally: &Tally, counted: Counts) -> Counts {
+    let here = counted.transferred() + tally.files_placed.load(Ordering::Relaxed);
+    own.get()
+        .max(tally.peer_counts.get())
+        .max(Counts::default().with_transferred(here))
 }
 
 /// What this side's metrics counted of session `record` before this
@@ -2577,9 +2581,9 @@ mod tests {
     #[test]
     fn a_failed_session_counts_its_files_and_deletions() {
         let tally = Tally::default();
-        tally.files_placed.store(3, Ordering::Relaxed);
         tally.deleted.store(2, Ordering::Relaxed);
-        let (rows, mark) = recorded(&tally, Counts::default(), Counts::default(), None);
+        let now = Counts::default().with_transferred(3);
+        let (rows, mark) = recorded(&tally, now, Counts::default(), None);
         assert_eq!(
             rows,
             [
@@ -2588,7 +2592,7 @@ mod tests {
                 row("irsync_sessions_total", "failed", 1),
             ]
         );
-        assert_eq!(mark, None, "nothing listed, skipped or created");
+        assert_eq!(mark, Some(now));
     }
 
     /// A session that is never finished still counts what it listed,
@@ -2644,19 +2648,20 @@ mod tests {
         assert_eq!(mark, None);
     }
 
-    /// A session that ends counts its files from its outcome, not from the
-    /// tally as well.
+    /// A session that ends counts its deletions from its outcome, not from
+    /// the tally as well, and its files from the session's counts.
     #[test]
     fn a_finished_session_counts_its_outcome_alone() {
         let tally = Tally::default();
         tally.files_placed.store(3, Ordering::Relaxed);
         tally.deleted.store(2, Ordering::Relaxed);
         let out = Outcome {
-            files_transferred: 5,
+            files_transferred: 3,
             deleted_omitted: 4,
             ..Outcome::default()
         };
-        let (rows, _) = recorded(&tally, Counts::default(), Counts::default(), Some(&out));
+        let now = Counts::default().with_transferred(5);
+        let (rows, _) = recorded(&tally, now, Counts::default(), Some(&out));
         let value = |name: &str, label: &str| {
             rows.iter()
                 .find(|(n, l, _)| n == name && l == label)
@@ -2682,7 +2687,7 @@ mod tests {
         };
         let (rows, _) = recorded(
             &Tally::default(),
-            counts(12, 7, 6),
+            counts(12, 7, 6).with_transferred(5),
             Counts::default(),
             Some(&out),
         );
@@ -2698,6 +2703,55 @@ mod tests {
         );
         assert_eq!(of("irsync_created_entries_total"), [("", 6)]);
         assert_eq!(of("irsync_failed_entries_total"), [("", 1)]);
+    }
+
+    /// Each connection adds the files transferred beyond what earlier ones
+    /// counted. A sender that missed the receiver's word on a file (lost
+    /// with the connection) learns of it from the next connection's
+    /// heartbeats, and its own acknowledgements count even when the last
+    /// heartbeat is older (#1267).
+    #[test]
+    fn transferred_files_are_counted_once_over_the_connections() {
+        let transferred = |n| Counts::default().with_transferred(n);
+        // Connection 1: the receiver placed 5, the sender heard of 4, and
+        // its last heartbeat said 3.
+        let tally = Tally::default();
+        tally.files_placed.store(4, Ordering::Relaxed);
+        tally.peer_counts.raise(&transferred(3));
+        let now = session_counts(&LiveCounts::default(), &tally, Counts::default());
+        assert_eq!(now, transferred(4));
+        let (rows, mark) = recorded(&tally, now, Counts::default(), None);
+        assert_eq!(
+            rows,
+            [
+                row("irsync_files_total", "transferred", 4),
+                row("irsync_sessions_total", "failed", 1),
+            ]
+        );
+        // Connection 2: 12 more, so the receiver reports 17.
+        let tally = Tally::default();
+        tally.files_placed.store(12, Ordering::Relaxed);
+        tally.peer_counts.raise(&transferred(17));
+        let counted = mark.unwrap();
+        let now = session_counts(&LiveCounts::default(), &tally, counted);
+        assert_eq!(now, transferred(17));
+        let (rows, _) = recorded(&tally, now, counted, Some(&Outcome::default()));
+        assert_eq!(
+            rows,
+            [
+                row("irsync_files_total", "transferred", 13),
+                row("irsync_sessions_total", "ok", 1),
+            ]
+        );
+        // The receiver's own count is the session's.
+        let own = LiveCounts::default();
+        own.transferred(17);
+        let tally = Tally::default();
+        tally.files_placed.store(12, Ordering::Relaxed);
+        assert_eq!(
+            session_counts(&own, &tally, transferred(5)),
+            transferred(17)
+        );
     }
 
     /// The mark is stored with the session and read back by the next

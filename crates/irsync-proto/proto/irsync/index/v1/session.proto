@@ -53,6 +53,9 @@ message SessionProgress {
   // What this side's metrics have counted for this session so far, by the
   // connections that ended: the next one adds only what goes beyond it.
   irsync.v1.SessionCounts counted = 6;
+  // Receiver: regular files this session transferred and placed so far,
+  // over every connection, without those left in place.
+  uint64 transferred = 7;
 }
 message PlacedStat {
   bytes path = 1;

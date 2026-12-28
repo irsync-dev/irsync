@@ -173,10 +173,11 @@ async fn the_metrics_counts_grow_as_the_work_is_done() {
     peer.send(verdict(plan.file_id, may.gen, false)).await;
     expect_msg!(peer, Ack);
     expect_msg!(peer, ListRoom);
-    assert_eq!(counts.counts.get(), Counts::new(&listed, 1, 1), "placed");
+    let placed = Counts::new(&listed, 1, 1).with_transferred(1);
+    assert_eq!(counts.counts.get(), placed, "placed");
     let (_, outcome) = peer.finish(&mut rig).await;
     outcome.expect("the role ends cleanly");
-    assert_eq!(counts.counts.get(), Counts::new(&listed, 1, 1));
+    assert_eq!(counts.counts.get(), placed);
 }
 
 /// Planning: this is a dry run → nothing is sent (Up to date), and

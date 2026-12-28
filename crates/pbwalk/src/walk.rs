@@ -521,6 +521,7 @@ mod tests {
                     }),
                     skipped: 2,
                     created: 3,
+                    transferred: 4,
                 }),
             }),
             receiver_frame::Msg::ChunkBasis(v1::ChunkBasis {
