@@ -4,14 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context};
-use iroh::{EndpointAddr, EndpointId, TransportAddr};
+use iroh::{EndpointAddr, EndpointId, RelayUrl, TransportAddr};
 
 use irsync_engine::config::clients::Clients;
 use irsync_engine::config::dial::{Dial, DialFlags};
 use irsync_engine::config::file::Config;
 use irsync_engine::config::paths::{state_dir, Paths};
 use irsync_engine::config::servers::{ServerEntry, Servers};
-use irsync_engine::config::settings::{PqKeyExchange, Settings};
+use irsync_engine::config::settings::{PqKeyExchange, Relay, Settings};
 use irsync_engine::identity::{
     load_existing, parse_endpoint_id, IdentityError, KeyRole, PassphraseSource,
 };
@@ -106,6 +106,17 @@ impl Connected {
     /// [`PAIRED_FIRST_DIAL`] for a paired server, else iroh's own.
     pub(crate) fn first_dial(&self) -> Option<std::time::Duration> {
         first_dial_limit(self.paired().map(|_| PAIRED_FIRST_DIAL))
+    }
+
+    /// A server that never answered, explained: [`never_reached`], and
+    /// when the client looked for it on its own relay alone, where else it
+    /// could be.
+    pub fn never_reached(&self, err: anyhow::Error) -> anyhow::Error {
+        let err = never_reached(err, self.paired());
+        match own_relay_only(&self.dial) {
+            Some(url) => anyhow::anyhow!("{err:#}; {}", not_on_own_relay(url)),
+            None => err,
+        }
     }
 
     /// How a session or a one-request exchange with this server dials and
@@ -207,10 +218,10 @@ pub async fn connect(
         tracing::debug!(binds = ?endpoint_opts.bind_addrs, "isolated mode: binding");
     }
     let endpoint = build_endpoint(endpoint_opts).await?;
-    // Direct addresses replace everything; else the daemon's own report,
-    // when there is one, goes along with the lookups.
+    // Direct addresses replace everything; else a relay of the client's
+    // own goes along with the lookups: a daemon on it needs none (#1272).
     let target = if addresses.is_empty() {
-        EndpointAddr::from_parts(target, Vec::<TransportAddr>::new())
+        EndpointAddr::from_parts(target, relay_hint(&dial.relay))
     } else {
         EndpointAddr::from_parts(target, dial_addrs(resolved)?)
     };
@@ -222,6 +233,35 @@ pub async fn connect(
         dial,
         opts,
     })
+}
+
+/// Where to look for the daemon besides the lookups: the client's own
+/// relay, when it has one. iroh tries it and runs the lookups as well, so
+/// a daemon on another relay is still found (by a lookup that is on).
+fn relay_hint(relay: &Relay) -> Vec<TransportAddr> {
+    match relay {
+        Relay::Url(url) => vec![TransportAddr::Relay(RelayUrl::from(url.clone()))],
+        _ => Vec::new(),
+    }
+}
+
+/// The client's own relay when it is the only place the client looks for
+/// the daemon: no direct address, and neither the DHT nor n0's DNS
+/// service. (mDNS reaches the local network only.)
+fn own_relay_only(dial: &Dial) -> Option<&str> {
+    match &dial.relay {
+        Relay::Url(url) if dial.address.is_empty() && !dial.dht && !dial.dns => Some(url.as_str()),
+        _ => None,
+    }
+}
+
+/// Why a daemon may not have answered on the client's own relay.
+fn not_on_own_relay(url: &str) -> String {
+    format!(
+        "with the DHT and DNS lookups off, this client looks for the daemon on \
+         its relay {url} only. If the daemon uses another relay, set its relay \
+         to {url} too, turn a lookup on (dht or dns), or dial it with --address"
+    )
 }
 
 /// What the command line says about a dial.
@@ -334,7 +374,7 @@ pub fn client_identity(
 pub async fn dial(c: &Connected) -> anyhow::Result<iroh::endpoint::Connection> {
     let conn = dial_once(&c.endpoint, &c.target, c.first_dial())
         .await
-        .map_err(|msg| never_reached(anyhow::anyhow!(msg), c.paired()))?;
+        .map_err(|msg| c.never_reached(anyhow::anyhow!(msg)))?;
     irsync_engine::session::reconnect::check_pq_key_exchange(
         &conn,
         c.dial.pq_key_exchange == PqKeyExchange::Require,
@@ -374,5 +414,59 @@ mod tests {
         assert_eq!(target("box").unwrap(), key(2));
         assert_eq!(target(&key(4).to_string()).unwrap(), key(4));
         assert!(target("nobody").is_err());
+    }
+
+    /// The client's own relay goes along with the lookups; n0's relays and
+    /// none at all add nothing (#1272).
+    #[test]
+    fn own_relay_is_where_the_daemon_is_looked_for_too() {
+        let own: Relay = "https://relay.example/".parse().unwrap();
+        let url: RelayUrl = "https://relay.example/".parse().unwrap();
+        assert_eq!(relay_hint(&own), vec![TransportAddr::Relay(url)]);
+        for r in [Relay::Connect, Relay::Transfer, Relay::Disabled] {
+            assert!(relay_hint(&r).is_empty(), "{r}");
+        }
+    }
+
+    /// The hint about another relay comes only when the own relay was the
+    /// only place looked: no DHT, no DNS, no direct address.
+    #[test]
+    fn own_relay_only_without_dht_dns_or_address() {
+        let own = Dial {
+            relay: "https://relay.example".parse().unwrap(),
+            dht: false,
+            dns: false,
+            mdns: false,
+            ..Dial::default()
+        };
+        assert_eq!(own_relay_only(&own), Some("https://relay.example/"));
+        let msg = not_on_own_relay("https://relay.example/");
+        assert!(msg.contains("relay https://relay.example/ only"), "{msg}");
+        assert!(own_relay_only(&Dial {
+            dht: true,
+            ..own.clone()
+        })
+        .is_none());
+        assert!(own_relay_only(&Dial {
+            dns: true,
+            ..own.clone()
+        })
+        .is_none());
+        // mDNS finds the local network only: the hint still applies.
+        assert!(own_relay_only(&Dial {
+            mdns: true,
+            ..own.clone()
+        })
+        .is_some());
+        let connect = Dial {
+            relay: Relay::Connect,
+            ..own.clone()
+        };
+        assert!(own_relay_only(&connect).is_none());
+        let direct = Dial {
+            address: vec!["127.0.0.1:4433".parse().unwrap()],
+            ..own
+        };
+        assert!(own_relay_only(&direct).is_none());
     }
 }

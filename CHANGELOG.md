@@ -65,6 +65,10 @@ the next release is prepared: then rename it to that version, such as
 - The metrics now say which irsync they come from: `irsync_build_info` is
   always 1 and carries the `version` and the `commit` as labels, so a
   dashboard can tell the numbers before an upgrade from those after. [#1158]
+- With a relay of your own on both sides, the client finds the daemon on
+  that relay without a lookup: `dns`, `dht` and `mdns` can all be off.
+  When the daemon is not there and the lookups are off, the error says so
+  and names what to change. [#1272]
 
 ### Fixed
 
