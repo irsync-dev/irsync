@@ -117,4 +117,7 @@ skip = [
     # rustyline 19 (esh's line editor) is on nix 0.31; its main branch is on
     # 0.32 since kkawakam/rustyline#1000, so this goes with its next release.
     { crate = "nix@0.31", reason = "rustyline 19, from esh" },
+    # The web admin panel is on tower-http 0.7; reqwest 0.13, which iroh uses,
+    # is still on 0.6.
+    { crate = "tower-http@0.6", reason = "reqwest 0.13, from iroh" },
 ]
