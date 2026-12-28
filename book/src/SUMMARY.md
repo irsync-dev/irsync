@@ -36,6 +36,7 @@
 
 # Explanation
 
+- [irsync or rsync?](explanation/irsync-or-rsync.md)
 - [How we verify irsync's correctness](explanation/correctness.md)
 - [How irsync is built](explanation/how-irsync-is-built.md)
 - [Sessions and resume](explanation/sessions-and-resume.md)
