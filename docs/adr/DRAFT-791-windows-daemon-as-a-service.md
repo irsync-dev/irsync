@@ -253,10 +253,19 @@ rights.
 ### 6. The firewall
 
 A service has no desktop, so Windows never asks whether to let it receive
-connections. Setup adds one rule that lets `%ProgramFiles%\irsync\irsync.exe`
-receive UDP on private and domain networks, and says so. On public networks
-the daemon still connects through hole punching or a relay; the book says
-how to allow more. The rule goes when the last irsync service goes.
+connections. Setup adds a rule for each service that lets it receive UDP on
+every kind of network, public ones included, and says so. Relays only
+help two machines find each other; the data goes directly between them, so
+a laptop on a public network needs the same access as a server at home.
+The rule names the service, not the program: it applies to
+`irsync-USER` alone, and not to an `irsync daemon` someone starts by hand.
+It goes with its service.
+
+Outgoing traffic is not limited: the daemon reaches relays and peers on
+ports that change. On a network share, a virtual account shows up as the
+computer itself (`DOMAIN\COMPUTER$`). irsync serves exports on local drives
+only ([ADR-0010](ADR-0010-windows-port-and-platform-crate.md)), so the
+daemon has no reason to open shares; this design does not limit it further.
 
 ### 7. Setup and the installers
 
@@ -311,9 +320,10 @@ failed logon, in the System event log, and `irsync show` points there.
   command.
 - **A changed password** stops a daemon run as the user's own account. Not
   the default; `irsync show` and the event log name the failure.
-- **The firewall rule** opens the daemon to the local network. That is what a
-  daemon is for, and it still accepts only granted clients
-  ([ADR-0002](ADR-0002-peer-identity-and-grants.md)).
+- **The firewall rule** opens the daemon to every network, public ones too.
+  That is what a daemon is for, and it still accepts only granted clients
+  ([ADR-0002](ADR-0002-peer-identity-and-grants.md)). The rule applies to
+  the service alone.
 
 ## Impact
 
@@ -326,8 +336,8 @@ failed logon, in the System event log, and `irsync show` points there.
   `%ProgramData%\irsync\USER`; the shared program in `%ProgramFiles%\irsync`.
 - **Security:** no password by default, and none stored by irsync. The service
   runs with a virtual account's rights, never LocalSystem's, from a program
-  only admins can change. Setup adds one firewall rule and grants the virtual
-  account access to export folders.
+  only admins can change. Setup adds one firewall rule per service, for UDP
+  on every network, and grants the virtual account access to export folders.
 - **Platforms:** Windows only. The Windows calls go in
   `crates/irsync-platform/src/windows/`.
 - **Dependencies:** `windows-service` (Mullvad, MIT or Apache-2.0), on
@@ -365,7 +375,7 @@ Nothing to migrate: no earlier version set up a daemon on Windows.
 - Setup tests for every mix of flags with a stand-in for the SCM, as the
   Unix tests use stand-ins for `systemctl` and `launchctl`.
 - A test that a second user's service runs beside the first, and that
-  removing one leaves the other and the firewall rule.
+  removing one leaves the other and its firewall rule.
 - A test that the user who set it up can stop and start it without an admin.
 - The installer tests see `-Daemon` and `-NoService` passed on, and setup
   run on `-Uninstall`.
