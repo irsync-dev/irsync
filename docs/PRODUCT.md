@@ -149,6 +149,21 @@ to the book page that proves it, and make nothing up.
 - Its documentation is in the contributor guide for now. The page links
   there, through the released book.
 
+## How irsync Is Built
+
+`/how-irsync-is-built/` tells people who trust irsync with their files how
+it is made. The footer of every page links to it.
+
+- **Voice:** the maintainer's own, in the first person. Only the maintainer
+  changes what it says about their part of the work.
+- **It may claim:** that AI agents do much of the work, under public rules
+  (`AGENTS.md`); what a person decides; what every change must pass; how to
+  check a copy with `fileset`.
+- **It must say** what is weak: today one maintainer, no second person who
+  reviews changes, and a young project. Update it when that changes.
+- **It must not claim** that a person has read every change, or that tests
+  prove irsync free of bugs.
+
 ## Evidence on Hand
 
 - The book (`book/src/`): tutorial, how-tos, reference and explanation,

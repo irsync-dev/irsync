@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>How irsync is built</title>
+    <meta
+      name="description"
+      content="AI agents do much of the work on irsync, under rules and tests anyone can read. What a person decides, how to check the result yourself, and what is weak today."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://irsync.org/how-irsync-is-built/" />
+    <meta property="og:title" content="How irsync is built" />
+    <meta
+      property="og:description"
+      content="AI agents do much of the work on irsync, under rules and tests anyone can read. What a person decides, how to check the result yourself, and what is weak today."
+    />
+    <meta name="twitter:card" content="summary" />
+    <!-- part:head -->
+  </head>
+  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
+    <!-- part:header -->
+
+    <main class="max-w-[36em] pt-4 pb-10 sm:pt-6">
+      <h1 class="text-display">How irsync is built</h1>
+      <p class="mt-4 text-lede">
+        AI agents do much of the work on irsync. I decide what gets built and
+        what gets released. You trust irsync with your files, so here is how
+        that works, and how to check it.
+      </p>
+
+      <h2 class="mt-10 text-heading">What the agents do</h2>
+      <p class="mt-3">
+        They write code, tests and documentation, one
+        <a href="https://github.com/irsync-dev/irsync/issues">public issue</a>
+        at a time. Their
+        <a href="https://github.com/irsync-dev/irsync/blob/main/AGENTS.md">working rules</a>
+        are public too.
+      </p>
+
+      <h2 class="mt-10 text-heading">What I decide</h2>
+      <ul class="mt-3 flex list-disc flex-col gap-2 pl-5">
+        <li>
+          What irsync should do, and how. Larger choices are written down with
+          their reasons in
+          <a href="https://github.com/irsync-dev/irsync/tree/main/docs/adr">design records</a>.
+        </li>
+        <li>
+          When a release goes out. I sign each one on my own computer, with a
+          key that never goes into GitHub.
+          <a href="../book/contributing/supply-chain.html">How releases are protected</a>.
+        </li>
+      </ul>
+
+      <h2 class="mt-10 text-heading">What every change must pass</h2>
+      <p class="mt-3">
+        Nobody can change the main code directly, me included. Each change is
+        a pull request, and it merges only when the automatic tests pass.
+        Longer tests change a folder at random, sync it, also over a simulated
+        bad network, and check that the copy is exact.
+        <a href="../book/explanation/correctness.html">How we verify correctness</a>,
+        and
+        <a href="../book/contributing/stress.html#bugs-the-harness-has-found">the bugs this has found</a>.
+      </p>
+
+      <h2 class="mt-10 text-heading">What is weak today</h2>
+      <ul class="mt-3 flex list-disc flex-col gap-2 pl-5">
+        <li>irsync has one maintainer.</li>
+        <li>
+          No second person reviews the changes. The
+          <a href="https://scorecard.dev/viewer/?uri=github.com/irsync-dev/irsync">OpenSSF Scorecard</a>,
+          which grades a project's security habits, marks irsync down for it.
+        </li>
+        <li>irsync is young: work on it began in October 2026.</li>
+      </ul>
+
+      <h2 class="mt-10 text-heading">Check it yourself</h2>
+      <p class="mt-3">
+        You don't have to take my word for a copy. <code>fileset</code> checks
+        it with code of its own, not irsync's:
+      </p>
+      <div class="cmd mt-4">
+        <pre><span class="prompt">$</span> <span class="copy">fileset init ~/Photos</span>
+<span class="prompt">$</span> <span class="copy">irsync -a <span class="whitespace-nowrap">--delete</span> ~/Photos/ myserver:photos/</span></pre>
+      </div>
+      <p class="mt-3">Then, on the server:</p>
+      <div class="cmd mt-3">
+        <pre><span class="prompt">$</span> <span class="copy">fileset check /srv/photos</span></pre>
+      </div>
+      <p class="mt-3">
+        <a href="../book/fileset/verify-irsync.html">Verify an irsync transfer</a>
+        walks through it. Whatever you sync with, keep a second copy of
+        anything you can't lose. And if you find a mistake,
+        <a href="https://github.com/irsync-dev/irsync/issues">tell me</a>.
+      </p>
+    </main>
+
+    <!-- part:footer -->
+
+    <!-- part:switcher-script -->
+
+    <!-- part:copy-script -->
+  </body>
+</html>

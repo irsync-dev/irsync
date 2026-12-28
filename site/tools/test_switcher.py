@@ -178,14 +178,16 @@ class ApplyTests(unittest.TestCase):
             (self.site / book).mkdir()
             (self.site / book / "index.html").write_text(bar, encoding="utf-8")
         marked = "<ul><li><!-- switcher -->x<!-- /switcher --></li></ul>\n"
-        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html"):
+        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html",
+                     "how-irsync-is-built/index.html"):
             (self.site / name).parent.mkdir(exist_ok=True)
             (self.site / name).write_text(marked, encoding="utf-8")
         # A folder of other files is left alone.
         (self.site / "fonts").mkdir()
         (self.site / "fonts" / "index.html").write_text("<p>no header</p>\n", encoding="utf-8")
         switcher.apply(self.site)
-        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html"):
+        for name in ("index.html", "404.html", "fileset/index.html", "filegen/index.html",
+                     "how-irsync-is-built/index.html"):
             page = (self.site / name).read_text(encoding="utf-8")
             self.assertNotIn("switcher -->", page, name)
             self.assertEqual(set(links(page)), {url(p, "") for p in ("beta", "alpha", "dev")}, name)
