@@ -1,12 +1,12 @@
-# DRAFT: Run each Windows daemon as a Windows service with a virtual account of its own
+# ADR-0071: Run each Windows daemon as a Windows service with a virtual account of its own
 
-- **Status:** Proposed
-- **Date:** 2026-12-27
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `irsync-platform`, `irsync-cli`, `irsync-daemon`, `area:daemon`,
   `area:platform`, `area:packaging`, `area:security`, `os:windows`
 - **Issues:** [#791](https://github.com/irsync-dev/irsync/issues/791)
-- **Pull requests:** none yet
+- **Pull requests:** [#1245](https://github.com/irsync-dev/irsync/pull/1245)
 - **Supersedes:** in [ADR-0046](ADR-0046-irsync-setup-owns-install.md), the
   part of decision 2 that makes `irsync setup --daemon=yes` stop on Windows,
   and the parts of decision 3 that give the PowerShell installer only the
