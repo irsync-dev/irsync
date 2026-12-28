@@ -156,10 +156,29 @@ fn no_reconnect() -> ReconnectOpts {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resumed_session_counts_its_entries_once() {
     let opts = archive_opts();
-    let check = |case: &str, before: &Values| {
+    // The receiver counts each file it places. The sender counts a file
+    // once the receiver's word that it is placed arrives: a word lost with
+    // the connection leaves a file it never counts, as the next connection
+    // finds it placed. So the sender's transferred files may fall short.
+    let check = |case: &str, flow: Flow, before: &Values| {
         let after = values();
+        let receiver = match flow {
+            Flow::Push => "daemon",
+            Flow::Pull => "client",
+        };
         for side in ["client", "daemon"] {
-            assert_eq!(added(before, &after, side), expected(), "{case}: {side}");
+            let mut got = added(before, &after, side);
+            let mut want = expected();
+            if side != receiver {
+                let at = |rows: &[(String, String, u64)]| {
+                    rows.iter()
+                        .position(|r| r.0 == "irsync_files_total" && r.1 == "transferred")
+                };
+                let sent = at(&got).map_or(0, |i| got.remove(i).2);
+                let all = want.remove(at(&want).unwrap()).2;
+                assert!(sent <= all, "{case}: {side} transferred {sent} of {all}");
+            }
+            assert_eq!(got, want, "{case}: {side}");
         }
     };
     tokio::time::timeout(Duration::from_secs(120), async {
@@ -178,7 +197,7 @@ async fn a_resumed_session_counts_its_entries_once() {
             assert_eq!(reconnects, 1, "{flow:?}");
             assert!(out.resumed, "{flow:?}");
             assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
-            check(&format!("{flow:?}, the stored plan resumed"), &before);
+            check(&format!("{flow:?}, the stored plan resumed"), flow, &before);
         }
 
         // Pull: the client is the receiver, so its stored plan decides.
@@ -206,7 +225,7 @@ async fn a_resumed_session_counts_its_entries_once() {
         let out = out.unwrap_or_else(|e| panic!("{e:#}"));
         assert!(out.resumed);
         assert_trees_equal(h.src(flow), h.dst(flow), &opts.preserve);
-        check("Pull, planned again", &before);
+        check("Pull, planned again", flow, &before);
     })
     .await
     .expect("test timed out after 120 s");
