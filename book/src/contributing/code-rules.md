@@ -99,6 +99,15 @@ while a management command edits it.
   [`module_file_rule.rs`](../../../crates/irsync/tests/module_file_rule.rs)
   refuse any other. The one exception is a crate's `tests/common/mod.rs`:
   a `tests/common.rs` would build as a test of its own.
+- **No `setup`, `update`, `install` or `patch` in the name of a test
+  file, binary or crate.** Windows takes a program with such a name for an
+  installer and will not start it without admin rights, so the test run
+  stops for a developer on Windows. CI's runners have admin rights and do
+  not see it.
+  [`program_name_rule.rs`](../../../crates/irsync/tests/program_name_rule.rs)
+  refuses such a name on every system. The tests of `irsync setup` and
+  `irsync update` are in `set_up_e2e.rs` and `upgrade_e2e.rs` for that
+  reason.
 - **Every file says what it is for** in a `//!` comment at its top.
 - **No `unsafe` outside the platform crate.** Each crate's `lib.rs`
   denies it. The one exception is a single SQLite call for tests in the
