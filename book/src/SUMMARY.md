@@ -9,6 +9,7 @@
 # How-to guides
 
 - [Troubleshoot a first sync](how-to/troubleshooting.md)
+- [Send a shoot home from the road](how-to/send-a-shoot-home.md)
 - [Run the daemon](how-to/run-the-daemon.md)
 - [Run the daemon in a container](how-to/run-in-a-container.md)
 - [Pair with a server over ssh](how-to/pair.md)
