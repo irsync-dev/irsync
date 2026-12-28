@@ -65,9 +65,13 @@ irsync config set defaults.relay https://relay.example.net
 irsync config set defaults.dns false
 ```
 
-**Leave the DHT on.** It is then the only place where the client can find the
-daemon from another network. With both lookups off, a client stops with
-`no address found for it`, even when it names the same relay.
+The client looks for the daemon on its own relay first, so it needs no lookup
+when both sides name the same relay. You can turn the DHT off as well, as in
+[Without the DHT](#without-the-dht), and then irsync asks nobody else.
+
+The DHT is still useful for a daemon on another relay. With both lookups off,
+the client looks on its own relay only. When the daemon is not there, the client
+says so, and names the settings to change.
 
 ## Without anyone
 

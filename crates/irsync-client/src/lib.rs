@@ -29,8 +29,7 @@ use irsync_engine::location::Location;
 use irsync_engine::net::udp_watch::UdpWatch;
 use irsync_engine::options::{Direction, SyncOptions};
 use irsync_engine::session::reconnect::{
-    ask_with_retries, never_reached, probe_path, run_with_reconnect, ConnState, NeverReached,
-    ReconnectOpts,
+    ask_with_retries, probe_path, run_with_reconnect, ConnState, NeverReached, ReconnectOpts,
 };
 use irsync_engine::session::{
     resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, SyncHello,
@@ -243,9 +242,7 @@ pub async fn sync(
             .await;
             // A server that was never reached (a refusal is final).
             match res {
-                Err(e) if e.downcast_ref::<NeverReached>().is_some() => {
-                    Err(never_reached(e, conn.paired()))
-                }
+                Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(conn.never_reached(e)),
                 res => res,
             }
         };
@@ -550,7 +547,7 @@ async fn list_exports_over(c: &Connected, operand: &str) -> anyhow::Result<Vec<E
     };
     let target = c.target.clone();
     match ask_with_retries(&c.endpoint, target, operand, c.reconnect_opts(), ask).await {
-        Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(never_reached(e, c.paired())),
+        Err(e) if e.downcast_ref::<NeverReached>().is_some() => Err(c.never_reached(e)),
         res => res,
     }
 }

@@ -157,8 +157,11 @@ one of them is still stopped.
 
    For one sync, `--relay URL` does the same.
 
-The client still looks up which relay the daemon uses, through n0's DNS
-service or the DHT, so leave at least one of the two on.
+The client looks for the daemon on its own relay, and through the lookups as
+well. When both sides name the same relay, it needs no lookup: you can turn
+them all off. Keep n0's DNS service or the DHT on if some of your daemons use
+another relay. Without them, the client finds those daemons only by
+[their address](#dial-a-known-address).
 [Which outside servers irsync contacts](../explanation/outside-servers.md#without-n0)
 shows how to do without n0.
 
