@@ -36,6 +36,7 @@
 # Explanation
 
 - [How we verify irsync's correctness](explanation/correctness.md)
+- [How irsync is built](explanation/how-irsync-is-built.md)
 - [Sessions and resume](explanation/sessions-and-resume.md)
 - [Security](explanation/security.md)
 - [Identity and trust](explanation/identity-and-trust.md)

@@ -3,8 +3,7 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Build the site: the pages (/, /fileset/, /filegen/,
-/how-irsync-is-built/ and the 404 page), and
+"""Build the site: the pages (/, /fileset/, /filegen/ and the 404 page), and
 the book once per release channel: /book/ (the main version), /stable/,
 /beta/, /alpha/ and /dev/ (this working tree). See "The books" in
 book/src/contributing/website.md. The page of dist.irsync.org goes next to

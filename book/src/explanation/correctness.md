@@ -310,6 +310,11 @@ Every bug the test loops find has to pass three filters:
 [Hunting bugs](../contributing/bug-hunting.md#what-the-loop-can-and-cannot-see)
 has the detail.
 
+## See also
+
+[How irsync is built](how-irsync-is-built.md) says who writes the code and
+what every change must pass.
+
 ## For contributors
 
 [Testing](../contributing/testing.md) says which test to add or run for each

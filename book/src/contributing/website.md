@@ -93,7 +93,7 @@ The build ([`parts.py`](../../../site/tools/parts.py)) puts
 [`site/parts/header.html`](../../../site/parts/header.html) there, indented as the marker was.
 `site/pages/NAME.html` is served at `/NAME/`; `index.html` and
 `404.html` stay at the top. The pages are the landing page, `fileset`,
-`filegen`, `how-irsync-is-built` and the 404 page. A link from the header to a page carries
+`filegen` and the 404 page. A link from the header to a page carries
 `{{current:NAME}}`, which becomes `aria-current="page"` on that page, so
 the header shows where the reader is. [`copy-script.html`](../../../site/parts/copy-script.html)
 gives each command on a terminal strip its copy button.
