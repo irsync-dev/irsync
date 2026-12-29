@@ -190,8 +190,11 @@ class RecordTests(unittest.TestCase):
             self.assertNotIn("IRSYNC_CI_MONITOR", os.environ)
             m.start_job("check")
             self.wait_for_samples(1)
-            busy = ("import time; x = bytearray(200 << 20); end = time.time() + 3\n"
-                    "while time.time() < end: pass\nraise SystemExit(3) # not-in-the-samples")
+            # Three seconds for the samples, and longer on a busy machine, until
+            # it has used the CPU time checked below (#1278).
+            busy = ("import os, time; x = bytearray(200 << 20); end = time.time() + 3\n"
+                    "while time.time() < end or os.times().user < 1.5: pass\n"
+                    "raise SystemExit(3) # not-in-the-samples")
             self.assertEqual(m.run([sys.executable, "-c", busy]), 3)
             self.assertEqual(m.run([sys.executable, "-c", "import os; os.kill(os.getpid(), 9)"]), -9)
             with self.assertRaises(FileNotFoundError):
