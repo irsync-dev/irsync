@@ -65,6 +65,10 @@ env:
   # packages.yml; the hash is of the x86_64-unknown-linux-musl archive.
   ZOLA_VERSION: 0.23.6
   ZOLA_SHA256: 7d77a4220a4f699cba2fc0e0c7859f780e887e269159ad4fab90e11ea16c906f
+  # vl-convert draws the charts. Held to tools/dev-setup.sh too; the hash is
+  # of the linux-64 archive.
+  VL_CONVERT_VERSION: 1.9.0
+  VL_CONVERT_SHA256: f557637a159c7510a1486e1e41a86c3919abd71c18abc0826b499c76c712aa53
 
 jobs:
   # Builds and checks the site, on a push to main and, called by CI, on a
@@ -136,12 +140,23 @@ jobs:
           echo "$ZOLA_SHA256  $RUNNER_TEMP/zola.tar.gz" | sha256sum --check -
           tar -xzf "$RUNNER_TEMP/zola.tar.gz" -C "$RUNNER_TEMP/zola" zola
           echo "$RUNNER_TEMP/zola" >> "$GITHUB_PATH"
+      - name: Install vl-convert (the charts)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vl-convert"
+          curl -sSfL -o "$RUNNER_TEMP/vl-convert.zip" \
+            "https://github.com/vega/vl-convert/releases/download/v$VL_CONVERT_VERSION/vl-convert_linux-64.zip"
+          echo "$VL_CONVERT_SHA256  $RUNNER_TEMP/vl-convert.zip" | sha256sum --check -
+          # Python unpacks it: not every runner has unzip.
+          python3 -m zipfile -e "$RUNNER_TEMP/vl-convert.zip" "$RUNNER_TEMP/vl-convert"
+          chmod +x "$RUNNER_TEMP/vl-convert/bin/vl-convert"
+          echo "$RUNNER_TEMP/vl-convert/bin" >> "$GITHUB_PATH"
       - name: Build irsync (for the flag check)
         run: cargo build -p irsync
       - name: Install minisign (the install script tests need it)
         run: .github/scripts/install-minisign.sh
       - name: Site tool tests
-        run: UV_TESTS_REQUIRED=1 ZOLA_TESTS_REQUIRED=1 python3 -m unittest discover -s site/tools -p 'test_*.py'
+        run: UV_TESTS_REQUIRED=1 ZOLA_TESTS_REQUIRED=1 CHART_TESTS_REQUIRED=1 python3 -m unittest discover -s site/tools -p 'test_*.py'
       - name: Build
         run: |
           site/build.sh

@@ -14,16 +14,17 @@ someone promotes.
 | --- | --- |
 | [`site/irsync.org`](../../../site/irsync.org) | The site's own pages, as a [Zola](https://www.getzola.org/) site: its settings (`zola.toml`) and one Markdown file per page in `content/` (see [The pages](#the-pages)). |
 | [`site/theme`](../../../site/theme) | What irsync.org and dist.irsync.org share: the templates, with the lines of the `<head>`, the header and the footer. |
+| [`site/chart-fonts/`](../../../site/chart-fonts) | The fonts in which vl-convert measures the labels of [charts](#charts). Not deployed. |
 | [`site/dist.irsync.org`](../../../site/dist.irsync.org) | The page at dist.irsync.org, a Zola site of its own on the same templates (see [The page at dist.irsync.org](#the-page-at-distirsyncorg)). |
 | [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The files served next to the pages, copied as they are. |
 | [`tailwind.css`](../../../site/tailwind.css) | The pages' stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`pages.py`](../../../site/tools/pages.py) (see [The pages](#the-pages)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`pages.py`](../../../site/tools/pages.py) (see [The pages](#the-pages)), [`draw_blocks.py`](../../../site/tools/draw_blocks.py) (see [Charts](#charts)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
-| [`book/`](../../../book) | The mdbook: [`book.toml`](../../../book/book.toml), the pages in [`book/src/`](../../../book/src), theme overrides in [`book/theme/`](../../../book/theme) ([`irsync.css`](../../../book/theme/irsync.css); [`picker.js`](../../../book/theme/picker.js), which trims the theme picker; [`home-link.js`](../../../book/theme/home-link.js), which links the title to the landing page; [`a11y.js`](../../../book/theme/a11y.js), which adds the skip link; [`theme/favicon.svg`](../../../book/theme/favicon.svg), the same icon as the landing page's). |
+| [`book/`](../../../book) | The mdbook: [`book.toml`](../../../book/book.toml), the pages in [`book/src/`](../../../book/src), theme overrides in [`book/theme/`](../../../book/theme) ([`irsync.css`](../../../book/theme/irsync.css); [`drawings.css`](../../../book/theme/drawings.css), the look of diagrams and charts, which the site's own pages use too; [`picker.js`](../../../book/theme/picker.js), which trims the theme picker; [`home-link.js`](../../../book/theme/home-link.js), which links the title to the landing page; [`a11y.js`](../../../book/theme/a11y.js), which adds the skip link; [`theme/favicon.svg`](../../../book/theme/favicon.svg), the same icon as the landing page's). |
 
 ## The design tokens
 
@@ -368,9 +369,10 @@ landing page's footer and from [`CONTRIBUTING.md`](../../../CONTRIBUTING.md): co
 ## Building
 
 The build needs Zola (for [the pages](#the-pages)), mdbook, mdbook-d2 and d2
-(for the [diagrams](#diagrams)), Python 3 and Node.js with npm. It reads the release
-versions from git, so it needs a checkout with the release tags. Zola, mdbook and d2 must be the
-versions CI builds the site with, so the pages come out the same everywhere;
+(for the [diagrams](#diagrams)), vl-convert (for the [charts](#charts)),
+Python 3 and Node.js with npm. It reads the release versions from git, so it
+needs a checkout with the release tags. Zola, mdbook, d2 and vl-convert must
+be the versions CI builds the site with, so the pages come out the same everywhere;
 the build stops on any other. [`dev-setup.sh`](../../../tools/dev-setup.sh) installs those versions:
 
 ```sh
@@ -378,8 +380,8 @@ site/build.sh
 ```
 
 It works on Linux, macOS and x86_64 Windows. CI builds on x86_64 Linux only.
-FreeBSD and Windows on arm64 have no download of Zola, and building the site
-is not supported there.
+FreeBSD and Windows on arm64 have no download of Zola or vl-convert, and
+building the site or the offline book is not supported there.
 
 It empties `target/site/`, generates the token CSS for both, builds the
 books into `target/site/book/`, `target/site/beta/` and so on, copies the files served next to the pages into `target/site/`,
@@ -522,7 +524,8 @@ What to know when you draw one:
 
 - d2 draws in its own colours, but marks each colour with a class named
   after its place in d2's theme (`fill-N1`, `stroke-B1` and so on).
-  [`irsync.css`](../../../book/theme/irsync.css) repaints those classes
+  [`drawings.css`](../../../book/theme/drawings.css), which the book and the site's
+  own pages share, repaints those classes
   with the [design tokens](../../../docs/DESIGN.md), so a drawing follows the
   book's light and dark themes like the rest of the page. The text is
   Barlow. d2 measures it in its own font, which is about as wide, and
@@ -554,6 +557,109 @@ What to know when you draw one:
   [`build-man.py`](../../../tools/build-man.py)), and pandoc shows a d2 block there as
   code. Keep diagrams out of those chapters, or say the same in words
   next to them.
+
+## Charts
+
+A page draws a chart from a ` ```vega-lite ` block, written in
+[Vega-Lite](https://vega.github.io/vega-lite/docs/), a way to describe a
+chart as data: which numbers, which kind of mark, and what goes on each
+axis. The chart below is drawn from these lines:
+
+````markdown
+```vega-lite
+{
+  "description": "Bar chart: seconds to push /usr. tar over nc 24.7, rsync over ssh 24.9, irsync with the address given 27.2, irsync found by discovery 56.9.",
+  "width": 260,
+  "data": {"values": [
+    {"tool": "tar | nc", "who": "other", "s": 24.7},
+    {"tool": "rsync over ssh", "who": "other", "s": 24.9},
+    {"tool": "irsync, address given", "who": "irsync", "s": 27.2},
+    {"tool": "irsync, by discovery", "who": "irsync", "s": 56.9}
+  ]},
+  "encoding": {
+    "y": {"field": "tool", "type": "nominal", "sort": null, "title": null,
+          "axis": {"domain": false, "ticks": false}},
+    "x": {"field": "s", "type": "quantitative", "axis": null}
+  },
+  "layer": [
+    {"mark": "bar", "encoding": {"color": {"field": "who", "type": "nominal", "legend": null}}},
+    {"mark": {"type": "text", "align": "left", "dx": 6},
+     "encoding": {"text": {"field": "s", "format": ".1f"}}}
+  ]
+}
+```
+````
+
+```vega-lite
+{
+  "description": "Bar chart: seconds to push /usr. tar over nc 24.7, rsync over ssh 24.9, irsync with the address given 27.2, irsync found by discovery 56.9.",
+  "width": 260,
+  "data": {"values": [
+    {"tool": "tar | nc", "who": "other", "s": 24.7},
+    {"tool": "rsync over ssh", "who": "other", "s": 24.9},
+    {"tool": "irsync, address given", "who": "irsync", "s": 27.2},
+    {"tool": "irsync, by discovery", "who": "irsync", "s": 56.9}
+  ]},
+  "encoding": {
+    "y": {"field": "tool", "type": "nominal", "sort": null, "title": null,
+          "axis": {"domain": false, "ticks": false}},
+    "x": {"field": "s", "type": "quantitative", "axis": null}
+  },
+  "layer": [
+    {"mark": "bar", "encoding": {"color": {"field": "who", "type": "nominal", "legend": null}}},
+    {"mark": {"type": "text", "align": "left", "dx": 6},
+     "encoding": {"text": {"field": "s", "format": ".1f"}}}
+  ]
+}
+```
+
+It shows the seconds one push of a `/usr` tree (113,299 entries, 2.5 GB)
+took on 2026-12-21, from a Mac to a Linux machine over a 1 Gbit/s LAN, as the
+median of 3 runs. `tar | nc` took 24.7, rsync over ssh 24.9, irsync 27.2 with
+the server's address given and 56.9 when it found the server by itself. The
+setup and the other trees are in [Performance](performance.md).
+
+After mdbook or Zola has written the pages,
+[`draw_blocks.py`](../../../site/tools/draw_blocks.py) hands each block to
+[vl-convert](https://github.com/vega/vl-convert) and puts the SVG it gets back
+into the page, in the books on the website, in the offline book and in the
+site's own pages. The drawing needs no script in the browser. In the site's
+own pages it draws ` ```d2 ` blocks the same way; in the book,
+mdbook-d2 does that.
+
+What to know when you draw one:
+
+- **The numbers go in the block.** A chart that names a `url` stops the
+  build, and vl-convert may load nothing from the network.
+- **Give it a `description`.** Screen readers read it out in place of the
+  drawing, so it says what the chart shows, with the numbers when they are
+  few. Without one the build stops. Say the same in words next to it too, with
+  when and how a measurement was made.
+- **Leave the colours and fonts out.** They come from
+  [`charts.json`](../../../site/theme/charts.json), which uses the
+  [design tokens](../../../docs/DESIGN.md), so a chart follows light and dark. The
+  first series is aqua, the second ink. When you do need another colour, write
+  the token (`var(--ir-muted)`). Any other colour stops the build, and
+  so does a colour scale that runs from one colour to another.
+- **Keep it narrow,** about 500 pixels with its labels. A wider one shrinks to
+  fit a phone, its text too.
+- The build also stops, and names the page, when the JSON is broken or
+  Vega-Lite warns, for example about a misspelt channel. It does not notice a
+  misspelt field name: the chart comes out empty. So look at it, with
+  `site/serve.sh`. A bare `mdbook build`, GitHub and the man pages
+  show the block as code.
+
+vl-convert measures the labels in Barlow, from the two files in
+[`site/chart-fonts/`](../../../site/chart-fonts), because it reads `.ttf`
+only and says nothing when it cannot use a font. They are copies of the site's web
+fonts and are not deployed. When a new version of the npm package brings
+another Barlow, `site/build.sh` stops and says to run
+[`chart-fonts.sh`](../../../site/tools/chart-fonts.py), which makes them again.
+The offline book has no web fonts, so there the labels show in a font the
+reader has, which can be a little wider.
+
+vl-convert is pinned in [`site.yml`](../../../.github/workflows/site.yml) and
+[`dev-setup.py`](../../../tools/dev-setup.py), as d2 is.
 
 ## The checker
 

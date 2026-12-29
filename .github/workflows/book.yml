@@ -54,7 +54,7 @@ jobs:
         with:
           tool: uv@0.13.8
           fallback: none
-      - name: Install mdbook, mdbook-d2, d2 and pandoc
+      - name: Install mdbook, mdbook-d2, d2, vl-convert and pandoc
         if: steps.has.outputs.book == 'true'
         run: .github/scripts/install-book-tools.sh
       # Its tests skip without these tools; here they have them.

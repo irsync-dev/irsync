@@ -20,6 +20,7 @@
 
 @import "tailwindcss" source(none);
 @import "./tokens.css";
+@import "../book/theme/drawings.css";
 
 @font-face {
   font-family: "Barlow";

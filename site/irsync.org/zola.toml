@@ -8,6 +8,17 @@ theme = "irsync"
 compile_sass = false
 generate_robots_txt = false
 
+[markdown.highlighting]
+# A misspelt language stops the build. Zola keeps the name of a language only
+# when it has a grammar for it, and site/tools/draw_blocks.py finds the
+# diagrams and charts by that name: hence the two empty grammars.
+error_on_missing_language = true
+extra_grammars = ["themes/irsync/grammars/d2.json", "themes/irsync/grammars/vega-lite.json"]
+# Classes, not colours. The pages have no colours for them yet.
+style = "class"
+light_theme = "github-light"
+dark_theme = "github-dark"
+
 [extra]
 # Where the shared templates' links to irsync.org start.
 root = "/"

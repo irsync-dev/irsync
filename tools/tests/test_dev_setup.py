@@ -250,7 +250,8 @@ class DevSetupCheckTests(unittest.TestCase):
         for tool, why in [("mdbook", "to build the book, the site and release builds"),
                           ("mdbook-d2", "to draw the book's diagrams, also for release builds"),
                           ("d2", "to draw the book's diagrams, also for release builds"),
-                          ("zola", "to build the site")]:
+                          ("zola", "to build the site"),
+                          ("vl-convert", "to draw the book's charts, also for release builds")]:
             self.assertRegex(out, rf"missing  {tool} \S+, {why} \(optional\)\n")
 
     def test_minisign_is_optional_and_named(self):
@@ -448,6 +449,8 @@ exit 0""")
             arms.append(f'*terrastruct/d2*{plat}*) name=d2; pin={self.d2_pin()}; sha={sha} ;;')
         for plat, sha in self.zola_hashes().items():
             arms.append(f'*getzola/zola*{plat}*) name=zola; pin={self.zola_pin()}; sha={sha} ;;')
+        for plat, sha in self.vl_convert_hashes().items():
+            arms.append(f'*vega/vl-convert*_{plat}.zip) name=vl-convert; pin={self.vl_convert_pin()}; sha={sha} ;;')
         for plat, sha in self.dx_hashes().items():
             # A Mac's dx comes from irsync's build, Linux's from Dioxus.
             if plat.endswith("-apple-darwin"):
@@ -470,6 +473,7 @@ case $name in
   cargo-dist) member=${file%%.tar.xz}/dist ;;
   shellcheck) member=shellcheck-v$pin/shellcheck ;;
   d2) member=d2-v$pin/bin/d2 ;;
+  vl-convert) member=bin/vl-convert ;;
   pandoc) case $file in
       *-macOS.zip) cpu=${file#pandoc-$pin-}; member=pandoc-$pin-${cpu%%-macOS.zip}/bin/pandoc ;;
       *) member=pandoc-$pin/bin/pandoc ;;
@@ -520,10 +524,10 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertRegex(out, rf"ok +{crate} {re.escape(pin)}\n")
         self.assertNotIn("install", calls)
         for b in ["cargo-nextest", "cargo-deny", "cargo-fuzz", "cargo-llvm-cov", "zizmor", "dist", "mdbook", "mdbook-d2",
-                  "actionlint", "shellcheck", "d2", "zola", "pandoc", "dx"]:
+                  "actionlint", "shellcheck", "d2", "zola", "vl-convert", "pandoc", "dx"]:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, ".cargo", "bin", b)), b)
         # Only the binary, not the archive's other files.
-        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 14)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, ".cargo", "bin"))), 15)
 
     # The pandoc the text man pages are held to (#585): downloaded and
     # checked like the tools above, next to a system pandoc of any version.
@@ -561,6 +565,21 @@ echo "$sha" > "$HOME/expected-hash"
             body = re.search(r"^ZOLA_SHA256 = \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
         return dict(re.findall(r'^ +"(\S+)": "([0-9a-f]{64})",$', body, re.M))
 
+    def vl_convert_pin(self):
+        with open(CORE) as f:
+            return re.search(r'^VL_CONVERT_PIN = "(.*)"$', f.read(), re.M).group(1)
+
+    def vl_convert_hashes(self):
+        with open(CORE) as f:
+            body = re.search(r"^VL_CONVERT_SHA256 = \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
+        return dict(re.findall(r'^ +"(\S+)": "([0-9a-f]{64})",$', body, re.M))
+
+    def test_site_workflow_installs_the_same_vl_convert(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "site.yml")) as f:
+            text = f.read()
+        self.assertIn(f"VL_CONVERT_VERSION: {self.vl_convert_pin()}\n", text)
+        self.assertIn(f"VL_CONVERT_SHA256: {self.vl_convert_hashes()['linux-64']}\n", text)
+
     def test_the_workflows_install_the_same_zola(self):
         # site.yml builds the site, packages.yml the page of dist.irsync.org.
         for name in ("site.yml", "packages.yml"):
@@ -575,6 +594,8 @@ echo "$sha" > "$HOME/expected-hash"
             self.assertEqual(r.returncode, 0, out)
             self.assertRegex(out, r"missing +zola \S+, to build the site \(optional\)\n"
                                   r" +Zola has no download for this system")
+            self.assertRegex(out, r"missing +vl-convert .*\(optional\)\n"
+                                  r" +vl-convert has no download for this system.*IRSYNC_BOOK_DIR")
 
     def dx_pin(self):
         with open(CORE) as f:
@@ -762,7 +783,7 @@ rm -rf "$d"
     def test_setup_does_not_install_a_real_archive_with_another_hash(self):
         # A tampered release is a working archive; only the hash tells.
         out, calls = self.setup(uname=LINUX, curl=self.good_downloads()["curl"])
-        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola", "vl-convert"]:
             self.assertRegex(out, rf"refused +{tool} download: SHA-256 is [0-9a-f]{{64}}, expected")
         cargo_bin = os.path.join(self.tmp, ".cargo", "bin")
         self.assertEqual(os.listdir(cargo_bin) if os.path.exists(cargo_bin) else [], [])
@@ -800,14 +821,14 @@ rm -rf "$d"
             shellcheck=self.fake_shellcheck(self.shellcheck_pin()),
             pandoc=f"echo pandoc {self.pandoc_pin()}",
             d2=f"echo v{self.d2_pin()}", zola=f"echo zola {self.zola_pin()}", dx=f"echo 'dioxus {self.dx_pin()} (a616002)'",
-            **{"mdbook-d2": "exit 2"})
+            **{"mdbook-d2": "exit 2", "vl-convert": f"echo vl-convert {self.vl_convert_pin()}"})
         self.assertNotIn("curl called", out)
         self.assertNotIn("install", calls)
         self.assertNotRegex(out, r"missing +(cargo-|mdbook|actionlint|shellcheck|zizmor)")
 
     def test_setup_names_the_directory_missing_from_path(self):
         out, calls = self.setup(uname=LINUX, path_has_cargo_bin=False, **self.good_downloads())
-        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola", "vl-convert"]:
             self.assertRegex(out, rf"missing +{tool} .*it is in \S+/\.cargo/bin.*\n +add \S+/\.cargo/bin to PATH\n")
         self.assertNotIn("install", calls)
 
@@ -834,7 +855,7 @@ rm -rf "$d"
         g = self.good_downloads()
         out, calls = self.setup(uname=LINUX, sha256sum=g["sha256sum"],
                                 curl=g["curl"] + '\necho "not an archive" > "$out"')
-        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola"]:
+        for tool in [*self.pins(), "actionlint", "shellcheck", "d2", "zola", "vl-convert"]:
             self.assertRegex(out, rf"failed +{tool} download: could not unpack")
         self.assertNotIn("install", calls)
 
@@ -923,6 +944,8 @@ esac"""
             (f"d2-v{self.d2_pin()}-windows-amd64.tar.gz", f"d2-v{self.d2_pin()}/bin/d2.exe", "d2",
              self.d2_pin(), self.d2_hashes()["windows-amd64"]),
             (f"zola-v{self.zola_pin()}-{t}.zip", "zola.exe", "zola", self.zola_pin(), self.zola_hashes()[t]),
+            ("vl-convert_win-64.zip", "bin/vl-convert.exe", "vl-convert", self.vl_convert_pin(),
+             self.vl_convert_hashes()["win-64"]),
         ]
         dl = os.path.join(self.tmp, "dl")
         os.makedirs(dl, exist_ok=True)

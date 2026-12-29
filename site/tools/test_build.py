@@ -24,11 +24,13 @@ class BuildToolVersionTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="site-build-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for f in ["site/build.sh", "site/build.py", "site/tools/book_tools.py",
-                  "site/tools/pages.py", "site/tools/versions.py", ".github/workflows/site.yml"]:
+                  "site/tools/pages.py", "site/tools/versions.py", "site/tools/draw_blocks.py",
+                  "site/tools/tidy_diagrams.py", "site/tokens.json", ".github/workflows/site.yml"]:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, f)), exist_ok=True)
             shutil.copy(ROOT / f, os.path.join(self.tmp, f))
         with open(os.path.join(self.tmp, "site", "tools", "gen_tokens.py"), "w") as f:
             f.write("import sys\nsys.exit(7)\n")
+        shutil.copytree(ROOT / "site" / "chart-fonts", os.path.join(self.tmp, "site", "chart-fonts"))
         # Only uv, the stand-in's sh and dirname, and the fakes: no zola or
         # mdbook of this machine's.
         self.bin = os.path.join(self.tmp, "bin")
@@ -36,6 +38,7 @@ class BuildToolVersionTests(unittest.TestCase):
         for u in ["sh", "dirname", "uv"]:
             os.symlink(shutil.which(u), os.path.join(self.bin, u))
         self.fake("zola", f"echo zola {self.pin('ZOLA_VERSION')}")
+        self.fake("vl-convert", f"echo vl-convert {self.pin('VL_CONVERT_VERSION')}")
 
     def fake(self, name, body):
         path = os.path.join(self.bin, name)
@@ -88,8 +91,21 @@ class BuildToolVersionTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("zola not found; tools/dev-setup.sh installs it", r.stderr)
 
+    def test_vl_convert_is_held_to_its_version(self):
+        self.fake("mdbook", f"echo mdbook v{self.pin()}")
+        self.diagram_tools()
+        self.fake("vl-convert", "echo vl-convert 0.0.1")
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"drawn with vl-convert {self.pin('VL_CONVERT_VERSION')}, found 0.0.1", r.stderr)
+        os.remove(os.path.join(self.bin, "vl-convert"))
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("vl-convert not found; tools/dev-setup.sh installs it", r.stderr)
+
     def test_the_dist_page_needs_no_book_tools(self):
-        # The packages job builds it without mdbook and d2. The fake zola
+        os.remove(os.path.join(self.bin, "vl-convert"))
+        # The packages job builds it without mdbook, d2 and vl-convert. The fake zola
         # makes no page, so the build stops there, past the checks.
         r = self.build("--dist")
         self.assertEqual(r.returncode, 1, r.stderr)
