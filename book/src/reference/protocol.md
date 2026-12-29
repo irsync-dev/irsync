@@ -499,7 +499,7 @@ wait -> failed: "--reconnect or\n--dial-retries\nused up"
 | Dialling | the connection is up, and the relay setting needs no wait | nothing | Saying hello |
 | Dialling | the connection is up, with `relay = "connect"` or a relay of your own | nothing | Waiting for a direct path |
 | Dialling | `pq_key_exchange = "require"`, and the handshake had no post-quantum key exchange | closes with code 2; says to upgrade the daemon | Failed |
-| Dialling | the dial fails, or a server `irsync pair` saved does not answer in 15 s | nothing | Waiting to redial |
+| Dialling | the dial fails, a server `irsync pair` saved does not answer in 15 s, or a daemon looked for only on a relay of your own does not answer in 10 s | nothing | Waiting to redial |
 | Waiting for a direct path | the path moves off n0's relay | sends `Hello` | Saying hello |
 | Waiting for a direct path | no direct path in `direct_timeout`, and no `HelloAck` yet in this run | says no direct path was found | Failed |
 | Waiting for a direct path | no direct path in `direct_timeout`, after a `HelloAck` earlier in this run | nothing | Waiting to redial |

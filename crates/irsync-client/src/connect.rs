@@ -103,9 +103,9 @@ impl Connected {
     }
 
     /// The bound on each dial before the daemon has answered: see
-    /// [`PAIRED_FIRST_DIAL`] for a paired server, else iroh's own.
+    /// [`first_dial_for`].
     pub(crate) fn first_dial(&self) -> Option<std::time::Duration> {
-        first_dial_limit(self.paired().map(|_| PAIRED_FIRST_DIAL))
+        first_dial_limit(first_dial_for(self.paired().is_some(), &self.dial))
     }
 
     /// A server that never answered, explained: [`never_reached`], and
@@ -259,6 +259,28 @@ fn own_relay_only(dial: &Dial) -> Option<&str> {
         Relay::Url(url) if dial.address.is_empty() && !dial.dht && !dial.dns => Some(url.as_str()),
         _ => None,
     }
+}
+
+/// How long each dial waits when the client looks for the daemon on its
+/// own relay alone ([`own_relay_only`]). A daemon there answers within a
+/// second or two, but one that is not there never does: the relay drops
+/// what is sent to an endpoint it does not know and tells the sender
+/// nothing, so without this bound each dial would wait for iroh's
+/// handshake timeout, about 30 s (#1285).
+pub const OWN_RELAY_FIRST_DIAL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The bound on each dial before the daemon has answered, the shortest
+/// that applies: [`PAIRED_FIRST_DIAL`] for a `paired` server,
+/// [`OWN_RELAY_FIRST_DIAL`] when the own relay is the only place looked;
+/// else none (iroh's own).
+fn first_dial_for(paired: bool, dial: &Dial) -> Option<std::time::Duration> {
+    [
+        paired.then_some(PAIRED_FIRST_DIAL),
+        own_relay_only(dial).map(|_| OWN_RELAY_FIRST_DIAL),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
 }
 
 /// Why a daemon may not have answered on the client's own relay.
@@ -474,5 +496,23 @@ mod tests {
             ..own
         };
         assert!(own_relay_only(&direct).is_none());
+    }
+
+    /// A dial that can only find the daemon on the own relay is bounded,
+    /// paired or not; other dials keep their usual bound (#1285).
+    #[test]
+    fn a_dial_to_the_own_relay_alone_is_bounded() {
+        let own = Dial {
+            relay: "https://relay.example".parse().unwrap(),
+            dht: false,
+            dns: false,
+            ..Dial::default()
+        };
+        assert_eq!(first_dial_for(false, &own), Some(OWN_RELAY_FIRST_DIAL));
+        assert_eq!(first_dial_for(true, &own), Some(OWN_RELAY_FIRST_DIAL));
+        let looked_up = Dial { dht: true, ..own };
+        assert_eq!(first_dial_for(false, &looked_up), None);
+        assert_eq!(first_dial_for(true, &looked_up), Some(PAIRED_FIRST_DIAL));
+        assert!(OWN_RELAY_FIRST_DIAL < PAIRED_FIRST_DIAL);
     }
 }

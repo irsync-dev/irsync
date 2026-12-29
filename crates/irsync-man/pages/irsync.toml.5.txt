@@ -229,8 +229,10 @@ dial_retries
   waiting about 1, 2, 4, 8 seconds and so on between tries, before it gives
   up; 0 gives up on the first failure. reconnect applies only once the server
   has answered. A server irsync pair saved is dialled once when no
-  dial_retries is set: not here, not in its table and not by the flag. Flag:
-  --dial-retries.
+  dial_retries is set: not here, not in its table and not by the flag. Each
+  try waits at most 15 seconds for such a server, and at most 10 when the
+  client looks for the daemon only on a relay of your own (DHT and DNS lookups
+  off). Flag: --dial-retries.
 
 ssh_install
 

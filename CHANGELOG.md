@@ -67,8 +67,9 @@ the next release is prepared: then rename it to that version, such as
   dashboard can tell the numbers before an upgrade from those after. [#1158]
 - With a relay of your own on both sides, the client finds the daemon on
   that relay without a lookup: `dns`, `dht` and `mdns` can all be off.
-  When the daemon is not there and the lookups are off, the error says so
-  and names what to change. [#1272]
+  When the daemon is not there and the lookups are off, each try gives up
+  after 10 seconds, and the error says so and names what to change.
+  [#1272] [#1285]
 
 ### Fixed
 

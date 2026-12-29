@@ -652,7 +652,8 @@ These have no rsync counterpart.
   0 gives up on the first failure. Default: dial_retries from the server
   entry, else from [defaults], else 4. For a server irsync pair saved (one
   with ssh), the default is 0 instead of 4; each try there waits at most 15
-  seconds.
+  seconds. With a relay of your own and the DHT and DNS lookups off, each try
+  waits at most 10 seconds.
 
 --relay connect|transfer|disabled|URL
 
