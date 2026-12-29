@@ -98,7 +98,7 @@ pub fn source_binds(dial: &[SocketAddr]) -> Vec<SocketAddr> {
     binds
 }
 
-/// One address of this machine in each local network, with the length of
+/// This machine's addresses in its local networks, each with the length of
 /// the network's prefix, for the sockets a client binds beside the ones
 /// bound to all addresses ([`EndpointOpts::subnet_binds`]). Empty when the
 /// system does not list its networks.
@@ -133,6 +133,7 @@ fn pick_subnet_binds(
             continue;
         }
         let net = (network(ip, len), len);
+        let in_net = |&&(ip, l): &&(IpAddr, u8)| l == len && network(ip, len) == net.0;
         if seen.contains(&net) {
             continue;
         }
@@ -140,7 +141,16 @@ fn pick_subnet_binds(
         // Any other address in the network will do, and any port: looking
         // up the route sends nothing.
         match source(SocketAddr::new(neighbour(ip), 9)) {
-            Ok(from) if network(from, len) == net.0 => binds.push((from, len)),
+            Ok(from) if network(from, len) == net.0 => {
+                // iroh dials from the first that fits, but may move to a
+                // path from any other address of this machine (#1303).
+                binds.push((from, len));
+                for other in nets.iter().filter(in_net) {
+                    if !binds.contains(other) {
+                        binds.push(*other);
+                    }
+                }
+            }
             Ok(from) => tracing::debug!(%ip, len, %from, "network is routed elsewhere"),
             Err(e) => tracing::debug!(%ip, len, "no source address: {e}"),
         }
@@ -219,10 +229,11 @@ mod tests {
             .collect()
     }
 
-    /// An interface often has several IPv6 addresses in one network, some
-    /// of them expired: the one to bind is the one the system sends from.
+    /// An interface often has several IPv6 addresses in one network, and iroh
+    /// may pick a path from any of them. The one the system sends from comes
+    /// first: iroh dials from the first that fits.
     #[test]
-    fn subnet_binds_take_the_address_the_system_sends_from_in_each_network() {
+    fn subnet_binds_take_every_address_the_one_the_system_sends_from_first() {
         let have = nets(&[
             "10.0.0.5/24",
             "2001:db8::a/64",
@@ -237,7 +248,24 @@ mod tests {
         };
         assert_eq!(
             pick_subnet_binds(&have, source),
-            nets(&["10.0.0.5/24", "2001:db8::b/64"])
+            nets(&[
+                "10.0.0.5/24",
+                "2001:db8::b/64",
+                "2001:db8::a/64",
+                "2001:db8::c/64",
+            ])
+        );
+    }
+
+    /// Wi-Fi and a cable can be in the same network, and the list can name an
+    /// address twice.
+    #[test]
+    fn subnet_binds_name_each_address_once() {
+        let have = nets(&["10.0.0.5/24", "10.0.0.6/24", "10.0.0.5/24"]);
+        let source = |_: SocketAddr| Ok("10.0.0.6".parse().unwrap());
+        assert_eq!(
+            pick_subnet_binds(&have, source),
+            nets(&["10.0.0.6/24", "10.0.0.5/24"])
         );
     }
 
