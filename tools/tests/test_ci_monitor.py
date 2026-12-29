@@ -101,6 +101,70 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(usage.ctypes.sizeof(usage.Limits), 144)
 
 
+class FreezeTests(unittest.TestCase):
+    """The disk freezes the summary lists, from samples a second apart."""
+    START = 1_800_000_000  # 2027-01-15 08:00:00 UTC
+    STEPS = [{"step": "1", "job": "check", "command": "cargo fmt", "seconds": "2"},
+             {"step": "2", "job": "check", "command": "cargo nextest run | tee log", "seconds": "60"}]
+
+    def peaks(self, samples, stall_data=True):
+        """Peaks after one sample a second: F is frozen, s stalled with a
+        busy CPU, anything else is a quiet second."""
+        peaks = monitor.Peaks()
+        for i, kind in enumerate(samples):
+            row = {"time": self.START + i + 1, "job": "check", "step": "1" if i < 3 else "2",
+                   "cpu_percent": 5.0 if kind == "F" else 60.0, "memory_used_bytes": 1}
+            if stall_data:
+                row["stalled_io_percent"] = 99.0 if kind in "Fs" else 2.0
+            peaks.add(row, [], 1.0)
+        return peaks
+
+    def table(self, peaks):
+        info = {"cpu": "x", "cores": 2, "memory_bytes": 2**30}
+        lines = monitor.summary(info, peaks, self.STEPS, [], 0.0).splitlines()
+        return [line for line in lines if "freeze" in line.lower() or line.startswith("| 0")]
+
+    def test_one_freeze(self):
+        peaks = self.peaks("....FFFFFF..")
+        self.assertEqual(peaks.freezes(), [(self.START + 4, self.START + 10, "check", "2", False)])
+        self.assertEqual(self.table(peaks), [
+            "| Disk freezes (UTC) | Seconds | Step |",
+            "| 08:00:04 to 08:00:10 | 6 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_two_freezes(self):
+        peaks = self.peaks("FFFFF.." + "." * 60 + "FFFFFFFF.")
+        self.assertEqual([(f[0] - self.START, f[1] - self.START, f[3]) for f in peaks.freezes()],
+                         [(0, 5, "1"), (67, 75, "2")])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:00 to 08:00:05 | 5 | 1: `cargo fmt` |",
+            "| 08:01:07 to 08:01:15 | 8 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_a_short_stall_is_no_freeze(self):
+        # Four seconds, and five with a break in the middle.
+        peaks = self.peaks("..FFFF...FFF.FF..")
+        self.assertEqual(peaks.freezes(), [])
+        self.assertEqual(self.table(peaks), [])
+
+    def test_a_stall_with_a_busy_cpu_is_no_freeze(self):
+        self.assertEqual(self.peaks("..ssssssss..").freezes(), [])
+
+    def test_a_freeze_still_going_at_the_end(self):
+        peaks = self.peaks("....FFFFFFF")
+        self.assertEqual(peaks.freezes(), [(self.START + 4, self.START + 11, "check", "2", True)])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:04 to 08:00:11, still frozen when the job ended | 7 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_no_stall_data(self):
+        peaks = self.peaks("....FFFFFFFF..", stall_data=False)
+        self.assertEqual(peaks.freezes(), [])
+        self.assertEqual(self.table(peaks), [])
+
+    def test_a_step_that_was_not_recorded(self):
+        peaks = self.peaks("FFFFFF.")
+        lines = monitor.summary({"cpu": "x", "cores": 2, "memory_bytes": 2**30}, peaks, [], [], 0.0)
+        self.assertIn("| 08:00:00 to 08:00:06 | 6 | 1 |", lines)
+
+
 @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class RecordTests(unittest.TestCase):
     def setUp(self):

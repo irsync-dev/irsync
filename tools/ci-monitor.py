@@ -53,6 +53,11 @@ TOP = 5
 LOG_SECONDS = 30
 # Walking the build folders at the end may take this long, not more.
 WALK_SECONDS = 20
+# A disk freeze: nearly all the time stuck waiting for the disk while the CPU
+# sits idle, for this long without a break (#1254).
+FREEZE_STALLED_PERCENT = 90
+FREEZE_CPU_PERCENT = 15
+FREEZE_SECONDS = 5
 GIB = 2**30
 COMPILERS = ("rustc", "clippy-driver", "rustdoc")
 PROGRAMS = {n + e for n in ("irsync", "fileset", "filegen") for e in ("", ".exe")}
@@ -319,10 +324,21 @@ class Peaks:
         self.first = {}
         self.at_memory_peak = (None, [])
         self.largest = {}
+        # Every unbroken stall of the disk, however short: start, end, job, step.
+        self.stalls = []
+        self.stalled = False
 
     def add(self, row, top, seconds):
         self.samples += 1
         self.seconds += seconds
+        stalled = (row.get("stalled_io_percent", 0) > FREEZE_STALLED_PERCENT
+                   and row.get("cpu_percent", 100) < FREEZE_CPU_PERCENT)
+        if stalled and not self.stalled:
+            # A sample tells of the time since the one before it.
+            self.stalls.append([row["time"] - seconds, row["time"], row.get("job", ""), row.get("step", "")])
+        elif stalled:
+            self.stalls[-1][1] = row["time"]
+        self.stalled = stalled
         for k, v in row.items():
             if not isinstance(v, (int, float)) or k == "time":
                 continue
@@ -338,6 +354,12 @@ class Peaks:
 
     def average(self, k):
         return self.sums.get(k, 0) / self.seconds if self.seconds else 0
+
+    def freezes(self):
+        """The stalls long enough to count: start, end, job, step, and whether
+        it was still going at the last sample."""
+        return [(*s, self.stalled and s is self.stalls[-1]) for s in self.stalls
+                if s[1] - s[0] >= FREEZE_SECONDS]
 
 
 def cpu_model():
@@ -488,6 +510,27 @@ def mib(n):
     return f"{n / 2**20:.0f} MiB"
 
 
+def command_of(step):
+    """A step and its command, cut to fit a table on the run's page."""
+    command = step["command"].replace("|", "\\|")
+    command = command if len(command) <= 80 else command[:77] + "..."
+    return f"{step['step']}: `{command}`"
+
+
+def freeze_lines(peaks, steps):
+    """The disk freezes as a table, or nothing when there were none."""
+    freezes = peaks.freezes()
+    if not freezes:
+        return []
+    lines = ["", "| Disk freezes (UTC) | Seconds | Step |", "| --- | --- | --- |"]
+    for start, end, job, step, going in freezes:
+        ran = [s for s in steps if s["step"] == step and s.get("job", job) == job]
+        clock = [time.strftime("%H:%M:%S", time.gmtime(t)) for t in (start, end)]
+        lines.append(f"| {clock[0]} to {clock[1]}{', still frozen when the job ended' if going else ''} | "
+                     f"{end - start:.0f} | {command_of(ran[0]) if ran else step} |")
+    return lines
+
+
 def summary(info, peaks, steps, sizes, own):
     """The peaks as Markdown, for the run's page."""
     high, low = peaks.highest, peaks.lowest
@@ -527,14 +570,13 @@ def summary(info, peaks, steps, sizes, own):
             lines.append(f"- Size of {'the build folder' if r['kind'] == 'target' else 'the cargo cache'}: "
                          f"{'' if r['complete'] else 'over '}{gib(r['bytes'])}")
     lines.append(f"- The monitor itself: {own:.1f} s of CPU time, {peaks.samples} samples")
+    lines += freeze_lines(peaks, steps)
     longest = sorted(steps, key=lambda s: float(s["seconds"]), reverse=True)[:5]
     if longest:
         lines += ["", "| Longest steps | Minutes | Cores busy | Largest process |", "| --- | --- | --- | --- |"]
         for s in longest:
-            command = s["command"].replace("|", "\\|")
-            command = command if len(command) <= 80 else command[:77] + "..."
             size = gib(int(s["max_process_bytes"])) if s.get("max_process_bytes") else ""
-            lines.append(f"| {s['step']}: `{command}` | {float(s['seconds']) / 60:.1f} | "
+            lines.append(f"| {command_of(s)} | {float(s['seconds']) / 60:.1f} | "
                          f"{s.get('cores_busy', '')} | {size} |")
     return "\n".join(lines) + "\n\n"
 
