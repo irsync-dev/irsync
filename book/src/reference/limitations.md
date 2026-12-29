@@ -169,7 +169,9 @@ macOS in both directions. What is different there:
   also holds for a file renamed by case only, such as `readme` to `README`:
   with `--delete` the old name stays, and every run reports the clash. Sync
   once with `--delete-before`, which removes the old name first, or rename
-  it by hand.
+  it by hand. `--delete-during` also removes a renamed folder's old name
+  first when that name sorts before the new one, as `Docs` does before
+  `docs`: the folder is then sent again under its new name.
 - **A short name of another entry fails.** A volume that makes 8.3 short
   names answers to `LONGFI~1.TXT` for `longfilename.txt`. A new name that
   is such a second name of an entry already in its folder fails with `is
