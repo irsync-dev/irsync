@@ -26,8 +26,8 @@ what only the website needs: the version switcher, the edit links, the
 print page and mdbook's web fonts. Search stays. The man pages come from
 tools/build-man.py --format book, put into the pages mdbook made for them.
 
-It needs mdbook and d2 at the versions in .github/workflows/site.yml,
-mdbook-d2 and pandoc; tools/dev-setup.sh installs them.
+It needs mdbook, d2 and vl-convert at the versions in
+.github/workflows/site.yml, mdbook-d2 and pandoc; tools/dev-setup.sh installs them.
 """
 import argparse
 import json
@@ -43,6 +43,7 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 TOOLS = os.path.join(ROOT, "site", "tools")
 sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
+import draw_blocks  # noqa: E402
 
 PLATFORMS = ["unix", "windows"]
 # The man pages, by their file under man/, with the title the sidebar shows.
@@ -115,6 +116,12 @@ def build(out, platform, version=None, commit=None):
         raise Fail(f"--version {version!r} is not a version")
     mdbook = book_tools.check_mdbook(ROOT)
     book_tools.check_d2(ROOT)
+    try:
+        vl_convert = book_tools.check_vl_convert(ROOT)
+    except book_tools.ToolError as e:
+        # There is no download for FreeBSD or Windows on arm64.
+        raise Fail(f"{e}. A release build can take a finished book instead: "
+                   "name its folder in IRSYNC_BOOK_DIR") from None
     version = version or dist_version()
     branch = "-"
     if commit is None:
@@ -182,6 +189,7 @@ def build(out, platform, version=None, commit=None):
     run(sys.executable, os.path.join(TOOLS, "strip_font_link.py"), dest)
     # The diagrams as the site has them (site/build.py).
     run(sys.executable, os.path.join(TOOLS, "tidy_diagrams.py"), dest)
+    draw_blocks.draw_pages(dest, draw_blocks.Drawer(ROOT, vl_convert))
     with open(os.path.join(out, "book.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"version": version, "platform": platform, "commit": commit}, f, indent=2)
         f.write("\n")
@@ -200,7 +208,7 @@ def main(argv):
     args = p.parse_args(argv)
     try:
         build(os.path.abspath(args.out), args.platform, args.version, args.commit)
-    except (Fail, book_tools.ToolError, OSError, subprocess.CalledProcessError) as e:
+    except (Fail, book_tools.ToolError, draw_blocks.DrawError, OSError, subprocess.CalledProcessError) as e:
         print(f"build-book.sh: {e}", file=sys.stderr)
         return 1
     return 0

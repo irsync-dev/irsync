@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import draw_blocks  # noqa: E402
 import pages  # noqa: E402
 import versions  # noqa: E402
 
@@ -167,6 +168,27 @@ class SiteTests(ZolaCase):
         (self.out / "fileset/index.html").write_text("book", encoding="utf-8")
         with self.assertRaisesRegex(pages.PagesError, "fileset/index.html"):
             pages.build_site(self.root, ZOLA, [], self.out)
+
+
+    def test_charts_and_diagrams_of_a_page_are_drawn(self):
+        vl_convert, d2 = shutil.which("vl-convert"), shutil.which("d2")
+        if not (vl_convert and d2) and not os.environ.get("CHART_TESTS_REQUIRED"):
+            self.skipTest("needs vl-convert and d2")
+        (self.root / "site/irsync.org/content/try.md").write_text(
+            '+++\ntitle = "Try it"\n+++\n```d2\na -> b\n```\n\n```vega-lite\n'
+            '{"description": "One bar: 3.", "data": {"values": [{"b": 3}]}, "mark": "bar",\n'
+            ' "encoding": {"x": {"field": "b", "type": "quantitative"}}}\n```\n', encoding="utf-8")
+        pages.build_site(self.root, ZOLA, [], self.out, draw_blocks.Drawer(ROOT, vl_convert, d2))
+        page = self.read("try/index.html")
+        self.assertEqual(page.count('<figure class="drawing"><svg '), 2)
+        self.assertNotIn("data-lang", page)
+        self.assertEqual([p.name for p in self.out.glob("*.css")], [])
+
+    def test_a_misspelt_language_stops_the_build(self):
+        (self.root / "site/irsync.org/content/try.md").write_text(
+            '+++\ntitle = "Try it"\n+++\n```vegalite\n{}\n```\n', encoding="utf-8")
+        with self.assertRaisesRegex(pages.PagesError, "vegalite"):
+            self.build("1.0.0")
 
 
 class DistPageTests(ZolaCase):

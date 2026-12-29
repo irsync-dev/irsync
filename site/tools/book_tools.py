@@ -1,6 +1,6 @@
-"""What site/build.sh and tools/build-book.sh share: the checks that mdbook
-and d2 are the versions CI builds the book with, so the same sources give
-the same pages everywhere.
+"""What site/build.sh and tools/build-book.sh share: the checks that mdbook,
+d2 and vl-convert are the versions CI builds the book with, so the same
+sources give the same pages everywhere.
 """
 import os
 import re
@@ -57,11 +57,25 @@ def check_zola(root):
     return zola
 
 
+def check_vl_convert(root):
+    """vl-convert, which draws the charts (```vega-lite blocks), at exactly
+    the version CI uses. Returns its path."""
+    pin = _pin(root, "VL_CONVERT_VERSION")
+    vl_convert = shutil.which("vl-convert")
+    found = vl_convert and _version(vl_convert)
+    if not found:
+        raise ToolError("vl-convert not found; tools/dev-setup.sh installs it")
+    if found != pin:
+        raise ToolError(f"the charts are drawn with vl-convert {pin}, found {found}; "
+                        f"tools/dev-setup.sh installs {pin}")
+    return vl_convert
+
+
 def check_d2(root):
     """mdbook-d2 and d2, which draw the book's diagrams (```d2 blocks). d2
     at exactly the version CI uses, as mdbook is: another d2 lays out the
     same diagram differently. mdbook-d2 prints no version, so only its
-    presence is checked."""
+    presence is checked. Returns the path of d2."""
     pin = _pin(root, "D2_VERSION")
     if not shutil.which("mdbook-d2"):
         raise ToolError("mdbook-d2 not found; tools/dev-setup.sh installs it")
@@ -72,3 +86,4 @@ def check_d2(root):
     if found != pin:
         raise ToolError(f"the book is built with d2 {pin}, found {found}; "
                         f"tools/dev-setup.sh installs {pin}")
+    return d2

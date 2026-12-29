@@ -1954,8 +1954,8 @@ class BookTests(unittest.TestCase):
                          .get("IRSYNC_BOOK_DIR"), self.BOOK_DIR)
 
     def test_book_runs_its_own_tests(self):
-        # tools/tests/test_build_book.py skips without mdbook, d2 and
-        # pandoc; book.yml has them, so there it must run.
+        # tools/tests/test_build_book.py skips without mdbook, d2,
+        # vl-convert and pandoc; book.yml has them, so there it must run.
         steps = jobs(load_workflows()["book.yml"])["book"]["steps"]
         runs = " ".join(s.get("run", "") for s in steps)
         self.assertIn("BOOK_TESTS_REQUIRED=1", runs)

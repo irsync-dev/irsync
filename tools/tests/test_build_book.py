@@ -24,7 +24,7 @@ _HREF = re.compile(r'(?:href|src)="([^"]*)"')
 
 
 def setUpModule():
-    missing = [t for t in ("mdbook", "mdbook-d2", "d2", "pandoc") if shutil.which(t) is None]
+    missing = [t for t in ("mdbook", "mdbook-d2", "d2", "vl-convert", "pandoc") if shutil.which(t) is None]
     if missing:
         if os.environ.get("BOOK_TESTS_REQUIRED") == "1":
             raise AssertionError(f"required tools missing: {', '.join(missing)}")
@@ -69,6 +69,11 @@ class BookTests(unittest.TestCase):
         self.assertTrue(any(f.startswith("searchindex") for f in os.listdir(tree)))
         self.assertIn(f"irsync {VERSION}" if ".dev" not in VERSION else "unreleased",
                       read(os.path.join(tree, "introduction.html")))
+
+    def test_charts_are_drawn(self):
+        page = read(os.path.join(self.tree(), "contributing", "website.html"))
+        self.assertIn('class="ir-chart" role="img"', page)
+        self.assertNotIn('class="language-vega-lite"', page)
 
     def test_man_pages_in_the_book(self):
         for name in PAGES:

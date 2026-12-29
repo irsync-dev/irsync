@@ -348,14 +348,14 @@ muted. No fill and no colour: the name says which platform, not a hue.
 Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 
 ### Diagrams
-Book only. A diagram earns its place when a mechanism is hard to follow
+In the book, and in pages written in Markdown. A diagram earns its place when a mechanism is hard to follow
 in words alone: who talks to whom, what moves where, in what order. It is
 never decoration, and the words next to it make the same point, so a reader
 who cannot see it, or reads the man page, loses nothing.
 
-Diagrams are ```d2 blocks that mdbook-d2 draws into the page at build
-time, and `book/theme/irsync.css` repaints them from the tokens, so they
-follow the book's theme like the rest of the page:
+Diagrams are ```d2 blocks that are drawn into the page at build time, and
+`book/theme/drawings.css` repaints them from the tokens, so they follow
+light and dark like the rest of the page:
 - Boxes are `raised` with a `muted` outline at 4px corners; a box that
   holds others is a well in `ground`. Lines and arrowheads are `muted`:
   a graphic someone has to read keeps 3:1 against its ground, which
@@ -371,6 +371,23 @@ follow the book's theme like the rest of the page:
 - ELK lays out a new diagram (`layout-engine: elk`), for straight lines
   and square bends; not a grid (`grid-rows`, `grid-columns`), which ELK
   puts side by side.
+
+### Charts
+A chart shows measured numbers that a reader wants to compare, more easily
+than a table does. The words next to it give the same numbers, or the finding,
+and say when and how they were measured. No made-up data.
+
+Charts are ```vega-lite blocks, drawn at build time like diagrams.
+`site/theme/charts.json` gives every chart its look from the tokens:
+- The first series is `aqua`, for irsync or whatever the page is about; the
+  second is `ink`. `muted` is no series colour: in the dark theme it is too
+  close to `aqua`. With more than two series, draw small charts side by
+  side, or label each bar.
+- Labels are Barlow in `ink`, axis titles `muted`, grid lines `rule`. Text
+  never takes the colour of a series.
+- Name the bars and lines in the chart, and write the value at the end of a
+  bar, rather than leave the reader with a legend and an axis.
+- One scale per axis, and bars start at zero.
 
 ## Do's and Don'ts
 

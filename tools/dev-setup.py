@@ -15,8 +15,8 @@ rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
 from fuzz/rust-toolchain.toml, the llvm-tools component, and cargo-nextest, cargo-deny,
 cargo-fuzz, cargo-llvm-cov, zizmor, dist, actionlint, shellcheck, mdbook,
-mdbook-d2, d2, Zola, dx (Linux and macOS) and the pandoc that builds the text
-man pages. Those thirteen
+mdbook-d2, d2, Zola, vl-convert, dx (Linux and macOS) and the pandoc that builds
+the text man pages. Those fourteen
 are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
 builds one of the crates only where it has no binary for the machine, or
@@ -216,6 +216,21 @@ ZOLA_SHA256 = {
     "x86_64-apple-darwin": "79a4d0ab51a4d863c068e6e594c6fce36f0aa17429a414ea63066f5910d14460",
     "aarch64-apple-darwin": "cbffbd29b3f59c3f52633507c8cb945a7a02d8b1399b43b235f5932912297aa3",
     "x86_64-pc-windows-msvc": "79179284f816febc281adbedb27189806cf22f83e8be4d0fca6835fbeeb09587",
+}
+
+# vl-convert, which draws the charts of the site and the book. The release
+# archive, a .zip with the program in bin/, is downloaded, checked against the
+# SHA-256 below and put next to the cargo tools. There is none for FreeBSD or
+# Windows on arm64 (ADR-0073-zola-sites). To move to a new version, change
+# VL_CONVERT_VERSION in site.yml, and take these lines from the release page
+# (each asset's sha256); tools/tests/test_dev_setup.py holds them together.
+VL_CONVERT_PIN = "1.9.0"
+VL_CONVERT_SHA256 = {
+    "linux-64": "f557637a159c7510a1486e1e41a86c3919abd71c18abc0826b499c76c712aa53",
+    "linux-aarch64": "99a5f96436efbb46fa469b88c28c9c9d864c02c283f18c38fd2b730eeb0ea320",
+    "osx-64": "16c3e64b41fa80dbab219efe1eeb88700cf1ae421c566dbf799f17ecf9ea1084",
+    "osx-arm64": "794a4182f3717a4730eb0dc8c08f290880a6a56c010f7335e32ceda7a1a3178e",
+    "win-64": "97ddf99e7f57133367bcda75fba172acb59db5a65350f28feb2bf29a24cc8b07",
 }
 
 # dx, Dioxus's build tool, for tools/build-web-app.sh: it builds the web
@@ -790,6 +805,25 @@ def install_zola():
                       f"zola-v{ZOLA_PIN}-{plat}.{ext}", want, exe("zola")) == 0
 
 
+def vl_convert_plat():
+    """vl-convert's name for this machine, as in its archives; "" where it has none."""
+    cpu = {"x86_64": "64", "amd64": "64", "aarch64": "arm64", "arm64": "arm64"}.get(machine())
+    return {("Linux", "64"): "linux-64", ("Linux", "arm64"): "linux-aarch64",
+            ("Darwin", "64"): "osx-64", ("Darwin", "arm64"): "osx-arm64",
+            ("Windows", "64"): "win-64"}.get((OS, cpu), "")
+
+
+def install_vl_convert():
+    """Returns False if it cannot install; the caller reports."""
+    plat = vl_convert_plat()
+    want = VL_CONVERT_SHA256.get(plat)
+    if not want:
+        return False
+    return fetch_tool("vl-convert", VL_CONVERT_PIN, plat,
+                      f"https://github.com/vega/vl-convert/releases/download/v{VL_CONVERT_PIN}/"
+                      f"vl-convert_{plat}.zip", want, f"bin/{exe('vl-convert')}") == 0
+
+
 def install_dx():
     """Returns False if it cannot install; the caller reports."""
     plat = tool_target()
@@ -1060,6 +1094,20 @@ def release_tools(rust_ready):
             zola_fetched = True
         zola_v = tool_version("zola --version")
     pinned_tool("zola", ZOLA_PIN, zola_v, zola_fetched, "to build the site", zola_how)
+
+    # It prints "vl-convert 1.9.0".
+    vl_how = ("tools/dev-setup.sh" if VL_CONVERT_SHA256.get(vl_convert_plat())
+              else "vl-convert has no download for this system, and building the site or the book is not "
+                   "supported on it; a release build takes a finished book from IRSYNC_BOOK_DIR")
+    vl_v = tool_version("vl-convert --version")
+    vl_fetched = False
+    if vl_v != VL_CONVERT_PIN and not check_only:
+        # As for the cargo tools: not again when it is there and PATH hides it.
+        if version_in_cargo_bin(exe("vl-convert"), "--version") == VL_CONVERT_PIN or install_vl_convert():
+            vl_fetched = True
+        vl_v = tool_version("vl-convert --version")
+    pinned_tool("vl-convert", VL_CONVERT_PIN, vl_v, vl_fetched,
+                "to draw the book's charts, also for release builds", vl_how)
 
     # dx builds the web admin panel; only where that is built.
     if OS in ("Linux", "Darwin"):

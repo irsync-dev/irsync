@@ -22,10 +22,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import draw_blocks
 import versions
 
 THEME = "irsync"
 PUB = "https://irsync.org"
+# Zola's colours for code. The pages do not load them.
+HIGHLIGHT = ("giallo-light.css", "giallo-dark.css")
 
 
 class PagesError(Exception):
@@ -69,14 +72,19 @@ def zola(root, zola_bin, site, data, name=None):
     return out
 
 
-def build_site(root, zola_bin, shown, out):
+def build_site(root, zola_bin, shown, out, drawer=None):
     """irsync.org's own pages into OUT, next to what is there already.
-    `shown` are the release versions to show (versions.pick)."""
+    `shown` are the release versions to show (versions.pick); `drawer` draws
+    the charts and diagrams of the pages (draw_blocks.py)."""
     out = Path(out)
     built = zola(root, zola_bin, "irsync.org", versions.data(shown))
+    if drawer:
+        draw_blocks.draw_pages(built, drawer)
     keep = redirects(root)
     for src in sorted(p for p in built.rglob("*") if p.is_file()):
         rel = src.relative_to(built)
+        if rel.name in HIGHLIGHT:
+            continue
         dst = out / rel
         if dst.exists():
             raise PagesError(f"{rel.as_posix()}: a page of site/irsync.org would replace a file "

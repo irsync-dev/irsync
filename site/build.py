@@ -17,6 +17,7 @@ dev.irsync.org, the others on irsync.org (site/tools/switcher.py). With
 site/tools/check.py refuses such a build, so do not deploy one.
 """
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
 sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
+import draw_blocks  # noqa: E402
 import pages  # noqa: E402
 import versions  # noqa: E402
 
@@ -107,6 +109,13 @@ def stylesheet(out):
 def fonts(out):
     """OUT/fonts/: the web fonts and their licences."""
     fontsource = os.path.join(SITE, "node_modules", "@fontsource")
+    # The charts' labels are measured in copies of these fonts.
+    with open(os.path.join(SITE, "chart-fonts", "SOURCES"), encoding="utf-8") as f:
+        for want, src in (line.split() for line in f):
+            with open(os.path.join(fontsource, src), "rb") as font:
+                if hashlib.sha256(font.read()).hexdigest() != want:
+                    raise Fail(f"site/build.sh: site/chart-fonts/ was made from another version of {src}; "
+                               "run site/tools/chart-fonts.sh and commit what it writes")
     os.makedirs(os.path.join(out, "fonts"))
     for font in FONTS:
         shutil.copy(os.path.join(fontsource, font), os.path.join(out, "fonts"))
@@ -150,7 +159,9 @@ def build_dist(out):
 def build(out, local):
     zola = book_tools.check_zola(ROOT)
     mdbook = book_tools.check_mdbook(ROOT)
-    book_tools.check_d2(ROOT)
+    d2 = book_tools.check_d2(ROOT)
+    vl_convert = book_tools.check_vl_convert(ROOT)
+    charts = draw_blocks.Drawer(ROOT, vl_convert)
 
     tokens()
 
@@ -195,6 +206,11 @@ def build(out, local):
         # Each diagram at its natural width, not stretched to the text's,
         # and without the fonts d2 put in it, which the book never uses.
         tool("tidy_diagrams.py", os.path.join(out, path))
+        # The charts. mdbook-d2 has drawn the diagrams.
+        try:
+            draw_blocks.draw_pages(os.path.join(out, path), charts)
+        except draw_blocks.DrawError as e:
+            raise Fail(f"site/build.sh: {path}/{e}") from None
 
     # The files served next to the pages, and install.sh. Everything else in
     # site/ (the tools, the sources, the scripts, the deploy settings) stays
@@ -203,7 +219,8 @@ def build(out, local):
                  "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
     # The site's own pages, with the release versions from git.
-    pages.build_site(ROOT, zola, versions.pick(versions.from_git(ROOT)), out)
+    pages.build_site(ROOT, zola, versions.pick(versions.from_git(ROOT)), out,
+                     draw_blocks.Drawer(ROOT, vl_convert, d2))
 
     # The version switcher in every book's top bar and in the header of the
     # site's own pages.
@@ -241,7 +258,8 @@ def main(argv):
             build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
         else:
             build(out_dir(a.out), a.local)
-    except (Fail, OSError, book_tools.ToolError, pages.PagesError, versions.VersionsError) as e:
+    except (Fail, OSError, book_tools.ToolError, pages.PagesError, versions.VersionsError,
+            draw_blocks.DrawError) as e:
         print(e if isinstance(e, Fail) else f"site/build.sh: {e}", file=sys.stderr)
         return 1
     return 0

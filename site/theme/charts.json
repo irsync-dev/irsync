@@ -1,0 +1,83 @@
+{
+  "background": null,
+  "font": "Barlow",
+  "padding": 4,
+  "aria": false,
+  "view": {
+    "stroke": null,
+    "fill": null
+  },
+  "mark": {
+    "color": "var(--ir-aqua)"
+  },
+  "bar": {
+    "color": "var(--ir-aqua)",
+    "height": {
+      "band": 0.7
+    }
+  },
+  "line": {
+    "strokeWidth": 2
+  },
+  "point": {
+    "size": 64,
+    "filled": true
+  },
+  "text": {
+    "color": "var(--ir-ink)",
+    "fontSize": 14
+  },
+  "rule": {
+    "color": "var(--ir-muted)"
+  },
+  "axis": {
+    "labelColor": "var(--ir-ink)",
+    "labelFontSize": 14,
+    "labelFontWeight": 400,
+    "titleColor": "var(--ir-muted)",
+    "titleFontSize": 14,
+    "titleFontWeight": 400,
+    "labelLimit": 0,
+    "titleLimit": 0,
+    "labelPadding": 8,
+    "titlePadding": 8,
+    "gridColor": "var(--ir-rule)",
+    "domainColor": "var(--ir-muted)",
+    "tickColor": "var(--ir-muted)"
+  },
+  "legend": {
+    "labelColor": "var(--ir-ink)",
+    "labelFontSize": 14,
+    "labelFontWeight": 400,
+    "titleColor": "var(--ir-muted)",
+    "titleFontSize": 14,
+    "titleFontWeight": 400,
+    "labelLimit": 0,
+    "titleLimit": 0,
+    "orient": "top",
+    "symbolSize": 100
+  },
+  "header": {
+    "labelColor": "var(--ir-ink)",
+    "labelFontSize": 14,
+    "labelFontWeight": 600,
+    "titleColor": "var(--ir-muted)",
+    "titleFontSize": 14,
+    "titleFontWeight": 400,
+    "labelLimit": 0
+  },
+  "title": {
+    "color": "var(--ir-ink)",
+    "fontSize": 16,
+    "fontWeight": 600,
+    "anchor": "start",
+    "subtitleColor": "var(--ir-muted)",
+    "subtitleFontSize": 14
+  },
+  "range": {
+    "category": [
+      "var(--ir-aqua)",
+      "var(--ir-ink)"
+    ]
+  }
+}

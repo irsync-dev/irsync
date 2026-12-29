@@ -133,8 +133,8 @@ rustc --version
 uv --version
 
 # The offline book, built on Linux by the workflow (ADR-0051), which put it
-# in the checkout: without it the build makes its own, which needs mdbook
-# and d2.
+# in the checkout: without it the build makes its own, which needs
+# mdbook, d2 and vl-convert, and FreeBSD has no vl-convert.
 if [ -d freebsd-book/unix ]; then
     IRSYNC_BOOK_DIR=$(pwd)/freebsd-book/unix
     export IRSYNC_BOOK_DIR

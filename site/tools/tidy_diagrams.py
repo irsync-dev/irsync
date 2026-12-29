@@ -25,7 +25,7 @@ _OUTER = re.compile(
     r'(preserveaspectratio="[^"]*") viewbox="0 0 ([0-9.]+) ([0-9.]+)">'
 )
 # d2 names each face after its drawing: d2-<number>-font-<style>.
-_FONT_FACE = re.compile(r"@font-face\{font-family:d2-[0-9]+-font-[a-z-]+;src:url\([^)]*\)\}")
+FONT_FACE = re.compile(r"@font-face\{font-family:d2-[0-9]+-font-[a-z-]+;src:url\([^)]*\)\}")
 
 
 def _sized(m):
@@ -40,7 +40,7 @@ def tidy_diagrams(book_dir):
     changed = 0
     for page in sorted(Path(book_dir).rglob("*.html")):
         text = page.read_text(encoding="utf-8")
-        new = _FONT_FACE.sub("", _OUTER.sub(_sized, text))
+        new = FONT_FACE.sub("", _OUTER.sub(_sized, text))
         if new != text:
             page.write_text(new, encoding="utf-8")
             changed += 1
