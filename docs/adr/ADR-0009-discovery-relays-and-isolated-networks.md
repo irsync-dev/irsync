@@ -474,6 +474,22 @@ to one address. A 1 Gbit/s network was then out of reach. So:
 - Linux shows no such difference, and keeps the two sockets. Windows was
   not measured.
 
+**Amendment, 2026-12-29: one socket for each local address, not one per
+network ([#1303](https://github.com/irsync-dev/irsync/issues/1303)).** A Mac often has several IPv6 addresses in one network, and iroh
+may pick a path from any of them. From one without a socket of its own it
+sends through the slow one. In a small iroh test program, 3 of 22 copies
+took twice as long. irsync itself was not seen to do so in 52 copies, but it
+opened such paths in all of them, and iroh chose one once, for a moment.
+
+- The client on a Mac binds every address it has in a local network. The
+  one the system would send from comes first, because iroh dials from the
+  first that fits.
+- An address the Mac gets later has no such socket until the next start of
+  the client. A path from it works, at the old speed.
+- Our fork of iroh also stops reading from a socket whose address is gone,
+  until it is bound again. Before, each try logged a warning, thousands per
+  second.
+
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 
 We will keep the relay's first job and drop its second, unless the user

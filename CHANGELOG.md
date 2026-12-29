@@ -145,7 +145,7 @@ the next release is prepared: then rename it to that version, such as
 - On a Mac, a push to a server on the same local network is about as fast
   when irsync finds the server by itself as with its `address` in the
   config. In a test over a 1 Gbit/s network, 2.3 GB took 22 s instead of
-  33 s, with a third of the CPU time. [#1106]
+  33 s, with a third of the CPU time. [#1106] [#1303]
 
 ## v0.1.0-beta.11
 
