@@ -1,6 +1,6 @@
-# DRAFT: Small files over a long link: fewer round trips per file
+# ADR-0072: Small files over a long link: fewer round trips per file
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Date:** 2026-12-24
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:perf`, `area:protocol`
@@ -21,7 +21,7 @@ one file of the same size is only 1.3 times slower. So loss hurts the
 per-file exchange, where one lost packet on the shared control stream holds
 back every file's next message.
 
-This draft proposes, one step at a time, measured after each, and stopping
+The decision is, one step at a time, measured after each, and stopping
 once `/usr` takes at most 1.5 times as long as one file of the same size over
 the same simulated link, with and without 1% loss, and a push to the real
 server is at least twice as fast as rsync:
@@ -46,7 +46,7 @@ Status: steps 1 and 2 are in. On the way, a bug in iroh turned up that made
 a busy receiver drop its own packets. With its fix, `/usr` to gimli takes
 76 s, a third of rsync's time, and on the simulated link `/usr` takes 1.21
 times as long as one file of the same size without loss and 1.33 times with
-1% loss. Both targets are met, so this draft proposes to stop after step 2:
+1% loss. Both targets are met, so the work stops after step 2:
 steps 3 to 5 stay described here, to be built only if a later measurement
 calls for them.
 
@@ -378,7 +378,7 @@ destination, where every file is new; that is not part of this decision.
 
 ## Decision
 
-Proposed. The steps run in this order, each measured before the next, and
+Accepted. The steps run in this order, each measured before the next, and
 stop once the target is met. With steps 1 and 2 and the iroh fix, the target
 is met (see "Step 0 again, with the iroh fix" below), so the work stops after
 step 2. Steps 3 to 5 are kept below as the plan for when a later measurement

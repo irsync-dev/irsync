@@ -770,7 +770,7 @@ impl Inner {
         if let Some(end) = end {
             // Read to the end of the range: the receiver may place the file
             // on this mark without asking (step 2 of
-            // `docs/adr/DRAFT-1111-fewer-round-trips-per-file.md`).
+            // `docs/adr/ADR-0072-fewer-round-trips-per-file.md`).
             #[cfg(feature = "test-hooks")]
             if let Some(h) = self.before_mark.get() {
                 h(rel).await;
