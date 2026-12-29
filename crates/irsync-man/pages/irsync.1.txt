@@ -658,8 +658,10 @@ These have no rsync counterpart.
   The relay for this sync: connect uses n0's public relays to connect and
   syncs only over a direct path; transfer lets the sync also run over n0's
   relays; disabled for direct connections only (the address lookups stay on);
-  or the URL of a relay of your own. Default: relay from the server entry,
-  else from [defaults], else connect. Cannot be combined with --address.
+  or the URL of a relay of your own, where the client also looks for the
+  daemon, so with the same relay on both sides no lookup is needed. Default:
+  relay from the server entry, else from [defaults], else connect. Cannot be
+  combined with --address.
 
 --direct-timeout DUR
 

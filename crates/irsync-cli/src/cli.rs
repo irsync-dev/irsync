@@ -1414,8 +1414,9 @@ pub struct ServerAddArgs {
     /// This server's relay: `connect` (n0's relays set up the connection;
     /// a sync runs only over a direct path), `transfer` (n0's relays may
     /// carry the sync too), `disabled` (direct connections only; the
-    /// lookups stay on) or the URL of a relay of your own (default:
-    /// `[defaults]`'s, else `connect`).
+    /// lookups stay on) or the URL of a relay of your own, where the client
+    /// also looks for the daemon: with the same relay on both sides, no
+    /// lookup is needed (default: `[defaults]`'s, else `connect`).
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
     pub relay: Option<irsync_engine::config::settings::Relay>,
     /// Dial the server at this `ip:port`, `[ipv6]:port` or `host:port`
@@ -2055,8 +2056,10 @@ pub struct ConnArgs {
     /// The relay for this run: `connect` (n0's relays set up the
     /// connection; the sync runs only over a direct path), `transfer` (n0's
     /// relays may carry the sync too), `disabled` (direct connections only;
-    /// the lookups stay on) or the URL of a relay of your own. Default:
-    /// `relay` from the server entry, else `[defaults]`, else `connect`.
+    /// the lookups stay on) or the URL of a relay of your own, where the
+    /// client also looks for the daemon: with the same relay on both sides,
+    /// no lookup is needed. Default: `relay` from the server entry, else
+    /// `[defaults]`, else `connect`.
     #[arg(long, value_name = "connect|transfer|disabled|URL")]
     pub relay: Option<irsync_engine::config::settings::Relay>,
     /// `require`: refuse a daemon that does not offer the post-quantum
