@@ -2,21 +2,26 @@
 pages.py. They need zola; without it they skip, except in CI's site job."""
 
 import html
+import json
 import os
 import re
 import shutil
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import draw_blocks  # noqa: E402
 import pages  # noqa: E402
+import posts  # noqa: E402
 import versions  # noqa: E402
+from test_gen_tokens import _contrast  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ZOLA = shutil.which("zola")
+TOKENS = json.loads((ROOT / "site/tokens.json").read_text(encoding="utf-8"))
 
 
 def commands(page):
@@ -56,12 +61,13 @@ class ZolaCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         for name in ("theme", "irsync.org", "dist.irsync.org"):
             shutil.copytree(ROOT / "site" / name, self.root / "site" / name)
-        shutil.copy(ROOT / "site/_redirects", self.root / "site")
+        for name in ("_redirects", "tokens.json"):
+            shutil.copy(ROOT / "site" / name, self.root / "site")
         self.out = self.root / "out"
 
-    def build(self, *vs, day="2026-11-19"):
+    def build(self, *vs, day="2026-11-19", drafts=False):
         shutil.rmtree(self.out, ignore_errors=True)
-        pages.build_site(self.root, ZOLA, versions.pick({v: day for v in vs}), self.out)
+        pages.build_site(self.root, ZOLA, versions.pick({v: day for v in vs}), self.out, drafts=drafts)
 
     def read(self, name="index.html"):
         return (self.out / name).read_text(encoding="utf-8")
@@ -189,6 +195,152 @@ class SiteTests(ZolaCase):
             '+++\ntitle = "Try it"\n+++\n```vegalite\n{}\n```\n', encoding="utf-8")
         with self.assertRaisesRegex(pages.PagesError, "vegalite"):
             self.build("1.0.0")
+
+
+def post(title, day, more="", body="Text.", authors='["Ada Example"]'):
+    return (f'+++\ntitle = "{title}"\ndate = {day}\ndescription = "About {title}."\n'
+            f"authors = {authors}\n{more}+++\n{body}\n")
+
+
+class BlogTests(ZolaCase):
+    """The blog, in a site of its own: the real one may have no post yet."""
+
+    def setUp(self):
+        super().setUp()
+        self.blog = self.root / posts.BLOG
+        for p in self.blog.rglob("*.md"):
+            if p.name != "_index.md":
+                p.unlink()
+
+    def turn(self, on):
+        """Shows the blog, or hides it."""
+        index = self.blog / "_index.md"
+        given = index.read_text(encoding="utf-8").replace("draft = true\n", "")
+        if not on:
+            given = given.replace("+++\n", "+++\ndraft = true\n", 1)
+        index.write_text(given, encoding="utf-8")
+        theme = self.root / "site/theme/theme.toml"
+        theme.write_text(re.sub(r"(?m)^blog = \w+$", f"blog = {str(on).lower()}",
+                                theme.read_text(encoding="utf-8")), encoding="utf-8")
+
+    def write(self, name, text_):
+        path = self.blog / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text_, encoding="utf-8")
+
+    def two_posts(self):
+        self.turn(True)
+        self.write("old.md", post("Old & first", "2027-01-15", "updated = 2027-02-01\n",
+                                  authors='["Ada Example", "Bob Example"]'))
+        self.write("new.md", post("New", "2027-02-15"))
+        self.write("later.md", post("Later", "2027-03-15", "draft = true\n"))
+
+    def test_the_list_is_newest_first_and_leaves_drafts_out(self):
+        self.two_posts()
+        self.build("1.0.0")
+        page = self.read("blog/index.html")
+        self.assertEqual(re.findall(r'<h2 [^>]*><a href="([^"]*)"', page), ["/blog/new/", "/blog/old/"])
+        self.assertIn("15 Jan 2027 · Ada Example and Bob Example", text(page))
+        self.assertIn("About New.", page)
+        self.assertFalse((self.out / "blog/later").exists())
+        self.assertFalse((self.out / pages.DRAFTS).exists())
+        self.assertIn("https://irsync.org/blog/new/", self.read("sitemap.xml"))
+        self.assertNotIn("later", self.read("sitemap.xml"))
+
+    def test_a_post(self):
+        self.two_posts()
+        self.build("1.0.0")
+        page = self.read("blog/old/index.html")
+        self.assertIn("15 Jan 2027 · Ada Example and Bob Example · Updated 1 Feb 2027", text(page))
+        self.assertIn('property="og:type" content="article"', page)
+        self.assertIn('type="application/atom+xml" title="irsync blog" href="/blog/atom.xml"', page)
+        self.assertEqual(page.count("<!-- switcher -->"), 1)
+        self.assertNotIn("Written for", page)
+        self.assertIn('content="website"', self.read("fileset/index.html"))
+        self.assertNotIn("atom", self.read("fileset/index.html"))
+
+    def test_the_feed(self):
+        self.two_posts()
+        self.build("1.0.0")
+        a = "{http://www.w3.org/2005/Atom}"
+        feed = ET.fromstring(self.read("blog/atom.xml").encode())
+        for name in ("id", "title", "updated"):
+            self.assertTrue(feed.findtext(a + name), name)
+        entries = feed.findall(a + "entry")
+        self.assertEqual([e.findtext(a + "title") for e in entries], ["New", "Old & first"])
+        old = entries[1]
+        self.assertEqual(old.find(a + "link").get("href"), "https://irsync.org/blog/old/")
+        self.assertEqual([n.text for n in old.iter(a + "name")], ["Ada Example", "Bob Example"])
+        self.assertEqual(old.findtext(a + "published"), "2027-01-15T00:00:00+00:00")
+        self.assertEqual(old.findtext(a + "updated"), "2027-02-01T00:00:00+00:00")
+        self.assertEqual(old.findtext(a + "summary"), "About Old & first.")
+
+    def test_drafts_show_when_asked_for_and_mark_the_build(self):
+        self.turn(False)
+        self.write("later.md", post("Later", "2027-03-15", "draft = true\n"))
+        self.build("1.0.0")
+        self.assertFalse((self.out / "blog").exists())
+        self.assertNotIn("/blog/", self.read() + self.read("sitemap.xml"))
+        self.build("1.0.0", drafts=True)
+        self.assertIn("· draft", text(self.read("blog/later/index.html")))
+        self.assertIn('href="/blog/"', self.read())
+        self.assertTrue((self.out / pages.DRAFTS).is_file())
+
+    def test_the_header_link_is_on_both_sites(self):
+        self.two_posts()
+        self.build("1.0.0")
+        self.assertIn('href="/blog/"', self.read())
+        self.assertRegex(self.read("blog/index.html"), r'href="/blog/" aria-current="page"')
+        self.assertRegex(self.read("blog/new/index.html"), r'href="/blog/" aria-current="true"')
+        dist = self.root / "dist"
+        pages.build_dist(self.root, ZOLA, dist)
+        self.assertIn('href="https://irsync.org/blog/"', (dist / "beta/index.html").read_text(encoding="utf-8"))
+        self.turn(False)
+        pages.build_dist(self.root, ZOLA, dist)
+        self.assertNotIn("/blog/", (dist / "beta/index.html").read_text(encoding="utf-8"))
+
+    def test_the_box_shows_the_commands_of_the_build(self):
+        self.turn(True)
+        self.write("a.md", post("A", "2027-01-15", body="Hello.\n\n{{ <try_irsync /> }}\n\nMore."))
+        self.build("0.1.0-beta.5")
+        page = self.read("blog/a/index.html")
+        self.assertIn("| sh -s -- --beta", text(page))
+        self.assertIn("install.ps1))) -Beta", text(page))
+        self.assertIn("Beta. The command line", text(page))
+        self.assertIn('href="https://irsync.org/chat"', page)
+        self.assertIn("copy-status", page)
+        self.build("1.0.0")
+        page = self.read("blog/a/index.html")
+        self.assertIn("irm https://irsync.org/install.ps1 | iex", text(page))
+        self.assertNotIn("may still change", page)
+
+    def test_an_old_post_names_its_version(self):
+        self.turn(True)
+        self.write("a.md", post("A", "2027-01-15", '[extra]\nwritten_for = "0.1.0-beta.11"\n'))
+        self.build("1.0.0")
+        self.assertIn("Written for irsync 0.1.0-beta.11.", text(self.read("blog/a/index.html")))
+
+    def test_code_takes_the_colours_of_the_tokens(self):
+        self.turn(True)
+        self.write("a.md", post("A", "2027-01-15", body="```sh\n# note\nirsync -a \"x y\" b\n```"))
+        self.build("1.0.0")
+        page = self.read("blog/a/index.html").lower()
+        colours = {t["name"]: t["value"] for t in TOKENS["color"]["tokens"]}
+        for name in ("term", "term-muted"):
+            self.assertIn(f"light-dark({colours[name]['light']}, {colours[name]['dark']})", page)
+        for name in ("aqua-ink", "warn-ink"):
+            self.assertIn(f"light-dark({colours[name]['dark']}, {colours[name]['dark']})", page)
+
+
+class CodeThemeTests(unittest.TestCase):
+    def test_code_can_be_read_on_its_strip(self):
+        for mode in ("light", "dark"):
+            theme = pages.code_theme(TOKENS, mode)
+            ground = theme["colors"]["editor.background"]
+            for colour in [theme["colors"]["editor.foreground"],
+                           *(t["settings"]["foreground"] for t in theme["tokenColors"])]:
+                with self.subTest(mode=mode, colour=colour):
+                    self.assertGreaterEqual(_contrast(colour, ground), 4.5)
 
 
 class DistPageTests(ZolaCase):

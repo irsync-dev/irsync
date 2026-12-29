@@ -46,13 +46,15 @@ def main(argv):
     p = argparse.ArgumentParser(prog="site/serve.sh", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("port", metavar="PORT", nargs="?", type=int, default=9999)
-    port = p.parse_args(argv).port
+    p.add_argument("--drafts", action="store_true", help="show unfinished posts and pages too")
+    a = p.parse_args(argv)
+    port = a.port
     npx = shutil.which("npx")
     if npx is None:
         print("site/serve.sh: npx not found; install node", file=sys.stderr)
         return 1
     # --local: the version switcher links to the books here, not on irsync.org.
-    rebuild = [sys.executable, BUILD, "--local"]
+    rebuild = [sys.executable, BUILD, "--local", *(["--drafts"] if a.drafts else [])]
     if subprocess.run(rebuild, cwd=ROOT).returncode:
         return 1
     rebuild_cmd = (subprocess.list2cmdline(rebuild) if os.name == "nt"

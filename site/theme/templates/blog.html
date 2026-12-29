@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{# The list of the blog's posts, newest first. #}
+{% block feed %}{% include "parts/feed-link.html" %}{% endblock %}
+{% block main %}<main class="max-w-[46em] pt-4 pb-10 sm:pt-6">
+      <h1 id="headline" class="text-display">{{ section.title }}</h1>
+      <p class="mt-4 max-w-[36em] text-lede">{{ section.description }}</p>
+      <ul class="mt-8 flex flex-col gap-8">
+        {% for post in section.pages %}<li>
+          <h2 class="text-heading"><a href="{{ post.permalink }}">{{ post.title }}</a></h2>
+          <p class="mt-1 text-small text-muted"><time datetime="{{ post.date | date(format="%Y-%m-%d") }}">{{ post.date | date(format="%-d %b %Y") }}</time> · {% for author in post.authors %}{% if not loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}{{ author }}{% endfor %}{% if post.draft %} · draft{% endif %}</p>
+          <p class="mt-2 max-w-[36em]">{{ post.description }}</p>
+        </li>
+        {% endfor %}</ul>
+      <p class="mt-10 text-small text-muted">
+        New posts in your feed reader:
+        <a href="{{ config.extra.root }}blog/atom.xml">the Atom feed</a>.
+      </p>
+    </main>{% endblock %}

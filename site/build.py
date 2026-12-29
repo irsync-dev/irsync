@@ -14,7 +14,8 @@ OUT defaults to target/site and must be under target/: it is emptied first.
 The version switcher links each book on the site that serves it: Dev on
 dev.irsync.org, the others on irsync.org (site/tools/switcher.py). With
 --local, for site/serve.sh, it links inside the build instead;
-site/tools/check.py refuses such a build, so do not deploy one.
+site/tools/check.py refuses such a build, so do not deploy one. With --drafts,
+unfinished posts and pages show too, and that build cannot be deployed either.
 """
 import argparse
 import hashlib
@@ -31,6 +32,7 @@ sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
 import draw_blocks  # noqa: E402
 import pages  # noqa: E402
+import posts  # noqa: E402
 import versions  # noqa: E402
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
@@ -156,7 +158,7 @@ def build_dist(out):
     shutil.rmtree(shared)
 
 
-def build(out, local):
+def build(out, local, drafts=False):
     zola = book_tools.check_zola(ROOT)
     mdbook = book_tools.check_mdbook(ROOT)
     d2 = book_tools.check_d2(ROOT)
@@ -220,7 +222,7 @@ def build(out, local):
         shutil.copy(os.path.join(SITE, name), out)
     # The site's own pages, with the release versions from git.
     pages.build_site(ROOT, zola, versions.pick(versions.from_git(ROOT)), out,
-                     draw_blocks.Drawer(ROOT, vl_convert, d2))
+                     draw_blocks.Drawer(ROOT, vl_convert, d2), drafts)
 
     # The version switcher in every book's top bar and in the header of the
     # site's own pages.
@@ -246,6 +248,8 @@ def main(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--local", action="store_true",
                    help="link the version switcher inside the build (for site/serve.sh)")
+    p.add_argument("--drafts", action="store_true",
+                   help="show unfinished posts and pages too (for site/serve.sh)")
     p.add_argument("--dist", action="store_true",
                    help="build only the page of dist.irsync.org, once per channel "
                         "(OUT defaults to target/site-dist)")
@@ -257,9 +261,9 @@ def main(argv):
             tokens()
             build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
         else:
-            build(out_dir(a.out), a.local)
+            build(out_dir(a.out), a.local, a.drafts)
     except (Fail, OSError, book_tools.ToolError, pages.PagesError, versions.VersionsError,
-            draw_blocks.DrawError) as e:
+            draw_blocks.DrawError, posts.PostError) as e:
         print(e if isinstance(e, Fail) else f"site/build.sh: {e}", file=sys.stderr)
         return 1
     return 0
