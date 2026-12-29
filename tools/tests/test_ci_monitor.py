@@ -183,7 +183,7 @@ class RecordTests(unittest.TestCase):
             time.sleep(0.2)
 
     def test_a_run_gives_every_file(self):
-        with mock.patch.dict(os.environ, self.env):
+        with mock.patch.dict(os.environ, {**self.env, "RUNNER_NAME": "ci-test-1"}):
             m = usage.start()
             self.assertIsNotNone(m)
             # The commands, and the tests that run ci.sh, do not see the switch.
@@ -210,7 +210,10 @@ class RecordTests(unittest.TestCase):
         with open(os.path.join(self.out, "processes.csv")) as f:
             self.assertNotIn("not-in-the-samples", f.read())
         with open(os.path.join(self.out, "machine.json")) as f:
-            self.assertGreater(json.load(f)["memory_bytes"], 0)
+            info = json.load(f)
+        self.assertGreater(info["memory_bytes"], 0)
+        # With the run and its attempt, the runner's name tells which job this was.
+        self.assertEqual(info["runner_name"], "ci-test-1")
         with open(self.page) as f:
             self.assertIn("| Memory |", f.read())
 

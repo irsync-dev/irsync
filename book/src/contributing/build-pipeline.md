@@ -740,7 +740,7 @@ gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
 | `steps.csv` | each command `tools/ci.py` ran: its time, how it ended, CPU time, its largest process and more, as the system counted them |
 | `crates.csv`, `tests.csv` | build time per crate and time per test |
 | `sizes.csv` | the build folder, the cargo cache and the finished programs |
-| `machine.json` | processor, cores, memory and runner image |
+| `machine.json` | processor, cores, memory and runner image; on GitHub also the run, its attempt and the runner's name, which together tell which job it was |
 
 `time` in the first two and `start` and `end` in `steps.csv` are seconds
 since 1970, so the files fit together. Some things to know when you read them:

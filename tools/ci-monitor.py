@@ -26,7 +26,7 @@ workflows do. Into DIR go:
   crates.csv     build time per crate, from cargo build --timings
   tests.csv      time per test, from nextest's report
   sizes.csv      the build folders, the cargo cache and the programs
-  machine.json   processor, cores, memory, runner image
+  machine.json   processor, cores, memory, runner image, the run and the runner
   summary.md     the peaks
 
 Command lines may hold secrets and anyone can download the files, so only a
@@ -393,10 +393,12 @@ def machine():
             "memory_bytes": psutil.virtual_memory().total,
             "swap_bytes": attempt(lambda: psutil.swap_memory().total),
             "drives": {d: attempt(lambda: shutil.disk_usage(d).total) for d in drives()},
-            # Set on GitHub: the runner image, and which run this is.
+            # Set on GitHub: the runner image, which run this is, and the runner.
+            # GITHUB_JOB is the same for every job of a matrix; the run, its
+            # attempt and the runner's name together tell which job it was.
             **{k.lower(): env[k] for k in ("ImageOS", "ImageVersion", "GITHUB_WORKFLOW", "GITHUB_JOB",
                                            "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA",
-                                           "GITHUB_REF") if env.get(k)}}
+                                           "GITHUB_REF", "RUNNER_NAME") if env.get(k)}}
 
 
 def folder_sizes(root, deadline):
