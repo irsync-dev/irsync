@@ -95,7 +95,8 @@ mod service {
         )
         .unwrap();
         let cfg = config.to_str().unwrap();
-        run(Command::new(&program).args(["--config", cfg, "id", "add", "daemon"]));
+        let out = crate::common::irsync_bin(dir, &["--config", cfg, "id", "add", "daemon"]);
+        assert!(out.status.success(), "id add daemon: {out:?}");
         let log = dir.join("daemon.log");
 
         install_service(&ServiceSpec {
@@ -176,12 +177,13 @@ mod service {
             dir: test_dir(&name),
         };
         // A throwaway account on a throwaway runner, deleted at the end:
-        // the password only has to meet Windows' rules for one.
+        // the password only has to meet Windows' rules for one, in at most
+        // 14 characters, or `net user` asks a question nobody answers.
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_nanos();
-        let password = format!("Ir-{nanos:x}-{pid:x}-Zq9");
+            .subsec_nanos();
+        let password = format!("Ir!{nanos:08x}9z");
         run(Command::new("net").args(["user", &user, &password, "/add"]));
         let account = format!(
             r"{}\{user}",

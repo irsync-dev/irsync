@@ -278,7 +278,11 @@ pub fn install_service(spec: &ServiceSpec) -> anyhow::Result<()> {
     };
     let scm = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
     let service = scm
-        .create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::DELETE)
+        .create_service(
+            &info,
+            // Restart actions need START as well.
+            ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::DELETE,
+        )
         .with_context(|| format!("creating the service {}", spec.name))?;
     let set_up = || -> windows_service::Result<()> {
         service.set_description(spec.description)?;
