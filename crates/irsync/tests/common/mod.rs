@@ -1133,17 +1133,13 @@ pub fn skip_without_short_names() {
 }
 
 /// Gives `entry` the 8.3 short name `short` with `fsutil file
-/// setshortname`, which takes any short name, with no `~` too. False
-/// when it cannot: it needs admin rights and a volume that keeps short
-/// names.
+/// setshortname`, which takes any short name, with no `~` too. False,
+/// with a line that starts `skipping:`, when it cannot: it needs admin
+/// rights and a volume that keeps short names. With `CI` set, not being
+/// able to is a failure.
 #[cfg(windows)]
 pub fn set_short_name(entry: &std::path::Path, short: &str) -> bool {
-    std::process::Command::new("fsutil")
-        .args(["file", "setshortname"])
-        .arg(entry)
-        .arg(short)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    irsync_engine::platform::testutil::set_short_name(entry, short)
 }
 
 /// Sets the modification time of `p`, a file or a directory, a final link

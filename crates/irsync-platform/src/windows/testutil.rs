@@ -105,6 +105,30 @@ pub fn symlinks_available() -> bool {
     })
 }
 
+/// Gives `entry` the 8.3 short name `short` with `fsutil file
+/// setshortname`, which takes any short name, with no `~` too. False,
+/// with a line that starts `skipping:`, when it cannot: it needs admin
+/// rights and a volume that keeps short names. With `CI` set, not being
+/// able to is a failure: a skip shows as a pass, and CI must run these
+/// tests (#1289).
+pub fn set_short_name(entry: &Path, short: &str) -> bool {
+    let out = std::process::Command::new("fsutil")
+        .args(["file", "setshortname"])
+        .arg(entry)
+        .arg(short)
+        .output();
+    if out.as_ref().is_ok_and(|o| o.status.success()) {
+        return true;
+    }
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "CI is set, but fsutil cannot set a short name here \
+         (no admin rights, or a volume without short names): {out:?}"
+    );
+    eprintln!("skipping: cannot set a short name here (needs admin rights)");
+    false
+}
+
 /// Makes `link` a junction to the directory `target`: a new directory
 /// carrying a mount-point reparse point. Needs no privilege.
 pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
