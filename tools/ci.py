@@ -783,6 +783,53 @@ def remove_unpacked_crates(target):
         shutil.rmtree(unpacked)
 
 
+def remove_tree(path):
+    """Removes a folder with what tests may leave in it: folders without
+    access, and on Windows read-only files. What still does not go stays."""
+    def allow_and_retry(function, name, _):
+        try:
+            os.chmod(os.path.dirname(name), 0o700)
+            os.chmod(name, 0o700)
+            if function in (os.unlink, os.rmdir):
+                function(name)
+            else:
+                shutil.rmtree(name, ignore_errors=True)
+        except OSError:
+            pass
+    shutil.rmtree(path, onexc=allow_and_retry)
+
+
+def tests_temp_dir():
+    """An empty folder for the temporary files of the tests, always the same
+    one for a checkout and a target folder: a run that failed or was killed
+    leaves its files there to look at, and the next run removes them. The
+    name is short, as a Unix socket's path may not be long."""
+    key = f"{ROOT}\n{os.path.abspath(os.environ.get('CARGO_TARGET_DIR') or 'target')}"
+    path = os.path.join(tempfile.gettempdir(),
+                        "irsync-" + hashlib.sha256(key.encode()).hexdigest()[:8])
+    remove_tree(path)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def refuse_leftovers(path):
+    """Fails when the tests, which passed, left temporary folders in path
+    (.tmp*, as the tempfile crate names them): they once filled a drive
+    (#1288). Removes path otherwise."""
+    left = sorted(n for n in os.listdir(path) if n.startswith(".tmp"))
+    if not left:
+        remove_tree(path)
+        return
+    err(f"ci.sh: the tests passed but left {len(left)} temporary folders in {path}:")
+    for name in left[:20]:
+        files = [os.path.relpath(os.path.join(d, f), path)
+                 for d, _, names in os.walk(os.path.join(path, name)) for f in names]
+        err(f"  {name}: {', '.join(sorted(files)[:3]) or 'no files'}")
+    err("Something still used them when the test removed them, or a folder in them has no access:"
+        " see crates/irsync-platform/src/testdir.rs")
+    raise Failed(1)
+
+
 def job_check():
     target_args = []
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -863,9 +910,14 @@ def job_check():
     netsim_bins = os.path.abspath(os.path.dirname(built_path("irsync")))
     # nextest runs each test in its own process, tests from all files side
     # by side, and kills a hung test (see .config/nextest.toml).
-    # --run-ignored all adds the slow netstress tests.
+    # --run-ignored all adds the slow netstress tests. The port locks stay in
+    # the folder every checkout shares, so runs side by side keep apart.
+    temp = tests_temp_dir()
     run(["cargo", "nextest", "run", "--locked", *scope, "--all-features", "--profile", profile,
-         "--run-ignored", "all", *target_args], env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins))
+         "--run-ignored", "all", *target_args],
+        env=dict(os.environ, IRSYNC_NETSIM_BIN_DIR=netsim_bins, TMPDIR=temp, TEMP=temp, TMP=temp,
+                 IRSYNC_TEST_PORTS_DIR=os.path.join(tempfile.gettempdir(), "irsync-test-ports")))
+    refuse_leftovers(temp)
     show_free_space()
     # nextest does not run doc tests.
     run(["cargo", "test", "--locked", *scope, "--all-features", "--doc", *target_args])

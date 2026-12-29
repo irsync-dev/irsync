@@ -118,6 +118,25 @@ does QUIC inside iroh, from 1.6.0 on
 ([n0-computer/iroh#4677](https://github.com/n0-computer/iroh/pull/4677)).
 [Before pushing](setup.md#before-pushing) lists the other checks.
 
+### Temporary folders
+
+A test must leave no temporary folder behind: `tools/ci.sh check` fails when
+the tests pass but one stays. `tempfile` removes a folder when it is dropped,
+but says nothing when it cannot, and Windows does not let go of an index that is
+still open. So drop the folder last:
+
+- In a struct, put the `TempDir` field after the index or the daemon that uses
+  it. Rust drops fields from the first to the last.
+- For a daemon or a session that runs as a task in the test, use
+  `until_test_ends` in
+  [`testdir.rs`](../../../crates/irsync-platform/src/testdir.rs). It keeps the
+  folder until the task is gone. The `Harness` in `tests/common` does this.
+- When a test takes the access to a folder away (mode 000), give it back at the
+  end, in the copy too.
+
+A run that fails keeps the tests' files in `irsync-` and eight characters in
+the system's temporary folder. The next run in the same checkout removes them.
+
 ## Cargo features
 
 - `otel` (on by default) builds the OpenTelemetry export. The clippy run
