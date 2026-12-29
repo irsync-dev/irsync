@@ -1,6 +1,6 @@
 # DRAFT: Build irsync.org and dist.irsync.org with Zola, and draw blog and book pictures with one tool
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:site`, `area:book`, `area:ci`
@@ -283,9 +283,19 @@ Zola 0.23.6 and vl-convert 1.9.0 are pinned by version and SHA-256 in
 | `packages.yml` (the dist page) | yes | no | a new install step |
 | `book.yml` (the offline book) | no | yes | `.github/scripts/install-book-tools.py`, which reads `dev-setup.py` |
 
-Someone who builds a release archive by hand, without `IRSYNC_BOOK_DIR`, builds
-the offline book too, and then needs vl-convert as they need mdbook and d2
-today. Without it, the build stops and says so; it never leaves a chart out.
+Where the website and the book can be built:
+
+| | Platforms | What it means |
+| --- | --- | --- |
+| Must work | Linux x86_64 | CI builds and publishes there |
+| Should work | Linux arm64, macOS, Windows x86_64 | `dev-setup` installs the tools; no CI job tests it |
+| Not supported | FreeBSD, Windows arm64 | may work, but we do nothing for it |
+
+Every release archive takes the finished book from CI, FreeBSD's included.
+Someone who builds one by hand, without `IRSYNC_BOOK_DIR`, builds the offline
+book too, and then needs vl-convert as they need mdbook and d2 today. Without
+it, the build stops, says so and names `IRSYNC_BOOK_DIR`; it never leaves a
+chart out.
 
 ## Consequences
 
@@ -302,9 +312,10 @@ today. Without it, the build stops and says so; it never leaves a chart out.
 - Zola is young: 0.22 replaced its highlighter and 0.23 removed shortcodes. An
   upgrade can mean work on the templates.
 - GitHub, `mdbook serve` and the man pages show a chart's source.
-- There are no ready-made downloads of Zola or vl-convert for FreeBSD or
-  Windows on arm64. There, building the site or the offline book means building
-  them from source, or taking a ready-made book through `IRSYNC_BOOK_DIR`.
+- There are no downloads of Zola or vl-convert for FreeBSD or Windows on arm64.
+  FreeBSD has a port of Zola, but vl-convert needs V8, a JavaScript engine with
+  no ready-made files for FreeBSD. So once the book has its first chart, the
+  site and the offline book can no longer be built there.
 
 ### Risks
 
@@ -327,8 +338,8 @@ today. Without it, the build stops and says so; it never leaves a chart out.
 - **Security:** npm runs where it does today and nowhere new. vl-convert runs in the job
   that builds the offline book. That job has no secrets, but its result ships in
   releases, so the program is pinned by hash and may not load anything.
-- **Platforms:** None for irsync. For building the site and the offline book on
-  FreeBSD and on Windows on arm64, see above.
+- **Platforms:** None for irsync. Building the site and the offline book is not
+  supported on FreeBSD and Windows on arm64 (decision 8).
 - **Dependencies:** Zola (EUPL-1.2) and vl-convert (BSD-3-Clause), both build
   tools that we do not ship.
 - **Performance:** the test site built in under 0.1 seconds.
