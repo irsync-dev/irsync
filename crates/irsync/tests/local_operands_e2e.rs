@@ -211,7 +211,16 @@ fn lines_name_a_source_directory_copied_itself() {
         let lines = itemized(&s, &s.work, &args);
         assert_eq!(paths(&lines), want, "{args:?}: {lines:?}");
     }
-    // A single file: its own name, either way.
-    let lines = itemized(&s, &s.work, &["lisbon/a.jpg", &s.remote("photos/")]);
-    assert_eq!(paths(&lines), ["a.jpg"], "{lines:?}");
+    // A single file: the source's name, also when it is copied to a new
+    // one (#1310), both ways.
+    let new_here = s.work.join("new").display().to_string();
+    for args in [
+        ["lisbon/a.jpg", &s.remote("photos/")],
+        ["lisbon/a.jpg", &s.remote("photos/new")],
+        [&s.remote("photos/lisbon/a.jpg"), pulled_to.as_str()],
+        [&s.remote("photos/lisbon/a.jpg"), new_here.as_str()],
+    ] {
+        let lines = itemized(&s, &s.work, &args);
+        assert_eq!(paths(&lines), ["a.jpg"], "{args:?}: {lines:?}");
+    }
 }

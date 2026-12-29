@@ -79,7 +79,7 @@ use irsync_engine::fs::paths::RelPath;
 use irsync_engine::options::DeleteMode;
 use irsync_engine::plan::DELETING;
 use irsync_engine::session::reconnect::ConnState;
-use irsync_engine::session::{Event, Outcome, Party};
+use irsync_engine::session::{Event, Outcome, Party, Shown};
 use render::{render, Geometry};
 use screen::{Screen, WriterTerm};
 use state::Live;
@@ -113,7 +113,7 @@ pub struct Reporter {
     listing: bool,
     /// The name this session's paths are shown under (`Event::Named`):
     /// empty for none.
-    named: Vec<u8>,
+    named: Shown,
     /// Events lost because this reporter lagged.
     lagged: u64,
     last_draw: Option<Instant>,
@@ -233,7 +233,7 @@ impl Reporter {
             itemize,
             dry_run,
             listing: false,
-            named: Vec::new(),
+            named: Shown::AsTheyAre,
             lagged: 0,
             last_draw: None,
             server_name: "the server".to_string(),
@@ -241,17 +241,24 @@ impl Reporter {
         }
     }
 
-    /// `p` as a line shows it: under the session's name, as rsync shows
-    /// it (`lisbon/IMG_0412.jpg`, the root as `lisbon/`), except in a
+    /// `p` as a line shows it, by rsync's names (`Shown`): under the
+    /// source directory's name (`lisbon/IMG_0412.jpg`, the root as
+    /// `lisbon/`), or a single file by the source's name; except in a
     /// listing, which shows what the listed directory holds.
     fn path(&self, p: &RelPath) -> String {
-        if self.named.is_empty() || self.listing {
-            return shown(p);
+        match &self.named {
+            _ if self.listing => shown(p),
+            Shown::AsTheyAre => shown(p),
+            Shown::Under(name) => {
+                let mut full = name.clone();
+                full.push(b'/');
+                full.extend_from_slice(p.as_bytes());
+                escape_path(&full)
+            }
+            // The session's one path below its root is the file.
+            Shown::File(name) if !p.as_bytes().is_empty() => escape_path(name),
+            Shown::File(_) => shown(p),
         }
-        let mut full = self.named.clone();
-        full.push(b'/');
-        full.extend_from_slice(p.as_bytes());
-        escape_path(&full)
     }
 
     /// A file listing: see the `listing` field.
@@ -377,7 +384,7 @@ impl Reporter {
                     self.line(&self.path(&p));
                 }
             }
-            Event::SessionStart { .. } => self.named.clear(),
+            Event::SessionStart { .. } => self.named = Shown::AsTheyAre,
             Event::Named(name) => self.named = name,
             Event::Conn(_) => self.draw(true),
             Event::SessionEnd(s) => {
