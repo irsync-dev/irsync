@@ -477,7 +477,9 @@ to one address. A 1 Gbit/s network was then out of reach. So:
 **Amendment, 2026-12-29: one socket for each local address, not one per
 network ([#1303](https://github.com/irsync-dev/irsync/issues/1303)).** A Mac often has several IPv6 addresses in one network, and iroh
 may pick a path from any of them. From one without a socket of its own it
-sent through the slow one: 3 of 22 test copies took twice as long.
+sends through the slow one. In a small iroh test program, 3 of 22 copies
+took twice as long. irsync itself was not seen to do so in 52 copies, but it
+opened such paths in all of them, and iroh chose one once, for a moment.
 
 - The client on a Mac binds every address it has in a local network. The
   one the system would send from comes first, because iroh dials from the
