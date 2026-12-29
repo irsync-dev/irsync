@@ -799,7 +799,8 @@ impl Dir {
     /// Moves `name` (a link itself, never followed) to `to_name` in `to`,
     /// replacing what is there as Unix `rename` does: a file even if it is
     /// read-only or open elsewhere with delete sharing, an empty directory
-    /// with a directory. A directory with entries there is
+    /// with a directory (never with a junction or a directory symlink,
+    /// [`Cause::IsADirectory`]). A directory with entries there is
     /// [`Cause::NotEmpty`], a directory for a file [`Cause::IsADirectory`],
     /// a file for a directory [`Cause::NotADirectory`], and a destination
     /// open elsewhere without delete sharing [`Cause::InUse`].
