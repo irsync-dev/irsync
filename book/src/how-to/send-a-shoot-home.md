@@ -128,7 +128,7 @@ It reads every photo on both sides again and changes nothing (`-n`). For each
 photo whose copy at home differs, it prints a line like this one:
 
 ```text
-<fc........ IMG_0412.jpg
+<fc........ lisbon/IMG_0412.jpg
 ```
 
 No lines means both copies are the same. If it lists photos, send them again

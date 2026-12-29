@@ -93,6 +93,10 @@ the next release is prepared: then rename it to that version, such as
 - A dry run with `-c`, such as `irsync -acni`, now reads both sides and
   lists only the files whose content differs. It used to list every file
   as changed, even when both copies were the same. [#1284]
+- When the source has no trailing slash, the lines of `-v` and `-i`
+  now start with the source folder's name, as rsync's do:
+  `lisbon/IMG_0412.jpg` for `irsync -av ~/Photos/lisbon myserver:photos/`,
+  where the folder itself is copied. [#1301]
 
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred

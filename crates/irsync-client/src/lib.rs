@@ -32,7 +32,8 @@ use irsync_engine::session::reconnect::{
     ask_with_retries, probe_path, run_with_reconnect, ConnState, NeverReached, ReconnectOpts,
 };
 use irsync_engine::session::{
-    resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, SyncHello,
+    remote_name, resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary,
+    SyncHello,
 };
 use irsync_engine::telemetry::meter::Usage;
 use plan::{pull_plan, push_plan, Plan};
@@ -181,6 +182,15 @@ pub async fn sync(
         let typed = path;
         let path = &irsync_engine::platform::local_path(path);
         let (root, name) = resolve_roots(direction, typed, path, *local_co, rpath, *remote_co);
+        // The name the paths are shown under, unless a single file is
+        // copied (see `Event::Named`).
+        let shown_as = match direction {
+            Direction::ClientSends => name.clone(),
+            Direction::DaemonSends if !*remote_co => {
+                remote_name(rpath).map(<[u8]>::to_vec).unwrap_or_default()
+            }
+            Direction::DaemonSends => Vec::new(),
+        };
         let dir_plan = Plan {
             root,
             local_contents_only: *local_co,
@@ -226,6 +236,11 @@ pub async fn sync(
                     }
                     Direction::DaemonSends => dir_plan.clone(),
                 };
+                bus.emit(Event::Named(if plan.single.is_some() {
+                    Vec::new()
+                } else {
+                    shown_as.clone()
+                }));
                 session(
                     &conn.endpoint,
                     conn.target.clone(),
