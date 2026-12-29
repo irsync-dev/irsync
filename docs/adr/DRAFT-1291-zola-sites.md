@@ -41,8 +41,8 @@ Constraints:
 - **Staging and production serve the same files.** dev.irsync.org gets each
   push to `main`; irsync.org gets those files, less `dev/`, when someone starts
   the promote job.
-- **npm stays away from releases.** It never runs next to the packages' signing
-  key (ADR-0063), and the offline book is built without it.
+- **npm stays away from what we sign.** It never runs next to the packages'
+  signing key (ADR-0063), and the offline book is built without it.
 - **`docs/PRODUCT.md`** says what the site may claim.
 
 ### What we tried
@@ -324,7 +324,7 @@ today. Without it, the build stops and says so; it never leaves a chart out.
 - **Users:** a blog and a feed on irsync.org. Nothing changes in irsync.
 - **Wire protocol:** None.
 - **Stored state:** None.
-- **Security:** npm stays out of the release jobs. vl-convert runs in the job
+- **Security:** npm runs where it does today and nowhere new. vl-convert runs in the job
   that builds the offline book. That job has no secrets, but its result ships in
   releases, so the program is pinned by hash and may not load anything.
 - **Platforms:** None for irsync. For building the site and the offline book on
