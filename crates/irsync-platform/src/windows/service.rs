@@ -405,18 +405,32 @@ pub fn stop_service(name: &str, timeout: Duration) -> anyhow::Result<u32> {
     }
 }
 
-/// Stops the service `name` if it runs, and removes it. Nothing to do
-/// when there is none.
+/// Stops the service `name` if it runs, removes it, and waits up to
+/// `timeout` until Windows has: a deleted service is only marked, and goes
+/// once nothing holds it open. Nothing to do when there is none.
 pub fn remove_service(name: &str, timeout: Duration) -> anyhow::Result<()> {
     if service_status(name)?.is_none() {
         return Ok(());
     }
     stop_service(name, timeout)?;
-    let scm = manager(ServiceManagerAccess::CONNECT)?;
-    let service = scm
-        .open_service(name, ServiceAccess::DELETE)
-        .with_context(|| format!("opening the service {name}"))?;
-    service
-        .delete()
-        .with_context(|| format!("removing the service {name}"))
+    {
+        let scm = manager(ServiceManagerAccess::CONNECT)?;
+        let service = scm
+            .open_service(name, ServiceAccess::DELETE)
+            .with_context(|| format!("opening the service {name}"))?;
+        service
+            .delete()
+            .with_context(|| format!("removing the service {name}"))?;
+    }
+    let end = Instant::now() + timeout;
+    while service_status(name)?.is_some() {
+        if Instant::now() >= end {
+            bail!(
+                "the service {name} is marked for removal, but still there after {timeout:?}: \
+                 something holds it open, such as the Services window"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
 }
