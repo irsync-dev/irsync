@@ -122,6 +122,12 @@ pub enum Event {
         from: String,
         to: String,
     },
+    /// The name the session's paths are shown under, after its
+    /// `SessionStart`: as rsync shows them, from the source directory's
+    /// own name when it is copied itself (no trailing slash), such as
+    /// `lisbon` for `lisbon/IMG_0412.jpg`. Empty when only its contents
+    /// are copied, or a single file, whose paths are shown as they are.
+    Named(Vec<u8>),
     /// A session (one source) ended, well or not: where its time went.
     SessionEnd(std::sync::Arc<SessionSummary>),
     Conn(reconnect::ConnState),

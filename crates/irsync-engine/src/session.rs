@@ -143,6 +143,15 @@ pub fn operand_names_itself(typed: &Path) -> bool {
     typed.file_name().is_some()
 }
 
+/// The last name of a remote path as typed, which names the local
+/// directory of a pull without a trailing slash: split at `/`, and on
+/// Windows at `\` too; `.` and `~` name nothing.
+pub fn remote_name(remote: &[u8]) -> Option<&[u8]> {
+    remote
+        .rsplit(|&b| crate::platform::Platform::CURRENT.is_separator(b))
+        .find(|c| !c.is_empty() && *c != b"." && *c != b"~")
+}
+
 /// Applies rsync's trailing-slash rule. On a push, `src` without a slash
 /// copies the directory itself: its basename is returned as `Hello.name`
 /// for the daemon to join after resolving `remote`. On a pull, the last
@@ -171,11 +180,7 @@ pub fn resolve_roots(
             (local.to_path_buf(), name)
         }
         Direction::DaemonSends => {
-            // Split as typed here: at `/`, and on Windows at `\` too.
-            let last = remote
-                .rsplit(|&b| crate::platform::Platform::CURRENT.is_separator(b))
-                .find(|c| !c.is_empty() && *c != b"." && *c != b"~");
-            let root = match last {
+            let root = match remote_name(remote) {
                 // The remote path was typed here as text (`Location::parse`
                 // takes a `&str`), so it is a name on every system.
                 Some(name) if !remote_contents_only => local
