@@ -95,7 +95,10 @@ mod service {
         )
         .unwrap();
         let cfg = config.to_str().unwrap();
-        let out = crate::common::irsync_bin(dir, &["--config", cfg, "id", "add", "daemon"]);
+        // The config names where the key goes; the helper wants a home of
+        // its own inside the temporary folder.
+        let home = tempfile::tempdir().unwrap();
+        let out = crate::common::irsync_bin(home.path(), &["--config", cfg, "id", "add", "daemon"]);
         assert!(out.status.success(), "id add daemon: {out:?}");
         let log = dir.join("daemon.log");
 
