@@ -622,6 +622,9 @@ fn a_file_opened_to_read_takes_a_new_mtime() {
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
+mod fat;
+
 /// What `ignores_case` says agrees with the directory: where a name is
 /// found in another case it never says case is kept apart, and where it is
 /// not found it never says case is ignored.

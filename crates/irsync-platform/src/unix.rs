@@ -1411,8 +1411,9 @@ mod tests {
         assert_eq!(cause(&io::Error::other("x")), Cause::Other);
     }
 
-    /// No test has a FAT volume to ask, so the answer for one is held
-    /// here: it reads as not supported, in the words Windows uses.
+    /// The answer for a volume without links, for a run with no FAT volume
+    /// to ask: it reads as not supported, in the words Windows uses. On real
+    /// volumes: `dir_tests/fat.rs`.
     #[test]
     fn a_volume_without_links_says_not_supported() {
         for what in ["symlinks", "hard links"] {

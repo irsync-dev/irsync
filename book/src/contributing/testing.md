@@ -171,8 +171,11 @@ step "Make FAT32 and exFAT volumes" in
 [`check.yml`](../../../.github/workflows/check.yml)); a Linux runner whose
 kernel has no exFAT driver leaves that one out. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
-[`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs)
-and those in [`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
+[`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs),
+those in [`dir_tests/fat.rs`](../../../crates/irsync-platform/src/dir_tests/fat.rs)
+on Unix, which hold what each system's driver answers (the volume the root
+check finds, the error for a link, how a time is rounded), and those in
+[`tests/volumes.rs`](../../../crates/irsync/tests/volumes.rs):
 
 ```sh
 IRSYNC_TEST_REFS='R:\' IRSYNC_TEST_EXFAT='E:\' IRSYNC_TEST_FAT32='F:\' \
