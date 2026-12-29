@@ -58,6 +58,13 @@ WALK_SECONDS = 20
 FREEZE_STALLED_PERCENT = 90
 FREEZE_CPU_PERCENT = 15
 FREEZE_SECONDS = 5
+# A stall: the machine barely ran, so the monitor's own samples came late. A
+# gap counts when it lost this much time; gaps with less than STALL_BREAK
+# seconds between them are one stall, listed when it lost STALL_SECONDS (#1320).
+SAMPLE_SECONDS = 1
+GAP_SECONDS = 0.5
+STALL_BREAK = 10
+STALL_SECONDS = 5
 GIB = 2**30
 COMPILERS = ("rustc", "clippy-driver", "rustdoc")
 PROGRAMS = {n + e for n in ("irsync", "fileset", "filegen") for e in ("", ".exe")}
@@ -324,21 +331,28 @@ class Peaks:
         self.first = {}
         self.at_memory_peak = (None, [])
         self.largest = {}
-        # Every unbroken stall of the disk, however short: start, end, job, step.
-        self.stalls = []
-        self.stalled = False
+        # Every unbroken wait for the disk, however short: start, end, job, step.
+        self.waits = []
+        self.waiting = False
+        # Every sample that came late: start, end, seconds lost, job, step.
+        self.gaps = []
+        self.late = False
 
     def add(self, row, top, seconds):
         self.samples += 1
         self.seconds += seconds
-        stalled = (row.get("stalled_io_percent", 0) > FREEZE_STALLED_PERCENT
+        waiting = (row.get("stalled_io_percent", 0) > FREEZE_STALLED_PERCENT
                    and row.get("cpu_percent", 100) < FREEZE_CPU_PERCENT)
-        if stalled and not self.stalled:
+        if waiting and not self.waiting:
             # A sample tells of the time since the one before it.
-            self.stalls.append([row["time"] - seconds, row["time"], row.get("job", ""), row.get("step", "")])
-        elif stalled:
-            self.stalls[-1][1] = row["time"]
-        self.stalled = stalled
+            self.waits.append([row["time"] - seconds, row["time"], row.get("job", ""), row.get("step", "")])
+        elif waiting:
+            self.waits[-1][1] = row["time"]
+        self.waiting = waiting
+        lost = seconds - SAMPLE_SECONDS
+        self.late = lost >= GAP_SECONDS
+        if self.late:
+            self.gaps.append((row["time"] - seconds, row["time"], lost, row.get("job", ""), row.get("step", "")))
         for k, v in row.items():
             if not isinstance(v, (int, float)) or k == "time":
                 continue
@@ -356,10 +370,28 @@ class Peaks:
         return self.sums.get(k, 0) / self.seconds if self.seconds else 0
 
     def freezes(self):
-        """The stalls long enough to count: start, end, job, step, and whether
+        """The waits long enough to count: start, end, job, step, and whether
         it was still going at the last sample."""
-        return [(*s, self.stalled and s is self.stalls[-1]) for s in self.stalls
-                if s[1] - s[0] >= FREEZE_SECONDS]
+        return [(*w, self.waiting and w is self.waits[-1]) for w in self.waits
+                if w[1] - w[0] >= FREEZE_SECONDS]
+
+    def stalls(self):
+        """The times the machine barely ran, without the disk freezes: start,
+        end, seconds lost, job, step, and whether it was still going at the
+        last sample."""
+        freezes = self.freezes()
+        found = []
+        for gap in self.gaps:
+            start, end, lost, job, step = gap
+            if any(start < f[1] and end > f[0] for f in freezes):
+                continue
+            going = self.late and gap is self.gaps[-1]
+            if found and start - found[-1][1] < STALL_BREAK:
+                found[-1][1:3] = end, found[-1][2] + lost
+                found[-1][5] = going
+            else:
+                found.append([start, end, lost, job, step, going])
+        return [tuple(s) for s in found if s[2] >= STALL_SECONDS]
 
 
 def cpu_model():
@@ -519,18 +551,27 @@ def command_of(step):
     return f"{step['step']}: `{command}`"
 
 
-def freeze_lines(peaks, steps):
-    """The disk freezes as a table, or nothing when there were none."""
-    freezes = peaks.freezes()
-    if not freezes:
+def times_table(head, going_text, found, steps):
+    """A table of start, end, seconds, job, step and whether it was still
+    going at the end, or nothing when none were found."""
+    if not found:
         return []
-    lines = ["", "| Disk freezes (UTC) | Seconds | Step |", "| --- | --- | --- |"]
-    for start, end, job, step, going in freezes:
+    lines = ["", head, "| --- | --- | --- |"]
+    for start, end, seconds, job, step, going in found:
         ran = [s for s in steps if s["step"] == step and s.get("job", job) == job]
         clock = [time.strftime("%H:%M:%S", time.gmtime(t)) for t in (start, end)]
-        lines.append(f"| {clock[0]} to {clock[1]}{', still frozen when the job ended' if going else ''} | "
-                     f"{end - start:.0f} | {command_of(ran[0]) if ran else step} |")
+        lines.append(f"| {clock[0]} to {clock[1]}{f', {going_text} when the job ended' if going else ''} | "
+                     f"{seconds} | {command_of(ran[0]) if ran else step} |")
     return lines
+
+
+def freeze_lines(peaks, steps):
+    """The disk freezes, and the other times the machine barely ran."""
+    return (times_table("| Disk freezes (UTC) | Seconds | Step |", "still frozen",
+                        [(s, e, f"{e - s:.0f}", *rest) for s, e, *rest in peaks.freezes()], steps)
+            + times_table("| Stalls (UTC) | Seconds lost | Step |", "still stalled",
+                          [(s, e, f"{lost:.0f} of {e - s:.0f}", *rest)
+                           for s, e, lost, *rest in peaks.stalls()], steps))
 
 
 def summary(info, peaks, steps, sizes, own):
@@ -645,7 +686,7 @@ def record(out, parent, log):
                   f"of {gib(row['memory_total_bytes'])}, disk {gib(free)} free{most}",
                   file=sys.stderr, flush=True)
         last = clock
-        time.sleep(max(0.05, clock + 1 - time.monotonic()))
+        time.sleep(max(0.05, clock + SAMPLE_SECONDS - time.monotonic()))
         clock = time.monotonic()
     system_table.close()
     process_table.close()
