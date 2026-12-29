@@ -154,6 +154,12 @@ pub(super) fn commas(n: u64) -> String {
 
 pub use irsync_engine::fs::paths::{escape_path, escape_text};
 
+/// Whether an itemize code is a directory's: `d` as its second letter, as
+/// in `cd+++++++++`, but not rsync's `*deleting`, which names no kind.
+fn is_dir_code(code: &str) -> bool {
+    !code.starts_with('*') && code.as_bytes().get(1) == Some(&b'd')
+}
+
 /// A path as shown in a line: `./` for the session root.
 pub(super) fn shown(p: &RelPath) -> String {
     if p.as_bytes().is_empty() {
@@ -411,17 +417,20 @@ impl Reporter {
                     // The root is the listed directory itself; a symlink
                     // is listed with its target, by `WouldLink`.
                     if !p.as_bytes().is_empty() && code.as_bytes().get(1) != Some(&b'L') {
-                        let slash = if code.as_bytes().get(1) == Some(&b'd') {
-                            "/"
-                        } else {
-                            ""
-                        };
+                        let slash = if is_dir_code(&code) { "/" } else { "" };
                         self.line(&format!("{}{slash}", shown(&p)));
                     }
                 } else if self.itemize {
-                    // The code comes from the receiver on a push.
-                    self.line(&format!("{} {}", escape_text(&code), self.path(&p)));
-                } else if self.verbosity >= 1 && code.as_bytes().get(1) == Some(&b'd') {
+                    // The code comes from the receiver on a push. A
+                    // directory ends in a slash, as in rsync's `-i`.
+                    let path = self.path(&p);
+                    let slash = if is_dir_code(&code) && !path.ends_with('/') {
+                        "/"
+                    } else {
+                        ""
+                    };
+                    self.line(&format!("{} {path}{slash}", escape_text(&code)));
+                } else if self.verbosity >= 1 && is_dir_code(&code) {
                     // As rsync's `-v`: a directory the receiver creates or
                     // whose attributes it changes, with a slash (the root
                     // is `./`, or the name it is shown under).

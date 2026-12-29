@@ -96,6 +96,8 @@ the next release is prepared: then rename it to that version, such as
   now start with the source folder's name, as rsync's do:
   `lisbon/IMG_0412.jpg` for `irsync -av ~/Photos/lisbon myserver:photos/`,
   where the folder itself is copied. [#1301]
+- An `-i` line for a folder now ends in a slash, as rsync's does:
+  `cd+++++++++ day1/`. [#1306]
 
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred
