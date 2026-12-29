@@ -1959,6 +1959,15 @@ pub fn is_builtin_exclude(name: &[u8]) -> bool {
         .any(|n| name.eq_ignore_ascii_case(n))
 }
 
+/// Whether `path`, which a listing gave as a directory, is a reparse
+/// point that is no symlink ([`Kind::Other`]): a cloud folder or a ProjFS
+/// folder, whose tag does not make it a link to std. A walk must not go
+/// down into one: nothing below it is listed, and the directory itself is
+/// counted as a link irsync does not copy.
+pub fn is_foreign_dir(path: &Path) -> bool {
+    lstat(path).is_ok_and(|st| st.kind == Kind::Other)
+}
+
 /// Whether the directory `root` is the top of a volume, where
 /// [`is_builtin_exclude`] applies: as given (`C:\`, `\\?\C:\`, a `subst`
 /// drive's root), or as the open directory resolves (a volume mounted in a

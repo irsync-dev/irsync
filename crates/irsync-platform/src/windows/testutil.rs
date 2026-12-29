@@ -140,6 +140,32 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
     made
 }
 
+/// Makes `dir` a new directory carrying a reparse point that is no link:
+/// a tag of our own, as a cloud folder or a ProjFS folder carries its
+/// filter's. std calls it a directory ([`std::fs::FileType::is_dir`]), and
+/// with no filter for the tag nothing opens through it. Needs no privilege.
+pub fn foreign_reparse_dir(dir: &Path) -> io::Result<()> {
+    // `REPARSE_GUID_DATA_BUFFER`, the form of a tag that is not
+    // Microsoft's (its top bit is clear, and so is the name-surrogate
+    // bit): the tag, the data's length, a reserved word, the GUID that
+    // owns the tag, the data.
+    const TAG: u32 = 0x0000_1240;
+    const GUID: [u8; 16] = *b"irsync-test-tag!";
+    const DATA: [u8; 4] = *b"data";
+    let mut buffer = Vec::new();
+    buffer.extend_from_slice(&TAG.to_le_bytes());
+    buffer.extend_from_slice(&(DATA.len() as u16).to_le_bytes());
+    buffer.extend_from_slice(&0u16.to_le_bytes());
+    buffer.extend_from_slice(&GUID);
+    buffer.extend_from_slice(&DATA);
+    std::fs::create_dir(dir)?;
+    let made = set_reparse_at(dir, &buffer);
+    if made.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    made
+}
+
 /// Turns the existing empty directory `dir` into a junction to `target`,
 /// through a handle of its own: what an attacker can do to a directory
 /// that someone else holds open.

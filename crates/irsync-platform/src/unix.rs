@@ -258,6 +258,13 @@ pub fn is_builtin_exclude(_name: &[u8]) -> bool {
     false
 }
 
+/// Whether `path`, which a listing gave as a directory, is one a walk
+/// must not go down into because it is a link of a kind irsync does not
+/// copy: on Unix no directory is, so never (nothing is looked up).
+pub fn is_foreign_dir(_path: &Path) -> bool {
+    false
+}
+
 /// Whether the directory `root` is the top of a volume, where
 /// [`is_builtin_exclude`] applies: on Unix it never applies, so never
 /// (nothing is looked up).

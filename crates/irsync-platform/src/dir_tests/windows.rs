@@ -671,6 +671,15 @@ fn roots_and_paths() {
     // `lstat` describes a final link; `open_read_nofollow` refuses one.
     assert_eq!(lstat(&t.root.join("j")).unwrap().kind, Kind::Other);
     assert_eq!(lstat(&t.root).unwrap().kind, Kind::Dir);
+    // A reparse point that is no link is a directory to std, and one a
+    // walk must not go down into.
+    let cloud = t.outside.join("cloud");
+    testutil::foreign_reparse_dir(&cloud).unwrap();
+    assert!(std::fs::symlink_metadata(&cloud).unwrap().is_dir());
+    assert_eq!(lstat(&cloud).unwrap().kind, Kind::Other);
+    assert!(is_foreign_dir(&cloud));
+    assert!(!is_foreign_dir(&t.root));
+    assert!(!is_foreign_dir(&t.root.join("missing")));
     assert_eq!(
         lstat(&t.root.join("f")).unwrap(),
         t.dir().stat(b"f").unwrap()

@@ -428,8 +428,21 @@ fn run_walk(
                 if filters.matches(&rel, e.file_type().is_dir()) == Verdict::Exclude {
                     return false;
                 }
+                if !e.file_type().is_dir() {
+                    return true;
+                }
                 // `--paranoid`'s clone folders, with everything below them.
-                !(e.file_type().is_dir() && is_clone_dir(&os_to_bytes(e.file_name())))
+                if is_clone_dir(&os_to_bytes(e.file_name())) {
+                    return false;
+                }
+                // A directory that is a link of a kind irsync does not
+                // copy (Windows: a reparse point std does not call a link)
+                // is kept but not walked: its entry is counted and left
+                // out of the listing, with no gap for what lies below.
+                if crate::platform::is_foreign_dir(&e.path()) {
+                    e.read_children = None;
+                }
+                true
             });
         });
 

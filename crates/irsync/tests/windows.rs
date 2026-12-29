@@ -736,6 +736,35 @@ async fn reparse_points_other_than_symlinks_are_skipped_in_a_source() {
     assert_eq!(names(h.export.path()), ["f"]);
 }
 
+/// A directory with a reparse point that is no link (a cloud folder, a
+/// ProjFS folder) is a directory to std, so the walk would go down into
+/// it. It is skipped and counted like a junction: no gap in the listing,
+/// no error, and `--delete` still runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_with_a_reparse_point_that_is_no_link_is_skipped_in_a_source() {
+    use irsync_engine::platform::testutil::foreign_reparse_dir;
+    let h = Harness::new().await;
+    fs::write(h.local.path().join("f"), b"f").unwrap();
+    fs::write(h.export.path().join("stale"), b"s").unwrap();
+    foreign_reparse_dir(&h.local.path().join("cloud")).unwrap();
+    assert!(
+        fs::symlink_metadata(h.local.path().join("cloud"))
+            .unwrap()
+            .is_dir(),
+        "std must call it a directory, or the walk never tries to enter it"
+    );
+    let mut opts = archive_opts();
+    opts.delete = irsync_engine::options::DeleteMode::During;
+    let out = within60(h.run(&opts, Flow::Push)).await.expect("session");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.exit_code(), 0);
+    assert_eq!(
+        out.warnings,
+        ["skipped 1 link of a kind irsync does not copy"]
+    );
+    assert_eq!(names(h.export.path()), ["f"]);
+}
+
 /// The same junction in a daemon's export, pulled: the daemon's walk
 /// leaves it out, and its count reaches the client's outcome.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
