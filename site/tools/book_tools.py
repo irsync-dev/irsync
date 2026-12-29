@@ -43,6 +43,20 @@ def check_mdbook(root):
     return mdbook
 
 
+def check_zola(root):
+    """Zola, which builds the site's own pages, at exactly the version CI
+    uses: its releases change what templates may say. Returns its path."""
+    pin = _pin(root, "ZOLA_VERSION")
+    zola = shutil.which("zola")
+    found = zola and _version(zola)
+    if not found:
+        raise ToolError("zola not found; tools/dev-setup.sh installs it")
+    if found != pin:
+        raise ToolError(f"the site is built with zola {pin}, found {found}; "
+                        f"tools/dev-setup.sh installs {pin}")
+    return zola
+
+
 def check_d2(root):
     """mdbook-d2 and d2, which draw the book's diagrams (```d2 blocks). d2
     at exactly the version CI uses, as mdbook is: another d2 lays out the

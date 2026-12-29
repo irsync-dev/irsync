@@ -1,0 +1,15 @@
+# irsync.org, and its staging copy dev.irsync.org.
+# site/build.py runs Zola on a copy of this folder; see "The pages" in
+# book/src/contributing/website.md.
+base_url = "https://irsync.org"
+title = "irsync"
+default_language = "en"
+theme = "irsync"
+compile_sass = false
+generate_robots_txt = false
+
+[extra]
+# Where the shared templates' links to irsync.org start.
+root = "/"
+# Where the page finds its stylesheet, fonts, icon and scripts.
+assets = "/"

@@ -1,0 +1,29 @@
+<!doctype html>
+{# Every page of irsync.org and dist.irsync.org. A page's own template fills
+   the blocks; its title and description are in its Markdown file. #}
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    {% block meta %}{% if page is defined %}{% set doc = page %}{% else %}{% set doc = section %}{% endif %}
+    <title>{{ doc.title }}</title>
+    <meta name="description" content="{{ doc.description }}" />
+    <link rel="canonical" href="{{ current_url }}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="{{ current_url }}" />
+    <meta property="og:title" content="{{ doc.title }}" />
+    <meta property="og:description" content="{{ doc.extra.og_description | default(value=doc.description) }}" />
+    <meta name="twitter:card" content="summary" />{% endblock %}
+    {% include "parts/head.html" %}
+  </head>
+  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
+    {% include "parts/header.html" %}
+
+    {% block main %}{% endblock %}
+
+    {% include "parts/footer.html" %}
+
+    {% block scripts %}{% include "parts/switcher-script.html" %}{% endblock %}
+  </body>
+</html>

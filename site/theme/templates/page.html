@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{# A plain page: its Markdown file is all there is to it. #}
+{% block main %}<main class="max-w-[46em] pt-4 pb-10 sm:pt-6">
+      <h1 id="headline" class="text-display">{{ page.title }}</h1>
+      <div class="text">{{ page.content | safe }}</div>
+    </main>{% endblock %}

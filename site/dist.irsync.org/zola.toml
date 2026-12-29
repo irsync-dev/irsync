@@ -1,0 +1,16 @@
+# dist.irsync.org, the page with the apt and dnf commands.
+# site/build.py runs Zola on a copy of this folder; see "The pages" in
+# book/src/contributing/website.md.
+base_url = "https://dist.irsync.org"
+title = "irsync"
+default_language = "en"
+theme = "irsync"
+compile_sass = false
+generate_robots_txt = false
+generate_sitemap = false
+
+[extra]
+# Where the shared templates' links to irsync.org start.
+root = "https://irsync.org/"
+# Where the page finds its stylesheet, fonts, icon and scripts.
+assets = ""

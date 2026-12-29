@@ -44,6 +44,10 @@ class _Page(HTMLParser):
         self.refs = []
 
     def handle_starttag(self, tag, attrs):
+        # The address a page gives itself for link cards.
+        given = dict(attrs)
+        if tag == "meta" and given.get("property") == "og:url" and given.get("content"):
+            self.refs.append(given["content"])
         for name, value in attrs:
             if value is None:
                 continue
@@ -134,6 +138,30 @@ def check_links(site_dir):
             problem = _ref_problem(site_dir, pages, src, rel_src, ref)
             if problem:
                 problems.append(problem)
+    return problems
+
+
+_LOC = re.compile(r"<loc>([^<]*)</loc>")
+
+
+def check_sitemap(site_dir):
+    """Every address in the sitemap, which Zola writes for the site's own
+    pages, is a page of irsync.org."""
+    site_dir = Path(site_dir).resolve()
+    sitemap = site_dir / "sitemap.xml"
+    if not sitemap.is_file():
+        return ["sitemap.xml: no such file"]
+    problems = []
+    found = _LOC.findall(sitemap.read_text(encoding="utf-8"))
+    if not found:
+        problems.append("sitemap.xml: names no page")
+    for ref in found:
+        if not ref.startswith(PUB_URL + "/"):
+            problems.append(f"sitemap.xml: {ref}: not on {PUB_URL}")
+            continue
+        problem = _ref_problem(site_dir, {}, site_dir / "index.html", "sitemap.xml", ref)
+        if problem:
+            problems.append(problem)
     return problems
 
 
@@ -444,6 +472,18 @@ def check_flags(paths, flags):
     return problems
 
 
+def site_sources(repo):
+    """The sources of the site's own pages: the templates and the Markdown."""
+    repo = Path(repo)
+    found = sorted((repo / "site/theme/templates").rglob("*.html"))
+    contents = sorted(repo.glob("site/*/content"))
+    pages = [p for c in contents for p in sorted(c.rglob("*.md"))]
+    if not found or not pages:
+        raise SystemExit("check.py: no templates in site/theme/templates or no pages in "
+                         "site/*/content: have they moved?")
+    return found + pages
+
+
 # ---- CLI ------------------------------------------------------------------
 
 
@@ -469,6 +509,7 @@ def main(argv=None):
     problems = []
     if args.site_dir is not None:
         problems += check_links(args.site_dir) + check_html_links(args.site_dir)
+        problems += check_sitemap(args.site_dir)
         problems += check_doc_links(repo, args.site_dir)
         problems += check_fonts(args.site_dir)
         problems += check_moved(repo, MOVED_FILES)
@@ -476,7 +517,7 @@ def main(argv=None):
             problems += check_dist_links(args.site_dir, args.dist)
     if args.irsync:
         pages = sorted((repo / "book/src").rglob("*.md"))
-        pages += sorted((repo / "site/pages").glob("*.html")) + [repo / "README.md"]
+        pages += site_sources(repo) + [repo / "README.md"]
         # The pages may use a command the help hides; its flags count too.
         known = cli_flags(args.irsync, also=documented_commands(pages))
         problems += check_flags(pages, known | hidden_flags(args.irsync))

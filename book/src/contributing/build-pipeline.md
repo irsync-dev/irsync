@@ -899,7 +899,7 @@ build: "build job, 2-6 min" {
   grid-rows: 1
   grid-gap: 16
   t: "1. site tool tests"
-  b: "2. site/build.sh:\n4 books + landing page"
+  b: "2. site/build.sh:\n4 books + the site's pages"
   c: "3. site/tools/check.py"
 }
 staging: "staging job\nwrangler deploy\nto irsync-dev"

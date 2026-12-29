@@ -1,28 +1,5 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <title>fileset: check that a copy is exact</title>
-    <meta
-      name="description"
-      content="fileset records a manifest of a directory tree and checks a copy, or the same tree later, against it. It lists every difference and changes nothing."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://irsync.org/fileset/" />
-    <meta property="og:title" content="fileset: check that a copy is exact" />
-    <meta
-      property="og:description"
-      content="fileset records a manifest of a directory tree and checks a copy, or the same tree later, against it. It lists every difference and changes nothing."
-    />
-    <meta name="twitter:card" content="summary" />
-    <!-- part:head -->
-  </head>
-  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
-    <!-- part:header -->
-
-    <main>
+{% extends "base.html" %}
+{% block main %}{% set v = load_data(path="versions.json") %}<main>
       <section
         class="grid items-start gap-x-8 gap-y-10 pt-4 pb-10 sm:pt-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-x-12"
         aria-labelledby="headline"
@@ -42,8 +19,8 @@
                 >Any copy tool.</strong
               >
               Check a transfer or a backup made with
-              <a href="../book/fileset/verify-other-tools.html">rsync, rclone</a>
-              or <a href="../book/fileset/verify-irsync.html">irsync</a>. You
+              <a href="/book/fileset/verify-other-tools.html">rsync, rclone</a>
+              or <a href="/book/fileset/verify-irsync.html">irsync</a>. You
               do not need irsync to use it.
             </li>
             <li>
@@ -51,7 +28,7 @@
                 >Bitrot.</strong
               >
               Check data in storage for
-              <a href="../book/fileset/bitrot.html">bytes that changed on disk</a>
+              <a href="/book/fileset/bitrot.html">bytes that changed on disk</a>
               without anyone writing to them.
             </li>
             <li>
@@ -59,7 +36,7 @@
                 >Its own code.</strong
               >
               What it records and checks shares
-              <a href="../book/fileset/introduction.html">no code with irsync</a>,
+              <a href="/book/fileset/introduction.html">no code with irsync</a>,
               so a check does not repeat a copy's mistakes.
             </li>
             <li>
@@ -68,18 +45,18 @@
               >
               Some differences, such as holes in
               sparse files, pass a check: the book
-              <a href="../book/fileset/how-it-works.html#what-fileset-cannot-catch">lists them</a>.
+              <a href="/book/fileset/how-it-works.html#what-fileset-cannot-catch">lists them</a>.
             </li>
           </ul>
           <p class="mt-6 flex flex-wrap gap-3">
             <a
               class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline"
-              href="../book/fileset/tutorial.html"
+              href="/book/fileset/tutorial.html"
               >Check your first copy</a
             >
             <a
               class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200"
-              href="../book/fileset/introduction.html"
+              href="/book/fileset/introduction.html"
               >Read the introduction</a
             >
           </p>
@@ -98,18 +75,18 @@
               >
               <h3 id="install" class="font-condensed text-label leading-7">Install</h3>
               <div class="cmd mt-2">
-                <pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap"><!-- versions:tail -->sh -s -- --beta<!-- /versions:tail --></span></span></pre>
+                <pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap">{{ v.main.tail }}</span></span></pre>
               </div>
               <div class="cmd mt-2">
-                <pre><span class="prompt">PS&gt;</span> <span class="copy"><!-- versions:ps -->&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta<!-- /versions:ps --></span></pre>
+                <pre><span class="prompt">PS&gt;</span> <span class="copy">{{ v.main.ps }}</span></pre>
               </div>
               <p class="mt-2 text-small text-muted">
                 Linux and macOS, then Windows in PowerShell. <code>fileset</code>
                 comes with irsync, so this installs both.
-                <a href="../book/fileset/introduction.html#install"
+                <a href="/book/fileset/introduction.html#install"
                   >Other ways to install</a
                 >, among them
-                <code>cargo install fileset<!-- versions:at -->@0.1.0-beta.11<!-- /versions:at --></code>.
+                <code>cargo install fileset{% if v.main.version %}@{{ v.main.version }}{% endif %}</code>.
               </p>
             </li>
             <li class="station">
@@ -141,26 +118,21 @@
               <p class="mt-2 text-small text-muted">
                 Lists every file that is missing, added or different, and
                 exits with 1 when it finds one.
-                <a href="../book/fileset/reference.html">Every command and option</a>.
+                <a href="/book/fileset/reference.html">Every command and option</a>.
               </p>
             </li>
           </ol>
-          <!-- versions:prerelease --><p
+          {% if v.main.prerelease %}<p
             class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
             role="note"
           >
-            <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
+            <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
             The command line may still change.
-            <a href="../book/reference/limitations.html">Known limitations</a>.
-          </p><!-- /versions:prerelease -->
+            <a href="/book/reference/limitations.html">Known limitations</a>.
+          </p>{% endif %}
         </section>
       </section>
-    </main>
+    </main>{% endblock %}
+{% block scripts %}{% include "parts/switcher-script.html" %}
 
-    <!-- part:footer -->
-
-    <!-- part:switcher-script -->
-
-    <!-- part:copy-script -->
-  </body>
-</html>
+    {% include "parts/copy-script.html" %}{% endblock %}

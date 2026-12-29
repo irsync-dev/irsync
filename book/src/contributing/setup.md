@@ -23,7 +23,7 @@ rustup, the toolchain with rustfmt and clippy, the musl target on Linux, the
 Rust targets of every platform `tools/ci.sh typecheck` checks, the
 nightly the fuzz targets build with, the `llvm-tools` component, uv, and
 cargo-nextest, cargo-deny, cargo-fuzz, cargo-llvm-cov, zizmor, dist,
-actionlint, shellcheck, mdbook, mdbook-d2, d2 and the pandoc that builds
+actionlint, shellcheck, mdbook, mdbook-d2, d2, Zola and the pandoc that builds
 the text man pages. The nightly
 is a large download, and only fuzzing and Miri need it. Those twelve tools
 are downloaded from their release pages and checked against SHA-256s kept

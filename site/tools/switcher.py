@@ -22,7 +22,7 @@ leaves dev/ out of irsync.org. With --local, for a build served on this
 machine (site/serve.sh), the links stay inside the build instead.
 
 The site's own pages (the landing page SITE_DIR/index.html, the 404 page
-and the tool pages such as fileset/index.html; see site/pages/) get the same
+and the others, such as fileset/index.html; see site/tools/pages.py) get the same
 switcher in their header, between its `<!-- switcher -->` markers, with
 links to each book's title page and the main version's channel ticked, as
 in /book/.
@@ -150,18 +150,18 @@ def landing(page_html, menu_html, name="index.html"):
 
 def own_pages(site_dir, books):
     """{path: `up`} for the site's own pages in SITE_DIR, those outside the
-    books (`books`): each HTML file at the top, and DIR/index.html of a
-    folder that is not a book, when it has the switcher markers. `up`
+    books (`books`), at any depth, that have the switcher markers. `up`
     leads from the page to the site's root, for a --local build; the 404
     page is served at any depth, so it gets "/"."""
     found = {}
-    for f in sorted([*site_dir.glob("*.html"), *site_dir.glob("*/index.html")]):
-        name = f.relative_to(site_dir).as_posix()
-        if f.parent != site_dir and f.parent.name in books:
+    for f in sorted(site_dir.rglob("*.html")):
+        path = f.relative_to(site_dir)
+        name = path.as_posix()
+        if path.parts[0] in books:
             continue
         # The landing page must have them; without, the build stops.
         if name == "index.html" or "<!-- switcher -->" in f.read_text(encoding="utf-8"):
-            found[name] = "/" if name == "404.html" else ("" if f.parent == site_dir else "../")
+            found[name] = "/" if name == "404.html" else "../" * (len(path.parts) - 1)
     return found
 
 
