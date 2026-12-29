@@ -637,20 +637,13 @@ fn long_path_name_keeps_long_names_and_needs_every_name() {
 }
 
 /// A short name set by hand, with no `~`, is spelled long. Needs admin
-/// rights to set it; skips without.
+/// rights to set it; skips without, and fails with `CI` set.
 #[test]
 fn long_path_name_expands_a_short_name_without_a_tilde() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("a long directory name");
     std::fs::create_dir_all(dir.join("in")).unwrap();
-    let set = std::process::Command::new("fsutil")
-        .args(["file", "setshortname"])
-        .arg(&dir)
-        .arg("NOTILDE")
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !set {
-        eprintln!("skipping: cannot set a short name here (needs admin rights)");
+    if !testutil::set_short_name(&dir, "NOTILDE") {
         return;
     }
     let long = long_path_name(&t.path().join("NOTILDE").join("in")).unwrap();

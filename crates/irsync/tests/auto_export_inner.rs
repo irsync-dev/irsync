@@ -368,7 +368,6 @@ async fn a_short_name_without_a_tilde_and_its_long_spelling_are_one_export() {
     let long = tmp.path().join("a long directory name");
     std::fs::create_dir_all(long.join("ro")).unwrap();
     if !common::set_short_name(&long, "NOTILDE") {
-        eprintln!("skipping: cannot set a short name here (needs admin rights)");
         return;
     }
     let short = tmp.path().join("NOTILDE");
