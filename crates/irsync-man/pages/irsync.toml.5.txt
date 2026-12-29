@@ -244,8 +244,9 @@ relay
   connect, and a sync runs only over a direct path; transfer lets syncs also
   run over n0's relays; disabled uses no relay (the lookups stay on); a URL is
   a relay of your own, and syncs may use it, but a sync that would land on
-  n0's relay is still stopped. default was renamed and is refused. Flag:
-  --relay.
+  n0's relay is still stopped. The client also looks for the daemon on that
+  relay, so with the same relay on both sides no lookup is needed. default was
+  renamed and is refused. Flag: --relay.
 
 direct_timeout
 
