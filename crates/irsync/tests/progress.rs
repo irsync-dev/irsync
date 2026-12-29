@@ -136,7 +136,8 @@ async fn verbose_lists_links() {
 
 /// `-v` lists a directory the receiver creates or whose attributes it
 /// changes, as rsync does, with a slash; the root is `./` (#440). `-i`
-/// shows its itemize line instead, and without `-v` nothing.
+/// shows its itemize line instead, a directory with a slash too (#1306),
+/// and without `-v` nothing.
 #[tokio::test]
 async fn verbose_lists_directories() {
     let events = || {
@@ -148,7 +149,7 @@ async fn verbose_lists_directories() {
     };
     for (v, itemize, want) in [
         (1, false, "./\na/\na/one\n"),
-        (1, true, ".d..t...... ./\ncd+++++++++ a\n"),
+        (1, true, ".d..t...... ./\ncd+++++++++ a/\n"),
         (0, false, ""),
     ] {
         let buf = Buf::default();

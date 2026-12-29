@@ -187,14 +187,14 @@ fn lines_name_a_source_directory_copied_itself() {
     let pulled = s.work.join("pulled");
     fs::create_dir_all(&pulled).unwrap();
 
-    // A directory below the root has no trailing slash in a `-i` line.
+    // A directory ends in a slash, as in rsync's `-i` (#1306).
     let named = [
         "lisbon/",
         "lisbon/a.jpg",
-        "lisbon/day1",
+        "lisbon/day1/",
         "lisbon/day1/c.jpg",
     ];
-    let contents = ["./", "a.jpg", "day1", "day1/c.jpg"];
+    let contents = ["./", "a.jpg", "day1/", "day1/c.jpg"];
     let push_to = s.remote("photos/new");
     let pulled_to = format!("{}/", pulled.display());
     // Not there yet, as the push's `new`: its root is itemized as made.
