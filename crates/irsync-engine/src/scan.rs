@@ -286,6 +286,28 @@ fn sort_children<T, E>(
     }
 }
 
+/// Why an entry could not be stat'ed.
+enum StatError {
+    /// The directory it is in could not be opened from the ones held open.
+    Way(std::io::Error),
+    /// The entry itself, in its directory held open.
+    Entry(std::io::Error),
+}
+
+/// An entry as stat'ed, with its change time.
+type Stated = (FileEntry, (i64, u32));
+
+/// What became of an entry the walk was to send.
+#[derive(PartialEq)]
+enum Sent {
+    /// Its entry went out.
+    Entry,
+    /// No entry: it has a gap, or lies below a directory that has.
+    Gap,
+    /// The receiver of the walk is gone.
+    Stop,
+}
+
 fn run_walk(
     mut root: PathBuf,
     anchor: Option<(PathBuf, RelPath)>,
@@ -338,54 +360,140 @@ fn run_walk(
     // A directory that turned out to be a symlink: nothing below it is
     // listed or named, and it has had its one gap.
     let blocked: RefCell<Option<RelPath>> = RefCell::new(None);
-    let lstat = |rel: &RelPath| -> std::io::Result<Option<(FileEntry, (i64, u32))>> {
+    let lstat = |rel: &RelPath| -> Result<Option<Stated>, StatError> {
         if rel.as_bytes().is_empty() && stat_prefix.as_bytes().is_empty() {
-            return lstat_entry_with_ctime(&root, rel).map(Some);
+            return lstat_entry_with_ctime(&root, rel)
+                .map(Some)
+                .map_err(StatError::Entry);
         }
         if blocked.borrow().as_ref().is_some_and(|b| is_below(rel, b)) {
             return Ok(None);
         }
         let key = join_rel(&stat_prefix, rel);
-        let (parent, name) = crate::fs::safe::split_last(&key)?;
+        let (parent, name) = crate::fs::safe::split_last(&key).map_err(StatError::Way)?;
         let mut dirs = dirs.borrow_mut();
         let dirs = dirs
             .as_mut()
-            .map_err(|e| std::io::Error::new(e.kind(), e.to_string()))?;
+            .map_err(|e| StatError::Way(std::io::Error::new(e.kind(), e.to_string())))?;
         let dir = match dirs.dir(&parent) {
             Ok(d) => d,
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
-                // The gap goes to the directory, not to what jwalk read
-                // through the link.
+            Err(e) => {
+                // The directory is a link now, or is not there: what
+                // jwalk read below it was read by path, maybe through a
+                // link. It has one gap, and nothing below it is named.
                 *blocked.borrow_mut() = Some(rel.parent());
-                return Err(e);
+                return Err(StatError::Way(e));
             }
-            Err(e) => return Err(e),
         };
-        crate::fs::meta::lstat_at(dir, &name, rel).map(Some)
+        crate::fs::meta::lstat_at(dir, &name, rel)
+            .map(Some)
+            .map_err(StatError::Entry)
     };
-    let send = |sum: &mut ScanSummary, rel: RelPath| -> bool {
+    // The names of the last directory asked about, as the directory held
+    // open lists them.
+    let listed: RefCell<Option<(RelPath, std::collections::HashSet<Vec<u8>>)>> = RefCell::new(None);
+    // Whether the directories held open have the name `rel`. jwalk reads
+    // names by path, so after a directory was swapped for a link it reads
+    // them through the link; a gap must not send such a name to the peer.
+    // A name that could not be stat'ed counts when its directory, listed
+    // through the one held open, has it.
+    let held = |rel: &RelPath, stat: bool| -> bool {
+        if rel.as_bytes().is_empty() {
+            return true;
+        }
+        let key = join_rel(&stat_prefix, rel);
+        let Ok((parent, name)) = crate::fs::safe::split_last(&key) else {
+            return false;
+        };
+        let mut dirs = dirs.borrow_mut();
+        let Ok(dir) = dirs
+            .as_mut()
+            .map_err(|_| ())
+            .and_then(|d| d.dir(&parent).map_err(|_| ()))
+        else {
+            return false;
+        };
+        if stat && dir.stat(&name).is_ok() {
+            return true;
+        }
+        let mut listed = listed.borrow_mut();
+        if listed.as_ref().is_none_or(|(p, _)| *p != parent) {
+            let names = dir.list().unwrap_or_default().into_iter().collect();
+            *listed = Some((parent, names));
+        }
+        listed
+            .as_ref()
+            .is_some_and(|(_, names)| names.contains(&name))
+    };
+    // `rel`, or the nearest directory above it that the directories held
+    // open have (the root at last).
+    let vouched = |rel: &RelPath| -> RelPath {
+        let mut p = rel.clone();
+        while !held(&p, true) {
+            p = p.parent();
+        }
+        p
+    };
+    // A gap for names that may not be the tree's: at the root, where a gap
+    // may stand anywhere, naming only `dir`, the directory they would be
+    // in. One for a run of them in the same directory.
+    let unnamed: RefCell<Option<RelPath>> = RefCell::new(None);
+    let unnamed_gap = |sum: &mut ScanSummary, dir: RelPath, what: &str| -> bool {
+        if unnamed.borrow().as_ref() == Some(&dir) {
+            return true;
+        }
+        let message = if dir.as_bytes().is_empty() {
+            what.to_string()
+        } else {
+            format!("{}: {what}", crate::fs::paths::escape_path(dir.as_bytes()))
+        };
+        *unnamed.borrow_mut() = Some(dir);
+        gap(sum, RelPath::root(), message)
+    };
+    // A gap for `rel` when the tree has that name, else one that does not
+    // name it.
+    let vouched_gap = |sum: &mut ScanSummary, rel: RelPath, message: String| -> bool {
+        let at = vouched(&rel);
+        if at == rel {
+            gap(sum, rel, message)
+        } else {
+            unnamed_gap(sum, at, &format!("entries could not be read: {message}"))
+        }
+    };
+    let send = |sum: &mut ScanSummary, rel: RelPath| -> Sent {
+        let went = |ok: bool| if ok { Sent::Gap } else { Sent::Stop };
         match lstat(&rel) {
-            Ok(None) => true,
+            Ok(None) => Sent::Gap,
             Ok(Some((entry, ctime))) => {
                 if !emit(ScanEvent::Entry(ScanItem {
                     path: rel,
                     entry,
                     ctime,
                 })) {
-                    return false;
+                    return Sent::Stop;
                 }
                 sum.entries += 1;
-                true
+                Sent::Entry
             }
-            Err(e)
-                if e.kind() == std::io::ErrorKind::InvalidInput && !rel.as_bytes().is_empty() =>
-            {
-                gap(sum, rel.parent(), e.to_string())
+            Err(StatError::Way(e) | StatError::Entry(e)) if rel.as_bytes().is_empty() => {
+                went(gap(sum, rel, e.to_string()))
             }
-            Err(e) => gap(sum, rel, e.to_string()),
+            // The gap goes to the directory, not to what jwalk read below it.
+            Err(StatError::Way(e)) => went(vouched_gap(sum, rel.parent(), e.to_string())),
+            Err(StatError::Entry(e)) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                went(gap(sum, rel.parent(), e.to_string()))
+            }
+            Err(StatError::Entry(e)) if held(&rel, false) => went(gap(sum, rel, e.to_string())),
+            // Not in the directory held open: gone since it was listed, or
+            // read through a link the directory was swapped for.
+            Err(StatError::Entry(_)) => went(unnamed_gap(
+                sum,
+                rel.parent(),
+                "an entry was gone before it could be read",
+            )),
         }
     };
-    if !send(&mut sum, RelPath::root()) || sum.incomplete {
+    if send(&mut sum, RelPath::root()) != Sent::Entry || sum.incomplete {
         // A root that cannot be stat'ed has its gap; the walk would only
         // report it again.
         return sum;
@@ -428,8 +536,21 @@ fn run_walk(
                 if filters.matches(&rel, e.file_type().is_dir()) == Verdict::Exclude {
                     return false;
                 }
+                if !e.file_type().is_dir() {
+                    return true;
+                }
                 // `--paranoid`'s clone folders, with everything below them.
-                !(e.file_type().is_dir() && is_clone_dir(&os_to_bytes(e.file_name())))
+                if is_clone_dir(&os_to_bytes(e.file_name())) {
+                    return false;
+                }
+                // A directory that is a link of a kind irsync does not
+                // copy (Windows: a reparse point std does not call a link)
+                // is kept but not walked: its entry is counted and left
+                // out of the listing, with no gap for what lies below.
+                if crate::platform::is_foreign_dir(&e.path()) {
+                    e.read_children = None;
+                }
+                true
             });
         });
 
@@ -455,11 +576,18 @@ fn run_walk(
                     .as_ref()
                     .and_then(|r| r.error())
                     .map(walk_reason);
-                if e.depth() > 0 && !send(&mut sum, rel.clone()) {
+                let sent = if e.depth() > 0 {
+                    send(&mut sum, rel.clone())
+                } else {
+                    Sent::Entry
+                };
+                if sent == Sent::Stop {
                     return sum;
                 }
-                // After the directory's own entry: everything below it is missing.
-                if let Some(err) = unread {
+                // After the directory's own entry: everything below it is
+                // missing. A directory that has no entry has its gap, or
+                // lies below one that has.
+                if let Some(err) = unread.filter(|_| sent == Sent::Entry) {
                     if !gap(&mut sum, rel, err) {
                         return sum;
                     }
@@ -470,7 +598,12 @@ fn run_walk(
                     .path()
                     .and_then(|p| rel_of(&root, p))
                     .unwrap_or_default();
-                if !gap(&mut sum, rel, walk_reason(&err)) {
+                if !rel.as_bytes().is_empty()
+                    && blocked.borrow().as_ref().is_some_and(|b| is_below(&rel, b))
+                {
+                    continue;
+                }
+                if !vouched_gap(&mut sum, rel, walk_reason(&err)) {
                     return sum;
                 }
             }
@@ -727,6 +860,68 @@ mod tests {
         assert_eq!(v, want);
         assert!(summary.incomplete);
         assert_eq!(summary.errors.len(), 2);
+    }
+
+    /// Names the walk read but the directory held open no longer has go
+    /// out in no gap: they may have been read through a link the directory
+    /// was swapped for, and a gap's path reaches the peer. Here they are
+    /// files and a directory deleted after the walk listed them, which
+    /// looks the same to it. One gap at the root names their directory.
+    #[tokio::test]
+    async fn names_gone_from_the_held_directory_are_in_no_gap() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        std::fs::create_dir_all(root.join("d/sub")).unwrap();
+        const FILES: usize = 2300;
+        for i in 0..FILES {
+            std::fs::write(root.join(format!("d/f{i:04}")), b"").unwrap();
+        }
+        std::fs::write(root.join("d/sub/inner"), b"").unwrap();
+        let (mut rx, summary) = walk(
+            root.clone(),
+            Arc::new(FilterSet::new(vec![])),
+            WalkOpts {
+                follow_root_symlink: false,
+                threads: 2,
+                max_depth: None,
+            },
+            None,
+        );
+        // Up to the first file: the walk has listed the directory, and
+        // soon waits for room in the channel, which nobody reads here.
+        loop {
+            match rx.recv().await.expect("the walk ended early") {
+                ScanEvent::Entry(i) if i.path.as_bytes().starts_with(b"d/f") => break,
+                _ => {}
+            }
+        }
+        const GONE_FROM: usize = 2000;
+        for i in GONE_FROM..FILES {
+            std::fs::remove_file(root.join(format!("d/f{i:04}"))).unwrap();
+        }
+        std::fs::remove_dir_all(root.join("d/sub")).unwrap();
+
+        let gone = |p: &[u8]| {
+            let p = String::from_utf8_lossy(p);
+            p.contains("sub") || p.contains("inner") || p.contains("d/f2")
+        };
+        let mut gaps = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ScanEvent::Entry(i) => assert!(!gone(i.path.as_bytes()), "{:?}", i.path),
+                ScanEvent::Gap { path, message } => gaps.push((path, message)),
+            }
+        }
+        let sum = summary.await.unwrap();
+        assert!(sum.incomplete);
+        assert_eq!(
+            gaps,
+            [(
+                RelPath::root(),
+                "d: an entry was gone before it could be read".to_string()
+            )]
+        );
+        assert_eq!(sum.errors, gaps);
     }
 
     /// The walk is listing a directory's files when the directory is

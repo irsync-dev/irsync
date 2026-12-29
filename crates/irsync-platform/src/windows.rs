@@ -799,7 +799,8 @@ impl Dir {
     /// Moves `name` (a link itself, never followed) to `to_name` in `to`,
     /// replacing what is there as Unix `rename` does: a file even if it is
     /// read-only or open elsewhere with delete sharing, an empty directory
-    /// with a directory. A directory with entries there is
+    /// with a directory (never with a junction or a directory symlink,
+    /// [`Cause::IsADirectory`]). A directory with entries there is
     /// [`Cause::NotEmpty`], a directory for a file [`Cause::IsADirectory`],
     /// a file for a directory [`Cause::NotADirectory`], and a destination
     /// open elsewhere without delete sharing [`Cause::InUse`].
@@ -1959,6 +1960,15 @@ pub fn is_builtin_exclude(name: &[u8]) -> bool {
     [&b"System Volume Information"[..], b"$RECYCLE.BIN"]
         .iter()
         .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Whether `path`, which a listing gave as a directory, is a reparse
+/// point that is no symlink ([`Kind::Other`]): a cloud folder or a ProjFS
+/// folder, whose tag does not make it a link to std. A walk must not go
+/// down into one: nothing below it is listed, and the directory itself is
+/// counted as a link irsync does not copy.
+pub fn is_foreign_dir(path: &Path) -> bool {
+    lstat(path).is_ok_and(|st| st.kind == Kind::Other)
 }
 
 /// Whether the directory `root` is the top of a volume, where

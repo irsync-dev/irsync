@@ -480,6 +480,40 @@ fn rename_of_and_over_directories() {
     assert!(t.outside.join("keep").is_file());
 }
 
+/// A junction and a directory symlink are directories to Windows, and a
+/// directory replaces an empty directory. A link does not, as on Unix,
+/// where `rename` refuses a symlink over any directory: the directory
+/// stays, and so does the link.
+#[test]
+fn a_directory_link_never_replaces_a_directory() {
+    let t = Tree::new();
+    let d = t.dir();
+    d.create_dir(b"empty", 0).unwrap();
+    d.create_dir(b"full", 0).unwrap();
+    drop(d.open_dir(b"full").unwrap().open_file(b"x", NEW).unwrap());
+    testutil::junction(&t.outside, &t.root.join("j")).unwrap();
+    let mut links = vec![(&b"j"[..], Kind::Other)];
+    if testutil::symlinks_available() {
+        testutil::symlink(&t.outside, &t.root.join("s")).unwrap();
+        links.push((b"s", Kind::Symlink));
+    } else {
+        eprintln!("skipping: the directory symlink half (this process may not make symlinks)");
+    }
+    for (link, kind) in links {
+        for over in [&b"empty"[..], b"full"] {
+            assert_eq!(
+                cause_of(d.rename(link, &d, over)),
+                Cause::IsADirectory,
+                "{link:?} over {over:?}"
+            );
+            assert_eq!(d.stat(over).unwrap().kind, Kind::Dir);
+            assert_eq!(d.stat(link).unwrap().kind, kind);
+        }
+    }
+    assert_eq!(d.open_dir(b"full").unwrap().list().unwrap(), [b("x")]);
+    assert!(t.outside.join("keep").is_file());
+}
+
 #[test]
 fn bad_names_are_refused_and_long_ones_end_at_255_units() {
     let t = Tree::new();
@@ -671,6 +705,15 @@ fn roots_and_paths() {
     // `lstat` describes a final link; `open_read_nofollow` refuses one.
     assert_eq!(lstat(&t.root.join("j")).unwrap().kind, Kind::Other);
     assert_eq!(lstat(&t.root).unwrap().kind, Kind::Dir);
+    // A reparse point that is no link is a directory to std, and one a
+    // walk must not go down into.
+    let cloud = t.outside.join("cloud");
+    testutil::foreign_reparse_dir(&cloud).unwrap();
+    assert!(std::fs::symlink_metadata(&cloud).unwrap().is_dir());
+    assert_eq!(lstat(&cloud).unwrap().kind, Kind::Other);
+    assert!(is_foreign_dir(&cloud));
+    assert!(!is_foreign_dir(&t.root));
+    assert!(!is_foreign_dir(&t.root.join("missing")));
     assert_eq!(
         lstat(&t.root.join("f")).unwrap(),
         t.dir().stat(b"f").unwrap()

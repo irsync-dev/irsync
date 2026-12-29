@@ -235,7 +235,10 @@ pub(super) fn spawn_listing_reader<M: InMsg>(
 /// - a child the walk could not read (a walk error naming it): in its
 ///   place among its siblings (`scan::sort_children`);
 /// - a walk error with no path inside the root: at the root (empty path),
-///   anywhere.
+///   anywhere;
+/// - a name the directory held open does not have (gone since it was
+///   listed, or read through a link the directory was swapped for): at the
+///   root, anywhere, naming only its directory in the message.
 ///
 /// So an entry must come after the last path listed or named by a gap, and
 /// a gap at or after it, or at the root. A gap at the root says entries may
