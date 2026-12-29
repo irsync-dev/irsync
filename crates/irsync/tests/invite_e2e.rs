@@ -25,12 +25,13 @@ fn ok(home: &Path, args: &[&str]) -> String {
 const REFUSED: &str = "the server refused this invite code";
 
 struct Setup {
-    _dir: tempfile::TempDir,
     daemon: BinaryDaemon,
     dir: PathBuf,
     server: PathBuf,
     /// A client with `admin = "rw"` as `granted`, which saved the server as `myserver`.
     admin: PathBuf,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 impl Setup {

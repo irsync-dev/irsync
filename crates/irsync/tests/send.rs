@@ -58,11 +58,12 @@ fn receive(server: iroh::endpoint::Connection, total: u64) -> tokio::task::JoinH
 
 struct Fixture {
     root: tempfile::TempDir,
-    _state: tempfile::TempDir,
     hasher: Arc<Hasher>,
     client: iroh::endpoint::Connection,
     server: iroh::endpoint::Connection,
     _eps: (iroh::Endpoint, iroh::Endpoint),
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _state: tempfile::TempDir,
 }
 
 async fn fixture() -> Fixture {

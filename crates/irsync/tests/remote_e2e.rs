@@ -27,11 +27,12 @@ fn ok(home: &Path, args: &[&str]) -> String {
 }
 
 struct Setup {
-    _dir: tempfile::TempDir,
     daemon: BinaryDaemon,
     server: PathBuf,
     client: PathBuf,
     client_id: String,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 /// A running daemon, and a client that has saved it as `myserver`. The
@@ -709,6 +710,9 @@ fn an_unreadable_source_folder_prints_only_irsync_lines() {
     );
     let list = irsync(&s.client, &["-r", "myserver:photos/"]);
     set_mode(&locked, 0o755).unwrap();
+    // The copy has the mode too, and with it the temporary folder could not
+    // be removed.
+    set_mode(&dst.join("locked/foo"), 0o755).unwrap();
     for (what, o) in [("pull", &pull), ("list", &list)] {
         let err = stderr(o);
         assert_eq!(o.status.code(), Some(23), "{what}: {err}");

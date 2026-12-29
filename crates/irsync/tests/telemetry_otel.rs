@@ -182,12 +182,13 @@ fn serve(conn: TcpStream, log: &Mutex<Vec<String>>) {
 
 /// A daemon exporting `m1` and `m2` (each holding nothing yet) to the client.
 struct Setup {
-    _dir: tempfile::TempDir,
     _daemon: common::BinaryDaemon,
     tmp: std::path::PathBuf,
     client: std::path::PathBuf,
     id: String,
     address: String,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 fn run(home: &Path, args: &[&str]) -> Output {

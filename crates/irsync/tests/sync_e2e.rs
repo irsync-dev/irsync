@@ -438,6 +438,9 @@ async fn unreadable_source_subdir_exits_23() {
 
             let out = h.run(&opts, flow).await;
             set_mode(&src.join("locked"), 0o755).unwrap();
+            // The copy has the mode too, and with it the temporary folder
+            // could not be removed.
+            set_mode(&h.dst(flow).join("locked"), 0o755).unwrap();
             let out = out.unwrap();
 
             assert!(
@@ -732,7 +735,9 @@ async fn all_paths_push_then_resume_uses_index() {
             client,
             export: tempfile::tempdir().unwrap(),
             local: tempfile::tempdir().unwrap(),
-            client_state: tempfile::tempdir().unwrap(),
+            client_state: irsync_engine::platform::testdir::until_test_ends(
+                tempfile::tempdir().unwrap(),
+            ),
         };
         mixed_tree(h.local.path());
         let mut hello = Harness::hello(Flow::Push);

@@ -67,9 +67,10 @@ fn session(id: u8, path: &str, age_days: i64) -> SessionRow {
 }
 
 struct Fixture {
-    _state: tempfile::TempDir,
     root: tempfile::TempDir,
     ix: irsync_engine::index::IndexHandle,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _state: tempfile::TempDir,
 }
 
 fn fixture() -> Fixture {

@@ -12,6 +12,9 @@
 
 pub mod mounts;
 pub mod paths;
+/// Helpers for tests, in this crate and in others.
+#[doc(hidden)]
+pub mod testdir;
 pub mod wtf8;
 
 #[cfg(unix)]

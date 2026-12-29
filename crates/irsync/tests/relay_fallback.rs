@@ -50,7 +50,7 @@ struct Rig {
     client: Endpoint,
     export: tempfile::TempDir,
     local: tempfile::TempDir,
-    client_state: tempfile::TempDir,
+    client_state: irsync_engine::platform::testdir::TestDir,
 }
 
 /// An endpoint on the test relay and on `board`, and its port there. A
@@ -137,7 +137,9 @@ impl Rig {
             client,
             export,
             local: tempfile::tempdir().unwrap(),
-            client_state: tempfile::tempdir().unwrap(),
+            client_state: irsync_engine::platform::testdir::until_test_ends(
+                tempfile::tempdir().unwrap(),
+            ),
         }
     }
 

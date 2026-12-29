@@ -28,7 +28,6 @@ fn ok(home: &Path, args: &[&str]) -> String {
 /// A server home with the rw export `photos` granted to the client, and a
 /// work directory for the client's files.
 struct Setup {
-    _dir: tempfile::TempDir,
     _daemon: common::BinaryDaemon,
     server: PathBuf,
     client: PathBuf,
@@ -37,6 +36,8 @@ struct Setup {
     work: PathBuf,
     daemon_id: String,
     address: String,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 fn setup() -> Setup {

@@ -42,9 +42,10 @@ fn piece<'a>(data: &'a [u8], cl: &FileDigest, idx: usize) -> &'a [u8] {
 }
 
 struct Env {
-    _tmp: tempfile::TempDir,
     root: PathBuf,
     index: IndexHandle,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _tmp: tempfile::TempDir,
 }
 
 fn env() -> Env {

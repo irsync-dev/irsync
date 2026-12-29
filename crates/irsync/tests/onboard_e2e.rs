@@ -40,7 +40,12 @@ fn free_port() -> u16 {
     const SPAN: u16 = 12_000;
     static NEXT: AtomicU16 = AtomicU16::new(0);
     static HELD: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
-    let dir = std::env::temp_dir().join("irsync-test-ports");
+    // tools/ci.sh names the folder: its runs have a temporary folder each, and
+    // the locks must be shared by all of them.
+    let dir = std::env::var_os("IRSYNC_TEST_PORTS_DIR").map_or_else(
+        || std::env::temp_dir().join("irsync-test-ports"),
+        PathBuf::from,
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let start = (std::process::id() % u32::from(SPAN)) as u16;
     for _ in 0..SPAN {

@@ -2362,7 +2362,7 @@ pub(super) struct TestCtx {
     /// The other end of `ctx.conn`.
     pub _peer: Connection,
     pub _endpoints: (iroh::Endpoint, iroh::Endpoint),
-    pub _dirs: (tempfile::TempDir, tempfile::TempDir),
+    pub _dirs: (tempfile::TempDir, crate::platform::testdir::TestDir),
 }
 
 #[cfg(all(test, feature = "test-hooks", feature = "netsim"))]
@@ -2445,6 +2445,7 @@ pub(super) async fn test_ctx_with(
         async { b.accept().await.unwrap().await.unwrap() },
     );
     let (root, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let state = crate::platform::testdir::until_test_ends(state);
     let index = crate::index::Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
