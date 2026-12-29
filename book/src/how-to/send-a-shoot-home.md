@@ -117,23 +117,24 @@ Again, `added=0 deleted=0 changed=0` means that the copy is good.
 **If you cannot log in,** let irsync compare the two copies from the laptop:
 
 ```sh
-irsync -ac --stats ~/Photos/lisbon myserver:photos/
+irsync -acni ~/Photos/lisbon myserver:photos/
 ```
 
 ```powershell
-irsync -ac --stats $HOME\Photos\lisbon myserver:photos/
+irsync -acni $HOME\Photos\lisbon myserver:photos/
 ```
 
-It reads every photo on both sides again and repairs what differs. Look for this
-line:
+It reads every photo on both sides again and changes nothing (`-n`). For each
+photo whose copy at home differs, it prints a line like this one:
 
 ```text
-Number of regular files transferred: 0
+<fc........ lisbon/IMG_0412.jpg
 ```
 
-`0` means both copies were the same. With any other number, run it once more:
-it should say `0` then. Here irsync checks its own work, so run
-`fileset` on the server as well when you are home.
+No lines means both copies are the same. If it lists photos, send them again
+with the same command without `n`, `irsync -aci`, then compare once more: it
+should list nothing then. Here irsync checks its own work, so run `fileset` on
+the server as well when you are home.
 
 ## 4. Wipe the card
 
