@@ -12,14 +12,14 @@ someone promotes.
 
 | Path | What it holds |
 | --- | --- |
-| [`site/pages/`](../../../site/pages) | The pages: [`index.html`](../../../site/pages/index.html), the landing page, and [`404.html`](../../../site/pages/404.html), served for an unknown URL outside `/book/`. Each holds only its own content (see [The pages and their parts](#the-pages-and-their-parts)). |
-| [`site/parts/`](../../../site/parts) | What every page shares: the lines of its `<head>`, its header and its footer. |
-| [`site/dist/`](../../../site/dist) | The page at dist.irsync.org, built with the same parts (see [The page at dist.irsync.org](#the-page-at-distirsyncorg)). |
+| [`site/irsync.org`](../../../site/irsync.org) | The site's own pages, as a [Zola](https://www.getzola.org/) site: its settings (`zola.toml`) and one Markdown file per page in `content/` (see [The pages](#the-pages)). |
+| [`site/theme`](../../../site/theme) | What irsync.org and dist.irsync.org share: the templates, with the lines of the `<head>`, the header and the footer. |
+| [`site/dist.irsync.org`](../../../site/dist.irsync.org) | The page at dist.irsync.org, a Zola site of its own on the same templates (see [The page at dist.irsync.org](#the-page-at-distirsyncorg)). |
 | [`site/favicon.svg`](../../../site/favicon.svg), [`robots.txt`](../../../site/robots.txt), [`_headers`](../../../site/_headers), [`_redirects`](../../../site/_redirects), [`install.sh`](../../../site/install.sh), [`install.ps1`](../../../site/install.ps1) | The files served next to the pages, copied as they are. |
 | [`tailwind.css`](../../../site/tailwind.css) | The pages' stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`parts.py`](../../../site/tools/parts.py) (see [The pages and their parts](#the-pages-and-their-parts)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`pages.py`](../../../site/tools/pages.py) (see [The pages](#the-pages)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
@@ -78,50 +78,70 @@ single-mode yellow kept for the beta warning only.
 - **The route.** The steps under Get started are stations on one aqua line
   (the `station` utility); keep it for content that really is a sequence.
 
-## The pages and their parts
+## The pages
 
-Every page of the project has the same `<head>` lines (the icon, the font
-preloads, the stylesheet), the same header and the same footer. They are
-written once, in [`site/parts/`](../../../site/parts), and a page in
-[`site/pages/`](../../../site/pages) names each where it goes, on a line of its own:
+[Zola](https://www.getzola.org/documentation/), a static site generator,
+builds the pages outside the books: it puts Markdown files into templates.
+There are two Zola sites, [`site/irsync.org`](../../../site/irsync.org) and
+[`site/dist.irsync.org`](../../../site/dist.irsync.org). Both use the templates in
+[`site/theme`](../../../site/theme), so the head, the header and the footer are written once.
+Why it is built this way is in
+[ADR-0073](../../../docs/adr/ADR-0073-zola-sites.md).
 
-```html
-    <!-- part:header -->
+**To add a page,** write `site/irsync.org/content/NAME.md`. It is served at
+`/NAME/`:
+
+```markdown
++++
+title = "The page's title"
+description = "One sentence, for search engines and link cards."
++++
+The text, in Markdown.
 ```
 
-The build ([`parts.py`](../../../site/tools/parts.py)) puts
-[`site/parts/header.html`](../../../site/parts/header.html) there, indented as the marker was.
-`site/pages/NAME.html` is served at `/NAME/`; `index.html` and
-`404.html` stay at the top. The pages are the landing page, `fileset`,
-`filegen` and the 404 page. A link from the header to a page carries
-`{{current:NAME}}`, which becomes `aria-current="page"` on that page, so
-the header shows where the reader is. [`copy-script.html`](../../../site/parts/copy-script.html)
-gives each command on a terminal strip its copy button.
+The lines between the `+++` are the page's settings. A page without a
+`template` line gets [`page.html`](../../../site/theme/templates/page.html), which shows its title and its text.
+The landing page, `fileset` and `filegen` have a layout of their own: their
+Markdown file holds only the settings, and the page itself is the template it
+names, such as [`index.html`](../../../site/theme/templates/index.html). The 404 page is
+[`404.html`](../../../site/theme/templates/404.html).
 
-A part links from the site root, written `{{root}}`, never from the page:
-the pages sit at different depths, and the 404 page answers for any
-address. The build fills in `/`. A page writes its own links as before,
-relative to where it is served, and never uses `{{root}}`.
+**Links.** Link to another page as `[fileset](@/fileset.md)`, and to the book
+as `[Known limitations](/book/reference/limitations)`. Zola gives a link of the
+first kind its full address, `https://irsync.org/fileset/`. Staging serves the
+same files, so the build makes it `/fileset/` (`local_links` in
+[`pages.py`](../../../site/tools/pages.py)). The canonical link, the link card's address and
+`sitemap.xml` keep the full one, also on staging.
 
-The build stops when a page names a part that does not exist, when no page
-uses a part, and when a `{{...}}` is left over. A page opened straight
-from the repository has no header or footer: look at the pages with
-`site/serve.sh`.
+**The templates.** [`base.html`](../../../site/theme/templates/base.html) is the frame of every page, and the parts it
+includes are in [`site/theme/templates/parts`](../../../site/theme/templates/parts). A part writes a link to the site as
+`{{ config.extra.root }}book/` and a file the page loads as
+`{{ config.extra.assets }}style.css`, because the two sites are served from
+different hosts; both values are in each site's `zola.toml`. The header marks
+the page the reader is on with `aria-current="page"`.
+[`copy-script.html`](../../../site/theme/templates/parts/copy-script.html) gives each command on a terminal strip its
+copy button.
+
+The build ([`pages.py`](../../../site/tools/pages.py)) runs Zola on a copy of each site under
+`target/site-zola/`, with `site/theme/` in it as its theme and the release
+versions in `versions.json`. So `zola serve` does not work in `site/` itself:
+look at the pages with `site/serve.sh`. A broken `@/` link, or a page that
+would replace another file of the build, stops the build.
 
 ### The page at dist.irsync.org
 
-[`site/dist/index.html`](../../../site/dist/index.html) is the page of the apt and dnf repositories. It
-shares the parts and the stylesheet, but is served from another host, so
-the build gives its parts the root `https://irsync.org/` and loads its
-stylesheet, fonts and icon from next to the page (`{{assets}}`, empty
-there; `/` on irsync.org). [`dist_page.py`](../../../site/tools/dist_page.py) writes it once per channel,
-with that channel's apt line and dnf file (`<!-- dist:channel -->` and
-`<!-- dist:repo -->`) and the beta badge and note for a beta or an alpha.
+[`dist.html`](../../../site/theme/templates/dist.html) is the page of the apt and dnf repositories. It is served
+from another host, so its links start at `https://irsync.org/`, and its
+stylesheet, fonts and icon sit next to it. The build runs Zola once per
+channel, with that channel's apt line and dnf file and the beta badge and note
+for a beta or an alpha.
 `site/build.sh` puts the copies in `target/site-dist/CHANNEL/`, next to
 the site, and `site/build.sh --dist` builds only them, without the
 books. `check.py --dist target/site-dist` checks their links to irsync.org
 against the build. How the release puts the page online is in
-"The page at dist.irsync.org" in [Releasing](releasing.md).
+"The page at dist.irsync.org" in [Releasing](releasing.md). The release takes
+this one page only: a second one needs a change to
+[`repo_page.py`](../../../packaging/repo_page.py) too.
 
 ## The release versions
 
@@ -166,22 +186,22 @@ The page looks nothing up in the browser.
   it. For a release that is being built, it is the day its version came
   onto the branch.
 
-[`index.html`](../../../site/pages/index.html) and the header
-([`header.html`](../../../site/parts/header.html)) mark the places the build fills in with comment pairs,
-`<!-- versions:NAME -->` and `<!-- /versions:NAME -->`: `lines` (the
-version lines), `tail` (the end of the install command), `ps` (the Windows
-install command), `prerelease` (the badge and the note, dropped once there
-is a stable), and `channel` and `Channel` (the channel's name inside
-those), and `at` (`@` and the main version, for a `cargo install`
-command: cargo picks no beta on its own). Each page holds the regions that
-`PAGES` in [`versions.py`](../../../site/tools/versions.py) gives it, each as often as it says; a
-page not named there holds only the badge, from the header. Opened straight from the repository, the page shows no versions. The markup of a version line is
-in [`versions.py`](../../../site/tools/versions.py); [`tailwind.css`](../../../site/tailwind.css) reads its classes from there.
+The build hands the versions to the templates as `versions.json` (`data` in
+[`versions.py`](../../../site/tools/versions.py)), and a template reads it:
 
-The build stops with an error when a marker is missing from a page, when a
-page holds one it should not, or
-when the checkout has no release tags. Fetch them with
-`git fetch --tags`.
+```text
+{% set v = load_data(path="versions.json") %}
+curl ... https://irsync.org/install.sh | {{ v.main.tail }}
+```
+
+`v.main` is the main version: its `channel` and `version`, the end of the
+install command (`tail`), the Windows install command (`ps`), and
+`prerelease`, true for a beta or an alpha: the badge and the note show only
+then. `v.shown` lists the version lines. A `cargo install` command names the
+version (`@{{ v.main.version }}`), because cargo picks no beta on its own.
+
+The build stops with an error when the checkout has no release tags. Fetch
+them with `git fetch --tags`.
 
 ## The books
 
@@ -277,14 +297,13 @@ keeps the `#anchor` when the link stays on the same page. A plain
 `mdbook build book` or `mdbook serve book` has no switcher.
 
 The site's own pages (the landing page, the 404 page and the tool pages,
-all from `site/pages/`) have the same switcher in their header, in
+all in [`site/irsync.org/`](../../../site/irsync.org)) have the same switcher in their header, in
 parentheses after "Documentation". [`switcher.py`](../../../site/tools/switcher.py) writes it between the
-`<!-- switcher -->` markers in the header ([`header.html`](../../../site/parts/header.html)) of every page of the
+`<!-- switcher -->` markers in the header ([`header.html`](../../../site/theme/templates/parts/header.html)) of every page of the
 build outside the books that has them, with links to each book's title
 page and the main version's channel ticked, as in `/book/`. The build
 copies [`switcher.js`](../../../book/theme/switcher.js) to the site's root, and each page loads it with the
-[`switcher-script.html`](../../../site/parts/switcher-script.html) part. Opened straight from the repository, or on
-dist.irsync.org, which has no books, the page has no switcher.
+[`switcher-script.html`](../../../site/theme/templates/parts/switcher-script.html) part. dist.irsync.org has no books, so its page has no switcher.
 
 Each of these pages remembers the book picked there for the browser tab
 (`sessionStorage`). Back on the page, the button names that book, it is
@@ -348,9 +367,9 @@ landing page's footer and from [`CONTRIBUTING.md`](../../../CONTRIBUTING.md): co
 
 ## Building
 
-The build needs mdbook, mdbook-d2 and d2 (for the [diagrams](#diagrams)),
-Python 3 and Node.js with npm. It reads the release
-versions from git, so it needs a checkout with the release tags. mdbook and d2 must be the
+The build needs Zola (for [the pages](#the-pages)), mdbook, mdbook-d2 and d2
+(for the [diagrams](#diagrams)), Python 3 and Node.js with npm. It reads the release
+versions from git, so it needs a checkout with the release tags. Zola, mdbook and d2 must be the
 versions CI builds the site with, so the pages come out the same everywhere;
 the build stops on any other. [`dev-setup.sh`](../../../tools/dev-setup.sh) installs those versions:
 
@@ -358,13 +377,15 @@ the build stops on any other. [`dev-setup.sh`](../../../tools/dev-setup.sh) inst
 site/build.sh
 ```
 
+It works on Linux, macOS and x86_64 Windows. CI builds on x86_64 Linux only.
+FreeBSD and Windows on arm64 have no download of Zola, and building the site
+is not supported there.
+
 It empties `target/site/`, generates the token CSS for both, builds the
 books into `target/site/book/`, `target/site/beta/` and so on, copies the files served next to the pages into `target/site/`,
-puts the pages together from [`site/pages/`](../../../site/pages) and [`site/parts/`](../../../site/parts),
-writes the release versions into them
+builds [the pages](#the-pages) with the release versions in them
 and compiles [`tailwind.css`](../../../site/tailwind.css) into `target/site/style.css`. Tailwind
-keeps only the classes that the pages, their parts and the
-version lines in [`versions.py`](../../../site/tools/versions.py) use. The
+keeps only the classes that the templates and the pages use. The
 Tailwind CLI, daisyUI and the fonts (`@fontsource/barlow`,
 `@fontsource/barlow-semi-condensed`, `@fontsource/atkinson-hyperlegible-next`
 and `@fontsource/jetbrains-mono`) come from `site/node_modules/` (git-ignored);
@@ -555,7 +576,8 @@ It enforces five things:
   relative link into `dev/` from a page outside it. Other external links
   are not fetched. This covers the landing page and all five books, and
   the links to the two sites in [`README.md`](../../../README.md) and [`SECURITY.md`](../../../SECURITY.md), which
-  GitHub shows (`REPO_DOCS` in [`check.py`](../../../site/tools/check.py)).
+  GitHub shows (`REPO_DOCS` in [`check.py`](../../../site/tools/check.py)). It also covers the address each page gives
+  for link cards (`og:url`) and those in `sitemap.xml`.
 - **No `.html` addresses.** No link inside the built site ends in `.html`
   (see [Addresses without `.html`](#addresses-without-html)).
 - **No fonts but the site's own.** No font file and no `fonts/` directory
@@ -572,7 +594,8 @@ It enforces five things:
   lists in `--help`, of the top-level command or a subcommand. A command
   that the help hides, such as `irsync verify-signature`, counts once a
   page uses it: the checker asks for that command's own `--help`. The book
-  in the working tree (the source of `/dev/`), the pages in [`site/pages/`](../../../site/pages) and
+  in the working tree (the source of `/dev/`), the templates and pages of the
+  site and
   [`README.md`](../../../README.md) are checked. A released book's flags are not: that would
   need that release's irsync.
 
@@ -828,7 +851,7 @@ curl -I https://irsync.org/nope
 
 The first line of each answer should read `HTTP/2 404`. With
 `not_found_handling` set to `404-page` in [`wrangler.jsonc`](../../../site/wrangler.jsonc), Cloudflare
-serves [`404.html`](../../../site/pages/404.html) with that status for any path that is not a file.
+serves `404.html` with that status for any path that is not a file.
 
 ## The chat address
 

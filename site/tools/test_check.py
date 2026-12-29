@@ -7,7 +7,8 @@ import contextlib
 import io
 
 from check import (check_doc_links, check_flags, check_fonts, check_html_links, check_links,
-                   check_moved, cli_flags, documented_commands, main)
+                   check_moved, check_sitemap, cli_flags, documented_commands, main,
+                   site_sources)
 
 
 def write(root, rel, text):
@@ -36,7 +37,39 @@ class TmpCase(unittest.TestCase):
         self.d = Path(self._tmp.name)
 
 
+class SitemapTests(TmpCase):
+    def sitemap(self, *refs):
+        write(self.d, "sitemap.xml", "".join(f"<url><loc>{r}</loc></url>" for r in refs))
+        return check_sitemap(self.d)
+
+    def test_its_pages_are_there(self):
+        write(self.d, "index.html", "x")
+        write(self.d, "fileset/index.html", "x")
+        self.assertEqual(self.sitemap("https://irsync.org/", "https://irsync.org/fileset/"), [])
+
+    def test_problems(self):
+        self.assertEqual(check_sitemap(self.d), ["sitemap.xml: no such file"])
+        write(self.d, "index.html", "x")
+        self.assertEqual(self.sitemap(), ["sitemap.xml: names no page"])
+        self.assertEqual(len(self.sitemap("https://irsync.org/nope/")), 1)
+        self.assertEqual(self.sitemap("https://dev.irsync.org/"),
+                         ["sitemap.xml: https://dev.irsync.org/: not on https://irsync.org"])
+
+
+class SourcesTests(TmpCase):
+    def test_no_pages_stops_the_check(self):
+        write(self.d, "site/theme/templates/index.html", "x")
+        with self.assertRaisesRegex(SystemExit, "have they moved"):
+            site_sources(self.d)
+        page = write(self.d, "site/irsync.org/content/a/b.md", "x")
+        self.assertIn(page, site_sources(self.d))
+
+
 class LinkTests(TmpCase):
+    def test_the_address_for_link_cards_is_checked(self):
+        write(self.d, "index.html", '<meta property="og:url" content="https://irsync.org/nope/" />')
+        self.assertEqual(len(check_links(self.d)), 1)
+
     def test_missing_file_is_reported(self):
         write(self.d, "a.html", '<a href="b.html">b</a>')
         self.assertEqual(len(check_links(self.d)), 1)

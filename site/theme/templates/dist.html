@@ -1,27 +1,9 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <title>irsync packages for apt and dnf</title>
-    <meta
-      name="description"
-      content="The signed apt and dnf repositories of irsync, and the commands that set them up on Debian, Ubuntu, Fedora and RHEL."
-    />
-    <!-- The page at dist.irsync.org. site/build.py --dist builds it once per
-         channel (site/tools/dist_page.py): the commands are for that
-         channel, and the beta badge and note show only for a beta or an
-         alpha. The release copies the one of the most stable channel that
-         has a package into the packages repo (packaging/repo_page.py). Its
-         stylesheet, fonts and icon sit next to it; its links go to
-         irsync.org. -->
-    <!-- part:head -->
-  </head>
-  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
-    <!-- part:header -->
-
-    <main class="max-w-[46em] pt-4 pb-10 sm:pt-6">
+{% extends "base.html" %}
+{# The page of dist.irsync.org. site/build.py --dist builds it once per
+   channel: the commands are for that channel, and the beta note shows only for
+   a beta or an alpha. The release copies the one of the most stable channel
+   that has a package into the packages repo (packaging/repo_page.py). #}
+{% block main %}{% set v = load_data(path="versions.json") %}<main class="max-w-[46em] pt-4 pb-10 sm:pt-6">
       <h1 id="headline" class="max-w-[18ch] text-display">Install irsync with apt or dnf</h1>
       <p class="mt-4 max-w-[36em] text-lede">
         Signed packages for Debian, Ubuntu, Fedora and RHEL, on x86_64 and
@@ -30,24 +12,24 @@
         releases arrive with your system's updates.
         <a href="https://irsync.org/book/introduction#install">Other ways to install</a>.
       </p>
-      <!-- versions:prerelease --><p
+      {% if v.main.prerelease %}<p
         class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
         role="note"
       >
-        <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
+        <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
         There is no stable release yet, so the commands below use the
-        <!-- versions:channel -->beta<!-- /versions:channel --> channel. It gets the stable release too, once that
+        {{ v.main.channel }} channel. It gets the stable release too, once that
         is out. The command line and the protocol may still change: keep a
         backup.
         <a href="https://irsync.org/book/reference/limitations">Known limitations</a>.
-      </p><!-- /versions:prerelease -->
+      </p>{% endif %}
 
       <section class="mt-10" aria-labelledby="apt">
         <h2 id="apt" class="text-lede leading-tight">Debian, Ubuntu</h2>
         <div class="cmd mt-3">
             <pre><span class="prompt">$</span> <span class="copy">sudo install -d /etc/apt/keyrings</span>
 <span class="prompt">$</span> <span class="copy">sudo curl -fsSL https://dist.irsync.org/irsync.gpg -o /etc/apt/keyrings/irsync.gpg</span>
-<span class="prompt">$</span> <span class="copy">echo "deb [signed-by=/etc/apt/keyrings/irsync.gpg] https://dist.irsync.org/apt <!-- dist:channel -->beta<!-- /dist:channel --> main" \
+<span class="prompt">$</span> <span class="copy">echo "deb [signed-by=/etc/apt/keyrings/irsync.gpg] https://dist.irsync.org/apt {{ v.main.channel }} main" \
   | sudo tee /etc/apt/sources.list.d/irsync.list</span>
 <span class="prompt">$</span> <span class="copy">sudo apt update</span>
 <span class="prompt">$</span> <span class="copy">sudo apt install irsync</span></pre>
@@ -57,7 +39,7 @@
       <section class="mt-10" aria-labelledby="dnf">
         <h2 id="dnf" class="text-lede leading-tight">Fedora, RHEL</h2>
         <div class="cmd mt-3">
-            <pre><span class="prompt">$</span> <span class="copy">sudo curl -fsSL https://dist.irsync.org/<!-- dist:repo -->irsync-beta.repo<!-- /dist:repo --> -o /etc/yum.repos.d/<!-- dist:repo -->irsync-beta.repo<!-- /dist:repo --></span>
+            <pre><span class="prompt">$</span> <span class="copy">sudo curl -fsSL https://dist.irsync.org/irsync{% if v.main.channel != "stable" %}-{{ v.main.channel }}{% endif %}.repo -o /etc/yum.repos.d/irsync{% if v.main.channel != "stable" %}-{{ v.main.channel }}{% endif %}.repo</span>
 <span class="prompt">$</span> <span class="copy">sudo dnf install irsync</span></pre>
           </div>
       </section>
@@ -100,10 +82,5 @@
           once, when you add the repository.
         </p>
       </section>
-    </main>
-
-    <!-- part:footer -->
-
-    <!-- part:copy-script -->
-  </body>
-</html>
+    </main>{% endblock %}
+{% block scripts %}{% include "parts/copy-script.html" %}{% endblock %}

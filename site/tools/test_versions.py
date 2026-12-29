@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import parts
 import versions
 from versions import Shown
 
@@ -266,155 +265,34 @@ class NewestTests(unittest.TestCase):
             {"stable": "1.0.0", "beta": "0.9.0-beta.10", "alpha": "0.1.0-alpha.4"})
 
 
-# The pages as the build puts them together, parts and all (parts.py).
-PAGES = parts.build(ROOT / "site/pages", ROOT / "site/parts", "/")
-INDEX = PAGES["index.html"]
+class DataTests(unittest.TestCase):
+    """What the templates read. The pages themselves: test_pages.py."""
 
+    def test_beta(self):
+        self.assertEqual(versions.data([Shown("beta", "0.1.0-beta.5", "2026-11-09")]), {
+            "main": {"channel": "beta", "version": "0.1.0-beta.5", "prerelease": True,
+                     "tail": "sh -s -- --beta",
+                     "ps": "& ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta"},
+            "shown": [{"channel": "beta", "version": "0.1.0-beta.5", "date": "9 Nov 2026",
+                       "tail": "sh -s -- --beta"}]})
 
-class RenderTests(unittest.TestCase):
-    def page(self, *vs):
-        return versions.render(INDEX, versions.pick({v: "2026-11-19" for v in vs}))
+    def test_the_first_is_the_main_version(self):
+        got = versions.data([Shown("stable", "1.0.0", D), Shown("alpha", "1.1.0-alpha.1", D)])
+        self.assertEqual(got["main"], {"channel": "stable", "version": "1.0.0", "prerelease": False,
+                                       "tail": "sh", "ps": "irm https://irsync.org/install.ps1 | iex"})
+        self.assertEqual([s["tail"] for s in got["shown"]], ["sh", "sh -s -- --alpha"])
 
-    def test_beta_only(self):
-        out = self.page("0.1.0-beta.5", "0.1.0-alpha.4")
-        self.assertIn('<strong class="font-semibold"><a class="text-muted" href="beta/">Beta</a></strong> '
-                      '<span class="version" data-tail="sh -s -- --beta">0.1.0-beta.5</span> '
-                      '<span>· <a class="text-muted" '
-                      'href="https://github.com/irsync-dev/irsync/releases/tag/v0.1.0-beta.5">'
-                      '19 Nov 2026</a></span>', out)
-        self.assertEqual(out.count('class="version"'), 1)
-        self.assertIn('id="install-tail">sh -s -- --beta</span>', out)
-        self.assertIn('&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1))) -Beta<',
-                      out)
-        self.assertIn(">beta</span", out)        # the badge
-        self.assertIn("Beta.</strong>", out)     # the note
-        self.assertNotIn("versions:", out)       # no marker survives
+    def test_nothing_released_installs_like_a_stable(self):
+        got = versions.data([])
+        self.assertEqual(got, {"main": {"channel": "", "version": "", "prerelease": False, "tail": "sh",
+                                        "ps": "irm https://irsync.org/install.ps1 | iex"}, "shown": []})
 
-    def test_stable_with_newer_beta_and_alpha(self):
-        out = self.page("0.1.2", "0.2.0-beta.1", "0.3.0-alpha.1")
-        order = [out.index(v) for v in (">0.1.2<", ">0.2.0-beta.1<", ">0.3.0-alpha.1<")]
-        self.assertEqual(order, sorted(order))
-        self.assertIn('href="stable/">Stable</a></strong> '
-                      '<span class="version" data-tail="sh">0.1.2<', out)
-        self.assertIn('data-tail="sh -s -- --beta">0.2.0-beta.1<', out)
-        self.assertIn('data-tail="sh -s -- --alpha">0.3.0-alpha.1<', out)
-        self.assertIn('id="install-tail">sh</span>', out)
-        self.assertIn('>irm https://irsync.org/install.ps1 | iex<', out)
-        self.assertNotIn('role="note"', out)
-        self.assertNotIn("bg-signal", out)       # the badge is gone
-        self.assertNotIn("versions:", out)
-
-    def test_links(self):
-        out = self.page("0.1.2", "0.2.0-beta.1")
-        self.assertIn('<a class="text-muted" href="stable/">Stable</a>', out)
-        self.assertIn('<a class="text-muted" href="beta/">Beta</a>', out)
-        self.assertIn('href="https://github.com/irsync-dev/irsync/releases/tag/v0.1.2">19 Nov 2026</a>', out)
-        self.assertIn('href="https://github.com/irsync-dev/irsync/releases/tag/v0.2.0-beta.1">', out)
-
-    def test_alpha_only(self):
-        out = self.page("0.1.0-alpha.4")
-        self.assertIn('id="install-tail">sh -s -- --alpha</span>', out)
-        self.assertIn('install.ps1))) -Alpha<', out)
-        self.assertIn(">alpha</span", out)
-        self.assertIn("Alpha.</strong>", out)
-
-    def test_nothing_released(self):
-        out = self.page()
-        self.assertNotIn('class="version"', out)
-        self.assertIn('id="install-tail">sh</span>', out)
-        self.assertIn('>irm https://irsync.org/install.ps1 | iex<', out)
-        self.assertNotIn('role="note"', out)
-        self.assertNotIn("bg-signal", out)
-
-    def test_single_digit_day(self):
-        out = versions.render(INDEX, versions.pick({"1.0.0": "2027-03-03"}))
-        self.assertIn(">3 Mar 2027</a>", out)
-
-    def test_the_rest_of_the_page_is_untouched(self):
-        out = self.page("0.1.0-beta.5")
-        self.assertIn("Resilient file sync over any network", out)
-        self.assertIn('<h3 id="install"', out)
-        self.assertIn("https://irsync.org/install.sh | ", out)
-
-    def test_missing_marker_fails(self):
-        for name in ["lines", "tail", "ps", "prerelease", "channel", "Channel"]:
-            broken = INDEX.replace(f"<!-- versions:{name} -->", "")
-            with self.assertRaisesRegex(versions.VersionsError, f"marker {name} not found"):
-                versions.render(broken, [])
-
-    def test_damaged_prerelease_marker_fails(self):
-        # The badge and the note each have a region. Losing one marker must not
-        # pass: with a stable out, one region would swallow the page between.
-        stable = versions.pick({"1.0.0": "2027-03-03"})
-        beta = versions.pick({"0.1.0-beta.5": "2026-11-19"})
-        first_close = INDEX.replace("<!-- /versions:prerelease -->", "", 1)
-        first_open = INDEX.replace("<!-- versions:prerelease -->", "", 1)
-        badge_unmarked = first_close.replace("<!-- versions:prerelease -->", "", 1)
-        for broken in (first_close, first_open, badge_unmarked):
-            for shown in (stable, beta, []):
-                with self.assertRaisesRegex(versions.VersionsError, "marker prerelease"):
-                    versions.render(broken, shown)
-
-    def test_other_pages_get_the_badge(self):
-        beta = versions.pick({"0.1.0-beta.5": "2026-11-19"})
-        out = versions.render(PAGES["404.html"], beta, versions.HEADER, "404.html")
-        self.assertIn(">beta</span", out)
-        self.assertNotIn("versions:", out)
-        out = versions.render(PAGES["404.html"], versions.pick({"1.0.0": "2027-03-03"}),
-                              versions.HEADER, "404.html")
-        self.assertNotIn("bg-signal", out)
-
-    def test_each_page_has_its_regions(self):
-        beta = versions.pick({"0.1.0-beta.5": "2026-11-19"})
-        for name, html in PAGES.items():
-            src = name if "/" not in name else name.split("/")[0] + ".html"
-            with self.subTest(src):
-                out = versions.render(html, beta, versions.PAGES.get(src, versions.HEADER), src)
-                self.assertNotIn("versions:", out)
-        out = versions.render(PAGES["filegen/index.html"], beta, versions.PAGES["filegen.html"])
-        self.assertIn("cargo install filegen@0.1.0-beta.5<", out)
-        out = versions.render(PAGES["filegen/index.html"], [], versions.PAGES["filegen.html"])
-        self.assertIn("cargo install filegen<", out)
-
-    def test_a_region_the_page_should_not_have_fails(self):
-        with self.assertRaisesRegex(versions.VersionsError, "x.html: .*versions:tail.* not a region"):
-            versions.render(PAGES["404.html"] + "<!-- versions:tail -->x<!-- /versions:tail -->",
-                            [], versions.HEADER, "x.html")
-
-    def test_a_marker_too_many_fails(self):
-        doubled = INDEX.replace("</main>", "<!-- versions:tail -->x<!-- /versions:tail --></main>")
-        with self.assertRaisesRegex(versions.VersionsError, "marker tail found 2 times, expected 1"):
-            versions.render(doubled, [])
+    def test_a_channel_alone(self):
+        self.assertEqual([(c, versions.channel_data(c)["main"]["prerelease"]) for c in versions.CHANNELS],
+                         [(c, c != "stable") for c in versions.CHANNELS])
 
 
 class CliTests(RepoCase):
-    def index(self):
-        page = self.repo / "index.html"
-        page.write_text(INDEX, encoding="utf-8")
-        return page
-
-    def run_tool(self, out, env=None):
-        return subprocess.run(
-            [sys.executable, str(TOOL), "render", str(self.repo), str(self.index()), str(out)],
-            env=env, capture_output=True, text=True)
-
-    def test_writes_utf8_whatever_the_locale(self):
-        self.commit("0.1.0-beta.5", "2026-11-19T12:00:00+00:00")
-        self.git("tag", "v0.1.0-beta.5")
-        out = self.repo / "out.html"
-        env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
-        r = self.run_tool(out, env=env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('<span>· <a class="text-muted"', out.read_text(encoding="utf-8"))
-
-    def test_writes_the_page(self):
-        self.commit("0.1.0-beta.5", "2026-11-19T12:00:00+00:00")
-        self.git("tag", "v0.1.0-beta.5")
-        out = self.repo / "out.html"
-        r = self.run_tool(out)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(">0.1.0-beta.5<", out.read_text())
-
     def test_books_prints_the_list(self):
         self.commit("0.1.0-beta.5", "2026-11-19T12:00:00+00:00")
         self.git("tag", "v0.1.0-beta.5")
@@ -441,13 +319,10 @@ class CliTests(RepoCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1], f"dev - {sha} -")
 
-    def test_no_tags_exits_1_and_writes_nothing(self):
+    def test_no_tags_is_an_error(self):
         self.commit("0.1.0-beta.5", "2026-11-19T12:00:00+00:00")
-        out = self.repo / "out.html"
-        r = self.run_tool(out)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("versions.py: no release tags", r.stderr)
-        self.assertFalse(out.exists())
+        with self.assertRaisesRegex(versions.VersionsError, "no release tags"):
+            versions.from_git(self.repo)
 
 
 class PagesTests(RepoCase):

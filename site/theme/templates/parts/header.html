@@ -1,3 +1,7 @@
+{% set v = load_data(path="versions.json") %}
+{# The address of this page, to mark it in the header. The 404 page has none,
+   and on dist.irsync.org these links lead to another site. #}
+{% if config.extra.root == "/" %}{% set here = current_path | default(value="") %}{% else %}{% set here = "" %}{% endif %}
 <header>
   <nav
     aria-label="Site"
@@ -6,29 +10,27 @@
     <p class="flex items-center gap-3">
       <a
         class="-my-2 inline-flex items-center gap-2 py-2 text-heading leading-none font-semibold text-base-content no-underline"
-        href="{{root}}"{{current:index}}
+        href="{{ config.extra.root }}"{% if here == "/" %} aria-current="page"{% endif %}
         ><svg class="size-[0.9em] flex-none text-aqua" viewBox="0 0 32 32" aria-hidden="true"><path d="M13.2 18.8 21 11" stroke="currentColor" stroke-width="4" fill="none" /><circle cx="8.5" cy="23.5" r="5.5" fill="none" stroke="currentColor" stroke-width="4" /><circle cx="23.5" cy="8.5" r="7.5" fill="currentColor" /></svg>irsync</a
       >
-      <!-- The build fills the marked regions from the release versions
-           in git (site/tools/versions.py). The badge shows only while
-           there is no stable release. -->
-      <!-- versions:prerelease --><span
+      {# Only while there is no stable release. #}
+      {% if v.main.prerelease %}<span
         class="rounded-selector bg-signal px-2 py-0.5 text-small leading-tight font-semibold text-on-signal"
-        ><!-- versions:channel -->beta<!-- /versions:channel --></span
-      ><!-- /versions:prerelease -->
+        >{{ v.main.channel }}</span
+      >{% endif %}
     </p>
     <ul class="flex flex-wrap gap-x-6 gap-y-1 text-label">
       <li>
         <a
           class="-my-3 inline-block py-3 text-base-content no-underline hover:underline aria-[current=page]:underline"
-          href="{{root}}fileset/"{{current:fileset}}
+          href="{{ config.extra.root }}fileset/"{% if here == "/fileset/" %} aria-current="page"{% endif %}
           >fileset</a
         >
       </li>
       <li>
         <a
           class="-my-3 inline-block py-3 text-base-content no-underline hover:underline aria-[current=page]:underline"
-          href="{{root}}filegen/"{{current:filegen}}
+          href="{{ config.extra.root }}filegen/"{% if here == "/filegen/" %} aria-current="page"{% endif %}
           >filegen</a
         >
       </li>
@@ -36,11 +38,11 @@
         <a
           id="docs-link"
           class="-my-3 inline-block py-3 text-base-content no-underline hover:underline"
-          href="{{root}}book/"
+          href="{{ config.extra.root }}book/"
           >Documentation</a
         >
-        <!-- On the landing page, the build puts the version switcher
-             here, as in the book's top bar (site/tools/switcher.py). -->
+        {# The build puts the version switcher here, once the books are
+           built (site/tools/switcher.py). dist.irsync.org has none. #}
         <!-- switcher --><!-- /switcher -->
       </li>
       <li>

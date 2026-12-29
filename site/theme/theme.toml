@@ -1,0 +1,3 @@
+# What irsync.org and dist.irsync.org share (ADR-0073-zola-sites). site/build.py
+# copies this folder into the working copy of each site, as its Zola theme.
+name = "irsync"

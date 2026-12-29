@@ -3,8 +3,8 @@
 # requires-python = "==3.15.*"
 # dependencies = []
 # ///
-"""Build the site: the pages (/, /fileset/, /filegen/ and the 404 page), and
-the book once per release channel: /book/ (the main version), /stable/,
+"""Build the site: its own pages (site/irsync.org/, built with Zola), and the
+book once per release channel: /book/ (the main version), /stable/,
 /beta/, /alpha/ and /dev/ (this working tree). See "The books" in
 book/src/contributing/website.md. The page of dist.irsync.org goes next to
 it, into OUT-dist/CHANNEL/; with --dist, the build makes only that.
@@ -28,7 +28,8 @@ SITE = os.path.join(ROOT, "site")
 TOOLS = os.path.join(SITE, "tools")
 sys.path.insert(0, TOOLS)
 import book_tools  # noqa: E402
-import parts  # noqa: E402
+import pages  # noqa: E402
+import versions  # noqa: E402
 
 # The web fonts of the landing page and the book: Barlow for headings, labels
 # and the release versions, Atkinson Hyperlegible Next for running text,
@@ -127,11 +128,12 @@ def tokens():
 
 def build_dist(out):
     """The page of dist.irsync.org into OUT/CHANNEL/, once per channel, each
-    with its stylesheet, fonts and icon (site/tools/dist_page.py). No books:
-    the release builds this alone, without mdbook."""
+    with its stylesheet, fonts and icon (site/tools/pages.py). No books: the
+    release builds this alone, without mdbook, d2 or the git history."""
+    zola = book_tools.check_zola(ROOT)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    tool("dist_page.py", os.path.join(SITE, "dist"), os.path.join(SITE, "parts"), out)
+    pages.build_dist(ROOT, zola, out)
     shared = os.path.join(out, ".shared")
     os.makedirs(shared)
     stylesheet(shared)
@@ -146,11 +148,9 @@ def build_dist(out):
 
 
 def build(out, local):
-    try:
-        mdbook = book_tools.check_mdbook(ROOT)
-        book_tools.check_d2(ROOT)
-    except book_tools.ToolError as e:
-        raise Fail(f"site/build.sh: {e}") from None
+    zola = book_tools.check_zola(ROOT)
+    mdbook = book_tools.check_mdbook(ROOT)
+    book_tools.check_d2(ROOT)
 
     tokens()
 
@@ -164,11 +164,11 @@ def build(out, local):
     # theme, and the pages of its version's commit (of this working tree for
     # VERSION -), which label_book.py labels with the version. Nothing under
     # book/ is changed.
-    versions = os.path.join(out, "VERSIONS")
-    with open(versions, "w") as f:
+    listed = os.path.join(out, "VERSIONS")
+    with open(listed, "w") as f:
         tool("versions.py", "books", ROOT, stdout=f)
     books = os.path.join(ROOT, "target", "site-books")
-    with open(versions) as f:
+    with open(listed) as f:
         lines = [line.split() for line in f if line.strip()]
     for path, version, commit, state in lines:
         work = os.path.join(books, path)
@@ -202,15 +202,8 @@ def build(out, local):
     for name in ("robots.txt", "_headers", "_redirects", "install.sh", "install.ps1",
                  "favicon.svg"):
         shutil.copy(os.path.join(SITE, name), out)
-    # The pages: each of site/pages/ with the shared parts of site/parts/ put
-    # in (parts.py), then the release versions from git written in, the
-    # regions each page has (PAGES in versions.py).
-    tool("parts.py", os.path.join(SITE, "pages"), os.path.join(SITE, "parts"), "/", out)
-    for name in sorted(os.listdir(os.path.join(SITE, "pages"))):
-        if not name.endswith(".html"):
-            continue
-        page = os.path.join(out, parts.out_path(name))
-        tool("versions.py", "render", "--page", name, ROOT, page, page)
+    # The site's own pages, with the release versions from git.
+    pages.build_site(ROOT, zola, versions.pick(versions.from_git(ROOT)), out)
 
     # The version switcher in every book's top bar and in the header of the
     # site's own pages.
@@ -243,11 +236,12 @@ def main(argv):
     a = p.parse_args(argv)
     try:
         if a.dist:
+            book_tools.check_zola(ROOT)
             tokens()
             build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
         else:
             build(out_dir(a.out), a.local)
-    except (Fail, OSError) as e:
+    except (Fail, OSError, book_tools.ToolError, pages.PagesError, versions.VersionsError) as e:
         print(e if isinstance(e, Fail) else f"site/build.sh: {e}", file=sys.stderr)
         return 1
     return 0

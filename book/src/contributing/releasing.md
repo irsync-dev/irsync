@@ -1010,10 +1010,10 @@ writes the page (below) into it, copies [`irsync.repo`](../../../packaging/repo/
 (for apt).
 
 **The page at dist.irsync.org.** It is built like the pages of irsync.org,
-from [`site/dist/index.html`](../../../site/dist/index.html) and the shared parts, with the same stylesheet
-(ADR-0063): `site/build.sh --dist` builds it once per channel into
+with Zola, from [`dist.html`](../../../site/theme/templates/dist.html) and the shared templates, with the same stylesheet
+(ADR-0063, ADR-0073): `site/build.sh --dist` builds it once per channel into
 `target/site-dist/CHANNEL/`, each copy with its stylesheet, fonts and icon
-(see "The pages and their parts" in [The website](website.md)). The commands are for the
+(see "The pages" in [The website](website.md)). The commands are for the
 channel, so they switch from beta to stable with the first stable
 release, and the beta note goes away.
 
@@ -1512,6 +1512,6 @@ key may see signature errors on those files.
 
 The README, the book's introduction and the fileset introduction list the
 ways to install, and what the install script does and how to uninstall.
-Keep the three in step. The apt and dnf commands are in [`site/dist/index.html`](../../../site/dist/index.html)
+Keep the three in step. The apt and dnf commands are in [`dist.html`](../../../site/theme/templates/dist.html)
 (the page at `dist.irsync.org`). If you change them there, change them in
 the docs too.

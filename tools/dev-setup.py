@@ -15,7 +15,7 @@ rust-toolchain.toml with rustfmt and clippy, the musl targets on Linux, the
 targets tools/ci.sh typecheck checks (tools/typecheck-targets), the nightly
 from fuzz/rust-toolchain.toml, the llvm-tools component, and cargo-nextest, cargo-deny,
 cargo-fuzz, cargo-llvm-cov, zizmor, dist, actionlint, shellcheck, mdbook,
-mdbook-d2, d2, dx (Linux and macOS) and the pandoc that builds the text
+mdbook-d2, d2, Zola, dx (Linux and macOS) and the pandoc that builds the text
 man pages. Those thirteen
 are downloaded
 from their release pages and checked against SHA-256s kept here; cargo
@@ -200,6 +200,22 @@ D2_SHA256 = {
     "macos-arm64": "d36b9d028b62578224aae55c102a1919ef9dc77fb404723e488456aebafa676b",
     "windows-amd64": "a6a0c400a561bd10d4cecea772a3f61b301314ff5b22714de36a1073e50a2440",
     "windows-arm64": "48f9d0223d96d818316d22219870cccf2db93cd68e488103b29142ac89319b2d",
+}
+
+# Zola, which builds the pages of irsync.org and dist.irsync.org. Not on
+# crates.io: the release archive, with zola at its top, is downloaded, checked
+# against the SHA-256 below and put next to the cargo tools. There is none for
+# FreeBSD or Windows on arm64, where building the site is not supported
+# (ADR-0073-zola-sites). To move to a new version, change ZOLA_VERSION in
+# site.yml and packages.yml, and take these lines from the release page (each
+# asset's sha256); tools/tests/test_dev_setup.py holds them together.
+ZOLA_PIN = "0.23.6"
+ZOLA_SHA256 = {
+    "x86_64-unknown-linux-musl": "7d77a4220a4f699cba2fc0e0c7859f780e887e269159ad4fab90e11ea16c906f",
+    "aarch64-unknown-linux-gnu": "266448fffbf7c7004ca399d0e76dd699541771096d8a42aede98cebe2a029d02",
+    "x86_64-apple-darwin": "79a4d0ab51a4d863c068e6e594c6fce36f0aa17429a414ea63066f5910d14460",
+    "aarch64-apple-darwin": "cbffbd29b3f59c3f52633507c8cb945a7a02d8b1399b43b235f5932912297aa3",
+    "x86_64-pc-windows-msvc": "79179284f816febc281adbedb27189806cf22f83e8be4d0fca6835fbeeb09587",
 }
 
 # dx, Dioxus's build tool, for tools/build-web-app.sh: it builds the web
@@ -751,6 +767,29 @@ def install_d2():
                       f"d2-v{D2_PIN}-{plat}.tar.gz", want, f"d2-v{D2_PIN}/bin/{exe('d2')}") == 0
 
 
+def zola_plat():
+    """Zola's name for this machine, as in its archives; "" where it has none."""
+    cpu = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine())
+    plat = {("Linux", "x86_64"): "x86_64-unknown-linux-musl",
+            ("Linux", "aarch64"): "aarch64-unknown-linux-gnu",
+            ("Darwin", "x86_64"): "x86_64-apple-darwin",
+            ("Darwin", "aarch64"): "aarch64-apple-darwin",
+            ("Windows", "x86_64"): "x86_64-pc-windows-msvc"}.get((OS, cpu), "")
+    return plat
+
+
+def install_zola():
+    """Returns False if it cannot install; the caller reports."""
+    plat = zola_plat()
+    want = ZOLA_SHA256.get(plat)
+    if not want:
+        return False
+    ext = "zip" if OS == "Windows" else "tar.gz"
+    return fetch_tool("zola", ZOLA_PIN, plat,
+                      f"https://github.com/getzola/zola/releases/download/v{ZOLA_PIN}/"
+                      f"zola-v{ZOLA_PIN}-{plat}.{ext}", want, exe("zola")) == 0
+
+
 def install_dx():
     """Returns False if it cannot install; the caller reports."""
     plat = tool_target()
@@ -1009,6 +1048,18 @@ def release_tools(rust_ready):
             d2_fetched = True
         d2_v = tool_version("d2 --version")
     pinned_tool("d2", D2_PIN, d2_v, d2_fetched, "to draw the book's diagrams, also for release builds", d2_how)
+
+    # It prints "zola 0.23.6".
+    zola_how = ("tools/dev-setup.sh" if ZOLA_SHA256.get(zola_plat())
+                else "Zola has no download for this system, and building the site is not supported on it")
+    zola_v = tool_version("zola --version")
+    zola_fetched = False
+    if zola_v != ZOLA_PIN and not check_only:
+        # As for the cargo tools: not again when it is there and PATH hides it.
+        if version_in_cargo_bin(exe("zola"), "--version") == ZOLA_PIN or install_zola():
+            zola_fetched = True
+        zola_v = tool_version("zola --version")
+    pinned_tool("zola", ZOLA_PIN, zola_v, zola_fetched, "to build the site", zola_how)
 
     # dx builds the web admin panel; only where that is built.
     if OS in ("Linux", "Darwin"):

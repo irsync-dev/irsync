@@ -150,7 +150,7 @@ underline or a thicker rule, never as a lift or a glow. The one shadow in
 the system belongs to the version menu, which really does float above the
 page. The landing page and the book share one set of tokens
 (`site/tokens.json`), and so does the page at dist.irsync.org
-(`site/dist/`), built with the same parts and stylesheet as irsync.org's
+(`site/dist.irsync.org/`), built with the same templates and stylesheet as irsync.org's
 pages. So the manual
 looks the same from its cover to its last reference page. Light and dark
 follow the reader's system setting on the landing page and dist.irsync.org,
@@ -330,7 +330,7 @@ button that copies the install command of its channel.
 
 ### Navigation
 Every page of the site has the same header and footer, written once in
-`site/parts/` (see "The pages and their parts" in
+`site/theme/templates/parts/` (see "The pages" in
 `book/src/contributing/website.md`). The header: the logo mark in aqua and "irsync" in Barlow 600 at the
 headline size, then Barlow labels in ink with no underline, underlined on
 hover. The version switcher sits in parentheses after "Documentation", in

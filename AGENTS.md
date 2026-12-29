@@ -310,8 +310,8 @@ A test and the release gate both refuse a version without its section
 
 `tools/dev-setup.sh` installs the Rust tooling (rustup, toolchain, the
 nightly in `fuzz/rust-toolchain.toml`, uv, cargo-nextest, cargo-deny,
-cargo-fuzz, cargo-llvm-cov, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck and
-d2, at CI's
+cargo-fuzz, cargo-llvm-cov, zizmor, dist, mdbook, mdbook-d2), actionlint, shellcheck,
+d2 and Zola, at CI's
 versions, and checks the system tools; `tools/dev-setup.sh --check` only
 reports. The shell script only gets uv, then runs `tools/dev-setup.py`,
 which does the rest. On Windows it runs in Git Bash and checks only what

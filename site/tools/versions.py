@@ -2,7 +2,8 @@
 """The release versions on the landing page.
 
 Works out which irsync versions the landing page shows, one per release
-channel, and writes them into the page when the site is built.
+channel, for the templates of the site's pages (data, below). The promote job
+of site.yml runs this file alone, so it imports nothing of the repository.
 
 A version is `X.Y.Z` (stable), `X.Y.Z-beta.N` (beta) or `X.Y.Z-alpha.N`
 (alpha); anything else is not a release and is ignored. Of each channel
@@ -35,29 +36,16 @@ _WORKSPACE_VERSION = re.compile(
 
 # How the install command on the page ends, by the channel it installs.
 _TAIL = {"stable": "sh", "beta": "sh -s -- --beta", "alpha": "sh -s -- --alpha"}
-# The Windows install command, by channel, HTML-escaped. A flag needs the
+# The Windows install command, by channel. A flag needs the
 # script-block form: irm | iex passes none.
-_PS_BLOCK = "&amp; ([scriptblock]::Create((irm https://irsync.org/install.ps1)))"
+_PS_BLOCK = "& ([scriptblock]::Create((irm https://irsync.org/install.ps1)))"
 _PS = {"stable": "irm https://irsync.org/install.ps1 | iex",
        "beta": _PS_BLOCK + " -Beta", "alpha": _PS_BLOCK + " -Alpha"}
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-# One version on the page. The label links to the channel's book, the date
-# to the release on GitHub (that page appears when the release is
-# published). The script in index.html turns span.version into a button that
-# copies the install command ending in data-tail. Tailwind reads the classes
-# from this file (@source in site/tailwind.css).
-_RELEASE_URL = "https://github.com/irsync-dev/irsync/releases/tag/v{version}"
-_LINE = (
-    '<span class="inline-flex items-baseline gap-x-1.5 font-condensed font-normal whitespace-nowrap">'
-    '<strong class="font-semibold"><a class="text-muted" href="{channel}/">{label}</a></strong> '
-    '<span class="version" data-tail="{tail}">{version}</span> '
-    '<span>· <a class="text-muted" href="' + _RELEASE_URL + '">{date}</a></span></span>'
-)
-
 
 class VersionsError(Exception):
-    """The versions cannot be worked out, or the page cannot be filled."""
+    """The versions cannot be worked out, or a build cannot be read."""
 
 
 # One version on the page. `date` is an ISO day, YYYY-MM-DD.
@@ -304,93 +292,41 @@ def unpublished(text):
     return out
 
 
-# How often each region is on the page. prerelease: the badge and the note.
-# The landing page has them all; the other pages only the badge in the
-# header (site/parts/header.html).
-LANDING = {"lines": 1, "tail": 1, "ps": 1, "channel": 1, "Channel": 1, "prerelease": 2}
-HEADER = {"channel": 1, "prerelease": 1}
-# The regions of each page in site/pages/ that has more than the header;
-# any other page has HEADER. The badge and the beta note make prerelease 2.
-PAGES = {
-    "index.html": LANDING,
-    "fileset.html": {"tail": 1, "ps": 1, "at": 1, "channel": 1, "Channel": 1, "prerelease": 2},
-    "filegen.html": {"at": 1, "channel": 1, "Channel": 1, "prerelease": 2},
-}
-
-
-def _fill(html, name, fill, regions, page):
-    """Replace every `versions:NAME` region of `html`, markers included.
-
-    `fill` gets what the region holds and returns what takes its place. The
-    page must hold the region as often as `regions` says, with every marker
-    paired: a lost marker would let one region run on to the next one's end.
-    """
-    opening, closing = f"<!-- versions:{name} -->", f"<!-- /versions:{name} -->"
-    n = html.count(opening)
-    if n == 0:
-        raise VersionsError(f"{page}: marker {name} not found")
-    if n != regions[name] or html.count(closing) != n:
-        raise VersionsError(
-            f"{page}: marker {name} found {n} times, expected {regions[name]}, "
-            f"with {html.count(closing)} closing")
-    region = re.compile(re.escape(opening) + "(.*?)" + re.escape(closing), re.DOTALL)
-    html, done = region.subn(lambda m: fill(m.group(1)), html)
-    if done != n:
-        raise VersionsError(f"{page}: marker {name} is not paired up")
-    return html
-
-
 def _day(iso):
     year, month, day = iso.split("-")
     return f"{int(day)} {_MONTHS[int(month) - 1]} {year}"
 
 
-def render(html, shown, regions=LANDING, page="site/pages/index.html"):
-    """The page `html` with its `versions:` regions filled in: those of
-    `regions` (LANDING or HEADER), each as often as it says, and no other.
+def _main(channel, version):
+    """The main version, as the templates read it. `channel` is "" before any
+    release: then the install commands are those of a stable."""
+    return {"channel": channel, "version": version, "prerelease": channel in ("beta", "alpha"),
+            "tail": _TAIL[channel or "stable"], "ps": _PS[channel or "stable"]}
 
-    lines       one line per shown version
-    tail        the end of the install command, for the main version
-    ps          the Windows install command, for the main version
-    at          @ and the main version, for `cargo install NAME@VERSION`:
-                cargo picks no beta on its own; empty before any release
-    prerelease  kept while the main version is a beta or an alpha, else dropped
-    channel     the main version's channel, inside a prerelease region
-    Channel     the same, capitalised
+
+def data(shown):
+    """The versions.json of irsync.org's pages (site/tools/pages.py), from
+    what `pick` found.
+
+    main        the main version: its channel, version, whether it is a beta
+                or an alpha (prerelease), the end of its install command
+                (tail) and its Windows install command (ps)
+    shown       every version to show, with its channel, date and tail
     """
-    main = shown[0].channel if shown else None
-    pre = main in ("beta", "alpha")
-    lines = "".join(
-        _LINE.format(channel=s.channel, label=s.channel.capitalize(), tail=_TAIL[s.channel],
-                     version=s.version, date=_day(s.date))
-        for s in shown)
-    # The names are checked on the whole page first: a dropped prerelease
-    # region takes its channel markers with it.
-    fills = {"lines": lambda _: lines,
-             "tail": lambda _: _TAIL.get(main, "sh"),
-             "ps": lambda _: _PS.get(main, _PS["stable"]),
-             "at": lambda _: f"@{shown[0].version}" if shown else "",
-             "channel": lambda _: main if pre else "",
-             "Channel": lambda _: main.capitalize() if pre else "",
-             "prerelease": lambda inner: inner if pre else ""}
-    for name, fill in fills.items():
-        if name in regions:
-            html = _fill(html, name, fill, regions, page)
-    left = re.search(r"<!-- /?versions:\w+ -->", html)
-    if left:
-        raise VersionsError(f"{page}: {left.group(0)} is not a region of this page")
-    return html
+    return {"main": _main(shown[0].channel, shown[0].version) if shown else _main("", ""),
+            "shown": [{"channel": s.channel, "version": s.version, "date": _day(s.date),
+                       "tail": _TAIL[s.channel]} for s in shown]}
+
+
+def channel_data(channel):
+    """The versions.json of the page of dist.irsync.org for `channel`. It
+    shows no version, so this needs no git."""
+    return {"main": _main(channel, ""), "shown": []}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The release versions on the landing page, and the books.")
     sub = ap.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("render", help="write the release versions into a page")
-    p.add_argument("--page", metavar="NAME",
-                   help="the page's name in site/pages/, for its regions (default: the landing page)")
-    p.add_argument("repo", type=Path)
-    p.add_argument("src", type=Path)
-    p.add_argument("dst", type=Path)
     p = sub.add_parser("books", help="list the books to build: PATH VERSION COMMIT STATE")
     p.add_argument("repo", type=Path)
     p = sub.add_parser("pages", help="write the book/src of a commit to a new directory")
@@ -401,12 +337,7 @@ def main(argv=None):
     p.add_argument("file", type=Path)
     args = ap.parse_args(argv)
     try:
-        if args.command == "render":
-            page = render(args.src.read_text(encoding="utf-8"), pick(from_git(args.repo)),
-                          PAGES.get(args.page, HEADER) if args.page else LANDING,
-                          args.page or args.src.name)
-            args.dst.write_text(page, encoding="utf-8")
-        elif args.command == "books":
+        if args.command == "books":
             sys.stdout.write(books_text(books(releases(args.repo), *head(args.repo))))
         elif args.command == "pages":
             pages(args.repo, args.commit, args.dest)

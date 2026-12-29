@@ -54,7 +54,7 @@ Three claims together, none leading:
 - `irsync pair` sets up the server over ssh; syncs connect over iroh.
 - Three web surfaces, built from this repository: the landing page at
   irsync.org, the page with the apt and dnf commands at dist.irsync.org
-  (`packaging/repo/`), and the book (mdbook) once per release channel (`/book/`,
+  (`site/dist.irsync.org/`), and the book (mdbook) once per release channel (`/book/`,
   `/stable/`, `/beta/`, `/alpha/`; `/dev/`, the book as on `main`, is on
   dev.irsync.org only). See
   `book/src/contributing/website.md`.

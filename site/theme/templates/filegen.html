@@ -1,28 +1,5 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <title>filegen: reproducible test trees</title>
-    <meta
-      name="description"
-      content="filegen puts a directory tree into a complex state from a seed, and changes it over time: the same seed gives the same operations and the same bytes on every run."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://irsync.org/filegen/" />
-    <meta property="og:title" content="filegen: reproducible test trees" />
-    <meta
-      property="og:description"
-      content="filegen puts a directory tree into a complex state from a seed, and changes it over time: the same seed gives the same operations and the same bytes on every run."
-    />
-    <meta name="twitter:card" content="summary" />
-    <!-- part:head -->
-  </head>
-  <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
-    <!-- part:header -->
-
-    <main>
+{% extends "base.html" %}
+{% block main %}{% set v = load_data(path="versions.json") %}<main>
       <section
         class="grid items-start gap-x-8 gap-y-10 pt-4 pb-10 sm:pt-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-x-12"
         aria-labelledby="headline"
@@ -44,7 +21,7 @@
               >
               The same operations and the same
               bytes, on the same kind of system with the same filegen version.
-              <a href="../book/contributing/filegen-internals.html#the-seed">How the seed works</a>.
+              <a href="/book/contributing/filegen-internals.html#the-seed">How the seed works</a>.
             </li>
             <li>
               <strong class="font-condensed font-semibold"
@@ -53,33 +30,33 @@
               Creates, appends, truncates and renames files; makes
               symlinks and hard links; sets modes and times; punches holes;
               removes whole subtrees.
-              <a href="../book/contributing/filegen.html">All the operations</a>.
+              <a href="/book/contributing/filegen.html">All the operations</a>.
             </li>
             <li>
               <strong class="font-condensed font-semibold"
                 >Stop and go on.</strong
               >
               A run resumes from its state file and
-              <a href="../book/contributing/filegen-internals.html#resume">ends as if it never stopped</a>.
+              <a href="/book/contributing/filegen-internals.html#resume">ends as if it never stopped</a>.
             </li>
             <li>
               <strong class="font-condensed font-semibold"
                 >Every step logged and timed.</strong
               >
               So a run is also a
-              <a href="../book/contributing/filegen.html#log">performance trace</a>
+              <a href="/book/contributing/filegen.html#log">performance trace</a>
               of the filesystem under test.
             </li>
           </ul>
           <p class="mt-6 flex flex-wrap gap-3">
             <a
               class="btn btn-primary h-auto px-5 py-3 font-display text-label font-semibold no-underline"
-              href="../book/contributing/filegen.html#generate-a-tree"
+              href="/book/contributing/filegen.html#generate-a-tree"
               >Generate a tree</a
             >
             <a
               class="btn btn-outline h-auto border-2 border-current px-5 py-3 font-display text-label font-semibold text-base-content no-underline hover:bg-base-200"
-              href="../book/contributing/filegen-internals.html"
+              href="/book/contributing/filegen-internals.html"
               >How filegen works</a
             >
           </p>
@@ -98,12 +75,12 @@
               >
               <h3 id="install" class="font-condensed text-label leading-7">Install</h3>
               <div class="cmd mt-2">
-                <pre><span class="prompt">$</span> <span class="copy">cargo install filegen<!-- versions:at -->@0.1.0-beta.11<!-- /versions:at --></span></pre>
+                <pre><span class="prompt">$</span> <span class="copy">cargo install filegen{% if v.main.version %}@{{ v.main.version }}{% endif %}</span></pre>
               </div>
               <p class="mt-2 text-small text-muted">
                 Needs Rust; get it from <a href="https://rustup.rs">rustup.rs</a>.
                 Linux, macOS and Windows, with fewer operations
-                <a href="../book/contributing/filegen.html#on-windows">on Windows</a>.
+                <a href="/book/contributing/filegen.html#on-windows">on Windows</a>.
               </p>
             </li>
             <li class="station">
@@ -135,26 +112,21 @@
               <p class="mt-2 text-small text-muted">
                 Carries on the same history. Bound the tree with
                 <code>--max-total-size</code>, and tune every operation in a
-                <a href="../book/contributing/filegen.html#configuration">configuration file</a>.
+                <a href="/book/contributing/filegen.html#configuration">configuration file</a>.
               </p>
             </li>
           </ol>
-          <!-- versions:prerelease --><p
+          {% if v.main.prerelease %}<p
             class="mt-5 border-l-4 border-signal py-1 pl-4 text-small"
             role="note"
           >
-            <strong class="font-condensed font-semibold"><!-- versions:Channel -->Beta<!-- /versions:Channel -->.</strong>
+            <strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong>
             The command line and the state file may still change, and a
             new version may not take an older version's state file.
-          </p><!-- /versions:prerelease -->
+          </p>{% endif %}
         </section>
       </section>
-    </main>
+    </main>{% endblock %}
+{% block scripts %}{% include "parts/switcher-script.html" %}
 
-    <!-- part:footer -->
-
-    <!-- part:switcher-script -->
-
-    <!-- part:copy-script -->
-  </body>
-</html>
+    {% include "parts/copy-script.html" %}{% endblock %}
