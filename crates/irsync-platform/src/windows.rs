@@ -634,7 +634,9 @@ impl Dir {
 
     /// Opens the file `name` as `how` says. A link (any reparse point) is
     /// [`Cause::LinkRefused`] and never changed (a truncate happens only
-    /// after the check), a directory [`Cause::IsADirectory`]. `nonblock`
+    /// after the check), a directory [`Cause::IsADirectory`], also for a
+    /// read-only open, which Unix allows (there the first read fails that
+    /// way). `nonblock`
     /// and `mode` mean nothing on Windows. The file is shared for read,
     /// write and delete. `truncate` without `write` truncates all the same,
     /// as Linux does for `O_RDONLY | O_TRUNC`: the handle gets the data
