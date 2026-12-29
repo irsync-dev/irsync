@@ -1898,6 +1898,7 @@ pub(super) async fn run(
                     single: ctx.single.clone(),
                     families: ctx.families,
                     source: false,
+                    hash_listing: ctx.opts.hash_listing,
                     #[cfg(feature = "test-hooks")]
                     inject: ctx.hooks.inject_listing.clone(),
                     #[cfg(feature = "test-hooks")]

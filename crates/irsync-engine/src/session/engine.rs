@@ -143,6 +143,11 @@ pub(super) struct RoleOpts {
     /// `RecheckChanged`, `RecheckDone`): `--paranoid`, unless a dry run. Both sides
     /// derive it from the client's options, so they always agree.
     pub settle: bool,
+    /// Both roles: a dry run with `-c`. Each side reads every regular file
+    /// it lists and puts its hash in the listing, so the planner compares
+    /// the contents without asking for any file (#1284). A real run
+    /// compares them once the receiver has the sender's chunk list.
+    pub hash_listing: bool,
     /// Both roles: `-H`, unless a dry run: before it links, the receiver
     /// asks the sender whether each name still is the file it was sent as
     /// (`CheckLink`). Derived from the client's options, as `settle` is.
@@ -173,6 +178,7 @@ impl RoleOpts {
             append: o.append,
             paranoid: o.paranoid,
             settle: o.paranoid && !o.dry_run,
+            hash_listing: o.checksum && o.dry_run,
             check_links: o.preserve.hard_links && !o.dry_run,
         }
     }
@@ -264,6 +270,7 @@ impl RoleOpts {
             paranoid: !receives && req.paranoid,
             // In both directions: a receiving daemon asks for the re-check.
             settle: req.paranoid && !req.dry_run,
+            hash_listing: req.checksum && req.dry_run,
             check_links: preserve.hard_links && !req.dry_run,
         }
     }
@@ -2504,6 +2511,7 @@ pub(super) async fn test_ctx_with(
                 append: Append::Off,
                 paranoid: false,
                 settle: false,
+                hash_listing: false,
                 check_links: false,
             };
             opts(&mut o);
