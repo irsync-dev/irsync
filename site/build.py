@@ -236,6 +236,7 @@ def main(argv):
     a = p.parse_args(argv)
     try:
         if a.dist:
+            book_tools.check_zola(ROOT)
             tokens()
             build_dist(out_dir(a.out or os.path.join(ROOT, "target", "site-dist")))
         else:

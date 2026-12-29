@@ -25,12 +25,13 @@ nightly the fuzz targets build with, the `llvm-tools` component, uv, and
 cargo-nextest, cargo-deny, cargo-fuzz, cargo-llvm-cov, zizmor, dist,
 actionlint, shellcheck, mdbook, mdbook-d2, d2, Zola and the pandoc that builds
 the text man pages. The nightly
-is a large download, and only fuzzing and Miri need it. Those twelve tools
+is a large download, and only fuzzing and Miri need it. Those thirteen tools
 are downloaded from their release pages and checked against SHA-256s kept
 in the script. Cargo builds a tool only where its project has no binary for
 your machine, or when the script's hashes are for another version than
 CI's. There is no shellcheck or d2 binary for FreeBSD; there the script names
-what to install. They are held to the versions CI uses: if you have another
+what to install. Zola has none for FreeBSD or for Windows on arm64, and the
+site cannot be built there. They are held to the versions CI uses: if you have another
 version, it is replaced. mdbook-d2 is the exception: it prints no version,
 so a copy you already have is kept. It points git at the repo's hooks. System tools
 such as rsync, Python and a C compiler it only checks, naming the package

@@ -1,6 +1,6 @@
 """Tests for repo_page.py, which puts the page of dist.irsync.org into the
 packages repo. The page itself is built and tested with the site
-(site/tools/dist_page.py, test_dist_page.py). They need no tools, so they run
+(site/tools/pages.py, test_pages.py). They need no tools, so they run
 everywhere."""
 import os
 import sys

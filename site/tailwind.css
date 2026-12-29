@@ -236,6 +236,50 @@
   }
 }
 
+/* The text of a page written in Markdown (theme/templates/page.html), whose
+   elements carry no classes of their own. */
+@layer components {
+  .text > * + * {
+    @apply mt-4;
+  }
+
+  .text > :first-child {
+    @apply mt-5;
+  }
+
+  .text > h2 {
+    @apply mt-10 text-heading;
+  }
+
+  .text > h3 {
+    @apply mt-8 text-lede;
+  }
+
+  .text ul {
+    @apply list-disc pl-6;
+  }
+
+  .text ol {
+    @apply list-decimal pl-6;
+  }
+
+  .text li + li {
+    @apply mt-2;
+  }
+
+  .text strong {
+    @apply font-semibold;
+  }
+
+  .text pre {
+    @apply overflow-x-auto rounded-box bg-term px-4 py-3 text-(length:--ir-text-small) leading-relaxed text-term-ink;
+  }
+
+  .text pre code {
+    @apply text-(length:--ir-text-small) whitespace-pre;
+  }
+}
+
 /* The version switcher in the header, written by site/tools/switcher.py
    and opened by switcher.js, as in the book: a button that reads like the
    header's links, and a list of the books under it. */

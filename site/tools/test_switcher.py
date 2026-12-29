@@ -197,13 +197,14 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(switcher.own_pages(self.site, set()), {})
         (self.site / "other.html").write_text("<p>no header</p>\n", encoding="utf-8")
         marked = "<!-- switcher --><!-- /switcher -->\n"
-        for name in ("index.html", "404.html", "fileset/index.html"):
-            (self.site / name).parent.mkdir(exist_ok=True)
+        for name in ("index.html", "404.html", "fileset/index.html", "blog/hello/index.html"):
+            (self.site / name).parent.mkdir(parents=True, exist_ok=True)
             (self.site / name).write_text(marked, encoding="utf-8")
         (self.site / "beta").mkdir()
         (self.site / "beta" / "index.html").write_text(marked, encoding="utf-8")
         self.assertEqual(switcher.own_pages(self.site, {"beta"}),
-                         {"404.html": "/", "index.html": "", "fileset/index.html": "../"})
+                         {"404.html": "/", "index.html": "", "fileset/index.html": "../",
+                          "blog/hello/index.html": "../../"})
 
     def test_landing_page_without_markers_stops(self):
         with self.assertRaisesRegex(switcher.SwitcherError, "index.html"):

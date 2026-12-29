@@ -11,8 +11,9 @@ SITE_YML = ROOT / ".github" / "workflows" / "site.yml"
 
 
 @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
-class BuildMdbookVersionTests(unittest.TestCase):
-    """site/build.sh holds mdbook against the version CI builds the site with.
+class BuildToolVersionTests(unittest.TestCase):
+    """site/build.sh holds Zola, mdbook and d2 against the versions CI builds
+    the site with.
 
     The program runs in a copy of the tree that has only what it reads before
     the build starts. A fake site/tools/gen_tokens.py, its first step after
@@ -23,17 +24,18 @@ class BuildMdbookVersionTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="site-build-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for f in ["site/build.sh", "site/build.py", "site/tools/book_tools.py",
-                  "site/tools/parts.py", ".github/workflows/site.yml"]:
+                  "site/tools/pages.py", "site/tools/versions.py", ".github/workflows/site.yml"]:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, f)), exist_ok=True)
             shutil.copy(ROOT / f, os.path.join(self.tmp, f))
         with open(os.path.join(self.tmp, "site", "tools", "gen_tokens.py"), "w") as f:
             f.write("import sys\nsys.exit(7)\n")
-        # Only uv, the stand-in's sh and dirname, and the fakes: no mdbook of
-        # this machine's.
+        # Only uv, the stand-in's sh and dirname, and the fakes: no zola or
+        # mdbook of this machine's.
         self.bin = os.path.join(self.tmp, "bin")
         os.mkdir(self.bin)
         for u in ["sh", "dirname", "uv"]:
             os.symlink(shutil.which(u), os.path.join(self.bin, u))
+        self.fake("zola", f"echo zola {self.pin('ZOLA_VERSION')}")
 
     def fake(self, name, body):
         path = os.path.join(self.bin, name)
@@ -41,11 +43,11 @@ class BuildMdbookVersionTests(unittest.TestCase):
             f.write(f"#!/bin/sh\n{body}\n")
         os.chmod(path, 0o755)
 
-    def build(self):
+    def build(self, *args):
         # uv finds its cache and the Python it fetched through HOME and these.
         env = {k: v for k, v in os.environ.items()
                if k == "HOME" or k.startswith(("UV_", "XDG_"))}
-        return subprocess.run([os.path.join(self.tmp, "site", "build.sh")],
+        return subprocess.run([os.path.join(self.tmp, "site", "build.sh"), *args],
                               env=dict(env, PATH=self.bin), capture_output=True, text=True)
 
     def pin(self, name="MDBOOK_VERSION"):
@@ -70,6 +72,28 @@ class BuildMdbookVersionTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn(f"the book is built with mdbook {self.pin()}, found 0.0.1", r.stderr)
         self.assertIn("tools/dev-setup.sh", r.stderr)
+
+    def test_another_zola_stops_the_build(self):
+        self.fake("zola", "echo zola 0.0.1")
+        for args in ((), ("--dist",)):
+            with self.subTest(args):
+                r = self.build(*args)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"the site is built with zola {self.pin('ZOLA_VERSION')}, found 0.0.1", r.stderr)
+                self.assertIn("tools/dev-setup.sh", r.stderr)
+
+    def test_missing_zola_stops_the_build(self):
+        os.remove(os.path.join(self.bin, "zola"))
+        r = self.build()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("zola not found; tools/dev-setup.sh installs it", r.stderr)
+
+    def test_the_dist_page_needs_no_book_tools(self):
+        # The packages job builds it without mdbook and d2. The fake zola
+        # makes no page, so the build stops there, past the checks.
+        r = self.build("--dist")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("not found", r.stderr)
 
     def test_missing_mdbook_stops_the_build(self):
         r = self.build()
