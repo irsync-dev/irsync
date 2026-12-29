@@ -29,7 +29,7 @@ mod sender;
 pub mod single;
 mod span_scope;
 
-pub use events::{Busy, Event, EventBus, Party, SessionSummary};
+pub use events::{Busy, Event, EventBus, Party, SessionSummary, Shown};
 pub use hello::{hello, SyncHello};
 pub use hooks::*;
 pub use key::SessionKey;

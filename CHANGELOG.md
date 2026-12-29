@@ -99,6 +99,9 @@ the next release is prepared: then rename it to that version, such as
   where the folder itself is copied. [#1301]
 - An `-i` line for a folder now ends in a slash, as rsync's does:
   `cd+++++++++ day1/`. [#1306]
+- A single file copied to a new name, as in
+  `irsync -av a.jpg myserver:photos/new`, is now listed by `-v` and `-i`
+  under its own name, `a.jpg`, as rsync lists it. [#1310]
 
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred

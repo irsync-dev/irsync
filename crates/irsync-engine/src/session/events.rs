@@ -41,6 +41,22 @@ pub struct SessionSummary {
     pub failed: bool,
 }
 
+/// How a session's paths are shown in its lines, as rsync names them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Shown {
+    /// As they are: only a directory's contents are copied (a trailing
+    /// slash).
+    #[default]
+    AsTheyAre,
+    /// Under the source directory's own name, which is copied itself (no
+    /// trailing slash): `lisbon` for `lisbon/IMG_0412.jpg`.
+    Under(Vec<u8>),
+    /// A single-file session: its file by the source's name, whatever the
+    /// receiver calls it, as `a.jpg` copied to `new` (the paths carry the
+    /// receiver's name, `SingleFile::wire`).
+    File(Vec<u8>),
+}
+
 /// Something worth telling the user about, emitted as a session runs.
 /// Events are best-effort: a slow reporter loses some (`Lagged`), and the
 /// final [`Outcome`] is authoritative for totals.
@@ -122,12 +138,9 @@ pub enum Event {
         from: String,
         to: String,
     },
-    /// The name the session's paths are shown under, after its
-    /// `SessionStart`: as rsync shows them, from the source directory's
-    /// own name when it is copied itself (no trailing slash), such as
-    /// `lisbon` for `lisbon/IMG_0412.jpg`. Empty when only its contents
-    /// are copied, or a single file, whose paths are shown as they are.
-    Named(Vec<u8>),
+    /// How the session's paths are shown, after its `SessionStart`: by
+    /// rsync's names (see [`Shown`]).
+    Named(Shown),
     /// A session (one source) ended, well or not: where its time went.
     SessionEnd(std::sync::Arc<SessionSummary>),
     Conn(reconnect::ConnState),

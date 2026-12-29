@@ -32,7 +32,7 @@ use irsync_engine::session::reconnect::{
     ask_with_retries, probe_path, run_with_reconnect, ConnState, NeverReached, ReconnectOpts,
 };
 use irsync_engine::session::{
-    remote_name, resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary,
+    remote_name, resolve_roots, Event, EventBus, LocalSide, Outcome, Party, SessionSummary, Shown,
     SyncHello,
 };
 use irsync_engine::telemetry::meter::Usage;
@@ -183,7 +183,7 @@ pub async fn sync(
         let path = &irsync_engine::platform::local_path(path);
         let (root, name) = resolve_roots(direction, typed, path, *local_co, rpath, *remote_co);
         // The name the paths are shown under, unless a single file is
-        // copied (see `Event::Named`).
+        // copied (see `Shown`).
         let shown_as = match direction {
             Direction::ClientSends => name.clone(),
             Direction::DaemonSends if !*remote_co => {
@@ -236,10 +236,17 @@ pub async fn sync(
                     }
                     Direction::DaemonSends => dir_plan.clone(),
                 };
-                bus.emit(Event::Named(if plan.single.is_some() {
-                    Vec::new()
-                } else {
-                    shown_as.clone()
+                // A single file goes by the source's name: this side's on a
+                // push, the remote path's last one on a pull.
+                let source_name = match direction {
+                    Direction::ClientSends => plan.single.clone(),
+                    Direction::DaemonSends => remote_name(rpath).map(<[u8]>::to_vec),
+                };
+                bus.emit(Event::Named(match (&plan.single, source_name) {
+                    (Some(_), Some(name)) => Shown::File(name),
+                    (Some(_), None) => Shown::AsTheyAre,
+                    (None, _) if shown_as.is_empty() => Shown::AsTheyAre,
+                    (None, _) => Shown::Under(shown_as.clone()),
                 }));
                 session(
                     &conn.endpoint,
