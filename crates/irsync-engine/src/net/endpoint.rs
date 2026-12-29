@@ -573,12 +573,30 @@ async fn build(
     if !opts.portmap {
         builder = builder.portmapper_config(PortmapperConfig::Disabled);
     }
+    #[cfg(feature = "test-hooks")]
+    if test_relay_insecure() {
+        builder = builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
+    }
 
     let ep = builder.bind().await?;
     if !relays.is_empty() {
         tokio::spawn(retry_relay_until_online(ep.clone(), relays));
     }
     Ok(ep)
+}
+
+/// Test hook: whether `IRSYNC_TEST_RELAY_INSECURE=1` is set. Then the
+/// endpoint takes any relay's certificate, so a test can run the binaries
+/// through iroh's test relay, whose certificate is self-signed (#1286).
+/// Only a build with `test-hooks` reads it; a release build never has
+/// that feature (`packaging/dist/build.py`).
+#[cfg(feature = "test-hooks")]
+fn test_relay_insecure() -> bool {
+    let on = std::env::var("IRSYNC_TEST_RELAY_INSECURE").is_ok_and(|v| v == "1");
+    if on {
+        tracing::warn!("IRSYNC_TEST_RELAY_INSECURE: taking any relay's certificate");
+    }
+    on
 }
 
 #[cfg(test)]

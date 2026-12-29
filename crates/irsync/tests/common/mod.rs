@@ -1385,21 +1385,31 @@ pub fn spawn_daemon_binary_env(
     })
 }
 
+/// The config [`spawn_daemon_binary`] gives its daemon: no relay, no
+/// port mapper, no lookups.
+pub const DAEMON_BINARY_CONFIG: &str = "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
+     dht = false\ndns = false\nmdns = false\n";
+
 /// [`spawn_daemon_binary`] with `configure` applied to the command last.
 pub fn spawn_daemon_binary_with(
     server_home: &std::path::Path,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> BinaryDaemon {
+    spawn_daemon_binary_config(server_home, DAEMON_BINARY_CONFIG, configure)
+}
+
+/// [`spawn_daemon_binary_with`] with `config` as the daemon's
+/// `irsync.toml` instead of [`DAEMON_BINARY_CONFIG`].
+pub fn spawn_daemon_binary_config(
+    server_home: &std::path::Path,
+    config: &str,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> BinaryDaemon {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     let cfg = server_home.join(".config/irsync");
     std::fs::create_dir_all(&cfg).unwrap();
-    irsync_engine::fs::private::write(
-        cfg.join("irsync.toml"),
-        "[daemon]\nrelay = \"disabled\"\nportmap = false\n\
-         dht = false\ndns = false\nmdns = false\n",
-    )
-    .unwrap();
+    irsync_engine::fs::private::write(cfg.join("irsync.toml"), config).unwrap();
     // The daemon never makes its own key.
     let key = cfg.join("daemon_ed25519");
     if key.symlink_metadata().is_err() {
