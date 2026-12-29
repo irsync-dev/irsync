@@ -337,7 +337,8 @@ rsync spelling, different meaning.
 
 -n, --dry-run
 
-  Change nothing on either side. With -v or -i, list what would be done.
+  Change nothing on either side. With -v or -i, list what would be done. With
+  -c too, it reads both sides and lists only the files whose content differs.
 
 -c, --checksum
 

@@ -89,6 +89,9 @@ the next release is prepared: then rename it to that version, such as
 - A folder very deep in a tree, whose path below the synced folder is
   longer than 4096 bytes on Linux or 1024 on macOS, no longer fails with
   `File name too long` on the receiving side. [#1239]
+- A dry run with `-c`, such as `irsync -acni`, now reads both sides and
+  lists only the files whose content differs. It used to list every file
+  as changed, even when both copies were the same. [#1284]
 
 - A session that failed, for example because the connection was lost, no
   longer leaves the metrics without its wire bytes, the files it transferred
