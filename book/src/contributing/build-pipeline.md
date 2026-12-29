@@ -722,7 +722,12 @@ it is setup.
 
 Every job that runs `tools/ci.sh` records its memory, CPU, disk and network
 use, once a second. The peaks are on the run's page, one table per job, and
-the files are in the run's `ci-monitor-...` artifacts for 30 days:
+the files are in the run's `ci-monitor-...` artifacts for 30 days. On Linux
+the table also lists each disk freeze: 5 seconds or more in which programs
+were stuck waiting for the disk more than 90% of the time while the CPU was
+under 15% busy, with its start and end in UTC and the step that was running.
+A test with a time limit that failed in those seconds most likely failed
+because of the freeze:
 
 ```sh
 gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements
