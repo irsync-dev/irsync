@@ -1,4 +1,4 @@
-# DRAFT: Build irsync.org and dist.irsync.org with Zola, and draw blog and book pictures with one tool
+# ADR-0073: Build irsync.org and dist.irsync.org with Zola, and draw blog and book pictures with one tool
 
 - **Status:** Accepted
 - **Date:** 2026-12-29
