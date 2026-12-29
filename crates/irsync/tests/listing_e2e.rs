@@ -18,7 +18,6 @@ fn ok(home: &Path, args: &[&str]) -> String {
 /// A server home with exports photos (rw), docs (ro) and secret, the first
 /// two granted to the client; returns (server, client, photos, docs, id, address).
 struct Setup {
-    _dir: tempfile::TempDir,
     _daemon: common::BinaryDaemon,
     server: std::path::PathBuf,
     client: std::path::PathBuf,
@@ -26,6 +25,8 @@ struct Setup {
     docs: std::path::PathBuf,
     daemon_id: String,
     address: String,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 fn setup() -> Setup {

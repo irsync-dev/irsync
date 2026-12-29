@@ -157,7 +157,8 @@ async fn checksum_against_a_cold_index_reads_once_and_changes_nothing() {
 
         // `-c` with a receiver that has never hashed its copy.
         let hashed_before = h.daemon_files_hashed();
-        let fresh_state = tempfile::tempdir().unwrap();
+        let fresh_state =
+            irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = Harness::side_for(h.local.path(), fresh_state.path());
         local.hooks.events = Some(log.clone());

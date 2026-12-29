@@ -25,11 +25,12 @@ use irsync_engine::side::Side;
 
 /// A daemon exporting `m` (read-write for the client) and a local directory.
 struct Rig {
-    _dir: tempfile::TempDir,
     daemon: BinaryDaemon,
     client: PathBuf,
     export: PathBuf,
     local: PathBuf,
+    /// Last, so it is dropped last: Windows keeps what is still open.
+    _dir: tempfile::TempDir,
 }
 
 fn ok(home: &Path, args: &[&str]) -> String {

@@ -269,7 +269,8 @@ async fn delta_hashes_the_old_file_once_starting_at_plan_time() {
 
         patch(&src, 3 * MIB as u64, &data(MIB, 6));
         // A cold index: the receiver knows nothing about its own x.bin.
-        let fresh_state = tempfile::tempdir().unwrap();
+        let fresh_state =
+            irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let log: irsync_engine::session::EventLog = Arc::default();
         let mut local = Harness::side_for(h.local.path(), fresh_state.path());
         local.hooks.events = Some(log.clone());

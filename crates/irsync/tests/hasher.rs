@@ -18,9 +18,13 @@ fn item(root: &Path, name: &[u8]) -> ScanItem {
     ScanItem { path, entry, ctime }
 }
 
-fn setup() -> (tempfile::TempDir, tempfile::TempDir, Hasher) {
+fn setup() -> (
+    tempfile::TempDir,
+    irsync_engine::platform::testdir::TestDir,
+    Hasher,
+) {
     let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let idx = Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
@@ -137,7 +141,7 @@ async fn large_files_are_read_a_few_at_a_time() {
     use std::sync::Arc;
     const WORKERS: usize = 16;
     let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     for i in 0..WORKERS {
         fs::write(root.path().join(format!("small{i}")), b"x").unwrap();
         let big = fs::File::create(root.path().join(format!("big{i}"))).unwrap();

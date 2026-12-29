@@ -150,7 +150,7 @@ async fn a_writer_opens_its_part_once_descriptors_free_up() {
     // First: while another test holds the table full, even this test's
     // setup (the index) cannot open its files.
     let _turn = EXHAUSTING.lock().await;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     std::fs::create_dir_all(&root).unwrap();
@@ -185,7 +185,7 @@ async fn a_writer_opens_its_directory_once_descriptors_free_up() {
     // First: while another test holds the table full, even this test's
     // setup (the index) cannot open its files.
     let _turn = EXHAUSTING.lock().await;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     std::fs::create_dir_all(root.join("dir")).unwrap();
@@ -214,7 +214,7 @@ async fn an_inplace_writer_opens_its_directory_once_descriptors_free_up() {
     // First: while another test holds the table full, even this test's
     // setup (the index) cannot open its files.
     let _turn = EXHAUSTING.lock().await;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     std::fs::create_dir_all(root.join("dir")).unwrap();

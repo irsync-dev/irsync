@@ -383,7 +383,8 @@ pub struct DaemonHandle {
     sender_parallel: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The limit on one key's dormant sessions per export; zero is none.
     pub max_dormant: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    pub _state: tempfile::TempDir,
+    /// Kept until the test ends: the daemon's task has its index open there.
+    pub _state: irsync_engine::platform::testdir::TestDir,
     /// The daemon's home, when the harness made one.
     _home: Option<tempfile::TempDir>,
 }
@@ -558,6 +559,7 @@ pub fn spawn_daemon_on_with(
     prepare: impl FnOnce(&irsync_daemon::daemon::Daemon),
 ) -> DaemonHandle {
     use irsync_engine::config::settings::Settings;
+    let state = irsync_engine::platform::testdir::until_test_ends(state);
     let settings = Settings {
         state_dir: state.path().to_path_buf(),
         daemon,
@@ -648,7 +650,8 @@ pub struct Harness {
     pub client: Endpoint,
     pub export: tempfile::TempDir,
     pub local: tempfile::TempDir,
-    pub client_state: tempfile::TempDir,
+    /// Kept until the test ends, as the daemon's.
+    pub client_state: irsync_engine::platform::testdir::TestDir,
 }
 
 impl Harness {
@@ -794,7 +797,9 @@ impl Harness {
             client,
             export,
             local: tmp(),
-            client_state: tempfile::tempdir().unwrap(),
+            client_state: irsync_engine::platform::testdir::until_test_ends(
+                tempfile::tempdir().unwrap(),
+            ),
         };
         (h, guest)
     }

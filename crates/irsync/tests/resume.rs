@@ -559,7 +559,8 @@ async fn foreign_client_cannot_resume_session() {
 
         // Another authorised key presents the dormant session's id.
         let guest_dir = tempfile::tempdir().unwrap();
-        let guest_state = tempfile::tempdir().unwrap();
+        let guest_state =
+            irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         fs::write(guest_dir.path().join("evil.txt"), b"not yours").unwrap();
         let side = Harness::side_for(guest_dir.path(), guest_state.path());
         let conn = guest

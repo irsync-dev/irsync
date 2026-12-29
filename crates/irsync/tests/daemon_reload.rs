@@ -62,7 +62,7 @@ async fn list_exports(conn: &iroh::endpoint::Connection) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let cfg_dir = dir.path().join("cfg");
     let data = dir.path().join("data");
     std::fs::create_dir_all(&cfg_dir).unwrap();
@@ -170,7 +170,6 @@ async fn reload_binds_anew_and_retires_the_old_endpoint_after_its_sessions() {
 
 /// A daemon on a fixed port, and what a test needs to reload it.
 struct Fixed {
-    _dir: tempfile::TempDir,
     paths: Paths,
     /// The config, `listen` on the fixed port included.
     text: String,
@@ -185,7 +184,7 @@ struct Fixed {
 
 impl Fixed {
     async fn start(clients: &[EndpointId]) -> Fixed {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let cfg_dir = dir.path().join("cfg");
         let data = dir.path().join("data");
         std::fs::create_dir_all(&cfg_dir).unwrap();
@@ -225,7 +224,6 @@ impl Fixed {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let run = tokio::spawn(daemon.run(shutdown.clone()));
         Fixed {
-            _dir: dir,
             paths,
             text,
             id,
@@ -404,7 +402,7 @@ async fn a_fixed_port_reload_that_fails_restores_the_old_endpoint() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_applies_relay_guard() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let cfg_dir = dir.path().join("cfg");
     let data = dir.path().join("data");
     std::fs::create_dir_all(&cfg_dir).unwrap();

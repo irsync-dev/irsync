@@ -58,16 +58,16 @@ fn receive(server: iroh::endpoint::Connection, total: u64) -> tokio::task::JoinH
 
 struct Fixture {
     root: tempfile::TempDir,
-    _state: tempfile::TempDir,
     hasher: Arc<Hasher>,
     client: iroh::endpoint::Connection,
     server: iroh::endpoint::Connection,
     _eps: (iroh::Endpoint, iroh::Endpoint),
+    _state: irsync_engine::platform::testdir::TestDir,
 }
 
 async fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let idx = Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();
