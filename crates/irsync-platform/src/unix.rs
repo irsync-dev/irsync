@@ -1202,6 +1202,8 @@ pub use udp::*;
 
 pub mod daemonize;
 
+pub mod service;
+
 // ---------------------------------------------------------------------------
 // Test helpers.
 

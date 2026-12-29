@@ -282,6 +282,10 @@ jobs:
         env:
           # A netstress test that fails keeps its run folder here (#678).
           IRSYNC_NETSTRESS_KEEP_FAILED: ${{ runner.temp }}\netstress-failed
+          # tests/windows_service.rs installs the daemon as a real service,
+          # which needs the runner's admin rights (ADR-0071). On x86_64 only:
+          # once per pull request is enough.
+          IRSYNC_TEST_SERVICE: ${{ matrix.target == 'x86_64-pc-windows-msvc' && '1' || '' }}
         run: tools/ci.sh check
       - name: Upload the resource measurements
         if: always()

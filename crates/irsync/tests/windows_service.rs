@@ -1,0 +1,200 @@
+//! The daemon as a real Windows service (ADR-0071): installed through the
+//! service manager, started, found running and holding its lock, stopped
+//! cleanly, and removed; once with its own virtual account and once with a
+//! throwaway local user's account.
+//!
+//! Installing a service needs an admin and changes the machine, so these
+//! run only where `IRSYNC_TEST_SERVICE=1` allows it: on CI's x86_64
+//! Windows runner. Elsewhere they print a line that starts `skipping:`.
+//! Each removes its service, user and folder even when it fails.
+
+mod common;
+
+/// Runs `irsync service-daemon` by hand: it says it is run by the service
+/// manager, and fails. On every system.
+#[test]
+fn service_daemon_by_hand_refuses() {
+    let home = tempfile::tempdir().unwrap();
+    let out = common::irsync_bin(home.path(), &["service-daemon"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("irsync daemon"), "stderr: {err}");
+}
+
+#[cfg(windows)]
+mod service {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    use irsync_engine::platform::service::{
+        install_service, remove_service, service_status, start_service, stop_service,
+        wait_for_service, ServiceAccount, ServiceRunState, ServiceSpec,
+    };
+
+    /// Whether this machine may get a service: `IRSYNC_TEST_SERVICE=1`.
+    fn allowed(test: &str) -> bool {
+        let ok = std::env::var_os("IRSYNC_TEST_SERVICE").is_some_and(|v| v == "1");
+        if !ok {
+            eprintln!("skipping: {test} installs a Windows service; set IRSYNC_TEST_SERVICE=1 to run it (CI does, as an admin)");
+        }
+        ok
+    }
+
+    /// What a test made, removed when it ends, also on a failure.
+    struct Cleanup {
+        service: String,
+        user: Option<String>,
+        dir: PathBuf,
+    }
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Err(e) = remove_service(&self.service, Duration::from_secs(60)) {
+                eprintln!("removing the service {}: {e:#}", self.service);
+            }
+            if let Some(user) = &self.user {
+                let _ = Command::new("net").args(["user", user, "/delete"]).status();
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn run(cmd: &mut Command) {
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{cmd:?}: {out:?}");
+    }
+
+    /// A folder the service's account can be given: not in the test
+    /// user's profile, which another account may not open.
+    fn test_dir(name: &str) -> PathBuf {
+        let base = std::env::var_os("ProgramData").expect("ProgramData");
+        let dir = Path::new(&base).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Installs, starts, checks, stops and removes the daemon as the
+    /// service `name`, run by `account` (`grantee` is how icacls names it).
+    fn round_trip(name: &str, account: ServiceAccount, grantee: &str, cleanup: &Cleanup) {
+        let dir = &cleanup.dir;
+        // A copy of its own, as setup puts one in Program Files.
+        let program = dir.join("irsync.exe");
+        std::fs::copy(env!("CARGO_BIN_EXE_irsync"), &program).unwrap();
+        let state = dir.join("state");
+        let config = dir.join("irsync.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "state_dir = '{}'\n[daemon]\nidentity = '{}'\nrelay = \"disabled\"\n\
+                 portmap = false\ndht = false\ndns = false\nmdns = false\n",
+                state.display(),
+                dir.join("daemon_ed25519").display()
+            ),
+        )
+        .unwrap();
+        let cfg = config.to_str().unwrap();
+        run(Command::new(&program).args(["--config", cfg, "id", "add", "daemon"]));
+        let log = dir.join("daemon.log");
+
+        install_service(&ServiceSpec {
+            name,
+            display_name: &format!("irsync test daemon ({name})"),
+            description: "Written by the irsync tests; removed when they end",
+            program: &program,
+            args: vec![
+                "service-daemon".into(),
+                "--config".into(),
+                config.clone().into(),
+                "--log-file".into(),
+                log.clone().into(),
+                "--listen".into(),
+                "127.0.0.1:0".into(),
+                "-vv".into(),
+            ],
+            account,
+        })
+        .unwrap();
+        // Its account exists now: let it at the folder.
+        run(Command::new("icacls").arg(dir).args([
+            "/grant",
+            &format!("{grantee}:(OI)(CI)F"),
+            "/T",
+            "/Q",
+        ]));
+
+        let show_log = || std::fs::read_to_string(&log).unwrap_or_default();
+        start_service(name).unwrap();
+        let running = wait_for_service(name, ServiceRunState::Running, Duration::from_secs(60));
+        assert!(running.is_ok(), "{running:?}\nlog:\n{}", show_log());
+        let lock = irsync_daemon::daemon_lock::probe(&state);
+        assert!(lock.is_some(), "no daemon lock\nlog:\n{}", show_log());
+
+        let code = stop_service(name, Duration::from_secs(60)).unwrap();
+        assert_eq!(code, 0, "exit code\nlog:\n{}", show_log());
+        assert!(
+            irsync_daemon::daemon_lock::probe(&state).is_none(),
+            "lock still held\nlog:\n{}",
+            show_log()
+        );
+        remove_service(name, Duration::from_secs(60)).unwrap();
+        assert_eq!(service_status(name).unwrap(), None);
+    }
+
+    #[test]
+    fn as_a_virtual_account() {
+        if !allowed("as_a_virtual_account") {
+            return;
+        }
+        let name = format!("irsync-test-v{}", std::process::id());
+        let cleanup = Cleanup {
+            service: name.clone(),
+            user: None,
+            dir: test_dir(&name),
+        };
+        round_trip(
+            &name,
+            ServiceAccount::Virtual,
+            &format!(r"NT SERVICE\{name}"),
+            &cleanup,
+        );
+    }
+
+    #[test]
+    fn as_a_local_user() {
+        if !allowed("as_a_local_user") {
+            return;
+        }
+        let pid = std::process::id();
+        let name = format!("irsync-test-u{pid}");
+        // Local user names are at most 20 characters.
+        let user = format!("irsynct{pid}");
+        let cleanup = Cleanup {
+            service: name.clone(),
+            user: Some(user.clone()),
+            dir: test_dir(&name),
+        };
+        // A throwaway account on a throwaway runner, deleted at the end:
+        // the password only has to meet Windows' rules for one.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let password = format!("Ir-{nanos:x}-{pid:x}-Zq9");
+        run(Command::new("net").args(["user", &user, &password, "/add"]));
+        let account = format!(
+            r"{}\{user}",
+            std::env::var("COMPUTERNAME").expect("COMPUTERNAME")
+        );
+        round_trip(
+            &name,
+            ServiceAccount::User {
+                name: account.clone(),
+                password,
+            },
+            &account,
+            &cleanup,
+        );
+    }
+}

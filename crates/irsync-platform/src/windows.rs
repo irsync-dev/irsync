@@ -1820,6 +1820,8 @@ pub mod clone;
 
 pub mod daemonize;
 
+pub mod service;
+
 // ---------------------------------------------------------------------------
 // Roots: the volume a tree lies on.
 

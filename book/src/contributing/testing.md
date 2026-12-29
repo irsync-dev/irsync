@@ -191,6 +191,19 @@ IRSYNC_TEST_FAT32=/run/media/$USER/... \
   cargo test -p irsync --all-features --test volumes
 ```
 
+The daemon as a Windows service (ADR-0071) is tested by installing a real
+one, which needs an admin and changes the machine. So
+[`tests/windows_service.rs`](../../../crates/irsync/tests/windows_service.rs)
+installs, starts, stops and removes the service only when
+`IRSYNC_TEST_SERVICE=1`, once with the service's own virtual account and
+once with a throwaway local user, and prints a `skipping:` line otherwise.
+CI's x86_64 Windows job sets it; its runner runs as an admin. To run them
+yourself, from an admin prompt:
+
+```sh
+IRSYNC_TEST_SERVICE=1 cargo test -p irsync --test windows_service
+```
+
 The macOS CI job leaves out [`backpressure.rs`](../../../crates/irsync/tests/backpressure.rs),
 [`blocking_pool.rs`](../../../crates/irsync/tests/blocking_pool.rs) and [`e2e.rs`](../../../crates/irsync-netstress/tests/e2e.rs),
 through the `ci-macos` profile in [`nextest.toml`](../../../.config/nextest.toml). The macOS runners
