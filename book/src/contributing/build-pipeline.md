@@ -727,7 +727,10 @@ the table also lists each disk freeze: 5 seconds or more in which programs
 were stuck waiting for the disk more than 90% of the time while the CPU was
 under 15% busy, with its start and end in UTC and the step that was running.
 A test with a time limit that failed in those seconds most likely failed
-because of the freeze:
+because of the freeze. On every system a second table lists each stall: a time
+when the whole machine barely ran, seen by the monitor's own samples coming
+late. It lists stalls that lost 5 seconds or more, and leaves out the disk
+freezes. A stall can make a test with a time limit fail too:
 
 ```sh
 gh run download RUN_ID --pattern 'ci-monitor-*' --dir measurements

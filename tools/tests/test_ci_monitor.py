@@ -165,6 +165,68 @@ class FreezeTests(unittest.TestCase):
         self.assertIn("| 08:00:00 to 08:00:06 | 6 | 1 |", lines)
 
 
+class StallTests(unittest.TestCase):
+    """The stalls the summary lists, from the time between samples."""
+    START = FreezeTests.START
+    STEPS = FreezeTests.STEPS
+
+    def peaks(self, gaps, frozen=()):
+        """Peaks after samples this many seconds apart; those whose number is
+        in frozen also show a disk freeze."""
+        peaks = monitor.Peaks()
+        now = self.START
+        for i, seconds in enumerate(gaps):
+            now += seconds
+            peaks.add({"time": now, "job": "check", "step": "1" if i < 3 else "2", "memory_used_bytes": 1,
+                       "cpu_percent": 5.0, "stalled_io_percent": 99.0 if i in frozen else 30.0}, [], seconds)
+        return peaks
+
+    def table(self, peaks):
+        info = {"cpu": "x", "cores": 2, "memory_bytes": 2**30}
+        lines = monitor.summary(info, peaks, self.STEPS, [], 0.0).splitlines()
+        return [line for line in lines if line.startswith(("| Stalls", "| Disk freezes", "| 0"))]
+
+    def test_one_stall(self):
+        # As in #1312: many gaps, with normal seconds between them.
+        peaks = self.peaks([1.0] * 4 + [3.0, 1.0, 1.0, 4.0, 1.0, 2.0] + [1.0] * 20)
+        self.assertEqual(peaks.stalls(), [(self.START + 4, self.START + 16, 6.0, "check", "2", False)])
+        self.assertEqual(self.table(peaks), [
+            "| Stalls (UTC) | Seconds lost | Step |",
+            "| 08:00:04 to 08:00:16 | 6 of 12 | 2: `cargo nextest run \\| tee log` |"])
+
+    def test_two_stalls(self):
+        peaks = self.peaks([7.0] + [1.0] * 30 + [6.0, 2.0] + [1.0] * 5)
+        self.assertEqual([(s[0] - self.START, s[1] - self.START, s[2], s[4]) for s in peaks.stalls()],
+                         [(0, 7, 6.0, "1"), (37, 45, 6.0, "2")])
+        self.assertEqual(len(self.table(peaks)), 3)
+
+    def test_gaps_too_small_to_count(self):
+        # Jitter in every sample, a stall of four seconds, and gaps far apart.
+        for gaps in ([1.4] * 100, [1.0, 5.0, 1.0], ([3.0] + [1.0] * 15) * 5):
+            peaks = self.peaks(gaps)
+            self.assertEqual(peaks.stalls(), [])
+            self.assertEqual(self.table(peaks), [])
+
+    def test_a_stall_still_going_at_the_end(self):
+        peaks = self.peaks([1.0] * 4 + [4.0, 4.0])
+        self.assertEqual(peaks.stalls(), [(self.START + 4, self.START + 12, 6.0, "check", "2", True)])
+        self.assertEqual(self.table(peaks)[1:], [
+            "| 08:00:04 to 08:00:12, still stalled when the job ended | 6 of 8 | "
+            "2: `cargo nextest run \\| tee log` |"])
+
+    def test_a_disk_freeze_is_not_listed_twice(self):
+        peaks = self.peaks([1.0] * 4 + [4.0, 5.0] + [1.0] * 5, frozen=(4, 5))
+        self.assertEqual(len(peaks.freezes()), 1)
+        self.assertEqual(peaks.stalls(), [])
+        self.assertEqual(self.table(peaks)[0], "| Disk freezes (UTC) | Seconds | Step |")
+        self.assertEqual(len(self.table(peaks)), 2)
+
+    def test_a_stall_next_to_a_disk_freeze(self):
+        peaks = self.peaks([1.0] * 4 + [6.0, 1.0, 7.0, 1.0], frozen=(4,))
+        self.assertEqual(len(peaks.freezes()), 1)
+        self.assertEqual([(s[0] - self.START, s[2]) for s in peaks.stalls()], [(11, 6.0)])
+
+
 @unittest.skipUnless(shutil.which("uv") or os.environ.get("UV_TESTS_REQUIRED"), "needs uv")
 class RecordTests(unittest.TestCase):
     def setUp(self):
