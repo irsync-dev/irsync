@@ -1944,6 +1944,8 @@ pub async fn run_from_settings(
         if let Some(addr) = debug {
             println!("debug port: {addr}");
         }
+        // As a Windows service: running now, and may be asked to stop.
+        irsync_engine::platform::service::ready();
     });
     let daemon = Daemon::new(&settings, authz, endpoint)?
         .bound_with(opts)

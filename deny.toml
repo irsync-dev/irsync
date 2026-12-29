@@ -102,7 +102,7 @@ skip = [
     # windows-sys 0.101 is current (anstyle, from clap, and dirs-sys); tokio,
     # mio, socket2, rustix, tempfile, noq-udp and irsync itself are
     # still on 0.61, and chrono, jiff and parking_lot on windows-link 0.2.
-    { crate = "windows-sys@0.61", reason = "tokio, rustix, socket2 and most Windows users; anstyle and dirs-sys moved to 0.101" },
+    { crate = "windows-sys@0.61", reason = "tokio, rustix, socket2, windows-service and most Windows users; anstyle and dirs-sys moved to 0.101" },
     { crate = "windows-link@0.2", reason = "windows-sys 0.61, chrono, jiff and parking_lot" },
     { crate = "lru@0.18", reason = "n0-dns-resolver (iroh); iroh-relay is on 0.19" },
     { crate = "base64@0.22", reason = "tonic, tokio-websockets (iroh) and metrics-exporter-prometheus" },

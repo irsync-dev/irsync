@@ -30,6 +30,8 @@ windows-sys = { workspace = true, features = [
     # `timeBeginPeriod`, for `raise_timer_resolution`.
     "Win32_Media",
     "Win32_Security",
+    # `LsaAddAccountRights`, for the right to log on as a service.
+    "Win32_Security_Authentication_Identity",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     # `RegGetValueW`, for the Windows version (`os_info`).
@@ -40,6 +42,8 @@ windows-sys = { workspace = true, features = [
     # `GetDriveTypeW`'s answers (`DRIVE_FIXED` and the rest).
     "Win32_System_WindowsProgramming",
 ] }
+# Running as a Windows service, and installing one (src/windows/service.rs).
+windows-service = { workspace = true }
 # Only for the local time zone (`local_time`); already in the
 # workspace for fileset and filegen.
 jiff = { workspace = true }

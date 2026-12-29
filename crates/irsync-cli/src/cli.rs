@@ -835,6 +835,12 @@ pub enum Command {
     /// stderr at warning level (-vv: info, -vvv: debug, -vvvv: trace, -q:
     /// errors only; RUST_LOG overrides).
     Daemon(DaemonArgs),
+    /// The daemon as a Windows service: what the service `irsync setup`
+    /// installs runs (ADR-0071). Started by Windows' service manager, never
+    /// by hand; it stops when the service manager asks, not on console
+    /// events. Takes the options of `daemon`. Windows only.
+    #[command(hide = true)]
+    ServiceDaemon(DaemonArgs),
     /// Run the panel: serve the page for managing this machine's
     /// daemon, until interrupted.
     ///
@@ -1541,7 +1547,7 @@ impl LogArgs {
 
 /// The files every command reads. Global: accepted before or after the
 /// command.
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct FilesArgs {
     /// The config file (default: irsync.toml in the config directory).
     #[arg(long, global = true, value_name = "PATH")]
@@ -1701,7 +1707,7 @@ pub struct IndexArgs {
     pub exports: Vec<String>,
 }
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct DaemonArgs {
     /// Bind this socket (`ip:port`, `[ipv6]:port` or `host:port`; port 0 =
     /// pick one) instead of the config's `listen` list. Repeatable, at most

@@ -82,7 +82,7 @@ pub fn main() {
     let (log, files) = (args.log, &args.files);
     if !matches!(
         args.cmd,
-        Some(Command::Sync(_) | Command::List(_) | Command::Daemon(_))
+        Some(Command::Sync(_) | Command::List(_) | Command::Daemon(_) | Command::ServiceDaemon(_))
     ) {
         init_command_logging(log);
     }
@@ -96,6 +96,19 @@ pub fn main() {
             exit_after_capture(run_list(args, &opts));
         }
         Some(Command::Daemon(d)) => exit_after_capture(run_daemon(d, log, files)),
+        Some(Command::ServiceDaemon(d)) => {
+            // The service manager keeps this thread; the daemon, with its
+            // runtime, runs on the thread it calls back on.
+            let (d, files) = (d.clone(), files.clone());
+            let run = move || run_daemon(&d, log, &files);
+            match irsync_engine::platform::service::run_service(run) {
+                Ok(code) => exit_after_capture(code),
+                Err(e) => {
+                    eprintln!("irsync service-daemon: {e:#}");
+                    std::process::exit(2)
+                }
+            }
+        }
         Some(Command::Panel(w)) => std::process::exit(run_panel(w, files)),
         Some(Command::Serve(s)) => std::process::exit(serve::run(s, log, files)),
         Some(Command::Gc { dry_run }) => std::process::exit(run_gc(*dry_run, log, files)),
