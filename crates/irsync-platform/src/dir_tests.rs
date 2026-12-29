@@ -223,6 +223,58 @@ fn error_meanings() {
     );
 }
 
+/// The answers that Unix and Windows once gave differently (#1282): the
+/// same now, except a read-only open of a directory, where each system's
+/// answer is held.
+#[test]
+fn a_directory_or_a_link_in_the_wrong_place_means_the_same_everywhere() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir(t.path().join("sub")).unwrap();
+    std::fs::write(t.path().join("f"), b"f").unwrap();
+    let d = Dir::open_root(t.path()).unwrap();
+    let cause_of = |r: io::Result<()>| cause(&r.unwrap_err());
+
+    // A directory is not removed as a file, nor given a second name.
+    assert_eq!(cause_of(d.remove_file(b"sub")), Cause::IsADirectory);
+    assert_eq!(cause_of(d.hard_link(b"h", &d, b"sub")), Cause::IsADirectory);
+    assert_eq!(d.stat(b"sub").unwrap().kind, Kind::Dir);
+    assert_eq!(cause_of(d.stat(b"h").map(drop)), Cause::NotThere);
+
+    // An error that says "unsupported" without a number, which is what a
+    // volume without links answers for one.
+    let unsupported = io::Error::new(io::ErrorKind::Unsupported, "x");
+    assert_eq!(cause(&unsupported), Cause::NotSupported);
+    assert_eq!(cause(&io::Error::other("x")), Cause::Other);
+
+    // A read-only open of a directory: Unix opens it and refuses the
+    // read, Windows refuses the open.
+    let sub = t.path().join("sub");
+    #[cfg(unix)]
+    for mut file in [d.open_file(b"sub", READ), open_read_nofollow(&sub)].map(Result::unwrap) {
+        assert_eq!(fstat(&file).unwrap().kind, Kind::Dir);
+        let e = file.read(&mut [0u8; 1]).unwrap_err();
+        assert_eq!(cause(&e), Cause::IsADirectory, "{e}");
+    }
+    #[cfg(windows)]
+    for r in [d.open_file(b"sub", READ), open_read_nofollow(&sub)] {
+        assert_eq!(cause_of(r.map(drop)), Cause::IsADirectory);
+    }
+
+    // A root that is not a directory, and one that is a link.
+    let root = |name: &str| Dir::open_root_nofollow(&t.path().join(name)).map(drop);
+    root("sub").unwrap();
+    assert_eq!(cause_of(root("f")), Cause::NotADirectory);
+    assert_eq!(cause_of(root("missing")), Cause::NotThere);
+    if !symlinks() {
+        return;
+    }
+    testutil::symlink(&sub, &t.path().join("dir_link")).unwrap();
+    testutil::symlink(&t.path().join("f"), &t.path().join("file_link")).unwrap();
+    assert_eq!(cause_of(root("dir_link")), Cause::LinkRefused);
+    assert_eq!(cause_of(root("file_link")), Cause::LinkRefused);
+    Dir::open_root(&t.path().join("dir_link")).unwrap();
+}
+
 #[test]
 fn a_name_with_a_separator_or_nul_is_refused() {
     let t = tempfile::tempdir().unwrap();

@@ -188,6 +188,84 @@ gh pr merge N --auto --merge
   stack (a draft's does not count). For a flaky test, file its issue and run
   the job again.
 
+## Dependencies
+
+Dependabot opens one grouped pull request per ecosystem each week
+(`.github/dependabot.yml`), and only for releases that are 7 days old.
+It cannot run our scripts, so its pull requests usually fail CI until
+someone fixes them up. When you see one open and red, tell the user and
+offer to fix it. The rules behind all this are in
+`book/src/contributing/supply-chain.md` and ADR-0030.
+
+### Fixing up a Dependabot pull request
+
+Work on Dependabot's own branch, in a worktree named after the pull
+request, such as `.claude/worktrees/1250-cargo-group`:
+
+```sh
+git fetch origin BRANCH
+git worktree add -B BRANCH .claude/worktrees/N-NAME origin/BRANCH
+```
+
+Read the failed jobs first, then add one commit with the fixes and push it
+normally. Never rebase or force-push the branch. These pull requests are
+not drafts: each push starts CI at once and counts toward the eight of
+"Drafts wait their turn". Merge only when the user says so, then check
+that the branch is gone from GitHub and delete it if it is not.
+
+The cargo pull request (#1250 is an example):
+
+- **`check` fails at `tools/sync-fuzz-lock.sh --check`.** Dependabot
+  updates `Cargo.lock` but not the crates `fuzz/Cargo.lock` shares with
+  it. Run `tools/sync-fuzz-lock.sh` and commit `fuzz/Cargo.lock`.
+- **`deny` finds a crate in two versions.** Usually Dependabot raised a
+  version in `Cargo.toml` (tower-http from `0.6` to `0.7`) while another
+  crate still needs the older one. Follow "Accepting a second version of
+  a crate" in `supply-chain.md`, and check with `tools/ci.sh deny`. The
+  same run fails on a `skip` entry in `deny.toml` that no longer matches:
+  remove it.
+- **A new version does not compile or fails a test.** Change our code in
+  the same pull request. When that is more than a small change, keep that
+  one crate where it was instead: put its line in `Cargo.toml` back,
+  run `cargo update -p NAME --precise OLD_VERSION`, say why in the
+  commit message, and file an issue for the upgrade. Sync the fuzz lock
+  file again afterwards.
+
+The Actions pull request (#1251 is an example):
+
+- **`test_uv_pins_agree` fails** in `workflows`, `windows-scripts` and
+  `Release tooling`. Dependabot reads the workflows, not
+  `.github/build-setup.yml`, which dist copies into `release.yml`. Copy
+  the new `taiki-e/install-action` commit and its version comment from
+  `ci.yml` into `build-setup.yml`, run
+  `.github/scripts/release-yml.sh write`, and commit both files.
+- **It moves an Action that `[dist.github-action-commits]` in
+  `dist-workspace.toml` names.** Dependabot leaves `release.yml` alone,
+  so set the same commit and version in that table and write
+  `release.yml` again as above.
+- Check with `tools/ci.sh workflows`.
+
+### Upgrading a dependency by hand
+
+- **A newer version that fits `Cargo.toml`:** `cargo update -p NAME`, or
+  a bare `cargo update` for all of them. **A breaking one** (`0.6` to
+  `0.7`, `1` to `2`): change the version in the root `Cargo.toml`, then
+  fix what no longer compiles.
+- **After any change to `Cargo.lock`:** run `tools/sync-fuzz-lock.sh` and
+  commit both lock files, then run `tools/ci.sh deny` and the tests. Add
+  `tools/ci.sh typecheck` when a crate that differs by system moved
+  (`windows-sys`, `nix`, `libc`).
+- **Dependabot's 7-day wait does not cover you.** A `cargo update` takes
+  releases of today (ADR-0030, decision 11). Say in the pull request
+  that the update was made by hand.
+- **`web/` has a `Cargo.lock` of its own that Dependabot does not
+  update.** After a change there, rebuild the panel's app with
+  `tools/build-web-app.sh` and commit it.
+- **An Action by hand:** pin it by commit with the version as a comment,
+  the same in every workflow, in `.github/build-setup.yml` and in
+  `[dist.github-action-commits]`, then run
+  `.github/scripts/release-yml.sh write`.
+
 ## Release notes
 
 Once a release is published, move `main` past it with

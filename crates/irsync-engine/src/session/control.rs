@@ -732,6 +732,9 @@ pub(super) struct ListingSpec {
     /// The kind of system each side runs on: every entry goes to the peer
     /// as `Families::entry_out` has it.
     pub families: super::family::Families,
+    /// A dry run with `-c` (`RoleOpts::hash_listing`): every regular file
+    /// is read as it is listed and goes out with its hash.
+    pub hash_listing: bool,
     /// The sender's walk: links of a kind irsync does not copy (see
     /// `fs::meta::is_foreign_link`) are left out and counted in the
     /// summary. A receiver lists them, so `--delete` can remove them.
@@ -783,6 +786,9 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
             spec.meter.clone(),
         ),
     };
+    if spec.hash_listing {
+        rx = hash_ahead(rx, &spec);
+    }
     // Waits on `listing` and `local` for the whole walk: a thread of its
     // own, not one of the blocking pool's (see `scan::spawn_thread`).
     crate::scan::spawn_thread("irsync-listing", move || {
@@ -883,6 +889,7 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
                     std::collections::hash_map::Entry::Occupied(first) => {
                         // Transferred once, under the first name; never requested here.
                         entry.kind = Kind::Hardlink as i32;
+                        entry.whole_hash = None;
                         entry.link_target = first.get().clone();
                     }
                     std::collections::hash_map::Entry::Vacant(v) => {
@@ -907,6 +914,8 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
                         None
                     }
                 };
+                // Read by `hash_ahead`, for a dry run with `-c`.
+                let d = d.or_else(|| listed_digest(&entry));
                 if d.is_none() {
                     if let Some(cold) = &spec.cold {
                         cold.record(entry.size, keyed.path);
@@ -999,6 +1008,74 @@ pub(super) fn spawn_listing<F: CtrlFrame, M: Send + 'static>(
         }));
         listing.finish();
         summary
+    })
+}
+
+/// How many listed files [`hash_ahead`] reads at once, at most; the
+/// hasher's own limits apply too.
+const HASH_AHEAD: usize = super::HASH_WORKERS;
+
+/// The walk's events as they come, each regular file with the hash of its
+/// contents in `whole_hash`: read by `spec.hasher`, several at once, and
+/// passed on in the walk's order. A file that cannot be read goes on
+/// without a hash, so the planner sees it as changed.
+fn hash_ahead(mut rx: mpsc::Receiver<ScanEvent>, spec: &ListingSpec) -> mpsc::Receiver<ScanEvent> {
+    use futures_util::StreamExt;
+    let (tx, out) = mpsc::channel(HASH_AHEAD);
+    let (hasher, scope, single) = (spec.hasher.clone(), spec.scope.clone(), spec.single.clone());
+    let events = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+    let hashed = events
+        .map(move |ev| {
+            let (hasher, scope, single) = (hasher.clone(), scope.clone(), single.clone());
+            async move {
+                let ScanEvent::Entry(mut item) = ev else {
+                    return ev;
+                };
+                if item.entry.kind() != Kind::Regular {
+                    return ScanEvent::Entry(item);
+                }
+                // The index knows a single file by this side's name.
+                let local_path = match &single {
+                    Some(s) => s.local_of(&item.path),
+                    None => &item.path,
+                };
+                let keyed = ScanItem {
+                    path: scope.key(local_path),
+                    ..item.clone()
+                };
+                match hasher.digest(&keyed).await {
+                    Ok(h) => {
+                        item.entry.whole_hash = Some(Hash {
+                            bytes: h.digest.hash.to_vec(),
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(path = ?item.path, error = %e, "could not read to compare");
+                    }
+                }
+                ScanEvent::Entry(item)
+            }
+        })
+        .buffered(HASH_AHEAD);
+    tokio::spawn(async move {
+        let mut hashed = std::pin::pin!(hashed);
+        while let Some(ev) = hashed.next().await {
+            if tx.send(ev).await.is_err() {
+                break;
+            }
+        }
+    });
+    out
+}
+
+/// The digest `hash_ahead` put in a listed regular file's `whole_hash`
+/// (hash only, no chunk list: all the planner compares).
+fn listed_digest(entry: &FileEntry) -> Option<FileDigest> {
+    let hash: [u8; 32] = entry.whole_hash.as_ref()?.bytes.clone().try_into().ok()?;
+    Some(FileDigest {
+        size: entry.size,
+        hash,
+        chunks: Vec::new(),
     })
 }
 

@@ -373,6 +373,7 @@ impl SenderRole {
                 single: self.ctx.single.clone(),
                 families: self.ctx.families,
                 source: true,
+                hash_listing: self.ctx.opts.hash_listing,
                 #[cfg(feature = "test-hooks")]
                 inject: self.ctx.hooks.inject_listing.clone(),
                 #[cfg(feature = "test-hooks")]
