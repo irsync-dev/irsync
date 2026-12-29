@@ -1045,7 +1045,10 @@ async fn a_dry_run_push_session_to_a_new_path_lists_and_creates_nothing() {
     use irsync_engine::session::Event;
     let tmp = tempfile::tempdir().unwrap();
     let new = tmp.path().join("new");
-    let (local, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (local, state) = (
+        tempfile::tempdir().unwrap(),
+        irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap()),
+    );
     std::fs::write(local.path().join("a.txt"), b"a").unwrap();
     let client = client_endpoint().await;
     let authz = Arc::new(MemoryAuthorizer::single(client.id(), all_paths()));

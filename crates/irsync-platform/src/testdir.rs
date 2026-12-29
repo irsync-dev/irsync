@@ -3,11 +3,12 @@
 //! Windows does not remove a file another handle holds open the way SQLite
 //! opens its database, and `tempfile` says nothing when it cannot remove a
 //! folder. So a folder dropped before the index in it is closed stays
-//! behind, 50 KB and more a test (#1288). For an index the test itself
-//! holds, declare the folder after it in the struct: fields drop in that
-//! order. A daemon or a session that runs as a task lives until the test's
-//! runtime ends, after everything in the test's body is dropped: give its
-//! folder to [`until_test_ends`].
+//! behind, 50 KB and more a test (#1288). For a daemon that is a process of
+//! its own, declare the folder after it in the struct: fields drop in that
+//! order. In an async test that is not enough: a daemon, a session or a
+//! writer has tasks that use the index until the test's runtime ends, after
+//! everything in the test's body is dropped. Give the folder of an index
+//! there to [`until_test_ends`].
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

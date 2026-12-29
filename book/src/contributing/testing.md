@@ -125,12 +125,13 @@ the tests pass but one stays. `tempfile` removes a folder when it is dropped,
 but says nothing when it cannot, and Windows does not let go of an index that is
 still open. So drop the folder last:
 
-- In a struct, put the `TempDir` field after the index or the daemon that uses
-  it. Rust drops fields from the first to the last.
-- For a daemon or a session that runs as a task in the test, use
+- For a daemon that is a process of its own, put the `TempDir` field after it
+  in the test's struct. Rust drops fields from the first to the last.
+- In an async test, a task may use the index for a moment after the test's
+  last line. Give the folder of an index or a daemon there to
   `until_test_ends` in
   [`testdir.rs`](../../../crates/irsync-platform/src/testdir.rs). It keeps the
-  folder until the task is gone. The `Harness` in `tests/common` does this.
+  folder until the tasks are gone. The `Harness` in `tests/common` does this.
 - When a test takes the access to a folder away (mode 000), give it back at the
   end, in the copy too.
 

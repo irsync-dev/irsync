@@ -62,13 +62,12 @@ struct Fixture {
     client: iroh::endpoint::Connection,
     server: iroh::endpoint::Connection,
     _eps: (iroh::Endpoint, iroh::Endpoint),
-    /// Last, so it is dropped last: Windows keeps what is still open.
-    _state: tempfile::TempDir,
+    _state: irsync_engine::platform::testdir::TestDir,
 }
 
 async fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let idx = Index::open(state.path(), root.path())
         .unwrap()
         .into_handle();

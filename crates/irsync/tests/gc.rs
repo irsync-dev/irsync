@@ -69,12 +69,11 @@ fn session(id: u8, path: &str, age_days: i64) -> SessionRow {
 struct Fixture {
     root: tempfile::TempDir,
     ix: irsync_engine::index::IndexHandle,
-    /// Last, so it is dropped last: Windows keeps what is still open.
-    _state: tempfile::TempDir,
+    _state: irsync_engine::platform::testdir::TestDir,
 }
 
 fn fixture() -> Fixture {
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     let ix = Index::open(state.path(), root.path())
         .unwrap()
@@ -303,7 +302,7 @@ async fn gc_continues_after_one_removal_failure() {
 #[tokio::test]
 async fn gc_keeps_part_referenced_by_export_relative_plan() {
     for (plan_path, kept) in [("b/x", true), ("c/x", false)] {
-        let state = tempfile::tempdir().unwrap();
+        let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
         let root = tempfile::tempdir().unwrap();
         let ix = Index::open(state.path(), root.path())
             .unwrap()
@@ -554,7 +553,7 @@ async fn gc_prunes_entries_of_files_gone_or_replaced() {
 async fn gc_keeps_entries_when_the_root_holds_no_files() {
     // An empty root may be a mount point whose filesystem is not mounted:
     // its files are not gone, so the index keeps them.
-    let state = tempfile::tempdir().unwrap();
+    let state = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tempfile::tempdir().unwrap();
     let r = root.path();
     let ix = Index::open(state.path(), r).unwrap().into_handle();

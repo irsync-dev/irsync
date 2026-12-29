@@ -28,7 +28,7 @@ const OPTS: ApplyOpts = ApplyOpts {
 /// work) are there already, and gives the walks that took.
 async fn walks_to_receive(partial_dir: Option<&PartialDir>, dirs: &[&str]) -> u64 {
     let _turn = ONE_AT_A_TIME.lock().await;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let (root, state) = (tmp.path().join("root"), tmp.path().join("state"));
     for d in dirs {
         fs::create_dir_all(root.join(d)).unwrap();

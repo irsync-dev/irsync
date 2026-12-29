@@ -44,12 +44,12 @@ fn piece<'a>(data: &'a [u8], cl: &FileDigest, idx: usize) -> &'a [u8] {
 struct Env {
     root: PathBuf,
     index: IndexHandle,
-    /// Last, so it is dropped last: Windows keeps what is still open.
-    _tmp: tempfile::TempDir,
+    /// Kept until the test ends: the writers' tasks use the index in it.
+    _tmp: irsync_engine::platform::testdir::TestDir,
 }
 
 fn env() -> Env {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     fs::create_dir_all(root.join("dir")).unwrap();
@@ -1247,7 +1247,8 @@ async fn finalize_does_not_read_the_part_file_back() {
 fn env_in_target() -> Env {
     let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     fs::create_dir_all(base).unwrap();
-    let tmp = tempfile::tempdir_in(base).unwrap();
+    let tmp =
+        irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir_in(base).unwrap());
     let root = tmp.path().join("root");
     let state = tmp.path().join("state");
     fs::create_dir_all(root.join("dir")).unwrap();
@@ -1607,7 +1608,7 @@ async fn part_file_is_private_until_placed() {
 #[test]
 #[cfg(unix)]
 fn index_directory_is_private() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = irsync_engine::platform::testdir::until_test_ends(tempfile::tempdir().unwrap());
     let (root, state) = (tmp.path().join("root"), tmp.path().join("state"));
     fs::create_dir_all(&root).unwrap();
     let mode = |p: &Path| mode_of(&fs::metadata(p).unwrap()) & 0o7777;
