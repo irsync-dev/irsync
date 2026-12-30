@@ -6,7 +6,7 @@
 - **Areas:** `irsync-cli`, `irsync-platform`, `area:daemon`, `area:security`,
   `os:windows`
 - **Issues:** [#791](https://github.com/irsync-dev/irsync/issues/791)
-- **Pull requests:** none yet
+- **Pull requests:** [#1337](https://github.com/irsync-dev/irsync/pull/1337)
 - **Supersedes:** in [ADR-0071](ADR-0071-windows-daemon-as-a-service.md),
   the part of decision 3 that puts the virtual account's config, keys and
   state in `%ProgramData%\irsync\USER`
