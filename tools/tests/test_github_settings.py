@@ -255,12 +255,70 @@ class DesiredTests(unittest.TestCase):
         self.assertEqual(env["policies"], [{"name": "main", "type": "branch"}])
         self.assertEqual(env["reviewers"], [])
 
-    def test_desired_macos_signing_env_release_branches_only(self):
-        # The Mac builds of a release-* branch sign with its secrets
-        # (ADR-0048); nightly runs must not wait for a reviewer.
-        env = gs.desired(42)[REPO]["environments"]["macos-signing"]
-        self.assertEqual(env["policies"], [{"name": "release-*", "type": "branch"}])
+    def test_desired_macos_signing_env(self):
+        # The Mac builds of a release-* or candidate-* branch sign with its
+        # secrets (ADR-0048, ADR-0075); nightly runs must not wait for a
+        # reviewer. So a ruleset must guard every branch it opens for.
+        main = gs.desired(42)[REPO]
+        env = main["environments"]["macos-signing"]
+        # In the order fetch() sorts them, or check would always differ.
+        self.assertEqual(env["policies"], [{"name": "candidate-*", "type": "branch"},
+                                           {"name": "release-*", "type": "branch"}])
         self.assertEqual(env["reviewers"], [])
+        guarded = [i for rs in main["rulesets"].values() for i in rs["include"]]
+        for p in env["policies"]:
+            self.assertIn(f"refs/heads/{p['name']}", guarded)
+
+    def test_desired_candidate_branches_only_for_the_app(self):
+        rs = gs.desired(42, 777)[REPO]["rulesets"]["Candidate branches"]
+        self.assertEqual(rs["include"], ["refs/heads/candidate-*"])
+        self.assertEqual(set(rs["rules"]), {"creation", "update", "deletion", "non_fast_forward"})
+        self.assertEqual(rs["bypass_actors"], [
+            {"actor_id": 777, "actor_type": "Integration", "bypass_mode": "always"}])
+        # Until the App exists, nobody.
+        self.assertEqual(gs.desired(42)[REPO]["rulesets"]["Candidate branches"]["bypass_actors"], [])
+
+    def test_desired_candidate_branch_env_main_only(self):
+        env = gs.desired(42)[REPO]["environments"]["candidate-branch"]
+        self.assertEqual(env, {"policies": [{"name": "main", "type": "branch"}],
+                               "reviewers": [], "prevent_self_review": False})
+
+    def test_apply_guards_candidate_branches_before_signing_opens(self):
+        calls = []
+
+        def fake_gh(*args, body=None, **kw):
+            calls.append((args[0], body))
+            return [] if args[0].endswith(("/keys", "/rulesets")) else {}
+
+        with mock.patch.object(gs, "gh", fake_gh), \
+                mock.patch.object(gs, "required_check_has_passed", lambda repo: False), \
+                mock.patch("builtins.print"):
+            gs.apply(REPO, gs.desired(1)[REPO])
+        ruleset = next(i for i, (_, b) in enumerate(calls)
+                       if b and b.get("name") == "Candidate branches")
+        opened = next(i for i, (_, b) in enumerate(calls)
+                      if b == {"name": "candidate-*", "type": "branch"})
+        self.assertLess(ruleset, opened)
+
+    def test_candidate_app_is_found_by_name(self):
+        app = {"app_id": 7, "app_slug": gs.CANDIDATE_APP}
+        for found, want in [([{"app_id": 1, "app_slug": "other"}, app], app), ([], None)]:
+            with mock.patch.object(gs, "gh", lambda *a, **kw: {"installations": found}):
+                self.assertEqual(gs.candidate_app(), want)
+
+    def test_candidate_app_lines(self):
+        good = {"app_id": 7, "app_slug": gs.CANDIDATE_APP, "repository_selection": "selected",
+                "permissions": {"contents": "write", "metadata": "read"}, "suspended_at": None}
+        self.assertEqual(gs.candidate_app_lines(good), [])
+        for app, word in [
+                (None, "not installed"),
+                (dict(good, suspended_at="2026-12-30T00:00:00Z"), "suspended"),
+                (dict(good, repository_selection="all"), "every repository"),
+                (dict(good, permissions=dict(good["permissions"], workflows="write")), "workflows")]:
+            with self.subTest(word=word):
+                lines = gs.candidate_app_lines(app)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn(word, lines[0])
 
     def test_desired_other_repos(self):
         want = gs.desired(1)
@@ -278,6 +336,16 @@ class RulesetPayloadTests(unittest.TestCase):
         api = gs.ruleset_payload("main", main)
         self.assertEqual(api["enforcement"], "active")
         self.assertEqual(gs.normalize_ruleset(api), main)
+
+    def test_roundtrip_of_candidate_branches(self):
+        want = gs.desired(1, 777)[REPO]["rulesets"]["Candidate branches"]
+        api = gs.ruleset_payload("Candidate branches", want)
+        # GitHub adds this to the rule by itself.
+        update = next(r for r in api["rules"] if r["type"] == "update")
+        update["parameters"] = {"update_allows_fetch_and_merge": False}
+        self.assertEqual(gs.normalize_ruleset(api), want)
+        update["parameters"]["update_allows_fetch_and_merge"] = True
+        self.assertNotEqual(gs.normalize_ruleset(api), want)
 
     def test_roundtrip_with_bypass(self):
         branches = gs.desired(1)[REPO]["rulesets"]["Release branches"]

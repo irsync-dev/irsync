@@ -206,19 +206,15 @@ authentication error means one of the three values is wrong.
 ## 7. Add the secrets to GitHub
 
 The secrets live in the `macos-signing` environment. Only workflow runs
-on `release-*` branches can read them, and those branches are protected.
+on `release-*` and `candidate-*` branches can read them, and those
+branches are protected.
 They don't go in the `release` environment, which is for publishing and
 opens only for `v*` tags.
 
-`tools/github_settings.py` creates the environment once the signing work
-from ADR-0048 is merged. Until then, create it by hand:
-
-1. Open the repository's **Settings > Environments > New environment**
-   and name it `macos-signing`.
-2. Under **Deployment branches and tags**, choose **Selected branches and
-   tags** and add the branch rule `release-*`.
-3. Leave **Required reviewers** off. Prerelease runs of release branches
-   must not wait for an approval.
+`tools/github_settings.py apply` creates the environment, and the rules that
+protect those branches. Don't create it by hand: an environment that opens
+for a branch anyone can make would let anyone sign. It has no required
+reviewers, as prerelease runs must not wait for an approval.
 
 Then set the six secrets from your Mac. `gh` reads each value from
 standard input, so none of them ends up in your shell history.

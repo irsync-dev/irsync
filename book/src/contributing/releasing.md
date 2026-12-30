@@ -1223,8 +1223,8 @@ branch sign `irsync` and `fileset` with a Developer ID certificate and
 have Apple notarize them
 ([ADR-0048](../../../docs/adr/ADR-0048-sign-and-notarize-macos-builds.md)).
 The certificate, the App Store Connect API key and the six secrets they
-need go in the `macos-signing` environment, which only `release-*`
-branches can open. Step by step in
+need go in the `macos-signing` environment, which only `release-*` and
+`candidate-*` branches can open. Step by step in
 [`docs/APPLE_DEVELOPER_SETUP.md`](../../../docs/APPLE_DEVELOPER_SETUP.md):
 
 | Secret (environment `macos-signing`) | What it holds |
@@ -1263,6 +1263,49 @@ It also turns on deploy keys for the `irsync-dev` organisation: they are
 off in a new organisation, and `gh repo deploy-key add` then fails with
 "Deploy keys are disabled for this repository". Applying never creates the
 key, so the private half never passes through that tool.
+
+**Candidate App.** The release candidates of
+[ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md) are
+built on branches named `candidate-*`, and their Mac builds are signed. So
+only a GitHub App of our own may make such a branch. Nothing uses it yet:
+the nightly job that will is still to come.
+
+1. As an owner of `irsync-dev`, open
+   [New GitHub App](https://github.com/organizations/irsync-dev/settings/apps/new)
+   and fill in:
+   - **GitHub App name:** `irsync-candidates`. The settings tool looks for
+     this name.
+   - **Homepage URL:** `https://irsync.org`.
+   - **Webhook:** untick **Active**.
+   - **Repository permissions:** set **Contents** to **Read and write**.
+     GitHub adds **Metadata: Read-only** by itself. Leave the rest at
+     **No access**.
+   - **Where can this GitHub App be installed?** **Only on this account**.
+2. Click **Create GitHub App**. On the App's page, under **Private keys**,
+   click **Generate a private key**. Your browser downloads a `.pem` file.
+3. Under **Install App**, install it on `irsync-dev`. Choose **Only select
+   repositories** and pick `irsync` alone.
+4. Apply the settings. This makes the `candidate-branch` environment, and
+   the rule that lets only the App make a `candidate-*` branch:
+
+   ```sh
+   tools/github_settings.py apply
+   ```
+
+5. Store the App's client ID and its key, then delete the file. Use the name
+   of the file you downloaded:
+
+   ```sh
+   id=$(gh api orgs/irsync-dev/installations \
+     --jq '.installations[] | select(.app_slug == "irsync-candidates").client_id')
+   gh variable set CANDIDATE_APP_CLIENT_ID --env candidate-branch --body "$id"
+   gh secret set CANDIDATE_APP_KEY --env candidate-branch < irsync-candidates.DATE.private-key.pem
+   rm irsync-candidates.DATE.private-key.pem
+   ```
+
+The key does not expire. To replace it, or when it may have leaked, generate
+a new one on the App's page, store it as in step 5, and delete the old one
+there.
 
 **Repository settings.** `tools/github_settings.py apply` sets the
 rulesets (including [the release tags](#protecting-the-release-tags) and
