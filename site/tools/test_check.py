@@ -6,9 +6,9 @@ from pathlib import Path
 import contextlib
 import io
 
-from check import (check_doc_links, check_flags, check_fonts, check_html_links, check_links,
-                   check_moved, check_sitemap, cli_flags, documented_commands, main,
-                   site_sources)
+from check import (check_doc_links, check_drafts, check_feed, check_flags, check_fonts, check_html_links, check_links,
+                   check_moved, check_sitemap, cli_flags, documented_commands,
+                   flag_sources, main, site_sources)
 
 
 def write(root, rel, text):
@@ -56,7 +56,45 @@ class SitemapTests(TmpCase):
                          ["sitemap.xml: https://dev.irsync.org/: not on https://irsync.org"])
 
 
+class FeedTests(TmpCase):
+    def feed(self, *refs):
+        write(self.d, "blog/atom.xml", '<feed xmlns="http://www.w3.org/2005/Atom">'
+              + "".join(f'<entry><link href="{r}"/></entry>' for r in refs) + "</feed>")
+        return check_feed(self.d)
+
+    def test_a_site_without_a_blog_needs_no_feed(self):
+        self.assertEqual(check_feed(self.d), [])
+        write(self.d, "blog/index.html", "x")
+        self.assertEqual(check_feed(self.d), ["blog/atom.xml: no such file"])
+
+    def test_its_addresses_are_pages_of_irsync_org(self):
+        write(self.d, "blog/a/index.html", "x")
+        self.assertEqual(self.feed("https://irsync.org/blog/a/"), [])
+        self.assertEqual(len(self.feed("https://irsync.org/blog/b/")), 1)
+        for ref in ("/blog/a/", "https://dev.irsync.org/blog/a/"):
+            self.assertEqual(self.feed(ref), [f"blog/atom.xml: {ref}: not on https://irsync.org"])
+
+    def test_broken_xml_is_reported(self):
+        write(self.d, "blog/atom.xml", "<feed>")
+        self.assertEqual(len(check_feed(self.d)), 1)
+
+
+class DraftTests(TmpCase):
+    def test_a_build_with_drafts_is_refused(self):
+        self.assertEqual(check_drafts(self.d), [])
+        write(self.d, "DRAFTS", "x")
+        self.assertEqual(check_drafts(self.d), ["this build shows drafts: do not deploy it"])
+
+
 class SourcesTests(TmpCase):
+    def test_a_post_written_for_an_older_irsync_is_left_out(self):
+        template = write(self.d, "site/theme/templates/index.html", "x")
+        new = write(self.d, "site/irsync.org/content/blog/new.md", '+++\ntitle = "A"\n+++\n')
+        write(self.d, "site/irsync.org/content/blog/old.md",
+              '+++\n[extra]\nwritten_for = "0.1.0-beta.1"\n+++\n`irsync --gone a b:`\n')
+        self.assertEqual(flag_sources(self.d), [template, new])
+
+
     def test_no_pages_stops_the_check(self):
         write(self.d, "site/theme/templates/index.html", "x")
         with self.assertRaisesRegex(SystemExit, "have they moved"):

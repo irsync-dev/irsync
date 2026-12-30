@@ -23,12 +23,25 @@ import subprocess
 from pathlib import Path
 
 import draw_blocks
+import posts
 import versions
 
 THEME = "irsync"
 PUB = "https://irsync.org"
-# Zola's colours for code. The pages do not load them.
-HIGHLIGHT = ("giallo-light.css", "giallo-dark.css")
+# The file a build with drafts carries: check.py and deploy.py refuse it.
+DRAFTS = "DRAFTS"
+# The colours of code, as design tokens. Code stands on the dark terminal
+# strip in both themes, so the first three always take their dark value.
+CODE = {
+    "aqua-ink": ["keyword", "storage", "support.function", "entity.name.function", "entity.name.tag",
+                 "entity.name.command"],
+    "warn-ink": ["string", "constant"],
+    "danger-ink": ["markup.deleted", "invalid"],
+    "term-muted": ["comment", "punctuation.definition.comment"],
+    # In a shell command, only the program and what is in quotes stand out.
+    "term-ink": ["string variable", "string meta.embedded", "string.unquoted", "constant.other.option",
+                 "keyword.operator"],
+}
 
 
 class PagesError(Exception):
@@ -55,7 +68,22 @@ def local_links(html, keep=()):
     return _OWN_LINK.sub(fix, html)
 
 
-def zola(root, zola_bin, site, data, name=None):
+def code_theme(tokens, mode):
+    """The colours of code in `mode`, light or dark, as a theme in the format
+    of VS Code, which Zola reads. `tokens` is site/tokens.json."""
+    values = {t["name"]: t["value"] for t in tokens["color"]["tokens"]}
+
+    def colour(name, mode):
+        return values[name][mode] if isinstance(values[name], dict) else values[name]
+    return {"name": f"irsync-{mode}", "type": "dark",
+            "colors": {"editor.foreground": colour("term-ink", mode),
+                       "editor.background": colour("term", mode)},
+            "tokenColors": [{"scope": scopes, "settings": {
+                "foreground": colour(name, mode if name.startswith("term") else "dark")}}
+                for name, scopes in CODE.items()]}
+
+
+def zola(root, zola_bin, site, data, name=None, drafts=False):
     """Runs Zola on a working copy of site/SITE with `data` as its
     versions.json; returns the folder it wrote."""
     root = Path(root)
@@ -63,28 +91,36 @@ def zola(root, zola_bin, site, data, name=None):
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(root / "site" / site, work)
     shutil.copytree(root / "site" / "theme", work / "themes" / THEME)
-    (work / "versions.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    (work / "versions.json").write_text(json.dumps({**data, "drafts": drafts}, indent=2) + "\n",
+                                        encoding="utf-8")
+    tokens = json.loads((root / "site" / "tokens.json").read_text(encoding="utf-8"))
+    for mode in ("light", "dark"):
+        (work / f"code-{mode}.json").write_text(json.dumps(code_theme(tokens, mode)), encoding="utf-8")
     out = work / "public"
     r = subprocess.run([str(zola_bin), "--root", str(work), "build", "--force",
-                        "--output-dir", str(out)], capture_output=True, text=True)
+                        "--output-dir", str(out), *(["--drafts"] if drafts else [])],
+                       capture_output=True, text=True)
     if r.returncode:
         raise PagesError(f"zola failed on site/{site}:\n{(r.stdout + r.stderr).strip()}")
     return out
 
 
-def build_site(root, zola_bin, shown, out, drawer=None):
+def build_site(root, zola_bin, shown, out, drawer=None, drafts=False):
     """irsync.org's own pages into OUT, next to what is there already.
     `shown` are the release versions to show (versions.pick); `drawer` draws
-    the charts and diagrams of the pages (draw_blocks.py)."""
+    the charts and diagrams of the pages (draw_blocks.py). With `drafts`, the
+    unfinished posts and pages show too, and OUT gets a marker file."""
     out = Path(out)
-    built = zola(root, zola_bin, "irsync.org", versions.data(shown))
+    posts.check(root, drafts)
+    built = zola(root, zola_bin, "irsync.org", versions.data(shown), drafts=drafts)
+    if drafts:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / DRAFTS).write_text("This build shows drafts. Do not deploy it.\n", encoding="utf-8")
     if drawer:
         draw_blocks.draw_pages(built, drawer)
     keep = redirects(root)
     for src in sorted(p for p in built.rglob("*") if p.is_file()):
         rel = src.relative_to(built)
-        if rel.name in HIGHLIGHT:
-            continue
         dst = out / rel
         if dst.exists():
             raise PagesError(f"{rel.as_posix()}: a page of site/irsync.org would replace a file "

@@ -10,12 +10,12 @@
     <title>{{ doc.title }}</title>
     <meta name="description" content="{{ doc.description }}" />
     <link rel="canonical" href="{{ current_url }}" />
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content="{% if page is defined and page.date %}article{% else %}website{% endif %}" />
     <meta property="og:url" content="{{ current_url }}" />
     <meta property="og:title" content="{{ doc.title }}" />
     <meta property="og:description" content="{{ doc.extra.og_description | default(value=doc.description) }}" />
     <meta name="twitter:card" content="summary" />{% endblock %}
-    {% include "parts/head.html" %}
+    {% block feed %}{% endblock %}{% include "parts/head.html" %}
   </head>
   <body class="mx-auto max-w-[1120px] px-5 pb-12 sm:px-10">
     {% include "parts/header.html" %}

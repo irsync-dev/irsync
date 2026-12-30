@@ -1,0 +1,10 @@
+{# The "Try irsync" box of a post: {{ <try_irsync /> }} on a line of its own.
+   The commands are those of the build, so an old post shows today's. #}
+{% component try_irsync() %}{% set v = load_data(path="versions.json") %}<aside class="try" aria-label="Try irsync">
+<p class="font-display text-lede leading-tight font-semibold">Try irsync</p>
+<div class="cmd mt-4"><pre><span class="prompt">$</span> <span class="copy">curl <span class="whitespace-nowrap">--proto '=https'</span> <span class="whitespace-nowrap">--tlsv1.2</span> <span class="whitespace-nowrap">-LsSf</span> https://irsync.org/install.sh | <span class="whitespace-nowrap">{{ v.main.tail }}</span></span></pre></div>
+<div class="cmd mt-2"><pre><span class="prompt">PS&gt;</span> <span class="copy">{% set ps = v.main.ps | split(pat=" -") %}{{ ps[0] }}{% if ps | length > 1 %} <span class="whitespace-nowrap">-{{ ps[1] }}</span>{% endif %}</span></pre></div>
+<p class="mt-2 text-small text-muted">Linux and macOS, then Windows in PowerShell. <a href="/book/introduction#install">Other ways to install</a>.</p>
+<p class="mt-4">Then make <a href="/book/tutorial/first-sync">your first sync</a>. Did something break, or was something unclear? <a href="https://github.com/irsync-dev/irsync/issues">Open an issue on GitHub</a>, or say so in <a href="https://irsync.org/chat">the chat on Discord</a>.</p>
+{% if v.main.prerelease %}<p class="mt-4 border-l-4 border-signal py-1 pl-4 text-small" role="note"><strong class="font-condensed font-semibold">{{ v.main.channel | capitalize }}.</strong> The command line and the protocol may still change: keep a backup. <a href="/book/reference/limitations">Known limitations</a>.</p>
+{% endif %}</aside>{% endcomponent try_irsync %}

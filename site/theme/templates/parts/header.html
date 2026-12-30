@@ -34,6 +34,14 @@
           >filegen</a
         >
       </li>
+      {# Off until the blog has a post: theme.toml. #}
+      {% if config.extra.blog or v.drafts %}<li>
+        <a
+          class="-my-3 inline-block py-3 text-base-content no-underline hover:underline aria-[current]:underline"
+          href="{{ config.extra.root }}blog/"{% if here == "/blog/" %} aria-current="page"{% elif here is starting_with(pat="/blog/") %} aria-current="true"{% endif %}
+          >Blog</a
+        >
+      </li>{% endif %}
       <li class="flex items-baseline gap-x-1.5">
         <a
           id="docs-link"

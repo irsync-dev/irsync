@@ -1,3 +1,8 @@
 # What irsync.org and dist.irsync.org share (ADR-0073-zola-sites). site/build.py
 # copies this folder into the working copy of each site, as its Zola theme.
 name = "irsync"
+
+[extra]
+# The "Blog" link in the header of both sites. Turn it on together with the
+# blog itself: site/irsync.org/content/blog/_index.md.
+blog = false

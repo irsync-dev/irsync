@@ -272,12 +272,39 @@
     @apply font-semibold;
   }
 
-  .text pre {
+  /* Not the command strips of the "Try irsync" box, which have their own. */
+  .text pre:not(.cmd pre) {
     @apply overflow-x-auto rounded-box bg-term px-4 py-3 text-(length:--ir-text-small) leading-relaxed text-term-ink;
   }
 
   .text pre code {
     @apply text-(length:--ir-text-small) whitespace-pre;
+  }
+
+  .text blockquote {
+    @apply border-l-2 border-base-300 pl-4 text-muted;
+  }
+
+  /* A wide table scrolls inside its own box. */
+  .text table {
+    @apply block overflow-x-auto border-collapse text-left;
+  }
+
+  .text th {
+    @apply border-b border-base-300 py-2 pr-6 font-condensed text-label font-semibold;
+  }
+
+  .text td {
+    @apply border-b border-base-300 py-2 pr-6 align-top;
+  }
+
+  /* The "Try irsync" box of a post (theme/templates/components/). */
+  .try {
+    @apply rounded-box border border-base-300 bg-base-200 p-5;
+  }
+
+  .text > .try {
+    @apply mt-8 mb-8;
   }
 }
 

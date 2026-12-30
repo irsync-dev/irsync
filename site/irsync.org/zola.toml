@@ -14,10 +14,11 @@ generate_robots_txt = false
 # diagrams and charts by that name: hence the two empty grammars.
 error_on_missing_language = true
 extra_grammars = ["themes/irsync/grammars/d2.json", "themes/irsync/grammars/vega-lite.json"]
-# Classes, not colours. The pages have no colours for them yet.
-style = "class"
-light_theme = "github-light"
-dark_theme = "github-dark"
+# The build writes both from site/tokens.json (code_theme in
+# site/tools/pages.py). Zola puts the colours into the page.
+extra_themes = ["code-light.json", "code-dark.json"]
+light_theme = "irsync-light"
+dark_theme = "irsync-dark"
 
 [extra]
 # Where the shared templates' links to irsync.org start.
