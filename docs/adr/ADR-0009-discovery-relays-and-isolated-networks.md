@@ -490,6 +490,26 @@ opened such paths in all of them, and iroh chose one once, for a moment.
   until it is bound again. Before, each try logged a warning, thousands per
   second.
 
+**Amendment, 2026-12-30: the extra sockets are off
+([#1303](https://github.com/irsync-dev/irsync/issues/1303)).** The two
+amendments above do not apply for now: the client on a Mac again binds only
+`0.0.0.0` and `[::]`, and sends slowly on a local network. v0.1.0-beta.12
+has the extra sockets.
+
+- With them, a copy from a laptop to a server outside its own network hung
+  after a change of Wi-Fi and back, in 3 of 3 runs. The client had finished
+  its handshake, but the daemon never did, and each try took a minute to
+  fail. Without them, 2 of 2 runs went on within 2 seconds. One hang came
+  after a dropped connection with no change of address.
+- The likely cause, not proved yet: the client starts the handshake on the
+  socket bound to all addresses. Once it knows its own address it goes on
+  from the socket bound to that address, so from another port, and the
+  daemon drops those packets. On one local network it uses the second
+  socket from the start, which is why the tests there passed.
+- The code that picks the addresses stays. The sockets come back only when
+  a test reproduces the hang, a fix passes it, and the change of Wi-Fi
+  passes on a real laptop.
+
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 
 We will keep the relay's first job and drop its second, unless the user
