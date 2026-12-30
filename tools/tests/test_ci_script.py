@@ -533,7 +533,7 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         r, calls = self.run_check(["check"], WINDOWS, WINDOWS_FAKES, env={"FAKE_LEFTOVER": ".tmpAbC123"})
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("left 1 temporary folders in ", r.stderr)
-        self.assertIn("  .tmpAbC123: no files", r.stderr)
+        self.assertRegex(r.stderr, r"  \.tmpAbC123, \d\d:\d\d:\d\d UTC: empty\n")
         # It stops there, and keeps the folder to look at.
         self.assertFalse([c for c in calls if c.endswith("--doc")], calls)
         folder = re.search(r"folders in (.*):", r.stderr)[1]
