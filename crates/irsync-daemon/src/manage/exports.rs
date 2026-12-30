@@ -419,6 +419,15 @@ pub(crate) fn removed_line(name: &str, config: &Path) -> String {
     format!("removed export {name} from {}", config.display())
 }
 
+/// Whether `name`, a name inside a path, starts with a drive when read as a
+/// path of its own (on Windows `D:` and `D:x`; never on Unix).
+fn starts_with_a_prefix(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        Path::new(name).components().next(),
+        Some(Component::Prefix(_))
+    )
+}
+
 /// [`parse_add_target_on`] with `home` for `~`.
 fn add_target_in(
     arg: &str,
@@ -449,6 +458,11 @@ fn add_target_in(
                 if !path.pop() {
                     path.push(c);
                 }
+            }
+            // On Windows a name such as `D:` or `D:x` inside the path. Pushed,
+            // it would replace all that is before it; no folder can have it.
+            Component::Normal(n) if starts_with_a_prefix(n) => {
+                return Err(ManageError::NotADirectory(joined));
             }
             c => path.push(c),
         }
