@@ -35,10 +35,7 @@ the next release is prepared: then rename it to that version, such as
 
 - On a Mac, a sync with a server outside the Mac's own network could hang
   for minutes after the connection dropped, for example after a change of
-  Wi-Fi. This was new in v0.1.0-beta.12. The change behind it is off again,
-  so a push to a server on the same local network is slower, as it was
-  before that version, unless the server's `address` is in the config.
-  [#1106] [#1303]
+  Wi-Fi. This was new in v0.1.0-beta.12. [#1303]
 - In the container image, a daemon run as another user (`--user`, or
   `user:` in Compose) can now export folders mounted under `/data`.
   Before, `irsync export add` said "not a directory". [#1322]

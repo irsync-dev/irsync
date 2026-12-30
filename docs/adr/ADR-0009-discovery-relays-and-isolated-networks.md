@@ -510,6 +510,29 @@ has the extra sockets.
   a test reproduces the hang, a fix passes it, and the change of Wi-Fi
   passes on a real laptop.
 
+**Amendment, 2026-12-30: the extra sockets are on again, with the main
+socket's port ([#1303](https://github.com/irsync-dev/irsync/issues/1303)).**
+The cause above is now proved, by a test that hung each time
+(`a_peer_outside_the_bound_networks_completes_the_handshake` in
+`crates/irsync/tests/net.rs`) and by the daemon's packet log.
+
+- In our iroh fork, a socket bound to one address gets the port of the
+  socket bound to all addresses. The kernel hands a packet to the socket
+  with the matching address, and to the other one when there is none. So
+  the daemon sees one address and port, whichever socket the client uses.
+- The alternative was to remember for each connection which socket it
+  started on. That needs a lookup for every packet, and breaks when that
+  socket's address goes away.
+- Sharing a port needs `SO_REUSEADDR` on both sockets. iroh first checks
+  with a plain socket that no other program has the port, and sets the
+  option only for an endpoint that has such extra sockets: a client on a
+  Mac, not a daemon.
+- On the test Mac, with the daemon restarted in the middle of a copy and
+  treated as outside the Mac's network: without the fix 3 of 3 copies hung
+  until they gave up, with it 3 of 3 went on. 600 MB to a machine on the
+  local network took 7.2 s, and 12.0 s without the extra sockets (medians
+  of 3).
+
 ### 3. Use n0's relays only to connect; run the sync over a direct path unless asked (2026-12-01)
 
 We will keep the relay's first job and drop its second, unless the user

@@ -1625,7 +1625,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "iroh"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14#b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14"
+source = "git+https://github.com/irsync-dev/iroh?rev=93112cfbcd3e8f9be80a85eb07e713f985bc8fef#93112cfbcd3e8f9be80a85eb07e713f985bc8fef"
 dependencies = [
  "backon",
  "blake3",
@@ -1661,6 +1661,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "smallvec",
+ "socket2",
  "strum",
  "time",
  "tokio",
@@ -1674,7 +1675,7 @@ dependencies = [
 [[package]]
 name = "iroh-base"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14#b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14"
+source = "git+https://github.com/irsync-dev/iroh?rev=93112cfbcd3e8f9be80a85eb07e713f985bc8fef#93112cfbcd3e8f9be80a85eb07e713f985bc8fef"
 dependencies = [
  "curve25519-dalek",
  "data-encoding",
@@ -1693,7 +1694,7 @@ dependencies = [
 [[package]]
 name = "iroh-dns"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14#b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14"
+source = "git+https://github.com/irsync-dev/iroh?rev=93112cfbcd3e8f9be80a85eb07e713f985bc8fef#93112cfbcd3e8f9be80a85eb07e713f985bc8fef"
 dependencies = [
  "arc-swap",
  "cfg_aliases",
@@ -1780,7 +1781,7 @@ dependencies = [
 [[package]]
 name = "iroh-relay"
 version = "1.7.0"
-source = "git+https://github.com/irsync-dev/iroh?rev=b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14#b43ed9a44cbbb2817ea1c84aeb92ec9a593b6e14"
+source = "git+https://github.com/irsync-dev/iroh?rev=93112cfbcd3e8f9be80a85eb07e713f985bc8fef#93112cfbcd3e8f9be80a85eb07e713f985bc8fef"
 dependencies = [
  "blake3",
  "bytes",

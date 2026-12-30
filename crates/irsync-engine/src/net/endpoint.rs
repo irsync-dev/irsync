@@ -39,8 +39,10 @@ pub struct EndpointOpts {
     pub bind_addrs: Vec<SocketAddr>,
     /// Local addresses to bind as well, each with the prefix length of its
     /// network. What goes to an address in that network is sent from there;
-    /// everything else still leaves from the sockets above. An address that
-    /// cannot be bound is left out.
+    /// everything else still leaves from the sockets above. Each gets the port
+    /// of the socket bound to all addresses, so a peer sees one address and
+    /// port whichever is used (#1303). An address that cannot be bound is left
+    /// out.
     pub subnet_binds: Vec<(IpAddr, u8)>,
     /// iroh's UPnP/PCP/NAT-PMP port mapper.
     pub portmap: bool,
