@@ -20,7 +20,7 @@ someone promotes.
 | [`tailwind.css`](../../../site/tailwind.css) | The pages' stylesheet: the Tailwind CSS and daisyUI source that the build compiles into `style.css`. |
 | [`package.json`](../../../site/package.json), [`package-lock.json`](../../../site/package-lock.json) | The npm packages the stylesheet is built with, pinned. Not deployed. |
 | [`tokens.json`](../../../site/tokens.json) | The design tokens of the landing page and the book: colours, font stacks, text sizes, radius. |
-| [`site/tools/`](../../../site/tools) | [`pages.py`](../../../site/tools/pages.py) (see [The pages](#the-pages)), [`draw_blocks.py`](../../../site/tools/draw_blocks.py) (see [Charts](#charts)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
+| [`site/tools/`](../../../site/tools) | [`pages.py`](../../../site/tools/pages.py) (see [The pages](#the-pages)), [`posts.py`](../../../site/tools/posts.py) (see [Writing a post](#writing-a-post)), [`draw_blocks.py`](../../../site/tools/draw_blocks.py) (see [Charts](#charts)), [`gen_tokens.py`](../../../site/tools/gen_tokens.py) (tokens to CSS), [`strip_font_link.py`](../../../site/tools/strip_font_link.py) (see [Building](#building)), [`tidy_diagrams.py`](../../../site/tools/tidy_diagrams.py) (see [Diagrams](#diagrams)), [`versions.py`](../../../site/tools/versions.py) (see [The release versions](#the-release-versions)), [`label_book.py`](../../../site/tools/label_book.py) (see [The books](#the-books)), [`check.py`](../../../site/tools/check.py) (the checker) and their tests. Not deployed. |
 | [`build.py`](../../../site/build.py), [`serve.py`](../../../site/serve.py), [`deploy.py`](../../../site/deploy.py) | Build, serve locally and deploy, each started by its `.sh` (or, on Windows, `.cmd`) stand-in, which runs it under uv (see [The scripts](setup.md#the-scripts)). Not deployed. |
 | [`wrangler.jsonc`](../../../site/wrangler.jsonc) | The settings both Cloudflare Workers are deployed with. Not deployed. |
 | [`site/github/`](../../../site/github) | The org avatar and the repo's social preview on GitHub, with their sources (see [The pictures on GitHub](#the-pictures-on-github)). Not deployed. |
@@ -128,6 +128,76 @@ The build ([`pages.py`](../../../site/tools/pages.py)) runs Zola on a copy of ea
 versions in `versions.json`. So `zola serve` does not work in `site/` itself:
 look at the pages with `site/serve.sh`. A broken `@/` link, or a page that
 would replace another file of the build, stops the build.
+
+### Writing a post
+
+The blog is at `/blog/`, a post at `/blog/NAME/`. A post is one Markdown
+file, `site/irsync.org/content/blog/NAME.md`. With pictures, make it a
+folder instead: `NAME/index.md`, and the pictures next to it.
+
+```markdown
++++
+title = "The post's title"
+date = 2027-01-15
+description = "One or two sentences, for the list, the feed and link cards."
+authors = ["Ada Example", "Bob Example"]
+draft = true
++++
+The text, in Markdown.
+
+{{ <try_irsync /> }}
+```
+
+1. **Write it** with `draft = true`, and look at it with
+   `site/serve.sh --drafts`. What a post may claim is in
+   ["The Blog" in `PRODUCT.md`](../../../docs/PRODUCT.md).
+2. **Finish it.** Set the date to the day it comes out, and take out
+   `draft = true`. The build stops when the title, the date, the description
+   or the authors are missing. For the first post, also turn the blog on (below).
+3. **Merge it.** It is then on [dev.irsync.org](https://dev.irsync.org/).
+4. **Promote** (see [Promoting to irsync.org](#promoting-to-irsyncorg)). This
+   publishes the post, with everything else on `main`. Between a version bump
+   and its release the promote is refused.
+
+A date in the future does not hold a post back; only `draft = true` does. A
+draft can be merged: it is on neither site.
+
+What a post can hold:
+
+- **The "Try irsync" box:** `{{ <try_irsync /> }}` on a line of its own. It
+  shows the install commands, the beta note while there is no stable release,
+  and where to report back. The commands are those of the current release, in
+  an old post too. The box is [`try-irsync.html`](../../../site/theme/templates/components/try-irsync.html).
+- **Code,** in a block that names its language, such as ` ```sh ` or
+  ` ```rust `. The build colours it, from the [design tokens](#the-design-tokens)
+  (`code_theme` in [`pages.py`](../../../site/tools/pages.py)). A language Zola
+  does not know stops the build.
+- **[Diagrams](#diagrams) and [charts](#charts),** as in the book.
+
+**Later changes.** A post is not rewritten when irsync changes. For a
+correction, change the text, mark it there, and add `updated = 2027-02-01` to
+the settings. When a flag that a post shows goes away, the
+[checker](#the-checker) fails. Then add these lines at the end of the settings:
+
+```toml
+[extra]
+written_for = "0.1.0-beta.11"
+```
+
+The checker then skips the post's commands, and the page tells the reader
+which version it was written for.
+
+**The feed** is `/blog/atom.xml`: each post's title, link, date, authors and
+description, not its text. The blog's pages point feed readers to it.
+
+**Turning the blog on.** Until the first post is out, the blog is a draft
+itself, and the header has no "Blog" link. With the first post, take
+`draft = true` out of
+[`_index.md`](../../../site/irsync.org/content/blog/_index.md) and set
+`blog = true` in [`theme.toml`](../../../site/theme/theme.toml); the build
+stops when only one of them is done. The link is also on dist.irsync.org, which
+the next release updates. So promote soon after the merge, or that link
+leads nowhere.
 
 ### The page at dist.irsync.org
 
@@ -670,7 +740,7 @@ python3 -m unittest discover -s site/tools -p 'test_*.py'
 ```
 
 [`check.py`](../../../site/tools/check.py) prints one line per problem and exits non-zero if there is any.
-It enforces five things:
+It enforces these things:
 
 - **Links and anchors.** Every relative `href` and `src` in the built HTML
   resolves to a file (`x` to `x.html`, as Cloudflare serves it), and every
@@ -683,7 +753,9 @@ It enforces five things:
   are not fetched. This covers the landing page and all five books, and
   the links to the two sites in [`README.md`](../../../README.md) and [`SECURITY.md`](../../../SECURITY.md), which
   GitHub shows (`REPO_DOCS` in [`check.py`](../../../site/tools/check.py)). It also covers the address each page gives
-  for link cards (`og:url`) and those in `sitemap.xml`.
+  for link cards (`og:url`), those in `sitemap.xml` and those in the blog's
+  feed, which must name irsync.org in full.
+- **No drafts.** A build made with `--drafts` is refused.
 - **No `.html` addresses.** No link inside the built site ends in `.html`
   (see [Addresses without `.html`](#addresses-without-html)).
 - **No fonts but the site's own.** No font file and no `fonts/` directory
@@ -703,7 +775,8 @@ It enforces five things:
   in the working tree (the source of `/dev/`), the templates and pages of the
   site and
   [`README.md`](../../../README.md) are checked. A released book's flags are not: that would
-  need that release's irsync.
+  need that release's irsync. Nor are those of a post with `written_for` (see
+  [Writing a post](#writing-a-post)).
 
 Without the site directory, `check.py --irsync BINARY` checks the flags
 alone, which needs no build of the site. `tools/ci.sh check` runs that, so a
@@ -733,6 +806,10 @@ instead of on irsync.org and dev.irsync.org, so you can move between
 your local books. The checker refuses such a build, because its links
 into `dev/` would break on irsync.org; never deploy one. The landing
 page's "Contributor guide" link still goes to dev.irsync.org.
+
+`site/serve.sh --drafts` also shows unfinished pages and posts, and the blog
+while it is hidden. Such a build carries a file named `DRAFTS`; the checker and
+`site/deploy.sh` refuse it.
 
 ## Staging and production
 

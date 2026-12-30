@@ -24,8 +24,8 @@ class BuildToolVersionTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="site-build-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for f in ["site/build.sh", "site/build.py", "site/tools/book_tools.py",
-                  "site/tools/pages.py", "site/tools/versions.py", "site/tools/draw_blocks.py",
-                  "site/tools/tidy_diagrams.py", "site/tokens.json", ".github/workflows/site.yml"]:
+                  "site/tools/pages.py", "site/tools/posts.py", "site/tools/versions.py",
+                  "site/tools/draw_blocks.py", "site/tools/tidy_diagrams.py", "site/tokens.json", ".github/workflows/site.yml"]:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, f)), exist_ok=True)
             shutil.copy(ROOT / f, os.path.join(self.tmp, f))
         with open(os.path.join(self.tmp, "site", "tools", "gen_tokens.py"), "w") as f:

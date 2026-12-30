@@ -5,7 +5,7 @@
 - **Author:** Michael Wildpaner @lambdanature
 - **Areas:** `area:site`, `area:book`, `area:ci`
 - **Issues:** [#1291](https://github.com/irsync-dev/irsync/issues/1291)
-- **Pull requests:** [#1309](https://github.com/irsync-dev/irsync/pull/1309), [#1323](https://github.com/irsync-dev/irsync/pull/1323)
+- **Pull requests:** [#1309](https://github.com/irsync-dev/irsync/pull/1309), [#1323](https://github.com/irsync-dev/irsync/pull/1323), [#1327](https://github.com/irsync-dev/irsync/pull/1327)
 - **Supersedes:** none as a whole. It ends two points of older records: the
   "no blog" non-goal of [ADR-0026](ADR-0026-website-and-book.md), and "no
   template engine" in decision 1 of [ADR-0063](ADR-0063-project-pages.md).

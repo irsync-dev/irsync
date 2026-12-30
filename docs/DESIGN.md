@@ -232,7 +232,7 @@ for what you type. All three ship as web fonts, Latin only.
 
 ### Hierarchy
 - **Display** (Barlow 600, clamp(2rem, 4vw, 3rem), 1.05, -0.01em): the
-  headline of the landing page, the 404 page and dist.irsync.org only.
+  one headline of each page of irsync.org and dist.irsync.org. Not in the book.
 - **Headline** (Barlow 600, 1.75rem, 1.15): section headings; the book's
   page titles.
 - **Title** (Barlow Semi Condensed 600, 1rem): the step headings on the
@@ -344,6 +344,27 @@ In the book, text that holds on one platform only (`<div class="unix">`,
 name ("Unix", "Windows") in Barlow Semi Condensed 600 at the small size,
 muted. No fill and no colour: the name says which platform, not a hue.
 
+### Blog
+One column of 46em, like every page written in Markdown.
+- **The list:** each post is its title as a link at the headline size, then a
+  small muted line with the date and the authors, then its description. No
+  pictures, cards or tags.
+- **A post:** the title at the display size, the same small muted line, then
+  the text. "Updated" joins that line after a correction. A post written for
+  an older irsync says so in a small note with a 2px hairline on the left. It
+  is not yellow: yellow is for the beta.
+- **The "Try irsync" box:** a raised ground with a hairline border, 4px corners
+  and 20px padding. It holds the two install commands on terminal strips, where
+  to go next and where to report back, and the beta note. Once in a post
+  is enough.
+
+### Code in pages
+A code block in a page written in Markdown stands on the terminal strip, dark in both
+themes, without a Copy button. A long line scrolls. Few colours, taken from
+the tokens' dark values: `aqua-ink` for programs and keywords, `warn-ink` for strings and
+numbers, `danger-ink` for deleted lines, `term-muted` for comments,
+`term-ink` for the rest. The book has its own code blocks, on `raised`.
+
 ### Links in text
 Aqua ink, underlined 1px with a 3px offset, 2px on hover.
 
@@ -404,7 +425,8 @@ Charts are ```vega-lite blocks, drawn at build time like diagrams.
 
 ### Don't:
 - **Don't** use signal yellow for anything but the beta badge and note, or
-  as text.
+  as text. (In highlighted code, `warn-ink` has the same value in the dark; it
+  is a token of its own.)
 - **Don't** add shadows, gradients, glows or lift-on-hover to flat surfaces.
 - **Don't** round corners past 4px, or use pill shapes.
 - **Don't** set running text in Barlow or headings in Atkinson Hyperlegible

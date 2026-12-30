@@ -924,6 +924,17 @@ The tests run 66.7% of the lines (4 of 6). The test modules inside source files 
         build = runs.index(["env", "f'CARGO_DIST_TARGET={target}'", "packaging/dist/build.sh"])
         pack = runs.index(["packaging/tarball.sh", "target", "packaging/dist", "target/distrib"])
         self.assertLess(build, pack)
+        # Before both, where a FAT32 volume is named: the tests on it (#1304).
+        fat = runs.index(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features",
+                          "--", "FREEBSD_FAT_TESTS"])
+        self.assertLess(fat, build)
+        # The filter names a module that is there and holds tests, or cargo
+        # would run none and pass.
+        module = ci_constant("FREEBSD_FAT_TESTS")
+        self.assertRegex(module, r"^(\w+::)+$")
+        path = os.path.join(ROOT, "crates", "irsync-platform", "src", *module.split("::")[:-1]) + ".rs"
+        with open(path) as f:
+            self.assertGreaterEqual(f.read().count("#[test]"), 3)
         # Both CPUs, by what FreeBSD's uname -m says.
         self.assertEqual(ci_constant("FREEBSD_TARGETS"),
                          {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"})

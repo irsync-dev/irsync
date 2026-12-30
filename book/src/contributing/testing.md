@@ -189,7 +189,11 @@ far, nor an exFAT or FAT32 volume, so these tests skip on Windows in CI. On
 Linux and macOS, CI makes a FAT32 and an exFAT image and mounts them (the
 step "Make FAT32 and exFAT volumes" in
 [`check.yml`](../../../.github/workflows/check.yml)); a Linux runner whose
-kernel has no exFAT driver leaves that one out. The tests are
+kernel has no exFAT driver leaves that one out. The FreeBSD run makes a
+FAT32 volume in its VM
+([`freebsd-vm.sh`](../../../.github/scripts/freebsd-vm.sh)) and runs only
+the tests of `dir_tests/fat.rs` on it: FreeBSD's kernel has no exFAT
+driver, and nothing else is tested there. The tests are
 `every_operation_on_refs_exfat_and_fat32` in
 [`dir_tests/windows.rs`](../../../crates/irsync-platform/src/dir_tests/windows.rs),
 those in [`dir_tests/fat.rs`](../../../crates/irsync-platform/src/dir_tests/fat.rs)
