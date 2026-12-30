@@ -202,4 +202,82 @@ mod service {
             &cleanup,
         );
     }
+
+    /// `irsync setup --daemon=yes` installs this user's service and starts
+    /// it; `irsync show` reports it running; `--daemon=no` removes it. The
+    /// service reads the test's own config and state, as a user's
+    /// (ADR-0074).
+    #[test]
+    fn setup_installs_and_removes_the_service() {
+        if !allowed("setup_installs_and_removes_the_service") {
+            return;
+        }
+        let name = irsync_cli::service::scm::service_name();
+        let home = tempfile::tempdir().unwrap();
+        let cleanup = Cleanup {
+            service: name.clone(),
+            user: None,
+            dir: home.path().join("unused"),
+        };
+        let config = home.path().join("irsync.toml");
+        std::fs::write(
+            &config,
+            "[daemon]\nrelay = \"disabled\"\nportmap = false\ndht = false\ndns = false\nmdns = false\n",
+        )
+        .unwrap();
+        let cfg = config.to_str().unwrap();
+        let state = home.path().join(".local").join("state").join("irsync");
+        // What the daemon and the service said, for a failure.
+        let logs = || {
+            let read = |p: PathBuf| {
+                std::fs::read_to_string(&p).unwrap_or_else(|e| format!("{}: {e}", p.display()))
+            };
+            format!(
+                "daemon.log:\n{}\ndaemon.err:\n{}\nservice: {:?}",
+                read(state.join("daemon.log")),
+                read(state.join("daemon.err")),
+                service_status(&name)
+            )
+        };
+        // Without the helper's 30 s limit: installing and starting a
+        // service can take longer on a busy runner.
+        let run = |args: &[&str]| {
+            let mut all = vec!["--config", cfg];
+            all.extend_from_slice(args);
+            // The real service manager, which test builds leave alone
+            // unless told.
+            let out = crate::common::irsync_command(home.path())
+                .env("IRSYNC_TEST_SERVICE", "1")
+                .args(&all)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(out.status.success(), "irsync {args:?}:\n{text}\n{}", logs());
+            text
+        };
+
+        let said = run(&["setup", "--daemon=yes", "--client=no", "--yes"]);
+        assert!(said.contains(&format!("Windows service {name}")), "{said}");
+        let json = run(&["show", "--debug=json", "--redacted=no"]);
+        let facts: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap_or_else(|e| {
+            panic!("{e}: {json}");
+        });
+        let service = &facts["service"];
+        assert_eq!(service["name"], name.as_str(), "{service}");
+        assert_eq!(service["written_by_irsync"], true, "{service}");
+        assert_eq!(service["active"], true, "{service}");
+
+        let said = run(&["setup", "--daemon=no", "--client=no"]);
+        assert!(
+            said.contains(&format!("removed its Windows service {name}")),
+            "{said}"
+        );
+        assert_eq!(service_status(&name).unwrap(), None);
+        drop(cleanup);
+    }
 }

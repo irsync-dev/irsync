@@ -840,7 +840,7 @@ pub enum Command {
     /// by hand; it stops when the service manager asks, not on console
     /// events. Takes the options of `daemon`. Windows only.
     #[command(hide = true)]
-    ServiceDaemon(DaemonArgs),
+    ServiceDaemon(ServiceDaemonArgs),
     /// Run the panel: serve the page for managing this machine's
     /// daemon, until interrupted.
     ///
@@ -1729,6 +1729,20 @@ pub struct DaemonArgs {
     /// least 64KiB. Overrides `log_size` in the config's [daemon].
     #[arg(long, value_name = "SIZE", value_parser = parse_log_size)]
     pub log_size: Option<u64>,
+}
+
+/// `irsync service-daemon`: the options of `daemon`, and the user's own
+/// folders, which a service's account does not have (ADR-0074).
+#[derive(Debug, Clone, clap::Args)]
+pub struct ServiceDaemonArgs {
+    #[command(flatten)]
+    pub daemon: DaemonArgs,
+    /// The user's APPDATA: where the daemon's key is by default.
+    #[arg(long, value_name = "DIR")]
+    pub appdata: Option<PathBuf>,
+    /// The user's LOCALAPPDATA: where the daemon's state is by default.
+    #[arg(long, value_name = "DIR")]
+    pub local_appdata: Option<PathBuf>,
 }
 
 /// `irsync panel`.

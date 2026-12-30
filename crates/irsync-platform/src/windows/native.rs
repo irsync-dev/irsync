@@ -889,6 +889,41 @@ pub(super) fn add_account_right(account: &str, right: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether this process's token is elevated (`TokenElevation`).
+pub(super) fn token_is_elevated() -> io::Result<bool> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: the pseudo-handle of this process needs no closing; `token`
+    // is written once, on success.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    // SAFETY: `token` is open for query; `elevation` is a TOKEN_ELEVATION,
+    // and its size is what the call may write.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+    };
+    let err = io::Error::last_os_error();
+    // SAFETY: `token` is the handle OpenProcessToken gave, closed once.
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(elevation.TokenIsElevated != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::{offset_of, size_of};

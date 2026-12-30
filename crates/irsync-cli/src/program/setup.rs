@@ -57,7 +57,7 @@ pub struct Choice {
 /// already (a second run, after an upgrade say) keeps what it has and is
 /// asked nothing. Otherwise `ask` asks, when there is a terminal; with
 /// none, or with `--yes`, the client is on and the daemon off. Where no
-/// daemon can be set up (`daemon_here` false: Windows), the daemon is not
+/// daemon can be set up (`daemon_here` false), the daemon is not
 /// asked about and `--daemon=yes` is refused.
 pub fn choose(
     w: Wanted,
@@ -67,7 +67,7 @@ pub fn choose(
 ) -> Result<Choice, String> {
     if w.daemon == Some(true) && !daemon_here {
         return Err(
-            "the daemon cannot be set up as a service on Windows yet: start it yourself with `irsync daemon`; `irsync setup --daemon=no` sets up the client"
+            "the daemon cannot be set up on this system: start it yourself with `irsync daemon`; `irsync setup --daemon=no` sets up the client"
                 .into(),
         );
     }
@@ -156,7 +156,8 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
     };
     let choice = choose(wanted, present, daemon_here, ask).map_err(anyhow::Error::msg)?;
     let web_key = id_path(f, &settings, IdRole::Panel);
-    let panel = panel_wanted(a.panel, exists(&web_key), choice.daemon, daemon_here)
+    let panel_here = Platform::CURRENT.sets_up_a_panel();
+    let panel = panel_wanted(a.panel, exists(&web_key), choice.daemon, panel_here)
         .map_err(anyhow::Error::msg)?;
     if choice.defaulted {
         // Said even with -q: what was chosen for the user.
@@ -262,17 +263,24 @@ fn setup_roles(a: &SetupArgs, log: LogArgs, f: &FilesArgs, start: Start) -> anyh
         if a.panel == Some(false) {
             remove_panel(&paths.config, &web_key, log)?;
         }
-        let r = daemon::remove(&settings.state_dir)?;
+        let r = daemon::remove(&paths, &settings.state_dir)?;
         if r.stopped {
             say!(log, "irsync: stopped the daemon");
         }
         if let Some(file) = &r.service_file {
             say!(log, "irsync: removed its service {}", file.display());
         }
+        if let Some(name) = &r.windows_service {
+            say!(log, "irsync: removed its Windows service {name}");
+        }
         for line in &r.left {
             say!(log, "irsync: {line}");
         }
-        if !r.stopped && r.service_file.is_none() && r.left.is_empty() {
+        if !r.stopped
+            && r.service_file.is_none()
+            && r.windows_service.is_none()
+            && r.left.is_empty()
+        {
             say!(log, "irsync: no daemon was set up here");
         }
         if exists(&daemon_key) {
@@ -331,19 +339,19 @@ pub const PANEL: &str = "panel";
 
 /// Whether to set up the panel (ADR-0059): `--panel` decides; a
 /// machine that has its key keeps it. It needs the daemon on this machine
-/// (`daemon`), which needs a system that sets one up (`daemon_here`).
+/// (`daemon`), and a system that sets the panel up (`panel_here`).
 pub fn panel_wanted(
     flag: Option<bool>,
     present: bool,
     daemon: bool,
-    daemon_here: bool,
+    panel_here: bool,
 ) -> Result<bool, String> {
     let wanted = flag.unwrap_or(present);
     if !wanted {
         return Ok(false);
     }
-    if !daemon_here {
-        return Err("the panel cannot be set up on Windows yet, as the daemon cannot".into());
+    if !panel_here {
+        return Err("the panel cannot be set up on Windows yet".into());
     }
     if !daemon {
         return Err(if flag == Some(true) {
@@ -595,7 +603,7 @@ const CIPHERS_COMMENT: &str =
     "# Set by irsync setup: this CPU has no AES instructions. \"all\" turns it off.";
 
 /// This machine has the daemon role: a daemon key, and its daemon set up
-/// (a service irsync wrote, or a daemon running). Never on Windows yet.
+/// (a service irsync wrote, or a daemon running).
 fn has_daemon_role(f: &FilesArgs, settings: &irsync_engine::config::settings::Settings) -> bool {
     Platform::CURRENT.sets_up_a_daemon()
         && exists(&id_path(f, settings, IdRole::Daemon))
@@ -679,6 +687,14 @@ fn daemon_lines(d: &DaemonOutcome, s: &ServiceOutcome, log: &Path) -> Vec<String
         ServiceOutcome::Foreign(p) => Some(format!(
             "{} was not written by irsync; left it alone, and {UNTIL}. Its log: {log}",
             p.display()
+        )),
+        ServiceOutcome::WindowsService(name) => Some(format!(
+            "the daemon runs as the Windows service {name}, also after a reboot, before \
+             anyone signs in. Its log: {log}"
+        )),
+        ServiceOutcome::ForeignService(name) => Some(format!(
+            "the Windows service {name} was not set up by irsync; left it alone, and {UNTIL}. \
+             Its log: {log}"
         )),
         ServiceOutcome::NotTouched => None,
     });
@@ -905,6 +921,6 @@ mod tests {
             ..Wanted::default()
         };
         let e = choose(w, FRESH, false, None).unwrap_err();
-        assert!(e.contains("as a service on Windows yet"), "{e}");
+        assert!(e.contains("cannot be set up on this system"), "{e}");
     }
 }

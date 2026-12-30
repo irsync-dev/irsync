@@ -39,7 +39,10 @@ pub fn irsync_command(home: impl AsRef<Path>) -> Command {
         // machines keep the kernel's small default UDP buffer, and its
         // warning would land in every test's stderr. A test of the warning
         // sets its own value.
-        .env("IRSYNC_TEST_UDP_BUFFERS", "uncapped");
+        .env("IRSYNC_TEST_UDP_BUFFERS", "uncapped")
+        // Windows' real service manager stays off unless a test of it
+        // turns it on (tests/windows_service.rs), even where CI allows it.
+        .env_remove("IRSYNC_TEST_SERVICE");
     cmd
 }
 

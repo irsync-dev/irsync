@@ -10,7 +10,6 @@
 //! must not listen for: a log-off event from any user would stop it.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -205,46 +204,10 @@ pub(crate) fn stop_requested() -> Option<tokio::sync::watch::Receiver<bool>> {
 // Installing, controlling and removing a service, through the SCM. Each
 // needs an admin, except what the service's own rights allow its user.
 
-/// Who a service runs as.
-pub enum ServiceAccount {
-    /// Its own virtual account, `NT SERVICE\\NAME`: no password.
-    Virtual,
-    /// A user's account (`MACHINE\\name`, or `.\\name` for a local one),
-    /// with its password, which the SCM keeps. The account is given the
-    /// right to log on as a service.
-    User { name: String, password: String },
-}
+pub use crate::service_types::*;
 
-/// A service to install.
-pub struct ServiceSpec<'a> {
-    /// The service's name, which is also its virtual account's.
-    pub name: &'a str,
-    pub display_name: &'a str,
-    /// Its description, which holds the marker that says irsync wrote it.
-    pub description: &'a str,
-    pub program: &'a Path,
-    pub args: Vec<OsString>,
-    pub account: ServiceAccount,
-}
-
-/// What [`service_status`] reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceRunState {
-    Stopped,
-    Starting,
-    Running,
-    Stopping,
-    /// Paused, or about to be.
-    Other,
-}
-
-/// A service's state and the exit code it reported last: its own code
-/// when it set one, else the Win32 error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServiceStatusInfo {
-    pub state: ServiceRunState,
-    pub exit_code: u32,
-}
+/// This system has Windows services.
+pub const SERVICES: bool = true;
 
 fn manager(access: ServiceManagerAccess) -> anyhow::Result<ServiceManager> {
     ServiceManager::local_computer(None::<&str>, access)
@@ -387,12 +350,27 @@ pub fn stop_service(name: &str, timeout: Duration) -> anyhow::Result<u32> {
     let status = service
         .query_status()
         .with_context(|| format!("asking the state of the service {name}"))?;
-    if status.current_state != ServiceState::Stopped {
-        service
-            .stop()
-            .with_context(|| format!("stopping the service {name}"))?;
-    }
+    /// `ERROR_SERVICE_NOT_ACTIVE`: it stopped in the meantime.
+    const NOT_ACTIVE: i32 = 1062;
+    /// `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`: still starting or stopping.
+    const BUSY: i32 = 1061;
     let end = Instant::now() + timeout;
+    if status.current_state != ServiceState::Stopped {
+        loop {
+            match service.stop() {
+                Ok(_) => break,
+                Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(NOT_ACTIVE) => {
+                    break
+                }
+                Err(windows_service::Error::Winapi(e))
+                    if e.raw_os_error() == Some(BUSY) && Instant::now() < end =>
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => return Err(anyhow!(e).context(format!("stopping the service {name}"))),
+            }
+        }
+    }
     loop {
         let status = service_status(name)?.ok_or_else(|| anyhow!("there is no service {name}"))?;
         if status.state == ServiceRunState::Stopped {
@@ -433,4 +411,30 @@ pub fn remove_service(name: &str, timeout: Duration) -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
+}
+
+/// The command line the service `name` runs, as Windows keeps it (the
+/// program, quoted, then its arguments); `None` when there is no such
+/// service.
+pub fn service_command_line(name: &str) -> anyhow::Result<Option<OsString>> {
+    /// `ERROR_SERVICE_DOES_NOT_EXIST`.
+    const NO_SERVICE: i32 = 1060;
+    let scm = manager(ServiceManagerAccess::CONNECT)?;
+    let service = match scm.open_service(name, ServiceAccess::QUERY_CONFIG) {
+        Ok(s) => s,
+        Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(NO_SERVICE) => {
+            return Ok(None)
+        }
+        Err(e) => return Err(anyhow!(e).context(format!("opening the service {name}"))),
+    };
+    let config = service
+        .query_config()
+        .with_context(|| format!("reading the settings of the service {name}"))?;
+    Ok(Some(config.executable_path.into_os_string()))
+}
+
+/// Whether this process runs with an admin's full rights: elevated, or
+/// started by an admin where UAC is off.
+pub fn is_elevated() -> bool {
+    super::native::token_is_elevated().unwrap_or(false)
 }

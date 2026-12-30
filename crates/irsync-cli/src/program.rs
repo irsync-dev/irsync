@@ -99,7 +99,15 @@ pub fn main() {
         Some(Command::ServiceDaemon(d)) => {
             // The service manager keeps this thread; the daemon, with its
             // runtime, runs on the thread it calls back on.
-            let (d, files) = (d.clone(), files.clone());
+            // The user's folders, not the service account's (ADR-0074): set
+            // while this is the only thread.
+            if let Some(dir) = &d.appdata {
+                std::env::set_var("APPDATA", dir);
+            }
+            if let Some(dir) = &d.local_appdata {
+                std::env::set_var("LOCALAPPDATA", dir);
+            }
+            let (d, files) = (d.daemon.clone(), files.clone());
             let run = move || run_daemon(&d, log, &files);
             match irsync_engine::platform::service::run_service(run) {
                 Ok(code) => exit_after_capture(code),
