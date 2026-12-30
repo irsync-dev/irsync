@@ -546,6 +546,12 @@ cargo test -p irsync-netstress -- --include-ignored
   `mod_module_files` lint refuses any other, and
   `crates/irsync/tests/module_file_rule.rs` does the same for the whole
   repository, `fuzz/` included.
+- **No `setup`, `update`, `install` or `patch` in the name of a test
+  file, binary or crate.** Windows takes such a program for an installer
+  and will not start it without admin rights, which stops the whole test
+  run for a developer there; CI has admin rights and does not see it.
+  `crates/irsync/tests/program_name_rule.rs` refuses such a name on
+  every system. Use another word (`set_up_e2e.rs`, `upgrade_e2e.rs`).
 - **GNU rsync 3.1 or newer must be on `PATH`.** Without it,
   `crates/irsync/tests/rsync_compare.rs` passes without checking anything.
   macOS ships an older rsync: `brew install rsync`.
