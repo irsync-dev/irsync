@@ -1227,6 +1227,10 @@ mod tests {
         let dense = fsutil_sparse("queryflag", &p);
         let f = OpenOptions::new().read(true).write(true).open(&p).unwrap();
         assert!(punch_hole(&f, 262_144, 524_288).unwrap());
+        // Written out first: ReFS gives the data its place on the disk only
+        // then, and until it has, `queryrange` lists no range at all, as
+        // if the whole file were a hole (#1287).
+        f.sync_all().unwrap();
         drop(f);
         // The hole is checked before the file is read. Reading the hole
         // through a handle that can write, then flushing or closing it, has
