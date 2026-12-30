@@ -13,7 +13,7 @@
 
 Every file on a release gets a second signature, `FILE.minisig2`, made
 with a new post-quantum key, next to the `FILE.minisig` it has today.
-From v0.1.0-beta.12 on, a checker that knows the new kind relies on
+From v0.1.0-beta.13 on, a checker that knows the new kind relies on
 `FILE.minisig2` alone: it must be there and good, and then
 `FILE.minisig` is not needed. Older checkers keep using `FILE.minisig`. The
 installers and the book keep the Ed25519 signature working for everyone
@@ -57,8 +57,9 @@ These check that signature:
   over ssh, which checks `sha256.sum.minisig` before it trusts
   `sha256.sum` ([ADR-0011](ADR-0011-pairing-and-first-use-over-ssh.md)).
   It uses the `minisign-verify` crate. `main` has 0.3.2, which checks
-  SLH-DSA signatures too; every release up to v0.1.0-beta.11 has 0.3.0,
-  which cannot.
+  SLH-DSA signatures too, and so has v0.1.0-beta.12; every release up to
+  v0.1.0-beta.11 has 0.3.0, which cannot. No release has the new key
+  built in yet.
 - **`site/install.sh` and `site/install.ps1`**, with the public key
   written into them. They check the installer's `.minisig` with an
   installed irsync, else minisign, else (`install.sh` only) OpenSSL.
@@ -125,7 +126,7 @@ From the next release on, irsync has both keys built in.
   as another key's id); it must skip such keys instead. Its default stays
   `FILE.minisig`. Its help text names `.minisig2`, so a script can tell
   that this irsync checks the new kind.
-- **The install over ssh**, for a release from v0.1.0-beta.12 on (the
+- **The install over ssh**, for a release from v0.1.0-beta.13 on (the
   first one signed both ways, decision 6), downloads
   `sha256.sum.minisig2` and checks it. A good one is enough. A missing or
   bad one stops the install: there is no falling back to
@@ -136,7 +137,7 @@ From the next release on, irsync has both keys built in.
 
 A checker that knows the new kind:
 
-- for a release from v0.1.0-beta.12 on, requires a good `.minisig2` and
+- for a release from v0.1.0-beta.13 on, requires a good `.minisig2` and
   needs nothing else;
 - for an older release, requires a good `.minisig`.
 
@@ -156,10 +157,12 @@ with the Ed25519 key, with irsync, minisign or OpenSSL as today. The new
 key is **not** added to their key list: an irsync up to v0.1.0-beta.11
 given an SLH-DSA key with `--public-key` stops with a usage error, and
 `install.sh` reads that as "could not check" and refuses to install.
+v0.1.0-beta.12 reads the key, but gives up when it meets it before the
+Ed25519 one.
 
 When the tool they use knows the new kind (an irsync whose
 `verify-signature --help` names `.minisig2`, or minisign 2), they follow
-the rule above instead: for a release from v0.1.0-beta.12 on they check
+the rule above instead: for a release from v0.1.0-beta.13 on they check
 `.minisig2` with the new key, and only that. They prefer such a tool:
 with an older irsync and minisign 2 both installed, minisign 2 checks.
 With only an older irsync, minisign 0.x or OpenSSL they check the
@@ -185,16 +188,16 @@ key>` for minisign 2, and the Ed25519 one for minisign 0.10 and newer.
   `sign-release.sh`: both files made, both uploaded, refusal without the
   new key.
 
-### 6. v0.1.0-beta.12 is the first release signed both ways
+### 6. v0.1.0-beta.13 is the first release signed both ways
 
-The next beta, v0.1.0-beta.12, is the first release with `.minisig2`
+The next beta, v0.1.0-beta.13, is the first release with `.minisig2`
 files, and the first irsync with the new key built in. The install over
 ssh and the installers require the second signature from that version
 on, and the version is named in their code.
 
 So the key, its line in both copies of `release-keys.pub`, and the
 second signature in `sign-release.sh` are all on `main` before
-v0.1.0-beta.12 is built: `sign-release.sh` checks that the keys at the
+v0.1.0-beta.13 is built: `sign-release.sh` checks that the keys at the
 release's commit are the ones it signs with. The checkers can follow in
 the same release or a later one; a release that already has both
 signatures loses nothing by being checked for both later.
