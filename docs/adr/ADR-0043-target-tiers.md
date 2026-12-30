@@ -90,6 +90,11 @@ were picked by runner rather than by what ships:
    source past the job's hour, and the emulated arm64 FreeBSD VM ran for
    hours. The build still shows that the target compiles and links its C
    code, and the script starts `irsync --version` once.
+   One exception (amended 2026-12-30, #1304): in the FreeBSD VM,
+   `freebsd-build` first runs the three tests of
+   `crates/irsync-platform/src/dir_tests/fat.rs` on a FAT32 volume the
+   script makes. What FreeBSD's FAT driver answers cannot be seen on any
+   other system, and the tests take seconds.
 5. **`typecheck` on every pull request.** `tools/ci.sh typecheck` runs
    clippy for every line of `tools/typecheck-targets`, which now lists
    the two `-linux-gnu` targets too. It needs no C compiler for the
@@ -178,7 +183,8 @@ were picked by runner rather than by what ships:
 - arm64 FreeBSD is built by CI but never started. A binary that links
   but cannot start there, for want of a library or a system call, is
   found by a user.
-- No test runs on an Intel Mac or on FreeBSD. A bug that shows only
+- No test runs on an Intel Mac, and on FreeBSD only the three on a FAT32
+  volume (decision 4). A bug that shows only
   there, at run time, is found by a user. The release build script does
   run `irsync --version`, so a binary that cannot start is still caught,
   except on arm64 FreeBSD.

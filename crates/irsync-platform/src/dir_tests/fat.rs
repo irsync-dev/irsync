@@ -3,8 +3,8 @@
 //! a driver of its own, so what differs between them is spelled out per
 //! system here, and a driver that changes its answer fails the test (#1304).
 //! The volumes are those `IRSYNC_TEST_EXFAT` and `IRSYNC_TEST_FAT32` name
-//! a directory on; CI makes them on Linux and macOS. Nothing runs this on
-//! FreeBSD yet, so its answers here are what the code assumes.
+//! a directory on; CI makes them on Linux and macOS, and the FreeBSD run a
+//! FAT32 one in its VM (`.github/scripts/freebsd-vm.sh`).
 
 use std::path::PathBuf;
 
