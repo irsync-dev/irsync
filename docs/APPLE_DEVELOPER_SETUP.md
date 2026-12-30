@@ -217,8 +217,8 @@ from ADR-0048 is merged. Until then, create it by hand:
    and name it `macos-signing`.
 2. Under **Deployment branches and tags**, choose **Selected branches and
    tags** and add the branch rule `release-*`.
-3. Leave **Required reviewers** off. Nightly prerelease runs of release
-   branches must not wait for an approval.
+3. Leave **Required reviewers** off. Prerelease runs of release branches
+   must not wait for an approval.
 
 Then set the six secrets from your Mac. `gh` reads each value from
 standard input, so none of them ends up in your shell history.

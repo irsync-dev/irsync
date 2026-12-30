@@ -68,7 +68,7 @@ def desired(maintainer_id):
                 # Holds the Apple signing and notarization secrets (ADR-0048,
                 # docs/APPLE_DEVELOPER_SETUP.md); only the Mac builds of a
                 # prerelease run on a release-* branch. No reviewer: the
-                # nightly runs must not wait.
+                # runs must not wait.
                 "macos-signing": {"policies": [{"name": "release-*", "type": "branch"}],
                                   "reviewers": [], "prevent_self_review": False},
             },

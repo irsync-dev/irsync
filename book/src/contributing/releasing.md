@@ -135,8 +135,8 @@ There are three cases. They differ only in where the version bump goes:
    gh run watch "$(gh run list --workflow prerelease.yml --branch release-1.2 --limit 1 --json databaseId --jq '.[0].databaseId')"
    ```
 
-   The nightly run of the branch will do too, if nothing was added to the
-   branch since. Try its files: `gh run download <run-id>` puts them in
+   An earlier green run of the branch will do too, if nothing was added to
+   the branch since. Try its files: `gh run download <run-id>` puts them in
    folders named after the targets.
 7. Start the release gate on `release-X.Y`, with the version:
 

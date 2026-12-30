@@ -79,7 +79,8 @@ maintainer can do. Why each choice was made is in
   failure there shows on a pull request without blocking it, but it stops
   a release. The two files must allow the same licenses; a test checks that.
 - The same advisory check runs daily ([`advisories.yml`](../../../.github/workflows/advisories.yml)), so a new advisory
-  against untouched code is noticed.
+  against untouched code is noticed. It checks `main` and each `release-X.Y`
+  branch with a commit in the last 90 days.
 - Dependency review flags a pull request that adds a vulnerable crate.
 - Dependabot proposes updates weekly, but only once a release is 7 days old.
   Most hijacked releases are pulled within days. Security fixes come
@@ -198,6 +199,12 @@ ignore = [
 
 Remove the entry once a fix is in. A reason like "not used" without saying
 why is not a reason.
+
+The daily check reads each `release-X.Y` branch with its own `Cargo.lock` and
+`deny.toml`, so what you upgrade or accept on `main` does not count there yet.
+Before `X.Y.0`, the branch gets it when the next release brings it up to
+`main`; until then its check stays red. After that, make the same change on
+the branch in a pull request.
 
 ## Accepting a second version of a crate
 
