@@ -988,6 +988,20 @@ class CiWorkflowTests(unittest.TestCase):
             [r.strip() for r in runs],
         )
 
+    def test_advisories_on_the_release_branches_too(self):
+        # The nightly prerelease run leaves them out, so nothing else looks
+        # at a release branch between releases (ADR-0075).
+        j = jobs(load_workflows()["advisories.yml"])
+        script = "\n".join(s.get("run", "") for s in j["branches"]["steps"])
+        self.assertIn("branches=main\n", script)
+        self.assertIn("release-[0-9]+", script)
+        job = j["advisories"]
+        self.assertEqual(job["needs"], "branches")
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        self.assertEqual(job["strategy"]["matrix"]["branch"],
+                         "${{ fromJSON(needs.branches.outputs.branches) }}")
+        self.assertEqual(job["steps"][0]["with"]["ref"], "${{ matrix.branch }}")
+
     def test_codeql(self):
         wf = load_workflows()["codeql.yml"]
         on = triggers(wf)
@@ -1925,7 +1939,8 @@ class PrereleaseTests(unittest.TestCase):
         job = jobs(wf)["prerelease"]
         self.assertEqual(job["permissions"], {"contents": "read", "actions": "write"})
         script = "\n".join(s.get("run", "") for s in job["steps"])
-        self.assertIn("gh workflow run prerelease.yml", script)
+        # main only: a release branch changes only for a release (ADR-0075).
+        self.assertEqual(script.strip(), "gh workflow run prerelease.yml --ref main")
         self.assertNotIn("${{", script)
         # Tier 3 never starts on a schedule.
         self.assertNotIn("prerelease-extra", read("nightly.yml"))

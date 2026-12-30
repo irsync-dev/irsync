@@ -2,7 +2,7 @@
 # patches) is cut from the branch release-X.Y. It releases the files of a
 # green prerelease run (prerelease.yml) of the branch's tip, without
 # building anything (docs/adr/ADR-0045-release-from-a-prerelease-run.md).
-# Start a prerelease run on the branch first (or take the nightly one), try
+# Start a prerelease run on the branch first, try
 # its files, then start the gate by hand on that branch, with the version
 # without the v, and optionally the run's id:
 #

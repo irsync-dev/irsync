@@ -1,7 +1,11 @@
 # Checks the dependencies against the RustSec advisory database every day, so
-# a new advisory against code nobody touched is still noticed. A failure is a
+# a new advisory against code nobody touched is still noticed: on main, and on
+# each release-X.Y branch with a commit in the last 90 days (ADR-0075). Each
+# branch is checked with its own Cargo.lock and deny.toml. A failure is a
 # failed workflow run, which GitHub emails about. Fix it as in ci.yml's deny
-# job: upgrade, or accept it in deny.toml's ignore list with a reason.
+# job: upgrade, or accept it in deny.toml's ignore list with a reason. For a
+# release branch, see "Accepting an advisory" in
+# book/src/contributing/supply-chain.md.
 
 name: Advisories
 
@@ -14,12 +18,44 @@ permissions:
   contents: read
 
 jobs:
-  advisories:
+  branches:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      branches: ${{ steps.list.outputs.branches }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # A failed gh call fails the job; it must not read as "no branches".
+      - name: List main and the active release branches
+        id: list
+        run: |
+          set -euo pipefail
+          since=$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          all=$(gh api --paginate "repos/$GH_REPO/branches?per_page=100" --jq '.[].name | select(test("^release-[0-9]+\\.[0-9]+$"))')
+          branches=main
+          for b in $all; do
+            date=$(gh api "repos/$GH_REPO/commits/$b" --jq .commit.committer.date)
+            if [[ "$date" > "$since" ]]; then branches="$branches $b"; fi
+          done
+          echo "Checking: $branches"
+          echo "branches=$(jq -cn --arg b "$branches" '$b | split(" ")')" >> "$GITHUB_OUTPUT"
+
+  advisories:
+    needs: branches
+    name: advisories ${{ matrix.branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # An advisory on one branch must not hide the result of another.
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.branches.outputs.branches) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.branch }}
           persist-credentials: false
       - name: Install cargo-deny
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5

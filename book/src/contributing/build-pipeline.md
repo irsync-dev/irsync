@@ -982,8 +982,8 @@ daily: "Every day" {
   grid-gap: 12
   fuzz: "Nightly, 02:43 UTC: fuzz\neach target 600 s; corpus kept\nin the cache; failing inputs uploaded"
   miri: "Nightly, 02:43 UTC: miri\nthe MIRI_PACKAGES tests under Miri"
-  adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use"
-  pre: "Nightly, 02:43 UTC: prerelease\nprerelease.yml for main and each\nactive release-X.Y: Tier 1 and 2,\nand every release file"
+  adv: "Advisories, 05:17 UTC\ncargo deny check advisories:\nnew advisories against crates\nwe already use, on main and\neach active release-X.Y"
+  pre: "Nightly, 02:43 UTC: prerelease\nprerelease.yml for main:\nTier 1 and 2, and every\nrelease file"
 }
 weekly: "Every Monday" {
   grid-columns: 1
@@ -999,8 +999,7 @@ A release is made from a prerelease run.
 [`prerelease.yml`](../../../.github/workflows/prerelease.yml) calls the same
 `ci.yml` as a pull request, which then tests Tier 2 too, and where
 the license check of the `deny` job then blocks, and builds every release file without
-publishing anything, nightly for `main` and each active `release-X.Y`
-branch, or by hand. The release gate, started by hand on a `release-X.Y`
+publishing anything, nightly for `main`, or by hand on any branch. The release gate, started by hand on a `release-X.Y`
 branch, builds and tests nothing: it makes the draft release from the files
 of a green prerelease run of the branch's tip.
 See [Releasing](releasing.md).
