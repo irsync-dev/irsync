@@ -2250,6 +2250,23 @@ class FreeBsdTests(unittest.TestCase):
         self.assertNotRegex(script, r"ci\.sh check")
         self.assertNotIn("nextest", script)
 
+    def test_script_makes_a_fat32_volume_in_the_vm_only(self):
+        # The one test FreeBSD gets (#1304): root makes and mounts the
+        # volume for the user, who is told where it is. A dedicated runner
+        # has no root, so nothing of it is in the half that runs there.
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            script = f.read()
+        root_half, su = script.split("    su -l", 1)
+        root_half = root_half.split('if [ "$(id -u)" -eq 0 ]; then\n    start=', 1)[1]
+        make = root_half.index("newfs_msdos -F 32 ")
+        mount = root_half.index('mount_msdosfs -u "$(id -u "$user")" -g "$(id -g "$user")" ')
+        self.assertLess(root_half.index("pw useradd"), make)
+        self.assertLess(make, mount)
+        self.assertLess(mount, root_half.index('mkdir "$fat/tests"'))
+        self.assertIn("IRSYNC_TEST_FAT32='$fat/tests'", su.split("\n", 1)[0])
+        self.assertEqual(script.count("IRSYNC_TEST_FAT32"), 1)
+        self.assertEqual(script.count("msdos"), script.split("    su -l", 1)[0].count("msdos"))
+
     def test_script_allows_the_nullfs_mount(self):
         # For the tests, run in the VM by hand: with CI set, fileset's test
         # of a read-only mount fails when the mount is refused (#1083).

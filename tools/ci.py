@@ -42,7 +42,9 @@ local run and CI run the same commands.
   release-build  the release build for this machine's Linux musl target,
                  dist's global build, and our installer run on the result;
                  on Windows, the zip for this machine's Windows target
-  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only
+  freebsd-build  the FreeBSD tarball; FreeBSD x86_64 and arm64 only. When
+                 IRSYNC_TEST_FAT32 names a folder on a FAT32 volume, first
+                 the platform crate's tests on it
   freebsd-cross  the arm64 FreeBSD tarball, cross-built on Linux with clang
                  and lld against FreeBSD's own base system; its binary
                  never runs here; only when named
@@ -1735,12 +1737,25 @@ def job_release_build():
 FREEBSD_TARGETS = {"amd64": "x86_64-unknown-freebsd", "arm64": "aarch64-unknown-freebsd"}
 
 
+# The tests freebsd-build runs on a FAT32 volume, as a filter for cargo test:
+# the module crates/irsync-platform/src/dir_tests/fat.rs.
+FREEBSD_FAT_TESTS = "dir_tests::fat::"
+
+
 def job_freebsd_build():
     """The FreeBSD tarball, for this machine's CPU. dist cannot build on
     FreeBSD yet, so this runs the release build script itself and packs its
     two binaries the way dist would. GitHub runs it in freebsd.yml, which
-    prerelease-extra.yml calls (Tier 3, ADR-0043)."""
+    prerelease-extra.yml calls (Tier 3, ADR-0043).
+
+    FreeBSD is built, not tested, with one exception (#1304): what its
+    msdosfs driver answers, which irsync-platform has to know and no other
+    system can show. Where IRSYNC_TEST_FAT32 names a folder on a FAT32
+    volume, as freebsd-vm.sh sets it in the VM, the tests in
+    FREEBSD_FAT_TESTS run on it first, and a wrong answer stops the build."""
     target = FREEBSD_TARGETS[uname("-m")]
+    if os.environ.get("IRSYNC_TEST_FAT32"):
+        run(["cargo", "test", "--locked", "-p", "irsync-platform", "--all-features", "--", FREEBSD_FAT_TESTS])
     run(["env", f"CARGO_DIST_TARGET={target}", "packaging/dist/build.sh"])
     run(["packaging/tarball.sh", target, "packaging/dist", "target/distrib"])
     check_tarball(target)
