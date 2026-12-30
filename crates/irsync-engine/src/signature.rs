@@ -230,8 +230,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let changed = dir.path().join("data.txt");
         std::fs::write(&changed, "something else\n").unwrap();
-        let err = verify_file(&changed, &fx("data.txt.p.minisig2"), &[key("p.pub")], None)
-            .unwrap_err();
+        let err =
+            verify_file(&changed, &fx("data.txt.p.minisig2"), &[key("p.pub")], None).unwrap_err();
         assert!(matches!(err, SignatureError::Bad), "{err:?}");
     }
 
@@ -310,7 +310,10 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))
             .collect();
         assert!(lines.iter().any(|l| l.starts_with("RW")), "no Ed25519 key");
-        assert!(lines.iter().any(|l| l.starts_with("U0")), "no post-quantum key");
+        assert!(
+            lines.iter().any(|l| l.starts_with("U0")),
+            "no post-quantum key"
+        );
         assert_eq!(release_keys().len(), lines.len());
     }
 }
