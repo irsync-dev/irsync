@@ -6,8 +6,8 @@ commit, which workflow. You can check any file you downloaded against it.
 Doing so shows that the file was built by irsync's own release workflow, and
 not swapped somewhere on the way to you.
 
-Every file on a release is also signed with irsync's release key. The key
-is kept offline, away from GitHub, so a signature is the stronger proof. The
+Every file on a release is also signed with irsync's release keys. The keys
+are kept offline, away from GitHub, so a signature is the stronger proof. The
 minisign check below is the simplest, and needs no GitHub account.
 
 The attestation checks need the [GitHub CLI](https://cli.github.com/)
@@ -15,20 +15,40 @@ The attestation checks need the [GitHub CLI](https://cli.github.com/)
 
 ## Check the signature with minisign
 
-Install [minisign](https://jedisct1.github.io/minisign/) 0.10 or newer
+Every file has two signatures, of two kinds:
+
+- `FILE.minisig`, made with an Ed25519 key. Every signed release has it,
+  and minisign 0.10 and newer can check it.
+- `FILE.minisig2`, made with a post-quantum key, meant to stay safe against
+  quantum computers. Releases from v0.1.0-beta.13 on have it, and only
+  minisign 2 can check it.
+
+Install [minisign](https://jedisct1.github.io/minisign/)
 (`apt install minisign`, `dnf install minisign`, `brew install minisign`;
 on Windows, its Windows build from the minisign releases page).
-Download the file and its signature, which has the same name with
-`.minisig` added, from the
-[releases page](https://github.com/irsync-dev/irsync/releases). Then:
+`minisign -v` says which version you have. Download the file and its
+signature, which has the same name with `.minisig2` or `.minisig` added,
+from the [releases page](https://github.com/irsync-dev/irsync/releases).
+
+With minisign 2, check the post-quantum signature:
+
+```sh
+minisign -Vm irsync-x86_64-unknown-linux-musl.tar.xz -P U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2
+```
+
+Given this key, minisign looks for the `.minisig2` file by itself. With
+minisign 0.10 or newer, or for a release older than v0.1.0-beta.13, check
+the Ed25519 signature:
 
 ```sh
 minisign -Vm irsync-x86_64-unknown-linux-musl.tar.xz -P RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ
 ```
 
-`-P` is irsync's public key, the line above. It is the same key as in the
+`-P` is one of irsync's public keys, the lines above. They are the same
+keys as in the
 [README](https://github.com/irsync-dev/irsync#verify-a-download) and in
 [`release-keys.pub`](../../../packaging/signing/release-keys.pub) in the repository.
+One good signature is enough; there is no need to check both.
 
 A good file prints `Signature and comment signature verified`, and a line
 `Trusted comment: irsync vX.Y.Z`. **Check that the trusted comment names the
@@ -51,6 +71,15 @@ irsync verify-signature --trusted-comment "irsync vX.Y.Z" irsync-x86_64-unknown-
 ```
 
 The signature file, `.minisig` added to the name, must be next to the file.
+An irsync from v0.1.0-beta.13 on checks the post-quantum signature too; name
+it with `--signature`:
+
+```sh
+irsync verify-signature --trusted-comment "irsync vX.Y.Z" \
+  --signature irsync-x86_64-unknown-linux-musl.tar.xz.minisig2 \
+  irsync-x86_64-unknown-linux-musl.tar.xz
+```
+
 Exit status 0 means a good signature, 1 a bad or missing one. This command is
 hidden from `irsync --help`.
 
@@ -63,8 +92,15 @@ running anything if the check fails. After a good check it says so, with
 the signature's trusted comment:
 
 ```text
-irsync: good signature on irsync-installer.sh (checked with minisign), trusted comment: irsync v0.1.0-beta.5
+irsync: good post-quantum signature on irsync-installer.sh (checked with minisign), trusted comment: irsync v0.1.0-beta.13
 ```
+
+For a release from v0.1.0-beta.13 on, it checks the post-quantum signature
+when it can: with minisign 2 or an irsync from v0.1.0-beta.13 on, which it
+picks first. Then that signature must be there and good; the other one is
+not looked at. With an older irsync, minisign 0.x or OpenSSL it checks the
+Ed25519 signature, and says that minisign 2 or a newer irsync would check
+the post-quantum one.
 
 With none of them it warns; add `--require-signature` to make it fail
 instead. A Mac has no such OpenSSL (it ships LibreSSL), so on a first

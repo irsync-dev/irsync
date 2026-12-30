@@ -21,9 +21,10 @@
 # For tests only: IRSYNC_INSTALL_RELEASES_FILE reads the releases JSON from a
 # file instead of GitHub, IRSYNC_INSTALL_DRY_RUN=1 prints what would be
 # installed instead of downloading it, IRSYNC_INSTALL_DOWNLOAD_DIR reads
-# irsync-installer.sh and irsync-installer.sh.minisig from that directory
-# instead of downloading them, and IRSYNC_INSTALL_PUBLIC_KEYS (one key per
-# line) replaces the built-in public keys.
+# irsync-installer.sh and its signatures (.minisig, .minisig2) from that
+# directory instead of downloading them, and IRSYNC_INSTALL_PUBLIC_KEYS and
+# IRSYNC_INSTALL_PQ_PUBLIC_KEYS (one key per line) replace the built-in
+# Ed25519 and post-quantum public keys.
 set -eu
 
 # --untrusted-release-testing: install the draft release v$draft with gh.
@@ -72,10 +73,16 @@ main() {
 
   # The public keys of irsync's release signatures, one per line: the key
   # lines of packaging/signing/release-keys.pub. test_keys_match_release_keys_file
-  # keeps the two in sync.
+  # keeps the two in sync. The Ed25519 keys (.minisig) and the post-quantum
+  # ones (.minisig2) are kept apart: an older irsync given a post-quantum key
+  # stops with an error (ADR-0076-minisign2-signatures, decision 4).
   keys="RWR6ngoFwyY7D9i4MAL2T4n1UkGwrCdSGA/SMowtANaffYWkTZdrAtAZ"
+  pq_keys="U0yReumm9aZu5BRF+vrLUJPu/aBsSRrv9s1AwK7jTDD5gBtNyQOXOQG2"
   if [ -n "${IRSYNC_INSTALL_PUBLIC_KEYS-}" ]; then
     keys=$IRSYNC_INSTALL_PUBLIC_KEYS
+  fi
+  if [ -n "${IRSYNC_INSTALL_PQ_PUBLIC_KEYS-}" ]; then
+    pq_keys=$IRSYNC_INSTALL_PQ_PUBLIC_KEYS
   fi
   # The first release with signatures. The ones before it are listed by name
   # below and never installed: they can't be checked, and an attacker who can
@@ -194,15 +201,39 @@ main() {
       die "$tag is from before $first_signed, the first signed release, so its installer can't be checked; not installing it. Releases are listed at $page" ;;
   esac
 
-  # Which tool checks the signature: irsync if it has verify-signature (older
-  # ones do not), else minisign, else OpenSSL if it can (1.1.1 or newer:
-  # Ed25519, BLAKE2b and pkeyutl -rawin; macOS's LibreSSL can't), else none.
-  # OpenSSL is on most Linux systems, so a first install there is checked too.
+  # Every release from v0.1.0-beta.13 on also has a post-quantum signature,
+  # .minisig2. The ones before it, by name: no arithmetic to get wrong.
+  case $tag in
+    v0.1.0-alpha.*|v0.1.0-beta.[1-9]|v0.1.0-beta.1[0-2]) pq_release= ;;
+    *) pq_release=1 ;;
+  esac
+
+  # Which tool checks the signature. First one that knows the post-quantum
+  # kind: an irsync whose verify-signature names .minisig2, or minisign 2.
+  # Then irsync if it has verify-signature (older ones do not), minisign 0.x,
+  # OpenSSL if it can (1.1.1 or newer: Ed25519, BLAKE2b and pkeyutl -rawin;
+  # macOS's LibreSSL can't), else none. OpenSSL is on most Linux systems, so
+  # a first install there is checked too.
   verifier=none
-  if command -v irsync >/dev/null 2>&1 &&
-       irsync verify-signature --help 2>&1 | grep -q minisign; then
+  pq_tool=
+  irsync_help=
+  if command -v irsync >/dev/null 2>&1; then
+    irsync_help=$(irsync verify-signature --help 2>&1) || irsync_help=
+  fi
+  minisign_major=
+  if command -v minisign >/dev/null 2>&1; then
+    # "minisign 2.0.1", or "minisign 0.11"
+    minisign_major=$(minisign -v 2>/dev/null | sed -n '1s/^minisign \([0-9][0-9]*\)\..*/\1/p')
+    [ -n "$minisign_major" ] || minisign_major=0
+  fi
+  case $irsync_help in *.minisig2*) has_pq_irsync=1 ;; *) has_pq_irsync= ;; esac
+  if [ -n "$has_pq_irsync" ]; then
+    verifier=irsync pq_tool=1
+  elif [ -n "$minisign_major" ] && [ "$minisign_major" -ge 2 ]; then
+    verifier=minisign pq_tool=1
+  elif case $irsync_help in *minisign*) true ;; *) false ;; esac; then
     verifier=irsync
-  elif command -v minisign >/dev/null 2>&1; then
+  elif [ -n "$minisign_major" ]; then
     verifier=minisign
   elif command -v openssl >/dev/null 2>&1 &&
        openssl genpkey -algorithm ED25519 >/dev/null 2>&1 &&
@@ -231,17 +262,27 @@ main() {
   bad_signature() {
     die "the signature of $url does not match: not running it. Please report this at https://github.com/irsync-dev/irsync/blob/main/SECURITY.md"
   }
+  # A tool that knows the post-quantum kind checks only the .minisig2 of a
+  # release that has one, against only the post-quantum keys: a good .minisig
+  # is no stand-in for it (ADR-0076-minisign2-signatures, "The rule every
+  # checker follows"). Everything else checks the .minisig.
+  if [ -n "$pq_tool" ] && [ -n "$pq_release" ]; then
+    sig_ext=.minisig2 check_keys=$pq_keys kind="post-quantum signature"
+  else
+    sig_ext=.minisig check_keys=$keys kind=signature
+  fi
+  sig=$tmp/installer.sh$sig_ext
   # irsync's own message, if any, stays on stderr.
   verify_irsync() {
     set --
-    for k in $keys; do set -- "$@" --public-key "$k"; done
+    for k in $check_keys; do set -- "$@" --public-key "$k"; done
     irsync verify-signature "$@" --trusted-comment "irsync $tag" \
-      --signature "$tmp/installer.sh.minisig" "$tmp/installer.sh" >/dev/null
+      --signature "$sig" "$tmp/installer.sh" >/dev/null
   }
   verify_minisign() {
-    for k in $keys; do
+    for k in $check_keys; do
       # -H: only a prehashed signature passes. Not -q: it hides the comment.
-      if out=$(minisign -V -H -P "$k" -x "$tmp/installer.sh.minisig" \
+      if out=$(minisign -V -H -P "$k" -x "$sig" \
                  -m "$tmp/installer.sh" 2>/dev/null); then
         # Any failure is a bad signature (1), never irsync's usage error (2).
         printf '%s\n' "$out" | grep -qxF "Trusted comment: irsync $tag" || return 1
@@ -257,7 +298,6 @@ main() {
   # trusted comment. A wrong key fails the check, so the key id is not
   # compared.
   verify_openssl() {
-    sig=$tmp/installer.sh.minisig
     # "RU" is base64 for "ED": the legacy, not prehashed, kind is refused.
     case $(sed -n 2p "$sig") in RU*) ;; *) return 1 ;; esac
     [ "$(sed -n 3p "$sig")" = "trusted comment: irsync $tag" ] || return 1
@@ -282,13 +322,16 @@ main() {
   }
   case $verifier in
     irsync|minisign|openssl)
-      get "$url.minisig" "$tmp/installer.sh.minisig" ||
-        die "missing signature: could not download $url.minisig"
+      get "$url$sig_ext" "$sig" ||
+        die "missing signature: could not download $url$sig_ext"
       "verify_$verifier" && status=0 || status=$?
       case $status in
         # The check required exactly this trusted comment, so it is the
         # signed one.
-        0) say "good signature on irsync-installer.sh (checked with $verifier), trusted comment: irsync $tag" ;;
+        0) say "good $kind on irsync-installer.sh (checked with $verifier), trusted comment: irsync $tag"
+           if [ -n "$pq_release" ] && [ -z "$pq_tool" ]; then
+             say "this release also has a post-quantum signature; install minisign 2 or a newer irsync to check that one instead"
+           fi ;;
         # Exit 2 is irsync's usage error: it could not check, not a bad signature.
         2) die "irsync could not check the signature (see above); install minisign, or update irsync, and run again" ;;
         *) bad_signature ;;
