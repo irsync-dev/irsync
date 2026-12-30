@@ -223,14 +223,15 @@ fn a_remote_export_of_an_own_folder_nacks_its_change() {
     std::fs::create_dir_all(state.join("index")).unwrap();
     std::fs::create_dir_all(home.join("Photos")).unwrap();
     let keys = home.join("keys");
+    // Names of more than one letter: on Windows `k:\` is drive K, not a name.
     for (target, why) in [
         ("all:~".to_string(), "where irsync keeps its own files"),
         (
-            format!("k:{}", keys.display()),
+            format!("keys:{}", keys.display()),
             "where irsync keeps its own files",
         ),
         (
-            format!("i:{}", state.join("index").display()),
+            format!("index:{}", state.join("index").display()),
             "where irsync keeps its state",
         ),
     ] {
