@@ -824,9 +824,17 @@ def refuse_leftovers(path):
         return
     err(f"ci.sh: the tests passed but left {len(left)} temporary folders in {path}:")
     for name in left[:20]:
-        files = [os.path.relpath(os.path.join(d, f), path)
-                 for d, _, names in os.walk(os.path.join(path, name)) for f in names]
-        err(f"  {name}: {', '.join(sorted(files)[:3]) or 'no files'}")
+        folder = os.path.join(path, name)
+        # Folders too, with a slash: an empty one can tell which test it was.
+        held = [os.path.relpath(os.path.join(d, n), folder).replace(os.sep, "/") + slash
+                for d, dirs, files in os.walk(folder)
+                for names, slash in ((dirs, "/"), (files, "")) for n in names]
+        # When it was made (Linux: last changed), to match with the times in
+        # the log of the tests.
+        st = os.stat(folder)
+        made = time.gmtime(getattr(st, "st_birthtime", st.st_mtime))
+        err(f"  {name}, {time.strftime('%H:%M:%S', made)} UTC: "
+            f"{', '.join(sorted(held)[:12]) or 'empty'}")
     err("Something still used them when the test removed them, or a folder in them has no access:"
         " see crates/irsync-platform/src/testdir.rs")
     raise Failed(1)
