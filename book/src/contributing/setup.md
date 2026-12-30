@@ -107,6 +107,22 @@ checks other things; see [Windows](#windows).
   when it is there; with the `CI` environment variable set, they fail
   instead of skipping without it. CI installs minisign 2.0.1 with
   [`install-minisign.sh`](../../../.github/scripts/install-minisign.sh), on Linux, on the Macs and on Windows.
+
+## Windows
+
+The workspace builds and tests on Windows, on x86_64 and ARM64. The stress
+harnesses, `irsync-stress` and `irsync-netstress`, run there too, with
+their end-to-end tests; their campaign scripts have `.cmd` stand-ins, such
+as `crates\irsync-stress\tools\breadth.cmd`. The Unix-only tests are
+behind `#[cfg(unix)]`. The test run is the same
+as elsewhere:
+
+```sh
+cargo test -q --workspace --all-features --no-fail-fast
+```
+
+What you need:
+
 - **Git Bash,** which comes with Git for Windows, to run
   [`dev-setup.sh`](../../../tools/dev-setup.sh) and [`ci.sh`](../../../tools/ci.sh). The
   repository's [`.gitattributes`](../../../.gitattributes) keeps the shell scripts with LF line
