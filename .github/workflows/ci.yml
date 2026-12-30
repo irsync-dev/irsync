@@ -145,6 +145,9 @@ jobs:
       - name: Check the release notes of this version
         if: github.event_name == 'pull_request'
         run: .github/scripts/changelog-section.sh --current > /dev/null
+      - name: Check the versions the documentation tells people to install
+        if: github.event_name == 'pull_request'
+        run: .github/scripts/install-versions.sh check --current
 
   # Each target has a tier (#683, docs/adr/ADR-0043-target-tiers.md). Every
   # change runs Tier 1; a prerelease run (prerelease.yml), which is what a

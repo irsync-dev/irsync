@@ -306,6 +306,13 @@ branch, before you open the pull request:
 A test and the release gate both refuse a version without its section
 (`.github/scripts/changelog-section.sh`).
 
+The bump script also sets the version that the READMEs and the book tell
+people to install (`.github/scripts/install-versions.sh`): they can't be
+changed once the release is published. When it lists lines such as "Until
+v0.1.0 is out", rewrite those on the bump branch. CI and the release gate
+refuse the release until that is done. Before a release, also read the
+install pages for anything else the release makes untrue.
+
 ## Setup
 
 `tools/dev-setup.sh` installs the Rust tooling (rustup, toolchain, the

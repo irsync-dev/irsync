@@ -86,9 +86,12 @@ There are three cases. They differ only in where the version bump goes:
 
    It stops if you are on the wrong branch, and names the right one. It sets the version in
    [`Cargo.toml`](../../../Cargo.toml) (`[workspace.package]`) and [`dist.toml`](../../../packaging/dist/dist.toml), and
-   updates [`Cargo.lock`](../../../Cargo.lock) and [`fuzz/Cargo.lock`](../../../fuzz/Cargo.lock) to match. It commits the four
-   files as `Release v1.2.3` on a new branch, `bump-v1.2.3`. It doesn't
-   push or tag. It prints the commands for the next steps.
+   updates [`Cargo.lock`](../../../Cargo.lock) and [`fuzz/Cargo.lock`](../../../fuzz/Cargo.lock) to match. It also sets the
+   version the documentation tells people to install (see
+   [The versions in the documentation](#the-versions-in-the-documentation)).
+   It commits these files as `Release v1.2.3` on a new branch,
+   `bump-v1.2.3`. It doesn't push or tag. It prints the commands for the
+   next steps, and any line of the documentation you have to rewrite first.
 2. Write the release notes: a section `## v1.2.3` in [`CHANGELOG.md`](../../../CHANGELOG.md), above
    the older ones, and commit it on the bump branch. See
    [The release notes](#the-release-notes) for what goes in it.
@@ -286,6 +289,33 @@ breaks the section of the current version fails `CI result` too.
 
 A change merged after the notes were written and before the gate starts is
 in the release and not in the section. The full list below it has it.
+
+## The versions in the documentation
+
+The README, the README of each crate and the book name a version in
+`cargo install irsync@1.2.3` and in the name of the container image. A
+release takes these files along: crates.io shows the READMEs, and the book
+is built from the tag. Once the release is published they can't be changed,
+so they have to name the new version before that.
+
+[`install-versions.sh`](../../../.github/scripts/install-versions.py) does this:
+
+- [`bump-version.sh`](../../../.github/scripts/bump-version.sh) runs it to set the version everywhere.
+- CI runs it on every pull request, and the release gate before it does
+  anything. Both stop when a place names another version. Between releases,
+  the documentation goes on naming the last release.
+- Both also stop when the text speaks of a stable release as still to come
+  after it is out, such as "Until v0.1.0 is out". Those lines you rewrite by
+  hand, on the bump branch. To see them ahead of time:
+
+  ```sh
+  .github/scripts/install-versions.sh check 0.1.0
+  ```
+
+It does not read these contributor chapters, where versions are examples.
+
+From the merge of the bump until the release is published, the README on
+`main` names a version that crates.io does not have yet.
 
 ## Changing the version by hand
 

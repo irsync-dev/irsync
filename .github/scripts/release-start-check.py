@@ -13,6 +13,8 @@ It stops at the first failed check:
 - The version is valid and Cargo.toml and dist.toml hold it.
 - CHANGELOG.md has the release notes of the version (see
   changelog-section.sh).
+- The README files and the book tell people to install this version (see
+  install-versions.sh): they can't be changed once it is published.
 - The run is on the right branch (see release-branch.sh).
 - The tag does not exist yet.
 - No stray release tags exist (see stray-tags.sh).
@@ -56,6 +58,7 @@ def run(argv):
         return code
     prerelease = prerelease.removeprefix("prerelease=")
     sibling("changelog-section.py", version)
+    sibling("install-versions.py", "check", version)
 
     ref = os.environ.get("GITHUB_REF", "")
     if ref and ref != f"refs/heads/{branch}":
