@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn release_keys_hold_both_kinds() {
         // The Ed25519 key signs every release; the post-quantum key every
-        // release from v0.1.0-beta.12 on (ADR DRAFT-767-minisign2-signatures).
+        // release from v0.1.0-beta.12 on (ADR-0076-minisign2-signatures).
         let text = include_str!("release-keys.pub");
         let lines: Vec<&str> = text
             .lines()

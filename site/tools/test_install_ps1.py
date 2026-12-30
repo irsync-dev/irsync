@@ -215,7 +215,7 @@ class SignatureTest(unittest.TestCase):
         lines = [l for l in pub.splitlines() if l and not l.startswith("untrusted comment:")]
         # Only the Ed25519 keys ("RW"). Given a post-quantum key ("U0"), an
         # irsync up to v0.1.0-beta.11 stops with an error, and v0.1.0-beta.12
-        # gives up when it meets one first (ADR DRAFT-767-minisign2-signatures,
+        # gives up when it meets one first (ADR-0076-minisign2-signatures,
         # decision 4).
         wanted = [l for l in lines if l.startswith("RW")]
         self.assertTrue(any(l.startswith("U0") for l in lines), "no post-quantum key")
