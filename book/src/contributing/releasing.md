@@ -201,6 +201,45 @@ There are three cases. They differ only in where the version bump goes:
 A bump that lands on `release-X.Y` does not rebuild the site, but
 publishing the release does.
 
+### The next release
+
+The file [`packaging/next-release`](../../../packaging/next-release) says in
+one line what `main` works towards:
+
+| In the file | The next version |
+|---|---|
+| `1.3.0-beta` | the next beta, one above the highest beta of `1.3.0` that has a tag |
+| `1.3.0-alpha` | the next alpha, counted the same way |
+| `1.3.0` | the stable release |
+
+It is for the release candidates that will be built from `main` every night
+([ADR-0075](../../../docs/adr/ADR-0075-nightly-release-candidates.md)). They
+don't run yet, and until they do, releases are made as described above. Two
+commands are there already, to look at a candidate's commit on your own
+computer:
+
+```sh
+GH_REPO=irsync-dev/irsync .github/scripts/next-version.sh       # such as 1.3.0-beta.4
+.github/scripts/bump-version.sh --candidate 1.3.0-beta.4
+```
+
+The second one makes the commit `Release v1.3.0-beta.4` on a new branch such
+as `candidate-1.3-20261231`, on top of the commit of `main` you are on. It
+pushes nothing.
+
+Change the file in a pull request when `main` starts to work towards
+something else: from the betas to the stable release, and after that to the
+next line. Before the stable release, rewrite in the same pull request what
+the documentation says about it as still to come, such as "Until v1.3.0 is
+out". No candidate is made while such a line is left. To list them:
+
+```sh
+.github/scripts/install-versions.sh check 1.3.0
+```
+
+It also lists the places that name the version to install. Leave those:
+the candidate's commit sets them.
+
 ### Main between releases
 
 Once a release is published, `main` moves to a version that is never
