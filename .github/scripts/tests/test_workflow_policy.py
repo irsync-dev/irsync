@@ -2321,6 +2321,50 @@ class FreeBsdTests(unittest.TestCase):
             r"su -l .*env CI=true RUST_BACKTRACE=1 CARGO_TERM_COLOR=always "
             r"\.github/scripts/freebsd-vm\.sh")
 
+    def monitor_names(self):
+        """What tools/ci-monitor.py reads of the run and the runner. Not the
+        runner image: in the VM that would be the Linux host's."""
+        with open(os.path.join(ROOT, "tools", "ci-monitor.py")) as f:
+            listed = re.search(r'for k in \(([^)]*)\) if env\.get\(k\)', f.read()).group(1)
+        names = re.findall(r'"(\w+)"', listed)
+        self.assertIn("RUNNER_NAME", names)
+        return [n for n in names if not n.startswith("Image")]
+
+    def test_the_vm_gets_the_run_and_the_runner(self):
+        # Without them a measurement cannot be tied to its job (#1357). The
+        # action hands the VM only what envs names, and `su -l` drops even that.
+        names = self.monitor_names()
+        envs = self.step_using("vmactions/freebsd-vm")["with"]["envs"].split()
+        self.assertEqual(envs, ["IRSYNC_CI_MONITOR", *names])
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            script = f.read()
+        self.assertIn(f'monitor_names="{" ".join(names)}"\n', script)
+        self.assertRegex(script, r"(?m)^    su -l .* export [^&]*\$\(run_and_runner\) && env CI=true ")
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script")
+    def test_a_value_with_a_quote_stays_a_value(self):
+        # A branch may have a quote in its name, and the words go into a
+        # command line that root hands to the user's shell.
+        with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
+            part = re.search(r'(?ms)^monitor_names=.*?^}\n', f.read()).group(0)
+        marker = os.path.join(tempfile.mkdtemp(prefix="freebsd-vm-"), "ran")
+        self.addCleanup(shutil.rmtree, os.path.dirname(marker), ignore_errors=True)
+        ref = f"refs/heads/it's'; touch '{marker}"
+        env = {"PATH": os.environ["PATH"], "GITHUB_REF": ref, "RUNNER_NAME": "GitHub Actions 12",
+               "GITHUB_RUN_ID": "7", "GITHUB_JOB": ""}
+        # As `su -l` does: the user's shell starts with none of them.
+        show = part + 'env -i PATH="$PATH" sh -c "export A=\'1\'$(run_and_runner) && env"\n'
+        r = subprocess.run(["sh", "-c", show], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(marker))
+        seen = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+        self.assertEqual(seen["GITHUB_REF"], ref)
+        self.assertEqual(seen["RUNNER_NAME"], "GitHub Actions 12")
+        self.assertEqual(seen["GITHUB_RUN_ID"], "7")
+        # One that is not set is not handed on as an empty one.
+        self.assertNotIn("GITHUB_JOB", seen)
+        self.assertNotIn("GITHUB_SHA", seen)
+
     def test_script_does_not_lean_on_rustup_extras(self):
         with open(os.path.join(ROOT, ".github", "scripts", "freebsd-vm.sh")) as f:
             script = f.read()
