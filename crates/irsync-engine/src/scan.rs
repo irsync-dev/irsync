@@ -257,6 +257,47 @@ pub mod clock_hold {
     }
 }
 
+/// For tests: holds the walk back once it has read a directory, before it
+/// hands the directory's children on and reads the directories among
+/// them. What the walk has handed on before goes on its way, so a test
+/// can change the tree at a known point between two reads.
+#[cfg(test)]
+mod read_hold {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Holds a directory until it is dropped.
+    pub(super) struct Hold(PathBuf);
+
+    /// Holds every directory whose path ends with `tail` (whole
+    /// components; name a temporary directory in it, so no other test's
+    /// walk is held).
+    pub(super) fn hold(tail: &Path) -> Hold {
+        HELD.lock().unwrap().push(tail.to_path_buf());
+        Hold(tail.to_path_buf())
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            HELD.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| *p != self.0);
+            RELEASED.notify_all();
+        }
+    }
+
+    /// Returns once `dir` is not held.
+    pub(super) fn wait(dir: &Path) {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        while held.iter().any(|tail| dir.ends_with(tail)) {
+            held = RELEASED.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
 /// Puts a directory's children in file-name order, errors included: the
 /// walk's sort puts every error after all the entries, but an error for a
 /// child that could not be read (its file name known) becomes a gap that
@@ -512,6 +553,8 @@ fn run_walk(
         .max_depth(opts.max_depth.unwrap_or(usize::MAX))
         .parallelism(Parallelism::RayonNewPool(opts.threads.max(1)))
         .process_read_dir(move |_, dir, _, children| {
+            #[cfg(test)]
+            read_hold::wait(dir);
             sort_children(
                 children,
                 |e| os_to_bytes(e.file_name()),
@@ -921,6 +964,101 @@ mod tests {
                 "d: an entry was gone before it could be read".to_string()
             )]
         );
+        assert_eq!(sum.errors, gaps);
+    }
+
+    /// A directory is swapped for a link out of the tree after the walk has
+    /// opened it, and before the walk reads a directory two levels down.
+    /// The walk reads by path, so it reads that one through the link. The
+    /// names it finds there are another tree's: none is in an entry or in
+    /// a gap, whose path and message reach the peer. One gap at the root
+    /// names the directory, which is the tree's own.
+    #[tokio::test]
+    async fn names_read_through_a_swapped_in_link_are_in_no_entry_and_no_gap() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, outside, aside) = (
+            t.path().join("root"),
+            t.path().join("out"),
+            t.path().join("aside"),
+        );
+        std::fs::create_dir_all(root.join("z/sub/deep")).unwrap();
+        std::fs::write(root.join("z/sub/deep/own"), b"").unwrap();
+        std::fs::write(root.join("z/a"), b"").unwrap();
+        std::fs::create_dir_all(outside.join("sub/deep")).unwrap();
+        for name in ["secret-a", "secret-b"] {
+            std::fs::write(outside.join("sub/deep").join(name), b"secret").unwrap();
+        }
+        std::fs::create_dir(outside.join("sub/deep/secret-dir")).unwrap();
+        std::fs::write(outside.join("sub/deep/secret-dir/secret-c"), b"secret").unwrap();
+
+        // Held once `z/sub` is read: `z/sub/deep` is not read yet.
+        let tail = Path::new(t.path().file_name().unwrap()).join("root/z/sub");
+        let hold = read_hold::hold(&tail);
+        let (mut rx, summary) = walk(
+            root.clone(),
+            Arc::new(FilterSet::new(vec![])),
+            WalkOpts {
+                follow_root_symlink: false,
+                threads: 2,
+                max_depth: None,
+            },
+            None,
+        );
+        // Never for long: a walk that is stuck fails the test.
+        let minute = std::time::Duration::from_secs(60);
+        // Up to the entry of `z/a`: stat'ed in `z`, which the walk has
+        // open now. (The entry of `z/sub` comes only once the hold is
+        // over: the walk hands a directory on when it has read it.)
+        loop {
+            let ev = tokio::time::timeout(minute, rx.recv()).await;
+            match ev
+                .expect("the walk is stuck")
+                .expect("the walk ended early")
+            {
+                ScanEvent::Entry(i) if i.path.as_bytes() == b"z/a" => break,
+                ScanEvent::Entry(_) => {}
+                ScanEvent::Gap { path, message } => panic!("{path:?}: {message}"),
+            }
+        }
+        // Windows may refuse the rename for a moment (see the test below).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while let Err(e) = std::fs::rename(root.join("z"), &aside) {
+            assert!(
+                e.kind() == std::io::ErrorKind::PermissionDenied
+                    && std::time::Instant::now() < deadline,
+                "{e}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        crate::platform::testutil::symlink(&outside, &root.join("z")).unwrap();
+        assert!(root.join("z/sub/deep/secret-a").exists());
+        drop(hold);
+
+        let mut gaps = Vec::new();
+        let mut entries = Vec::new();
+        while let Some(ev) = tokio::time::timeout(minute, rx.recv())
+            .await
+            .expect("the walk is stuck")
+        {
+            match ev {
+                ScanEvent::Entry(i) => {
+                    entries.push(String::from_utf8_lossy(i.path.as_bytes()).into_owned())
+                }
+                ScanEvent::Gap { path, message } => gaps.push((path, message)),
+            }
+        }
+        let sum = summary.await.unwrap();
+        // The directories are the tree's own, stat'ed in the ones held
+        // open. What the walk read below them is not.
+        assert_eq!(entries, ["z/sub", "z/sub/deep"]);
+        assert_eq!(
+            gaps,
+            [(
+                RelPath::root(),
+                "z/sub/deep: an entry was gone before it could be read".to_string()
+            )]
+        );
+        assert!(sum.incomplete);
         assert_eq!(sum.errors, gaps);
     }
 
